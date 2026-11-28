@@ -34,6 +34,13 @@ export function storedProofScenarios(value: unknown): ProofScenario[] | undefine
   return kept.length > 0 ? kept.slice(0, MAX_SCENARIOS) : undefined;
 }
 
+export function stdoutProofScenarios(stdout: string): ProofScenario[] | undefined {
+  const lines = proofScenarioLines();
+  lines.push(stdout);
+  const found = lines.list();
+  return found.length > 0 ? found : undefined;
+}
+
 function proofScenario(line: string): ProofScenario | undefined {
   const match = /^proof-scenario (\{.*\})\s*$/.exec(line);
   if (!match || match[1]!.length > MAX_LINE_CHARS) return undefined;

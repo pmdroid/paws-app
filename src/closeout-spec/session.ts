@@ -18,6 +18,7 @@ import {
   type PullRequestDraft,
 } from "./run/env";
 import { scrubText } from "./run/scrub";
+import { StringDecoder } from "node:string_decoder";
 import { git } from "./run/exec";
 import type { ProofScenario } from "./run/progress";
 import { proofScenarioLines } from "./run/proof-scenarios";
@@ -1130,9 +1131,7 @@ async function execute(
       return { ok: false, text: `${item.id} not run: fix ${String(stop.reason)} first.` };
     return { ok: false, text: `${item.id} was cancelled.` };
   }
-  const lines = proofScenarioLines();
-  lines.push(result.full);
-  const found = lines.list();
+  const found = result.scenarios ?? [];
   const state = memory.get(item.id) ?? {
     failures: 0,
     passed: false,
@@ -1528,6 +1527,7 @@ function spawnCommand(
   stdout: string;
   stderr: string;
   truncated: boolean;
+  scenarios?: ProofScenario[];
 }> {
   if (signal?.aborted) {
     return Promise.resolve({
@@ -1566,7 +1566,10 @@ function spawnCommand(
     let stdout = "";
     let stderr = "";
     let truncated = false;
+    const lines = proofScenarioLines();
+    const decoder = new StringDecoder("utf8");
     const take = (stream: "stdout" | "stderr", chunk: Buffer) => {
+      if (stream === "stdout") lines.push(decoder.write(chunk));
       const text = (stream === "stdout" ? stdout : stderr) + chunk.toString("utf8");
       if (text.length > 24_000) truncated = true;
       if (stream === "stdout") stdout = text.slice(-24_000);
@@ -1597,7 +1600,7 @@ function spawnCommand(
       clearTimeout(timer);
       clearTimeout(drain);
       signal?.removeEventListener("abort", onAbort);
-      resolve({ ...result, full, stdout, stderr, truncated });
+      resolve({ ...result, full, stdout, stderr, truncated, scenarios: lines.list() });
     };
     signal?.addEventListener("abort", onAbort);
     timer = setTimeout(() => {

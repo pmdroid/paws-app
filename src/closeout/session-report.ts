@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import {
   CommandWithheldError,
   storedProofScenarios,
+  stdoutProofScenarios,
   writeProbeLog,
   type CommandRunResult,
   type LoggedCommandRequest,
@@ -262,19 +263,25 @@ export function loggedSessionCloseout(
     ],
     ...(Array.isArray(result.failedTests) ? { failedTests: result.failedTests } : {}),
     ...testSelectionOf(result.testSelection),
-    ...proofScenariosOf(result.proofScenarios),
+    ...proofScenariosOf(result.proofScenarios, stdout),
   };
 }
 
-function proofScenariosOf(value: unknown): Pick<CommandRunResult, "proofScenarios"> {
-  const proofScenarios = storedProofScenarios(value);
+function proofScenariosOf(
+  value: unknown,
+  stdout: string,
+): Pick<CommandRunResult, "proofScenarios"> {
+  const proofScenarios = storedProofScenarios(value) ?? stdoutProofScenarios(stdout);
   return proofScenarios ? { proofScenarios } : {};
 }
 
 function testSelectionOf(value: unknown): Pick<CommandRunResult, "testSelection"> {
   if (typeof value !== "object" || value === null) return {};
   const selection = value as Record<string, unknown>;
-  const { mode, reasons, files, base, head } = selection;
+  const { reasons, base, head = "" } = selection;
+  const legacy = selection.mode === "selected" || selection.mode === "full";
+  const mode = selection.mode === "selected" ? "graph" : selection.mode;
+  const files = "files" in selection ? selection.files : legacy ? selection.selected : undefined;
   if (
     (mode !== "full" && mode !== "graph" && mode !== "direct") ||
     !Array.isArray(reasons) ||
