@@ -338,15 +338,23 @@ describePglite((open) => {
         ],
       };
       const testSelection = {
-        mode: "selected" as const,
+        mode: "graph" as const,
         reasons: ["a.test.ts reaches a changed path"],
-        selected: 1,
+        files: 1,
         base: "b".repeat(40),
+        head: "c".repeat(40),
       };
-      await upsert(db, "h1", step("test", { state: "failed", failedTests, testSelection }), 1);
+      const proofScenarios = [{ name: "merge", ms: 1200, passed: true }];
+      await upsert(
+        db,
+        "h1",
+        step("test", { state: "failed", failedTests, testSelection, proofScenarios }),
+        1,
+      );
       await upsert(db, "h1", step("lint", { state: "passed", ordinal: 1 }), 1);
       const [tested, lint] = (await progress(db, "h1"))!.steps;
-      expect(tested).toMatchObject({ failedTests, testSelection });
+      expect(tested).toMatchObject({ failedTests, testSelection, proofScenarios });
+      expect(lint).not.toHaveProperty("proofScenarios");
       expect(lint).not.toHaveProperty("failedTests");
       expect(lint).not.toHaveProperty("testSelection");
       const runner = (extra: object) =>
@@ -371,10 +379,11 @@ describePglite((open) => {
             2,
           ),
         );
-      await runner({ failedTests: { total: 0, shown: [] }, testSelection });
+      const legacy = { mode: "selected" as const, reasons: [], selected: 3, base: "" };
+      await runner({ failedTests: { total: 0, shown: [] }, testSelection: legacy });
       expect((await progress(db, "h1"))!.steps[0]).toMatchObject({
         failedTests: { total: 0, shown: [] },
-        testSelection,
+        testSelection: { mode: "graph", reasons: [], files: 3, base: "", head: "" },
       });
       await runner({});
       expect((await progress(db, "h1"))!.steps[0]).not.toHaveProperty("failedTests");

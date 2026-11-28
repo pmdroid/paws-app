@@ -68,6 +68,7 @@ export const closeoutStep = pgTable(
     reviewPreExisting: text("review_pre_existing"),
     failedTests: jsonb("failed_tests"),
     testSelection: jsonb("test_selection"),
+    proofScenarios: jsonb("proof_scenarios"),
   },
   (table) => [
     primaryKey({

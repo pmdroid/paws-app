@@ -131,15 +131,62 @@ describe("closeout command runner", () => {
       expect(tested.failedTests?.shown[0]?.message).toContain("x".repeat(3_000));
       expect(tested.failedTests?.shown[0]?.message.length).toBe(4_000);
       expect(tested.testSelection).toEqual({
-        mode: "selected",
+        mode: "graph",
         reasons: ["test/math.test.ts reaches a changed path"],
-        selected: 1,
+        files: 1,
         base: fx.base,
+        head: fx.head,
       });
       const plainStep = steps.findLast((step) => step.id === "plain")!;
       expect(plainStep.state).toBe("passed");
       expect(plainStep.failedTests).toBeNull();
       expect(plainStep.testSelection).toBeNull();
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  test("a select check stores why it ran the full suite, and a proof check its scenarios", async () => {
+    const fx = await fixture();
+    try {
+      await commit(
+        fx.repo,
+        "test/ok.test.ts",
+        'import { test } from "bun:test";\ntest("ok", () => {});\n',
+      );
+      fx.head = await commit(fx.repo, "scripts/x.ts", "export {};\n");
+      const steps: CloseoutProgressStep[] = [];
+      const progress: CloseoutProgress = {
+        begin: async () => {},
+        step: async (_identity, step) => void steps.push(step),
+        output: async () => {},
+        finish: async () => {},
+      };
+      const select = { runner: "bun" as const, full_on: ["scripts/**"] };
+      const check = { ...command("test", ["bun", "test"]), select };
+      const lines = [
+        'proof-scenario {"name":"merge","ms":1200,"passed":true}',
+        'proof-scenario {"name":"ask","ms":30,"passed":false}',
+        "proof-scenario not json",
+      ];
+      const proof = command("proof", [
+        process.execPath,
+        "-e",
+        `process.stdout.write(${JSON.stringify(lines.join("\n"))})`,
+      ]);
+      await run(fx, { items: [check, proof] }, { progress });
+      expect(steps.findLast((step) => step.id === "test")!.testSelection).toEqual({
+        mode: "full",
+        reasons: ["scripts/x.ts matches select.full_on"],
+        files: 0,
+        base: fx.base,
+        head: fx.head,
+      });
+      expect(steps.findLast((step) => step.id === "proof")!.proofScenarios).toEqual([
+        { name: "merge", ms: 1200, passed: true },
+        { name: "ask", ms: 30, passed: false },
+      ]);
+      expect(steps.findLast((step) => step.id === "test")!.proofScenarios).toBeNull();
     } finally {
       await fx.cleanup();
     }

@@ -175,10 +175,11 @@ test("a remote command result carries a well-formed test selection and drops a m
   const root = mkdtempSync(join(tmpdir(), "paws-session-selection-"));
   roots.push(root);
   const testSelection = {
-    mode: "selected",
+    mode: "graph",
     reasons: ["a.test.ts changed"],
-    selected: 1,
+    files: 1,
     base: head,
+    head,
   };
   const logged = (selection: unknown) =>
     loggedSessionCloseout(
@@ -214,4 +215,5 @@ test("a remote command result carries a well-formed test selection and drops a m
     );
   expect(logged(testSelection).testSelection).toEqual(testSelection as never);
   expect(logged({ ...testSelection, mode: "some" })).not.toHaveProperty("testSelection");
+  expect(logged({ ...testSelection, head: undefined })).not.toHaveProperty("testSelection");
 });

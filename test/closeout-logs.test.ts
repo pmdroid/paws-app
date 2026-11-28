@@ -156,10 +156,11 @@ test("the issue resource carries a check's failed tests and test selection", asy
     ],
   };
   const testSelection = {
-    mode: "selected" as const,
+    mode: "graph" as const,
     reasons: ["a.test.ts reaches a changed path"],
-    selected: 1,
+    files: 1,
     base: "d".repeat(40),
+    head: "e".repeat(40),
   };
   await progress.begin(identity(item.id));
   await progress.step(identity(item.id), { ...step("failed"), failedTests, testSelection });
@@ -170,7 +171,16 @@ test("the issue resource carries a check's failed tests and test selection", asy
   });
   const body = (await response!.json()) as { verdicts: { checks: unknown[] }[] };
   expect(body.verdicts[0]?.checks).toEqual([
-    expect.objectContaining({ id: "unit", failedTests, testSelection }),
+    expect.objectContaining({
+      id: "unit",
+      failedTests,
+      testSelection: {
+        mode: "selected",
+        reasons: testSelection.reasons,
+        selected: 1,
+        base: testSelection.base,
+      },
+    }),
   ]);
 });
 

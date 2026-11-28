@@ -54,7 +54,10 @@ export type CloseoutProgressStep = {
   preExisting?: readonly number[] | null;
   failedTests?: StoredFailedTests | null;
   testSelection?: StoredTestSelection | null;
+  proofScenarios?: ProofScenario[] | null;
 };
+
+export type ProofScenario = { name: string; ms: number; passed: boolean };
 
 export interface CloseoutProgress {
   begin(identity: CloseoutProgressIdentity): Promise<void>;

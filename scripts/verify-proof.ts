@@ -69,6 +69,7 @@ for (const name of selected) {
   rmSync(`${bundle}.md`, { force: true });
   rmSync(`${bundle}.json`, { force: true });
   const { root, home, env } = throwawayEnvironment();
+  const started = performance.now();
   const child = Bun.spawn([process.execPath, "--no-env-file", "test/proofs/harness.ts", name], {
     cwd: repo,
     env: { ...env, PAWS_EVIDENCE_DIR: evidence },
@@ -81,9 +82,12 @@ for (const name of selected) {
   rmSync(home, { recursive: true, force: true });
   const markdown = existsSync(`${bundle}.md`) ? readFileSync(`${bundle}.md`, "utf8") : undefined;
   if (exit === 0 && markdown === undefined) unbundled.add(name);
-  console.log(`${exit === 0 && markdown !== undefined ? "PASS" : "FAIL"} ${name} (${root})`);
+  const passed = exit === 0 && markdown !== undefined;
+  const ms = Math.round(performance.now() - started);
+  console.log(`${passed ? "PASS" : "FAIL"} ${name} (${root})`);
+  console.log(`proof-scenario ${JSON.stringify({ name, ms, passed })}`);
   if (markdown !== undefined) console.log(forLog(markdown));
-  if (exit !== 0 || markdown === undefined) failed.push(name);
+  if (!passed) failed.push(name);
 }
 for (const name of failed) {
   if (unbundled.has(name)) {

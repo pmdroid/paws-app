@@ -1,0 +1,1 @@
+ALTER TABLE "closeout_step" ADD COLUMN "proof_scenarios" jsonb;
