@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 type Step = { shell?: string; name?: string; run?: string; env?: Record<string, string> };
@@ -84,3 +85,32 @@ for (const status of ["failure", "cancelled", "skipped"]) {
     expect(result.exitCode).not.toBe(0);
   });
 }
+
+const result = workflow.jobs["ci-result"]!;
+const needs = Object.fromEntries(result.needs!.map((job) => [job, { result: "success" }]));
+for (const failing of [undefined, "needs", "shard"] as const) {
+  test(`ci-result gate ${failing ? `fails on a failing ${failing}` : "passes when every job succeeded"}`, () => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-result-"));
+    const jobs = [{ name: "test (3/6)", conclusion: failing === "shard" ? "failure" : "success" }];
+    writeFileSync(join(dir, "ci-result.json"), JSON.stringify({ sha: "abc", jobs }));
+    const gateNeeds: Record<string, { result: string }> = {
+      ...needs,
+      "changed-tests": { result: "skipped" },
+    };
+    if (failing === "needs") gateNeeds["test-postgres"] = { result: "failure" };
+    const run = Bun.spawnSync(["bash", "-e", "-c", result.steps.at(-1)!.run!], {
+      cwd: dir,
+      env: { ...process.env, NEEDS: JSON.stringify(gateNeeds) },
+    });
+    rmSync(dir, { recursive: true, force: true });
+    expect(run.exitCode === 0).toBe(failing === undefined);
+  });
+}
+
+test("ci-result needs every other job", () => {
+  expect(result.needs!.toSorted()).toEqual(
+    Object.keys(workflow.jobs)
+      .filter((job) => job !== "ci-result")
+      .toSorted(),
+  );
+});
