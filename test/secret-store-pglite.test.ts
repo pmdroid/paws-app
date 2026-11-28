@@ -393,6 +393,23 @@ describePglite((connect) => {
     await store.close();
   });
 
+  test("a backup beside an owned secret file stays on disk and is journaled, not copied", async () => {
+    const { db, dir } = await setup(connect);
+    writeSecretFile(join(dir, "linear-oauth.json"), "current-oauth");
+    writeFileSync(join(dir, "linear-oauth.json.pre-reset-x"), "old-oauth", { mode: 0o600 });
+    const lines: string[] = [];
+    cleanup.push(setJournalSink((line) => lines.push(line)));
+
+    const store = await install(db, dir);
+    expect((await db.run(secretRowsSteps)).map((row) => row.name)).toEqual(["linear-oauth.json"]);
+    expect(lines).toContain(
+      "secret file not copied, not a Paws secret name: linear-oauth.json.pre-reset-x",
+    );
+    expect(lines.join("\n")).not.toMatch(/old-oauth|current-oauth/);
+    expect(readFileSync(join(dir, "linear-oauth.json.pre-reset-x"), "utf8")).toBe("old-oauth");
+    await store.close();
+  });
+
   test("the import copies only owned names, prunes retired and scratch folders and follows no symlinks", async () => {
     const { db, dir } = await setup(connect);
     const identity = join(dir, "runner-identity");
@@ -432,9 +449,9 @@ describePglite((connect) => {
       "runner-identity/runner-command-key.pem",
     ]);
     expect(readSecretFile(join(identity, "runner-command-key.pem"))).toBe(marker);
-    expect(lines.filter((line) => line.startsWith("not imported: ")).sort()).toEqual([
-      "not imported: elsewhere/github-webhook",
-      "not imported: linear-oauth.json.pre-postgres-20261113T0107",
+    expect(lines.filter((line) => line.startsWith("secret file not copied, ")).sort()).toEqual([
+      "secret file not copied, not a Paws secret name: elsewhere/github-webhook",
+      "secret file not copied, not a Paws secret name: linear-oauth.json.pre-postgres-20261113T0107",
     ]);
     expect(lines.join("\n")).not.toContain(marker);
     await first.close();

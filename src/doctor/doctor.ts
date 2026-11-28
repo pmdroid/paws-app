@@ -1,7 +1,7 @@
 import { journalCaught } from "../journal";
 import { accessSync, constants, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { checkSecrets, secretFilesOnDisk, storedSecrets } from "../credentials";
+import { checkSecrets, isOwnedSecretName, secretFilesOnDisk, storedSecrets } from "../credentials";
 import { GROK_LOGIN_MESSAGE } from "../acp";
 import {
   LINEAR_WORKSPACE_REQUIRED,
@@ -458,6 +458,14 @@ function webhookDeliveryCheck(warning: LinearWebhookWarning | null): DoctorCheck
 
 function secretsCheck(secrets: NonNullable<ProbeFacts["secrets"]>): DoctorCheck {
   const key = process.env.PAWS_SECRET_KEY ? "PAWS_SECRET_KEY" : "the .envelope-key file";
+  if (secrets.failed.length > 0 && !secrets.failed.some(isOwnedSecretName))
+    return {
+      name: "secrets",
+      ok: false,
+      note: true,
+      detail: `${secrets.failed.join(", ")} in ${secrets.where} aren't Paws secrets and can't be decrypted with the current key`,
+      fix: "Remove them: they aren't used.",
+    };
   return check(
     "secrets",
     secrets.failed.length === 0,
