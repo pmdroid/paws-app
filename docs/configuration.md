@@ -149,4 +149,4 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### Linear comments
 
-Workspace › Linear › **Comment agents** › **Agents**: Linear app user IDs, one per line, of external Linear agents whose issue comments reach Paws. A change applies to the next comment without a restart.
+People's issue comments reach Paws. `agents` under `[linear_comments]` lists the Linear app user IDs of external Linear agents whose issue comments also reach Paws; the dashboard has no control for it.

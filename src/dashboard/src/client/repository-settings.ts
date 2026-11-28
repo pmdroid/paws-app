@@ -18,12 +18,10 @@ const DESCRIPTIONS_PATH = "/api/settings/repository-descriptions";
 const counter = (text: string) => (text.length >= 250 ? `${text.length}/300` : "");
 
 export function mountRepositorySettings(engine: string | null): void {
-  const root = document.querySelector<HTMLElement>("#repositories-settings, #linear-settings");
+  const root = document.querySelector<HTMLElement>("#repositories-settings");
   if (!root || root.dataset.mounted) return;
   root.dataset.mounted = "true";
-  const linear = root.id === "linear-settings";
   let access: Access = { agentRead: true, mirrors: false };
-  let agents: string[] = [];
   let busy = true;
   let loaded = false;
   let error = "";
@@ -61,33 +59,26 @@ export function mountRepositorySettings(engine: string | null): void {
   };
   const paint = () => {
     if (!root.isConnected) return;
-    const controls = linear
-      ? `<section class="settings-section"><div class="settings-label"><h2>Comment agents</h2><p class="sub">Linear app user IDs, one per line.</p></div><div class="settings-field"><label for="linear-comment-agents">Agents</label><textarea id="linear-comment-agents" name="agents" rows="6">${esc(agents.join("\n"))}</textarea></div></section>`
-      : `<section class="settings-section"><div class="settings-label"><h2>GitHub access</h2></div><div class="col">${[
-          ["agentRead", "Agents may read the repository"],
-          ["mirrors", "Use local mirrors"],
-        ]
-          .map(
-            ([key, label]) =>
-              `<label class="settings-inherit"><input type="checkbox" name="${key}" ${access[key as "agentRead" | "mirrors"] ? "checked" : ""}>${label}</label>`,
-          )
-          .join(
-            "",
-          )}${access.restartRequired ? '<p role="status">Restart Paws for Closeout policy reads to use the new mirrors setting.</p>' : ""}<button class="btn primary" type="submit" name="section" value="access">Save GitHub access</button></div></section>`;
+    const controls = `<section class="settings-section"><div class="settings-label"><h2>GitHub access</h2></div><div class="col">${[
+      ["agentRead", "Agents may read the repository"],
+      ["mirrors", "Use local mirrors"],
+    ]
+      .map(
+        ([key, label]) =>
+          `<label class="settings-inherit"><input type="checkbox" name="${key}" ${access[key as "agentRead" | "mirrors"] ? "checked" : ""}>${label}</label>`,
+      )
+      .join(
+        "",
+      )}${access.restartRequired ? '<p role="status">Restart Paws for Closeout policy reads to use the new mirrors setting.</p>' : ""}<button class="btn primary" type="submit" name="section" value="access">Save GitHub access</button></div></section>`;
     renderMarkup(
       root,
-      `<form><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${loaded ? controls : ""}${loaded && linear ? '<button class="btn primary" type="submit">Save settings</button>' : ""}</fieldset>${busy ? '<p role="status">Loading settings…</p>' : ""}${error ? `<p class="err" role="alert">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</form>${linear ? "" : `<section class="settings-section"><div class="settings-label"><h2>Repository descriptions</h2><p class="sub">Agents see this when they choose which repository to read.</p></div><div class="col">${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : !descriptions ? '<p role="status">Loading descriptions…</p>' : descriptions.length ? descriptions.map(describe).join("") : '<p class="sub">No repositories yet.</p>'}</div></section>`}`,
+      `<form><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${loaded ? controls : ""}</fieldset>${busy ? '<p role="status">Loading settings…</p>' : ""}${error ? `<p class="err" role="alert">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</form><section class="settings-section"><div class="settings-label"><h2>Repository descriptions</h2><p class="sub">Agents see this when they choose which repository to read.</p></div><div class="col">${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : !descriptions ? '<p role="status">Loading descriptions…</p>' : descriptions.length ? descriptions.map(describe).join("") : '<p class="sub">No repositories yet.</p>'}</div></section>`,
     );
   };
   const draft = () => {
     const form = root.querySelector("form")!;
     const data = new FormData(form);
-    if (linear)
-      agents = String(data.get("agents") ?? "")
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-    else access = { ...access, agentRead: data.has("agentRead"), mirrors: data.has("mirrors") };
+    access = { ...access, agentRead: data.has("agentRead"), mirrors: data.has("mirrors") };
   };
   const changeDescription = async (index: number, text?: string) => {
     const entry = descriptions?.[index];
@@ -142,14 +133,10 @@ export function mountRepositorySettings(engine: string | null): void {
     if (busy || !loaded) return;
     draft();
     void run(async () => {
-      if (linear)
-        agents = (await request<{ agents: string[] }>("/api/settings/linear-comments", { agents }))
-          .agents;
-      else
-        access = await request<Access>("/api/settings/github-access", {
-          agentRead: access.agentRead,
-          mirrors: access.mirrors,
-        });
+      access = await request<Access>("/api/settings/github-access", {
+        agentRead: access.agentRead,
+        mirrors: access.mirrors,
+      });
       message = "Settings saved.";
     });
   });
@@ -165,19 +152,16 @@ export function mountRepositorySettings(engine: string | null): void {
     busy = false;
     paint();
   }
-  if (!linear)
-    void request<{ repositories: Description[] }>(DESCRIPTIONS_PATH)
-      .then((data) => {
-        descriptions = data.repositories;
-      })
-      .catch((e) => {
-        descriptionsError = e instanceof Error ? e.message : "Could not load descriptions.";
-      })
-      .then(paint);
+  void request<{ repositories: Description[] }>(DESCRIPTIONS_PATH)
+    .then((data) => {
+      descriptions = data.repositories;
+    })
+    .catch((e) => {
+      descriptionsError = e instanceof Error ? e.message : "Could not load descriptions.";
+    })
+    .then(paint);
   void run(async () => {
-    if (linear)
-      agents = (await request<{ agents: string[] }>("/api/settings/linear-comments")).agents;
-    else access = await request<Access>("/api/settings/github-access");
+    access = await request<Access>("/api/settings/github-access");
     loaded = true;
   });
 }

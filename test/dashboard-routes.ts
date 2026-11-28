@@ -40,7 +40,6 @@ const WORKSPACE_PAGE_IDS = [
   "merging",
   "repositories",
   "closeout",
-  "linear",
   "storage",
   "limits",
   "telemetry",

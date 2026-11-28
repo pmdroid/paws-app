@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window, type HTMLInputElement, type HTMLButtonElement } from "happy-dom";
 import { mountRepositorySettings } from "./repository-settings";
-import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
+import {
+  isWorkspacePage,
+  renderSettingsPage,
+  searchSettings,
+  setSettingsAdmin,
+} from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 
 const globals = [
@@ -58,11 +63,7 @@ beforeEach(() => {
       return invalid
         ? Response.json({ error: "Server says this value is invalid" }, { status: 400 })
         : Response.json({ ...body, restartRequired: true });
-    return Response.json(
-      path.endsWith("github-access")
-        ? { agentRead: false, mirrors: true }
-        : { agents: ["app_1", "app_2"] },
-    );
+    return Response.json({ agentRead: false, mirrors: true });
   }) as typeof fetch;
 });
 afterEach(() => {
@@ -70,7 +71,7 @@ afterEach(() => {
   for (const key of globals) (globalThis as Record<string, unknown>)[key] = saved.get(key);
   void window.happyDOM.abort();
 });
-async function mount(page: "repositories" | "linear", admin = true) {
+async function mount(page: "repositories", admin = true) {
   setSettingsAdmin(true);
   window.document.body.innerHTML = renderSettingsPage(page);
   setSettingsAdmin(admin);
@@ -108,30 +109,22 @@ test("repository settings load and save only editable fields, keeping the restar
   expect(window.document.body.textContent).not.toContain("Closeout policy roots");
   expect(calls.some((call) => call.path.endsWith("/closeout"))).toBe(false);
 });
-for (const page of ["repositories", "linear"] as const) {
-  test(`${page} shows server validation errors and preserves the draft`, async () => {
-    await mount(page);
-    invalid = true;
-    submit(page === "repositories" ? "access" : undefined);
-    await settleReactWork();
-    expect(window.document.querySelector('[role="alert"]')?.textContent).toBe(
-      "Server says this value is invalid",
-    );
-    expect(window.document.querySelector("textarea, input")?.getAttribute("name")).toBeTruthy();
-  });
-}
-test("Linear comment agents save and clear through their route", async () => {
-  await mount("linear");
-  const textarea = window.document.querySelector("textarea")!;
-  expect(textarea.value).toBe("app_1\napp_2");
-  textarea.value = "app_3\n\napp_4";
-  submit();
+test("repository settings show server validation errors and preserve the draft", async () => {
+  await mount("repositories");
+  invalid = true;
+  submit("access");
   await settleReactWork();
-  expect(calls.at(-1)?.body).toEqual({ agents: ["app_3", "app_4"] });
-  window.document.querySelector("textarea")!.value = "";
-  submit();
-  await settleReactWork();
-  expect(calls.at(-1)?.body).toEqual({ agents: [] });
+  expect(window.document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Server says this value is invalid",
+  );
+  expect(window.document.querySelector("input")?.getAttribute("name")).toBeTruthy();
+});
+test("settings have no Linear page and no Comment agents section", async () => {
+  await mount("repositories");
+  expect(window.document.body.textContent).not.toContain("Comment agents");
+  expect(calls.some((call) => call.path.endsWith("/linear-comments"))).toBe(false);
+  expect(isWorkspacePage("linear")).toBe(false);
+  expect(searchSettings("Comment agents")).toEqual([]);
 });
 function describe(index: number, text: string) {
   const input = window.document.querySelector<HTMLInputElement>(`#description-${index}`)!;
