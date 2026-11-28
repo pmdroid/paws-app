@@ -4,12 +4,13 @@
     "src/runner-cli/main.ts",
     "src/dashboard/src/client/main.ts",
     "scripts/*.ts",
+    "tools/*.ts",
     "test/**/*.test.ts",
     "test/local/*.ts",
     "test/proofs/*.ts",
     ".agents/probes/*.ts"
   ],
-  "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts", "test/**/*.ts"],
+  "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts", "tools/**/*.ts", "test/**/*.ts"],
   "ignore": ["test/fixtures/**"],
   "ignoreDependencies": [
     "@agentclientprotocol/claude-agent-acp",

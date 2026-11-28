@@ -74,7 +74,7 @@ Build the dashboard and run its maintained browser proof:
 
 ```sh
 bun --no-env-file run build:dashboard
-bun --no-env-file scripts/verify-dashboard-ui.ts /absolute/fresh/browser-evidence
+bun --no-env-file tools/verify-dashboard-ui.ts /absolute/fresh/browser-evidence
 ```
 
 Inspect the driver's retained results and desktop/mobile screenshots, not just its exit code. Use the relevant focused UI driver for behavior the main dashboard proof does not exercise. Read its fixture and network interception before driving it.
