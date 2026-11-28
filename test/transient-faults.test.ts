@@ -22,7 +22,6 @@ import {
   applyLinearCommand,
   getWorkItem,
   listJobs,
-  listOutbox,
   listRuns,
   listWorkItemEventRows,
   listWorkItems,
@@ -46,6 +45,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
@@ -711,7 +711,7 @@ async function runWithFault(fault: {
       states.push(await stateOfPg(db, "ENG-7"));
       if ((await jobs.tick()) === null) {
         await outbox.tick();
-        await Bun.sleep(25);
+        await outbox.idle();
         const delayed = (await listJobs(db)).find(
           (job) =>
             (job.queue === JOB_KIND.resume || job.queue === JOB_KIND.start) &&
@@ -724,16 +724,26 @@ async function runWithFault(fault: {
             runningJobs: (await listJobs(db)).filter((job) => job.status === "running").length,
           });
           fault.clock.advance(delayed.runAt - clock.now());
+        } else if (delayed) {
+          await waitFor(() => clock.now() >= delayed.runAt, { what: `job ${delayed.id} due` });
+        } else if (
+          fault.clock &&
+          fault.untilMs !== undefined &&
+          (await nothingScheduled(db, clock))
+        ) {
+          fault.clock.advance(startedAt + fault.untilMs - clock.now());
         }
       }
       if (fault.clock) await host.tick();
     }
-    const drainBy = Date.now() + 10_000;
-    while (Date.now() < drainBy && (await listOutbox(db)).some((row) => row.status === "pending")) {
-      await outbox.tick();
-      await outbox.idle();
-      await Bun.sleep(10);
-    }
+    await waitFor(
+      async () => {
+        const claimed = await outbox.tick();
+        await outbox.idle();
+        return claimed.length === 0;
+      },
+      { timeoutMs: 10_000, what: "outbox drained" },
+    );
     const progress = (kind: string) =>
       tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);
     const pendingWait = (await listJobs(db)).find(
@@ -786,6 +796,12 @@ async function runWithFault(fault: {
     await close();
     await layout.cleanup();
   }
+}
+
+async function nothingScheduled(db: Db, clock: { now(): number }) {
+  return !(await listJobs(db)).some(
+    (job) => job.status === "running" || (job.status === "pending" && job.runAt > clock.now()),
+  );
 }
 
 async function itemOf(db: Db) {
