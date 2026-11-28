@@ -183,7 +183,6 @@ const SLEEPING_TESTS = new Set([
   "slack-threads.test.ts",
   "startup-resume-stagger.test.ts",
   "storage-usage.test.ts",
-  "transient-faults.test.ts",
   "verify-merge-faults.test.ts",
   "workspace-access-startup.test.ts",
   "workspace-assignments.test.ts",
