@@ -56,7 +56,7 @@ const FIX = {
   linearClient:
     "Set LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET together in the service environment, or remove both and enter the client through the setup link.",
   mode: "Connect your Linear workspace in the Paws website.",
-  team: "Choose the Linear teams in workspace settings.",
+  team: "Check LINEAR_TEAM or LINEAR_TEAM_ID, or unset them to poll every team.",
   workspace: LINEAR_WORKSPACE_REQUIRED,
   adapter: "Run bun install in the paws checkout.",
   claude: "Run claude auth login.",
@@ -292,13 +292,13 @@ function workspaceCheck(env: EnvSource, facts: ProbeFacts): DoctorCheck {
 
 function teamCheck(facts: ProbeFacts): DoctorCheck {
   if (facts.team === null && facts.teamId === null) {
-    return check("linear-team", false, "no Linear team configured", FIX.team);
+    return check("linear-team", true, "all teams Paws is delegated in");
   }
   if (!facts.linear.teamFound) {
     const detail = facts.linear.reachable ? "team was not found" : "Linear could not be reached";
     return check("linear-team", false, detail, FIX.team);
   }
-  return check("linear-team", true, facts.team ?? facts.teamId ?? "team", FIX.team);
+  return check("linear-team", true, facts.team ?? facts.teamId ?? "team");
 }
 
 function closeoutCheck(facts: ProbeFacts): DoctorCheck {

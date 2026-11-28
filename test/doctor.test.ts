@@ -282,6 +282,26 @@ test("doctor fails while no Linear workspace admin has signed in", () => {
   expect(workspace?.detail).toContain("signed in");
 });
 
+test("doctor passes linear-team for every team unless one team is set", () => {
+  const unset = probe(true);
+  unset.facts = { ...unset.facts, team: null, teamId: null };
+  unset.facts.linear = { ...unset.facts.linear, teamFound: false };
+  const all = doctorChecks(unset).find((item) => item.name === "linear-team");
+  expect(all).toEqual({ name: "linear-team", ok: true, detail: "all teams Paws is delegated in" });
+
+  const found = doctorChecks(probe(true)).find((item) => item.name === "linear-team");
+  expect(found).toEqual({ name: "linear-team", ok: true, detail: "ENG" });
+
+  const unknown = probe(true);
+  unknown.facts.linear = { ...unknown.facts.linear, teamFound: false };
+  const missing = doctorChecks(unknown).find((item) => item.name === "linear-team");
+  expect(missing?.ok).toBe(false);
+  expect(missing?.detail).toBe("team was not found");
+  expect(missing?.fix).toBe(
+    "Check LINEAR_TEAM or LINEAR_TEAM_ID, or unset them to poll every team.",
+  );
+});
+
 test("doctor names what is missing and does not print secret values", () => {
   const checks = doctorChecks(
     probe(
