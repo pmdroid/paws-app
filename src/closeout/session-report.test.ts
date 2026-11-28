@@ -181,7 +181,7 @@ test("a remote command result carries a well-formed test selection and drops a m
     base: head,
     head,
   };
-  const logged = (selection: unknown) =>
+  const logged = (selection: unknown, extra: object = {}) =>
     loggedSessionCloseout(
       JSON.stringify({
         required: [
@@ -199,6 +199,7 @@ test("a remote command result carries a well-formed test selection and drops a m
               stderr: "",
               truncated: false,
               testSelection: selection,
+              ...extra,
             },
           },
         ],
@@ -214,6 +215,10 @@ test("a remote command result carries a well-formed test selection and drops a m
       },
     );
   expect(logged(testSelection).testSelection).toEqual(testSelection as never);
+  const scenarios = [{ name: "merge", ms: 1200, passed: true }];
+  const bad = [...scenarios, { name: "ask", ms: -1, passed: true }];
+  expect(logged(testSelection, { proofScenarios: bad }).proofScenarios).toEqual(scenarios);
+  expect(logged(testSelection)).not.toHaveProperty("proofScenarios");
   expect(logged({ ...testSelection, mode: "some" })).not.toHaveProperty("testSelection");
   expect(logged({ ...testSelection, head: undefined })).not.toHaveProperty("testSelection");
 });

@@ -59,7 +59,6 @@ import type {
   CloseoutProgress,
   CloseoutProgressIdentity,
   CloseoutProgressStep,
-  ProofScenario,
 } from "./progress";
 import { scrubText } from "./scrub";
 import {
@@ -679,7 +678,7 @@ async function runOne(
     evidencePath: evidenceRelative(digest, head, item.id, attempt),
     failedTests: exec.failedTests ? storedFailedTests(exec.failedTests) : null,
     testSelection: exec.testSelection ?? null,
-    proofScenarios: outputs.scenarios().length > 0 ? outputs.scenarios() : null,
+    proofScenarios: exec.proofScenarios ?? null,
   });
   return record.exec;
 }
@@ -1113,18 +1112,8 @@ function outputWriter(
 ) {
   let chain: Promise<void> = Promise.resolve();
   let failure: { error: unknown } | null = null;
-  let partial = "";
-  const scenarios: ProofScenario[] = [];
   return {
     write(stream: CloseoutOutputStream, text: string, truncated: boolean): void {
-      if (stream === "stdout") {
-        const lines = (partial + text).split("\n");
-        partial = (lines.pop() ?? "").slice(-PROOF_LINE_CHARS);
-        for (const line of lines) {
-          const scenario = proofScenario(line);
-          if (scenario && scenarios.length < PROOF_SCENARIOS) scenarios.push(scenario);
-        }
-      }
       if (progress === undefined) return;
       chain = chain
         .then(() => progress.output(identity, stepId, stream, text, truncated))
@@ -1136,28 +1125,7 @@ function outputWriter(
       await chain;
       if (failure !== null) throw failure.error;
     },
-    scenarios(): ProofScenario[] {
-      const last = proofScenario(partial);
-      return last && scenarios.length < PROOF_SCENARIOS ? [...scenarios, last] : scenarios;
-    },
   };
-}
-
-const PROOF_SCENARIOS = 200;
-const PROOF_LINE_CHARS = 1_000;
-
-function proofScenario(line: string): ProofScenario | undefined {
-  const match = /^proof-scenario (\{.*\})\s*$/.exec(line);
-  if (!match || match[1]!.length > PROOF_LINE_CHARS) return undefined;
-  try {
-    const { name, ms, passed } = JSON.parse(match[1]!) as Record<string, unknown>;
-    if (typeof name !== "string" || typeof passed !== "boolean") return undefined;
-    if (typeof ms !== "number" || !Number.isSafeInteger(ms) || ms < 0) return undefined;
-    return { name: name.slice(0, 200), ms, passed };
-  } catch (error) {
-    journalCaught(error, "run.proofScenario", null, "a malformed scenario line is skipped");
-    return undefined;
-  }
 }
 
 function progressIdentity(

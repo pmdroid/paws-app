@@ -15,6 +15,7 @@ import {
   type PullRequestDraft,
 } from "./env";
 import type { CloseoutOutputStream } from "./progress";
+import { proofScenarioLines } from "./proof-scenarios";
 import { createStreamScrubber, scrubText } from "./scrub";
 
 /** Combined stdout and stderr are capped per stream. Past this, `truncated` is set. */
@@ -118,10 +119,12 @@ export async function executeCommand(input: {
   const before = await porcelain(input.cwd, env);
   const expected = input.expectedHead ?? (await readHead(input.cwd, env)) ?? "";
   const started = Date.now();
+  const scenarios = proofScenarioLines();
   const spawned = await withPullRequestDraft(env, input.pullRequest, (draftEnv) =>
     withPrivateTemp(draftEnv, (childEnv) =>
       spawnArgv(input.argv, input.cwd, childEnv, input.timeoutSeconds, {
         secrets,
+        onStdout: scenarios.push,
         ...(input.onOutput ? { onText: input.onOutput } : {}),
       }),
     ),
@@ -134,6 +137,7 @@ export async function executeCommand(input: {
   mkdirSync(dirname(input.logFile), { recursive: true });
   writeFileSync(input.logFile, bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const found = scenarios.list();
   return {
     argv: input.argv,
     exitCode: spawned.exitCode,
@@ -143,6 +147,7 @@ export async function executeCommand(input: {
     durationMs,
     truncated: spawned.truncated,
     artifacts: [{ path: input.artifactPath, sha256 }],
+    ...(found.length > 0 ? { proofScenarios: found } : {}),
   };
 }
 
@@ -295,6 +300,7 @@ export type Spawned = {
 export type StreamTap = {
   secrets: readonly string[];
   onText?: (stream: CloseoutOutputStream, text: string, truncated: boolean) => void;
+  onStdout?: (text: string) => void;
 };
 
 export function spawnArgv(
@@ -327,6 +333,9 @@ export function spawnArgv(
 
     let settled = false;
     let timedOut = false;
+    const decoder = new StringDecoder("utf8");
+    if (tap?.onStdout)
+      child.stdout?.on("data", (chunk: Buffer) => tap.onStdout!(decoder.write(chunk)));
     const stdout = tap
       ? collectText(child.stdout, OUTPUT_CAP_BYTES, tap.secrets, (text, truncated) => {
           tap.onText?.("stdout", text, truncated);

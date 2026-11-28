@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   CommandWithheldError,
+  storedProofScenarios,
   writeProbeLog,
   type CommandRunResult,
   type LoggedCommandRequest,
@@ -261,7 +262,13 @@ export function loggedSessionCloseout(
     ],
     ...(Array.isArray(result.failedTests) ? { failedTests: result.failedTests } : {}),
     ...testSelectionOf(result.testSelection),
+    ...proofScenariosOf(result.proofScenarios),
   };
+}
+
+function proofScenariosOf(value: unknown): Pick<CommandRunResult, "proofScenarios"> {
+  const proofScenarios = storedProofScenarios(value);
+  return proofScenarios ? { proofScenarios } : {};
 }
 
 function testSelectionOf(value: unknown): Pick<CommandRunResult, "testSelection"> {

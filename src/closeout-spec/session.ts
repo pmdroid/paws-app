@@ -19,6 +19,8 @@ import {
 } from "./run/env";
 import { scrubText } from "./run/scrub";
 import { git } from "./run/exec";
+import type { ProofScenario } from "./run/progress";
+import { proofScenarioLines } from "./run/proof-scenarios";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
 import {
   countEvidence,
@@ -61,6 +63,7 @@ export type SessionCommandResult = {
   truncated: boolean;
   failedTests?: FailedTest[];
   testSelection?: StoredTestSelection;
+  proofScenarios?: ProofScenario[];
 };
 
 /**
@@ -1127,6 +1130,9 @@ async function execute(
       return { ok: false, text: `${item.id} not run: fix ${String(stop.reason)} first.` };
     return { ok: false, text: `${item.id} was cancelled.` };
   }
+  const lines = proofScenarioLines();
+  lines.push(result.full);
+  const found = lines.list();
   const state = memory.get(item.id) ?? {
     failures: 0,
     passed: false,
@@ -1147,6 +1153,7 @@ async function execute(
     stderr: scrubText(result.stderr, credentialSecrets()),
     truncated: result.truncated,
     ...(reported.length > 0 ? { failedTests: reported } : {}),
+    ...(found.length > 0 ? { proofScenarios: found } : {}),
     ...(tests
       ? {
           testSelection: storedTestSelection(

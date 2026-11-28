@@ -166,13 +166,14 @@ describe("closeout command runner", () => {
       const check = { ...command("test", ["bun", "test"]), select };
       const lines = [
         'proof-scenario {"name":"merge","ms":1200,"passed":true}',
+        "${'x'.repeat(300_000)}",
         'proof-scenario {"name":"ask","ms":30,"passed":false}',
         "proof-scenario not json",
       ];
       const proof = command("proof", [
         process.execPath,
         "-e",
-        `process.stdout.write(${JSON.stringify(lines.join("\n"))})`,
+        `process.stdout.write(\`${lines.join("\\n")}\`)`,
       ]);
       await run(fx, { items: [check, proof] }, { progress });
       expect(steps.findLast((step) => step.id === "test")!.testSelection).toEqual({

@@ -204,6 +204,7 @@ export type {
 
 export type { PawsCommandRunner, LoggedCommandRequest } from "./run/exec";
 export { CommandWithheldError } from "./run/exec";
+export { storedProofScenarios } from "./run/proof-scenarios";
 export {
   PROBE_TIMEOUT_SECONDS,
   executeProbe,
