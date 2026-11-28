@@ -2,6 +2,7 @@ import {
   deleteMetricMinutesBeforeSteps,
   insertMetricMinutesSteps,
   metricMinutesSteps,
+  pruneHoldIntervalsSteps,
   type Db,
   type MetricMinuteRow,
 } from "../db";
@@ -15,6 +16,7 @@ import {
 export const METRICS_FLUSH_JOB = "metrics.flush";
 export const METRICS_FLUSH_EVERY_MS = 60_000;
 export const METRICS_RETENTION_MS = 14 * 24 * 60 * 60_000;
+export const HOLD_INTERVAL_RETENTION_MS = 30 * 24 * 60 * 60_000;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
@@ -45,6 +47,7 @@ export async function flushMetrics(
     const result = await db.transaction(function* (q) {
       yield* insertMetricMinutesSteps(q, rows);
       const deleted = yield* deleteMetricMinutesBeforeSteps(q, now - METRICS_RETENTION_MS);
+      yield* pruneHoldIntervalsSteps(q, now - HOLD_INTERVAL_RETENTION_MS);
       return { written: rows.length, deleted, rows };
     });
     recorder.release(rows);
