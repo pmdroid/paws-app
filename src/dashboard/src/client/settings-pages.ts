@@ -59,15 +59,9 @@ export const WORKSPACE_PAGES = [
   {
     id: "repositories",
     name: "Repositories",
-    description: "Repository access and local Closeout policies.",
+    description: "Repository access and descriptions.",
 
-    sections: [
-      "GitHub access",
-      "Repository descriptions",
-      "Closeout policy roots",
-      "Comment agents",
-      "Policy root",
-    ],
+    sections: ["GitHub access", "Repository descriptions", "Comment agents"],
   },
   {
     id: "closeout",

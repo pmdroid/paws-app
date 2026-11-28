@@ -61,9 +61,7 @@ beforeEach(() => {
     return Response.json(
       path.endsWith("github-access")
         ? { agentRead: false, mirrors: true }
-        : path.endsWith("closeout")
-          ? { projects: { "owner/repo": { policyRoot: "/policy" } } }
-          : { agents: ["app_1", "app_2"] },
+        : { agents: ["app_1", "app_2"] },
     );
   }) as typeof fetch;
 });
@@ -97,7 +95,6 @@ test("repository settings load and save only editable fields, keeping the restar
     false,
   );
   expect(window.document.querySelector<HTMLInputElement>('[name="mirrors"]')!.checked).toBe(true);
-  expect(window.document.querySelector<HTMLInputElement>('[name="root-0"]')!.value).toBe("/policy");
   window.document.querySelector<HTMLInputElement>('[name="agentRead"]')!.checked = true;
   submit("access");
   await settleReactWork();
@@ -108,32 +105,14 @@ test("repository settings load and save only editable fields, keeping the restar
     csrf: "test-token",
   });
   expect(window.document.body.textContent).toContain("Restart Paws");
-  submit("policies");
-  await settleReactWork();
-  expect(calls.at(-1)?.body).toEqual({ projects: { "owner/repo": { policyRoot: "/policy" } } });
-});
-test("policy roots can be added, removed and cleared", async () => {
-  await mount("repositories");
-  window.document.querySelector<HTMLButtonElement>("[data-add]")!.click();
-  await settleReactWork();
-  window.document.querySelector<HTMLInputElement>('[name="repo-1"]')!.value = "new/repo";
-  window.document.querySelector<HTMLInputElement>('[name="root-1"]')!.value = "/new-policy";
-  window.document.querySelector<HTMLButtonElement>('[data-remove="0"]')!.click();
-  await settleReactWork();
-  submit("policies");
-  await settleReactWork();
-  expect(calls.at(-1)?.body).toEqual({ projects: { "new/repo": { policyRoot: "/new-policy" } } });
-  window.document.querySelector<HTMLButtonElement>('[data-remove="0"]')!.click();
-  await settleReactWork();
-  submit("policies");
-  await settleReactWork();
-  expect(calls.at(-1)?.body).toEqual({ projects: {} });
+  expect(window.document.body.textContent).not.toContain("Closeout policy roots");
+  expect(calls.some((call) => call.path.endsWith("/closeout"))).toBe(false);
 });
 for (const page of ["repositories", "linear"] as const) {
   test(`${page} shows server validation errors and preserves the draft`, async () => {
     await mount(page);
     invalid = true;
-    submit(page === "repositories" ? "policies" : undefined);
+    submit(page === "repositories" ? "access" : undefined);
     await settleReactWork();
     expect(window.document.querySelector('[role="alert"]')?.textContent).toBe(
       "Server says this value is invalid",
@@ -161,7 +140,7 @@ function describe(index: number, text: string) {
   input.form!.dispatchEvent(new window.SubmitEvent("submit", { bubbles: true, cancelable: true }));
 }
 const project = (index: number) =>
-  window.document.querySelectorAll(".settings-project")[1 + index]!.textContent;
+  window.document.querySelectorAll(".settings-project")[index]!.textContent;
 test("repository descriptions show their text and who wrote it", async () => {
   await mount("repositories");
   const text = window.document.body.textContent;

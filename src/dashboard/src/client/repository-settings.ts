@@ -8,7 +8,6 @@ type Access = {
   mirrors: boolean;
   restartRequired?: boolean;
 };
-type Policies = { projects: Record<string, { policyRoot: string }> };
 type Description = {
   repository: string;
   text: string | null;
@@ -24,13 +23,11 @@ export function mountRepositorySettings(engine: string | null): void {
   root.dataset.mounted = "true";
   const linear = root.id === "linear-settings";
   let access: Access = { agentRead: true, mirrors: false };
-  let policies: Policies = { projects: {} };
   let agents: string[] = [];
   let busy = true;
   let loaded = false;
   let error = "";
   let message = "";
-  let rows: [string, string][] = [];
   let descriptions: Description[] | null = null;
   let descriptionsError = "";
   let describing = false;
@@ -76,8 +73,7 @@ export function mountRepositorySettings(engine: string | null): void {
           )
           .join(
             "",
-          )}${access.restartRequired ? '<p role="status">Restart Paws for Closeout policy reads to use the new mirrors setting.</p>' : ""}<button class="btn primary" type="submit" name="section" value="access">Save GitHub access</button></div></section>
-      <section class="settings-section"><div class="settings-label"><h2>Closeout policy roots</h2><p class="sub">Absolute directories on the Paws host, per repository.</p></div><div class="col">${rows.map(([repo, path], i) => `<div class="settings-project"><div class="settings-field"><label for="policy-repo-${i}">Repository</label><input id="policy-repo-${i}" name="repo-${i}" value="${esc(repo)}" placeholder="owner/repo"></div><div class="settings-field"><label for="policy-root-${i}">Policy root</label><input id="policy-root-${i}" name="root-${i}" value="${esc(path)}" placeholder="/path/to/policy"></div><button class="btn" type="button" data-remove="${i}">Remove repository</button></div>`).join("")}${!rows.length ? '<p class="sub">No local policy roots configured.</p>' : ""}<button class="btn" type="button" data-add>Add repository</button><button class="btn primary" type="submit" name="section" value="policies">Save policy roots</button></div></section>`;
+          )}${access.restartRequired ? '<p role="status">Restart Paws for Closeout policy reads to use the new mirrors setting.</p>' : ""}<button class="btn primary" type="submit" name="section" value="access">Save GitHub access</button></div></section>`;
     renderMarkup(
       root,
       `<form><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${loaded ? controls : ""}${loaded && linear ? '<button class="btn primary" type="submit">Save settings</button>' : ""}</fieldset>${busy ? '<p role="status">Loading settings…</p>' : ""}${error ? `<p class="err" role="alert">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</form>${linear ? "" : `<section class="settings-section"><div class="settings-label"><h2>Repository descriptions</h2><p class="sub">Agents see this when they choose which repository to read.</p></div><div class="col">${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : !descriptions ? '<p role="status">Loading descriptions…</p>' : descriptions.length ? descriptions.map(describe).join("") : '<p class="sub">No repositories yet.</p>'}</div></section>`}`,
@@ -91,13 +87,7 @@ export function mountRepositorySettings(engine: string | null): void {
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
-    else {
-      access = { ...access, agentRead: data.has("agentRead"), mirrors: data.has("mirrors") };
-      rows = rows.map((_, i) => [
-        String(data.get(`repo-${i}`) ?? ""),
-        String(data.get(`root-${i}`) ?? ""),
-      ]);
-    }
+    else access = { ...access, agentRead: data.has("agentRead"), mirrors: data.has("mirrors") };
   };
   const changeDescription = async (index: number, text?: string) => {
     const entry = descriptions?.[index];
@@ -138,19 +128,7 @@ export function mountRepositorySettings(engine: string | null): void {
   });
   root.addEventListener("click", (event) => {
     const clear = (event.target as Element).closest<HTMLElement>("[data-description-clear]");
-    if (clear) {
-      void changeDescription(Number(clear.dataset.descriptionClear));
-      return;
-    }
-    if (busy) return;
-    const button = (event.target as Element).closest<HTMLButtonElement>(
-      "[data-add], [data-remove]",
-    );
-    if (!button) return;
-    draft();
-    if (button.hasAttribute("data-add")) rows.push(["", ""]);
-    else rows.splice(Number(button.dataset.remove), 1);
-    paint();
+    if (clear) void changeDescription(Number(clear.dataset.descriptionClear));
   });
   root.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -163,24 +141,15 @@ export function mountRepositorySettings(engine: string | null): void {
     }
     if (busy || !loaded) return;
     draft();
-    const section = (event as SubmitEvent).submitter?.getAttribute("value");
     void run(async () => {
       if (linear)
         agents = (await request<{ agents: string[] }>("/api/settings/linear-comments", { agents }))
           .agents;
-      else if (section === "access")
+      else
         access = await request<Access>("/api/settings/github-access", {
           agentRead: access.agentRead,
           mirrors: access.mirrors,
         });
-      else {
-        if (new Set(rows.map(([repo]) => repo.toLowerCase())).size !== rows.length)
-          throw new Error("Each repository must appear only once.");
-        policies = await request<Policies>("/api/settings/closeout", {
-          projects: Object.fromEntries(rows.map(([repo, policyRoot]) => [repo, { policyRoot }])),
-        });
-        rows = Object.entries(policies.projects).map(([repo, entry]) => [repo, entry.policyRoot]);
-      }
       message = "Settings saved.";
     });
   });
@@ -208,13 +177,7 @@ export function mountRepositorySettings(engine: string | null): void {
   void run(async () => {
     if (linear)
       agents = (await request<{ agents: string[] }>("/api/settings/linear-comments")).agents;
-    else {
-      [access, policies] = await Promise.all([
-        request<Access>("/api/settings/github-access"),
-        request<Policies>("/api/settings/closeout"),
-      ]);
-      rows = Object.entries(policies.projects).map(([repo, entry]) => [repo, entry.policyRoot]);
-    }
+    else access = await request<Access>("/api/settings/github-access");
     loaded = true;
   });
 }
