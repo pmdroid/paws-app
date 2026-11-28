@@ -4773,6 +4773,18 @@ export class Orchestrator {
     assertCurrent: () => Promise<void>,
     assertOwned: () => Promise<void>,
   ): Promise<void> {
+    if (base === head) {
+      const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+      if (current) {
+        const branch = current.branchName || worktreeBranch(current);
+        await this.askNothingToPublish(
+          current,
+          new NothingToPublishError(branch, "the turn ended without commits"),
+          await this.signalForItem(item.id),
+        );
+      }
+      return;
+    }
     if (options.startRound) await this.startCloseoutRound(item, head);
     if (
       (await closeLinkAsksOnHead(
@@ -12445,10 +12457,10 @@ export class Orchestrator {
   private async askNothingToPublish(
     item: WorkItemRecord,
     error: NothingToPublishError,
-    signal: AbortSignal,
+    signal?: AbortSignal,
   ): Promise<MergeStep> {
     this.options.journal?.(`item ${item.linearIdentifier}: ${error.message} (${error.reason})`);
-    const asked = await askMergeHelp(this.store, {
+    const help = {
       itemId: item.id,
       body:
         error instanceof ClosedPullAtHeadError
@@ -12457,9 +12469,31 @@ export class Orchestrator {
       reason: NOTHING_TO_PUBLISH_REASON,
       options: NOTHING_TO_PUBLISH_OPTIONS,
       now: this.now(),
-      session: (current) => this.activitySession(current),
+      session: (current: WorkItemRecord) => this.activitySession(current),
       ask: askSteps,
-    });
+    };
+    const asked =
+      item.state === "running" || item.state === "verifying"
+        ? await this.store.transaction(function* (q) {
+            const current = yield* getWorkItemSteps(q, item.id);
+            const sessionId = current ? help.session(current) : null;
+            if (!current || current.state !== item.state || current.cancelRequested || !sessionId)
+              return false;
+            yield* askSteps(
+              q,
+              {
+                itemId: current.id,
+                runId: current.currentRunId,
+                sessionId,
+                version: current.version,
+              },
+              "ci-help",
+              help.body,
+              { now: help.now, reason: help.reason, options: help.options },
+            );
+            return true;
+          })
+        : await askMergeHelp(this.store, help);
     if (!asked) return { kind: "obsolete" };
     await this.flush(signal);
     return { kind: "asked" };
