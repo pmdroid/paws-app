@@ -16,7 +16,6 @@ import {
   type Job,
   type JobLoop,
 } from "../src/db";
-import type { AcceptedLinearEvent } from "../src/linear";
 import type { Orchestrator } from "../src/loop";
 import {
   INSTALLATION_PERMISSIONS,
@@ -331,41 +330,5 @@ async function squashBranch(
     return (await exec("git", ["-C", tmp, "rev-parse", "HEAD"])).stdout.trim();
   } finally {
     await rm(tmp, { recursive: true, force: true });
-  }
-}
-
-export function linearEvent(
-  action: "created" | "prompted",
-  body: string | null,
-  signal: string | null,
-  issueId: string | null = null,
-): AcceptedLinearEvent {
-  return {
-    dedupeKey: `${action}:${issueId ?? body ?? signal ?? "x"}`,
-    deliveryId: null,
-    source: "webhook",
-    action,
-    sessionId: "ses_1",
-    issueId,
-    activityId: action === "prompted" ? "act-1" : null,
-    actorId: action === "prompted" ? "human-1" : null,
-    body,
-    signal,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
-}
-
-export async function debug(layout: { pawsRoot: string }, db: Db): Promise<string> {
-  try {
-    const jobs = (await listJobs(db)).map(
-      (job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`,
-    );
-    const items = (await listWorkItems(db))
-      .sort((a, b) => a.position - b.position)
-      .map((item) => ({ linear_identifier: item.linearIdentifier, state: item.state }));
-    return JSON.stringify({ paws: layout.pawsRoot, items, jobs });
-  } catch {
-    return "db closed";
   }
 }

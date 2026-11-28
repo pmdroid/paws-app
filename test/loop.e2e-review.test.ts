@@ -5,14 +5,12 @@ import { expect, test } from "bun:test";
 import type { FakeScript } from "../src/acp/testing/script";
 import { createCloseoutGate } from "../src/closeout";
 import { systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher } from "../src/db";
+import { JobLoop, OutboxDispatcher, listJobs, listWorkItems, type Db } from "../src/db";
 import { createFakeGitHub } from "../src/github";
-import { createFakeTracker } from "../src/linear";
+import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {
-  debug,
   githubClient,
-  linearEvent,
   repoLayout,
   stateOfPg as stateOf,
   tickWithRestartsPg as tickWithRestarts,
@@ -151,4 +149,40 @@ for (const review of invalidReviews) {
       await layout.cleanup();
     }
   }, 30_000);
+}
+
+function linearEvent(
+  action: "created" | "prompted",
+  body: string | null,
+  signal: string | null,
+  issueId: string | null = null,
+): AcceptedLinearEvent {
+  return {
+    dedupeKey: `${action}:${issueId ?? body ?? signal ?? "x"}`,
+    deliveryId: null,
+    source: "webhook",
+    action,
+    sessionId: "ses_1",
+    issueId,
+    activityId: action === "prompted" ? "act-1" : null,
+    actorId: action === "prompted" ? "human-1" : null,
+    body,
+    signal,
+    updatedAtMs: Date.now(),
+    payload: "{}",
+  };
+}
+
+async function debug(layout: { pawsRoot: string }, db: Db): Promise<string> {
+  try {
+    const jobs = (await listJobs(db)).map(
+      (job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`,
+    );
+    const items = (await listWorkItems(db))
+      .sort((a, b) => a.position - b.position)
+      .map((item) => ({ linear_identifier: item.linearIdentifier, state: item.state }));
+    return JSON.stringify({ paws: layout.pawsRoot, items, jobs });
+  } catch {
+    return "db closed";
+  }
 }

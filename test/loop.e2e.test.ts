@@ -77,12 +77,10 @@ import {
 } from "../src/loop";
 import {
   CLOSEOUT_POLICY,
-  debug,
   emptyReview,
   gitIdentity,
   githubClient,
   isMergeReadiness,
-  linearEvent,
   repoLayout,
   stateOfPg as stateOf,
   tickWithRestartsPg as tickWithRestarts,
@@ -4366,6 +4364,28 @@ function scriptFor(input: {
   };
 }
 
+function linearEvent(
+  action: "created" | "prompted",
+  body: string | null,
+  signal: string | null,
+  issueId: string | null = null,
+): AcceptedLinearEvent {
+  return {
+    dedupeKey: `${action}:${issueId ?? body ?? signal ?? "x"}`,
+    deliveryId: null,
+    source: "webhook",
+    action,
+    sessionId: "ses_1",
+    issueId,
+    activityId: action === "prompted" ? "act-1" : null,
+    actorId: action === "prompted" ? "human-1" : null,
+    body,
+    signal,
+    updatedAtMs: Date.now(),
+    payload: "{}",
+  };
+}
+
 /** A reviewer turn that reports `findings`. */
 function reviewReporting(findings: Finding[]): FakeScript["steps"] {
   return [
@@ -4455,6 +4475,20 @@ async function delegationMerged(db: Db): Promise<boolean> {
 
 async function branchOf(db: Db, identifier: string): Promise<string> {
   return (await itemOf(db, identifier))?.branchName ?? "";
+}
+
+async function debug(layout: { pawsRoot: string }, db: Db): Promise<string> {
+  try {
+    const jobs = (await listJobs(db)).map(
+      (job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`,
+    );
+    const items = (await listWorkItems(db))
+      .sort((a, b) => a.position - b.position)
+      .map((item) => ({ linear_identifier: item.linearIdentifier, state: item.state }));
+    return JSON.stringify({ paws: layout.pawsRoot, items, jobs });
+  } catch {
+    return "db closed";
+  }
 }
 
 function sourceIdentifier(taskId: string): string {
