@@ -6,6 +6,10 @@ export function branchForIssue(issue: string): string {
   return `paws/${issue}`;
 }
 
+export function ciBranchForIssue(issue: string): string {
+  return `paws-ci/${branchForIssue(issue).slice("paws/".length)}`;
+}
+
 /** Linear closes the issue when the PR body contains this line. */
 export function fixesLine(issue: string): string {
   if (!ISSUE_KEY.test(issue)) throw new Error(`invalid issue key: ${issue}`);

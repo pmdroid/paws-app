@@ -465,6 +465,8 @@ import {
   publishedPullRequestBody,
   storeEvidenceFiles,
   closeStoppedPull,
+  ciBranchForIssue,
+  deleteRemoteBranch,
   deleteHiddenRef,
   fetchUpstreamMain,
   leaveGitHubMergeQueue,
@@ -1132,6 +1134,9 @@ export class Orchestrator {
         ?.revoke(command.itemId)
         .catch((error: unknown) => journalCaught(error, "orchestrator.bus.revoke", command.itemId));
       this.abortItem(command.itemId);
+      void this.deleteCiBranch(command.itemId).catch((error: unknown) =>
+        journalCaught(error, "orchestrator.bus.deleteCiBranch", command.itemId),
+      );
     });
     this.register();
   }
@@ -4705,6 +4710,7 @@ export class Orchestrator {
     await this.store.run((q) =>
       saveCheckpointSteps(q, item.id, { phase: "verifying", baseSha: base, wipCommit: head }),
     );
+    await this.pushCiCandidate(verifying, worktree, head);
     await this.evaluateHead(verifying, worktree, base, head, candidate, {
       fromTurn,
       ...(conflict ? { conflict } : {}),
@@ -7329,6 +7335,64 @@ export class Orchestrator {
     }
   }
 
+  private async ciRepository(item: WorkItemRecord, worktree?: string) {
+    const repository = await this.repositoryForItem(item);
+    const github = repository && this.githubForRepository(repository);
+    if (!repository || !github) return null;
+    const { home, policyRoot } = await this.closeoutHome(item);
+    const repo = worktree ?? (await this.itemHead(item)).repo;
+    if (!existsSync(repo) || (await ciMappings(repo, home, policyRoot)).length === 0) return null;
+    return { repository, github };
+  }
+
+  private async pushCiCandidate(item: WorkItemRecord, worktree: string, head: string) {
+    try {
+      const ci = await this.ciRepository(item, worktree);
+      if (!ci) return;
+      const push = (expected: string | null) =>
+        pushBranch({
+          worktree,
+          ...(this.storedCandidates() ? { candidate: head } : { ref: head }),
+          expected,
+          ci: true,
+          issue: item.linearIdentifier,
+          branchKey: taskBranchKey(item),
+          owner: ci.repository.owner,
+          repo: ci.repository.repo,
+          remoteUrl: ci.repository.remoteUrl,
+          client: ci.github.client,
+          ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
+          ...this.gitHubCredentials(ci.github),
+        });
+      await push(null).catch((error: unknown) => {
+        if (error instanceof BranchMovedError) return push(error.tip);
+        throw error;
+      });
+    } catch (error) {
+      this.options.journal?.(
+        `item ${item.linearIdentifier} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  private async deleteCiBranch(itemId: string): Promise<void> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    if (!item || !["merged", "completed", "cancelled", "failed"].includes(item.state)) return;
+    const ci = await this.ciRepository(item).catch(() => null);
+    if (!ci) return;
+    await deleteRemoteBranch({
+      client: ci.github.client,
+      owner: ci.repository.owner,
+      repo: ci.repository.repo,
+      branch: ciBranchForIssue(taskBranchKey(item)),
+      ...this.gitHubCredentials(ci.github),
+    }).catch((error: unknown) =>
+      journalCaught(error, "orchestrator.deleteCiBranch", item.id, undefined, this.options.journal),
+    );
+  }
+
   private async upstreamMainRef(worktree: string, itemId: string): Promise<string> {
     return git(["-C", worktree, "rev-parse", "--verify", "--quiet", UPSTREAM_MAIN_REF])
       .then(() => UPSTREAM_MAIN_REF)
@@ -7367,6 +7431,7 @@ export class Orchestrator {
       }),
     );
     if (!merged) return;
+    await this.deleteCiBranch(item.id);
     await wakeMergesBehind(this.store, this.now());
     await (this.options.remoteExecution ? removeCandidateRef : removeWorktree)({
       owner: repository.owner,
@@ -8548,6 +8613,7 @@ export class Orchestrator {
     for (const itemId of affected)
       if ((await this.store.run((q) => getConversationSteps(q, itemId))).blocked)
         throw new Error("ACP process cleanup could not be verified");
+    for (const itemId of affected) await this.deleteCiBranch(itemId);
     const failure = joined.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
   }
@@ -9227,6 +9293,7 @@ export class Orchestrator {
         (await this.store.run((q) => runnerWorkHasResultSteps(q, current.currentRunId!)))
       )
         await this.store.run((q) => releaseRunCapacitySteps(q, current.currentRunId!, this.now()));
+      if (failed) await this.deleteCiBranch(current.id);
     } else {
       await this.post(current, "error", text, `fail:${current.id}:${current.version}:${reason}`);
     }

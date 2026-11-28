@@ -61,7 +61,13 @@ export type { GitHubAppOptions, MintedToken } from "./token";
 export { createFetchGitHubClient } from "./client";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
-export { branchForIssue, fixesLine, githubHttpsUrl, pullRequestBody } from "./branch";
+export {
+  branchForIssue,
+  ciBranchForIssue,
+  fixesLine,
+  githubHttpsUrl,
+  pullRequestBody,
+} from "./branch";
 export {
   openPullRequest,
   publishAccepted,
@@ -169,7 +175,7 @@ export {
 export { PUBLICATION_STAGING_FAILURE, usePublicationRepositories } from "./publication";
 export { useGitTempDirectory } from "./temp";
 
-export { closeStoppedPull } from "./stopped";
+export { closeStoppedPull, deleteRemoteBranch } from "./stopped";
 export { deleteHiddenRef } from "./hidden-ref";
 export { mergedPullHeads, readPullMerge, type PullMerge } from "./merged-pulls";
 export {
