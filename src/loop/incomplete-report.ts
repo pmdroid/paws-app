@@ -22,3 +22,7 @@ export function incompleteReport(report: string, skipped: readonly string[]): st
     return "the runner's Closeout report is unreadable";
   }
 }
+
+export function listsNoChecks(report: string): boolean {
+  return incompleteReport(report, []) === "the runner's Closeout listed no checks";
+}

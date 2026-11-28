@@ -668,7 +668,7 @@ import {
 import { ciForRecheck, conflictsAt, type CiRecheck } from "./ci-recheck";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
-import { incompleteReport } from "./incomplete-report";
+import { incompleteReport, listsNoChecks } from "./incomplete-report";
 import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./conflict-checks";
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
 import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
@@ -4779,6 +4779,7 @@ export class Orchestrator {
     assertCurrent: () => Promise<void>,
     assertOwned: () => Promise<void>,
   ): Promise<void> {
+    if (await this.askEmptyAtBase(item, base, head)) return;
     if (options.startRound) await this.startCloseoutRound(item, head);
     if (
       (await closeLinkAsksOnHead(
@@ -4896,9 +4897,26 @@ export class Orchestrator {
           verdict.summary,
           `${item.id}:verdict-after-visual-review:${verdict.result?.head ?? head}`,
         );
+      if (await this.askEmptyAtBase(after, base, head)) return;
       await this.askCloseoutHelp(after, verdict.result, verdict.summary);
       return;
     }
+  }
+
+  private async askEmptyAtBase(item: WorkItemRecord, base: string, head: string): Promise<boolean> {
+    const saved = readSessionCloseout(sessionCloseoutPath(this.options.pawsRoot, itemPathId(item)));
+    if (base !== head || saved?.head !== head || !listsNoChecks(saved.report)) return false;
+    const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+    if (!current) return true;
+    await this.askNothingToPublish(
+      current,
+      new NothingToPublishError(
+        current.branchName || worktreeBranch(current),
+        "the runner's Closeout listed no checks",
+      ),
+      await this.signalForItem(item.id),
+    );
+    return true;
   }
 
   /** Stores the accepted head's non-blocking findings for the Findings page. */
@@ -5458,6 +5476,10 @@ export class Orchestrator {
         ) {
           reason = incompleteReport(result.closeoutReport, skipped)!;
           incomplete += 1;
+          if (input.head === input.base && listsNoChecks(result.closeoutReport)) {
+            writeSessionCloseout(input.sessionPath, head, result.closeoutReport);
+            break;
+          }
           if (incomplete >= 2) break;
         } else {
           writeSessionCloseout(
@@ -12512,10 +12534,10 @@ export class Orchestrator {
   private async askNothingToPublish(
     item: WorkItemRecord,
     error: NothingToPublishError,
-    signal: AbortSignal,
+    signal?: AbortSignal,
   ): Promise<MergeStep> {
     this.options.journal?.(`item ${item.linearIdentifier}: ${error.message} (${error.reason})`);
-    const asked = await askMergeHelp(this.store, {
+    const help = {
       itemId: item.id,
       body:
         error instanceof ClosedPullAtHeadError
@@ -12524,9 +12546,31 @@ export class Orchestrator {
       reason: NOTHING_TO_PUBLISH_REASON,
       options: NOTHING_TO_PUBLISH_OPTIONS,
       now: this.now(),
-      session: (current) => this.activitySession(current),
+      session: (current: WorkItemRecord) => this.activitySession(current),
       ask: askSteps,
-    });
+    };
+    const asked =
+      item.state === "running" || item.state === "verifying"
+        ? await this.store.transaction(function* (q) {
+            const current = yield* getWorkItemSteps(q, item.id);
+            const sessionId = current ? help.session(current) : null;
+            if (!current || current.state !== item.state || current.cancelRequested || !sessionId)
+              return false;
+            yield* askSteps(
+              q,
+              {
+                itemId: current.id,
+                runId: current.currentRunId,
+                sessionId,
+                version: current.version,
+              },
+              "ci-help",
+              help.body,
+              { now: help.now, reason: help.reason, options: help.options },
+            );
+            return true;
+          })
+        : await askMergeHelp(this.store, help);
     if (!asked) return { kind: "obsolete" };
     await this.flush(signal);
     return { kind: "asked" };
