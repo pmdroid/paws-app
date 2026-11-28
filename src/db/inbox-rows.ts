@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, exists, gte, inArray, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Db, type Q, type Steps } from "./db";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
@@ -72,6 +72,185 @@ export function* insertInboxEventSteps(q: Q, row: NewInboxEvent): Steps<boolean>
 
 export async function insertInboxEvent(store: Db, row: NewInboxEvent): Promise<boolean> {
   return store.transaction((q) => insertInboxEventSteps(q, row));
+}
+
+type InboxIdentity = Pick<
+  NewInboxEvent,
+  "dedupeKey" | "source" | "action" | "sessionId" | "issueId" | "activityId" | "signal"
+> & { payload: unknown };
+
+function staleReintake(payload: unknown): boolean {
+  const parsed: unknown = typeof payload === "string" ? JSON.parse(payload) : payload;
+  return (
+    typeof parsed === "object" && parsed !== null && "reason" in parsed && parsed.reason === "stale"
+  );
+}
+
+function duplicateMatch(event: InboxIdentity, other: Q["t"]["inboxEvent"]): SQL | null {
+  if (event.signal === "stop") return null;
+  const { action, source, sessionId, issueId, activityId, dedupeKey } = event;
+  if (action === "created" && issueId !== null && dedupeKey === `issue:${issueId}:intake`)
+    return and(
+      eq(other.action, "created"),
+      eq(other.issueId, issueId),
+      sessionId === null ? undefined : eq(other.sessionId, sessionId),
+      sql`${other.dedupeKey} = 'session:' || ${other.sessionId} || ':created'`,
+    )!;
+  if (
+    action === "created" &&
+    sessionId !== null &&
+    dedupeKey === `session:${sessionId}:created` &&
+    !(source === "poll" && staleReintake(event.payload))
+  )
+    return and(
+      eq(other.action, "created"),
+      eq(other.sessionId, sessionId),
+      sql`${other.dedupeKey} = 'issue:' || ${other.issueId} || ':intake'`,
+    )!;
+  if (action === "prompted" && source === "poll" && dedupeKey === `activity:${activityId}`)
+    return and(eq(other.source, "webhook"), eq(other.activityId, activityId!))!;
+  return null;
+}
+
+function* inboxDuplicateSteps(
+  q: Q,
+  event: InboxIdentity,
+  receivedAt: number | null,
+): Steps<{ dedupeKey: string; handled: number } | null> {
+  const other = q.t.inboxEvent;
+  const match = duplicateMatch(event, other);
+  if (match === null) return null;
+  const earlier =
+    receivedAt === null
+      ? undefined
+      : sql`(${other.receivedAt}, ${other.dedupeKey}) < (${receivedAt}, ${event.dedupeKey})`;
+  const ordered = event.action !== "prompted";
+  const row = yield* q.one(
+    q.orm
+      .select({
+        dedupeKey: sql<string>`COALESCE(${other.mergedInto}, ${other.dedupeKey})`,
+        handled: other.handled,
+      })
+      .from(other)
+      .where(
+        and(
+          match,
+          ne(other.dedupeKey, event.dedupeKey),
+          ordered ? isNull(other.mergedInto) : undefined,
+          ordered ? earlier : undefined,
+        ),
+      )
+      .orderBy(asc(other.receivedAt), asc(other.dedupeKey))
+      .limit(1),
+  );
+  return row ?? null;
+}
+
+export function* commitInboxEventSteps(
+  q: Q,
+  row: NewInboxEvent,
+): Steps<{ inserted: boolean; mergedInto: string | null }> {
+  const e = q.t.inboxEvent;
+  if (duplicateMatch(row, e) !== null)
+    for (const scope of [row.issueId, row.sessionId])
+      if (scope !== null)
+        yield* q.exec(
+          q.orm
+            .select({ lock: sql`pg_advisory_xact_lock(hashtextextended(${`inbox:${scope}`}, 0))` })
+            .from(sql`(SELECT 1) AS lock_scope`),
+        );
+  const survivor = yield* inboxDuplicateSteps(q, row, null);
+  const inserted = yield* q.all(
+    q.orm
+      .insert(e)
+      .values({
+        ...row,
+        payload: jsonFromText(q, row.payload),
+        handled: survivor ? 1 : 0,
+        mergedInto: survivor?.dedupeKey ?? null,
+      })
+      .onConflictDoNothing()
+      .returning({ dedupeKey: e.dedupeKey }),
+  );
+  if (inserted.length === 0) {
+    const delivered =
+      row.deliveryId !== null && (yield* inboxEventByDeliverySteps(q, row.deliveryId)) !== null;
+    if (row.source === "webhook" && !delivered)
+      yield* q.exec(
+        q.orm
+          .update(e)
+          .set({
+            ...foldColumns(q, row),
+            payload: jsonFromText(q, row.payload),
+            source: row.source,
+            deliveryId: row.deliveryId,
+          })
+          .where(and(eq(e.dedupeKey, row.dedupeKey), eq(e.handled, 0), eq(e.source, "poll"))),
+      );
+    return { inserted: false, mergedInto: null };
+  }
+  if (survivor?.handled === 0 && row.action === "created")
+    yield* foldIntoSteps(q, row, survivor.dedupeKey);
+  return { inserted: survivor === null, mergedInto: survivor?.dedupeKey ?? null };
+}
+
+function* foldIntoSteps(q: Q, row: NewInboxEvent, survivor: string) {
+  const e = q.t.inboxEvent;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({
+        ...foldColumns(q, row),
+        payload: sql`${e.payload} || ${jsonFromText(q, row.payload)}`,
+      })
+      .where(and(eq(e.dedupeKey, survivor), eq(e.handled, 0))),
+  );
+}
+
+function foldColumns(q: Q, row: NewInboxEvent) {
+  const e = q.t.inboxEvent;
+  return {
+    body: sql`COALESCE(${row.body}, ${e.body})`,
+    activityId: sql`COALESCE(${row.activityId}, ${e.activityId})`,
+    updatedAtMs: sql`GREATEST(${e.updatedAtMs}, ${row.updatedAtMs})`,
+  };
+}
+
+export async function commitInboxEvent(store: Db, row: NewInboxEvent) {
+  return store.transaction((q) => commitInboxEventSteps(q, row));
+}
+
+export async function queuedDuplicateOf(store: Db, dedupeKey: string): Promise<string | null> {
+  return store.transaction(function* (q) {
+    const e = q.t.inboxEvent;
+    const row = yield* q.one(q.orm.select().from(e).where(eq(e.dedupeKey, dedupeKey)));
+    if (row === undefined) return null;
+    if (row.mergedInto !== null) return row.mergedInto;
+    const survivor = (yield* inboxDuplicateSteps(q, row, row.receivedAt))?.dedupeKey;
+    if (survivor === undefined) return null;
+    if (row.action === "created")
+      yield* foldIntoSteps(q, { ...row, payload: JSON.stringify(row.payload) }, survivor);
+    yield* q.exec(q.orm.update(e).set({ mergedInto: survivor }).where(eq(e.dedupeKey, dedupeKey)));
+    return survivor;
+  });
+}
+
+export async function sessionWebhookSince(
+  store: Db,
+  sessionId: string,
+  sinceMs: number,
+): Promise<boolean> {
+  return store.run(function* (q) {
+    const e = q.t.inboxEvent;
+    const row = yield* q.one(
+      q.orm
+        .select({ dedupeKey: e.dedupeKey })
+        .from(e)
+        .where(and(eq(e.sessionId, sessionId), eq(e.source, "webhook"), gte(e.receivedAt, sinceMs)))
+        .limit(1),
+    );
+    return row !== undefined;
+  });
 }
 
 export function* markInboxEventHandledSteps(q: Q, dedupeKey: string) {
