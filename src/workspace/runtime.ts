@@ -9,7 +9,6 @@ export async function createWorkspaceAccessFromLinear(options: {
   store: Db;
   assignments?: WorkspaceAssignments;
   onboardingReadiness?: OnboardingReadinessReader;
-  createVmAvailable?: () => Promise<boolean>;
   publicUrl: string;
   clientId: string;
   memberships: LinearMembershipReads;
