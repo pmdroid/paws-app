@@ -298,3 +298,38 @@ test("a webhook with the same key as a queued poll sighting replaces its payload
   expect(JSON.parse(row.payload)).toMatchObject({ agentActivity: { id: "a1" } });
   expect(await f.store.sessionWebhookSince("s1", Date.now() - 60_000)).toBe(true);
 });
+
+test("recovery folds a queued duplicate's prompt into its survivor, and a polled prompt matches a later webhook", async () => {
+  const f = await fixture();
+  const at = (event: AcceptedLinearEvent, receivedAt: number) => ({ ...event, receivedAt });
+  const prompted = (id: string): AcceptedLinearEvent => ({
+    ...webhookCreated(),
+    dedupeKey: `activity:${id}`,
+    source: "poll",
+    action: "prompted",
+    deliveryId: null,
+    activityId: id,
+  });
+  const pollIntake: AcceptedLinearEvent = {
+    ...webhookCreated(),
+    dedupeKey: "issue:issue-1:intake",
+    source: "poll",
+    deliveryId: null,
+    activityId: null,
+    body: null,
+    payload: JSON.stringify({ kind: "intake" }),
+  };
+  await insertInboxEvent(f.db, at(prompted("a1"), 1));
+  await insertInboxEvent(f.db, at(prompted("a2"), 1));
+  await insertInboxEvent(f.db, at(pollIntake, 2));
+  await insertInboxEvent(f.db, at(webhookCreated(), 3));
+  expect(await f.store.duplicateOf("session:s1:created")).toBe("issue:issue-1:intake");
+  expect(await f.store.duplicateOf("activity:a1")).toBe("issue:issue-1:intake");
+  expect(await f.store.duplicateOf("activity:a2")).toBeNull();
+  const survivor = (await f.store.get("issue:issue-1:intake"))!;
+  expect(survivor).toMatchObject({ activityId: "a1", body: "Work on PAS-1" });
+  expect(JSON.parse(survivor.payload)).toMatchObject({
+    kind: "intake",
+    agentActivity: { id: "a1" },
+  });
+});

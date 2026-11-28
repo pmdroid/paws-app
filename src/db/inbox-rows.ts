@@ -124,11 +124,22 @@ function* inboxDuplicateSteps(
     receivedAt === null
       ? undefined
       : sql`(${other.receivedAt}, ${other.dedupeKey}) < (${receivedAt}, ${event.dedupeKey})`;
+  const ordered = event.action !== "prompted";
   const row = yield* q.one(
     q.orm
-      .select({ dedupeKey: other.dedupeKey, handled: other.handled })
+      .select({
+        dedupeKey: sql<string>`COALESCE(${other.mergedInto}, ${other.dedupeKey})`,
+        handled: other.handled,
+      })
       .from(other)
-      .where(and(match, ne(other.dedupeKey, event.dedupeKey), isNull(other.mergedInto), earlier))
+      .where(
+        and(
+          match,
+          ne(other.dedupeKey, event.dedupeKey),
+          ordered ? isNull(other.mergedInto) : undefined,
+          ordered ? earlier : undefined,
+        ),
+      )
       .orderBy(asc(other.receivedAt), asc(other.dedupeKey))
       .limit(1),
   );
@@ -179,16 +190,21 @@ export function* commitInboxEventSteps(
     return { inserted: false, mergedInto: null };
   }
   if (survivor?.handled === 0 && row.action === "created")
-    yield* q.exec(
-      q.orm
-        .update(e)
-        .set({
-          ...foldColumns(q, row),
-          payload: sql`${e.payload} || ${jsonFromText(q, row.payload)}`,
-        })
-        .where(eq(e.dedupeKey, survivor.dedupeKey)),
-    );
+    yield* foldIntoSteps(q, row, survivor.dedupeKey);
   return { inserted: survivor === null, mergedInto: survivor?.dedupeKey ?? null };
+}
+
+function* foldIntoSteps(q: Q, row: NewInboxEvent, survivor: string) {
+  const e = q.t.inboxEvent;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({
+        ...foldColumns(q, row),
+        payload: sql`${e.payload} || ${jsonFromText(q, row.payload)}`,
+      })
+      .where(and(eq(e.dedupeKey, survivor), eq(e.handled, 0))),
+  );
 }
 
 function foldColumns(q: Q, row: NewInboxEvent) {
@@ -205,13 +221,15 @@ export async function commitInboxEvent(store: Db, row: NewInboxEvent) {
 }
 
 export async function queuedDuplicateOf(store: Db, dedupeKey: string): Promise<string | null> {
-  return store.run(function* (q) {
+  return store.transaction(function* (q) {
     const e = q.t.inboxEvent;
     const row = yield* q.one(q.orm.select().from(e).where(eq(e.dedupeKey, dedupeKey)));
     if (row === undefined) return null;
-    const survivor =
-      row.mergedInto ?? (yield* inboxDuplicateSteps(q, row, row.receivedAt))?.dedupeKey;
+    if (row.mergedInto !== null) return row.mergedInto;
+    const survivor = (yield* inboxDuplicateSteps(q, row, row.receivedAt))?.dedupeKey;
     if (survivor === undefined) return null;
+    if (row.action === "created")
+      yield* foldIntoSteps(q, { ...row, payload: JSON.stringify(row.payload) }, survivor);
     yield* q.exec(q.orm.update(e).set({ mergedInto: survivor }).where(eq(e.dedupeKey, dedupeKey)));
     return survivor;
   });
