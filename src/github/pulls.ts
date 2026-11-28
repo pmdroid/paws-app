@@ -1,7 +1,7 @@
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
 import { journalCaught } from "../journal";
-import { branchForIssue, githubHttpsUrl, pullRequestBody } from "./branch";
+import { branchForIssue, ciBranchForIssue, githubHttpsUrl, pullRequestBody } from "./branch";
 import { repoApiPath } from "./client";
 import { memberOwnsChangedPath } from "./codeowners";
 import { defaultGitExec, git, gitFailureReason, redact } from "./git";
@@ -29,13 +29,14 @@ export async function pushBranch(
     client?: GitHubClient;
     issue: string;
     branchKey?: string;
+    ci?: boolean;
     owner: string;
     repo: string;
     remoteUrl?: string;
     gitExec?: GitExec;
   } & GitHubCredentialInput,
 ): Promise<{ branch: string; head: string }> {
-  const branch = branchForIssue(input.branchKey ?? input.issue);
+  const branch = (input.ci ? ciBranchForIssue : branchForIssue)(input.branchKey ?? input.issue);
   const url = input.remoteUrl ?? githubHttpsUrl(input.owner, input.repo);
   const gitExec = input.gitExec ?? defaultGitExec();
   const token = await acquireOperationToken(input, "push");

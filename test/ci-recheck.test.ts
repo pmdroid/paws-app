@@ -13,6 +13,7 @@ import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, listJobs, listWorkItems } from "../src/db";
 import {
   createFakeGitHub,
+  defaultGitExec,
   fakeMergeReadiness,
   type FakeCheckContext,
   type GitHubResponse,
@@ -32,6 +33,7 @@ import {
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -105,6 +107,9 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     return { status: 200, body: { state: "open", mergeable: false, head: { sha: head } } };
   };
   const ran: string[] = [];
+  const ciAtCheck: string[] = [];
+  const ciAtRead: Array<[tip: string, head: string]> = [];
+  const deleted: string[] = [];
   const realCommands = closeoutCommands.createCommandRunner;
   const commands = spyOn(closeoutCommands, "createCommandRunner").mockImplementation((options) => {
     const runner = realCommands(options);
@@ -112,6 +117,7 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
       ...runner,
       async runLogged(request) {
         ran.push(`${request.itemId}@${request.expectedHead}`);
+        ciAtCheck.push(`${await ciTip(layout.bare)}@${request.expectedHead}`);
         return runner.runLogged(request);
       },
     };
@@ -138,8 +144,17 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
       privateKeyPem: privateKey as string,
       client: {
         async request(req): Promise<GitHubResponse> {
-          if (isMergeReadiness(req))
-            return ci((req.body as { variables: { head: string } }).variables.head);
+          if (isMergeReadiness(req)) {
+            const { head } = (req.body as { variables: { head: string } }).variables;
+            ciAtRead.push([await ciTip(layout.bare), head]);
+            return ci(head);
+          }
+          if (req.method === "DELETE" && req.path.includes("/git/refs/heads/paws-ci/")) {
+            deleted.push(req.path);
+            const ref = decodeURIComponent(req.path.slice(req.path.indexOf("refs/heads/")));
+            await git(layout.bare, ["update-ref", "-d", ref]);
+            return { status: 204, body: null };
+          }
           if (req.method === "GET" && /\/pulls\/\d+$/.test(req.path)) {
             const conflict = await pull();
             if (conflict) return conflict;
@@ -220,10 +235,111 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     expect(journal, detail).toContain(
       `item ENG-8 re-check at ${second.slice(0, 7)}: CI: \`test (0/2)\` failed. Sent back to the agent, fix 2 of 3.`,
     );
+    expect(ciAtCheck.length, detail).toBeGreaterThan(0);
+    expect(ciAtCheck, detail).toEqual(ciAtCheck.map(() => `${first}@${first}`));
+    expect(ciAtRead, detail).toEqual(ciAtRead.map(([, head]) => [head, head]));
+    expect(new Set(ciAtRead.map(([, head]) => head)).size, detail).toBe(3);
+    expect(deleted.length, detail).toBeGreaterThan(0);
+    expect(await ciTip(layout.bare), detail).toBe("");
     const message = await git(layout.bare, ["log", "-1", "--format=%B", "main"]);
     expect(message, detail).toContain(
       `- test (command): passed attempt 1 — from CI run ${RUNS}/3: \`test (0/2)\` success, \`test (1/2)\` success`,
     );
+  } finally {
+    commands.mockRestore();
+    await orchestrator.shutdown().catch(() => undefined);
+    await close();
+    await layout.cleanup();
+  }
+}, 180_000);
+
+test("a refused paws-ci push is journaled and Closeout still runs its checks locally", async () => {
+  const layout = await repoLayout("paws-ci-refused-");
+  await commitPolicy(layout.bare);
+  const tracker = createFakeTracker([
+    {
+      linearIssueId: "recheck",
+      identifier: "ENG-8",
+      title: "Write ok.txt",
+      description: null,
+      subIssues: [],
+    },
+  ]);
+  const { db, close } = await tempStore();
+  const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
+  const outbox = new OutboxDispatcher(db, systemClock);
+  const ran: string[] = [];
+  const realCommands = closeoutCommands.createCommandRunner;
+  const commands = spyOn(closeoutCommands, "createCommandRunner").mockImplementation((options) => {
+    const runner = realCommands(options);
+    return {
+      ...runner,
+      async runLogged(request) {
+        ran.push(`${request.itemId}@${request.expectedHead}`);
+        return runner.runLogged(request);
+      },
+    };
+  });
+  const journal: string[] = [];
+  const gitExec = defaultGitExec();
+  const orchestrator = attachOrchestrator({
+    store: db,
+    admission: workspaceAdmission(db),
+    jobs,
+    outbox,
+    pawsRoot: layout.pawsRoot,
+    home: layout.home,
+    tracker,
+    repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    retryBaseMs: 10,
+    journal: (line) => journal.push(line),
+    publicationGitExec: async (args, options) => {
+      if (args.includes("push") && args.some((arg) => arg.includes("refs/heads/paws-ci/")))
+        throw new Error("push refused");
+      return gitExec(args, options);
+    },
+    githubForRepository: () => ({
+      appId: "1",
+      installationId: "2",
+      privateKeyPem: privateKey as string,
+      client: githubClient(layout.bare, createFakeGitHub()),
+    }),
+    launch(input) {
+      const steps =
+        input.purpose === "implement"
+          ? [writeOk(input.worktree), { type: "end" as const }]
+          : emptyReview().steps;
+      const scriptPath = path.join(layout.root, `refused-${input.purpose}-${Date.now()}.json`);
+      writeFileSync(
+        scriptPath,
+        JSON.stringify({
+          model: input.role === "reviewer" ? "test-codex-model" : "test-claude-model",
+          steps,
+        }),
+      );
+      return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
+    },
+  });
+  try {
+    await orchestrator.onLinearEvent(linearEvent());
+    await waitFor(
+      async () => {
+        if ((await tickWithRestartsPg(jobs, orchestrator, db)) === null) await outbox.tick();
+        return ["failed", "merged", "awaiting_input"].includes(
+          (await stateOfPg(db, "ENG-8")) ?? "",
+        );
+      },
+      { timeoutMs: 120_000, what: "ENG-8 to settle" },
+    );
+    const detail = JSON.stringify({ ran, journal });
+    expect(await stateOfPg(db, "ENG-8"), detail).toBe("merged");
+    const failed = journal.filter((line) => line.includes("ci_candidate_push_failed"));
+    expect(failed, detail).toHaveLength(1);
+    expect(
+      ran.some((entry) => entry.startsWith("test@")),
+      detail,
+    ).toBe(true);
+    expect(await ciTip(layout.bare), detail).toBe("");
   } finally {
     commands.mockRestore();
     await orchestrator.shutdown().catch(() => undefined);
@@ -243,6 +359,12 @@ async function commitPolicy(bare: string): Promise<void> {
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+}
+
+async function ciTip(bare: string): Promise<string> {
+  return (
+    await git(bare, ["for-each-ref", "--format=%(objectname)", "refs/heads/paws-ci/"])
+  ).trim();
 }
 
 async function git(dir: string, args: string[]): Promise<string> {

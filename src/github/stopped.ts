@@ -42,7 +42,7 @@ export async function closeStoppedPull(input: {
   if (listed.status !== 200 || !Array.isArray(listed.body) || listed.body.length > 1)
     throw new Error("Could not identify the stopped Paws pull request");
   if (listed.body.length === 0) {
-    if (input.deleteBranch) await deleteClosedBranch(input);
+    if (input.deleteBranch) await deleteRemoteBranch(input);
     return false;
   }
   const pull = listed.body[0];
@@ -88,11 +88,21 @@ export async function closeStoppedPull(input: {
     closed.body.state !== "closed"
   )
     throw new Error("Closing the stopped Paws pull request failed");
-  if (input.deleteBranch) await deleteClosedBranch(input);
+  if (input.deleteBranch) await deleteRemoteBranch(input);
   return true;
 }
 
-async function deleteClosedBranch(input: Parameters<typeof closeStoppedPull>[0]): Promise<void> {
+export async function deleteRemoteBranch(input: {
+  client: GitHubClient;
+  owner: string;
+  repo: string;
+  branch: string;
+  tokenProvider?: GitHubTokenProvider;
+  appId?: string;
+  installationId?: string;
+  privateKeyPem?: string;
+  signal?: AbortSignal;
+}): Promise<void> {
   input.signal?.throwIfAborted();
   const deleted = await input.client.request({
     method: "DELETE",
