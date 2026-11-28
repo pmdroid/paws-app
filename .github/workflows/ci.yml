@@ -258,7 +258,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
             --jq '.jobs[] | select(.name != "ci-result") | {name, conclusion}' |
             jq -s --arg sha "$GITHUB_SHA" --argjson run_id "$GITHUB_RUN_ID" --argjson run_attempt "$GITHUB_RUN_ATTEMPT" \
               '{sha: $sha, run_id: $run_id, run_attempt: $run_attempt, jobs: .}' > ci-result.json
@@ -267,6 +267,7 @@ jobs:
         with:
           name: ci-result
           path: ci-result.json
+          overwrite: true
       - name: Require every job to succeed
         env:
           NEEDS: ${{ toJSON(needs) }}
