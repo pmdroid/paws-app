@@ -477,6 +477,28 @@ export const itemHold = pgTable(
   ],
 );
 
+export const itemHoldInterval = pgTable(
+  "item_hold_interval",
+  {
+    id: text().primaryKey(),
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id),
+    reason: text().notNull(),
+    blockers: jsonb().notNull(),
+    files: jsonb().notNull(),
+    startedAt: bigint("started_at", { mode: "number" }).notNull(),
+    endedAt: bigint("ended_at", { mode: "number" }),
+  },
+  (table) => [
+    uniqueIndex("item_hold_interval_open")
+      .on(table.itemId)
+      .where(sql`ended_at IS NULL`),
+    index("item_hold_interval_ended").on(table.endedAt),
+    index("item_hold_interval_started").on(table.startedAt),
+  ],
+);
+
 export const itemContinuation = pgTable(
   "item_continuation",
   {
