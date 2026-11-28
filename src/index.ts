@@ -56,6 +56,7 @@ import {
 import {
   envelopeSubkey,
   importCredentialFile,
+  moveCredentialGrants,
   loadSecretKey,
   readSecretFile,
   storeSecretKeys,
@@ -3301,6 +3302,7 @@ async function withDatabaseSecrets(
       ...(service ? { deleteRetired: { now: Date.now() } } : {}),
     });
     await migrateAgentCredentials(opened.store, secretsDir);
+    await moveCredentialGrants(opened.store, secretsDir);
     return {
       store: opened.store,
       close: async () => {
