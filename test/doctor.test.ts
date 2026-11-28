@@ -106,7 +106,21 @@ test("doctor reports where secrets are read from and fails when the key does not
   expect(doctorChecks(ready).find((item) => item.name === "secrets")).toMatchObject({
     ok: false,
     detail: expect.stringContaining("does not decrypt github-app.pem"),
+    fix: "Set PAWS_SECRET_KEY to the base64 of the .envelope-key these secrets were written with.",
   });
+  ready.facts.secrets.failed = ["linear-oauth.json.pre-reset-x", "github-app.pem"];
+  expect(doctorChecks(ready).find((item) => item.name === "secrets")).not.toHaveProperty("note");
+  ready.facts.secrets.failed = ["linear-oauth.json.pre-reset-x"];
+  const stray = doctorChecks(ready).find((item) => item.name === "secrets");
+  expect(stray).toEqual({
+    name: "secrets",
+    ok: false,
+    note: true,
+    detail:
+      "linear-oauth.json.pre-reset-x in the database secret table aren't Paws secrets and can't be decrypted with the current key",
+    fix: "Remove them: they aren't used.",
+  });
+  expect(formatDoctor([stray!])).toContain("note secrets:");
 });
 
 test("doctor warns about secret files still on disk and names the retired copies", () => {

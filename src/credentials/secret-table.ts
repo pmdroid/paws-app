@@ -133,7 +133,8 @@ function ownedSecretFiles(dir: string): { name: string; path: string }[] {
       if (entry.isDirectory()) return isPrunedSecretFolder(name) ? [] : walk(path);
       if (!entry.isFile() || entry.name.startsWith(".") || entry.name.endsWith(".tmp")) return [];
       if (!isOwnedSecretName(name)) {
-        if (!unowned.has(resolve(path))) journal(`not imported: ${name}`);
+        if (!unowned.has(resolve(path)))
+          journal(`secret file not copied, not a Paws secret name: ${name}`);
         unowned.add(resolve(path));
         return [];
       }
