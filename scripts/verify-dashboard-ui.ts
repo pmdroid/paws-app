@@ -1238,7 +1238,6 @@ try {
       for (const [path, initial] of [
         ["github-access", { agentRead: true, mirrors: false }],
         ["closeout", { projects: { "pmdroid/paws-app": { policyRoot: "/srv/paws/policy" } } }],
-        ["linear-comments", { agents: ["app_kyoto"] }],
       ] as const) {
         let saved: unknown = initial;
         await viewer.route(`**/api/settings/${path}`, async (route) => {
@@ -1267,10 +1266,7 @@ try {
         });
       });
     }
-    for (const [name, heading] of [
-      ["repositories", "Repositories"],
-      ["linear", "Linear"],
-    ] as const) {
+    for (const [name, heading] of [["repositories", "Repositories"]] as const) {
       await visit(admin, width, `settings-${name}`, `/dashboard/workspace/${name}`, heading);
       await expect(admin.locator(`#${name}-settings [role="alert"]`)).toHaveCount(0);
       if (name === "repositories") {
@@ -1283,10 +1279,7 @@ try {
         await admin.locator("#description-0").fill("Paws runs delegated Linear issues.");
         await admin.getByRole("button", { name: "Save description" }).first().click();
         await expect(admin.getByText("Written by an admin")).toBeVisible();
-      } else {
-        await admin.getByLabel("Agents", { exact: true }).fill("app_kyoto\napp_reviewer");
-        await admin.getByRole("button", { name: "Save settings", exact: true }).click();
-        await expect(admin.getByText("Settings saved.", { exact: true })).toBeVisible();
+        await expect(admin.getByText("Comment agents")).toHaveCount(0);
       }
       await admin.screenshot({ path: join(out, `settings-${name}-${width}.png`), fullPage: true });
       await visit(
