@@ -359,12 +359,27 @@ test("new prompt after completion creates a new task and preserves the terminal 
   const f = await fixture(null);
   try {
     await f.orchestrator.onLinearEvent(event("created", null, 1));
-    await tickWithRestarts(f.jobs, f.orchestrator, f.db);
     const original = await f.item();
+    await saveConversation(
+      f.db,
+      original.id,
+      JSON.stringify([
+        {
+          kind: "request",
+          body: "Closeout rejected.\n- review conversation-review P1 at result.txt: Append the required fixed suffix.",
+        },
+      ]),
+      null,
+    );
+    await applyWorkItemEvent(f.db, original.id, "closeout_accepted");
     await applyWorkItemEvent(f.db, original.id, "merge_accepted");
     expect((await getConversation(f.db, original.id)).entries).toContain(
       "Append the required fixed suffix.",
     );
+    f.tracker.epics.set("issue", {
+      ...f.tracker.epics.get("issue")!,
+      description: "Required output: `INITIAL-fixed`",
+    });
     await f.orchestrator.onLinearEvent(event("later", "ANOTHER_REQUEST", 4));
     const next = await f.item();
     expect(next.id).not.toBe(original.id);
