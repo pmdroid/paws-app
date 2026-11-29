@@ -59,7 +59,11 @@ export { ISSUE_VM_SETTINGS_PATH, handleIssueVmSettingsRequest } from "./issue-vm
 export type { IssueVmSettingsOptions } from "./issue-vm";
 export { SPLIT_SETTINGS_PATH, handleSplitSettingsRequest } from "./splits";
 export type { SplitSettingsOptions } from "./splits";
-export { LINEAR_CLIENT_SETTINGS_PATH, handleLinearClientSettingsRequest } from "./linear-client";
+export {
+  LINEAR_CLIENT_SETTINGS_PATH,
+  handleLinearClientSettingsRequest,
+  storedLinearWebhookSecret,
+} from "./linear-client";
 export { RUNNER_VM_KEYS_SETTINGS_PATH, handleRunnerVmKeysSettingsRequest } from "./runner-vm-keys";
 export type { RunnerVmKeysSettingsOptions, VmProviderCheckService } from "./runner-vm-keys";
 export {

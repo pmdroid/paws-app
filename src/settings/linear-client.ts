@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { envSettingRefusal } from "../config";
-import { saveSecrets, secretFileExists } from "../credentials";
+import { ENV_SETTINGS, envSettingRefusal } from "../config";
+import { readSecretFile, saveSecrets, secretFileExists } from "../credentials";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
@@ -64,8 +64,23 @@ export async function handleLinearClientSettingsRequest(
     journalCaught(error, "settings.linearClient.save", null);
     return json({ error: "Saving failed. The previous Linear client stays in use." }, 503);
   }
-  await options.audit("settings.linear_client", "Rotated the Linear client and webhook secret");
+  await options
+    .audit("settings.linear_client", "Rotated the Linear client and webhook secret")
+    .catch((error: unknown) => journalCaught(error, "settings.linearClient.audit", null));
   return json({ rotated: true, restartRequired: true });
+}
+
+export function storedLinearWebhookSecret(
+  home: string,
+  env: Record<string, string | undefined>,
+): string | null {
+  if (env[ENV_SETTINGS.linear.webhookSecret]?.trim()) return null;
+  try {
+    return readSecretFile(join(home, "secrets", "linear-webhook"), false)?.trim() || null;
+  } catch (error) {
+    journalCaught(error, "settings.linearClient.webhookSecret", null);
+    return null;
+  }
 }
 
 async function checkClient(fetchImpl: typeof fetch, form: Record<string, string>) {

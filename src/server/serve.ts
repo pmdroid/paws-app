@@ -89,6 +89,7 @@ import {
   RUNNER_VM_KEYS_SETTINGS_PATH,
   handleLinearClientSettingsRequest,
   LINEAR_CLIENT_SETTINGS_PATH,
+  storedLinearWebhookSecret,
   handleVmProvidersSettingsRequest,
   VM_PROVIDERS_CHECK_PATH,
   VM_PROVIDERS_SETTINGS_PATH,
@@ -1309,7 +1310,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
-      return handleLinearWebhook(request, secrets.linearWebhookSecret, secrets.linearWebhook);
+      const source = secrets.statusEnv ?? process.env;
+      const secret =
+        storedLinearWebhookSecret(loadRuntime(source).env.home, source) ??
+        secrets.linearWebhookSecret;
+      return handleLinearWebhook(request, secret, secrets.linearWebhook);
     }
     return new Response("not found", { status: 404 });
   }

@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { saveSecret, useDatabaseSecrets } from "../src/credentials";
 import { resolveLinearClient } from "../src/onboarding";
+import { startServer } from "../src/server";
 import { handleLinearClientSettingsRequest } from "../src/settings";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
@@ -18,7 +20,11 @@ afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step();
 });
 
-async function instance(env: Record<string, string> = {}, linearError = "invalid_grant") {
+async function instance(
+  env: Record<string, string> = {},
+  linearError = "invalid_grant",
+  auditFails = false,
+) {
   const handle = await tempStore();
   cleanup.push(() => handle.close());
   const home = tempHome();
@@ -44,7 +50,10 @@ async function instance(env: Record<string, string> = {}, linearError = "invalid
         csrfToken: "csrf",
         env,
         role,
-        audit: async (action, subject) => void audits.push(`${action}: ${subject}`),
+        audit: async (action, subject) => {
+          if (auditFails) throw new Error("audit write failed");
+          audits.push(`${action}: ${subject}`);
+        },
         fetch: (async (_input: unknown, init?: RequestInit) => {
           checks.push(new URLSearchParams(String(init?.body)));
           return Response.json({ error: linearError }, { status: 400 });
@@ -59,12 +68,29 @@ async function instance(env: Record<string, string> = {}, linearError = "invalid
     const now = await resolveLinearClient(handle.db, dir);
     return [now.clientId, now.clientSecret, now.webhookSecret];
   };
-  return { db: handle.db, checks, audits, call, stored };
+  return { db: handle.db, home, checks, audits, call, stored };
 }
 
 test("an admin rotation checks the client with Linear and replaces all three values", async () => {
-  const { checks, audits, call, stored } = await instance();
+  const { home, checks, audits, call, stored } = await instance();
+  const server = startServer({
+    hostname: "127.0.0.1",
+    port: 0,
+    webhooks: true,
+    linearWebhookSecret: "old-hook-marker",
+    statusEnv: { PAWS_HOME: home },
+  });
+  cleanup.push(() => server.stop(true));
+  const deliver = async (secret: string) => {
+    const body = JSON.stringify({ webhookTimestamp: Date.now() });
+    const signature = createHmac("sha256", secret).update(body).digest("hex");
+    const headers = { "linear-signature": signature, "linear-delivery": "delivery-1" };
+    const at = `http://127.0.0.1:${server.port}/webhooks/linear`;
+    return (await fetch(at, { method: "POST", headers, body })).status;
+  };
+  expect(await deliver("new-hook-marker")).toBe(401);
   expect(await call()).toBe('200 {"rotated":true,"restartRequired":true}');
+  expect([await deliver("new-hook-marker"), await deliver("old-hook-marker")]).toEqual([500, 401]);
   expect(checks.map((form) => [form.get("client_id"), form.get("client_secret")])).toEqual([
     NEW.slice(0, 2),
   ]);
@@ -95,4 +121,10 @@ test("a member, an environment-set value, or a client Linear refuses changes not
   const rejected = await instance({}, "invalid_client");
   expect(await rejected.call()).toMatch(/^422 .*Linear did not accept the new client/);
   expect([rejected.audits, await rejected.stored()]).toEqual([[], OLD]);
+});
+
+test("an audit failure after the save still reports the committed rotation", async () => {
+  const { call, stored } = await instance({}, "invalid_grant", true);
+  expect(await call()).toBe('200 {"rotated":true,"restartRequired":true}');
+  expect(await stored()).toEqual(NEW);
 });
