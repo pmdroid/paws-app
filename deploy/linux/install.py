@@ -752,7 +752,9 @@ def applying_configure(environ=os.environ):
     if CONFIGURE_OPERATION_ENV in environ:
         return environ[CONFIGURE_OPERATION_ENV] or None
     record = read_pending_configure()
-    return record and record["id"]
+    if record is None or "DPKG_MAINTSCRIPT_NAME" not in environ and record["docker"] != environ.get(DOCKER_ACCESS_ENV, ""):
+        return ""
+    return record["id"]
 
 
 def clear_pending_configure(operation):
@@ -778,8 +780,15 @@ def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
         clear_pending_configure(pending["id"])
 
 
-def defer_configure(docker, version):
-    release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-agents.path"])
+def agents_path_unit(artifact):
+    return read_member(artifact, release.inspect_archive(artifact), "deploy/linux/paws-runner-agents.path", 65536)
+
+
+def defer_configure(docker, version, unit):
+    write_atomic(asset_target("paws-runner-agents.path"), unit, 0o644)
+    release.command(["/usr/bin/systemctl", "daemon-reload"])
+    release.command(["/usr/bin/systemctl", "enable", "--", "paws-runner-agents.path"])
+    release.command(["/usr/bin/systemctl", "restart", "--", "paws-runner-agents.path"])
     with lock_pending_configure():
         write_atomic(pending_configure(), json.dumps({"id": operation_id(), "version": version, "docker": docker}).encode(), 0o600)
     release.command(["/usr/bin/systemctl", "start", "--no-block", "--", "paws-runner-agents.service"])

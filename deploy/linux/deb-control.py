@@ -152,7 +152,7 @@ def configure():
     with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:
         with journal.phase("verify"):
             manifest, artifact, fingerprint = installer.release.verify_release(arguments, pathlib.Path(temporary))
-        defer = lambda: installer.defer_configure(docker, manifest["version"])
+        defer = lambda: installer.defer_configure(docker, manifest["version"], installer.agents_path_unit(artifact))
         if installer.active_executions():
             print(json.dumps(defer()))
             return

@@ -1883,6 +1883,7 @@ class RunnerUpgrade(unittest.TestCase):
             mock.patch.object(installer, "lock_install", lambda: os.open(self.state / "install.lock", os.O_RDWR | os.O_CREAT, 0o600)),
             mock.patch.object(installer, "lock_agents", lambda: os.open(self.state / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)),
             mock.patch.object(installer, "prerequisites", lambda: None),
+            mock.patch.object(installer, "asset_target", lambda name: self.root / "etc/systemd/system" / name),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.2.3", "platform": "linux-x64", "artifactSha256": "0" * 64}, self.artifact, "key")),
             mock.patch.object(installer.release, "verify_mise", lambda content, platform: None),
             mock.patch.object(installer.release, "command", self.systemctl),
@@ -1989,7 +1990,8 @@ class RunnerUpgrade(unittest.TestCase):
         record = json.loads(marker.read_text())
         self.assertRegex(record.pop("id"), "^[0-9A-HJKMNP-TV-Z]{26}$")
         self.assertEqual(record, {"version": "1.2.3", "docker": "grant"})
-        self.assertEqual(self.systemctl.calls[1:], [("enable", "--now", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
+        self.assertEqual(self.systemctl.calls[1:], [("daemon-reload",), ("enable", "--", "paws-runner-agents.path"), ("restart", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
+        self.assertEqual((self.root / "etc/systemd/system/paws-runner-agents.path").read_bytes(), b"synthetic reviewed release file")
         unit = pathlib.Path(sys.argv[1]).with_name("paws-runner-agents.path").read_text().splitlines()
         self.assertIn(f"PathChanged={self.installer.pending_configure()}", unit)
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
@@ -2014,12 +2016,12 @@ class RunnerUpgrade(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             for patch in self.patches(None):
                 stack.enter_context(patch)
-            self.installer.defer_configure("grant", "1.2.3")
+            self.installer.defer_configure("grant", "1.2.3", b"unit")
         first = json.loads(marker.read_text())["id"]
         newer = []
         def during():
             if not newer:
-                self.installer.defer_configure("deny", "1.2.4")
+                self.installer.defer_configure("deny", "1.2.4", b"unit")
                 newer.append(json.loads(marker.read_text())["id"])
         environments = []
         def run(env):
@@ -2032,18 +2034,31 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertEqual(environments, ["grant", "deny"])
         self.assertFalse(marker.exists())
 
+    def test_a_configure_from_an_older_loop_claims_the_pending_record_only_for_its_docker_choice(self):
+        with mock.patch.object(self.installer, "STATE", self.state):
+            (self.state / "configure-pending.json").write_text(json.dumps({"id": "01K00000000000000000000001", "docker": "deny"}))
+            older_loop = {self.installer.DOCKER_ACCESS_ENV: "grant"}
+            self.assertEqual(self.installer.applying_configure(older_loop), "")
+            self.assertEqual(self.installer.applying_configure({self.installer.DOCKER_ACCESS_ENV: "deny"}), "01K00000000000000000000001")
+            self.assertEqual(self.installer.applying_configure({**older_loop, "DPKG_MAINTSCRIPT_NAME": "postinst"}), "01K00000000000000000000001")
+
     def test_an_interrupted_pending_configure_write_leaves_the_previous_record_whole(self):
         marker = self.state / "configure-pending.json"
         with contextlib.ExitStack() as stack:
             for patch in self.patches(None):
                 stack.enter_context(patch)
-            self.installer.defer_configure("grant", "1.2.3")
+            self.installer.defer_configure("grant", "1.2.3", b"unit")
             previous = marker.read_bytes()
-            with mock.patch.object(self.installer.os, "fsync", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-                self.installer.defer_configure("deny", "1.2.4")
+            replace = os.replace
+            def interrupted(source, target):
+                if pathlib.Path(target) == marker:
+                    raise KeyboardInterrupt
+                replace(source, target)
+            with mock.patch.object(self.installer.os, "replace", interrupted), self.assertRaises(KeyboardInterrupt):
+                self.installer.defer_configure("deny", "1.2.4", b"unit")
             self.assertEqual(marker.read_bytes(), previous)
             self.assertEqual(self.installer.read_pending_configure()["docker"], "grant")
-            self.installer.defer_configure("deny", "1.2.4")
+            self.installer.defer_configure("deny", "1.2.4", b"unit")
         self.assertEqual({key: value for key, value in json.loads(marker.read_text()).items() if key != "id"}, {"version": "1.2.4", "docker": "deny"})
         self.assertEqual(sorted(path.name for path in self.state.iterdir() if path.name.startswith(".paws-")), [])
 
@@ -2054,7 +2069,7 @@ class RunnerUpgrade(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
             self.assertEqual(self.configure(prepare_agents), {"installed": False, "pending": True})
         self.assertNotIn("stop", self.systemctl.verbs())
-        self.assertEqual(self.systemctl.calls[-2:], [("enable", "--now", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
+        self.assertEqual(self.systemctl.calls[-4:], [("daemon-reload",), ("enable", "--", "paws-runner-agents.path"), ("restart", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
         self.assertEqual(json.loads((self.state / "configure-pending.json").read_text())["docker"], "grant")
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         self.assertFalse((self.state / "release.json").exists())
