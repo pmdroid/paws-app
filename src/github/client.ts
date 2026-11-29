@@ -84,8 +84,10 @@ async function requestText(
   url: string,
   token: string,
   signal: AbortSignal | undefined,
-  accept: "text" | "diff",
+  accept: "text" | "diff" | "zip",
 ): Promise<GitHubResponse> {
+  const read = (from: Response) =>
+    accept === "zip" ? from.arrayBuffer().then((buffer) => new Uint8Array(buffer)) : from.text();
   const response = await fetchImpl(url, {
     method: "GET",
     headers: {
@@ -103,13 +105,13 @@ async function requestText(
     const target = await fetchImpl(location, { method: "GET", signal });
     return checkedResponse({
       status: target.status,
-      body: await target.text(),
+      body: await read(target),
       retryAfterMs: retryAfterHeaderMs(target.headers.get("retry-after")),
     });
   }
   return checkedResponse({
     status: response.status,
-    body: await response.text(),
+    body: await read(response),
     retryAfterMs: retryAfterHeaderMs(response.headers.get("retry-after")),
   });
 }
