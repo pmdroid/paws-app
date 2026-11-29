@@ -1990,6 +1990,8 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertRegex(record.pop("id"), "^[0-9A-HJKMNP-TV-Z]{26}$")
         self.assertEqual(record, {"version": "1.2.3", "docker": "grant"})
         self.assertEqual(self.systemctl.calls[1:], [("enable", "--now", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
+        unit = pathlib.Path(sys.argv[1]).with_name("paws-runner-agents.path").read_text().splitlines()
+        self.assertIn(f"PathChanged={self.installer.pending_configure()}", unit)
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         environments = []
         def sleep(seconds):
