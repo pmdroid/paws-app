@@ -356,10 +356,7 @@ export class JobLoop {
           .catch((error: unknown) => {
             journalCaught(error, "loop.tick.renewLease", null, `job ${job.id}`);
           })
-          .then(() => this.settlements.get(job.id)?.())
-          .catch((error: unknown) => {
-            journalCaught(error, "loop.tick.settle", null, `job ${job.id}`);
-          });
+          .then(() => this.settlements.get(job.id)?.());
       },
       Math.max(1, Math.min(10_000, leaseMs / 3)),
     );
@@ -433,16 +430,12 @@ export class JobLoop {
       () => undefined,
     );
     this.inflight.add(finished);
-    void finished
-      .finally(() => {
-        this.inflight.delete(finished);
-        if (lane === "any") this.anyInFlight -= 1;
-        else this.controlInFlight -= 1;
-        this.wake();
-      })
-      .catch((error: unknown) => {
-        journalCaught(error, "loop.track", null);
-      });
+    void finished.finally(() => {
+      this.inflight.delete(finished);
+      if (lane === "any") this.anyInFlight -= 1;
+      else this.controlInFlight -= 1;
+      this.wake();
+    });
   }
 
   private noteTick(): void {
