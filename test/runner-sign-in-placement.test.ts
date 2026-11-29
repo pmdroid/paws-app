@@ -347,3 +347,18 @@ test("a Claude review with a setup token needs a runner that passes the token to
     rejected: ["Upgrade this runner to 0.1.110"],
   });
 });
+
+test("placement skips a runner with a pending upgrade and names the version", async () => {
+  const f = await acme();
+  const account = await f.createAccount("Team");
+  for (const id of ["acme-1", "acme-2"]) await f.bind(id, account.id);
+  await seed(f.db, (q) =>
+    q.orm
+      .update(q.t.runnerHostStatus)
+      .set({ upgradingTo: "9.0.0" })
+      .where(eq(q.t.runnerHostStatus.runnerId, "acme-1")),
+  );
+  const { placed, rejected } = await f.place();
+  expect(placed.map((runner) => runner.id)).toEqual(["acme-2"]);
+  expect(rejected).toEqual([{ runnerId: "acme-1", reason: "upgrading to 9.0.0" }]);
+});

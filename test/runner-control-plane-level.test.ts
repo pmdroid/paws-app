@@ -97,7 +97,8 @@ async function withControlPlane(
       if (path === "/v1/heartbeat") {
         const body = (await request.json()) as Record<string, unknown>;
         heartbeats.push(body);
-        if ("healthFailure" in body) return Response.json({ error: "denied" }, { status: 403 });
+        if ("healthFailure" in body || "upgradingTo" in body)
+          return Response.json({ error: "denied" }, { status: 403 });
         return Response.json({ leases: [], fenced: [], protocolLevel: plane.level });
       }
       if (path === "/v1/helper-commands") {
@@ -158,6 +159,18 @@ test("a heartbeat a Paws without health reporting refuses is sent again without 
       expect(heartbeats[1]).toMatchObject({ runnerVersion: "1.4.0" });
     },
     () => ({ runnerVersion: "1.4.0", healthFailure: failure }),
+  );
+}, 30_000);
+
+test("a heartbeat a Paws without upgrade reporting refuses is sent again without it", async () => {
+  await withControlPlane(
+    CONTROL_PLANE_PROTOCOL_LEVEL,
+    async ({ daemon, heartbeats }) => {
+      heartbeats.length = 0;
+      await daemon.heartbeat();
+      expect(heartbeats.map((body) => body.upgradingTo)).toEqual(["1.4.1", undefined]);
+    },
+    () => ({ runnerVersion: "1.4.0", upgradingTo: "1.4.1" }),
   );
 }, 30_000);
 

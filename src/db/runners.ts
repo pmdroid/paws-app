@@ -99,6 +99,7 @@ export type RunnerHostSample = {
   osId?: string;
   osVersion?: string;
   runnerVersion?: string;
+  upgradingTo?: string;
   miseVersion?: string;
   /** Absent when the runner does not report them. */
   strayProcesses?: RunnerStrayProcess[];
@@ -258,6 +259,7 @@ export function* recordRunnerHostStatusSteps(
     osId: sample.osId ?? null,
     osVersion: sample.osVersion ?? null,
     runnerVersion: sample.runnerVersion ?? null,
+    upgradingTo: sample.upgradingTo ?? null,
     miseVersion: sample.miseVersion ?? null,
     strayProcesses: sample.strayProcesses ? JSON.stringify(sample.strayProcesses) : null,
     agentUser: sample.agentUser ?? null,

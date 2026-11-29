@@ -233,6 +233,23 @@ test("a failed health check is kept until a heartbeat reports a passing one", as
   expect((await runner.heartbeat({ healthFailure: "x".repeat(501) }))!.status).toBe(403);
 });
 
+test("a heartbeat stores a pending upgrade until a heartbeat leaves it out", async () => {
+  const runner = await fixture();
+  const upgradingTo = async () =>
+    (
+      await runner.db.run((q) =>
+        q.one(q.orm.select({ to: q.t.runnerHostStatus.upgradingTo }).from(q.t.runnerHostStatus)),
+      )
+    )?.to;
+  expect((await runner.heartbeat({ runnerVersion: "1.4.0", upgradingTo: "1.4.1" }))!.status).toBe(
+    200,
+  );
+  expect(await upgradingTo()).toBe("1.4.1");
+  expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
+  expect(await upgradingTo()).toBeNull();
+  expect((await runner.heartbeat({ upgradingTo: "next" }))!.status).toBe(403);
+});
+
 test("a heartbeat without host fields is still accepted", async () => {
   const runner = await fixture();
   expect((await runner.heartbeat({}))!.status).toBe(200);
@@ -391,10 +408,24 @@ test("mise versions come only from calendar version output", () => {
   expect(miseVersionFromOutput("")).toBeNull();
 });
 
+test("the host sampler reports the version a pending configure names", () => {
+  const root = temporary();
+  const pendingConfigure = join(root, "configure-pending.json");
+  const sampleHost = createRunnerHostSampler({ workRoot: root, pendingConfigure });
+  expect(sampleHost().upgradingTo).toBeUndefined();
+  writeFileSync(pendingConfigure, JSON.stringify({ docker: "", version: "1.4.1" }));
+  expect(sampleHost().upgradingTo).toBe("1.4.1");
+  writeFileSync(pendingConfigure, JSON.stringify({ docker: "" }));
+  expect(sampleHost()).not.toHaveProperty("upgradingTo");
+  writeFileSync(pendingConfigure, "{");
+  expect(sampleHost()).not.toHaveProperty("upgradingTo");
+});
+
 test("the host sampler omits fields it cannot read", () => {
   const root = temporary();
   const sampleHost = createRunnerHostSampler({
     workRoot: join(root, "missing"),
+    pendingConfigure: join(root, "missing"),
     procRoot: join(root, "missing"),
     osRelease: join(root, "missing"),
     executable: join(root, "missing"),

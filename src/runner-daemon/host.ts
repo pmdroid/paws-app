@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   RunnerHostStatusSchema,
@@ -20,6 +20,7 @@ export type RunnerHostSamplerOptions = {
   /** The runner process. Processes of its user outside its tree are reported as strays. */
   rootPid?: number;
   uid?: number;
+  pendingConfigure?: string;
 };
 
 type CpuTicks = { idle: number; total: number };
@@ -66,6 +67,12 @@ export function createRunnerHostSampler(options: RunnerHostSamplerOptions) {
         attempt(() => join(dirname(realpathSync(options.executable ?? process.execPath)), "mise")),
     );
     sample.strayProcesses = attempt(strays);
+    const pending =
+      options.pendingConfigure ?? "/var/lib/paws-runner-install/configure-pending.json";
+    if (existsSync(pending))
+      sample.upgradingTo = attempt(
+        () => (JSON.parse(readFileSync(pending, "utf8")) as { version?: unknown }).version,
+      );
     const kept: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(sample)) {
       const field = RunnerHostStatusSchema.shape[name as keyof typeof RunnerHostStatusSchema.shape];

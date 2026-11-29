@@ -1028,12 +1028,16 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         attempts.unshift({ ...(attempts[0] as object), agentUser: options.agentUser });
       if (conversations !== undefined)
         attempts.unshift({ ...(attempts[0] as object), conversationConcurrency: conversations });
-      if (body.healthFailure !== undefined)
+      if (body.healthFailure !== undefined || body.upgradingTo !== undefined)
         attempts.splice(
           1,
           attempts.length,
           ...attempts.map((attempt) => {
-            const { healthFailure: _, ...rest } = attempt as { healthFailure?: unknown };
+            const {
+              healthFailure: _,
+              upgradingTo: __,
+              ...rest
+            } = attempt as { healthFailure?: unknown; upgradingTo?: unknown };
             return rest;
           }),
         );

@@ -55,6 +55,7 @@ export const RunnerHostStatusSchema = z.strictObject({
   osId: osField.optional(),
   osVersion: osField.optional(),
   runnerVersion: releaseVersion.optional(),
+  upgradingTo: releaseVersion.optional(),
   /** Version of the mise binary shipped next to the runner. */
   miseVersion: miseVersion.optional(),
   strayProcesses: z.array(RunnerStrayProcessSchema).max(20).optional(),

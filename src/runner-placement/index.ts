@@ -21,6 +21,7 @@ export type EligibleRunnerReason =
   | "not-yours"
   | "vm-host"
   | "outdated"
+  | "upgrading"
   | "offline"
   | "paused"
   | "revoked"
@@ -50,6 +51,7 @@ export type EligibleRunner = {
   virtualFinish: number;
   lastUsedAt: number;
   resolvedModel: string | null;
+  upgradingTo?: string | null;
   eligible: boolean;
   reason: EligibleRunnerReason;
 };
@@ -145,7 +147,7 @@ export type RunnerPlacement = {
   previewSteps?(q: Q, input: PlacementRequest): Steps<readonly PlacementCandidate[]>;
   /**
    * Why the person who owns the work has no runner Paws may use, or null when one is eligible
-   * (busy or not) or one of theirs is only offline, paused or outdated.
+   * (busy or not) or one of theirs is only offline, paused, outdated or upgrading.
    */
   setupNeed?(input: PlacementRequest): Promise<RunnerSetupNeed | null>;
   repositoryRefusals?(
