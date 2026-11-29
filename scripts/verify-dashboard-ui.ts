@@ -1032,6 +1032,42 @@ try {
     await admin.screenshot({ path: join(out, `settings-performance-empty-${width}.png`) });
     await admin.unroute("**/api/metrics?**");
     await admin.unroute("**/api/metrics/stages?**");
+    await admin.route("**/api/metrics?**", (route) =>
+      route.fulfill({ json: { step: "hour", from: hours[0], to: Date.now(), series: [] } }),
+    );
+    await admin.route("**/api/metrics/stages?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [1, 2, 3, 4].map((scale) => ({
+            ...{
+              itemId: `item-${scale}`,
+              identifier: `PAS-${200 + scale}`,
+              title: `Item ${scale}`,
+            },
+            state: "running",
+            stagesMs: {
+              ...{ queued: 3 * 60_000 * scale, running: 25 * 60_000 * scale, verifying: 0 },
+              ...{ awaitingInput: 0, mergeQueue: 0 },
+            },
+          })),
+          checks: [],
+        },
+      }),
+    );
+    await visit(
+      admin,
+      width,
+      "settings-performance-partial",
+      "/dashboard/workspace/performance",
+      "Performance",
+    );
+    await expect(admin.locator("[data-perf-section]")).toHaveCount(1);
+    await expect(admin.locator("[data-perf-tile]")).toHaveCount(0);
+    await expect(admin.locator("[data-perf-unavailable]")).toHaveCount(1);
+    await expect(admin.locator('[data-perf-section="work"] a').first()).toBeInViewport();
+    await admin.screenshot({ path: join(out, `settings-performance-partial-view-${width}.png`) });
+    await admin.unroute("**/api/metrics?**");
+    await admin.unroute("**/api/metrics/stages?**");
 
     await admin.route("**/api/settings/agents", (route) =>
       route.fulfill({
