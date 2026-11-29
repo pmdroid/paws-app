@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { envSetting, envSettingRefusal, type EnvSource } from "../config";
-import { openSecretAt, saveSecret } from "../credentials";
-import { readSecretSteps, type Db } from "../db";
+import { openSecretAt, sealSecret } from "../credentials";
+import { readSecretSteps, writeSecretSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
@@ -9,6 +9,7 @@ import { json, localRequest, readJson, sameToken } from "./handler";
 export const LINEAR_WEBHOOK_SECRET_SETTINGS_PATH = "/api/settings/linear-client/webhook-secret";
 
 type LinearWebhookSecretSettingsOptions = {
+  store: Db;
   home: string;
   csrfToken: string;
   env: EnvSource;
@@ -35,7 +36,11 @@ export async function handleLinearWebhookSecretSettingsRequest(
   const value = typeof body?.webhookSecret === "string" ? body.webhookSecret.trim() : "";
   if (!/^\S{1,4096}$/.test(value)) return json({ error: "Enter the new webhook secret." }, 400);
   try {
-    await saveSecret(join(options.home, "secrets", "linear-webhook"), value);
+    const sealed = sealSecret(join(options.home, "secrets"), "linear-webhook", value);
+    await options.store.transaction(function* (q) {
+      const row = yield* readSecretSteps(q, "linear-webhook");
+      yield* writeSecretSteps(q, "linear-webhook", sealed, row?.version ?? null);
+    });
   } catch (error) {
     journalCaught(error, "settings.linearWebhookSecret.save", null);
     return json({ error: "Saving failed. The previous webhook secret stays in use." }, 503);

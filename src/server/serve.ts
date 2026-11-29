@@ -989,6 +989,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     return (await handleLinearWebhookSecretSettingsRequest(request, {
+      store,
       home: loadRuntime(secrets.statusEnv ?? process.env).env.home,
       csrfToken,
       env: secrets.statusEnv ?? process.env,
