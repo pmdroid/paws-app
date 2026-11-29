@@ -618,6 +618,54 @@ test("an older waiter whose last runner slot goes to earlier work does not hold 
   }
 });
 
+test("a waiter whose runner fills during admission does not hold a newer item that has a slot", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const { pair } = await workspaceWithRunners(db);
+    const first = await pair("first", 1, null);
+    const second = await pair("second", 1, null);
+    const third = await pair("third", 1, null);
+    const [one, two, three] = ["src/one.ts", "src/two.ts", "src/three.ts"];
+    await conflicted(db, [one, two, three]);
+    await item(db, "holder", [one, two, three]);
+    await setState(db, "holder", "running");
+    const waiters = [
+      ["v", [one], 2],
+      ["w", [one, two], 3],
+      ["a", [two, three], 5],
+      ["b", [three], 7],
+    ] as const;
+    for (const [index, [id, paths, created]] of waiters.entries()) {
+      await item(db, id, paths, created);
+      expect(await workspaceDispatch(db, { now: NOW + index })).toEqual([]);
+    }
+    await putWorkspaceUser(db, {
+      id: "y",
+      linearUserId: "linear-y",
+      name: "y",
+      email: "y@example.invalid",
+    });
+    await exec(db, sql`UPDATE work_item SET owner_user_id='y' WHERE id='b'`);
+    await item(db, "e", ["src/e.ts"], 1);
+    await item(db, "d", ["src/d.ts"], 6);
+    await setState(db, "holder", "merged");
+    const runnerOf: Record<string, string> = { e: first, v: first, a: first, d: second, w: second };
+    const runners = (itemId: string): ItemRunnerVerdicts => ({
+      repository: "owner/repo",
+      agent: "claude",
+      runners: [{ id: runnerOf[itemId] ?? third, name: itemId, rejection: null, hostConfig: null }],
+    });
+    expect(
+      await workspaceDispatch(db, {
+        now: NOW + 4,
+        itemRunners: (_q: Q, itemId: string) => syncSteps(() => runners(itemId)),
+      }),
+    ).toEqual(["e", "b", "d"]);
+  } finally {
+    await close();
+  }
+});
+
 test("an older waiter whose owner is at its cap does not hold a newer item from another owner", async () => {
   const { db, close } = await tempStore();
   try {
