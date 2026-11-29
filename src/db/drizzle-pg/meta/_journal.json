@@ -428,6 +428,13 @@
       "when": 1795902991985,
       "tag": "0060_inbox_event_merged_into",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1795916297086,
+      "tag": "0061_runner_enrollment_kind",
+      "breakpoints": true
     }
   ]
 }
