@@ -369,7 +369,7 @@ import {
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
 import { startServer } from "./server";
-import { activeAgentFleet, activeRunnerReadiness } from "./settings";
+import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
 import {
   createRetroDispatcher,
   createRetroPreviewHttp,
@@ -1776,7 +1776,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 : Response.json({ error: "Runner control is starting." }, { status: 503 })),
           }),
       port: env.port,
-      linearWebhookSecret: env.linearWebhookSecret,
+      linearWebhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
       githubWebhook: {
         accept: (delivery) => {
           if (delivery.event === "release")

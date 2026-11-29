@@ -8,6 +8,7 @@ export {
   storedSecrets,
   refreshStoredSecrets,
   openSecretAt,
+  sealSecret,
   decodeSecretEnvelope,
   envelopeSubkey,
 } from "./files";
