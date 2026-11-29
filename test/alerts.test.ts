@@ -5,7 +5,13 @@ import {
   readAlerts,
   sharedCheckFailures,
 } from "../src/alerts";
-import { insertInboxEvent, insertMetricMinutesSteps, type Db, type Q } from "../src/db";
+import {
+  insertInboxEvent,
+  insertMetricMinutesSteps,
+  saveItemHolds,
+  type Db,
+  type Q,
+} from "../src/db";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -515,4 +521,51 @@ test("readAlerts raises agent_quota_exhausted until the account's quota row clea
   ]);
   await seed(db, (q) => q.orm.update(q.t.agentAccountHealth).set({ state: "ok" }));
   expect(await ids(db)).toEqual([]);
+});
+
+async function pinnedBacklog(blocked: number, heldMinutes: number) {
+  const db = await store();
+  const items = Array.from({ length: blocked + 2 }, (_, i) => `PAS-${i + 1}`);
+  for (const id of items) await db.run((q) => insertWorkItemSteps(q, id));
+  const pin =
+    "No runner can take acme/app: hetzner-01: run pinned to hetzner-01; box: not available for this placement";
+  await saveItemHolds(
+    db,
+    [
+      { itemId: "PAS-1", reason: "slot", blockers: [pin] },
+      { itemId: "PAS-2", reason: "overlap", blockers: ["PAS-1"], files: ["a.ts"] },
+    ],
+    NOW - 60 * MINUTE,
+  );
+  await saveItemHolds(
+    db,
+    [
+      { itemId: "PAS-1", reason: "slot", blockers: [pin] },
+      { itemId: "PAS-2", reason: "slot", blockers: [pin] },
+      ...items.slice(2).map((itemId) => ({
+        itemId,
+        reason: "overlap" as const,
+        blockers: [items.indexOf(itemId) % 2 ? "PAS-1" : "PAS-2"],
+        files: ["a.ts"],
+      })),
+    ],
+    NOW - heldMinutes * MINUTE,
+  );
+  return (await readAlerts(db, NOW)).filter((alert) => alert.id.startsWith("runner_pinned"));
+}
+
+test("runner_pinned_backlog fires when work pinned to one runner holds 5 items for 30 minutes", async () => {
+  expect(await pinnedBacklog(5, 31)).toEqual([
+    {
+      id: "runner_pinned_backlog:hetzner-01",
+      severity: "warning",
+      title: "Work pinned to hetzner-01 blocks 5 items behind PAS-2",
+      detail:
+        "PAS-2 waits for hetzner-01; 5 queued items have waited behind work pinned there for over 30 minutes.",
+      since: NOW - 31 * MINUTE,
+      count: 5,
+    },
+  ]);
+  expect(await pinnedBacklog(4, 31)).toEqual([]);
+  expect(await pinnedBacklog(5, 29)).toEqual([]);
 });

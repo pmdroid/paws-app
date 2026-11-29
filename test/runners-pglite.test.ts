@@ -19,6 +19,7 @@ import {
   runnerOwnerSteps,
   runnerStandingSteps,
   runnerTargetForRestoreSteps,
+  saveItemHoldsSteps,
   runRunnerAvailabilitySteps,
   runRunnerNameSteps,
   runnerRepositoryListsSteps,
@@ -214,7 +215,27 @@ describePglite((connect) => {
       concurrency: null,
       conversations: null,
       running: [],
+      pinned: 0,
     });
+  });
+
+  test("a runner counts the queued items whose slot hold is pinned to it", async () => {
+    const db = await open();
+    await db.run(function* (q) {
+      yield* insertRunnerSteps(q, "box");
+      for (const id of ["PAS-1", "PAS-2", "PAS-3"]) yield* insertWorkItemSteps(q, id);
+      yield* saveItemHoldsSteps(
+        q,
+        ["PAS-1", "PAS-2", "PAS-3"].map((itemId, index) => ({
+          itemId,
+          reason: "slot",
+          blockers: [`No runner can take acme/app: box: run pinned to ${index ? "box" : "other"}`],
+        })),
+        NOW,
+      );
+    });
+    const [runner] = await db.run((q) => listRunnerOverviewSteps(q, "acme", NOW));
+    expect(runner!.pinned).toBe(2);
   });
 
   test("a pending command makes a runner busy, and only work commands count as run work", async () => {

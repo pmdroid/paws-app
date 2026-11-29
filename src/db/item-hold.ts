@@ -226,3 +226,38 @@ export function* pruneHoldIntervalsSteps(q: Q, before: number): Steps<number> {
   );
   return deleted.length;
 }
+
+export type PinnedHold = {
+  runner: string;
+  identifier: string;
+  blocked: { identifier: string; since: number }[];
+};
+
+export function* pinnedHoldsSteps(q: Q): Steps<PinnedHold[]> {
+  const { itemHold, itemHoldInterval: i, workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        identifier: workItem.linearIdentifier,
+        reason: itemHold.reason,
+        blockers: jsonText(q, itemHold.blockers),
+        since: i.startedAt,
+      })
+      .from(itemHold)
+      .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
+      .leftJoin(i, and(eq(i.itemId, itemHold.itemId), isNull(i.endedAt)))
+      .where(and(isNotNull(itemHold.reason), eq(workItem.state, "queued"))),
+  );
+  const holds = rows.map((row) => ({ ...row, blockers: JSON.parse(row.blockers) as string[] }));
+  return holds.flatMap((hold) => {
+    const runner =
+      hold.reason === "slot"
+        ? /run pinned to (.+?)(?:;|$)/.exec(hold.blockers[0] ?? "")?.[1]
+        : null;
+    if (!runner) return [];
+    const blocked = holds
+      .filter((other) => other !== hold && other.blockers.includes(hold.identifier))
+      .map((other) => ({ identifier: other.identifier, since: Number(other.since ?? 0) }));
+    return [{ runner, identifier: hold.identifier, blocked }];
+  });
+}

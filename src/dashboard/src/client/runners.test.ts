@@ -146,6 +146,15 @@ describe("runner list rows", () => {
     expect(html).toContain('<span class="tag bad">Codex needs sign-in</span>');
     expect(html).toContain("Update available");
     expect(html).toContain('href="/settings/agent-accounts"');
+    expect(html).toContain(
+      '<span class="mono font-semibold text-state-awaiting" data-runner-version-behind title="Older than 1.2.0">1.1.0</span>',
+    );
+  });
+
+  test("a row counts the items pinned to the runner", () => {
+    expect(runnerRowMarkup(runner, row)).not.toContain("pinned here");
+    expect(runnerRowMarkup({ ...runner, pinned: 1 }, row)).toContain("1 item pinned here");
+    expect(runnerRowMarkup({ ...runner, pinned: 3 }, row)).toContain("3 items pinned here");
   });
 
   test("three runners render three table rows and tiles from the loaded list", () => {

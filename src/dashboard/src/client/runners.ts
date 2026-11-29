@@ -57,6 +57,7 @@ export type Runner = {
   /** Coding agent versions the runner reports; older Paws releases do not list them. */
   codingAgents?: RunnerCodingAgent[];
   repositories?: { admin: string[] | null; host: string[] | null };
+  pinned?: number;
 };
 export type RunnerCodingAgent = {
   agent: string;
@@ -670,6 +671,19 @@ function slotGaugeMarkup(runner: Runner): string {
   return `<span class="flex items-center gap-2 whitespace-nowrap" title="${esc(runnerSlotsLabel(runner.running ?? [], slots))}"><span class="flex gap-0.5" aria-hidden="true">${bar}</span><span class="mono">${slots.used}/${slots.total}</span></span>`;
 }
 
+function pinnedMarkup(runner: Runner): string {
+  const pinned = runner.pinned ?? 0;
+  return pinned
+    ? `<p class="mt-1 text-xs text-state-awaiting" data-runner-pinned>${pinned === 1 ? "1 item" : `${pinned} items`} pinned here</p>`
+    : "";
+}
+
+function versionMarkup(runner: Runner, serverVersion: string | null): string {
+  if (!updateAvailable(runner, serverVersion))
+    return `<span class="mono">${esc(runner.version ?? "—")}</span>`;
+  return `<span class="mono font-semibold text-state-awaiting" data-runner-version-behind title="${esc(`Older than ${serverVersion}`)}">${esc(runner.version!)}</span>`;
+}
+
 export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {
   const id = esc(runner.id);
   const { status, agents } = runnerRowTags(runner, view);
@@ -690,7 +704,7 @@ export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {
       : `<a class="flex flex-wrap gap-1.5" href="${esc(routeHref({ view: "settings", page: "agent-accounts" }))}">${tagsMarkup(agents) || '<span class="muted">No agents reported</span>'}</a>`;
   const cell = (body: string) =>
     `<td><div class="flex min-w-36 flex-wrap items-center gap-1.5 [overflow-wrap:normal]">${body}</div></td>`;
-  return `<tr data-runner-row="${id}"><td><div class="min-w-48 [overflow-wrap:normal]"><a class="font-mono text-sm whitespace-nowrap" href="${esc(routeHref({ view: "runners", id: runner.id }))}" data-focus="open:${id}">${esc(runner.name)}</a><div class="mt-1 text-xs text-muted-foreground">${meta}</div>${view.minimumRunnerVersion && runner.status === "active" && runnerOnline(runner, view.now) && (runner.version === null || (compareVersions(runner.version, view.minimumRunnerVersion) ?? -1) < 0) ? `<p class="mt-1 text-xs text-state-awaiting">Upgrade this runner to ${esc(view.minimumRunnerVersion)}</p>` : ""}</div></td>${cell(tagsMarkup(status))}<td>${slotGaugeMarkup(runner)}</td>${cell(agentCell)}<td><span class="mono">${esc(runner.version ?? "—")}</span></td></tr>`;
+  return `<tr data-runner-row="${id}"><td><div class="min-w-48 [overflow-wrap:normal]"><a class="font-mono text-sm whitespace-nowrap" href="${esc(routeHref({ view: "runners", id: runner.id }))}" data-focus="open:${id}">${esc(runner.name)}</a><div class="mt-1 text-xs text-muted-foreground">${meta}</div>${view.minimumRunnerVersion && runner.status === "active" && runnerOnline(runner, view.now) && (runner.version === null || (compareVersions(runner.version, view.minimumRunnerVersion) ?? -1) < 0) ? `<p class="mt-1 text-xs text-state-awaiting">Upgrade this runner to ${esc(view.minimumRunnerVersion)}</p>` : ""}${pinnedMarkup(runner)}</div></td>${cell(tagsMarkup(status))}<td>${slotGaugeMarkup(runner)}</td>${cell(agentCell)}<td>${versionMarkup(runner, view.serverVersion)}</td></tr>`;
 }
 
 /** Online, slots in use and runners that need attention, from the loaded list alone. */
@@ -1277,6 +1291,7 @@ export function runnerDetailMarkup(
   const os = [runner.os?.id, runner.os?.version].filter(Boolean).join(" ");
   const meta = [
     runner.version ? `Runner ${runner.version}` : "Version not reported",
+    runner.pinned ? `${runner.pinned === 1 ? "1 item" : `${runner.pinned} items`} pinned here` : "",
     os || "OS not reported",
     metrics ? `Seen ${updatedLabel(metrics.reportedAt, view.now)}` : "Never seen",
     runner.agentUser

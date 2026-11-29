@@ -37,6 +37,7 @@ import { listSkillsSteps, runnerSkillStatesSteps, type RunnerSkillView } from ".
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
 import { listRunnerAgentsSteps, type RunnerAgentView } from "./runner-agents";
 import { runnerRepositoryListsSteps, type RunnerRepositoryLists } from "./runner-repositories";
+import { pinnedHoldsSteps } from "./item-hold";
 
 export type RunnerRecord = {
   id: string;
@@ -151,6 +152,7 @@ type RunnerOverview = RunnerRecord & {
   /** Coding agent versions as last reported, and the version asked for from the Runners page. */
   codingAgents: RunnerAgentView[];
   repositories: RunnerRepositoryLists;
+  pinned: number;
 };
 
 type RunnerSessionPhase = "working" | "closeout" | "fixing" | "merging";
@@ -367,6 +369,7 @@ export function* listRunnerOverviewSteps(
   const cutoff = runnerLeaseCutoff(now);
   const sessions = yield* listRunnerSessionsSteps(q, workspaceId, now);
   const pins = yield* listSkillsSteps(q);
+  const pinnedHolds = yield* pinnedHoldsSteps(q);
   const conversations = yield* conversationsInUseSteps(
     q,
     (yield* listRunnersSteps(q, workspaceId)).map((entry) => entry.id),
@@ -525,6 +528,7 @@ export function* listRunnerOverviewSteps(
       runtimes: yield* listRunnerRuntimesSteps(q, row.id),
       codingAgents: yield* listRunnerAgentsSteps(q, row.id),
       repositories: yield* runnerRepositoryListsSteps(q, row.id),
+      pinned: pinnedHolds.filter((hold) => hold.runner === row.name).length,
     });
   return overview;
 }
