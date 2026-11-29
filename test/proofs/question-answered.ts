@@ -67,9 +67,10 @@ export default {
         "bun",
         "test",
         "test/runner-handover-resume.test.ts",
+        "test/question-lifecycle.test.ts",
         "--timeout=20000",
         "--test-name-pattern",
-        "^replayed questions attach to the open answer without asking or cancelling again$",
+        "^replayed questions attach to the open answer without asking or cancelling again$|^cancellation cleans link asks",
       ],
       { stdout: "pipe", stderr: "pipe" },
     );
