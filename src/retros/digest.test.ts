@@ -23,6 +23,7 @@ import {
   collectRetroDigest,
   redactRetroText,
   boundRetroTranscripts,
+  RETRO_PROMPT_DIGEST_CHARS,
   type RetroDigest,
   type RetroTranscriptReader,
 } from "./index";
@@ -218,6 +219,7 @@ function stepRow(
   command: string,
   ordinal: number,
   finishedAt: number,
+  extra: { durationMs?: number; attempt?: number; testSelection?: unknown } = {},
 ) {
   return q.orm.insert(q.t.closeoutStep).values({
     progressId,
@@ -225,10 +227,12 @@ function stepRow(
     kind: "command",
     state,
     command,
-    attempt: 1,
+    attempt: extra.attempt ?? 1,
     ordinal,
     exitCode: state === "failed" ? 1 : 0,
     finishedAt,
+    durationMs: extra.durationMs ?? null,
+    testSelection: extra.testSelection ?? null,
   });
 }
 
@@ -744,6 +748,123 @@ describe("evidence quality", () => {
     expect(redactRetroText("password=hunter22 Bearer abcdefghijklmnop")).toBe(
       "password=[redacted] Bearer [redacted]",
     );
+  });
+});
+
+describe("Closeout check timings", () => {
+  const selection = (mode: string, selected: number, reasons: string[]) =>
+    ({ mode, reasons, selected, base: "b" }) as const;
+  const stats = (step: string, runs: number, ms: (number | null)[], failures: number) => {
+    const [medianMs, p90Ms, totalMs] = ms;
+    return { step, runs, medianMs, p90Ms, totalMs, timeouts: 0, failures };
+  };
+
+  test("a full and a 30-file test run give per-check stats and only the full one is broad", async () => {
+    const { db, root } = await world();
+    const full = await item(db, "PAS-1", { createdAt: at(0) });
+    const narrow = await item(db, "PAS-2", { createdAt: at(0) });
+    const reasons = ["scripts/ changed", "package.json changed", "a shared file changed", "more"];
+    await seed(
+      db,
+      (q) => progressRow(q, "p1", full, "h1", at(0, 1)),
+      (q) => progressRow(q, "p2", narrow, "h2", at(0, 1)),
+      (q) =>
+        stepRow(q, "p1", "test", "passed", "bun test", 1, at(0, 2), {
+          durationMs: 600_000,
+          testSelection: json(db, selection("full", 0, reasons)),
+        }),
+      (q) => stepRow(q, "p1", "lint", "passed", "bun lint", 2, at(0, 2), { durationMs: 1_000 }),
+      (q) =>
+        stepRow(q, "p2", "test", "failed", "bun test", 1, at(0, 3), {
+          durationMs: 60_000,
+          attempt: 2,
+          testSelection: json(db, selection("selected", 30, ["direct"])),
+        }),
+    );
+    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    expect(digest.version).toBe(2);
+    expect(digest.closeout!.windows).toEqual([
+      {
+        repository: REPO,
+        checks: [
+          stats("test", 2, [60_000, 600_000, 660_000], 1),
+          stats("lint", 1, [1_000, 1_000, 1_000], 0),
+        ],
+        broadTests: [
+          {
+            identifier: "PAS-1",
+            step: "test",
+            durationMs: 600_000,
+            selectionMode: "full",
+            selectedCount: 0,
+            reasons: reasons.slice(0, 3),
+          },
+        ],
+      },
+    ]);
+    expect(digest.counts.failedChecks.evidenceIds).toEqual(["closeout_step:p2/test"]);
+    expect(
+      digest.records.find((r) => r.evidenceId === "closeout_step:p2/test")!.attributes,
+    ).toMatchObject({
+      durationMs: 60_000,
+      attempt: 2,
+      selectionMode: "selected",
+      selectedCount: 30,
+      selectionReasons: ["direct"],
+    });
+    expect(boundRetroDigest(digest).text).toContain(JSON.stringify(digest.closeout));
+  });
+
+  test("an older step row without timings or a test selection gives nulls", async () => {
+    const { db, root } = await world();
+    const id = await item(db, "PAS-1", { createdAt: at(0) });
+    await seed(
+      db,
+      (q) => progressRow(q, "p1", id, "h1", at(0, 1)),
+      (q) => stepRow(q, "p1", "test", "failed", "bun test", 1, at(0, 2)),
+    );
+    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    expect(digest.records.find((r) => r.sourceKind === "check")!.attributes).toMatchObject({
+      durationMs: null,
+      attempt: 1,
+      selectionMode: null,
+      selectedCount: null,
+      selectionReasons: null,
+    });
+    expect(digest.closeout!.windows[0]!.checks).toEqual([stats("test", 1, [null, null, 0], 1)]);
+    expect(digest.closeout!.windows[0]!.broadTests).toEqual([]);
+  });
+
+  test("500 checks keep the block and the prompt under their caps", async () => {
+    const { db, root } = await world();
+    const id = await item(db, "PAS-1", { createdAt: at(0) });
+    await seed(
+      db,
+      (q) => progressRow(q, "p1", id, "h1", at(0, 1)),
+      (q) =>
+        q.orm.insert(q.t.closeoutStep).values(
+          Array.from({ length: 500 }, (_, index) => ({
+            progressId: "p1",
+            stepId: index < 20 ? `test-${index}` : `check-${index}`,
+            kind: "command",
+            state: index % 2 === 0 ? "failed" : "passed",
+            command: "bun run check",
+            attempt: 1,
+            ordinal: index,
+            exitCode: index % 2 === 0 ? 1 : 0,
+            finishedAt: at(0, 2 + index),
+            durationMs: (index + 1) * 1_000,
+            testSelection:
+              index < 20 ? json(db, selection("full", 0, ["x".repeat(300), "y", "z"])) : null,
+          })),
+        ),
+    );
+    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const block = digest.closeout!;
+    expect(JSON.stringify(block).length).toBeLessThanOrEqual(6_000);
+    expect(block.omitted).toBeGreaterThan(0);
+    expect(block.windows[0]!.checks[0]!.step).toBe("check-499");
+    expect(boundRetroDigest(digest).text.length).toBeLessThanOrEqual(RETRO_PROMPT_DIGEST_CHARS);
   });
 });
 
