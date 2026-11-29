@@ -2,6 +2,7 @@ export {
   readSecretFile,
   writeSecretFile,
   saveSecret,
+  saveSecrets,
   removeSecret,
   secretFileExists,
   uncopiedSecretFile,

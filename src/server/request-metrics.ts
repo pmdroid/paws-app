@@ -18,7 +18,7 @@ const ROUTES = `
 /api/settings/github-access /api/settings/storage /api/settings/closeout-summary
 /api/settings/repository-descriptions /api/settings/issue-vm/members
 /api/settings/issue-vm/grants /api/settings/issue-vm/spend /api/settings/issue-vm/grants/:id
-/api/settings/runner-vm-keys
+/api/settings/runner-vm-keys /api/settings/linear-client
 /api/settings/vm-providers /api/settings/vm-providers/check /api/settings/doctor
 /api/settings/storage/check /api/settings/telemetry /api/settings/telemetry/check
 /api/metrics /api/metrics/stages /api/alerts /api/settings/storage-usage /api/settings/storage-usage/refresh

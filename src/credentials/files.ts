@@ -24,6 +24,7 @@ export type SecretTable = {
   rows: Map<string, string>;
   files: ReadonlySet<string>;
   write(name: string, ciphertext: string | null, exclusive: boolean): Promise<void>;
+  writeAll(rows: { name: string; ciphertext: string }[]): Promise<void>;
 };
 
 let table: SecretTable | null = null;
@@ -86,6 +87,19 @@ export async function saveSecret(path: string, value: string, exclusive = false)
   await store.write(name, ciphertext, exclusive);
   store.rows.set(name, ciphertext);
   return true;
+}
+
+export async function saveSecrets(values: { path: string; value: string }[]): Promise<void> {
+  const names = values.map(({ path }) => tableName(path));
+  if (table === null || names.some((name) => name === null))
+    throw new Error("Paws saves these secrets together only in the database secret table.");
+  const store = table;
+  const rows = values.map(({ path, value }, index) => ({
+    name: names[index]!,
+    ciphertext: sealSecret(dirname(path), basename(path), value),
+  }));
+  await store.writeAll(rows);
+  for (const row of rows) store.rows.set(row.name, row.ciphertext);
 }
 
 export async function removeSecret(path: string): Promise<void> {
