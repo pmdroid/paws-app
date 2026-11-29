@@ -116,9 +116,10 @@ export function reviewHold(
 export async function feedbackHold(
   merge: MergeContext,
   payload: unknown,
+  pending?: boolean,
 ): Promise<MergeStep | null> {
   const { store, item, caps } = merge;
-  if (!(await store.run((q) => feedbackPendingSteps(q, item.id)))) return null;
+  if (!(pending ?? (await store.run((q) => feedbackPendingSteps(q, item.id))))) return null;
   const pull = await store.run((q) => getItemPullRequestSteps(q, item.id));
   const head = ciWaitVerification(payload)?.head ?? item.checkpoint?.wipCommit;
   if (pull !== null && head) await observeHeldCi(merge, { number: pull.pullNumber, head });
@@ -234,10 +235,12 @@ export async function observeHeldCi(
 
 /** Whether the merge call must not be made now: stopped, artifacts missing, or a review pending. */
 export async function mergeHeld({ store, item, caps }: MergeContext): Promise<boolean> {
+  const stoppedSteps = caps.stoppedSteps;
   return (
-    (await caps.stopped()) ||
+    (!stoppedSteps && (await caps.stopped())) ||
     (await store.run(function* (q): Steps<boolean> {
       return (
+        (stoppedSteps !== undefined && (yield* stoppedSteps(q))) ||
         (yield* mergeStopRequestedSteps(q, item.id)) ||
         !(yield* artifactPublicationReadySteps(q, item.id)) ||
         (yield* feedbackPendingSteps(q, item.id))
@@ -246,7 +249,7 @@ export async function mergeHeld({ store, item, caps }: MergeContext): Promise<bo
   );
 }
 
-function* feedbackPendingSteps(q: Q, itemId: string): Steps<boolean> {
+export function* feedbackPendingSteps(q: Q, itemId: string): Steps<boolean> {
   return (
     (yield* pullFeedbackPendingSteps(q, itemId)) ||
     (yield* pendingLinearCommentsSteps(q, itemId)).length > 0
@@ -276,6 +279,7 @@ export type OrderCapabilities = {
   ask: MergeAsk;
   now(): number;
   stopped(): Promise<boolean>;
+  stoppedSteps?(q: Q): Steps<boolean>;
   session(item: WorkItemRecord): string | null;
   /** Fetch main into the item's worktree. Main's commit, or null without a worktree. */
   fetchMain(item: WorkItemRecord): Promise<string | null>;

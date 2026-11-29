@@ -56,6 +56,7 @@ import {
   ciRoundAsync,
   ciRoundSteps,
   feedbackHold,
+  feedbackPendingSteps,
   mergeHeld,
   mergeQueueTurn,
   mergeThroughGitHubQueue,
@@ -222,7 +223,10 @@ export async function advanceMerge(
   input: { itemId: string; payload: unknown; jobId: number },
   caps: MergeCapabilities,
 ): Promise<MergeStep> {
-  const item = await store.run((q) => getWorkItemSteps(q, input.itemId));
+  const { item, confirmed } = await store.run(function* (q) {
+    const item = yield* getWorkItemSteps(q, input.itemId);
+    return { item, confirmed: item && (yield* getConfirmedRemoteMergeSteps(q, item.id)) };
+  });
   if (
     item === null ||
     item.state === "cancelled" ||
@@ -230,7 +234,7 @@ export async function advanceMerge(
     item.state === "completed"
   )
     return { kind: "obsolete" };
-  if (await store.run((q) => getConfirmedRemoteMergeSteps(q, item.id))) {
+  if (confirmed) {
     await store.run((q) => endMergeCallSteps(q, item.id));
     await completeMerged(store, item, caps);
     return { kind: "obsolete" };
@@ -238,14 +242,21 @@ export async function advanceMerge(
   // A pull request merged by hand on GitHub merges the item: publishing again would open another.
   const outside = await mergedOutsideLane(store, item, caps);
   if (outside) return outside;
-  if (await store.run((q) => mergeCallInFlightSteps(q, item.id))) {
+  const gates = await store.run(function* (q) {
+    return {
+      inFlight: yield* mergeCallInFlightSteps(q, item.id),
+      feedback: yield* feedbackPendingSteps(q, item.id),
+      blockers: yield* caps.dependencyHold(q, item.id),
+    };
+  });
+  if (gates.inFlight) {
     await reverifyAfterRestart(store, item, input.jobId, caps.now());
     return { kind: "returned" };
   }
   const merge: MergeContext = { store, item, caps };
-  const held = await feedbackHold(merge, input.payload);
+  const held = await feedbackHold(merge, input.payload, gates.feedback);
   if (held) return held;
-  const waiting = await dependencyWait(store, item, caps);
+  const waiting = await dependencyWait(store, item, caps, gates.feedback ? undefined : gates);
   if (waiting) return waiting;
   const early = await reviewBeforePublish(merge, caps);
   if (early) return early;
@@ -418,10 +429,13 @@ export async function advanceMerge(
     base: result?.base ?? null,
     files: result?.conflictFiles ?? null,
   };
-  const rebaseBudget = await store.run((q) =>
-    rebaseBudgetForSteps(q, item.id, conflict, caps.now()),
-  );
-  const ciFixes = await store.run((q) => fixRoundsSteps(q, item.id));
+  const now = caps.now();
+  const { rebaseBudget, ciFixes } = await store.run(function* (q) {
+    return {
+      rebaseBudget: yield* rebaseBudgetForSteps(q, item.id, conflict, now),
+      ciFixes: yield* fixRoundsSteps(q, item.id),
+    };
+  });
   const { step, leaveQueue } = serialMergeStep({
     turn,
     queued,
@@ -431,8 +445,10 @@ export async function advanceMerge(
     ciFixLimit,
   });
   if (leaveQueue) {
-    await store.run((q) => leaveMergeQueueSteps(q, item.id));
-    await store.run((q) => wakeMergesBehindSteps(q, caps.now()));
+    await store.run(function* (q) {
+      yield* leaveMergeQueueSteps(q, item.id);
+      yield* wakeMergesBehindSteps(q, caps.now());
+    });
   }
   // The pushed head carries the acceptance whatever happens to this turn next.
   const acceptedHead = (await store.run((q) => getWorkItemSteps(q, item.id)))?.acceptedHead ?? null;
@@ -452,8 +468,10 @@ export async function advanceMerge(
     // GitHub runs no CI on a conflicting pull request: send it back instead of waiting forever.
     const returned = await waitConflict(merge, pull.number, { for: "CI", main: turn.pull.base });
     if (returned === null) return step;
-    await store.run((q) => leaveMergeQueueSteps(q, item.id));
-    await store.run((q) => wakeMergesBehindSteps(q, caps.now()));
+    await store.run(function* (q) {
+      yield* leaveMergeQueueSteps(q, item.id);
+      yield* wakeMergesBehindSteps(q, caps.now());
+    });
     return returned;
   }
   if (turn.kind === "merged") {
@@ -911,8 +929,9 @@ async function dependencyWait(
   store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
+  read?: { blockers: readonly string[] | null },
 ): Promise<MergeStep | null> {
-  const blockers = await store.run((q) => caps.dependencyHold(q, item.id));
+  const blockers = read ? read.blockers : await store.run((q) => caps.dependencyHold(q, item.id));
   if (blockers === null) return null;
   const what = blockers.length ? blockers.join(", ") : "a blocking issue";
   const message = `${item.linearIdentifier}: waiting for ${what}`;
@@ -955,20 +974,19 @@ async function mergeFacts(
   risk: { head: string; approval: RiskApproval },
 ): Promise<MergeFacts> {
   const policy = read !== null && !("ok" in read) ? read : null;
-  const acceptedHead = (await store.run((q) => getWorkItemSteps(q, itemId)))?.acceptedHead ?? null;
-  const accepted =
-    acceptedHead === null
-      ? null
-      : await store.run((q) => closeoutPolicyDigestsSteps(q, itemId, acceptedHead));
+  const { acceptedHead, accepted, carried, headVerdict } = await store.run(function* (q) {
+    const acceptedHead = (yield* getWorkItemSteps(q, itemId))?.acceptedHead ?? null;
+    const accepted =
+      acceptedHead === null ? null : yield* closeoutPolicyDigestsSteps(q, itemId, acceptedHead);
+    const carried =
+      mainMoved !== "closeout" &&
+      acceptedHead !== null &&
+      acceptedHead !== pull.head &&
+      (yield* carriedAcceptForSteps(q, itemId, pull.head)) === acceptedHead;
+    const headVerdict = carried ? yield* closeoutPolicyDigestsSteps(q, itemId, pull.head) : null;
+    return { acceptedHead, accepted, carried, headVerdict };
+  });
   const { readiness } = pull;
-  const carried =
-    mainMoved !== "closeout" &&
-    acceptedHead !== null &&
-    acceptedHead !== pull.head &&
-    (await store.run((q) => carriedAcceptForSteps(q, itemId, pull.head))) === acceptedHead;
-  const headVerdict = carried
-    ? await store.run((q) => closeoutPolicyDigestsSteps(q, itemId, pull.head))
-    : null;
   return {
     head: pull.head,
     headMoved: readiness.outcome === "sha_moved",
