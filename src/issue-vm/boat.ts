@@ -50,7 +50,7 @@ export type BoatIssueVmOptions = {
 export type BoatIssueVmCreate = {
   name: string;
   key: string;
-  snapshot: string;
+  snapshot: string | null;
   size: ExeDevVmSize;
   mintToken: () => Promise<string>;
 };
@@ -143,7 +143,10 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
     async create(input) {
       const key = await queueKey();
       const created = await queue.start(key, () =>
-        boat.createVm(input.name, input.size, { key: input.key, from: input.snapshot }),
+        boat.createVm(input.name, input.size, {
+          key: input.key,
+          ...(input.snapshot === null ? {} : { from: input.snapshot }),
+        }),
       );
       await options.remember(input.name, created.id);
       await resume(input.name, options.readyMs ?? 120_000);

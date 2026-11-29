@@ -6,7 +6,7 @@ import type { IssueVmDriver, IssueVmFound } from "./lifecycle";
 export type ProviderIssueVmCreate = {
   name: string;
   key: string;
-  snapshot: string;
+  snapshot: string | null;
   size: { cpu?: number; memoryGb?: number };
   mintToken: () => Promise<string>;
 };
@@ -21,7 +21,7 @@ export type ProviderIssueVms = {
 export type IssueVmDriverOptions = {
   store: Db;
   getVm(name: string): Promise<ProviderVm>;
-  snapshot: (id: string) => string | Promise<string>;
+  snapshot: (id: string) => string | null | Promise<string | null>;
   vmSizes: () => VmSizes | undefined;
   mintToken: (id: string) => Promise<string>;
 };
