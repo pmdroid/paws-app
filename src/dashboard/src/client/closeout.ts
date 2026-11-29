@@ -341,14 +341,22 @@ const FAILED_TESTS_SHOWN = 20;
 
 export function testSelectionText(selection: StatusTestSelection | null | undefined): string {
   if (!selection || selection.reasons.length === 0) return "";
+  const range = selection.head
+    ? `${selection.base.slice(0, 7)}..${selection.head.slice(0, 7)}`
+    : "";
   if (selection.mode === "selected") {
     const of = selection.total === undefined ? "" : ` of ${selection.total}`;
     const files = selection.total === undefined && selection.selected === 1 ? "file" : "files";
-    const since = selection.base ? `affected since ${selection.base.slice(0, 7)}` : "affected";
+    const since =
+      selection.selectedBy === "direct"
+        ? `the change's direct tests${range ? ` at ${range}` : ""}`
+        : selection.base
+          ? `affected since ${range || selection.base.slice(0, 7)}`
+          : "affected";
     return `Ran ${selection.selected}${of} test ${files}: ${since}`;
   }
   const more = selection.reasons.length - 1;
-  return `Ran the full suite: ${selection.reasons[0]}${more > 0 ? `, and ${more} more` : ""}`;
+  return `Ran the full suite: ${selection.reasons[0]}${more > 0 ? `, and ${more} more` : ""}${range ? ` at ${range}` : ""}`;
 }
 
 function testSelectionLine(selection: StatusTestSelection | null | undefined): string {

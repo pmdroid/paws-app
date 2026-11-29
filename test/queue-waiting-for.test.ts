@@ -96,38 +96,30 @@ test("a busy-slots hold posts the slot line", async () => {
   }
 });
 
-test("a quota-cooldown hold names the account and its reset time once, in the thought and the API", async () => {
+test("a quota-cooldown hold names the usage limit and its reset in the thought and the API", async () => {
   const { db, close } = await tempStore();
   const clock = new FakeClock(NOW);
   const paws = orchestrator(db, clock);
   try {
     const { workspace, runner } = await fixture(db);
     const until = await coolDown(db, workspace.id, runner);
-    const accountId = (await listAgentBindings(db, workspace.id)).find(
-      (b) => b.runnerId === runner,
-    )!.accountId;
-    const account = await db.run((q) =>
-      q.one(
-        q.orm
-          .select({ label: q.t.agentAccount.label })
-          .from(q.t.agentAccount)
-          .where(eq(q.t.agentAccount.id, accountId)),
-      ),
-    );
     await paws.reconcileExecution();
     await paws.reconcileExecution();
     expect(until).toBe(RESETS);
-    const time = "2027-01-15 21:30 UTC";
-    const text = `Waiting for an agent account's quota: ${account!.label} resets at ${time}`;
+    const line = "Claude usage limit reached until Fri 15 Jan 21:30 UTC";
     for (const id of ["first", "second"]) {
       const posted = await thoughts(db, id);
       expect(posted).toEqual([
-        `Queued. ${text}. Paws starts PAS-${id === "first" ? 1 : 2} once a runner can take it.`,
+        `Queued. ${line}. Paws starts PAS-${id === "first" ? 1 : 2} when the quota is back or a runner can take it.`,
       ]);
       expect(posted.join("")).not.toContain("slot");
     }
     const issue = (await createLiveStatusProvider(db).issue("PAS-1"))?.issue;
-    expect(issue?.queue?.waitingFor).toEqual({ kind: "quota", text, until });
+    expect(issue?.queue?.waitingFor).toEqual({
+      kind: "quota",
+      text: "Claude usage limit reached",
+      until,
+    });
     expect(issue?.usageWait).toEqual({
       agent: "Claude",
       until: new Date(until).toISOString(),

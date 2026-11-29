@@ -1,0 +1,63 @@
+import { expect, test } from "bun:test";
+import { candidateCiResult, CI_TEST_SHARDS, type CandidateCiResult } from "./ci-result";
+import { createFakeCiRuns, type FakeCiRun } from "./fake";
+
+const sha = "a".repeat(40);
+
+function receipt(conclusions: Record<string, string> = {}, omit = "") {
+  return {
+    sha,
+    run_id: 7,
+    run_attempt: 1,
+    jobs: [...CI_TEST_SHARDS, "check"]
+      .filter((name) => name !== omit)
+      .map((name) => ({ name, conclusion: conclusions[name] ?? "success" })),
+  };
+}
+
+function read(...runs: Partial<FakeCiRun>[]): Promise<CandidateCiResult> {
+  const fake = createFakeCiRuns(
+    runs.map((run) => ({ id: 7, head_sha: sha, head_branch: "paws-ci/PAS-1", ...run })),
+  );
+  return candidateCiResult({
+    client: { request: async (request) => fake.respond(request) ?? { status: 404, body: {} } },
+    owner: "owner",
+    repo: "repo",
+    sha,
+    tokenProvider: { mode: "app", tokenFor: async () => "token" },
+  });
+}
+
+test("a full green artifact for the SHA passes", async () => {
+  expect(await read({ receipt: receipt() })).toEqual({ state: "passed" });
+});
+
+test("no run, a run on another branch or an unfinished run is pending", async () => {
+  expect(await read()).toEqual({ state: "pending" });
+  expect(await read({ head_branch: "main", receipt: receipt() })).toEqual({ state: "pending" });
+  expect(await read({ status: "in_progress" })).toEqual({ state: "pending" });
+});
+
+test("a failed shard fails with its name", async () => {
+  const body = receipt({ "test (postgres 2/3)": "failure", check: "failure" });
+  expect(await read({ conclusion: "failure", receipt: body })).toEqual({
+    state: "failed",
+    jobs: ["test (postgres 2/3)"],
+  });
+});
+
+test("another SHA, a missing or skipped shard, a missing artifact or a cancelled run is unusable", async () => {
+  expect(await read({ receipt: receipt({}, "test (postgres 3/3)") })).toEqual({
+    state: "unusable",
+    reason: "CI did not pass test (postgres 3/3)",
+  });
+  for (const run of [
+    { receipt: { ...receipt(), sha: "b".repeat(40) } },
+    { receipt: { ...receipt(), run_attempt: 2 } },
+    { receipt: receipt({ "test (4/6)": "skipped" }) },
+    { receipt: { jobs: "unreadable" } },
+    {},
+    { conclusion: "cancelled", receipt: receipt() },
+  ])
+    expect((await read(run)).state).toBe("unusable");
+});

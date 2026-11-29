@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
+  setJournalSink,
   refreshVerificationJobVersionSteps,
   replaceLeasedJobPayloadSteps,
   type Db,
@@ -162,6 +163,51 @@ describePglite((open) => {
       await expect(
         db.transaction((q) => reenqueueJobSteps(q, { ...job, queue: "other" })),
       ).rejects.toThrow("different queue");
+    }));
+
+  for (const outcome of ["complete", "fail", "cancel"] as const) {
+    test(`${outcome} journals only committed outcomes`, async () =>
+      withDb(open, async (db) => {
+        const id = await enqueue(db, {
+          queue: JOB_KIND.resume,
+          payload: { itemId: "a" },
+          maxAttempts: 1,
+          now: 0,
+        });
+        const leased = (await claim(db, 1))!;
+        const lines: string[] = [];
+        const restore = setJournalSink((line) => lines.push(line));
+        const apply = (q: Parameters<Parameters<Db["transaction"]>[0]>[0]) =>
+          outcome === "complete"
+            ? completeJobSteps(q, leased, 2)
+            : outcome === "fail"
+              ? failJobSteps(q, leased, new Error("failed"), { now: 2 })
+              : cancelOpenJobsSteps(q, { itemId: "a", reason: "stop", now: 2 });
+        try {
+          await expect(
+            db.transaction(function* (q) {
+              yield* apply(q);
+              expect(lines).toEqual([]);
+              throw new Error("rollback");
+            }),
+          ).rejects.toThrow("rollback");
+          expect(lines).toEqual([]);
+          expect((await getJob(db, id))?.status).toBe("running");
+          await db.transaction(function* (q) {
+            yield* apply(q);
+          });
+          expect(lines).toHaveLength(1);
+        } finally {
+          restore();
+        }
+      }));
+  }
+
+  test("blocked due starts do not hide delayed wakeups", async () =>
+    withDb(open, async (db) => {
+      await enqueue(db, { queue: "item.start", payload: { itemId: "blocked" }, now: 0 });
+      await enqueue(db, { queue: "work", runAt: 3000, now: 0 });
+      expect(await db.run((q) => nextClaimableRunAtSteps(q, { now: 100 }))).toBe(3000);
     }));
 
   test("a claim takes due work by priority and leases it", async () =>

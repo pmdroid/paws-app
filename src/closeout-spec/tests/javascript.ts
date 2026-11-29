@@ -123,6 +123,7 @@ function directPlan(
   return {
     selection: {
       mode: "selected",
+      direct: true,
       targets,
       reasons: [
         ...reasons,

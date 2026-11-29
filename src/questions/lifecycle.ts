@@ -186,6 +186,13 @@ export function* cancelQuestionSteps(q: Q, id: string, now = Date.now()): Steps<
   const question = yield* getQuestionSteps(q, id);
   if (question?.status !== "open" && question?.status !== "queued") return;
   yield* setQuestionCancelledSteps(q, id, now);
+  yield* dropQuestionElicitationsSteps(q, id, "Question cancelled.");
+  if (
+    question.kind === "link" &&
+    (yield* closeLinkAskSteps(q, id, { reason: "cancelled", now })) &&
+    question.status === "open"
+  )
+    yield* removeLinkAskUrlSteps(q, id, now);
   yield* promoteNextSteps(q, question.sessionId, now);
 }
 
@@ -258,6 +265,8 @@ function* promoteNextSteps(q: Q, sessionId: string, now: number): Steps<void> {
       return;
     }
     yield* setQuestionCancelledSteps(q, next.id, now);
+    yield* dropQuestionElicitationsSteps(q, next.id, "Question cancelled.");
+    if (next.kind === "link") yield* closeLinkAskSteps(q, next.id, { reason: "cancelled", now });
     journal(`question ${next.id} dropped from the queue: ${stale}`);
     next = yield* nextQueuedQuestionSteps(q, sessionId);
   }

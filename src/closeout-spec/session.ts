@@ -1147,7 +1147,15 @@ async function execute(
     stderr: scrubText(result.stderr, credentialSecrets()),
     truncated: result.truncated,
     ...(reported.length > 0 ? { failedTests: reported } : {}),
-    ...(tests ? { testSelection: storedTestSelection(tests.selection, testBase) } : {}),
+    ...(tests
+      ? {
+          testSelection: storedTestSelection(
+            tests.selection,
+            testBase,
+            before.stdout.toString("utf8").trim(),
+          ),
+        }
+      : {}),
   };
   state.kind = item.kind;
   const finished = (outcome: "passed" | "failed" | "exhausted") => {

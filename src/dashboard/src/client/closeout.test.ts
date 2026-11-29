@@ -155,11 +155,22 @@ describe("closeout checks", () => {
     expect(testSelectionText({ ...full, reasons: ["a changed", "b changed", "c changed"] })).toBe(
       "Ran the full suite: a changed, and 2 more",
     );
+    expect(testSelectionText({ ...full, head: "bbbbbbb" })).toContain("at abc..bbbbbbb");
+    expect(
+      testSelectionText({ ...full, mode: "selected", selectedBy: "direct", head: "bbbbbbb" }),
+    ).toContain("direct tests at abc..bbbbbbb");
     expect(testSelectionText({ ...full, reasons: [] })).toBe("");
     expect(testSelectionText(undefined)).toBe("");
     expect(
       testSelectionText({ mode: "selected", selected: 1, base: "", reasons: ["x reaches"] }),
     ).toBe("Ran 1 test file: affected");
+    const graph = { mode: "selected" as const, selected: 2, base: "a".repeat(40), reasons: ["x"] };
+    expect(testSelectionText({ ...graph, head: "b".repeat(40), selectedBy: "graph" })).toBe(
+      "Ran 2 test files: affected since aaaaaaa..bbbbbbb",
+    );
+    expect(testSelectionText({ ...graph, selectedBy: "direct" })).toBe(
+      "Ran 2 test files: the change's direct tests",
+    );
   });
 
   test("an open row without its output shows the log it loaded when it opened", () => {

@@ -30,6 +30,7 @@ import {
   retryBlock,
   ruleRequirement,
   type RuleRequirement,
+  type EvaluateRequest,
 } from "../evaluate/evaluate";
 import { recheckDigest } from "../policy/canonical";
 import { SPEC_VERSION } from "../types";
@@ -119,6 +120,7 @@ export type CloseoutRunInput = {
    * remote runner that only runs commands still gets every in-scope rule judged.
    */
   commandRunner?: CloseoutCommandPort;
+  changedLineRanges?: EvaluateRequest["changedLineRanges"];
   retryBaseline?: readonly string[];
   /**
    * Command checks whose result comes from green CI at `head`. Each is recorded as passed with
@@ -175,6 +177,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       gate,
       candidate: input.candidate,
       changedPaths: changed,
+      changedLineRanges: input.changedLineRanges,
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
     });
     if (evaluated.items.some((item) => item.kind === "review" && item.state === "exhausted")) {
@@ -722,7 +725,7 @@ async function runSelected(
     exitCode: tests.ok ? 0 : last.exitCode || 1,
     failedTests: tests.problem ? [{ message: tests.problem, kind: "error" }, ...failed] : failed,
     ...(tests.note ? { testNote: tests.note } : {}),
-    testSelection: storedTestSelection(tests.selection, base),
+    testSelection: storedTestSelection(tests.selection, base, head),
   };
 }
 

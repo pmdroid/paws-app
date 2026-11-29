@@ -1,6 +1,7 @@
 import { readAgentAuthSteps } from "./agent-auth";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
+import { ensureRunnerAgentPolicySteps } from "./runners";
 import {
   aliasedTable,
   type AnyColumn,
@@ -474,6 +475,7 @@ export function* bindAgentAccountSteps(
       createdAt: input.now,
     }),
   );
+  yield* ensureRunnerAgentPolicySteps(q, { runnerId: input.runnerId, agent: row.agent });
   yield* enqueueRunnerSetupChecksSteps(q, input.now, { runnerId: input.runnerId });
   return (yield* bindingRowSteps(q, id))!;
 }

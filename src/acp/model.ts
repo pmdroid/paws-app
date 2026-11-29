@@ -120,14 +120,27 @@ export async function selectSessionProfile(
     const models = modelConfig.options.flatMap((value) =>
       "group" in value ? value.options : [value],
     );
-    const description = models.find(
-      (value) => value.value === modelConfig.currentValue,
-    )?.description;
-    const matches = models.filter(
-      (value) =>
-        concreteModel(value.value) && (value.value === description || value.name === description),
-    );
-    if (matches.length === 1) selectedModel = matches[0]!.value;
+    const description = models
+      .find((value) => value.value === modelConfig.currentValue)
+      ?.description?.trim();
+    if (description) {
+      const wanted = description.toLowerCase();
+      const concrete = models.filter((value) => concreteModel(value.value));
+      const exact = concrete.filter(
+        (value) => value.value.toLowerCase() === wanted || value.name.toLowerCase() === wanted,
+      );
+      const matches = exact.length
+        ? exact
+        : concrete.filter((value) => {
+            const name = value.name.toLowerCase();
+            return name.startsWith(wanted) && /^[\s\d]/.test(name.slice(wanted.length));
+          });
+      if (matches.length !== 1)
+        throw new Error(
+          `${profile.agent}'s default model "${description}" matches ${matches.length ? "several advertised models" : "no advertised model"}`,
+        );
+      selectedModel = matches[0]!.value;
+    }
   }
   if (selectedModel !== null) {
     if (

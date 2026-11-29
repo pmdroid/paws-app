@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { getWorkItem, listItemHolds, noRunnerOffersLine, type Db } from "../src/db";
+import {
+  getWorkItem,
+  listItemHolds,
+  noRunnerOffersLine,
+  quotaCooldownLine,
+  type Db,
+} from "../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
@@ -148,4 +154,37 @@ test("the model wait reason shows past an offline runner but not past an eligibl
     });
   expect(line("offline")).toBe(`No runner offers claude ${MODEL}`);
   expect(line(null)).toBeNull();
+});
+
+test("a quota cooldown names the usage limit and its reset ahead of an unoffered model", () => {
+  const verdicts = (until: number | null) => ({
+    repository: null,
+    agent: "claude",
+    model: "opus",
+    runners: [
+      {
+        hostConfig: null,
+        id: "a",
+        name: "hetzner-01",
+        rejection: "agent account quota cooldown",
+        cooldown: { account: "Claude Max", until },
+      },
+      { hostConfig: null, id: "b", name: "hetzner-02", rejection: "claude does not offer opus" },
+    ],
+  });
+  expect(quotaCooldownLine(verdicts(Date.parse("2026-11-30T04:00:00Z")))).toBe(
+    "Claude usage limit reached until Mon 30 Nov 04:00 UTC",
+  );
+  expect(quotaCooldownLine(verdicts(null))).toBe("Claude usage limit reached");
+  const unoffered = {
+    ...verdicts(null),
+    runners: verdicts(null).runners.map((runner) => ({
+      hostConfig: null,
+      id: runner.id,
+      name: runner.name,
+      rejection: "claude does not offer opus",
+    })),
+  };
+  expect(quotaCooldownLine(unoffered)).toBeNull();
+  expect(noRunnerOffersLine(unoffered)).toBe("No runner offers claude opus");
 });

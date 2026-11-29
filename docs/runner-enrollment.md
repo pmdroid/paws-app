@@ -79,6 +79,8 @@ An upgrade from a release that ran `paws-agent-docker.service` as a system unit 
 
 Whether or not Docker access is granted, package configuration runs `loginctl enable-linger` for the account agents run as (`paws-agent`, or `paws-runner` with `agentUser = "runner"`), so its systemd user manager starts at boot, and turns linger off for the other account. Sandboxed helper turns start with `systemd-run --user` and need that manager. Removing the package turns linger off for both accounts.
 
+Package configuration also checks these kernel settings. Where AppArmor restricts unprivileged user namespaces, it writes `kernel.apparmor_restrict_unprivileged_userns = 0` to `/etc/sysctl.d/60-paws-runner-userns.conf` and loads it. Removal deletes this file. If the setting cannot be loaded, installation continues with a warning explaining the host fix.
+
 The runner checks on every heartbeat that this user manager runs and that the kernel allows unprivileged user namespaces (`user.max_user_namespaces` above 0, `kernel.unprivileged_userns_clone` not 0, `kernel.apparmor_restrict_unprivileged_userns` not 1). When either fails, the Runners page shows the runner as unhealthy with the reason, because sandboxed helper turns can't start there.
 
 An earlier release added `paws-runner` to the `docker` group instead. An upgrade removes that membership when the install state in `/var/lib/paws-runner-install/docker-group.json` records that Paws added it. A membership Paws did not record adding stays, and the install prints a warning.
@@ -225,3 +227,5 @@ Runners keep working during a short Paws outage and retain events and results un
 ## Restarting a runner
 
 Restarting the runner interrupts unfinished turns. Paws retries lost work from the item's branch. A turn that has finished and saved its result resumes publication after the restart, including its candidate and transcript. Follow the issue page to see whether work is continuing or needs your decision.
+
+Only workspace admins add runners. For a personal runner, the admin may supply the `ownerUserId` of an active workspace member. When omitted, the requesting admin owns the runner. The selected member owns the runner and their signed-in accounts bind to it. Workspace VM hosts remain owned by the admin who adds them.

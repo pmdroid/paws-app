@@ -689,13 +689,19 @@ test("saving a new credential makes the account due now and lifts its agent cool
     state: "auth_required",
   });
   await write(db, (q) =>
-    q.orm.insert(q.t.runnerAgentPolicy).values(
-      ["R1", "R3"].map((runnerId) => ({
-        runnerId,
-        agent: "claude",
-        cooldownUntil: NOW + 86_400_000,
-      })),
-    ),
+    q.orm
+      .insert(q.t.runnerAgentPolicy)
+      .values(
+        ["R1", "R3"].map((runnerId) => ({
+          runnerId,
+          agent: "claude",
+          cooldownUntil: NOW + 86_400_000,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [q.t.runnerAgentPolicy.runnerId, q.t.runnerAgentPolicy.agent],
+        set: { cooldownUntil: NOW + 86_400_000 },
+      }),
   );
   expect(await bindingReadiness(db, { bindingId: bindings.a1, now: NOW + 20 })).toMatchObject({
     reason: "exhausted",
@@ -745,6 +751,7 @@ test("saving a new credential makes the account due now and lifts its agent cool
   expect(new Map(cooldowns.map((row) => [row.runnerId, row.until]))).toEqual(
     new Map([
       ["R1", 0],
+      ["R2", 0],
       ["R3", NOW + 86_400_000],
     ]),
   );

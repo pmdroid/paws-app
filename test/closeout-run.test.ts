@@ -51,6 +51,64 @@ describe("matchPaths", () => {
 });
 
 describe("closeout command runner", () => {
+  test("pre-existing review failures do not skip commands", async () => {
+    const fx = await fixture();
+    try {
+      const heads = ["a".repeat(40), "b".repeat(40), "c".repeat(40)];
+      for (const head of heads)
+        fx.store.records.push({
+          specVersion: "0.1",
+          recordType: "review",
+          task: "PAS-2803",
+          itemId: "review",
+          base: fx.base,
+          head,
+          policyDigest: DIGEST,
+          attempt: 1,
+          evaluator: PAWS_CLOSEOUT_PRODUCER,
+          producer: { session: "reviewer", model: "reviewer", provider: "fixture" },
+          findings: [
+            {
+              severity: "P1",
+              location: "old.ts:10",
+              explanation: "Existing bug",
+              evidence: "Existing code",
+            },
+          ],
+          artifacts: [],
+        });
+      const result = await runCloseoutCommands({
+        repo: fx.repo,
+        base: fx.base,
+        head: fx.head,
+        candidate: { session: "s", model: "m", provider: "p", task: "PAS-2803" },
+        evidence: fx.store,
+        evidenceDir: fx.evidenceDir,
+        home: fx.home,
+        changedLineRanges: new Map(heads.map((head) => [`${fx.base}..${head}`, new Map()])),
+        policy: policy({
+          retry: { maxFailedAttemptsPerItem: 3, maxFailedReviewAttempts: 3, scope: "task" },
+          items: [
+            command("check", [process.execPath, "-e", "process.exit(0)"]),
+            {
+              id: "review",
+              kind: "review",
+              gate: "beforePR",
+              failOn: "P1",
+              skill: ".agents/skills/review/SKILL.md",
+              independence: { differentSession: true, differentModel: true },
+            },
+          ],
+        }),
+      });
+      expect(result.dispositions.some((row) => row.id === "check" && row.state === "ran")).toBe(
+        true,
+      );
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   test("a passing command records exit 0, a clean tree, and the log hash", async () => {
     const fx = await fixture();
     try {
@@ -135,11 +193,43 @@ describe("closeout command runner", () => {
         reasons: ["test/math.test.ts reaches a changed path"],
         selected: 1,
         base: fx.base,
+        head: fx.head,
+        selectedBy: "graph",
       });
       const plainStep = steps.findLast((step) => step.id === "plain")!;
       expect(plainStep.state).toBe("passed");
       expect(plainStep.failedTests).toBeNull();
       expect(plainStep.testSelection).toBeNull();
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  test("a select check stores the change that made it run the full suite", async () => {
+    const fx = await fixture();
+    try {
+      await commit(
+        fx.repo,
+        "test/ok.test.ts",
+        'import { test } from "bun:test";\ntest("ok", () => {});\n',
+      );
+      fx.head = await commit(fx.repo, "scripts/x.ts", "export {};\n");
+      const steps: CloseoutProgressStep[] = [];
+      const progress: CloseoutProgress = {
+        begin: async () => {},
+        step: async (_identity, step) => void steps.push(step),
+        output: async () => {},
+        finish: async () => {},
+      };
+      const select = { runner: "bun" as const, full_on: ["scripts/**"] };
+      await run(fx, { items: [{ ...command("test", ["bun", "test"]), select }] }, { progress });
+      expect(steps.findLast((step) => step.id === "test")!.testSelection).toEqual({
+        mode: "full",
+        reasons: ["scripts/x.ts matches select.full_on"],
+        selected: 0,
+        base: fx.base,
+        head: fx.head,
+      });
     } finally {
       await fx.cleanup();
     }

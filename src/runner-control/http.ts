@@ -28,6 +28,7 @@ const enrollmentRequest = z
     name: z.string().max(80),
     kind: z.enum(["personal", "vm_host"]).optional(),
     vmHost: z.unknown().optional(),
+    ownerUserId: z.string().optional(),
   })
   .strict();
 const certificate = z.object({ csr: z.string().max(16_384) }).strict();
@@ -115,7 +116,7 @@ export function createRunnerHttp(
           const input = enrollmentRequest.parse(await readJson(request));
           const config = (await options.hostConfig?.()) ?? null;
           return json({
-            ...(await control.createEnrollment(principal, input)),
+            ...(await control.createEnrollment(principal, { ...input, addedByAdmin: true })),
             config,
           });
         }

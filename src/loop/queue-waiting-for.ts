@@ -1,6 +1,8 @@
 import {
   RUNNER_FULL,
   noRunnerOffersLine,
+  quotaCooldownLine,
+  usageLimitLine,
   type ItemRunnerVerdicts,
   type QueueWaitingFor,
 } from "../db";
@@ -22,22 +24,19 @@ export function queueWaitingFor(
     verdicts.runners.some((runner) => runner.rejection === null || runner.rejection === RUNNER_FULL)
   )
     return { kind: "slots", text: slots };
-  const unoffered = noRunnerOffersLine(verdicts);
-  if (unoffered) return { kind: "runner", text: unoffered };
-  const cooling = verdicts.runners
-    .flatMap((runner) => (runner.cooldown ? [runner.cooldown] : []))
-    .sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))[0];
-  if (cooling)
+  if (quotaCooldownLine(verdicts)) {
+    const until = verdicts.runners
+      .flatMap((runner) => (runner.cooldown?.until != null ? [runner.cooldown.until] : []))
+      .sort((a, b) => a - b)[0];
     return {
       kind: "quota",
       agent: verdicts.agent,
-      text: `Waiting for an agent account's quota: ${cooling.account} ${
-        cooling.until === null
-          ? "reset time unknown"
-          : `resets at ${new Date(cooling.until).toISOString().slice(0, 16).replace("T", " ")} UTC`
-      }`,
-      ...(cooling.until === null ? {} : { until: cooling.until }),
+      text: usageLimitLine(verdicts.agent, null),
+      ...(until === undefined ? {} : { until }),
     };
+  }
+  const unoffered = noRunnerOffersLine(verdicts);
+  if (unoffered) return { kind: "runner", text: unoffered };
   return {
     kind: "runner",
     text: `No runner can take ${subject}: ${verdicts.runners

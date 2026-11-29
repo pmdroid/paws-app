@@ -122,6 +122,24 @@ def bind_node_exporter(root=pathlib.Path("/"), command=None, addresses=tailscale
     return event
 
 
+def configure_user_namespaces(root=pathlib.Path("/"), command=None):
+    setting = "kernel.apparmor_restrict_unprivileged_userns = 0"
+    config = root / "etc/sysctl.d/60-paws-runner-userns.conf"
+    try:
+        for key, blocked in (("user/max_user_namespaces", "0"), ("kernel/unprivileged_userns_clone", "0")):
+            path = root / "proc/sys" / key
+            if path.exists() and path.read_text().strip() == blocked:
+                print(f"Warning: Sandboxed helper turns cannot start: {key.replace('/', '.')}=0; enable unprivileged user namespaces on the host.", file=sys.stderr)
+        path = root / "proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+        if not path.exists() or path.read_text().strip() != "1":
+            return
+        installer.write_atomic(config, (setting + "\n").encode(), 0o644)
+        (command or installer.release.command)(["/usr/sbin/sysctl", "--load", str(config)])
+        print(f"Enabled unprivileged user namespaces: wrote and loaded {config} ({setting}).", file=sys.stderr)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Warning: Could not enable unprivileged user namespaces: {error}. Add '{setting}' to {config} and run sysctl --load {config} on the host.", file=sys.stderr)
+
+
 def configure():
     docker = installer.docker_access_choice()
     try:
@@ -149,6 +167,7 @@ def configure():
         # Before the runner starts again, so it comes back without a docker group membership Paws removed.
         installed["docker"] = installer.configure_docker_access(docker)
         installed["linger"] = installer.configure_agent_linger()
+        configure_user_namespaces()
     restore()
     installer.pending_configure().unlink(missing_ok=True)
     journal.end("stop-to-start")
