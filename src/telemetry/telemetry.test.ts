@@ -150,6 +150,17 @@ test("a refused export shows the collector's response body", async () => {
   expect(result).toMatchObject({ error: `Bad Request: ${"x".repeat(300)}` });
 });
 
+test("a collector's response never shows the header value", async () => {
+  const error = Object.assign(new Error("Unauthorized"), {
+    code: 401,
+    data: "bad header Authorization: Bearer glc_s3cret_token; token glc_s3cret_token",
+  });
+  const { handle } = telemetry(fakes({ code: ExportResultCode.FAILED, error }).loaders);
+  expect(await handle.check(on(), "Bearer glc_s3cret_token")).toMatchObject({
+    error: "Unauthorized: bad header Authorization: [redacted]; token [redacted]",
+  });
+});
+
 test("a failing transport counts the failure and never throws to the caller", async () => {
   const error = Object.assign(new Error("Unauthorized"), { code: 401 });
   const { loaders } = fakes({ code: ExportResultCode.FAILED, error });
