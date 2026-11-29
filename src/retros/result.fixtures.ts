@@ -133,6 +133,8 @@ export function fixtureSnapshot(options: { empty?: boolean } = {}): RetroActivit
     escapes: [],
     rebaseReturns: [],
     ciRounds: [],
+    holds: [],
+    blockerItems: [],
     improvements: options.empty
       ? []
       : [

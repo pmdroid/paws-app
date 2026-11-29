@@ -1,6 +1,6 @@
 import { anyPathMatches, pathMatches } from "./evaluate/paths";
 import { scrubCommandEnv } from "./run/env";
-import { git } from "./run/exec";
+import { DIFF_OUTPUT_BYTES, git } from "./run/exec";
 import type { EvidenceApproval, PublishedEvidence } from "./types";
 
 /**
@@ -196,6 +196,7 @@ async function ownChanges(
       ...paths.map((path) => `:(literal)${path}`),
     ],
     env,
+    DIFF_OUTPUT_BYTES,
   );
   if (!diff.ok) return null;
   return normalizedDiff(diff.stdout.toString("utf8"));

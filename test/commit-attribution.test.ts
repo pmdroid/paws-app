@@ -17,6 +17,7 @@ import {
   delegatorPullRequestToken,
   issueWorkspaceSession,
 } from "../src/workspace";
+import { delegatorPullRequestMember } from "../src/index";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -164,6 +165,23 @@ test("the pull request token is the delegator's, only with the setting on and a 
     await revokeGitHubAttribution(f.db, f.bindings.get("steerer")!, f.now);
     expect(await delegatorPullRequestToken(f.db, f.item.id, userToken)).toBeNull();
     expect(asked).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the pull request member waits for workspace access instead of opening as Paws", async () => {
+  const f = await fixture();
+  const access = Promise.withResolvers<{
+    githubUserToken: (workspaceId: string, userId: string) => Promise<string | null>;
+  }>();
+  try {
+    const member = delegatorPullRequestMember(f.db, access.promise)(f.item);
+    access.resolve({
+      githubUserToken: async (workspaceId, userId) => `ghu_${workspaceId}_${userId}`,
+    });
+    expect(await member).toEqual({ login: "steerer", token: "ghu_workspace_steerer" });
+    expect(await delegatorPullRequestMember(f.db, undefined)(f.item)).toBeNull();
   } finally {
     await f.close();
   }

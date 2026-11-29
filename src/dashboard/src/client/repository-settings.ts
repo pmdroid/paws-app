@@ -31,6 +31,7 @@ export function mountRepositorySettings(engine: string | null): void {
   let describing = false;
   const drafts = new Map<string, string>();
   const rowErrors = new Map<string, string>();
+  const editing = new Set<string>();
   const request = async <T>(path: string, body?: unknown, method?: string): Promise<T> => {
     if (!engine) throw new Error("Connect to your Paws dashboard to load settings.");
     const response = await fetch(new URL(path, engine), {
@@ -49,13 +50,17 @@ export function mountRepositorySettings(engine: string | null): void {
     return data;
   };
   const describe = (entry: Description, i: number) => {
-    const label = entry.source ? SOURCES[entry.source] : "No description yet";
+    const label = entry.source ? `<p class="sub">${SOURCES[entry.source]}</p>` : "";
+    const current = entry.text ? `<p>${esc(entry.text)}</p>` : "";
+    const name = `<h3>${esc(entry.repository)}</h3>`;
+    const disabled = describing ? "disabled" : "";
     if (!settingsAreEditable())
-      return `<div class="settings-project"><h3>${esc(entry.repository)}</h3>${entry.text ? `<p>${esc(entry.text)}</p>` : ""}<p class="sub">${label}</p></div>`;
+      return `<li class="repository-description">${name}${current}${label}</li>`;
+    if (!editing.has(entry.repository))
+      return `<li class="repository-description">${name}<button class="btn" type="button" data-description-edit="${i}" ${disabled}>${entry.text ? "Edit" : "Add description"}</button>${current}${label}</li>`;
     const text = drafts.get(entry.repository) ?? entry.text ?? "";
     const failure = rowErrors.get(entry.repository);
-    const disabled = describing ? "disabled" : "";
-    return `<form class="settings-project" data-description="${i}"><h3>${esc(entry.repository)}</h3><p class="sub">${label}</p><div class="settings-field"><label for="description-${i}">Description</label><input id="description-${i}" name="description" data-description-input="${i}" value="${esc(text)}" maxlength="300" ${failure ? `aria-invalid="true" aria-describedby="description-${i}-error"` : ""} ${disabled}><small class="sub" data-description-counter="${i}">${counter(text)}</small>${failure ? `<p class="err" role="alert" id="description-${i}-error">${esc(failure)}</p>` : ""}</div><div class="row"><button class="btn primary" type="submit" ${disabled}>Save description</button>${entry.source && entry.source !== "paws" ? `<button class="btn" type="button" data-description-clear="${i}" ${disabled}>Let Paws write it</button>` : ""}</div></form>`;
+    return `<li class="repository-description">${name}<form class="settings-project" data-description="${i}">${label}<div class="settings-field"><label for="description-${i}">Description</label><input id="description-${i}" name="description" data-description-input="${i}" value="${esc(text)}" maxlength="300" ${failure ? `aria-invalid="true" aria-describedby="description-${i}-error"` : ""} ${disabled}><small class="sub" data-description-counter="${i}">${counter(text)}</small>${failure ? `<p class="err" role="alert" id="description-${i}-error">${esc(failure)}</p>` : ""}</div><div class="row"><button class="btn primary" type="submit" ${disabled}>Save description</button><button class="btn" type="button" data-description-cancel="${i}" ${disabled}>Cancel</button>${entry.source && entry.source !== "paws" ? `<button class="btn" type="button" data-description-clear="${i}" ${disabled}>Let Paws write it</button>` : ""}</div></form></li>`;
   };
   const paint = () => {
     if (!root.isConnected) return;
@@ -72,7 +77,7 @@ export function mountRepositorySettings(engine: string | null): void {
       )}${access.restartRequired ? '<p role="status">Restart Paws for Closeout policy reads to use the new mirrors setting.</p>' : ""}<button class="btn primary" type="submit" name="section" value="access">Save GitHub access</button></div></section>`;
     renderMarkup(
       root,
-      `<form><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${loaded ? controls : ""}</fieldset>${busy ? '<p role="status">Loading settings…</p>' : ""}${error ? `<p class="err" role="alert">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</form><section class="settings-section"><div class="settings-label"><h2>Repository descriptions</h2><p class="sub">Agents see this when they choose which repository to read.</p></div><div class="col">${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : !descriptions ? '<p role="status">Loading descriptions…</p>' : descriptions.length ? descriptions.map(describe).join("") : '<p class="sub">No repositories yet.</p>'}</div></section>`,
+      `<form><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${loaded ? controls : ""}</fieldset>${busy ? '<p role="status">Loading settings…</p>' : ""}${error ? `<p class="err" role="alert">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</form><section class="settings-section"><div class="settings-label"><h2>Repository descriptions</h2><p class="sub">Agents see this when they choose which repository to read.</p></div><div class="col">${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : !descriptions ? '<p role="status">Loading descriptions…</p>' : descriptions.length ? `<ul role="list" class="repository-descriptions" aria-label="Repository descriptions">${descriptions.map(describe).join("")}</ul>` : '<p class="sub">No repositories yet.</p>'}</div></section>`,
     );
   };
   const draft = () => {
@@ -102,6 +107,7 @@ export function mountRepositorySettings(engine: string | null): void {
         )
       ).repositories;
       drafts.delete(repository);
+      editing.delete(repository);
     } catch (e) {
       rowErrors.set(repository, e instanceof Error ? e.message : "Could not save the description.");
     }
@@ -117,9 +123,31 @@ export function mountRepositorySettings(engine: string | null): void {
     const count = root.querySelector(`[data-description-counter="${index}"]`);
     if (count) count.textContent = counter(input.value);
   });
+  const toggle = (index: number, open: boolean) => {
+    const entry = descriptions?.[index];
+    if (!entry || describing) return;
+    if (loaded && !busy) draft();
+    if (open) editing.add(entry.repository);
+    else {
+      editing.delete(entry.repository);
+      drafts.delete(entry.repository);
+      rowErrors.delete(entry.repository);
+    }
+    paint();
+    root
+      .querySelector<HTMLElement>(
+        open ? `#description-${index}` : `[data-description-edit="${index}"]`,
+      )
+      ?.focus();
+  };
   root.addEventListener("click", (event) => {
-    const clear = (event.target as Element).closest<HTMLElement>("[data-description-clear]");
-    if (clear) void changeDescription(Number(clear.dataset.descriptionClear));
+    const target = (event.target as Element).closest<HTMLElement>(
+      "[data-description-clear], [data-description-edit], [data-description-cancel]",
+    );
+    if (!target) return;
+    const { descriptionClear, descriptionEdit, descriptionCancel } = target.dataset;
+    if (descriptionClear !== undefined) void changeDescription(Number(descriptionClear));
+    else toggle(Number(descriptionEdit ?? descriptionCancel), descriptionEdit !== undefined);
   });
   root.addEventListener("submit", (event) => {
     event.preventDefault();

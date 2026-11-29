@@ -1,15 +1,16 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "src/runner-cli/main.ts",
-    "src/dashboard/src/client/main.ts",
+    "src/index.ts!",
+    "src/runner-cli/main.ts!",
+    "src/dashboard/src/client/main.ts!",
     "scripts/*.ts",
     "test/**/*.test.ts",
     "test/local/*.ts",
     "test/proofs/*.ts",
     ".agents/probes/*.ts"
   ],
-  "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts", "test/**/*.ts"],
+  "project": ["src/**/*.{ts,tsx}!", "scripts/**/*.ts", "test/**/*.ts"],
   "ignore": ["test/fixtures/**"],
   "ignoreDependencies": [
     "@agentclientprotocol/claude-agent-acp",

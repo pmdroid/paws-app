@@ -52,6 +52,7 @@ export function createBrowserOnboarding(options: {
   setupToken?: string;
   clientId: string | null;
   clientSecret: string | null;
+  client?: () => Promise<{ clientId: string | null; clientSecret: string | null }>;
   environmentClient?: boolean;
   expectedOrganizationId?: string | null;
   installed: () => void;
@@ -99,6 +100,8 @@ export function createBrowserOnboarding(options: {
       return Response.json({ error: "Use the configured Paws origin." }, { status: 403 });
     if (url.pathname === "/health" && request.method === "GET")
       return Response.json({ ok: true, service: "paws" });
+    if (options.client)
+      ({ clientId: options.clientId, clientSecret: options.clientSecret } = await options.client());
     if (options.setupToken && !setupConnected) {
       const authorized = url.searchParams.get("token") === options.setupToken;
       if (url.pathname === "/setup") {
@@ -322,16 +325,14 @@ export function createBrowserOnboarding(options: {
       const bound = await organizationMatches(organization.id);
       signal.throwIfAborted();
       if (!bound) return retry("workspace-mismatch");
-      if (!options.setupToken)
-        await saveSecret(
-          clientFile,
-          JSON.stringify({ clientId: options.clientId, clientSecret: options.clientSecret }),
-        );
+      const pair = { clientId: options.clientId, clientSecret: options.clientSecret };
+      if (!options.setupToken && !reconnect) await saveSecret(clientFile, JSON.stringify(pair));
       if (reconnect) {
         const restored = await (
           await createLinearReconnect({ fetch: fetchImpl, snapshot: reconnect })(db, home)
         ).complete({ clientId: options.clientId!, token });
         if (!restored) return retry("workspace-mismatch");
+        if (!options.setupToken) await saveSecret(clientFile, JSON.stringify(pair));
       } else if (!(await writeStoredToken(db, secretsDir, token, !options.setupToken)))
         return retry("already-connected");
       const timestamp = now();

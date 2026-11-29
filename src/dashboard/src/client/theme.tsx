@@ -19,7 +19,7 @@ import { cn } from "./ui/utils";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 
 const SETTINGS_SECTION_LAYOUT =
-  "grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)] [&>*]:min-w-0";
+  "grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[16rem_minmax(0,1fr)] [&>*]:min-w-0 [&>p]:col-span-full [&>button]:col-span-full [&>button]:justify-self-start [&_p]:max-w-prose [&_:is(input,textarea,[data-slot=native-select-wrapper])]:max-w-2xl [&_:is(.col,form,fieldset,.settings-label)>:is(button,a.btn)]:self-start";
 
 const roots = new WeakMap<globalThis.Element, Root>();
 let revision = 0;
@@ -121,8 +121,53 @@ function restoreFields(root: globalThis.Element, held: HeldField[]): void {
   }
 }
 
+const revealing = new WeakSet<globalThis.Element>();
+
+export function openEnclosingDetails(element: globalThis.Element): HTMLDetailsElement[] {
+  const start = element.tagName === "SUMMARY" ? element.parentElement?.parentElement : element;
+  const opened: HTMLDetailsElement[] = [];
+  for (let at = start?.closest("details"); at; at = at.parentElement?.closest("details"))
+    if (!(at as HTMLDetailsElement).open) {
+      (at as HTMLDetailsElement).open = true;
+      opened.push(at as HTMLDetailsElement);
+    }
+  return opened;
+}
+
+function sameControl(
+  root: globalThis.Element,
+  active: globalThis.Element | null,
+): ((element: globalThis.Element) => boolean) | null {
+  if (!active || active === root || !root.contains(active)) return null;
+  const details = active.tagName === "SUMMARY" ? (active.parentElement?.id ?? "") : "";
+  if (details)
+    return (element) => element.tagName === "SUMMARY" && element.parentElement?.id === details;
+  if (active.id) return (element) => element.id === active.id;
+  const name = active.getAttribute("name");
+  const form = active.closest("form")?.id;
+  if (!name || !form) return null;
+  const value = active.getAttribute("value");
+  return (element) =>
+    element.getAttribute("name") === name &&
+    element.getAttribute("value") === value &&
+    element.closest("form")?.id === form;
+}
+
 export function renderMarkup(root: globalThis.Element, html: string): void {
   const held = typeof document === "undefined" ? [] : captureFields(root);
+  const opened = [...root.querySelectorAll("details[id][open]")].map((details) => details.id);
+  const refocus = sameControl(
+    root,
+    typeof document === "undefined" ? null : document.activeElement,
+  );
+  if (!revealing.has(root)) {
+    revealing.add(root);
+    root.addEventListener(
+      "invalid",
+      (event) => openEnclosingDetails(event.target as globalThis.Element),
+      true,
+    );
+  }
   for (const child of root.querySelectorAll("*")) {
     const mounted = roots.get(child);
     if (!mounted) continue;
@@ -157,6 +202,14 @@ export function renderMarkup(root: globalThis.Element, html: string): void {
       ),
     ),
   );
+  for (const id of opened) {
+    const details = root.querySelector<HTMLDetailsElement>(`details[id="${id}"]`);
+    if (details) details.open = true;
+  }
+  if (refocus)
+    [...root.querySelectorAll<HTMLElement>("summary, [id], [name]")]
+      .find(refocus)
+      ?.focus({ preventScroll: true });
   restoreFields(root, held);
 }
 
@@ -229,7 +282,11 @@ function replace(node: DOMNode): ReactElement | undefined {
     return (
       <Input
         {...props}
-        className={cn(props.className as string | undefined, has("concurrency-input") && "w-16")}
+        className={cn(
+          props.className as string | undefined,
+          attribs.type === "number" && inSettingsField(node) && "w-28 shrink-0",
+          has("concurrency-input") && "w-16",
+        )}
       />
     );
   }
@@ -435,6 +492,8 @@ function replace(node: DOMNode): ReactElement | undefined {
           has("runner-history", "merge-table", "members-table") && "[overflow-wrap:normal]",
           has("runner-history") &&
             "max-sm:[&_td]:px-3 max-sm:[&_th]:px-3 [&_.lin-id]:whitespace-nowrap",
+          has("audit-table") &&
+            "[overflow-wrap:normal] [&_td]:align-top [&_td:nth-child(3)]:whitespace-nowrap [&_td:last-child]:[overflow-wrap:anywhere] max-sm:[&_thead]:sr-only max-sm:[&_tbody_tr]:flex max-sm:[&_tbody_tr]:flex-wrap max-sm:[&_tbody_tr]:gap-x-2 max-sm:[&_tbody_tr]:gap-y-1 max-sm:[&_tbody_tr]:p-3 max-sm:[&_td]:p-0 max-sm:[&_td:first-child]:basis-full max-sm:[&_td:last-child]:basis-full max-sm:[&_td:not(:first-child)]:text-muted-foreground max-sm:[&_td:nth-child(2)]:after:ml-2 max-sm:[&_td:nth-child(2)]:after:content-['·']",
         )}
       >
         {children()}
@@ -613,7 +672,11 @@ function replace(node: DOMNode): ReactElement | undefined {
   }
   if (name === "ul" && has("runner-skill-list"))
     return styled("m-0 flex min-w-0 list-none flex-col gap-3 p-0");
-  if (name === "ul" && has("run-setup-list"))
+  if (has("repository-description"))
+    return styled(
+      "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 [overflow-wrap:anywhere] [&>:not(h3,button)]:col-span-full",
+    );
+  if (name === "ul" && has("run-setup-list", "repository-descriptions"))
     return styled("m-0 flex min-w-0 list-none flex-col divide-y-2 divide-border/15 p-0");
   if (has("runner-skill"))
     return styled(
@@ -774,6 +837,10 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-[12rem_12rem_minmax(0,1fr)_auto] [&>button]:justify-self-start",
     );
+  if (has("settings-load"))
+    return styled(
+      "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm text-state-failed [&>button]:text-foreground",
+    );
   if (has("settings-account")) return styled("flex min-w-0 flex-col items-start gap-4");
   if (has("settings-section")) return styled(SETTINGS_SECTION_LAYOUT);
   if (has("overview-section"))
@@ -789,7 +856,12 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-1 items-end gap-4 sm:grid-cols-2 xl:grid-cols-3 [&>*]:min-w-0 [&>button]:justify-self-start",
     );
-  if (has("settings-field")) return styled("flex min-w-0 flex-col gap-2");
+  if (has("settings-field"))
+    return styled(
+      node.children.some(numberInput)
+        ? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
+        : "flex min-w-0 flex-col gap-2",
+    );
   if (name === "dialog")
     return styled(
       "m-auto w-full max-w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-base border border-border bg-background p-0 text-foreground outline-none backdrop:bg-overlay sm:max-w-lg",
@@ -919,6 +991,17 @@ function tableCell(has: (...names: string[]) => boolean): string | undefined {
       has("skill-state") && "skill-state w-px px-3 py-3 align-top [overflow-wrap:normal] sm:p-4",
       has("retro-state") && "retro-state w-px whitespace-nowrap [&_*]:[overflow-wrap:normal]",
     ) || undefined
+  );
+}
+
+function numberInput(node: unknown): boolean {
+  return node instanceof Element && node.name === "input" && node.attribs.type === "number";
+}
+
+function inSettingsField(node: Element): boolean {
+  return (
+    node.parent instanceof Element &&
+    (node.parent.attribs.class ?? "").split(/\s+/).includes("settings-field")
   );
 }
 

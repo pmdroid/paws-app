@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { themedMarkup } from "./theme";
-import { renderHookSettings, type HookListing } from "./hooks";
+import { createHookSettings, renderHookSettings, type HookListing } from "./hooks";
+import { settleReactWork } from "./settle-react";
 
 const listing: HookListing = {
   events: [
@@ -121,4 +123,111 @@ describe("hooks section", () => {
     expect(empty).toContain("Every run still gets Paws's Closeout hook.");
     expect(empty).toContain('role="alert"');
   });
+});
+
+test("Add hook opens in place, keeps a draft through a removal, and cancels to its opener", async () => {
+  const window = new Window({ url: "http://127.0.0.1:8787/workspace/hooks" });
+  const names = ["window", "document", "Element", "HTMLElement", "Event", "confirm", "fetch"];
+  const saved = names.map((name) => (globalThis as Record<string, unknown>)[name]);
+  const posts: unknown[] = [];
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    Element: window.Element,
+    HTMLElement: window.HTMLElement,
+    Event: window.Event,
+    confirm: () => true,
+    fetch: async (_url: URL, init?: RequestInit) => {
+      if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
+      return Response.json(listing);
+    },
+  });
+  const settle = async () => {
+    for (let turn = 0; turn < 8; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+    await settleReactWork();
+  };
+  try {
+    const root = window.document.createElement("div") as unknown as HTMLElement;
+    window.document.body.append(root as never);
+    createHookSettings().mount(root, "http://127.0.0.1:8787");
+    await settle();
+    const add = () => root.querySelector<HTMLDetailsElement>("#hook-add")!;
+    const command = () => root.querySelector<HTMLInputElement>("#hook-command")!;
+    const click = (selector: string) =>
+      root
+        .querySelector(selector)!
+        .dispatchEvent(new window.Event("click", { bubbles: true }) as never);
+    expect(add().open).toBe(false);
+    expect(add().previousElementSibling?.querySelector("table")).not.toBeNull();
+    add().open = true;
+    command().value = "bun run lint";
+    click('[data-hook="remove"]');
+    await settle();
+    expect(posts).toEqual([{ action: "remove", id: "hook_fmt" }]);
+    expect(add().open).toBe(true);
+    expect(command().value).toBe("bun run lint");
+    click('[data-hook="cancel"]');
+    await settle();
+    expect(add().open).toBe(false);
+    expect(command().value).toBe("");
+    expect(window.document.activeElement as unknown).toBe(add().querySelector("summary"));
+  } finally {
+    await settleReactWork();
+    names.forEach((name, index) => ((globalThis as Record<string, unknown>)[name] = saved[index]));
+    await window.happyDOM.close();
+  }
+});
+
+test("an uploaded hook script prefills the open Add hook draft for review", async () => {
+  const window = new Window({ url: "http://127.0.0.1:8787/workspace/brief" });
+  const names = ["window", "document", "Element", "HTMLElement", "Event", "fetch"];
+  const saved = names.map((name) => (globalThis as Record<string, unknown>)[name]);
+  const uploads: FormData[] = [];
+  const command = '"$PAWS_SKILL_DIR/hooks/guard.sh"';
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    Element: window.Element,
+    HTMLElement: window.HTMLElement,
+    Event: window.Event,
+    fetch: async (_url: URL, init?: RequestInit) => {
+      if (init?.body instanceof FormData) uploads.push(init.body);
+      return Response.json(
+        init?.body instanceof FormData
+          ? { ...listing, hooks: [], uploaded: { skill: "guard", path: "guard.sh", command } }
+          : { ...listing, hooks: [] },
+      );
+    },
+  });
+  try {
+    const root = window.document.createElement("div") as unknown as HTMLElement;
+    window.document.body.append(root as never);
+    createHookSettings().mount(root, "http://127.0.0.1:8787");
+    while (!root.querySelector("#hook-add")) await new Promise((resolve) => setTimeout(resolve, 0));
+    const shown = (element: Element) => {
+      for (
+        let at = element.closest("details");
+        at;
+        at = at.parentElement?.closest("details") ?? null
+      )
+        if (!at.open && element.parentElement !== at) return false;
+      return true;
+    };
+    const controls = [...root.querySelectorAll("button, summary, input, select")].filter(shown);
+    expect(controls.map((control) => control.textContent)).toEqual(["Add hook"]);
+    root.querySelector<HTMLDetailsElement>("#hook-add")!.open = true;
+    const input = root.querySelector<HTMLInputElement>("#hook-upload")!;
+    Object.defineProperty(input, "files", { value: [new File(["#!/bin/sh\n"], "guard.sh")] });
+    input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+    while (root.querySelector<HTMLInputElement>("#hook-command")?.value !== command)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(uploads[0]?.get("path")).toBe("guard.sh");
+    expect(uploads[0]?.getAll("agents")).toEqual(["claude", "codex"]);
+    expect(root.querySelector<HTMLDetailsElement>("#hook-add")!.open).toBe(true);
+    expect(root.querySelector<HTMLSelectElement>("#hook-skill")!.value).toBe("guard");
+  } finally {
+    await settleReactWork();
+    names.forEach((name, index) => ((globalThis as Record<string, unknown>)[name] = saved[index]));
+    await window.happyDOM.close();
+  }
 });

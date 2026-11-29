@@ -60,7 +60,7 @@ export {
 export { listAppRepositories } from "./repository-catalog";
 export type { CatalogRepository } from "./repository-catalog";
 export type { GitHubAppOptions, MintedToken } from "./token";
-export { createFetchGitHubClient } from "./client";
+export { createFetchGitHubClient, githubRateLimitResetAt } from "./client";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
 export {

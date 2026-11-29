@@ -31,6 +31,7 @@ import {
   type EnvSource,
   type FetchLike,
   type LinearAuth,
+  type LinearClientRead,
 } from "./oauth";
 import {
   CATCH_UP_CURSOR,
@@ -94,6 +95,7 @@ export async function openLinear(options: {
   countItemRequest?: (itemId: string, caller: string) => void | Promise<void>;
   budget?: LinearSharedBudget;
   fetch?: FetchLike;
+  client?: LinearClientRead;
 }): Promise<OpenLinear> {
   const stopping = new AbortController();
   const signal = options.signal
@@ -107,6 +109,7 @@ export async function openLinear(options: {
     secretsDir: options.secretsDir,
     clientId: settings.clientId,
     clientSecret: settings.clientSecret,
+    ...(options.client ? { client: options.client } : {}),
     bootstrapAccessToken: settings.accessToken,
     bootstrapRefreshToken: settings.refreshToken,
     isAuthorized: accessAllowed,
@@ -178,7 +181,10 @@ export async function openLinear(options: {
     access:
       client === null
         ? null
-        : createLinearAccessReads(callerClient(client, "task-access"), settings.clientId),
+        : createLinearAccessReads(
+            callerClient(client, "task-access"),
+            options.client ? async () => (await options.client!()).clientId : settings.clientId,
+          ),
     issueLifecycle: client === null ? null : createLinearIssueLifecycle(client, starts),
     usage: async () => ({
       ...ledger.usage(),

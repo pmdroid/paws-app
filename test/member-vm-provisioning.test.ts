@@ -12,6 +12,7 @@ import {
   PINNED_MISE,
   PINNED_TAILSCALE,
 } from "../src/provisioning";
+import { setJournalSink } from "../src/journal";
 
 const INSTALLER = readFileSync(new URL("../deploy/linux/install.sh", import.meta.url), "utf8");
 const VM = "ada-paws";
@@ -98,21 +99,37 @@ test("a source checkout installs the latest runner release on the VM", async () 
   expect(commands.some((command) => command.includes("'0.1.40'"))).toBe(true);
 });
 
-test("the latest runner release is read from the GitHub release tag", async () => {
-  const urls: string[] = [];
-  const reply = (status: number, body: unknown) => async (url: string) => {
-    urls.push(url);
-    return new Response(JSON.stringify(body), { status });
-  };
-  expect(await latestRunnerRelease(reply(200, { tag_name: "v0.1.40" }))).toBe("0.1.40");
-  expect(urls).toEqual(["https://api.github.com/repos/pmdroid/paws-app/releases/latest"]);
-  expect(await latestRunnerRelease(reply(200, { tag_name: "nightly" }))).toBeNull();
-  expect(await latestRunnerRelease(reply(404, { message: "Not Found" }))).toBeNull();
-  expect(
-    await latestRunnerRelease(async () => {
-      throw new Error("offline");
-    }),
-  ).toBeNull();
+test("the latest runner release is read from the release page's redirect, not the rate-limited API", async () => {
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const urls: string[] = [];
+    const github = (location: string | null) => async (url: string, init: RequestInit) => {
+      urls.push(url);
+      if (url.startsWith("https://api.github.com/")) return new Response("{}", { status: 403 });
+      expect(init.redirect).toBe("manual");
+      return location === null
+        ? new Response("rate limited", { status: 429 })
+        : new Response(null, { status: 302, headers: { location } });
+    };
+    const tag = "https://github.com/pmdroid/paws-app/releases/tag/";
+    expect(await latestRunnerRelease(github(`${tag}v0.1.111`))).toBe("0.1.111");
+    expect(urls).toEqual(["https://github.com/pmdroid/paws-app/releases/latest"]);
+    expect(await latestRunnerRelease(github(`${tag}nightly`))).toBeNull();
+    expect(await latestRunnerRelease(github(null))).toBeNull();
+    expect(
+      lines.some(
+        (line) => line.includes("runner_release_lookup_failed") && line.includes("status=429"),
+      ),
+    ).toBe(true);
+    expect(
+      await latestRunnerRelease(async () => {
+        throw new Error("offline");
+      }),
+    ).toBeNull();
+  } finally {
+    restore();
+  }
 });
 
 test("a Paws on a .ts.net host without a Tailscale auth key is refused before any exe.dev call", async () => {

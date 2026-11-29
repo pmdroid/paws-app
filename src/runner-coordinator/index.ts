@@ -137,6 +137,7 @@ export async function openRunnerCoordinator(options: {
   issueVms?: (request: Request, runnerId: string) => Promise<Response | null>;
   observeRequest?: (labels: RunnerRequestLabels, elapsedMs: number) => void;
   hostWarnings?: (runnerId: string) => readonly string[];
+  latestRunnerVersion?: () => Promise<string | null>;
   slackReplyAuthority?: SlackReplyAuthority;
   repositorySummaryAuthority?: Parameters<typeof createRunnerHelpers>[0]["summary"];
   probeAuthority?: Parameters<typeof createRunnerHelpers>[0]["probes"];
@@ -188,6 +189,7 @@ export async function openRunnerCoordinator(options: {
   const health = createRunnerHealth({ store: options.db, work, now: options.now });
   const http = createRunnerHttp(control, {
     ...(options.hostWarnings ? { hostWarnings: options.hostWarnings } : {}),
+    ...(options.latestRunnerVersion ? { latestRunnerVersion: options.latestRunnerVersion } : {}),
     hostConfig: async () => {
       if (!options.publicUrl || !listener) return null;
       const runnerApi = new URL(options.runnerUrl ?? options.publicUrl);

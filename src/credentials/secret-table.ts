@@ -88,6 +88,7 @@ export async function useDatabaseSecrets(
       writes = written.catch(() => undefined);
       return written;
     },
+    refresh,
   });
   retireSecretFiles(dir, rows);
   if (options.deleteRetired && existsSync(dir))

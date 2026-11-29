@@ -7,11 +7,19 @@ import {
   settingsRedirect,
   shownSettingsPage,
 } from "./settings-pages";
+import { scrollToSettingsMatch } from "./settings-search";
 import { settleReactWork } from "./settle-react";
 
 const ENGINE = "http://127.0.0.1:8787";
 const RUNNER = "01JRRNNER0000000000000000A";
-const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
+const GLOBALS = [
+  "window",
+  "document",
+  "Element",
+  "HTMLElement",
+  "Event",
+  "MutationObserver",
+] as const;
 const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 let window: Window;
@@ -267,6 +275,32 @@ test("a revoked runner is neither listed as a VM host nor offered as a new one",
   expect(root.textContent).not.toContain("goldbox");
 });
 
+test("Host issue VMs on this runner lists only the viewer's own runners", async () => {
+  const listing = globalThis.fetch;
+  const THEIRS = "01JTHEIRS00000000000000000";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/api/auth/session") return Response.json({ userId: "me", role: "admin" });
+    if (path === "/api/runners")
+      return Response.json({
+        runners: [
+          { id: RUNNER, name: "goldbox", ownerUserId: "me" },
+          { id: THEIRS, name: "dana-box", ownerUserId: "dana" },
+        ],
+      });
+    if (path.endsWith("/vm-host"))
+      return Response.json({ ...host, runnerId: path.split("/")[3], vmHost: false });
+    return listing(input, init);
+  }) as typeof fetch;
+  const root = await mount();
+  expect(
+    [...root.querySelectorAll<HTMLOptionElement>("#vm-host-add option")].map((option) => [
+      option.value,
+      option.textContent,
+    ]),
+  ).toEqual([[RUNNER, "goldbox"]]);
+});
+
 test("a member sees only their own limit and grant, read-only", async () => {
   grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
   const root = await mount(false);
@@ -404,6 +438,50 @@ test("a rejected grant keeps the chosen member, and a saved one clears the form"
   expect(root.querySelector<HTMLInputElement>("#issue-vm-grant-ends")!.value).toBe("");
 });
 
+test("Add grant opens after the members, keeps a draft through an unrelated save, and cancels", async () => {
+  const root = await mount();
+  const add = () => root.querySelector<HTMLDetailsElement>("#issue-vm-grant-add")!;
+  const limit = () => root.querySelector<HTMLInputElement>("#issue-vm-grant-limit")!;
+  expect(add().open).toBe(false);
+  expect(add().previousElementSibling?.querySelector("table")).not.toBeNull();
+  expect(add().querySelector("summary")?.textContent).toBe("Add grant");
+  add().open = true;
+  type(root, "#issue-vm-grant-limit", "70");
+  limit().focus();
+  await submit(root, "[data-limits]");
+  expect(root.textContent).toContain("Limits saved.");
+  expect(add().open).toBe(true);
+  expect(limit().value).toBe("70");
+  expect(window.document.activeElement as unknown).toBe(limit());
+  await submit(root, "[data-grant]");
+  expect(add().open).toBe(true);
+  root
+    .querySelector<HTMLElement>("[data-grant-cancel]")!
+    .dispatchEvent(new window.Event("click", { bubbles: true }) as never);
+  await settle();
+  expect(add().open).toBe(false);
+  expect(limit().value).toBe("");
+  expect(window.document.activeElement as unknown).toBe(add().querySelector("summary"));
+});
+
+test("a search for a collapsed grant field opens Add grant", async () => {
+  const root = await mount();
+  const rects = window.Element.prototype.getClientRects;
+  window.Element.prototype.getClientRects = function (this: Element) {
+    const closed = this.parentElement?.closest("details:not([open])");
+    return (closed ? [] : [{}]) as unknown as ReturnType<typeof rects>;
+  } as typeof rects;
+  globalThis.requestAnimationFrame = ((done: () => void) => setTimeout(done, 0)) as never;
+  try {
+    scrollToSettingsMatch(root, `grant-search-${crypto.randomUUID()}`, "ends on");
+    await settle();
+    expect(root.querySelector<HTMLDetailsElement>("#issue-vm-grant-add")!.open).toBe(true);
+  } finally {
+    window.Element.prototype.getClientRects = rects;
+    delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+  }
+});
+
 test("a blank limit is refused before it can reset the saved value", async () => {
   const root = await mount();
   type(root, "#issue-vm-workspaceMax", "");
@@ -472,4 +550,43 @@ test("the old Member VMs page opens the VM sizes section", () => {
     expect(settingsRedirect("/workspace/member-vm")).toBe("/workspace/issue-vms#vm-sizes");
     expect(settingsRedirect("/settings/member-vm")).toBe("/workspace/issue-vms#vm-sizes");
   }
+});
+
+test("an admin sees limits, spend and grants as values before any editor opens", async () => {
+  others = [{ ...member(), userId: "user-3", name: "Sam" }];
+  const root = await mount();
+  expect(root.querySelectorAll("details[open]").length).toBe(0);
+  expect(root.querySelector(".kv")?.textContent).toBe(
+    "Each member2 at onceWhole workspace10 at onceSleeping VMsDeleted after 7 days",
+  );
+  expect(root.textContent).toContain("No grants. Every member has the default limit.");
+  expect(root.querySelector("#issue-vm-members summary")?.textContent).toBe(
+    "Usage and limits (2 members)",
+  );
+  const loose = [...root.querySelectorAll("input, select")].filter(
+    (element) => !element.closest("details") && element.getAttribute("role") !== "switch",
+  );
+  expect(loose).toEqual([]);
+  expect(root.querySelector(`[data-slots="${RUNNER}"]`)?.closest("details")).toBeNull();
+  expect(root.querySelector("#vm-sizes")?.closest("details")).toBeNull();
+  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe("Provider default");
+});
+
+test("an active grant leads the extra usage, and a spent budget stays visible", async () => {
+  grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
+  spend = { ...spend, spentUsd: 50, snapshots: { boat: "paws-base", instabox: null } };
+  const root = await mount();
+  expect(root.querySelector('[data-grant-row="grant1"]')?.textContent).toBe(
+    "Robin: 4 until 2099-02-01Revoke",
+  );
+  expect(root.querySelector("#issue-vm-grant-add")).toBeNull();
+  expect(root.querySelector("[data-spend-exhausted]")?.textContent).toContain(
+    "monthly limit is reached",
+  );
+  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe(
+    "Provider default · snapshot paws-base",
+  );
+  const own = await mount(false);
+  expect(own.querySelector("[data-spend-exhausted]")).not.toBeNull();
+  expect(own.querySelector("details")).toBeNull();
 });

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { FakeClock } from "../core";
 import { OUTBOX_IDLE_CLAIM_MS, OutboxDispatcher, enqueueOutbox, enqueueOutboxOnce } from "./index";
 import { tempStore } from "../../test/pglite";
+import { waitFor } from "../../test/wait-for";
 
 const closes: (() => Promise<void>)[] = [];
 
@@ -72,17 +73,15 @@ const row = (key: string, now: number) => ({
 test("an enqueue is delivered without waiting for the idle poll", async () => {
   const { clock, db, seen, sleeps, settled } = await running();
   expect(sleeps).toEqual([OUTBOX_IDLE_CLAIM_MS]);
-  const delays: number[] = [];
   for (let i = 0; i < 6; i++) {
     await (i % 2 ? enqueueOutboxOnce : enqueueOutbox)(db, row(`k${i}`, clock.now()));
-    const started = performance.now();
-    while (seen.length <= i && performance.now() - started < 1_000) await Bun.sleep(1);
-    delays.push(performance.now() - started);
+    await waitFor(() => seen.length > i, { what: `delivery of k${i}`, observe: () => seen });
     await settled();
   }
   expect(seen).toEqual(Array(6).fill(5_000));
+  expect(clock.now()).toBe(5_000);
+  expect(sleeps.length).toBeGreaterThan(6);
   expect(sleeps.every((ms) => ms === OUTBOX_IDLE_CLAIM_MS)).toBe(true);
-  expect(Math.min(...delays)).toBeLessThan(50);
 });
 
 test("with nothing queued it claims at most once per idle poll", async () => {

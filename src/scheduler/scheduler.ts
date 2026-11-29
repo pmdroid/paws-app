@@ -836,23 +836,23 @@ async function admit(
     }
     const admitted: string[] = [];
     const outcomes = new Map<string, string>();
-    const startable = new Map<string, string | null>();
     let memo = { key: "", reasons: new Map<string, string | null>() };
     function* waiterReason(waiter: Item, occupants: readonly Item[]): Steps<string | null> {
       if (admitted.includes(waiter.id)) return null;
       const outcome = outcomes.get(waiter.id);
       if (outcome) return outcome;
-      const key = `${occupants.length}:${admitted.length}:${outcomes.size}`;
+      const key = `${occupants.length}:${admitted.length}:${outcomes.size}:${[
+        ...(slots?.open.values() ?? []),
+      ]}:${[...pinnedQueue]}`;
       if (memo.key !== key) memo = { key, reasons: new Map() };
       if (memo.reasons.has(waiter.id)) return memo.reasons.get(waiter.id)!;
       let reason: string | null = (yield* overlapping(waiter, occupants)) ? "overlap" : null;
-      if (!reason && !startable.has(waiter.id)) {
+      if (!reason) {
         const vm = yield* vmFor(waiter.id);
         const open = vm ? !("wait" in vm) : (yield* openRunner(waiter.id)) !== null;
         const pin = !open && !vm && (yield* verdictsFor(waiter.id))?.pinnedRunnerId;
-        startable.set(waiter.id, open ? null : pin ? "pin" : "slot");
+        reason = open ? null : pin ? "pin" : "slot";
       }
-      reason ??= startable.get(waiter.id) ?? null;
       memo.reasons.set(waiter.id, reason);
       return reason;
     }
@@ -974,7 +974,7 @@ async function admit(
       held.push(next);
       occupants.push(item);
       admitted.push(item.id);
-      if (!vm) free -= 1 - reused;
+      if (!vm || slots?.open.has(vm.runnerId)) free -= 1 - reused;
     }
     yield* claimPinned();
     yield* savePinnedSlotsSteps(q, reservedSlots);

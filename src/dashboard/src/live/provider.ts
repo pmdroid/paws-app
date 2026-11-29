@@ -68,6 +68,7 @@ import {
   runAgentSetupsSteps,
   runnerWorkActiveForRunsSteps,
   runRunnerNamesSteps,
+  runProfilesSteps,
   usagePausesSteps,
   quotaCheckedAtSteps,
   describeLinearWebhookWarning,
@@ -1769,6 +1770,7 @@ async function runsFor(
       pauses: yield* usagePausesSteps(q, ids),
       setups: yield* runAgentSetupsSteps(q, ids),
       runners: yield* runRunnerNamesSteps(q, ids),
+      profiles: yield* runProfilesSteps(q, ids),
     };
   });
   const runs: StatusRun[] = [];
@@ -1787,7 +1789,7 @@ async function runsFor(
     const paused = record.currentRunId === current.id ? reads.pauses.get(current.id) : undefined;
     const pause = paused === undefined ? null : usagePauseOf(paused, generatedAt);
     const setup = reads.setups.get(current.id) ?? null;
-    const reviewer = runReviewer(pawsHome, current.id);
+    const reviewer = runReviewer(pawsHome, current.id, reads.profiles.get(current.id));
     const runner = reads.runners.get(current.id) ?? null;
     runs.push({
       id: first.id,
@@ -1826,16 +1828,22 @@ export function usagePauseOf(pause: UsagePause, generatedAt: string): StatusUsag
   return { agent: agentName(pause.agent), resumeAt: iso(pause.resumeAt, generatedAt) };
 }
 
-function runReviewer(pawsHome: string | undefined, runId: string): string {
-  if (!pawsHome || !/^[A-Za-z0-9_-]+$/.test(runId)) return "Unknown";
-  try {
-    const snapshot = JSON.parse(
-      readFileSync(join(pawsHome, "runs", runId, "agent-profile.json"), "utf8"),
-    );
-    const reviewer = snapshot?.profiles?.reviewer?.agent;
-    return ["claude", "codex", "grok", "opencode"].includes(reviewer)
+/** The run's reviewer from its stored profile, or for a run saved before that, this home's file. */
+function runReviewer(pawsHome: string | undefined, runId: string, stored: unknown): string {
+  const named = (snapshot: unknown) => {
+    const reviewer = (snapshot as { profiles?: { reviewer?: { agent?: unknown } } } | null)
+      ?.profiles?.reviewer?.agent;
+    return typeof reviewer === "string" &&
+      ["claude", "codex", "grok", "opencode"].includes(reviewer)
       ? agentName(reviewer)
       : "Unknown";
+  };
+  if (stored !== undefined) return named(stored);
+  if (!pawsHome || !/^[A-Za-z0-9_-]+$/.test(runId)) return "Unknown";
+  try {
+    return named(
+      JSON.parse(readFileSync(join(pawsHome, "runs", runId, "agent-profile.json"), "utf8")),
+    );
   } catch (caughtError1) {
     journalCaught(caughtError1, "provider.runReviewer.parse", null);
     return "Unknown";
@@ -2683,13 +2691,20 @@ function mergeSettings(kept: TaskMergeSettings | undefined): StatusMergeSettings
 }
 
 /** What the merge job said it waits for the last time it parked. */
-function mergeWait(
-  job: Job | undefined,
-): { reason: "ci" | "review" | "branch_update" | "ahead"; message: string | null } | null {
+function mergeWait(job: Job | undefined): {
+  reason: "ci" | "review" | "branch_update" | "ahead" | "rate_limit";
+  message: string | null;
+} | null {
   const wait = isRecord(job?.payload) ? job.payload.mergeWait : undefined;
   if (!isRecord(wait)) return null;
   const reason = wait.reason;
-  if (reason !== "ci" && reason !== "review" && reason !== "branch_update" && reason !== "ahead")
+  if (
+    reason !== "ci" &&
+    reason !== "review" &&
+    reason !== "branch_update" &&
+    reason !== "ahead" &&
+    reason !== "rate_limit"
+  )
     return null;
   return { reason, message: blank(readString(wait, "message")) };
 }

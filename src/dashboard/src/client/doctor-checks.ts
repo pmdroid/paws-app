@@ -3,6 +3,12 @@ import { renderMarkup } from "./theme";
 
 type DoctorCheck = { name: string; ok: boolean; detail: string; fix?: string; note?: boolean };
 
+let latest: readonly DoctorCheck[] = [];
+
+export function latestDoctorChecks(): readonly DoctorCheck[] {
+  return latest;
+}
+
 export function renderDoctorChecks(checks: readonly DoctorCheck[] | null, error = ""): string {
   const heading =
     '<div class="between"><div><h2>Prerequisites</h2><p class="sub">What Paws needs on this host: tools, Linear, the GitHub App, agents, Closeout and webhooks.</p></div><button class="btn" type="button" data-doctor-refresh>Check again</button></div>';
@@ -43,6 +49,10 @@ export function createDoctorChecks() {
         checks?: DoctorCheck[];
         error?: string;
       };
+      if (response.ok) {
+        latest = result.checks ?? [];
+        document.dispatchEvent(new Event("paws:doctor-checks"));
+      }
       html = response.ok
         ? renderDoctorChecks(result.checks ?? [])
         : renderDoctorChecks(null, result.error ?? `Request failed (${response.status}).`);

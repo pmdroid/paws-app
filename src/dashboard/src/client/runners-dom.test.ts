@@ -59,6 +59,8 @@ beforeEach(() => {
     if (path === `/api/runners/${RUNNER}/policy`) return Response.json({ ownerUserId: "owner" });
     if (path === "/api/runners/usage") return Response.json({ usage: [] });
     if (path === "/api/runners/vm") return Response.json({ available: false });
+    if (path === "/api/workspaces/members")
+      return Response.json({ members: [{ id: "owner", name: "Owner" }] });
     return Response.json({ ok: true });
   }) as unknown as typeof fetch;
 });
@@ -103,8 +105,9 @@ test("the Agents block lists agents and versions without sign-in or usage", asyn
   const list = block.querySelector("ul")!.textContent;
   for (const text of ["Sign-in", "Signed", "Usage", "Extra usage", "Sign in first"])
     expect(list).not.toContain(text);
-  expect(block.textContent).toContain("Sign-in and usage are in Settings › Agent accounts");
-  expect(block.querySelector("a")!.getAttribute("href")).toBe("/dashboard/settings/agent-accounts");
+  const accounts = block.querySelector("a[data-runner-accounts]")!;
+  expect(accounts.textContent).toBe("Your agent accounts");
+  expect(accounts.getAttribute("href")).toBe("/dashboard/settings/agent-accounts");
   expect(root.querySelector("input[data-runner-extra-usage]")).toBeNull();
   expect(requests.some((request) => request.url.endsWith("/extra-usage"))).toBe(false);
   expect(root.querySelector("input[data-runner-sharing]")).toBeNull();
@@ -207,8 +210,14 @@ test("the setup state asks only for the runner listener environment", async () =
   expect([...(setup?.querySelectorAll("ol > li") ?? [])].map((li) => li.textContent)).toEqual([
     "Set PAWS_RUNNER_HOST to the address runners connect to, and PAWS_RUNNER_PORT (usually 8788), in the Paws service environment, then restart Paws.",
   ]);
-  expect(setup?.textContent).toContain(
-    "Then select Add a runner and run its command on the Linux runner.",
+  expect(root.querySelector("h1")?.className).not.toContain("sr-only");
+  expect(root.querySelector("h1")?.textContent).toBe("Runners");
+  const check = setup?.querySelector("[data-runners-setup]");
+  expect(check?.parentElement).toBe(setup?.querySelector("ol")?.parentElement);
+  const details = setup?.querySelector("details");
+  expect(details?.querySelector("summary")?.textContent).toBe("Setup details");
+  expect(details?.textContent).toContain(
+    "After setup, select Add a runner and run its command on the Linux runner.",
   );
   expect(setup?.textContent).not.toContain("runner-authority init");
 });
@@ -339,28 +348,109 @@ test("only VMs that are not Ready get a card, and Retry posts the card's id", as
   expect(posted("/api/runners/vm/retry")).toEqual([{ id: "broken" }]);
 });
 
-test("Create VM sits in the header, names size and pool in its dialog, posts and shows a refusal", async () => {
-  const refusal = "You already have 5 VMs. Delete one to create another.";
-  const root = await mountWithVms(
-    [memberVm("ready", "ready", { runnerId: RUNNER })],
-    null,
-    refusal,
-    true,
-  );
-  const header = root.querySelector("[data-runner-add]")!.parentElement!;
-  expect(header.querySelector("[data-vm-create]")).not.toBeNull();
-  expect(root.querySelector("[data-vm-delete]")).toBeNull();
-  expect(root.querySelector("#vm-create-size")).toBeNull();
-  root.querySelector<HTMLElement>("[data-vm-create]")!.click();
+const MEMBERS = [
+  { id: "zoe", name: "Zoe", active: 1, revokedAt: null },
+  { id: "gone", name: "Gone", active: 1, revokedAt: 5 },
+  { id: "idle", name: "Idle", active: 0, revokedAt: null },
+  { id: "owner", name: "Owner", active: 1, revokedAt: null },
+  { id: "ada", name: "Ada", active: 1, revokedAt: null },
+];
+
+const fire = (element: Element, type: string) =>
+  element.dispatchEvent(new window.Event(type, { bubbles: true }) as unknown as Event);
+
+test("Add a runner offers a member's runner, a member's cloud VM and a workspace VM host, each with its own body", async () => {
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) =>
+    new URL(String(url), ORIGIN).pathname === "/api/workspaces/members"
+      ? Response.json({ members: MEMBERS })
+      : fallback(url as string, init)) as unknown as typeof fetch;
+  const root = await mountWithVms([], null, undefined, true);
+  expect(root.querySelector("[data-vm-create]")).toBeNull();
+  expect(root.textContent).not.toContain("Create VM");
+  const open = async () => {
+    root.querySelector<HTMLElement>("[data-runner-add]")!.click();
+    expect(
+      root.querySelector<HTMLButtonElement>('#runner-enrollment [type="submit"]')!.disabled,
+    ).toBe(true);
+    await settle();
+  };
+  const choose = async (choice: string) => {
+    const radio = root.querySelector<HTMLInputElement>(`[data-runner-add-choice="${choice}"]`)!;
+    radio.checked = true;
+    fire(radio, "change");
+    await settle();
+  };
+  const enroll = async () => {
+    const input = root.querySelector<HTMLInputElement>('input[name="host-name"]')!;
+    input.value = "box";
+    fire(input, "input");
+    fire(root.querySelector("#runner-enrollment")!, "submit");
+    await settle();
+  };
+  await open();
+  expect(
+    [...root.querySelectorAll("[data-runner-add-choice]")].map((radio) =>
+      radio.getAttribute("data-runner-add-choice"),
+    ),
+  ).toEqual(["personal", "vm", "vm_host"]);
+  const options = () =>
+    [...root.querySelectorAll<HTMLOptionElement>("[data-runner-member] option")].map((option) => [
+      option.value,
+      option.textContent,
+    ]);
+  expect(options()).toEqual([
+    ["owner", "Owner (you)"],
+    ["ada", "Ada"],
+    ["zoe", "Zoe"],
+  ]);
+  const picker = root.querySelector<HTMLSelectElement>("[data-runner-member]")!;
+  picker.value = "zoe";
+  fire(picker, "change");
   await settle();
-  const dialog = root.querySelector("#vm-create-dialog")!;
+  await enroll();
+  expect(posted("/api/runners/enrollments")).toEqual([
+    { name: "box", kind: "personal", ownerUserId: "zoe" },
+  ]);
+  await choose("vm");
+  const dialog = root.querySelector("#runner-add-dialog")!;
   expect(dialog.querySelector("#vm-create-size")?.textContent).toContain("2 CPUs");
-  expect(dialog.querySelector("[data-vm-pool]")).not.toBeNull();
-  dialog.querySelector<HTMLElement>("[data-vm-create-confirm]")!.click();
+  expect(root.querySelector<HTMLSelectElement>("[data-runner-member]")!.value).toBe("zoe");
+  const pool = root.querySelector<HTMLSelectElement>("[data-vm-pool]")!;
+  pool.value = "build";
+  fire(pool, "change");
+  root.querySelector<HTMLElement>("[data-vm-create-confirm]")!.click();
   await settle();
-  expect(posted("/api/runners/vm")).toEqual([{}]);
-  expect(root.querySelector("#vm-create-dialog")).toBeNull();
-  expect(root.querySelector('[role="alert"]')?.textContent).toBe(refusal);
+  expect(posted("/api/runners/vm")).toEqual([{ memberUserId: "zoe", pool: "build" }]);
+  expect(root.querySelector("#runner-add-dialog")).toBeNull();
+  await open();
+  expect(root.querySelector<HTMLSelectElement>("[data-runner-member]")!.value).toBe("owner");
+  await choose("vm_host");
+  expect(root.querySelector("[data-runner-member]")).toBeNull();
+  expect(
+    [...root.querySelectorAll<HTMLInputElement>("[data-runner-vm-host]")].map((input) => [
+      input.name,
+      input.value,
+    ]),
+  ).toEqual([
+    ["vmVcpus", "2"],
+    ["vmMemoryGb", "4"],
+    ["vmDiskGb", "30"],
+  ]);
+  await enroll();
+  expect(posted("/api/runners/enrollments")[1]).toEqual({
+    name: "box",
+    kind: "vm_host",
+    vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30 },
+  });
+});
+
+test("a member never gets the Add a runner dialog or the member list", async () => {
+  const root = await mountWithVms([], null);
+  expect(root.querySelector("[data-runner-add]")).toBeNull();
+  expect(root.querySelector("#runner-add-dialog")).toBeNull();
+  expect(root.querySelector("[data-runner-add-choice]")).toBeNull();
+  expect(requests.some((request) => request.url === "/api/workspaces/members")).toBe(false);
 });
 
 test("a VM runner's page offers Delete VM and posts the VM's id", async () => {
@@ -481,7 +571,7 @@ test("an admin sees their runners, the shared hosts, members' runners and the ad
   expect(members!.querySelector('[data-runner-owner="Dana"] h3')?.textContent).toBe("Dana");
   expect(members!.querySelector(`[data-runner-row="${othersRunner.id}"]`)).not.toBeNull();
   expect(root.querySelector("[data-runner-add]")).not.toBeNull();
-  expect(root.querySelector("[data-vm-create]")).not.toBeNull();
+  expect(root.querySelector("[data-vm-create]")).toBeNull();
 });
 
 test("a member sees their runners, the hosts and their allowance, without add or admin controls", async () => {

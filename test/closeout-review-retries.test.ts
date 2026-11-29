@@ -7,6 +7,7 @@ import {
   addReview,
   decision,
   digest,
+  fixesLeft,
   policyFixBudget,
   run,
   validate,
@@ -346,6 +347,71 @@ test("exhausted reviews prevent further setup and command execution", async () =
     expect(observed.decision).toBe("blocked");
     expect(observed.items.find((item) => item.id === "review")?.state).toBe("exhausted");
     expect(executed).toBe(false);
+  } finally {
+    fx.close();
+  }
+});
+
+test("fixes left follow the latest failed review, not the evidence path order", async () => {
+  const across = fixture();
+  try {
+    const older: string[] = [];
+    for (let round = 0; round < 2; round += 1) {
+      expect((await across.review([finding("src/a.ts")])).ok).toBe(true);
+      older.push(across.input().head);
+      across.next();
+    }
+    for (let tries = 0; older.some((head) => across.input().head > head); tries += 1) {
+      expect(tries).toBeLessThan(200);
+      across.next();
+    }
+    expect((await across.review([finding("src/b.ts")])).ok).toBe(true);
+    expect(await fixesLeft(across.input(), ["review"])).toBe(2);
+  } finally {
+    across.close();
+  }
+  const within = fixture();
+  try {
+    expect((await within.review([finding("src/a.ts")])).ok).toBe(true);
+    within.next();
+    for (let attempt = 1; attempt < 10; attempt += 1)
+      expect((await within.review([finding("src/a.ts")])).ok).toBe(true);
+    const last = await within.review([finding("src/b.ts")]);
+    expect(last.ok && last.record.attempt).toBe(10);
+    expect(await fixesLeft(within.input(), ["review"])).toBe(2);
+  } finally {
+    within.close();
+  }
+  const unreviewed = fixture();
+  try {
+    const older: string[] = [];
+    for (let round = 0; round < 2; round += 1) {
+      expect((await unreviewed.review([finding("src/a.ts")])).ok).toBe(true);
+      older.push(unreviewed.input().head);
+      unreviewed.next();
+    }
+    for (let tries = 0; older.some((head) => unreviewed.input().head < head); tries += 1) {
+      expect(tries).toBeLessThan(200);
+      unreviewed.next();
+    }
+    expect((await unreviewed.review([finding("src/b.ts")])).ok).toBe(true);
+    unreviewed.next();
+    expect(await fixesLeft(unreviewed.input(), ["review"])).toBe(1);
+  } finally {
+    unreviewed.close();
+  }
+});
+
+test("fixes left count a failed setup step at its own limit", async () => {
+  const fx = fixture(12, "task", {
+    setup: [
+      { id: "install", exec: [process.execPath, "-e", "process.exit(1)"], timeoutSeconds: 10 },
+    ],
+  });
+  try {
+    const result = await run({ ...fx.input(), pawsHome: join(fx.root, "paws") });
+    expect(result.items.find((item) => item.id === "install")?.state).toBe("exhausted");
+    expect(await fixesLeft(fx.input(), ["install"])).toBe(0);
   } finally {
     fx.close();
   }

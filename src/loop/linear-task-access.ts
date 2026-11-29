@@ -74,7 +74,7 @@ export class LinearTaskAccess {
     private readonly options: {
       access: LinearAccessReads | null;
       lifecycle: LinearIssueLifecycle | null;
-      oauthClientId: string | null;
+      oauthClientId: string | null | (() => Promise<string | null>);
       appUserId: string | null;
       stopSession: (q: Q, sessionId: string) => Steps<void>;
       interruptSession?: (sessionId: string) => Promise<void>;
@@ -82,6 +82,11 @@ export class LinearTaskAccess {
     },
   ) {
     this.store = store;
+  }
+
+  private async clientId() {
+    const { oauthClientId } = this.options;
+    return typeof oauthClientId === "function" ? oauthClientId() : oauthClientId;
   }
 
   private session(sessionId: string) {
@@ -128,7 +133,7 @@ export class LinearTaskAccess {
     if (event.source === "webhook" && installation === null) return false;
     if (installation !== null) {
       if (
-        installation.oauthClientId !== this.options.oauthClientId ||
+        installation.oauthClientId !== (await this.clientId()) ||
         (this.options.appUserId !== null && installation.appUserId !== this.options.appUserId)
       )
         return false;
@@ -579,7 +584,7 @@ export class LinearTaskAccess {
 
   private async record(access: LinearSessionInstallation): Promise<void> {
     if (
-      access.oauthClientId !== this.options.oauthClientId ||
+      access.oauthClientId !== (await this.clientId()) ||
       (this.options.appUserId !== null && access.appUserId !== this.options.appUserId)
     )
       throw new Error("The Linear credential belongs to another installation.");

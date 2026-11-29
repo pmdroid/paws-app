@@ -144,6 +144,49 @@ test("a sub-issue blocked by an issue Paws does not manage opens once Linear say
   }
 });
 
+test("a sub-issue blocked by an issue Paws does not manage opens once Linear says it is Canceled", async () => {
+  const f = await createParentFixturePg();
+  try {
+    f.tracker.deps.set("a", [{ blockerLinearIssueId: "outside", blockedLinearIssueId: "a" }]);
+    await deliverIssue(f, "outside", "OUT-1", "started");
+    const parent = await delegate(f, [child("a", "CH-1")]);
+    await f.jobs.tick();
+    expect(f.started).toEqual([]);
+
+    f.clock.advance(1);
+    await deliverIssue(f, "outside", "OUT-1", "canceled");
+    await pass(f);
+    expect(f.started).toEqual(["a"]);
+    expect(await waiting(f, parent)).toEqual({ a: [] });
+  } finally {
+    await f.close();
+  }
+});
+
+test("a sub-issue opens once its blocker sub-issue is canceled in Linear and its work is stopped", async () => {
+  const f = await createParentFixturePg();
+  try {
+    f.tracker.deps.set("b", [{ blockerLinearIssueId: "a", blockedLinearIssueId: "b" }]);
+    const parent = await delegate(f, [child("a", "CH-1"), child("b", "CH-2")]);
+    await f.jobs.tick();
+    expect(f.started).toEqual(["a"]);
+    expect(await waiting(f, parent)).toEqual({ a: [], b: ["CH-1"] });
+
+    await seed(f.db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ cancelRequested: 1 })
+        .where(eq(q.t.workItem.linearIssueId, "a")),
+    );
+    await deliverIssue(f, "a", "CH-1", "canceled");
+    await pass(f);
+    expect(f.started).toEqual(["a", "b"]);
+    expect(await waiting(f, parent)).toEqual({ a: [], b: [] });
+  } finally {
+    await f.close();
+  }
+});
+
 test("the recurring job opens no session for a sub-issue that is still blocked", async () => {
   const f = await createParentFixturePg();
   try {
@@ -182,7 +225,7 @@ test("the parent summary never says started for a sub-issue whose session is hel
   const f = await createParentFixturePg();
   try {
     f.tracker.deps.set("a", [{ blockerLinearIssueId: "outside", blockedLinearIssueId: "a" }]);
-    await deliverIssue(f, "outside", "OUT-1", "canceled");
+    await deliverIssue(f, "outside", "OUT-1", "started");
     f.issues.set("outside", {
       id: "outside",
       identifier: "OUT-1",

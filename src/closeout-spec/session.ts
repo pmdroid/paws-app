@@ -658,7 +658,11 @@ function reportOf(prepared: Prepared, memory: Map<string, ItemMemory>): Record<s
   const order = runOrder(prepared, memory);
   const blocker = failingCheck(prepared, memory);
   const blockerExhausted =
-    blocker !== undefined && statusOf(memory.get(blocker), max) === "exhausted";
+    blocker !== undefined &&
+    statusOf(
+      memory.get(blocker),
+      prepared.required.find((item) => item.id === blocker)?.kind === "setup" ? 2 : max,
+    ) === "exhausted";
   // A check that waits on an exhausted one cannot run this turn; Closeout runs it at the end.
   const waiting = (item: Listed) =>
     blocker !== undefined &&
@@ -786,21 +790,21 @@ function ruleBroke(result: SessionRuleResult): boolean {
 
 const MATCHED_PATHS_KEPT = 20;
 
-function boundedReport(report: Record<string, unknown>): string {
-  let text = JSON.stringify(report);
+function boundedReport(listing: Record<string, unknown>): string {
+  let text = JSON.stringify(listing);
+  if (Buffer.byteLength(text) <= 60_000) return text;
+  const report = JSON.parse(text) as Record<string, unknown>;
   const entries = [
     ...((report.required ?? []) as { result?: SessionCommandResult }[]),
     ...((report.rules ?? []) as { result?: SessionRuleResult }[]),
   ];
-  if (Buffer.byteLength(text) > 60_000) {
-    for (const entry of entries as { matched_paths?: string[]; matched_paths_omitted?: number }[]) {
-      const paths = entry.matched_paths;
-      if (!paths || paths.length <= MATCHED_PATHS_KEPT) continue;
-      entry.matched_paths_omitted = paths.length - MATCHED_PATHS_KEPT;
-      entry.matched_paths = paths.slice(0, MATCHED_PATHS_KEPT);
-    }
-    text = JSON.stringify(report);
+  for (const entry of entries as { matched_paths?: string[]; matched_paths_omitted?: number }[]) {
+    const paths = entry.matched_paths;
+    if (!paths || paths.length <= MATCHED_PATHS_KEPT) continue;
+    entry.matched_paths_omitted = paths.length - MATCHED_PATHS_KEPT;
+    entry.matched_paths = paths.slice(0, MATCHED_PATHS_KEPT);
   }
+  text = JSON.stringify(report);
   while (Buffer.byteLength(text) > 60_000) {
     const streams = entries.flatMap(({ result }) =>
       result ? (["stdout", "stderr"] as const).map((key) => ({ result, key })) : [],
@@ -1099,8 +1103,8 @@ async function execute(
       : undefined;
   const result =
     tests?.results.at(-1) ??
-    (tests !== undefined && tests.problem === undefined
-      ? { ...NOT_STARTED, timedOut: true }
+    (tests !== undefined
+      ? { ...NOT_STARTED, timedOut: tests.problem === undefined }
       : await spawnIn(workspace, argv, timeoutSeconds));
   const code = tests && !tests.ok && result.code === 0 ? 1 : result.code;
   const failedTests = scrubFailures(tests?.failures ?? [], (text) =>

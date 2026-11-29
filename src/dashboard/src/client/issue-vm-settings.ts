@@ -112,7 +112,8 @@ export function createIssueVmSettings() {
   let spend: Spend | null = null;
   let members: Member[] = [];
   let failingDeletes: FailingDelete[] = [];
-  let runners: { id: string; name: string }[] = [];
+  let runners: { id: string; name: string; ownerUserId?: string }[] = [];
+  let viewer: string | null = null;
   let hosts = new Map<string, Host>();
   let notes: Record<string, Note> = {};
   let vm: VmSizes | null = null;
@@ -128,15 +129,25 @@ export function createIssueVmSettings() {
   const section = (title: string, body: string, id = "") =>
     `<section class="settings-section${id ? ` scroll-mt-28" id="${id}` : ""}"><div class="settings-label"><h2>${title}</h2></div><div class="col min-w-0">${body}</div></section>`;
   const off = () => (busy ? " disabled" : "");
-  const limitsSection = () =>
-    section(
+  const editor = (id: string, label: string, body: string) =>
+    `<details id="${id}"><summary class="btn">${label}</summary>${body}</details>`;
+  const values = (pairs: [string, string][]) =>
+    `<div class="kv">${pairs.map(([key, value]) => `<span class="sub">${key}</span><span>${value}</span>`).join("")}</div>`;
+  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  const limitsSection = () => {
+    if (!limits) return section("Who may use them", note("limits"));
+    const perMember =
+      limits.perMember === 0 ? "0, only members with a grant" : `${limits.perMember} at once`;
+    const form = `<form data-limits class="col" novalidate><p class="sub">With 0 per member, only members with a grant get issue VMs.</p>${LIMITS.map(([key, label, min, max]) => field(`issue-vm-${key}`, key, label, String(limits![key]), min, max)).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save limits</button></div></form>`;
+    return section(
       "Who may use them",
-      `<p class="sub">The default for every member, and the most the whole workspace may run at once. With 0 per member, only members with extra usage get issue VMs.</p>${
-        limits
-          ? `<form data-limits class="col" novalidate>${LIMITS.map(([key, label, min, max]) => field(`issue-vm-${key}`, key, label, String(limits![key]), min, max)).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save limits</button></div></form>`
-          : ""
-      }${note("limits")}`,
+      `${values([
+        ["Each member", perMember],
+        ["Whole workspace", `${limits.workspaceMax} at once`],
+        ["Sleeping VMs", `Deleted after ${plural(limits.deleteAfterDays, "day")}`],
+      ])}${editor("issue-vm-limits-edit", "Edit limits", form)}${note("limits")}`,
     );
+  };
   const money = (id: string, name: string, label: string, value: number | null, hint: string) =>
     `<div class="settings-field"><label for="${id}">${label}</label><input id="${id}" name="${name}" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" value="${value === null ? "" : String(value)}"><p class="sub">${hint}</p></div>`;
   const spendSection = () => {
@@ -145,50 +156,58 @@ export function createIssueVmSettings() {
     const share = limit > 0 ? spentUsd / limit : 1;
     const text = `${usd(spentUsd)} of ${usd(limit)} spent in ${spend.month}`;
     const bar = `<div class="col"><div class="between"><span>This month</span><span class="mono">${text}</span></div><progress class="${share >= 1 ? "full" : share >= 0.8 ? "high" : ""}" max="${limit > 0 ? limit : 1}" value="${limit > 0 ? Math.min(spentUsd, limit) : 1}" aria-label="${text}"></progress></div>`;
+    const exhausted =
+      share >= 1
+        ? '<p class="settings-message err" data-spend-exhausted>The monthly limit is reached: no new cloud issue VMs start this month.</p>'
+        : "";
     const price = (value: number | null) => (value === null ? NO_PRICE : `${usd(value)} an hour`);
-    const body = admin()
-      ? `<form data-spend class="col" novalidate>${money("issue-vm-spend-limit", "monthlyLimitUsd", "Monthly limit (US dollars)", limit, "Cloud issue VMs stop starting once this month's spend reaches it.")}${PROVIDERS.map(([key, label]) => money(`issue-vm-price-${key}`, key, `${label} price per VM hour (US dollars)`, prices[key], prices[key] === null ? NO_PRICE : "0 to 1000000")).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save spend</button></div></form>`
-      : `<ul class="col" aria-label="Hourly prices">${PROVIDERS.map(([key, label]) => `<li data-price="${key}">${label}: ${price(prices[key])}</li>`).join("")}</ul>`;
-    return section(
-      "Cost",
-      `<p class="sub">What cloud issue VMs cost this month. VMs on your own hosts aren't counted.</p>${bar}${body}${note("spend")}`,
-    );
+    const list = `<ul class="opts" aria-label="Hourly prices">${PROVIDERS.map(([key, label]) => `<li data-price="${key}">${label}: ${price(prices[key])}</li>`).join("")}</ul>`;
+    const form = admin()
+      ? editor(
+          "issue-vm-spend-edit",
+          "Edit spend",
+          `<form data-spend class="col" novalidate>${money("issue-vm-spend-limit", "monthlyLimitUsd", "Monthly limit (US dollars)", limit, "Cloud issue VMs stop starting once this month's spend reaches it. VMs on your own hosts aren't counted.")}${PROVIDERS.map(([key, label]) => money(`issue-vm-price-${key}`, key, `${label} price per VM hour (US dollars)`, prices[key], "0 to 1000000")).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save spend</button></div></form>`,
+        )
+      : "";
+    return section("Cost", `${bar}${exhausted}${list}${form}${note("spend")}`);
   };
-  const snapshotsSection = () => {
+  const snapshotsEditor = () => {
     if (!spend || !admin()) return "";
     const names = spend.snapshots ?? { boat: null, instabox: null };
     const input = ([key, label]: [Provider, string]) =>
       `<div class="settings-field"><label for="issue-vm-snapshot-${key}">${label} snapshot</label><input id="issue-vm-snapshot-${key}" name="${key}" type="text" spellcheck="false" autocomplete="off" value="${esc(names[key] ?? "")}"><p class="sub">${names[key] === null ? SNAPSHOT_HINT : "Each new issue VM starts from this snapshot."}</p></div>`;
-    return section(
-      "Snapshots",
-      `<form data-snapshots class="col" novalidate>${PROVIDERS.map(input).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save snapshots</button></div></form>${note("snapshots")}`,
-    );
+    return `${editor("issue-vm-snapshots-edit", "Edit snapshots", `<form data-snapshots class="col" novalidate>${PROVIDERS.map(input).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save snapshots</button></div></form>`)}${note("snapshots")}`;
   };
-  const grantCell = (member: Member) =>
-    member.grant
-      ? `${member.grant.limit} until ${day(member.grant.endsAt)}${admin() ? ` <button class="btn secondary" type="button" data-revoke="${esc(member.grant.id)}"${off()}>Revoke</button>` : ""}`
-      : "None";
+  const grant = (member: Member) =>
+    member.grant ? `${member.grant.limit} until ${day(member.grant.endsAt)}` : "None";
   const grantsSection = () => {
     const rows = members
       .map(
         (member) =>
-          `<tr><td>${esc(member.name ?? member.userId)}</td><td>${member.inUse.total}</td><td>${member.limit}</td><td>${grantCell(member)}</td></tr>`,
+          `<tr><td>${esc(member.name ?? member.userId)}</td><td>${member.inUse.total}</td><td>${member.limit}</td><td>${grant(member)}</td></tr>`,
       )
       .join("");
     const table = members.length
       ? `<div class="min-w-0 overflow-x-auto [overflow-wrap:normal] [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"><table aria-label="Issue VM limits per member"><thead><tr><th scope="col">Member</th><th scope="col">In use</th><th scope="col">Limit</th><th scope="col">Grant</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : "";
+    if (!admin()) return section("Extra usage", `${table}${note("grants")}`);
+    const granted = members.filter((member) => member.grant !== null);
+    const active = granted.length
+      ? `<ul class="col" aria-label="Active grants">${granted.map((member) => `<li class="between" data-grant-row="${esc(member.grant!.id)}"><span>${esc(member.name ?? member.userId)}: ${grant(member)}</span><button class="btn secondary" type="button" data-revoke="${esc(member.grant!.id)}"${off()}>Revoke</button></li>`).join("")}</ul>`
+      : '<p class="sub">No grants. Every member has the default limit.</p>';
+    const usage = table
+      ? editor("issue-vm-members", `Usage and limits (${plural(members.length, "member")})`, table)
+      : "";
     const now = Date.now();
     const open = members.filter((member) => member.grant === null);
     const option = (member: Member) =>
       `<option value="${esc(member.userId)}"${member.userId === recipient ? " selected" : ""}>${esc(member.name ?? member.userId)}</option>`;
-    const form =
-      admin() && open.length
-        ? `<form data-grant class="col" novalidate><div class="settings-field"><label for="issue-vm-grant-member">Member</label><select id="issue-vm-grant-member" name="memberUserId">${open.map(option).join("")}</select><p class="sub">Revoke a member's grant before giving them a new one.</p></div>${field("issue-vm-grant-limit", "limit", "Issues at once", "", 1, 50)}<div class="settings-field"><label for="issue-vm-grant-ends">Ends on</label><input id="issue-vm-grant-ends" name="endsAt" type="date" min="${day(now + DAY)}" max="${day(now + 89 * DAY)}"><p class="sub">At most 90 days ahead</p></div><div class="row"><button class="btn" type="submit"${off()}>Add grant</button></div></form>`
-        : "";
+    const form = open.length
+      ? `<details id="issue-vm-grant-add"><summary class="btn">Add grant</summary><form data-grant class="col" novalidate><p class="sub">Give one member a higher limit until a date. Their grant replaces the default until it ends.</p><div class="settings-field"><label for="issue-vm-grant-member">Member</label><select id="issue-vm-grant-member" name="memberUserId">${open.map(option).join("")}</select><p class="sub">Revoke a member's grant before giving them a new one.</p></div>${field("issue-vm-grant-limit", "limit", "Issues at once", "", 1, 50)}<div class="settings-field"><label for="issue-vm-grant-ends">Ends on</label><input id="issue-vm-grant-ends" name="endsAt" type="date" min="${day(now + DAY)}" max="${day(now + 89 * DAY)}"><p class="sub">At most 90 days ahead</p></div><div class="row"><button class="btn" type="submit"${off()}>Add grant</button><button class="btn" type="button" data-grant-cancel>Cancel</button></div></form></details>`
+      : "";
     return section(
       "Extra usage",
-      `<p class="sub">Give one member a higher limit until a date. Their grant replaces the default above until it ends.</p>${table}${form}${note("grants")}`,
+      `${active}<div class="row">${usage}${form}</div>${note("grants")}`,
     );
   };
   const deletesSection = () => {
@@ -205,20 +224,29 @@ export function createIssueVmSettings() {
       `<div role="alert"><p>Paws could not delete these issue VMs and keeps retrying.</p><ul class="col" aria-label="Issue VMs Paws could not delete">${rows}</ul></div>`,
     );
   };
-  const hostForm = (host: Host) => {
+  const hostRow = (host: Host) => {
     const name = runners.find((runner) => runner.id === host.runnerId)?.name ?? host.runnerId;
+    const size = host.settings;
     const slots = `<p data-slots="${host.runnerId}"><strong>${host.slots.slots} slots</strong>, ${REASON[host.slots.reason] ?? host.slots.reason}</p>`;
-    return `<form data-host="${host.runnerId}" class="col" novalidate><h3>${esc(name)}</h3>${slots}${SIZE.map(([key, label, min, max]) => field(`vm-host-${host.runnerId}-${key}`, key, label, host.settings[key] === null ? "" : String(host.settings[key]), min, max)).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save VM size</button></div></form>`;
+    const sizing = `<p class="sub">Each VM ${size.vmVcpus} vCPUs · ${size.vmMemoryGb} GB · ${size.vmDiskGb} GB disk. Keeps ${size.reserveVcpus} vCPUs and ${size.reserveMemoryGb} GB for the host${size.slotCap === null ? "" : `, at most ${size.slotCap} VMs`}.</p>`;
+    const form = `<form data-host="${host.runnerId}" class="col" novalidate>${SIZE.map(([key, label, min, max]) => field(`vm-host-${host.runnerId}-${key}`, key, label, size[key] === null ? "" : String(size[key]), min, max)).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save VM size</button></div></form>`;
+    return `<div class="opts"><h3>${esc(name)}</h3>${slots}${sizing}</div>${editor(`vm-host-edit-${host.runnerId}`, `Change ${esc(name)} VM size`, form)}`;
   };
   const hostsSection = () => {
     const shown = [...hosts.values()].filter((host) => host.vmHost);
-    const others = runners.filter((runner) => hosts.get(runner.id)?.vmHost === false);
+    const others = runners.filter(
+      (runner) => runner.ownerUserId === viewer && hosts.get(runner.id)?.vmHost === false,
+    );
     const add = others.length
-      ? `<form data-add-host class="row"><label class="sr-only" for="vm-host-add">Runner</label><select id="vm-host-add" name="runnerId">${others.map((runner) => `<option value="${runner.id}">${esc(runner.name)}</option>`).join("")}</select><button class="btn secondary" type="submit"${off()}>Host issue VMs on this runner</button></form>`
+      ? editor(
+          "vm-host-add-open",
+          "Add a VM host",
+          `<form data-add-host class="row"><label class="sr-only" for="vm-host-add">Runner</label><select id="vm-host-add" name="runnerId">${others.map((runner) => `<option value="${runner.id}">${esc(runner.name)}</option>`).join("")}</select><button class="btn secondary" type="submit"${off()}>Host issue VMs on this runner</button></form>`,
+        )
       : "";
     return section(
       "VM hosts",
-      `<p class="sub">Your own machines that run issue VMs. Each host gives its VMs one size, keeps some vCPUs and memory for itself, and fits as many VMs as the rest allows.</p>${shown.length ? shown.map(hostForm).join("") : '<p class="sub">No machine hosts issue VMs yet.</p>'}${add}${note("hosts")}`,
+      `${shown.length ? shown.map(hostRow).join("") : '<p class="sub">No machine hosts issue VMs yet.</p>'}${add}${note("hosts")}`,
     );
   };
   const sizeText = (size: VmSize) =>
@@ -228,17 +256,18 @@ export function createIssueVmSettings() {
   const vmRow = ([key, label]: [VmProvider, string]) => {
     const { size, allowed, note: hint } = vm!.providers[key];
     const on = !vm!.offProviders?.includes(key);
-    if (!admin()) {
-      const extra =
-        key === "exe-dev"
-          ? EXE_FIELDS.slice(2)
-              .filter(([name]) => size[name] !== undefined)
-              .map(([name, text]) => ` · ${text} ${esc(String(size[name]))}`)
-              .join("")
-          : "";
+    const extra =
+      key === "exe-dev"
+        ? EXE_FIELDS.slice(2)
+            .filter(([name]) => size[name] !== undefined)
+            .map(([name, text]) => ` · ${text} ${esc(String(size[name]))}`)
+            .join("")
+        : "";
+    if (!admin())
       return `<li data-vm-row="${key}">${label}: ${esc(sizeText(size))}${extra}, ${on ? "on" : "off"}</li>`;
-    }
-    const toggle = `<label class="settings-inherit"><input type="checkbox" role="switch" data-vm-on="${key}"${on ? " checked" : ""}${off()}><span class="min-w-0 flex-1">Make new VMs on ${label}</span></label>`;
+    const snapshot = key === "exe-dev" ? null : (spend?.snapshots?.[key] ?? null);
+    const summary = `<span class="sub" data-vm-summary="${key}">${esc(sizeText(size))}${extra}${snapshot ? ` · snapshot ${esc(snapshot)}` : ""}</span>`;
+    const toggle = `<label class="settings-inherit"><input type="checkbox" role="switch" data-vm-on="${key}" aria-label="Make new VMs on ${label}"${on ? " checked" : ""}${off()}><span class="min-w-0 flex-1"><strong>${label}</strong> ${summary}</span></label>`;
     const fields =
       key === "exe-dev"
         ? EXE_FIELDS.map(([name, text]) => {
@@ -249,19 +278,26 @@ export function createIssueVmSettings() {
           }).join("")
         : allowed
           ? `<div class="settings-field"><label for="vm-size-${key}">Size</label><select id="vm-size-${key}" name="size"><option value="">Provider default</option>${allowed.map(([cpu, memory]) => `<option value="${cpu}/${memory}"${size.cpu === cpu && size.memoryGb === memory ? " selected" : ""}>${cpu} vCPUs · ${memory} GB</option>`).join("")}</select></div>`
-          : `<p class="sub" data-vm-note="${key}">${esc(hint ?? "")}</p>`;
-    const save =
+          : "";
+    const form =
       key === "exe-dev" || allowed
-        ? `<div class="row"><button class="btn" type="submit"${off()}>Save ${label} size</button></div>`
-        : "";
-    return `<form data-vm-size="${key}" class="col" novalidate><h3>${label}</h3>${toggle}${fields}${save}</form>`;
+        ? editor(
+            `vm-size-edit-${key}`,
+            `Change ${label} size`,
+            `<form data-vm-size="${key}" class="col" novalidate>${fields}<div class="row"><button class="btn" type="submit"${off()}>Save ${label} size</button></div></form>`,
+          )
+        : `<p class="sub" data-vm-note="${key}">${esc(hint ?? "")}</p>`;
+    return `<div class="opts" data-vm-row="${key}">${toggle}${form}</div>`;
   };
   const vmSection = () => {
-    if (!vm) return admin() ? section("Cloud providers", note("vm"), "vm-sizes") : "";
+    if (!vm)
+      return admin()
+        ? section("Cloud providers", `${note("vm")}${snapshotsEditor()}`, "vm-sizes")
+        : "";
     const rows = VM_PROVIDERS.map(vmRow).join("");
     return section(
       "Cloud providers",
-      `<p class="sub">Cloud services Paws may make issue VMs on. Turn a provider on to use it, and choose the size it gives new VMs. Existing VMs keep their size.</p>${admin() ? rows : `<ul class="col" aria-label="VM sizes">${rows}</ul>`}${note("vm")}`,
+      `${admin() ? `${rows}${snapshotsEditor()}` : `<ul class="col" aria-label="VM sizes">${rows}</ul>`}${note("vm")}`,
       "vm-sizes",
     );
   };
@@ -270,8 +306,8 @@ export function createIssueVmSettings() {
     renderMarkup(
       root,
       admin()
-        ? `${deletesSection()}${limitsSection()}${grantsSection()}${hostsSection()}${vmSection()}${spendSection()}${snapshotsSection()}`
-        : `${deletesSection()}${grantsSection()}${vmSection()}${spendSection()}`,
+        ? `${deletesSection()}${limitsSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
+        : `${deletesSection()}${spendSection()}${grantsSection()}${vmSection()}`,
     );
   };
   const vmRequest = async (body?: unknown) => {
@@ -306,12 +342,16 @@ export function createIssueVmSettings() {
     }
   };
   const loadHosts = async () => {
-    const listed = await attempt("hosts", () =>
-      request<{ runners: { id: string; name: string; status?: string }[] }>(
-        engine!,
-        "/api/runners",
+    const [listed, session] = await Promise.all([
+      attempt("hosts", () =>
+        request<{ runners: { id: string; name: string; ownerUserId?: string; status?: string }[] }>(
+          engine!,
+          "/api/runners",
+        ),
       ),
-    );
+      attempt("hosts", () => request<{ userId?: string }>(engine!, "/api/auth/session")),
+    ]);
+    viewer = session?.userId ?? null;
     runners = (listed?.runners ?? []).filter((runner) => runner.status !== "revoked");
     const views = await Promise.all(
       runners.map((runner) =>
@@ -432,6 +472,7 @@ export function createIssueVmSettings() {
         recipient = "";
         for (const input of root!.querySelectorAll<HTMLInputElement>("[data-grant] input"))
           input.value = "";
+        closeGrant();
         await refreshMembers("Grant added.");
       });
     } else if (form.matches("[data-host]")) {
@@ -474,7 +515,19 @@ export function createIssueVmSettings() {
       vmRequest({ offProviders: on ? others : [...others, provider] }),
     );
   };
+  const closeGrant = () => {
+    root?.querySelector("#issue-vm-grant-add")?.removeAttribute("open");
+    root?.querySelector<HTMLElement>("#issue-vm-grant-add > summary")?.focus();
+  };
   const click = (event: Event) => {
+    const cancel = (event.target as HTMLElement).closest("[data-grant-cancel]");
+    if (cancel) {
+      cancel.closest("form")?.reset();
+      recipient = "";
+      delete notes.grants;
+      closeGrant();
+      paint();
+    }
     const revoke = (event.target as HTMLElement).closest<HTMLElement>("[data-revoke]")?.dataset
       .revoke;
     if (!revoke || !engine || busy) return;

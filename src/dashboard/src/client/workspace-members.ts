@@ -84,9 +84,13 @@ export function membersTableMarkup(
     const reason = lastAdmin
       ? `<span class="muted" id="${reasonId}" data-member-reason>${LAST_ADMIN}</span>`
       : "";
-    return `<tr data-member="${esc(member.id)}"><td><div class="flex min-w-0 flex-col"><strong>${esc(member.name)}${member.id === input.userId ? ' <span class="muted">(you)</span>' : ""}</strong><span class="muted">${esc(member.email)}</span></div></td><td>${roleSelect}</td><td><div class="flex min-w-0 flex-col items-start gap-1">${statusCell}</div></td><td>${member.lastSignInAt === null ? '<span class="muted">Never</span>' : time(member.lastSignInAt)}</td><td>${member.runners}</td><td>${member.openItems}</td><td><div class="flex min-w-0 flex-col items-start gap-1">${action}${reason}</div></td></tr>`;
+    return `<tr data-member="${esc(member.id)}"><td><div class="flex min-w-0 flex-col"><strong>${esc(member.name)}${member.id === input.userId ? ' <span class="muted">(you)</span>' : ""}</strong><span class="muted">${esc(member.email)}</span></div></td><td><div class="flex min-w-0 flex-col items-start gap-1">${roleSelect}${reason}</div></td><td><div class="flex min-w-0 flex-col items-start gap-1">${statusCell}</div></td><td data-label="Last sign-in">${member.lastSignInAt === null ? '<span class="muted">Never</span>' : time(member.lastSignInAt)}</td><td data-label="Runners">${member.runners}</td><td data-label="Open items">${member.openItems}</td><td>${action}</td></tr>`;
   });
-  return `<table tabindex="0" aria-label="Workspace members" class="members-table"><thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col">Runners</th><th scope="col">Open items</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+  return `<div class="member-records"><table tabindex="0" aria-label="Workspace members" class="members-table"><thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col">Runners</th><th scope="col">Open items</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+}
+
+function filtersMarkup(shown: MemberFilter): string {
+  return `<div class="row" role="group" aria-label="Show members">${FILTERS.map(([filter, label]) => `<button class="btn" type="button" id="member-filter-${filter}" data-member-filter="${filter}" aria-pressed="${filter === shown}">${label}</button>`).join("")}</div>`;
 }
 
 export function revokeDialogMarkup(member: WorkspaceMemberRow): string {
@@ -103,8 +107,9 @@ export function initializeWorkspaceMembers(
   if (session.role !== "admin") return;
   renderMarkup(
     section,
-    `<div class="between"><div class="row" role="group" aria-label="Show members">${FILTERS.map(([filter, label]) => `<button class="btn" type="button" data-member-filter="${filter}" aria-pressed="${filter === "all"}">${label}</button>`).join("")}</div><button class="btn" type="button" data-members-refresh>Refresh members</button></div><p class="empty:hidden" role="status" data-members-feedback></p><div data-members-table></div><div data-members-dialog></div>`,
+    `<div class="between"><div data-members-filters>${filtersMarkup("all")}</div><button class="btn" type="button" data-members-refresh>Refresh members</button></div><p class="empty:hidden" role="status" data-members-feedback></p><div data-members-table></div><div data-members-dialog></div>`,
   );
+  const filters = section.querySelector<HTMLElement>("[data-members-filters]")!;
   const table = section.querySelector<HTMLElement>("[data-members-table]")!;
   const feedback = section.querySelector<HTMLElement>("[data-members-feedback]")!;
   const dialogHost = section.querySelector<HTMLElement>("[data-members-dialog]")!;
@@ -115,8 +120,7 @@ export function initializeWorkspaceMembers(
 
   function render() {
     renderMarkup(table, membersTableMarkup(members, { userId: session.userId ?? "", filter }));
-    for (const button of section.querySelectorAll<HTMLButtonElement>("[data-member-filter]"))
-      button.setAttribute("aria-pressed", String(button.dataset.memberFilter === filter));
+    renderMarkup(filters, filtersMarkup(filter));
   }
 
   async function load() {

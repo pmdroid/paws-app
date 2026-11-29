@@ -92,6 +92,7 @@ async function slotsTaken(
 export async function probeRunnerBackend(
   root: string,
   observe: (name: string, passed: boolean, value: unknown) => void,
+  { interruptionOnly = false }: { interruptionOnly?: boolean } = {},
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { db, close } = await tempStore();
@@ -894,6 +895,7 @@ export async function probeRunnerBackend(
     }
     await clearHostStatus(runnerId);
     observe("a refused, failed or missing stop checkpoint prevents interruption retry", true, {});
+    if (interruptionOnly) return;
     const stoppedWith = async (errorMessage: string, sessionId: string) => {
       const record = await item();
       const run = backend.forItem(record.id)(input(record));

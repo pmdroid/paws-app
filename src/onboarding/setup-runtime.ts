@@ -14,6 +14,7 @@ export type LinearClientResolution = {
   webhook: LinearSecretSource;
   error: string | null;
   pending: boolean;
+  reconnect: boolean;
 };
 
 const CLIENT_ROWS = ["linear-browser-client.json", "linear-client.json"];
@@ -40,6 +41,7 @@ export async function resolveLinearClient(
     webhookSecret: envWebhook ?? storedWebhook,
     webhook: envWebhook ? "environment" : storedWebhook ? "settings" : "unset",
     pending: read("linear-setup-pending") !== null,
+    reconnect: false,
   } as const;
   if (envId && envSecret)
     return {
@@ -62,19 +64,19 @@ export async function resolveLinearClient(
     };
   }
   return stored
-    ? { ...stored, client: "settings", error: null, ...webhook }
+    ? { ...webhook, ...stored, client: "settings", error: null }
     : { clientId: null, clientSecret: null, client: "unset", error: null, ...webhook };
 }
 
-function storedPair(text: string): { clientId: string; clientSecret: string } | null {
+function storedPair(text: string) {
   try {
-    const parsed = JSON.parse(text) as { clientId?: unknown; clientSecret?: unknown };
+    const parsed = JSON.parse(text) as Record<string, unknown>;
     const { clientId, clientSecret } = parsed;
     return typeof clientId === "string" &&
       clientId &&
       typeof clientSecret === "string" &&
       clientSecret
-      ? { clientId, clientSecret }
+      ? { clientId, clientSecret, reconnect: parsed.reconnect === true }
       : null;
   } catch (error) {
     journalCaught(error, "setup-runtime.storedPair.parse", null);

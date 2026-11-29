@@ -381,6 +381,9 @@ try {
       await route.fulfill({ json: vmHost });
     });
     await visit(admin, width, "issue-vms", "/dashboard/workspace/issue-vms", "Issue VMs");
+    await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
+    await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
+    await admin.locator("#issue-vm-limits-edit > summary").click();
     await admin.locator("#issue-vm-workspaceMax").fill("900");
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
     await expect(admin.getByRole("alert")).toContainText("from 1 to 500");
@@ -393,17 +396,21 @@ try {
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Limits saved.");
     expect(issueVmLimits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterDays: 14 });
+    await admin.locator("#issue-vm-grant-add > summary").click();
     await admin.locator("#issue-vm-grant-limit").fill("5");
     await admin
       .locator("#issue-vm-grant-ends")
       .fill(new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10));
     await admin.getByRole("button", { name: "Add grant", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Grant added.");
+    await admin.locator(`#vm-host-edit-${vmRunner} > summary`).click();
     await admin.locator(`#vm-host-${vmRunner}-vmVcpus`).fill("4");
     await admin.getByRole("button", { name: "Save VM size", exact: true }).click();
     await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toHaveText(
       "3 slots, limited by vCPUs",
     );
+    for (const key of ["boat", "instabox", "exe-dev"])
+      await admin.locator(`#vm-size-edit-${key} > summary`).click();
     await admin.locator("#vm-size-boat").selectOption("4/8");
     await admin.getByRole("button", { name: "Save boat size", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("boat size saved.");
@@ -536,7 +543,6 @@ try {
     await expect(admin.locator("[data-provider-state]")).toHaveText([
       "✓Working",
       "✕Key rejected",
-      "–Not connected",
       "✓Working",
     ]);
     await expect(admin.locator('[data-vm-provider="boat"] [role="alert"]')).toHaveText(
@@ -545,7 +551,7 @@ try {
     await admin.screenshot({ path: join(out, `runner-vms-light-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "dark" });
     await admin.reload();
-    await expect(admin.locator("[data-provider-state]")).toHaveCount(4);
+    await expect(admin.locator("[data-provider-state]")).toHaveCount(3);
     await admin.screenshot({ path: join(out, `runner-vms-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
     await admin.locator('[data-check="boat"]').click();
@@ -653,9 +659,13 @@ try {
     );
     await visit(admin, width, "storage-local", "/dashboard/workspace/storage", "Storage");
     await expect(admin.locator("#storage-kind")).toHaveValue("local");
+    await expect(admin.locator("#storage-summary")).toHaveText("Local · Keep forever");
+    await expect(admin.locator("#storage-days")).toBeHidden();
+    await admin.locator("#storage-edit > summary").click();
     await admin.locator("#storage-days").fill("14");
     await admin.getByRole("button", { name: "Save storage settings" }).click();
     await expect(admin.getByText("Storage settings saved.", { exact: true })).toBeVisible();
+    await expect(admin.locator("#storage-summary")).toHaveText("Local · 14 days");
     await expect(admin.getByText("Restart Paws to apply the storage settings.")).toBeVisible();
     await admin.reload();
     await expect(admin.locator("#storage-days")).toHaveValue("14");
@@ -676,6 +686,8 @@ try {
       "placeholder",
       "Saved, enter a new one to replace it",
     );
+    await expect(admin.locator("#storage-summary")).toHaveText("S3 · paws-evidence · 14 days");
+    await admin.locator("#storage-edit > summary").click();
     await admin.getByRole("button", { name: "Check connection" }).click();
     await expect(admin.getByText("Connection OK.", { exact: true })).toBeVisible();
     await admin.getByRole("button", { name: "Save storage settings" }).click();
@@ -686,6 +698,7 @@ try {
       sources: { bucket: { source: "environment", variable: "PAWS_S3_BUCKET" } },
     });
     await admin.reload();
+    await admin.locator("#storage-edit > summary").click();
     await expect(admin.getByText("Set by PAWS_S3_BUCKET in the service environment")).toBeVisible();
     await expect(admin.locator("#storage-bucket")).toHaveAttribute("readonly", "");
     await expect(admin.locator("#storage-kind")).toBeDisabled();
@@ -845,7 +858,12 @@ try {
     ).toBeVisible();
     await expect(admin.getByText("/tmp (memory)").first()).toBeVisible();
     await admin.getByRole("heading", { name: "Disk use" }).scrollIntoViewIfNeeded();
+    await expect(admin.locator("#cleanup-summary")).toHaveText(
+      "Daily at 03:00 UTC on Paws server · Deletes temporary files older than 24 hours and Closeout logs past retention",
+    );
+    await expect(admin.locator("#cleanup-form")).toBeHidden();
     await admin.screenshot({ path: join(out, `storage-disk-${width}.png`), fullPage: true });
+    await admin.locator("#cleanup-rules > summary").click();
     await admin.locator("#cleanup-hours").fill("48");
     await admin.getByRole("button", { name: "Save rules" }).click();
     await expect(admin.getByText("Cleanup rules saved.")).toBeVisible();
@@ -859,9 +877,10 @@ try {
     await admin.getByRole("button", { name: "Delete 3 items" }).click();
     await expect(admin.getByRole("dialog")).toHaveCount(0);
     expect(ranWith).toEqual({ previewId: "preview-1" });
-    await admin.getByRole("button", { name: "Show items" }).click();
+    await admin.locator("#cleanup-history > summary").click();
+    await admin.getByRole("button", { name: "Show items" }).first().click();
     await expect(admin.getByText("owner is running").first()).toBeVisible();
-    await admin.getByRole("heading", { name: "Cleanup history" }).scrollIntoViewIfNeeded();
+    await admin.locator("#cleanup-history").scrollIntoViewIfNeeded();
     await admin.screenshot({ path: join(out, `storage-history-${width}.png`) });
     for (const path of [
       "storage-usage",
@@ -912,16 +931,21 @@ try {
     );
     await visit(admin, width, "telemetry-off", "/dashboard/workspace/telemetry", "Telemetry");
     await expect(admin.locator("[data-telemetry-status]")).toHaveText("Off");
+    await expect(admin.locator("#telemetry-destination")).toHaveCount(0);
+    await admin.getByRole("button", { name: "Configure destination" }).click();
     await expect(admin.locator("#telemetry-headerValue")).toHaveAttribute(
       "placeholder",
       "Stored as a secret",
     );
-    await admin.getByRole("switch", { name: "Export to OpenTelemetry" }).click();
     await admin.getByRole("switch", { name: "Traces" }).click();
     await admin.locator("#telemetry-endpoint").fill("https://otel.example.test");
+    await admin.getByText("Protocol and environment").click();
     await admin.getByLabel("gRPC").check();
     await admin.getByRole("button", { name: "Send test" }).click();
     await expect(admin.getByRole("alert")).toHaveText("Test export failed (401): Unauthorized");
+    await expect(admin.locator("[data-telemetry-status]")).toHaveText("Off");
+    await admin.screenshot({ path: join(out, `telemetry-configure-${width}.png`), fullPage: true });
+    await admin.getByRole("switch", { name: "Export to OpenTelemetry" }).click();
     await admin.getByRole("button", { name: "Save", exact: true }).click();
     await expect(admin.getByText("Telemetry settings saved.", { exact: true })).toBeVisible();
     await expect(admin.locator("[data-telemetry-status]")).toContainText("Exporting · last export");
@@ -938,6 +962,56 @@ try {
     );
     await expect(telemetryMember.locator("#telemetry-settings")).toHaveCount(0);
     await telemetryMember.close();
+
+    const auditEntry = (id: number, actorName: string | null, action: string, subject: string) => ({
+      ...{ id, actorId: actorName ? `user-${id}` : null, actorName, action, subject },
+      createdAt: Date.now() - id * 3_600_000,
+    });
+    await admin.route("**/api/workspaces/audit*", (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("before")
+          ? {
+              entries: [auditEntry(6, null, "access.denied", "/api/settings/merge")],
+              nextBefore: null,
+            }
+          : {
+              entries: [
+                auditEntry(1, "Admin", "workspace.member.role_changed", "Person"),
+                auditEntry(2, "Admin", "repositories.updated", "workspace"),
+                auditEntry(3, null, "github.webhook_secret.rotated", "github-integration"),
+                auditEntry(4, "Pascal Matthiesen", "linear.action", "linear:session:activity"),
+                auditEntry(5, "Admin", "github.connect.started", "workspace"),
+              ],
+              nextBefore: 5,
+            },
+      }),
+    );
+    await visit(admin, width, "settings-audit", "/dashboard/workspace/audit", "Audit history");
+    const auditRows = admin.locator("[data-audit-table] tbody tr");
+    await expect(auditRows).toHaveCount(5);
+    await expect(auditRows.first().locator("td").first()).toHaveText(
+      "workspace member role changed",
+    );
+    await expect(auditRows.nth(2).locator("td").nth(1)).toHaveText("Paws");
+    const auditWords = await admin.locator("[data-audit-table] td").evaluateAll((cells) =>
+      cells
+        .filter((cell) => ["Admin", "Person", "workspace"].includes(cell.textContent ?? ""))
+        .map((cell) => {
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          return range.getClientRects().length;
+        }),
+    );
+    expect(auditWords.length).toBeGreaterThan(4);
+    expect(auditWords.every((lines) => lines === 1)).toBe(true);
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await admin.screenshot({ path: join(out, `settings-audit-${width}.png`), fullPage: true });
+    await admin.getByRole("button", { name: "Load older changes" }).click();
+    await expect(auditRows).toHaveCount(6);
+    await expect(admin.getByRole("button", { name: "Load older changes" })).toBeHidden();
+    await admin.unroute("**/api/workspaces/audit*");
 
     const metricCalls: string[] = [];
     const sample = (at: number, p95: number, gauge: number | null = null) => ({
@@ -1031,6 +1105,42 @@ try {
     await admin.screenshot({ path: join(out, `settings-performance-empty-${width}.png`) });
     await admin.unroute("**/api/metrics?**");
     await admin.unroute("**/api/metrics/stages?**");
+    await admin.route("**/api/metrics?**", (route) =>
+      route.fulfill({ json: { step: "hour", from: hours[0], to: Date.now(), series: [] } }),
+    );
+    await admin.route("**/api/metrics/stages?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [1, 2, 3, 4].map((scale) => ({
+            ...{
+              itemId: `item-${scale}`,
+              identifier: `PAS-${200 + scale}`,
+              title: `Item ${scale}`,
+            },
+            state: "running",
+            stagesMs: {
+              ...{ queued: 3 * 60_000 * scale, running: 25 * 60_000 * scale, verifying: 0 },
+              ...{ awaitingInput: 0, mergeQueue: 0 },
+            },
+          })),
+          checks: [],
+        },
+      }),
+    );
+    await visit(
+      admin,
+      width,
+      "settings-performance-partial",
+      "/dashboard/workspace/performance",
+      "Performance",
+    );
+    await expect(admin.locator("[data-perf-section]")).toHaveCount(1);
+    await expect(admin.locator("[data-perf-tile]")).toHaveCount(0);
+    await expect(admin.locator("[data-perf-unavailable]")).toHaveCount(1);
+    await expect(admin.locator('[data-perf-section="work"] a').first()).toBeInViewport();
+    await admin.screenshot({ path: join(out, `settings-performance-partial-view-${width}.png`) });
+    await admin.unroute("**/api/metrics?**");
+    await admin.unroute("**/api/metrics/stages?**");
 
     await admin.route("**/api/settings/agents", (route) =>
       route.fulfill({
@@ -1113,6 +1223,62 @@ try {
       fullPage: true,
     });
     await admin.unroute("**/api/settings/agents");
+    await admin.route("**/api/settings/agents", (route) =>
+      route.fulfill({ status: 502, contentType: "text/html", body: "<html>Bad gateway</html>" }),
+    );
+    await admin.goto(`${f.origin}/dashboard/workspace/agents`);
+    await expect(admin.getByText("Couldn't load agent settings.")).toBeVisible();
+    await expect(admin.getByText("Bad gateway")).toHaveCount(0);
+    await admin.screenshot({ path: join(out, `agent-settings-failed-${width}.png`) });
+    const timeLimits = { implementationMinutes: 120, fixesMinutes: 60, closeoutMinutes: 30 };
+    let timeLimitPuts = 0;
+    await admin.route("**/api/settings/time-limits", (route) => {
+      if (route.request().method() === "PUT") timeLimitPuts++;
+      return route.fulfill({ json: { configured: true, default: timeLimits } });
+    });
+    await admin.goto(`${f.origin}/dashboard/workspace/limits`);
+    const queueFailure = admin.locator("#queue-settings").getByRole("alert");
+    await expect(queueFailure).toContainText("Couldn't load queue settings.");
+    await expect(queueFailure).not.toContainText("Bad gateway");
+    const retry = queueFailure.getByRole("button", { name: "Retry" });
+    const [message, action] = await Promise.all([
+      queueFailure.locator("span").boundingBox(),
+      retry.boundingBox(),
+    ]);
+    expect(message!.width + action!.width).toBeLessThan(width);
+    expect(
+      Math.abs(message!.y + message!.height / 2 - (action!.y + action!.height / 2)),
+    ).toBeLessThan(8);
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await admin.getByRole("button", { name: "Save time limits" }).click();
+    await expect(admin.locator("#time-limit-settings").getByText("Saved")).toBeVisible();
+    expect(timeLimitPuts).toBe(1);
+    await admin.screenshot({
+      path: join(out, `queue-settings-failed-${width}.png`),
+      fullPage: true,
+    });
+    await admin.unroute("**/api/settings/agents");
+    await admin.route("**/api/settings/agents", (route) =>
+      route.fulfill({
+        json: {
+          defaults: {
+            implementer: { agent: "claude", model: null },
+            reviewer: { agent: "codex", model: null },
+          },
+          queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
+        },
+      }),
+    );
+    await retry.click();
+    await expect(admin.locator("#queue-start-timeout")).toHaveValue("24");
+    await admin.screenshot({
+      path: join(out, `queue-settings-retried-${width}.png`),
+      fullPage: true,
+    });
+    await admin.unroute("**/api/settings/agents");
+    await admin.unroute("**/api/settings/time-limits");
     await admin.unroute("**/api/runners/models");
     const at = Date.UTC(2026, 10, 20, 12);
     const latest = "Run bun run check before pushing; Closeout runs only the affected tests.";
@@ -1279,7 +1445,9 @@ try {
         await expect(
           admin.getByText("Restart Paws for Closeout policy reads to use the new mirrors setting."),
         ).toBeVisible();
-        await expect(admin.getByText("No description yet")).toBeVisible();
+        await expect(admin.getByRole("button", { name: "Add description" })).toHaveCount(1);
+        await expect(admin.locator("#description-0")).toHaveCount(0);
+        await admin.locator('[data-description-edit="0"]').click();
         await admin.locator("#description-0").fill("Paws runs delegated Linear issues.");
         await admin.getByRole("button", { name: "Save description" }).first().click();
         await expect(admin.getByText("Written by an admin")).toBeVisible();

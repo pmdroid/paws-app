@@ -25,6 +25,7 @@ import {
   readRetroSettings,
   renderRetroPrompt,
   RETRO_PROMPT_DIGEST_CHARS,
+  RETRO_PROMPT_MAX_CHARS,
   retroPromptProblem,
   RETRO_REPAIR_MAX_PROBLEMS,
   retroRepairPrompt,
@@ -237,6 +238,7 @@ const occurrences = (text: string, needle: string) => text.split(needle).length 
 describe("prompt validation", () => {
   test("accepts every supported variable and the shipped default", () => {
     expect(retroPromptProblem(DEFAULT_RETRO_PROMPT)).toBeNull();
+    expect(DEFAULT_RETRO_PROMPT.length).toBeLessThan(RETRO_PROMPT_MAX_CHARS);
     expect(
       retroPromptProblem("{{period}} {{ repositories }} {{max_items}} {{worked_well}} {{digest}}"),
     ).toBeNull();
@@ -466,6 +468,11 @@ describe("authorized preview", () => {
     expect(preview.label).toMatch(/^Synthetic sample digest/);
     expect(preview.text).toContain("example/sample-repo");
     expect(preview.text).toContain("SAMPLE-1");
+    expect(preview.text).toContain("Closeout steps in the windows");
+    expect(preview.text).toContain('"label":"stored_closeout_steps"');
+    expect(preview.text).toContain("Hold waits in the windows");
+    expect(preview.text).toContain('"file":"src/sample/shared.ts"');
+    expect(preview.text).toContain("read the digest's closeout and waits blocks");
     expect(preview.text).not.toContain(APP);
   });
 

@@ -99,7 +99,8 @@ try {
   await page.goto(`http://127.0.0.1:${server.port}/settings/brief`);
   await page.getByRole("heading", { name: "Hooks" }).waitFor();
   await page.getByText('"$PAWS_SKILL_DIR/guard-secrets.sh"').waitFor();
-  await page.getByLabel("Add a hook").selectOption("after_edit");
+  await page.locator("#hook-add > summary").click();
+  await page.getByLabel("Event").selectOption("after_edit");
   await page.getByLabel("Command").fill("bun run fmt");
   await page.getByRole("button", { name: "Add hook" }).click();
   await page.getByText("Added the hook.").waitFor();

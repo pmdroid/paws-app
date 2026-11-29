@@ -25,9 +25,9 @@ describe("Settings → Merging", () => {
     expect(parseRoute("/workspace/merging")).toEqual({ view: "workspace", page: "merging" });
   });
 
-  test("shows one Merging section and no Projects or Issue rules", () => {
+  test("shows the defaults used by every project with no heading and no Projects or Issue rules", () => {
     const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
-    expect(html).toContain("<h2>Merging</h2>");
+    expect(html).not.toContain("<h2>Merging</h2>");
     expect(html).toContain("Used by every project.");
     for (const gone of ["Workspace default", "Projects", "Issue rules", "issue rule"])
       expect(html).not.toContain(gone);
@@ -594,4 +594,107 @@ test("a stored conflictChecks list shows no section and is not sent back", () =>
   expect(mergeSettingsBody(stored).highRiskPaths).toEqual([
     { repository: "acme/platform", paths: [] },
   ]);
+});
+
+describe("grouped by the decision they control", () => {
+  const full: MergeSettingsView = {
+    ...data(),
+    lanes: ["project"],
+    noProject: "own",
+    parallel: 3,
+    riskGate: { on: false, reason: "The risk gate is off: set PAWS_PUBLIC_URL." },
+    autoApproveHighRisk: false,
+    repositories: { "acme/app": { packages: ["apps/*"] } },
+    projects: {},
+    commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
+    sessionDone: "settled",
+    sessionQuietMinutes: 10,
+    ignoredComments: [
+      { repository: "acme/app", ignoreCommentBots: ["codecov[bot]"], ignoreCommentMarkers: [] },
+    ],
+    hotFiles: [],
+    overlapHold: true,
+    conflictProneAfter: 2,
+    conflictProneDays: 7,
+  };
+  const render = (view: Partial<Parameters<typeof renderMergeSettings>[0]> = {}) =>
+    renderMergeSettings({
+      data: full,
+      busy: null,
+      error: null,
+      saved: false,
+      ciFix: { attempts: 3, stored: 3 },
+      ...view,
+    });
+  const GROUPS = [
+    ["merge-repositories-projects", "Repositories and projects", "1 repository"],
+    ["merge-comment-wait", "Pull request comments", "Quiet 60 s, at most 300 s"],
+    ["merge-pull-request-checks", "Pull request checks", "3 CI fix attempts (default)"],
+    [
+      "merge-session",
+      "When Paws finishes the Linear session",
+      "When CI is green and the pull request has been quiet for 10 minutes",
+    ],
+    ["merge-ignored-comments", "Ignored PR comments", "1 bot account"],
+    ["merge-hot-files", "Conflict-prone files", "0 files"],
+  ] as const;
+
+  test("leads with the policy and one High-risk approval, then closed named summaries", () => {
+    const html = render();
+    const first = html.indexOf("<details");
+    for (const lead of ['id="default-order"', 'id="default-main"', 'id="merge-lanes"'])
+      expect(html.indexOf(lead)).toBeLessThan(html.indexOf('id="merge-risk-gate"'));
+    expect(html.indexOf('id="merge-risk-gate"')).toBeLessThan(first);
+    expect(html.split("High-risk approval").length).toBe(2);
+    expect(html.split("The risk gate is off: set PAWS_PUBLIC_URL.").length).toBe(2);
+    for (const [id, title, summary] of GROUPS)
+      expect(html).toContain(
+        `<details id="${id}-group"><summary class="[&>h2]:inline"><h2${id === "merge-session" ? ' id="merge-session-title"' : ""}>${title}</h2> <span class="sub font-normal">${summary}</span></summary><section class="settings-section" id="${id}">`,
+      );
+    expect(html).toContain(
+      '<details id="merge-add-repository"><summary class="btn">Add repository</summary>',
+    );
+    expect(html).toContain(
+      '<details id="merge-add-project"><summary class="btn">Add project</summary>',
+    );
+  });
+
+  test("says what the gate does when it is on and when both reviews may let a change through", () => {
+    const on = render({ data: { ...full, riskGate: { on: true }, autoApproveHighRisk: true } });
+    expect(on).toContain("before it joins the merge queue, unless both reviews are clean.");
+    expect(on).not.toContain("Turn on the risk gate");
+  });
+
+  test("a rejected value opens the section that holds it", () => {
+    const opened = (html: string) =>
+      GROUPS.filter(([id]) => html.includes(`<details id="${id}-group" open>`)).map(([id]) => id);
+    expect(opened(render())).toEqual([]);
+    expect(
+      opened(
+        render({
+          error: "ignoredComments.0.ignoreCommentMarkers.0 must not be empty",
+          field: "ignoredComments.0.ignoreCommentMarkers",
+        }),
+      ),
+    ).toEqual(["merge-ignored-comments"]);
+    expect(
+      opened(
+        render({
+          error: "conflictProneDays must be a whole number from 1 to 30",
+          field: "conflictProneDays",
+        }),
+      ),
+    ).toEqual(["merge-hot-files"]);
+    expect(opened(render({ ciFix: { attempts: 11, stored: 3 } }))).toEqual([
+      "merge-pull-request-checks",
+    ]);
+    expect(
+      opened(
+        render({
+          data: { ...full, sessionQuietMinutes: 0 },
+          error: "Quiet for, minutes must be a whole number from 1 to 120.",
+        }),
+      ),
+    ).toEqual(["merge-session"]);
+  });
 });

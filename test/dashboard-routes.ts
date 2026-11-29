@@ -15,6 +15,8 @@ export interface RouteEntry {
   via?: string | null;
   sample?: string;
   anonymous?: number;
+  publicReason?: string;
+  unprobed?: string;
   member?: number;
 }
 
@@ -130,33 +132,59 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     owner: "PAS-895",
   },
 
-  api("GET", "/dashboard", "canonical", "PAS-895", { sample: "/dashboard/", member: 200 }),
+  api("GET", "/dashboard", "canonical", "PAS-895", {
+    sample: "/dashboard/",
+    member: 200,
+    anonymous: 200,
+    publicReason: "static dashboard shell; its data routes require a session",
+  }),
   api("GET", "/dashboard/:page", "canonical", "PAS-895", {
     via: "/dashboard",
     sample: "/dashboard/issues/PAS-1",
     member: 200,
+    anonymous: 200,
+    publicReason: "static dashboard shell; its data routes require a session",
   }),
   api("GET", "/dashboard/runs/:id/transcript", "canonical", "PAS-895", {
     via: "/dashboard",
     sample: "/dashboard/runs/{run}/transcript",
     member: 200,
+    anonymous: 200,
+    publicReason: "static dashboard shell; its data routes require a session",
   }),
-  api("GET", "/dashboard/assets/:file", "canonical", "PAS-895", { via: "/dashboard" }),
-  api("GET", "/", "alias", "PAS-895", { via: null, sample: "/?from=linear", anonymous: 307 }),
-  api("GET", "/status", "removed", "PAS-895", { via: null, sample: "/status", anonymous: 404 }),
+  api("GET", "/dashboard/assets/:file", "canonical", "PAS-895", {
+    via: "/dashboard",
+    anonymous: 404,
+    publicReason: "static dashboard assets",
+  }),
+  api("GET", "/", "alias", "PAS-895", {
+    via: null,
+    sample: "/?from=linear",
+    anonymous: 307,
+    publicReason: "redirects to the dashboard shell",
+  }),
+  api("GET", "/status", "removed", "PAS-895", {
+    via: null,
+    sample: "/status",
+    anonymous: 404,
+    publicReason: "removed route answers 404",
+  }),
   api("GET", "/status/:page", "removed", "PAS-895", {
     via: null,
     sample: "/status/issues/PAS-1?from=linear",
     anonymous: 404,
+    publicReason: "removed route answers 404",
   }),
   api("POST", "/status/:page", "removed", "PAS-895", {
     via: null,
     sample: "/status/issues/PAS-1",
     anonymous: 404,
+    publicReason: "removed route answers 404",
   }),
   api("GET", "/evidence/:id", "alias", "PAS-906", {
     sample: "/evidence/01JEV1DENCE0000000000000AB",
     anonymous: 307,
+    publicReason: "redirects to the dashboard evidence page",
   }),
 
   api("GET", "/api/overview", "canonical", "PAS-2030", { sample: "/api/overview", member: 200 }),
@@ -312,6 +340,8 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET PUT DELETE", "/api/settings/runner-vm-keys", "preserved", "src/settings", {
     sample: "/api/settings/runner-vm-keys",
   }),
+  api("POST", "/api/settings/linear-client/webhook-secret", "canonical", "src/settings"),
+  api("POST", "/api/settings/linear-client", "canonical", "src/settings"),
   api("GET PUT", "/api/settings/vm-providers", "preserved", "src/settings", {
     sample: "/api/settings/vm-providers",
   }),
@@ -466,33 +496,57 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ),
   api("POST", "/api/runner-enrollments", "delegated", "src/runner-control"),
   ...[
-    ["GET", "/api/auth/session", 401],
-    ["POST", "/api/auth/logout", undefined],
-    ["GET", "/api/workspaces", 401],
-    ["POST", "/api/workspaces/select", undefined],
-    ["GET POST", "/api/workspaces/members", 401],
-    ["GET PUT", "/api/workspaces/repositories", 401],
-    ["GET", "/api/workspaces/audit", 401],
-    ["GET POST", "/api/workspaces/decisions", 401],
-    ["GET POST", "/api/workspaces/github-attribution", 401],
-    ["GET POST", "/api/workspaces/github-integration", 401],
-    ["GET POST", "/api/workspaces/github-connect", null],
-    ["GET POST", "/api/workspaces/github-app", null],
-    ["GET POST", "/api/workspaces/github-setup", null],
-  ].map(([method, pattern, anonymous]) =>
-    api(method as string, pattern as string, "delegated", "src/workspace", {
-      ...(anonymous === null ? {} : { sample: pattern as string }),
-      ...(typeof anonymous === "number" ? { anonymous } : {}),
+    "GET /api/auth/session",
+    "POST /api/auth/logout",
+    "GET /api/workspaces",
+    "POST /api/workspaces/select",
+    "GET POST /api/workspaces/members",
+    "GET PUT /api/workspaces/repositories",
+    "GET /api/workspaces/audit",
+    "GET POST /api/workspaces/decisions",
+    "GET POST /api/workspaces/github-attribution",
+    "GET POST /api/workspaces/github-integration",
+  ].map((route) => {
+    const pattern = route.slice(route.lastIndexOf(" ") + 1);
+    return api(route.slice(0, route.lastIndexOf(" ")), pattern, "delegated", "src/workspace", {
+      sample: pattern,
+    });
+  }),
+  ...["github-connect", "github-app", "github-setup"].map((page) =>
+    api("GET POST", `/api/workspaces/${page}`, "delegated", "src/workspace", {
+      unprobed: "GitHub setup throws on the fixture's http origin",
     }),
   ),
-  api("GET POST", "/setup", "delegated", "src/onboarding"),
-  api("GET", "/auth/linear", "delegated", "src/workspace"),
-  api("GET", "/auth/linear/callback", "delegated", "src/workspace"),
-  api("GET", "/auth/linear/install/callback", "delegated", "src/onboarding"),
-  api("GET", "/auth/github-app/callback", "delegated", "src/server"),
+  api("POST", "/api/workspaces/github-app/webhook-secret", "delegated", "src/server", {
+    unprobed: "GitHub setup throws on the fixture's http origin",
+  }),
+  api("GET POST", "/setup", "delegated", "src/onboarding", {
+    anonymous: 404,
+    publicReason: "first-run setup before any session exists",
+  }),
+  api("GET", "/auth/linear", "delegated", "src/workspace", {
+    anonymous: 303,
+    publicReason: "starts Linear sign-in",
+  }),
+  api("GET", "/auth/linear/callback", "delegated", "src/workspace", {
+    anonymous: 400,
+    publicReason: "Linear OAuth callback, checked by its state",
+  }),
+  api("GET", "/auth/linear/install/callback", "delegated", "src/onboarding", {
+    anonymous: 404,
+    publicReason: "Linear install OAuth callback, checked by its state",
+  }),
+  api("GET", "/auth/github-app/callback", "delegated", "src/server", {
+    unprobed: "GitHub setup throws on the fixture's http origin",
+  }),
   api("GET", "/auth/github-attribution/callback", "delegated", "src/workspace"),
-  api("GET", "/oauth/slack/callback", "delegated", "src/slack"),
-  api("GET POST", "/oauth/slack/link", "delegated", "src/slack"),
+  api("GET", "/oauth/slack/callback", "delegated", "src/slack", {
+    anonymous: 303,
+    publicReason: "Slack OAuth callback, checked by its state",
+  }),
+  api("GET POST", "/oauth/slack/link", "delegated", "src/slack", {
+    sample: "/oauth/slack/link?team=T01&channel=C01&user=U01",
+  }),
   api("GET DELETE", "/api/workspaces/slack", "delegated", "src/slack"),
   api("POST", "/api/workspaces/slack/connect", "delegated", "src/slack"),
   api("POST", "/api/workspaces/slack/adopt", "delegated", "src/slack"),
@@ -500,15 +554,36 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET DELETE", "/api/workspaces/slack/links", "delegated", "src/slack"),
   api("GET PUT", "/api/workspaces/slack/disclosure", "delegated", "src/slack"),
   api("GET PUT", "/api/settings/slack-app", "delegated", "src/slack"),
-  api("GET POST", "/onboard/:id", "delegated", "src/onboarding"),
-  api("GET POST", "/onboard/:id/github", "delegated", "src/onboarding", { via: "/onboard/:id" }),
-  api("GET", "/onboard/*", "delegated", "src/onboarding"),
-  api("GET", "/health", "preserved", "src/server", { sample: "/health", anonymous: 200 }),
-  api("POST", "/webhooks", "preserved", "src/server"),
-  api("POST", "/webhooks/*", "preserved", "src/server"),
-  api("POST", "/webhooks/linear", "preserved", "src/linear"),
-  api("POST", "/webhooks/github", "preserved", "src/github"),
-  api("POST", "/webhooks/slack", "preserved", "src/slack"),
+  api("GET POST", "/onboard/:id", "delegated", "src/onboarding", {
+    anonymous: 404,
+    publicReason: "onboarding link, checked by its token",
+  }),
+  api("GET POST", "/onboard/:id/github", "delegated", "src/onboarding", {
+    via: "/onboard/:id",
+    anonymous: 405,
+    publicReason: "onboarding link, checked by its token",
+  }),
+  api("GET", "/onboard/*", "delegated", "src/onboarding", {
+    anonymous: 404,
+    publicReason: "onboarding link, checked by its token",
+  }),
+  api("GET", "/health", "preserved", "src/server", {
+    sample: "/health",
+    anonymous: 200,
+    publicReason: "health check",
+  }),
+  ...[
+    ["/webhooks", "src/server", 404],
+    ["/webhooks/*", "src/server", 404],
+    ["/webhooks/linear", "src/linear", 404],
+    ["/webhooks/github", "src/github", 404],
+    ["/webhooks/slack", "src/slack", 401],
+  ].map(([pattern, owner, anonymous]) =>
+    api("POST", pattern as string, "preserved", owner as string, {
+      anonymous: anonymous as number,
+      publicReason: "webhook, checked by its signature",
+    }),
+  ),
 ];
 
 const ROUTE_ROOTS = "api|webhooks|auth|onboard|setup|oauth|health|dashboard|status|evidence";
