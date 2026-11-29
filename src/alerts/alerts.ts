@@ -3,6 +3,7 @@ import {
   closeoutTestFailuresSteps,
   closeoutTestPassesSteps,
   inboxBacklogSteps,
+  mergeStallFactsSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
   quotaExhaustionFactsSteps,
@@ -10,6 +11,7 @@ import {
   type CloseoutTestFailureRow,
   type CloseoutTestPass,
   type Db,
+  type MergeStallFacts,
   type OrphanedBlockerRow,
   type QuotaExhaustionFacts,
 } from "../db";
@@ -32,6 +34,8 @@ export const INTAKE_BACKLOG_CRITICAL_MS = 30 * MINUTE_MS;
 export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
+export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
+export const MERGE_STALL_CRITICAL_MS = 2 * 60 * MINUTE_MS;
 const QUOTA_CRITICAL_MS = 24 * 60 * MINUTE_MS;
 
 export type AlertSeverity = "critical" | "warning" | "info";
@@ -186,6 +190,46 @@ export function orphanedBlockers(rows: readonly OrphanedBlockerRow[], now: numbe
   });
 }
 
+function duration(ms: number): string {
+  const minutes = Math.floor(ms / MINUTE_MS);
+  const hours = Math.floor(minutes / 60);
+  if (hours === 0) return `${minutes} min`;
+  return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
+}
+
+export function mergeStalled(facts: MergeStallFacts, now: number): Alert[] {
+  if (facts.waiting.length === 0) return [];
+  const waiting = [...facts.waiting].sort((a, b) => a.since - b.since);
+  const since = Math.max(waiting[0]!.since, facts.lastMergeAt ?? Number.NEGATIVE_INFINITY);
+  const age = now - since;
+  if (age < MERGE_STALL_WARNING_MS) return [];
+  const holds = new Map<string, number>();
+  for (const { hold } of waiting) if (hold !== null) holds.set(hold, (holds.get(hold) ?? 0) + 1);
+  const top = [...holds].reduce<[string, number] | null>(
+    (best, entry) => (best === null || entry[1] > best[1] ? entry : best),
+    null,
+  );
+  const main =
+    facts.mainFailedChecks === null
+      ? "No failed CI on main recorded since the last merge."
+      : `Main's latest CI failed${facts.mainFailedChecks.length > 0 ? `: ${facts.mainFailedChecks.join(", ")}` : ""}.`;
+  const cause =
+    top === null
+      ? "No merge hold or error recorded."
+      : `Most common hold: ${top[0]} (${top[1]} of ${waiting.length}).`;
+  const count = waiting.length;
+  return [
+    {
+      id: "merge_stalled",
+      severity: age >= MERGE_STALL_CRITICAL_MS ? "critical" : "warning",
+      title: `${count} ${count === 1 ? "item" : "items"} ready to merge, none merged for ${duration(age)}`,
+      detail: `${main} ${cause}`,
+      since,
+      count,
+    },
+  ];
+}
+
 function utcWhen(at: number): string {
   const [day, date, month, , time] = new Date(at).toUTCString().split(" ");
   return `${day!.slice(0, 3)} ${Number(date)} ${month} ${time!.slice(0, 5)} UTC`;
@@ -324,6 +368,7 @@ export async function readAlerts(
   const backlog = await db.run((q) => inboxBacklogSteps(q, now));
   const orphans = await db.run((q) => orphanedBlockerFactsSteps(q));
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
+  const merges = await db.run((q) => mergeStallFactsSteps(q));
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
@@ -344,6 +389,7 @@ export async function readAlerts(
     ...intakeBacklog(backlog, now),
     ...orphanedBlockers(orphans, now),
     ...agentQuotaExhausted(quota, now, agents),
+    ...mergeStalled(merges, now),
     ...sharedCheckFailures(failures, passes, now),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),
   ].sort((a, b) => b.since - a.since);
