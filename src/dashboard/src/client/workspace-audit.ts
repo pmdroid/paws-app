@@ -17,7 +17,7 @@ export function initializeWorkspaceAudit(root: HTMLElement) {
   history.dataset.settingsPage = "audit";
   renderMarkup(
     history,
-    `<h2>Recent changes</h2><p class="empty:hidden" role="status"></p><div data-audit-table></div><div class="row"><button class="btn" type="button" data-audit="refresh">Refresh history</button><button class="btn" type="button" data-audit="older" hidden>Load older changes</button></div>`,
+    `<div class="between"><h2>Recent changes</h2><button class="btn" type="button" data-audit="refresh">Refresh history</button></div><p class="empty:hidden" role="status"></p><div data-audit-table></div><div class="row"><button class="btn" type="button" data-audit="older" hidden>Load older changes</button></div>`,
   );
   root.append(history);
   const table = history.querySelector<HTMLElement>("[data-audit-table]")!;
@@ -30,10 +30,10 @@ export function initializeWorkspaceAudit(root: HTMLElement) {
   function renderRows() {
     renderMarkup(
       table,
-      `<table tabindex="0" aria-label="Workspace audit changes" class="min-w-[48rem] [&_td]:break-words [&_td]:align-top [&_th]:bg-secondary-background [&_th]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(3)]:whitespace-nowrap"><thead><tr><th scope="col">Time</th><th scope="col">Change</th><th scope="col">Person</th><th scope="col">Details</th></tr></thead><tbody>${entries
+      `<table tabindex="0" aria-label="Workspace audit changes" class="audit-table"><thead><tr><th scope="col">Change</th><th scope="col">Person</th><th scope="col">Time</th><th scope="col">Details</th></tr></thead><tbody>${entries
         .map((entry) => {
           const date = new Date(entry.createdAt);
-          return `<tr><td><time datetime="${date.toISOString()}">${esc(date.toLocaleString())}</time></td><td><strong>${esc(entry.action.replaceAll(".", " "))}</strong></td><td>${esc(entry.actorName ?? entry.actorId ?? "Paws")}</td><td>${esc(entry.subject)}</td></tr>`;
+          return `<tr><td><strong>${esc(entry.action.replaceAll(/[._]/g, " "))}</strong></td><td>${esc(entry.actorName ?? entry.actorId ?? "Paws")}</td><td><time datetime="${date.toISOString()}">${esc(date.toLocaleString())}</time></td><td>${esc(entry.subject)}</td></tr>`;
         })
         .join("")}</tbody></table>`,
     );

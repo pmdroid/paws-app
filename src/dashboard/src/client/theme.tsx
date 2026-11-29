@@ -492,6 +492,8 @@ function replace(node: DOMNode): ReactElement | undefined {
           has("runner-history", "merge-table", "members-table") && "[overflow-wrap:normal]",
           has("runner-history") &&
             "max-sm:[&_td]:px-3 max-sm:[&_th]:px-3 [&_.lin-id]:whitespace-nowrap",
+          has("audit-table") &&
+            "[overflow-wrap:normal] [&_td]:align-top [&_td:nth-child(3)]:whitespace-nowrap [&_td:last-child]:[overflow-wrap:anywhere] max-sm:[&_thead]:sr-only max-sm:[&_tbody_tr]:flex max-sm:[&_tbody_tr]:flex-wrap max-sm:[&_tbody_tr]:gap-x-2 max-sm:[&_tbody_tr]:gap-y-1 max-sm:[&_tbody_tr]:p-3 max-sm:[&_td]:p-0 max-sm:[&_td:first-child]:basis-full max-sm:[&_td:last-child]:basis-full max-sm:[&_td:not(:first-child)]:text-muted-foreground max-sm:[&_td:nth-child(2)]:after:ml-2 max-sm:[&_td:nth-child(2)]:after:content-['·']",
         )}
       >
         {children()}
