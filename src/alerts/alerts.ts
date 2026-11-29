@@ -42,7 +42,7 @@ export type Alert = {
   title: string;
   detail: string;
   since: number;
-  count: number;
+  count?: number;
 };
 
 function runnerHttp4xx(
@@ -230,10 +230,10 @@ export function agentQuotaExhausted(
         account.resetsAt !== null && account.resetsAt - now > QUOTA_CRITICAL_MS
           ? "critical"
           : "warning",
-      title: `${name} usage limit reached${until}, ${waiting.length} ${waiting.length === 1 ? "issue" : "issues"} waiting${listed}`,
-      detail: `Paws continues on its own as soon as the quota is free again.${hint}`,
+      title: `${name} usage limit reached${until}${waiting.length > 0 ? `, ${waiting.length} ${waiting.length === 1 ? "issue" : "issues"} waiting${listed}` : ""}`,
+      detail: `${waiting.length === 0 ? "No issue waits for it yet. " : ""}Paws continues on its own as soon as the quota is free again.${hint}`,
       since: account.since,
-      count: waiting.length,
+      ...(waiting.length > 0 ? { count: waiting.length } : {}),
     };
   });
 }
