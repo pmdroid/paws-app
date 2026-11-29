@@ -361,10 +361,11 @@ export function remoteCloseoutPolicy(
     if (cached && now() - cached.at <= REMOTE_POLICY_REUSE_MS) return cached.value;
     if (inflight) return inflight;
     const started = generation;
-    inflight = fetchRemotePolicy().finally(() => {
-      inflight = undefined;
+    const fetching: Promise<PolicyFilesLoad> = fetchRemotePolicy().finally(() => {
+      if (inflight === fetching) inflight = undefined;
     });
-    const value = await inflight;
+    inflight = fetching;
+    const value = await fetching;
     if (value.ok && started === generation) cached = { at: now(), value };
     return value;
   };

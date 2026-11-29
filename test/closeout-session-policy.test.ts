@@ -16,6 +16,7 @@ import {
   type PolicyFilesLoad,
 } from "../src/closeout-spec";
 import { remoteCloseoutPolicy } from "../src/runner-worker";
+import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
 
@@ -283,6 +284,33 @@ test("invalidating the remote policy fetches it again, also when a fetch was alr
   expect(await pending).toEqual(loaded);
   expect(await load()).toEqual(loaded);
   expect(transfers).toBe(3);
+});
+
+test("a fetch that settles after an invalidation keeps the newer fetch shared", async () => {
+  const loaded = trusted("lint");
+  const answers: (() => void)[] = [];
+  const load = remoteCloseoutPolicy(
+    () => {},
+    async () => {
+      await new Promise<void>((resolve) => answers.push(resolve));
+      return { answer: encodePolicyFiles(loaded) };
+    },
+    new AbortController().signal,
+    () => 0,
+  );
+  const first = load();
+  await waitFor(() => answers.length === 1);
+  load.invalidate();
+  const second = load();
+  await waitFor(() => answers.length === 2);
+  answers[0]!();
+  expect(await first).toEqual(loaded);
+  const third = load();
+  const fetches = answers.length;
+  for (const answer of answers.slice(1)) answer();
+  expect(await second).toEqual(loaded);
+  expect(await third).toEqual(loaded);
+  expect(fetches).toBe(2);
 });
 
 test("a failed remote policy fetch is not reused", async () => {
