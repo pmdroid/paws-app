@@ -1477,7 +1477,8 @@ export function createRunners() {
     return manages();
   }
   function owner(): string {
-    return memberChoice || session?.userId || "";
+    const id = memberChoice || session?.userId || "";
+    return members.some((member) => member.id === id) ? id : (members[0]?.id ?? "");
   }
   function addDialog(now: number, disabled: string, alert: string): string {
     const expired = enrollment !== null && enrollment.expiresAt <= now;
@@ -1502,11 +1503,12 @@ export function createRunners() {
     const radios = `<fieldset class="flex min-w-0 flex-wrap gap-x-4 gap-y-2"><legend class="sr-only">What to add</legend>${choices.map(([value, label]) => `<label class="runner-consent"><input type="radio" name="runner-add-choice" value="${value}" data-runner-add-choice="${value}" data-focus="add-choice:${value}"${addChoice === value ? " checked" : ""}${disabled}><span>${label}</span></label>`).join("")}</fieldset>`;
     const picker = `<div class="settings-field"><label for="runner-add-member">Member</label><select id="runner-add-member" data-runner-member data-focus="runner-member"${disabled}>${members.map((member) => `<option value="${esc(member.id)}"${member.id === owner() ? " selected" : ""}>${esc(member.name)}${member.id === session?.userId ? " (you)" : ""}</option>`).join("")}</select></div>`;
     const name = `<label class="field"><span>Runner name</span><input name="host-name" data-focus="host-name" required maxlength="80" autocomplete="off" spellcheck="false" value="${esc(hostName)}"${disabled}></label>`;
-    const submit = `<button class="btn primary" type="submit" data-focus="enroll"${disabled}>${enrollment ? "Create a new command" : "Create command"}</button>`;
+    const waiting = addChoice !== "vm_host" && !owner() ? " disabled" : disabled;
+    const submit = `<button class="btn primary" type="submit" data-focus="enroll"${waiting}>${enrollment ? "Create a new command" : "Create command"}</button>`;
     const size = memberVm.available ? memberVmSizeMarkup(memberVm.size) : "";
     const body =
       addChoice === "vm" && memberVm.available
-        ? `${picker}<p>Paws creates an exe.dev VM, installs the runner and enrolls it for the member.</p>${size}${memberVmPoolMarkup(memberVm.size?.pool, pools, { choice: poolChoice, busy })}<div class="settings-actions"><button class="btn primary" data-vm-create-confirm data-focus="vm-create-confirm"${size ? ' aria-describedby="vm-create-size"' : ""}${disabled}>Create VM</button></div>`
+        ? `${picker}<p>Paws creates an exe.dev VM, installs the runner and enrolls it for the member.</p>${size}${memberVmPoolMarkup(memberVm.size?.pool, pools, { choice: poolChoice, busy })}<div class="settings-actions"><button class="btn primary" data-vm-create-confirm data-focus="vm-create-confirm"${size ? ' aria-describedby="vm-create-size"' : ""}${waiting}>Create VM</button></div>`
         : addChoice === "vm_host"
           ? `<form id="runner-enrollment" class="flex min-w-0 flex-col gap-3">${name}<div class="grid min-w-0 gap-3 sm:grid-cols-3">${VM_HOST_FIELDS.map(([key, label, min, max]) => `<label class="field"><span>${label}</span><input id="runner-add-${key}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" required data-runner-vm-host="${key}" data-focus="vm-host:${key}" value="${esc(vmHostSize[key])}"${disabled}></label>`).join("")}</div><p class="muted">Each issue VM on this host gets this size. Change it later in Workspace › Issue VMs.</p>${submit}</form>${command}`
           : `<form id="runner-enrollment">${picker}${name}<label class="runner-consent"><input type="checkbox" name="docker-access" data-focus="docker-access"${dockerAccess ? " checked" : ""}${disabled}><span>Docker for agent jobs</span></label><p class="muted">Agent jobs get a rootless Docker daemon of their own when Docker Engine is installed on the runner.</p>${submit}</form>${command}`;
@@ -1851,6 +1853,7 @@ export function createRunners() {
       });
     root!.querySelector("[data-vm-create-confirm]")?.addEventListener("click", () => {
       const memberUserId = owner();
+      if (!memberUserId) return;
       void change(async () => {
         memberVm = await api<MemberVmState>("/api/runners/vm", {
           memberUserId,
@@ -1938,6 +1941,8 @@ export function createRunners() {
     root!.querySelector<HTMLElement>("[data-runner-add]")?.addEventListener("click", () => {
       addingHost = true;
       addChoice = "personal";
+      memberChoice = "";
+      members = [];
       enrollment = null;
       refocus("host-name");
       paint();
@@ -1985,6 +1990,7 @@ export function createRunners() {
       });
     root!.querySelector("#runner-enrollment")?.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (addChoice !== "vm_host" && !owner()) return;
       void change(async () => {
         // A refused request must not leave the previous command on screen.
         enrollment = null;

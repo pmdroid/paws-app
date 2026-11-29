@@ -59,6 +59,8 @@ beforeEach(() => {
     if (path === `/api/runners/${RUNNER}/policy`) return Response.json({ ownerUserId: "owner" });
     if (path === "/api/runners/usage") return Response.json({ usage: [] });
     if (path === "/api/runners/vm") return Response.json({ available: false });
+    if (path === "/api/workspaces/members")
+      return Response.json({ members: [{ id: "owner", name: "Owner" }] });
     return Response.json({ ok: true });
   }) as unknown as typeof fetch;
 });
@@ -361,6 +363,9 @@ test("Add a runner offers a member's runner, a member's cloud VM and a workspace
   expect(root.textContent).not.toContain("Create VM");
   const open = async () => {
     root.querySelector<HTMLElement>("[data-runner-add]")!.click();
+    expect(
+      root.querySelector<HTMLButtonElement>('#runner-enrollment [type="submit"]')!.disabled,
+    ).toBe(true);
     await settle();
   };
   const choose = async (choice: string) => {
@@ -412,6 +417,7 @@ test("Add a runner offers a member's runner, a member's cloud VM and a workspace
   expect(posted("/api/runners/vm")).toEqual([{ memberUserId: "zoe", pool: "build" }]);
   expect(root.querySelector("#runner-add-dialog")).toBeNull();
   await open();
+  expect(root.querySelector<HTMLSelectElement>("[data-runner-member]")!.value).toBe("owner");
   await choose("vm_host");
   expect(root.querySelector("[data-runner-member]")).toBeNull();
   expect(
