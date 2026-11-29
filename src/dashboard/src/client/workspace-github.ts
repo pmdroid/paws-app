@@ -48,7 +48,9 @@ function initializeConfiguredWorkspaceGitHub(
   if (canEditRepositories) {
     initializeGitHubRepositorySetup(root, csrfToken);
     const variable = envVariable(sources, "webhookSecret");
-    const account = root.querySelector("#workspace-github-integration .settings-account");
+    const account = root.matches("[data-setup-github]")
+      ? null
+      : root.querySelector("#workspace-github-integration .settings-account");
     mountSecretRotations(account, csrfToken, [
       {
         id: "github-webhook",
