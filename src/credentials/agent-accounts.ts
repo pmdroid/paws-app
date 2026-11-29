@@ -4,6 +4,7 @@ import {
   clearLegacyAgentCredentialSteps,
   legacyAgentCredentialsSteps,
   putAgentCredentialSecretSteps,
+  resumeAccountCredentialSteps,
   writeAgentCredentialCiphertextSteps,
   type AgentCredentialCiphertext,
   type AgentCredentialWrite,
@@ -38,13 +39,23 @@ export function* readAgentCredentialSteps(
 export function* writeAgentCredentialSteps(
   q: Q,
   secretsDir: string,
-  input: { accountId: string; runnerId: string | null; version: number; blob: string; now: number },
+  input: {
+    accountId: string;
+    runnerId: string | null;
+    version: number;
+    blob: string;
+    now: number;
+    replaced?: boolean;
+  },
 ): Steps<AgentCredentialWrite> {
-  const { blob, ...write } = input;
-  return yield* writeAgentCredentialCiphertextSteps(q, {
+  const { blob, replaced, ...write } = input;
+  const result = yield* writeAgentCredentialCiphertextSteps(q, {
     ...write,
     ciphertext: sealSecret(secretsDir, agentCredentialSecretName(input.accountId), blob),
   });
+  if (result === "written" && replaced)
+    yield* resumeAccountCredentialSteps(q, input.accountId, input.now);
+  return result;
 }
 
 export async function migrateAgentCredentials(store: Db, secretsDir: string): Promise<number> {

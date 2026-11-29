@@ -85,6 +85,19 @@ export function* clearLegacyAgentCredentialSteps(q: Q, accountId: string, cipher
 
 export type AgentCredentialWrite = "written" | "stale_version";
 
+export function* credentialSavedAfterSteps(
+  q: Q,
+  accountId: string | null | undefined,
+  at: number,
+): Steps<boolean> {
+  if (!accountId) return false;
+  const { agentAccountCredential: c } = q.t;
+  const row = yield* q.one(
+    q.orm.select({ updatedAt: c.updatedAt }).from(c).where(eq(c.accountId, accountId)),
+  );
+  return row !== undefined && row.updatedAt > at;
+}
+
 export function* writeAgentCredentialCiphertextSteps(
   q: Q,
   input: {

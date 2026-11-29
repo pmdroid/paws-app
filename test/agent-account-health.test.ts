@@ -38,6 +38,7 @@ import {
   type RunnerCommand,
   type RunnerResult,
 } from "../src/runner-protocol";
+import { writeAgentCredentialSteps } from "../src/credentials";
 import { copyMigratedPglite, tempStore } from "./pglite";
 import { currentRunnerHost, sealedCredentialSecret } from "./pglite-fixtures";
 
@@ -671,6 +672,123 @@ test("a usage-limit result shares its cooldown across the account and returns th
     }),
   ).toEqual({ retryable: true });
   expect(await bindingAccountHealth(db, bindings.b1)).toEqual([]);
+});
+
+test("saving a new credential makes the account due now and lifts its agent cooldown", async () => {
+  const { db, accounts, bindings } = await fixture();
+  const secretsDir = mkdtempSync(join(tmpdir(), "paws-account-secrets-"));
+  roots.push(secretsDir);
+  await exhaust(db, bindings.a1, "cmd-old", NOW + 10, NOW + 86_400_000);
+  await exhaust(db, bindings.b1, "cmd-b", NOW + 10, NOW + 86_400_000);
+  await recordAccountObservation(db, {
+    bindingId: bindings.a2,
+    source: "login_check",
+    sourceId: "login-a2",
+    observedAt: NOW + 10,
+    now: NOW + 10,
+    state: "auth_required",
+  });
+  await write(db, (q) =>
+    q.orm.insert(q.t.runnerAgentPolicy).values(
+      ["R1", "R3"].map((runnerId) => ({
+        runnerId,
+        agent: "claude",
+        cooldownUntil: NOW + 86_400_000,
+      })),
+    ),
+  );
+  expect(await bindingReadiness(db, { bindingId: bindings.a1, now: NOW + 20 })).toMatchObject({
+    reason: "exhausted",
+  });
+  expect(await bindingReadiness(db, { bindingId: bindings.a2, now: NOW + 20 })).toMatchObject({
+    reason: "auth-required",
+  });
+  expect(
+    await db.transaction((q) =>
+      writeAgentCredentialSteps(q, secretsDir, {
+        accountId: accounts.a,
+        runnerId: null,
+        version: 2,
+        blob: "[]",
+        now: NOW + 20,
+        replaced: true,
+      }),
+    ),
+  ).toBe("written");
+  const rows = await db.run((q) =>
+    q.all(
+      q.orm
+        .select({
+          scopeId: q.t.agentAccountHealth.scopeId,
+          nextCheckAt: q.t.agentAccountHealth.nextCheckAt,
+        })
+        .from(q.t.agentAccountHealth),
+    ),
+  );
+  expect(new Map(rows.map((row) => [row.scopeId, row.nextCheckAt]))).toEqual(
+    new Map([
+      [accounts.a, NOW + 20],
+      [accounts.b, NOW + 86_400_000 + ACCOUNT_RESET_SLACK_MS],
+      [bindings.a2, NOW + 20],
+    ]),
+  );
+  const cooldowns = await db.run((q) =>
+    q.all(
+      q.orm
+        .select({
+          runnerId: q.t.runnerAgentPolicy.runnerId,
+          until: q.t.runnerAgentPolicy.cooldownUntil,
+        })
+        .from(q.t.runnerAgentPolicy),
+    ),
+  );
+  expect(new Map(cooldowns.map((row) => [row.runnerId, row.until]))).toEqual(
+    new Map([
+      ["R1", 0],
+      ["R3", NOW + 86_400_000],
+    ]),
+  );
+  expect(await bindingReadiness(db, { bindingId: bindings.a2, now: NOW + 21 })).toMatchObject({
+    ready: true,
+    revalidating: true,
+  });
+});
+
+test("a usage-limit result from a turn started before the credential was saved pauses only that run", async () => {
+  const { db, bindings } = await fixture();
+  const placement = createRunnerPlacement({ store: db, now: () => NOW + 50 });
+  const limited = (commandId: string) =>
+    db.transaction((q) =>
+      placement.finishedSteps(q, {
+        commandId,
+        runnerId: "R1",
+        profile: { agent: "claude" },
+        result: {
+          executionId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          commandId,
+          role: "implementer",
+          stopReason: "end_turn",
+          timedOut: false,
+          cancelled: false,
+          authRequired: false,
+          agentExited: true,
+          errorMessage: "insufficient_quota",
+        },
+        finishedAt: NOW + 40,
+      }),
+    );
+  await attempt(db, "cmd-before", bindings.a1, NOW - 10);
+  expect(await limited("cmd-before")).toEqual({ retryable: true, usageLimit: { resetsAt: null } });
+  expect(await bindingAccountHealth(db, bindings.a1)).toEqual([]);
+  expect(await bindingReadiness(db, { bindingId: bindings.a2, now: NOW + 41 })).toMatchObject({
+    ready: true,
+  });
+  await attempt(db, "cmd-after", bindings.a1, NOW + 1);
+  expect(await limited("cmd-after")).toMatchObject({ retryable: true });
+  expect(await bindingReadiness(db, { bindingId: bindings.a2, now: NOW + 41 })).toMatchObject({
+    ready: false,
+    reason: "exhausted",
+  });
 });
 
 test("failures are classified so only account problems change account health", () => {

@@ -254,6 +254,7 @@ export function createAccountManagement(
             version: (previous?.version ?? 0) + 1,
             blob,
             now: createdAt,
+            replaced: true,
           });
           if (written !== "written") throw new Error("Agent credential write conflicted");
           yield* bindToOwnerRunnersSteps(q, accountId!, createdAt);
@@ -297,6 +298,7 @@ export function createAccountManagement(
             version: (previous?.version ?? 0) + 1,
             blob,
             now: createdAt,
+            replaced: true,
           });
           if (written !== "written") throw new Error("Agent credential write conflicted");
           yield* bindToOwnerRunnersSteps(q, accountId!, createdAt);

@@ -1,6 +1,6 @@
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthFailureSteps } from "./agent-auth";
-import { and, count, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { emitJobReady } from "./jobs";
 import { jsonField } from "./json-text";
@@ -349,8 +349,10 @@ export function* resumeAccountHealthNowSteps(
   agent: string,
   runnerId: string | null,
   now: number,
+  accountId?: string,
 ) {
-  const { agentAccountHealth: health } = q.t;
+  const { agentAccountHealth: health, agentAccountBinding: b } = q.t;
+  const exhausted = and(eq(health.kind, "quota"), eq(health.state, "exhausted"));
   yield* q.exec(
     q.orm
       .update(health)
@@ -358,10 +360,45 @@ export function* resumeAccountHealthNowSteps(
       .where(
         and(
           eq(health.agent, agent),
-          eq(health.kind, "quota"),
-          eq(health.state, "exhausted"),
-          gt(health.nextCheckAt, now),
+          accountId === undefined
+            ? and(exhausted, gt(health.nextCheckAt, now))
+            : and(
+                or(exhausted, and(eq(health.kind, "auth"), eq(health.state, "auth_required"))),
+                or(isNull(health.nextCheckAt), gt(health.nextCheckAt, now)),
+                or(
+                  eq(health.scopeId, accountId),
+                  inArray(
+                    health.scopeId,
+                    q.orm.select({ id: b.id }).from(b).where(eq(b.accountId, accountId)),
+                  ),
+                ),
+              ),
           runnerId === null ? undefined : eq(health.runnerId, runnerId),
+        ),
+      ),
+  );
+}
+
+export function* resumeAccountCredentialSteps(q: Q, accountId: string, now: number) {
+  const { agentAccount: a, agentAccountBinding: b, runnerAgentPolicy: p } = q.t;
+  const account = yield* q.one(q.orm.select({ agent: a.agent }).from(a).where(eq(a.id, accountId)));
+  if (!account) return;
+  yield* resumeAccountHealthNowSteps(q, account.agent, null, now, accountId);
+  yield* q.exec(
+    q.orm
+      .update(p)
+      .set({ cooldownUntil: 0 })
+      .where(
+        and(
+          eq(p.agent, account.agent),
+          gt(p.cooldownUntil, 0),
+          inArray(
+            p.runnerId,
+            q.orm
+              .select({ id: b.runnerId })
+              .from(b)
+              .where(and(eq(b.accountId, accountId), isNull(b.removedAt))),
+          ),
         ),
       ),
   );

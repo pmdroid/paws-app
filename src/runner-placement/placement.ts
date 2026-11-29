@@ -1,5 +1,6 @@
 import {
   agentCredentialCiphertextSteps,
+  credentialSavedAfterSteps,
   chargeRunnerAgentSteps,
   enqueueJobSteps,
   commandAccountSteps,
@@ -814,7 +815,10 @@ export function createRunnerPlacement(options: {
         now: input.finishedAt,
       });
     const runsAsDefault = (yield* commandAccountSteps(q, input.commandId))?.named !== true;
-    if (usage.agent && runsAsDefault)
+    const staleCredential =
+      classified.kind === "quota" &&
+      (yield* credentialSavedAfterSteps(q, accountUsage?.accountId, usage.startedAt));
+    if (usage.agent && runsAsDefault && !staleCredential)
       yield* settleRunnerAgentSteps(q, {
         runnerId: input.runnerId,
         agent: usage.agent,
@@ -822,13 +826,15 @@ export function createRunnerPlacement(options: {
         clearQuota: success && usage.purpose !== "prepare",
         model,
       });
-    const recheckAt = yield* observeAccountSteps(q, input.commandId, {
-      classified,
-      model: input.profile?.model ?? model,
-      observedAt: input.finishedAt,
-      startedAt: usage.startedAt,
-      prepare: usage.purpose === "prepare",
-    });
+    const recheckAt = staleCredential
+      ? null
+      : yield* observeAccountSteps(q, input.commandId, {
+          classified,
+          model: input.profile?.model ?? model,
+          observedAt: input.finishedAt,
+          startedAt: usage.startedAt,
+          prepare: usage.purpose === "prepare",
+        });
     if (
       usage.agent &&
       runsAsDefault &&
