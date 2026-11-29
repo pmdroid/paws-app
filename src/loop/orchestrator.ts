@@ -6724,8 +6724,7 @@ export class Orchestrator {
         publish: (item) => this.publishForMerge(item, run),
         openPull: (item) => this.openPullForMerge(item, run),
         ...(this.options.runnerRebase ? { runnerRebase: this.options.runnerRebase } : {}),
-        settings: (item, signal) =>
-          (settings ??= this.mergeSettingsFor(item, signal, mergePolicy)),
+        settings: (item, signal) => (settings ??= this.mergeSettingsFor(item, signal, mergePolicy)),
         policyDigests,
         holdForPolicy: (item, repository, unreadable) =>
           holdForPolicyOutage(this.store, {
@@ -7032,7 +7031,7 @@ export class Orchestrator {
         );
         return null;
       });
-    const stored = await this.store.run(function* (q) {
+    const facts = await this.store.run(function* (q) {
       if (yield* stoppedSteps(q)) return null;
       return {
         pull: yield* getItemPullRequestSteps(q, item.id),
@@ -7041,11 +7040,11 @@ export class Orchestrator {
         reviewer: (yield* getItemRunCommitPolicySteps(q, item.id))?.credit?.login,
       };
     });
-    if (stored === null) return { kind: "obsolete" };
+    if (facts === null) return { kind: "obsolete" };
     const newPublication =
-      candidateHead === null || stored.pull === null || stored.head !== candidateHead;
+      candidateHead === null || facts.pull === null || facts.head !== candidateHead;
     if (newPublication) await (await this.sessionProgress(item))?.phase("publishing");
-    const draft = stored.draft;
+    const draft = facts.draft;
     const screenshots = await pullRequestScreenshots({
       db: this.store,
       itemId: item.id,
@@ -7081,7 +7080,7 @@ export class Orchestrator {
       .filter(Boolean)
       .join("\n\n");
     const title = draft?.title ?? item.title;
-    const member = stored.pull
+    const member = facts.pull
       ? null
       : await this.options.pullRequestMember?.(item).catch((caught: unknown) => {
           journalCaught(caught, "orchestrator.pullRequestMember", item.id, "opening as Paws");
@@ -7101,7 +7100,7 @@ export class Orchestrator {
       repo: repository.repo,
       title,
       ...(draft ? { description: draft.body } : {}),
-      reviewer: stored.reviewer,
+      reviewer: facts.reviewer,
       ...(member ? { member } : {}),
       client: github.client,
       gitExec: github.gitExec,
@@ -7526,8 +7525,11 @@ export class Orchestrator {
     if (step.kind !== "failed" && step.kind !== "merged") return;
     const itemId = readString(payload, "itemId") ?? "";
     const { item, repository } = await this.store.run(function* (q) {
-      const item = yield* getWorkItemSteps(q, itemId);
-      return { item, repository: item && (yield* getWorkItemRepositorySteps(q, itemId)) };
+      const current = yield* getWorkItemSteps(q, itemId);
+      return {
+        item: current,
+        repository: current && (yield* getWorkItemRepositorySteps(q, itemId)),
+      };
     });
     if (!item) return;
     if (step.kind === "failed") {
@@ -10066,14 +10068,16 @@ export class Orchestrator {
   }
 
   private async beginLive(itemId: string, key: string) {
-    const session = (item: WorkItemRecord | null) =>
-      item === null ? null : this.activitySession(item);
+    const session = (current: WorkItemRecord | null) =>
+      current === null ? null : this.activitySession(current);
     const { item, sessionId, generation } = await this.store.run(function* (q) {
-      const item = yield* getWorkItemSteps(q, itemId);
-      const sessionId = session(item);
-      const generation =
-        sessionId === null ? 0 : yield* getLinearSessionGenerationSteps(q, sessionId);
-      return { item, sessionId, generation };
+      const current = yield* getWorkItemSteps(q, itemId);
+      const id = session(current);
+      return {
+        item: current,
+        sessionId: id,
+        generation: id === null ? 0 : yield* getLinearSessionGenerationSteps(q, id),
+      };
     });
     if (this.live.has(key)) await this.releaseStaleOperations([key]);
     if (this.live.has(key)) throw new Error("Run already has an owned live operation");
@@ -10981,9 +10985,9 @@ export class Orchestrator {
 
   private async loadProjectOverview(itemId: string, signal: AbortSignal): Promise<void> {
     const item = await this.store.run(function* (q) {
-      const item = yield* getWorkItemSteps(q, itemId);
-      const read = item && (yield* getTaskLinearReadSteps(q, itemId, "project_overview"));
-      return read === undefined ? item : null;
+      const current = yield* getWorkItemSteps(q, itemId);
+      const read = current && (yield* getTaskLinearReadSteps(q, itemId, "project_overview"));
+      return read === undefined ? current : null;
     });
     const tracker = this.options.tracker;
     if (!item) return;
@@ -12719,8 +12723,10 @@ export class Orchestrator {
   ): Promise<void> {
     if (this.storedCandidates()) return;
     const { repository, sha } = await this.store.run(function* (q) {
-      const repository = yield* getWorkItemRepositorySteps(q, item.id);
-      return { repository, sha: tip ?? (yield* getItemCandidateSteps(q, item.id))?.sha };
+      return {
+        repository: yield* getWorkItemRepositorySteps(q, item.id),
+        sha: tip ?? (yield* getItemCandidateSteps(q, item.id))?.sha,
+      };
     });
     if (!this.options.remoteExecution || !repository || !sha) return;
     const owned = signal ?? AbortSignal.timeout(120_000);

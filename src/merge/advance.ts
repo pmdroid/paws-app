@@ -224,8 +224,11 @@ export async function advanceMerge(
   caps: MergeCapabilities,
 ): Promise<MergeStep> {
   const { item, confirmed } = await store.run(function* (q) {
-    const item = yield* getWorkItemSteps(q, input.itemId);
-    return { item, confirmed: item && (yield* getConfirmedRemoteMergeSteps(q, item.id)) };
+    const current = yield* getWorkItemSteps(q, input.itemId);
+    return {
+      item: current,
+      confirmed: current && (yield* getConfirmedRemoteMergeSteps(q, current.id)),
+    };
   });
   if (
     item === null ||
@@ -975,16 +978,18 @@ async function mergeFacts(
 ): Promise<MergeFacts> {
   const policy = read !== null && !("ok" in read) ? read : null;
   const { acceptedHead, accepted, carried, headVerdict } = await store.run(function* (q) {
-    const acceptedHead = (yield* getWorkItemSteps(q, itemId))?.acceptedHead ?? null;
-    const accepted =
-      acceptedHead === null ? null : yield* closeoutPolicyDigestsSteps(q, itemId, acceptedHead);
-    const carried =
+    const head = (yield* getWorkItemSteps(q, itemId))?.acceptedHead ?? null;
+    const isCarried =
       mainMoved !== "closeout" &&
-      acceptedHead !== null &&
-      acceptedHead !== pull.head &&
-      (yield* carriedAcceptForSteps(q, itemId, pull.head)) === acceptedHead;
-    const headVerdict = carried ? yield* closeoutPolicyDigestsSteps(q, itemId, pull.head) : null;
-    return { acceptedHead, accepted, carried, headVerdict };
+      head !== null &&
+      head !== pull.head &&
+      (yield* carriedAcceptForSteps(q, itemId, pull.head)) === head;
+    return {
+      acceptedHead: head,
+      accepted: head === null ? null : yield* closeoutPolicyDigestsSteps(q, itemId, head),
+      carried: isCarried,
+      headVerdict: isCarried ? yield* closeoutPolicyDigestsSteps(q, itemId, pull.head) : null,
+    };
   });
   const { readiness } = pull;
   return {

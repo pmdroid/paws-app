@@ -215,7 +215,8 @@ export class OutboxDispatcher {
       const labels = { kind: kindOf(message), outcome };
       this.options.observe?.("outbox.deliver", labels, this.clock.now() - startedAt);
       const released = message;
-      if (outcome !== "delivered") await this.store.run((q) => releaseOutboxLeaseSteps(q, released));
+      if (outcome !== "delivered")
+        await this.store.run((q) => releaseOutboxLeaseSteps(q, released));
       this.active.delete(message.id);
       this.wake(0);
     }
