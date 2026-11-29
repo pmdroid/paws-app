@@ -149,7 +149,7 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### Telemetry
 
-Settings › Telemetry exports metrics, alerts, item events and traces over OTLP. **Destination** fills the endpoint, protocol, header name and metrics temporality for a vendor and asks only for its credentials; **Custom OTLP** shows every field. The page picks the destination from the saved endpoint, and an endpoint set by the environment keeps the destination fixed.
+Settings › Telemetry exports metrics, alerts, item events and traces over OTLP. **Destination** fills the endpoint, protocol, header name and metrics temporality for a vendor and asks only for its credentials; **Custom OTLP** shows every field. The page picks the destination from the saved endpoint's host. Switching to another destination needs its credentials again: the stored header is never sent to a new destination.
 
 - **Grafana Cloud**: paste the OTLP gateway URL and instance ID from the OpenTelemetry card and an access policy token ([Grafana Cloud OTLP](https://grafana.com/docs/grafana-cloud/send-data/otlp/send-data-otlp/)).
 - **Datadog**: choose your site and enter an API key; Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).

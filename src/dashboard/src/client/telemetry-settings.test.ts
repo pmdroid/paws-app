@@ -110,6 +110,32 @@ test("Grafana Cloud and Datadog fill the settings and build the header", async (
   });
 });
 
+test("a vendor host with another path loads as that vendor and needs new credentials to switch", async () => {
+  await withPage({ endpoint: "https://api.eu1.honeycomb.io/otlp" }, async (root, bodies, set) => {
+    expect(root.querySelector<HTMLSelectElement>("#telemetry-destination")!.value).toBe(
+      "honeycomb",
+    );
+    expect(root.querySelector<HTMLSelectElement>("#telemetry-endpoint")!.value).toBe(
+      "https://api.eu1.honeycomb.io/otlp",
+    );
+    await set("#telemetry-destination", "newrelic");
+    root.querySelector<HTMLButtonElement>('[data-telemetry="check"]')!.click();
+    await settleReactWork();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+      "Enter this destination's credentials: the stored header belongs to the previous destination.",
+    );
+    expect(bodies).toHaveLength(0);
+    await set("#telemetry-presetKey", "nr-key");
+    root.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await settleReactWork();
+    expect(bodies[0]).toMatchObject({
+      endpoint: "https://otlp.nr-data.net:4318",
+      headerName: "api-key",
+      headerValue: "nr-key",
+    });
+  });
+});
+
 test("an endpoint set by the environment locks the destination", async () => {
   const sources = { endpoint: { source: "environment", variable: "PAWS_OTLP_ENDPOINT" } };
   await withPage({ sources }, async (root) => {

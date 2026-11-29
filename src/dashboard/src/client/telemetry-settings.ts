@@ -49,14 +49,15 @@ const PLACES: Record<Placed, [string, string, string][]> = {
 const GRAFANA_GATEWAY = /^https:\/\/otlp-gateway-[a-z0-9-]+\.grafana\.net\/otlp\/?$/;
 
 function detect(endpoint: string): Destination {
+  let host: string;
   try {
-    const host = new URL(endpoint).hostname;
-    if (host === "grafana.net" || host.endsWith(".grafana.net")) return "grafana";
+    host = new URL(endpoint).hostname;
   } catch {
     return "custom";
   }
+  if (host === "grafana.net" || host.endsWith(".grafana.net")) return "grafana";
   const place = (Object.keys(PLACES) as Placed[]).find((key) =>
-    PLACES[key].some(([url]) => url === endpoint),
+    PLACES[key].some(([url]) => new URL(url).hostname === host),
   );
   return place ?? "custom";
 }
@@ -230,7 +231,9 @@ export function createTelemetrySettings() {
       return `${textField("endpoint", "Endpoint", "https://otel.example.com:4318", view)}${textField("headerName", "Header name", "Authorization", view)}${secret("headerValue", "Header value", headerValue, view)}`;
     if (destination === "grafana")
       return `${textField("endpoint", "OTLP gateway URL", "https://otlp-gateway-prod-us-east-0.grafana.net/otlp", view)}<div class="settings-field"><label for="telemetry-presetId">Instance ID</label><input id="telemetry-presetId" name="presetId" type="text" autocomplete="off" value="${esc(credentials.presetId)}"></div>${secret("presetToken", "Access policy token", credentials.presetToken, view)}`;
-    const places = PLACES[destination];
+    const places = PLACES[destination].some(([url]) => url === d.endpoint)
+      ? PLACES[destination]
+      : [[d.endpoint, d.endpoint, PLACES[destination][0]![2]] as const, ...PLACES[destination]];
     return `<div class="settings-field"><label for="telemetry-endpoint">${places[0]![2]}</label><select id="telemetry-endpoint" name="endpoint"${envVariable(view.sources, "endpoint") ? " disabled" : ""}>${places.map(([url, label]) => `<option value="${url}"${d.endpoint === url ? " selected" : ""}>${label}</option>`).join("")}</select></div>${secret("presetKey", PRESETS[destination][3], credentials.presetKey, view)}`;
   };
   const choose = (next: Destination) => {
@@ -255,11 +258,13 @@ export function createTelemetrySettings() {
           ? `Basic ${base64(`${credentials.presetId}:${credentials.presetToken}`)}`
           : "";
   const invalid = () => {
-    if (destination !== "grafana" || !draft) return "";
-    if (!GRAFANA_GATEWAY.test(draft.endpoint))
+    if (!draft || !data) return "";
+    if (destination === "grafana" && !GRAFANA_GATEWAY.test(draft.endpoint))
       return "Paste the OTLP gateway URL from the OpenTelemetry card: https://otlp-gateway-<region>.grafana.net/otlp.";
-    if (!credentials.presetId !== !credentials.presetToken)
+    if (destination === "grafana" && !credentials.presetId !== !credentials.presetToken)
       return "Enter both the instance ID and the access policy token.";
+    if (destination !== detect(data.endpoint) && data.headerValue === "set" && !header())
+      return "Enter this destination's credentials: the stored header belongs to the previous destination.";
     return "";
   };
   const paint = () => {
