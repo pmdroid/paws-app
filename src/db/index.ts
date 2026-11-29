@@ -4,6 +4,7 @@ export * from "./commands";
 export * from "./command-delivery";
 export * from "./stop-response";
 export * from "./item-candidate";
+export * from "./run-profiles";
 export * from "./pull-reviews";
 export * from "./pull-comments";
 export * from "./linear-comments";

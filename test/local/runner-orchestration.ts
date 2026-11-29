@@ -698,8 +698,10 @@ export async function probeRunnerOrchestration(
                 reviewRunId = item.currentRunId!;
                 if (implementationCount === 2)
                   assert.deepEqual(
-                    readFileSync(join(home, "runs", reviewRunId, "agent-profile.json")),
-                    originalProfile,
+                    JSON.parse(
+                      readFileSync(join(home, "runs", reviewRunId, "agent-profile.json"), "utf8"),
+                    ),
+                    JSON.parse(originalProfile.toString()),
                   );
                 if (scenario === "reverify-lease") await reclaim(options.signal);
                 if (scenario === "error")
@@ -723,6 +725,12 @@ export async function probeRunnerOrchestration(
                     };
                     snapshot.candidate.model = "unexpected-candidate";
                     writeFileSync(path, JSON.stringify(snapshot));
+                    await seed(db, (q) =>
+                      q.orm
+                        .update(q.t.runProfile)
+                        .set({ snapshot })
+                        .where(eq(q.t.runProfile.runId, reviewRunId)),
+                    );
                   }
                 }
               }
@@ -1189,8 +1197,8 @@ export async function probeRunnerOrchestration(
           assert.equal((await getRun(db, reviewRunId))?.status, "ended");
           assert.equal((await getRun(db, reviewRunId))?.kind, "recheck");
           assert.deepEqual(
-            readFileSync(join(home, "runs", reviewRunId, "agent-profile.json")),
-            originalProfile,
+            JSON.parse(readFileSync(join(home, "runs", reviewRunId, "agent-profile.json"), "utf8")),
+            JSON.parse(originalProfile.toString()),
           );
           assert.equal(witnessCalls, 0);
           assert.equal((await listRuns(db, item.id)).length, scenario === "crashed-review" ? 3 : 2);
@@ -1219,8 +1227,10 @@ export async function probeRunnerOrchestration(
             assert(laterDispatches > 0);
             assert.equal(witnessCalls, 0);
             assert.deepEqual(
-              readFileSync(join(home, "runs", reviewRunId, "agent-profile.json")),
-              originalProfile,
+              JSON.parse(
+                readFileSync(join(home, "runs", reviewRunId, "agent-profile.json"), "utf8"),
+              ),
+              JSON.parse(originalProfile.toString()),
             );
           } else if (scenario === "error") assert.equal(verified.state, "awaiting_input");
           else if (scenario === "cancelled") assert.equal(verified.state, "cancelled");

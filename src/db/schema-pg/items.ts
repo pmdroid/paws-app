@@ -38,6 +38,24 @@ export const run = pgTable(
   ],
 );
 
+/** The agent profiles, labels and candidate identity a run uses, readable by any instance. */
+export const runProfile = pgTable("run_profile", {
+  runId: text("run_id")
+    .primaryKey()
+    .references(() => run.id, { onDelete: "cascade" }),
+  snapshot: jsonb().notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+});
+
+/** The issue's profile labels read for one queue entry (the item's version) before admission. */
+export const admissionLabel = pgTable("admission_label", {
+  itemId: text("item_id")
+    .primaryKey()
+    .references(() => workItem.id, { onDelete: "cascade" }),
+  version: bigint({ mode: "number" }).notNull(),
+  labels: jsonb(),
+});
+
 export const taskRequest = pgTable("task_request", {
   taskKey: text("task_key").primaryKey(),
   classification: jsonb().notNull(),
