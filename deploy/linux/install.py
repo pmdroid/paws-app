@@ -732,6 +732,7 @@ def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
             continue
         pending = json.loads(release.read_regular(pending_configure(), 65536))
         run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending.get("docker") or ""})
+    UPGRADE_PENDING.unlink(missing_ok=True)
 
 
 def defer_configure(docker, version):

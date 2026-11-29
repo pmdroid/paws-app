@@ -215,6 +215,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   let closed = false;
   let observedAt = 0;
   let belowMinimum = false;
+  let upgrading = false;
   let rejection: { error: RunnerRequestError; attemptAt: number } | null = null;
   if (
     state &&
@@ -916,6 +917,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     capacity: () => applied,
     belowMinimum: () => belowMinimum,
+    upgrading: () => upgrading,
     ceiling: () => ceiling,
     conversationCapacity: () => conversations ?? 0,
     pendingCommands,
@@ -1062,6 +1064,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         }
       }
       const response = RunnerHeartbeatSchema.parse(reply);
+      upgrading = body.upgradingTo !== undefined;
       const level = response.protocolLevel?.split(".").map(Number);
       belowMinimum =
         body.runnerVersion !== undefined &&

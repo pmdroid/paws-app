@@ -2031,8 +2031,11 @@ class RunnerUpgrade(unittest.TestCase):
         self.configure(lambda artifact: {"agents": {}})
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
         self.assertFalse((self.state / "configure-pending.json").exists())
-        with mock.patch.object(self.installer, "STATE", self.state):
+        stale = self.state / "upgrade-pending.json"
+        stale.write_text(json.dumps({"version": "1.2.3", "since": 0}))
+        with mock.patch.object(self.installer, "STATE", self.state), mock.patch.object(self.installer, "UPGRADE_PENDING", stale):
             self.installer.apply_pending_configure(lambda env: self.fail("nothing is pending"), lambda seconds: self.fail("nothing should wait"))
+        self.assertFalse(stale.exists())
 
     def test_a_failing_agent_preparation_leaves_the_runner_running_on_its_release(self):
         def prepare_agents(artifact):
