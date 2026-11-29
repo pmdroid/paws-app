@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
 import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { settingsPageShown } from "./settings-loads";
-import { settleReactWork } from "./settle-react";
+import { flushReactWork } from "./settle-react";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 
 const GLOBALS = ["window", "document", "sessionStorage", "HTMLElement", "Event"];
@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await flushReactWork();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
