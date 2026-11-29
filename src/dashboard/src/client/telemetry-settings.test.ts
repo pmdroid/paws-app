@@ -29,6 +29,7 @@ async function withPage(
     bodies: Record<string, unknown>[],
     set: (selector: string, value: string) => Promise<void>,
   ) => Promise<void>,
+  failedLoads = 0,
 ) {
   const window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/telemetry" });
   const globals = ["window", "document", "Element", "HTMLElement", "Event"] as const;
@@ -40,6 +41,8 @@ async function withPage(
       (globalThis as Record<string, unknown>)[name] =
         name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
     globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+      if (!init?.body && failedLoads-- > 0)
+        return Response.json({ error: "Paws is restarting." }, { status: 503 });
       if (init?.body) bodies.push(JSON.parse(String(init.body)));
       const { headerValue: _secret, ...last } = bodies.at(-1) ?? {};
       return Response.json(
@@ -193,4 +196,48 @@ test("loads, saves without replacing the stored header, and shows the test resul
     await set("#telemetry-metrics-temporality", "cumulative");
     expect(hint()).toBeNull();
   });
+});
+
+test("export off shows its status and configures and tests a destination without saving", async () => {
+  await withPage(
+    { enabled: false, endpoint: "" },
+    async (root, bodies, set) => {
+      const click = async (selector: string) => {
+        root.querySelector<HTMLButtonElement>(selector)!.click();
+        await settleReactWork();
+      };
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe("Paws is restarting.");
+      await click('[data-telemetry="retry"]');
+      expect(root.querySelector("[data-telemetry-status]")?.textContent).toBe("Off");
+      expect(root.querySelector("[data-telemetry-destination]")?.textContent).toBe(
+        "No destination",
+      );
+      expect(root.querySelector("#telemetry-destination")).toBeNull();
+      expect(root.querySelector('button[type="submit"]')).toBeNull();
+      await click('[data-telemetry="configure"]');
+      await set("#telemetry-endpoint", "https://otel.example.test");
+      expect(root.querySelector("#telemetry-metrics-intervalMinutes")).toBeNull();
+      await click('[data-telemetry-edit="metrics"]');
+      expect(root.querySelector("#telemetry-metrics-intervalMinutes")).not.toBeNull();
+      await click('[data-telemetry="check"]');
+      expect(bodies[0]).toMatchObject({ enabled: false, endpoint: "https://otel.example.test" });
+      expect(root.querySelector("[data-telemetry-test]")?.textContent).toBe(
+        "Test export failed (401): Unauthorized",
+      );
+      expect(root.querySelector("[data-telemetry-destination]")?.textContent).toBe(
+        "No destination",
+      );
+      await click('button[type="submit"]');
+      expect(bodies[1]).toMatchObject({ enabled: false, endpoint: "https://otel.example.test" });
+      expect(root.querySelector("[data-telemetry-test]")).toBeNull();
+      expect(root.querySelector('[role="status"]:not([data-telemetry-status])')?.textContent).toBe(
+        "Telemetry settings saved.",
+      );
+      expect(root.querySelector("[data-telemetry-destination]")?.textContent).toBe(
+        "otel.example.test",
+      );
+      expect(root.querySelector('[data-telemetry="configure"]')).not.toBeNull();
+    },
+    1,
+  );
 });

@@ -913,16 +913,21 @@ try {
     );
     await visit(admin, width, "telemetry-off", "/dashboard/workspace/telemetry", "Telemetry");
     await expect(admin.locator("[data-telemetry-status]")).toHaveText("Off");
+    await expect(admin.locator("#telemetry-destination")).toHaveCount(0);
+    await admin.getByRole("button", { name: "Configure destination" }).click();
     await expect(admin.locator("#telemetry-headerValue")).toHaveAttribute(
       "placeholder",
       "Stored as a secret",
     );
-    await admin.getByRole("switch", { name: "Export to OpenTelemetry" }).click();
     await admin.getByRole("switch", { name: "Traces" }).click();
     await admin.locator("#telemetry-endpoint").fill("https://otel.example.test");
+    await admin.getByText("Protocol and environment").click();
     await admin.getByLabel("gRPC").check();
     await admin.getByRole("button", { name: "Send test" }).click();
     await expect(admin.getByRole("alert")).toHaveText("Test export failed (401): Unauthorized");
+    await expect(admin.locator("[data-telemetry-status]")).toHaveText("Off");
+    await admin.screenshot({ path: join(out, `telemetry-configure-${width}.png`), fullPage: true });
+    await admin.getByRole("switch", { name: "Export to OpenTelemetry" }).click();
     await admin.getByRole("button", { name: "Save", exact: true }).click();
     await expect(admin.getByText("Telemetry settings saved.", { exact: true })).toBeVisible();
     await expect(admin.locator("[data-telemetry-status]")).toContainText("Exporting · last export");
