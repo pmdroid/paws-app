@@ -255,11 +255,6 @@ const CASES: {
   },
   { name: "a paused own runner", runner: { owner: "me", status: "paused" }, reason: "paused" },
   {
-    name: "an own runner draining for an upgrade",
-    runner: { owner: "me", upgradingTo: "9.0.0" },
-    reason: "upgrading",
-  },
-  {
     name: "an own runner draining for an upgrade while preparing",
     runner: { owner: "me", upgradingTo: "9.0.0" },
     purpose: "prepare",

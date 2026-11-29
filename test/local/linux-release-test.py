@@ -1757,6 +1757,8 @@ class RunnerUpgrade(unittest.TestCase):
         self.base = self.root / "opt/paws-runner"
         self.state = self.root / "state"
         self.state.mkdir()
+        self.marker = self.root / "agents/configure-pending.json"
+        self.marker.parent.mkdir()
         (self.base / "releases/1.2.2").mkdir(parents=True)
         (self.base / "current").symlink_to(self.base / "releases/1.2.2")
         self.artifact = self.root / "artifact.tar"
@@ -1874,7 +1876,7 @@ class RunnerUpgrade(unittest.TestCase):
         return [
             mock.patch.object(installer, "BASE", self.base),
             mock.patch.object(installer, "STATE", self.state),
-            mock.patch.object(installer, "UPGRADE_PENDING", self.state / "upgrade-pending.json"),
+            mock.patch.object(installer, "PENDING_CONFIGURE", self.marker),
             mock.patch.object(self.deb, "package_version", lambda: "1.2.3"),
             mock.patch.object(self.deb, "RESTART", self.state / "debian-services.json"),
             mock.patch.object(self.deb, "active_services", lambda: ["paws-runner.service"]),
@@ -1971,13 +1973,12 @@ class RunnerUpgrade(unittest.TestCase):
                 agent_bin.rmdir() if agent_bin.is_dir() and not agent_bin.is_symlink() else agent_bin.unlink()
 
     def test_configure_with_an_active_execution_finishes_and_applies_once_the_last_execution_ends(self):
-        marker = self.state / "configure-pending.json"
+        marker = self.marker
         self.systemctl.active = b"paws-agent@01K00000000000000000000000.service loaded active running\n"
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
             self.assertEqual(self.configure(lambda artifact: {"agents": {}}), {"installed": False, "pending": True})
-        self.assertEqual(json.loads(marker.read_text()), {"docker": "grant"})
-        upgrade = self.state / "upgrade-pending.json"
-        self.assertEqual((json.loads(upgrade.read_text())["version"], upgrade.stat().st_mode & 0o777), ("1.2.3", 0o644))
+        pending = json.loads(marker.read_text())
+        self.assertEqual((pending["docker"], pending["version"], marker.stat().st_mode & 0o777), ("grant", "1.2.3", 0o644))
         self.assertEqual(self.systemctl.calls[1:], [("start", "--no-block", "--", "paws-runner-agents.service")])
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         environments = []
@@ -1987,24 +1988,48 @@ class RunnerUpgrade(unittest.TestCase):
                 self.configure(lambda artifact: {"agents": {}})
         def sleep(seconds):
             self.systemctl.active = b""
-        with mock.patch.object(self.installer, "STATE", self.state), mock.patch.object(self.installer.release, "command", self.systemctl):
+        with mock.patch.object(self.installer, "STATE", self.state), mock.patch.object(self.installer, "PENDING_CONFIGURE", marker), mock.patch.object(self.installer.release, "command", self.systemctl):
             self.installer.apply_pending_configure(run, sleep)
         self.assertEqual(environments, ["grant"])
         self.assertFalse(marker.exists())
-        self.assertFalse(upgrade.exists())
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
 
+    def pending(self):
+        marker = self.marker
+        stack = contextlib.ExitStack()
+        for name, value in (("STATE", self.state), ("PENDING_CONFIGURE", marker), ("root_directory", lambda path, mode=0o755: None)):
+            stack.enter_context(mock.patch.object(self.installer, name, value))
+        stack.enter_context(mock.patch.object(self.installer.release, "command", self.systemctl))
+        return stack, marker
+
     def test_a_repeated_deferral_keeps_when_the_upgrade_started_and_a_newer_version_restarts_it(self):
-        upgrade = self.state / "upgrade-pending.json"
-        upgrade.write_text(json.dumps({"version": "1.2.3", "since": 1000}))
-        with contextlib.ExitStack() as stack:
-            for name, value in (("STATE", self.state), ("UPGRADE_PENDING", upgrade), ("root_directory", lambda path, mode=0o755: None)):
-                stack.enter_context(mock.patch.object(self.installer, name, value))
-            stack.enter_context(mock.patch.object(self.installer.release, "command", self.systemctl))
-            self.assertEqual(self.installer.defer_configure("grant", "1.2.3"), {"installed": False, "pending": True})
-            self.assertEqual(json.loads(upgrade.read_text()), {"version": "1.2.3", "since": 1000})
-            self.installer.defer_configure("grant", "1.2.4")
-            self.assertGreater(json.loads(upgrade.read_text())["since"], 1000)
+        stack, marker = self.pending()
+        with stack:
+            marker.write_text(json.dumps({"docker": "grant", "version": "1.2.3", "since": 1000}))
+            self.assertEqual(self.installer.defer_configure("deny", "1.2.3"), {"installed": False, "pending": True})
+            self.assertEqual(json.loads(marker.read_text()), {"docker": "deny", "version": "1.2.3", "since": 1000})
+            self.installer.defer_configure("deny", "1.2.4")
+            self.assertGreater(json.loads(marker.read_text())["since"], 1000)
+
+    def test_an_interrupted_deferral_leaves_the_earlier_pending_configure_whole(self):
+        stack, marker = self.pending()
+        with stack:
+            earlier = {"docker": "grant", "version": "1.2.3", "since": 1000}
+            marker.write_text(json.dumps(earlier))
+            with mock.patch.object(self.installer.os, "replace", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+                self.installer.defer_configure("deny", "1.2.4")
+            self.assertEqual(json.loads(marker.read_text()), earlier)
+            self.assertEqual([path.name for path in marker.parent.iterdir()], ["configure-pending.json"])
+
+    def test_clearing_keeps_a_pending_configure_a_newer_package_wrote_meanwhile(self):
+        stack, marker = self.pending()
+        with stack:
+            legacy = self.state / "configure-pending.json"
+            for stored, kept in (("1.2.4", True), ("1.2.3", False), ("1.2.2", False)):
+                marker.write_text(json.dumps({"docker": "grant", "version": stored, "since": 0}))
+                legacy.write_text(json.dumps({"docker": "grant"}))
+                self.installer.clear_pending_configure("1.2.3")
+                self.assertEqual((marker.exists(), legacy.exists()), (kept, False), stored)
 
     def test_an_execution_that_starts_before_the_stop_defers_configure_and_leaves_the_runner_running(self):
         def prepare_agents(artifact):
@@ -2014,7 +2039,7 @@ class RunnerUpgrade(unittest.TestCase):
             self.assertEqual(self.configure(prepare_agents), {"installed": False, "pending": True})
         self.assertNotIn("stop", self.systemctl.verbs())
         self.assertEqual(self.systemctl.calls[-1], ("start", "--no-block", "--", "paws-runner-agents.service"))
-        self.assertEqual(json.loads((self.state / "configure-pending.json").read_text()), {"docker": "grant"})
+        self.assertEqual(json.loads(self.marker.read_text())["docker"], "grant")
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         self.assertFalse((self.state / "release.json").exists())
 
@@ -2030,12 +2055,9 @@ class RunnerUpgrade(unittest.TestCase):
     def test_configure_without_an_active_execution_writes_no_marker(self):
         self.configure(lambda artifact: {"agents": {}})
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
-        self.assertFalse((self.state / "configure-pending.json").exists())
-        stale = self.state / "upgrade-pending.json"
-        stale.write_text(json.dumps({"version": "1.2.3", "since": 0}))
-        with mock.patch.object(self.installer, "STATE", self.state), mock.patch.object(self.installer, "UPGRADE_PENDING", stale):
+        self.assertFalse(self.marker.exists())
+        with mock.patch.object(self.installer, "STATE", self.state), mock.patch.object(self.installer, "PENDING_CONFIGURE", self.marker):
             self.installer.apply_pending_configure(lambda env: self.fail("nothing is pending"), lambda seconds: self.fail("nothing should wait"))
-        self.assertFalse(stale.exists())
 
     def test_a_failing_agent_preparation_leaves_the_runner_running_on_its_release(self):
         def prepare_agents(artifact):

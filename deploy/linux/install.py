@@ -31,7 +31,7 @@ DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 # daemon reads and reports in its heartbeat.
 AGENT_REQUESTS = pathlib.Path("/var/lib/paws-runner/agent-requests.json")
 AGENT_STATUS = pathlib.Path("/var/lib/paws-runner-agents/status.json")
-UPGRADE_PENDING = pathlib.Path("/var/lib/paws-runner-agents/upgrade-pending.json")
+PENDING_CONFIGURE = pathlib.Path("/var/lib/paws-runner-agents/configure-pending.json")
 AGENT_REQUEST_LIMIT = 65_536
 # Inside each version folder: the packages its lockfile installed, with their sha512.
 AGENT_PACKAGE_RECORD = ".paws-packages.json"
@@ -718,7 +718,26 @@ def refuse_active_executions():
 
 
 def pending_configure():
-    return STATE / "configure-pending.json"
+    return PENDING_CONFIGURE
+
+
+def read_pending_configure():
+    try:
+        pending = json.loads(release.read_regular(pending_configure(), 65536))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {}
+    return pending if isinstance(pending, dict) else {}
+
+
+def clear_pending_configure(version):
+    (STATE / "configure-pending.json").unlink(missing_ok=True)
+    pending = read_pending_configure()
+    stored = pending.get("version") if pending else None
+    if isinstance(stored, str) and release.SEMVER.fullmatch(stored) and tuple(map(int, stored.split("."))) > tuple(map(int, version.split("."))):
+        return
+    pending_configure().unlink(missing_ok=True)
 
 
 def run_package_configure(env):
@@ -732,17 +751,12 @@ def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
             continue
         pending = json.loads(release.read_regular(pending_configure(), 65536))
         run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending.get("docker") or ""})
-    UPGRADE_PENDING.unlink(missing_ok=True)
 
 
 def defer_configure(docker, version):
-    write_atomic(pending_configure(), json.dumps({"docker": docker}).encode(), 0o600)
-    try:
-        earlier = json.loads(release.read_regular(UPGRADE_PENDING, 4096))
-    except (OSError, ValueError):
-        earlier = None
-    since = earlier["since"] if isinstance(earlier, dict) and earlier.get("version") == version and isinstance(earlier.get("since"), int) else int(time.time() * 1000)
-    write_atomic(UPGRADE_PENDING, json.dumps({"version": version, "since": since}).encode(), 0o644)
+    earlier = read_pending_configure() or {}
+    since = earlier["since"] if earlier.get("version") == version and isinstance(earlier.get("since"), int) else int(time.time() * 1000)
+    write_atomic(pending_configure(), json.dumps({"docker": docker, "version": version, "since": since}).encode(), 0o644)
     release.command(["/usr/bin/systemctl", "start", "--no-block", "--", "paws-runner-agents.service"])
     return {"installed": False, "pending": True}
 

@@ -25,7 +25,7 @@ export type RunnerHostSamplerOptions = {
   now?: () => number;
 };
 
-const RUNNER_UPGRADE_PENDING = "/var/lib/paws-runner-agents/upgrade-pending.json";
+const RUNNER_UPGRADE_PENDING = "/var/lib/paws-runner-agents/configure-pending.json";
 const UPGRADE_OVERDUE_HOURS = 2;
 const PendingUpgradeSchema = z.object({
   version: RunnerHostStatusSchema.shape.runnerVersion.unwrap(),

@@ -407,8 +407,11 @@ test("a pending upgrade is reported until the runner runs it, and on health once
   const release = join(root, "releases/1.4.0/bin");
   mkdirSync(release, { recursive: true });
   writeFileSync(join(release, "paws-runner"), "");
-  const pending = join(root, "upgrade-pending.json");
-  writeFileSync(pending, JSON.stringify({ version: "1.5.0", since: runner.now() }));
+  const pending = join(root, "configure-pending.json");
+  writeFileSync(
+    pending,
+    JSON.stringify({ docker: "grant", version: "1.5.0", since: runner.now() }),
+  );
   const sampleHost = createRunnerHostSampler({
     workRoot: root,
     procRoot: join(root, "missing"),

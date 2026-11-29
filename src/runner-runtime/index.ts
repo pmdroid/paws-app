@@ -276,7 +276,6 @@ export async function openRunnerRuntime(options: {
         | "restoreCredentials"
         | "returnCredentials"
         | "belowMinimum"
-        | "upgrading"
       >
     >;
   spool: RunnerSpool;
@@ -2195,12 +2194,7 @@ export async function openRunnerRuntime(options: {
         if (!entry.task) prepare(entry);
       }
     }
-    if (
-      !unreachable &&
-      !options.daemon.belowMinimum?.() &&
-      !options.daemon.upgrading?.() &&
-      active.size < concurrency()
-    ) {
+    if (!unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
       for (const command of commands) {
         if (command.type !== "run" && command.type !== "review" && command.type !== "task")
           continue;
