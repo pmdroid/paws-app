@@ -67,7 +67,7 @@ export type InstaBoxIssueVmOptions = {
 export type InstaBoxIssueVmCreate = {
   name: string;
   key: string;
-  snapshot: string;
+  snapshot: string | null;
   size: { cpu?: number; memoryGb?: number };
   mintToken: () => Promise<string>;
 };
@@ -197,7 +197,10 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
     const key = await queueKey();
     try {
       const created = await queue.start(key, () =>
-        instaBox.createVm(input.name, input.size, { key: input.key, from: input.snapshot }),
+        instaBox.createVm(input.name, input.size, {
+          key: input.key,
+          ...(input.snapshot === null ? {} : { from: input.snapshot }),
+        }),
       );
       return created.id;
     } catch (error) {
