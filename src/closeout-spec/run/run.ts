@@ -123,8 +123,8 @@ export type CloseoutRunInput = {
   changedLineRanges?: EvaluateRequest["changedLineRanges"];
   retryBaseline?: readonly string[];
   /**
-   * Command checks whose result comes from green CI at `head`. Each is recorded as passed with
-   * its CI run instead of running. Setup steps, rules and other commands run as usual.
+   * Command checks whose result comes from CI at `head`. Each is recorded with its CI run instead
+   * of running, failed when a check did not succeed. Setup steps, rules and other commands run.
    */
   fromCi?: readonly CiResult[];
   fromTurn?: readonly TurnPass[];
@@ -730,8 +730,8 @@ async function runSelected(
 }
 
 /**
- * Store a passing command record for `item` taken from green CI at `head`: its argv is the
- * policy's, nothing ran, and `ci` names the run and the checks it came from.
+ * Store a command record for `item` taken from CI at `head`: its argv is the policy's, nothing
+ * ran, and `ci` names the run and the checks it came from. It passes when every check succeeded.
  */
 async function recordFromCi(
   input: CloseoutRunInput,
@@ -746,6 +746,7 @@ async function recordFromCi(
   const digest = input.policy.digest ?? "";
   const attempt = nextAttempt(records, item.id, head, digest);
   const task = input.candidate.task;
+  const exitCode = ci.checks.every((check) => check.conclusion === "success") ? 0 : 1;
   const record: CommandRecord = {
     specVersion: SPEC_VERSION,
     recordType: "command",
@@ -759,7 +760,7 @@ async function recordFromCi(
     producer: { name: PAWS_CLOSEOUT_PRODUCER.name, version: PAWS_CLOSEOUT_PRODUCER.version },
     exec: {
       argv: item.exec,
-      exitCode: 0,
+      exitCode,
       timedOut: false,
       dirty: false,
       headMoved: false,
@@ -774,12 +775,12 @@ async function recordFromCi(
   const now = Date.now();
   await input.progress?.step(identity, {
     ...blankStep(item, ordinal),
-    state: "passed",
+    state: exitCode === 0 ? "passed" : "failed",
     detail: ciMessage(ci),
     attempt,
     startedAt: now,
     finishedAt: now,
-    exitCode: 0,
+    exitCode,
     evidencePath: evidenceRelative(digest, head, item.id, attempt),
   });
 }

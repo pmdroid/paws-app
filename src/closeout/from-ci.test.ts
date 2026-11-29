@@ -111,6 +111,19 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
       ci: { run: RUN, checks: [{ name: "test (0/2)" }, { name: "test (1/2)" }] },
     });
     expect(records.find((record) => record.itemId === "links")?.ci).toBeUndefined();
+
+    await writeFile(path.join(repo.dir, "again.txt"), "again\n");
+    await commit(repo.dir, "again");
+    const red = { name: "test (1/2)", conclusion: "failure", url: null };
+    const failed = await runCloseoutGate({
+      ...input,
+      fromCi: [{ id: "test", run: RUN, checks: [red] }],
+    });
+    expect(failed.outcome).not.toBe("accepted");
+    expect(failed.decision?.items.find((item) => item.id === "test")).toMatchObject({
+      state: "failed",
+      message: `from CI run ${RUN}: \`test (1/2)\` failure`,
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
