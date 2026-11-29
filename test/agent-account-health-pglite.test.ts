@@ -185,7 +185,7 @@ describePglite((connect) => {
     const account = { id: "A", workspaceId: "acme", agent: "claude" };
     await db.transaction((q) => staleProviderUsageSteps(q, account, "unavailable", NOW + 1));
     const stale = (await health())[0]!;
-    expect({ ...stale, limitsJson: null }).toEqual(original[0]!);
+    expect({ ...stale, limitsJson: undefined }).toEqual({ ...original[0]!, limitsJson: undefined });
     expect(JSON.parse(stale.limitsJson!)).toMatchObject({
       stale: true,
       unavailable: "unavailable",
