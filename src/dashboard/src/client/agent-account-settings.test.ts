@@ -662,7 +662,13 @@ test("an open key field replaces the row's sign-in action, and a runnerless key 
   const out = { ...account("A1", "Work"), agent: "grok" as const, credential: null, usage: null };
   expect(html(out, {})).toContain('data-account-action="sign-in"');
   expect(html(out, { apiKey: "A1" })).not.toContain('data-account-action="sign-in"');
-  const keyed = { ...account("A1", "Work"), agent: "codex" as const, auth: "api_key" as const };
-  expect(html(keyed, { open: "A1" })).not.toContain("data-account-runnerless");
-  expect(html({ ...keyed, auth: undefined }, { open: "A1" })).toContain("data-account-runnerless");
+  const keyAccount = {
+    ...account("A1", "Work"),
+    agent: "codex" as const,
+    auth: "api_key" as const,
+  };
+  expect(html(keyAccount, { open: "A1" })).not.toContain("data-account-runnerless");
+  expect(html({ ...keyAccount, auth: undefined }, { open: "A1" })).toContain(
+    "data-account-runnerless",
+  );
 });
