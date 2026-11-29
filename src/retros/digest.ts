@@ -416,6 +416,7 @@ function closeoutBlock(
     size -= JSON.stringify(entry).length + 1;
     if (size <= RETRO_CLOSEOUT_BLOCK_CHARS) size = JSON.stringify(block).length;
   }
+  if (size > RETRO_CLOSEOUT_BLOCK_CHARS) block.windows = [];
   return block;
 }
 
@@ -968,12 +969,11 @@ export function buildRetroDigest(
     coverage,
     closeout: closeoutBlock(
       snapshot.checks.flatMap((step) => {
-        const item = items.get(step.itemId);
-        const finishedAt = normalizeTime(step.finishedAt);
-        return item === undefined ||
-          !inWindow({ repository: item.repository, occurredAt: finishedAt })
-          ? []
-          : [{ ...step, identifier: item.identifier, repository: item.repository }];
+        const { identifier, repository } = items.get(step.itemId) ?? { repository: "" };
+        const occurredAt = normalizeTime(step.finishedAt);
+        return inWindow({ repository, occurredAt })
+          ? [{ ...step, identifier: identifier!, repository }]
+          : [];
       }),
       [...windows.keys()].sort(byText),
       secrets,

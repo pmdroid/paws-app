@@ -754,14 +754,9 @@ describe("evidence quality", () => {
 describe("Closeout check timings", () => {
   const selection = (mode: string, selected: number, reasons: string[]) =>
     ({ mode, reasons, selected, base: "b" }) as const;
-  const stats = (
-    step: string,
-    runs: number,
-    ms: [number | null, number | null, number],
-    f: number,
-  ) => {
-    const [medianMs, p90Ms, totalMs] = ms;
-    return { step, runs, medianMs, p90Ms, totalMs, timeouts: 0, failures: f };
+  const stats = (step: string, runs: number, ms: (number | null)[], failures: number) => {
+    const [medianMs, p90Ms, totalMs] = ms as [number | null, number | null, number];
+    return { step, runs, medianMs, p90Ms, totalMs, timeouts: 0, failures };
   };
 
   test("a full and a 30-file test run give per-check stats and only the full one is broad", async () => {
