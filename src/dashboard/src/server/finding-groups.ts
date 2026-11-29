@@ -101,8 +101,7 @@ export async function handleFindingGroupsRequest(
       groups: [],
       lastRun: null,
       canRun: enabled && isAdmin,
-      canChange:
-        !principal || isAdmin,
+      canChange: !principal || isAdmin,
       enabled,
     };
     if (workspaceId && (!principal || workspaceMemberUsable(member))) {

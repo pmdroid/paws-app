@@ -1124,7 +1124,12 @@ test("only admins can mutate finding groups", async () => {
     await write(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ role: "member" }));
     for (const action of ["file", "add", "dismiss", "run"]) {
       const id = "00000000-0000-4000-8000-000000000001";
-      const body = action === "run" ? { action } : action === "dismiss" ? { action, id, reason: "Duplicate" } : { action, id };
+      const body =
+        action === "run"
+          ? { action }
+          : action === "dismiss"
+            ? { action, id, reason: "Duplicate" }
+            : { action, id };
       const response = await post(f, body);
       expect(response.status).toBe(403);
     }
