@@ -738,12 +738,13 @@ def lock_pending():
     return lock
 
 
-def clear_pending_configure(version):
+def clear_pending_configure(version, docker):
     lock = lock_pending()
     try:
         (STATE / "configure-pending.json").unlink(missing_ok=True)
-        stored = (read_pending_configure() or {}).get("version")
-        if not (isinstance(stored, str) and release.SEMVER.fullmatch(stored) and tuple(map(int, stored.split("."))) > tuple(map(int, version.split(".")))):
+        stored = read_pending_configure() or {}
+        newer = isinstance(stored.get("version"), str) and release.SEMVER.fullmatch(stored["version"]) and tuple(map(int, stored["version"].split("."))) > tuple(map(int, version.split(".")))
+        if not newer and not (stored.get("version") == version and stored.get("docker") != docker):
             pending_configure().unlink(missing_ok=True)
     finally:
         os.close(lock)
@@ -768,6 +769,7 @@ def defer_configure(docker, version):
         earlier = read_pending_configure() or {}
         since = earlier["since"] if earlier.get("version") == version and isinstance(earlier.get("since"), int) else int(time.time() * 1000)
         write_atomic(pending_configure(), json.dumps({"docker": docker, "version": version, "since": since}).encode(), 0o644)
+        (STATE / "configure-pending.json").unlink(missing_ok=True)
     finally:
         os.close(lock)
     release.command(["/usr/bin/systemctl", "start", "--no-block", "--", "paws-runner-agents.service"])

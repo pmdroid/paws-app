@@ -2004,7 +2004,9 @@ class RunnerUpgrade(unittest.TestCase):
         marker = self.marker
         with self.pending():
             marker.write_text(json.dumps({"docker": "grant", "version": "1.2.3", "since": 1000}))
+            (self.state / "configure-pending.json").write_text(json.dumps({"docker": "grant"}))
             self.assertEqual(self.installer.defer_configure("deny", "1.2.3"), {"installed": False, "pending": True})
+            self.assertFalse((self.state / "configure-pending.json").exists())
             earlier = {"docker": "deny", "version": "1.2.3", "since": 1000}
             self.assertEqual(json.loads(marker.read_text()), earlier)
             with mock.patch.object(self.installer.os, "replace", side_effect=OSError("interrupted")), self.assertRaises(OSError):
@@ -2028,19 +2030,19 @@ class RunnerUpgrade(unittest.TestCase):
                     self.assertTrue(deferral.is_alive())
                 return read()
             with mock.patch.object(self.installer, "read_pending_configure", read_while_deferring):
-                self.installer.clear_pending_configure("1.2.3")
+                self.installer.clear_pending_configure("1.2.3", "grant")
                 deferral.join()
             self.assertEqual(json.loads(marker.read_text())["version"], "1.2.4")
 
-    def test_clearing_keeps_a_pending_configure_a_newer_package_wrote_meanwhile(self):
+    def test_clearing_keeps_a_pending_configure_for_a_newer_package_or_another_docker_choice(self):
         marker = self.marker
         with self.pending():
             legacy = self.state / "configure-pending.json"
-            for stored, kept in (("1.2.4", True), ("1.2.3", False), ("1.2.2", False)):
-                marker.write_text(json.dumps({"docker": "grant", "version": stored, "since": 0}))
+            for stored, docker, kept in (("1.2.4", "grant", True), ("1.2.3", "deny", True), ("1.2.3", "grant", False), ("1.2.2", "deny", False)):
+                marker.write_text(json.dumps({"docker": docker, "version": stored, "since": 0}))
                 legacy.write_text(json.dumps({"docker": "grant"}))
-                self.installer.clear_pending_configure("1.2.3")
-                self.assertEqual((marker.exists(), legacy.exists()), (kept, False), stored)
+                self.installer.clear_pending_configure("1.2.3", "grant")
+                self.assertEqual((marker.exists(), legacy.exists()), (kept, False), (stored, docker))
 
     def test_an_execution_that_starts_before_the_stop_defers_configure_and_leaves_the_runner_running(self):
         def prepare_agents(artifact):
