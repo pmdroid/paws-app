@@ -101,6 +101,7 @@ export function createRunnerVmKeys() {
   let fleet: Runner[] = [];
   let connecting: Name | null = null;
   let replacing: Name | null = null;
+  let fresh: Provider | null = null;
   let found: Check | null | undefined;
   let busy: string | null = null;
   let message = "";
@@ -156,35 +157,78 @@ export function createRunnerVmKeys() {
     return `<ol class="m-0 col list-none p-0" data-connect="${name}">${step(1, "Paste the key", saved ? '<p class="muted">Key saved.</p>' : keyForm(name, "Save and check"))}${step(2, "See what Paws found", result)}${on}</ol>${saved ? '<div class="row"><button class="btn" type="button" data-cancel>Done</button></div>' : ""}`;
   };
 
-  const card = (name: Name) => {
+  const listed = (name: Name) =>
+    name !== fresh && (name === "tailscale" || status![name].set || !!status![name].vms?.length);
+
+  const row = (name: Name) => {
     const entry = status![name];
     const check = entry.check;
-    const head = `<div class="between"><h3>${TITLE[name]}</h3>${badge(stateOf(entry))}</div>`;
-    if (connecting === name)
-      return `<article class="card col" data-vm-provider="${name}">${head}${connectSteps(name)}</article>`;
-    if (!entry.set)
-      return `<article class="card col" data-vm-provider="${name}">${head}<p class="muted">${HELP[name]}</p><div class="row"><button class="btn primary" type="button" data-connect-open="${name}">Connect</button></div>${name !== "tailscale" && entry.vms?.length ? `<div class="col"><h4>Runners</h4>${runners(name)}</div>` : ""}</article>`;
-    const checked = check
-      ? `<p class="muted" data-checked>Checked ${when(check.checkedAt)}</p>`
-      : `<p class="muted" data-checked>${name === "tailscale" ? "No runner VM has joined with this key yet." : "Not checked yet."}</p>`;
+    const head = `<h3 class="min-w-0">${TITLE[name]}</h3>`;
+    const checked = !entry.set
+      ? ""
+      : check
+        ? `<span class="muted text-sm" data-checked>Checked ${when(check.checkedAt)}</span>`
+        : `<span class="muted text-sm" data-checked>${name === "tailscale" ? "No runner VM has joined with this key yet." : "Not checked yet."}</span>`;
+    const health = `<div class="flex min-w-0 flex-col items-start gap-1">${badge(stateOf(entry))}${checked}</div>`;
+    const middle = name === "tailscale" ? "" : `<div class="min-w-0">${runners(name)}</div>`;
+    const control =
+      connecting === name
+        ? ""
+        : !entry.set
+          ? `<div><button class="btn primary" type="button" data-connect-open="${name}">Connect</button></div>`
+          : name === "tailscale"
+            ? ""
+            : `<div>${toggle(name, entry)}</div>`;
+    const span = (html: string) => (html ? `<div class="col md:col-span-full">${html}</div>` : "");
     const actions = `<div class="row">${name === "tailscale" ? "" : `<button class="btn" type="button" data-check="${name}"${busy ? " disabled" : ""}>${busy === `check:${name}` ? "Checking…" : "Check now"}</button>`}<button class="btn" type="button" data-replace="${name}">Replace key</button><button class="btn" type="button" data-clear="${KEY[name]}"${busy ? " disabled" : ""}>Remove key</button></div>`;
-    const tail =
-      name === "tailscale"
-        ? `<p class="muted">No switch: every provider joins runner VMs to your tailnet with this key, so it can't be turned off. Facts come from the last join.</p>${replacing === name ? "" : `<details><summary>Tailnet requirements</summary><p class="muted">${HELP.tailscale}</p></details>`}`
-        : `<div class="col"><h4>Runners</h4>${runners(name)}</div>${toggle(name, entry)}`;
-    return `<article class="card col" data-vm-provider="${name}">${head}${checked}${facts(check)}${alert(check)}${actions}${replacing === name ? keyForm(name, "Save and check") : ""}${tail}</article>`;
+    const network =
+      name === "tailscale" && replacing !== name
+        ? `<p class="muted">Every provider joins runner VMs to your tailnet with this key, so it can't be turned off.</p><p class="muted">${HELP.tailscale}</p>`
+        : "";
+    const more =
+      connecting === name
+        ? connectSteps(name)
+        : entry.set
+          ? `${alert(check)}<div class="row"><details class="w-full" id="vm-key-${name}"${alert(check) || replacing === name ? " open" : ""}><summary>Key and facts</summary>${facts(check)}${actions}${replacing === name ? keyForm(name, "Save and check") : ""}${network}</details></div>`
+          : "";
+    return `<article class="grid min-w-0 grid-cols-1 items-start gap-x-6 gap-y-3 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0 md:grid-cols-[9rem_11rem_minmax(0,1fr)_auto]" data-vm-provider="${name}">${head}${health}${middle}${control}${span(more)}</article>`;
+  };
+
+  const connectSection = () => {
+    const unused = PROVIDERS.filter((name) => !listed(name));
+    if (!unused.length) return "";
+    const body = fresh
+      ? `<article class="card col" data-vm-provider="${fresh}"><h3>${TITLE[fresh]}</h3>${connectSteps(fresh)}</article>`
+      : `<div class="row">${unused.map((name) => `<button class="btn" type="button" data-connect-open="${name}">${TITLE[name]}</button>`).join("")}</div>`;
+    return `<section class="col" aria-labelledby="vm-connect-heading"><h2 id="vm-connect-heading">Connect provider</h2>${body}</section>`;
   };
 
   const summary = () => {
     const s = status!;
-    const working = PROVIDERS.filter((name) =>
-      ["working", "limited"].includes(stateOf(s[name])),
-    ).length;
+    const shown = PROVIDERS.filter(listed);
+    const working = shown.filter((name) => ["working", "limited"].includes(stateOf(s[name])));
+    const problems = (["tailscale", ...PROVIDERS] as Name[]).flatMap((name) => {
+      const state = s[name].set && !s[name].off ? s[name].check?.state : undefined;
+      const failures = s[name].vms?.filter((vm) => vm.failure).length ?? 0;
+      return [
+        ...(state === "rejected" ? [`${TITLE[name]} rejected the key`] : []),
+        ...(state === "unreachable" ? [`${TITLE[name]} can't be reached`] : []),
+        ...(failures
+          ? [`${failures} ${failures === 1 ? "VM" : "VMs"} failed on ${TITLE[name]}`]
+          : []),
+      ];
+    });
     const next =
       s.nextCheckAt === null
         ? "No check is scheduled."
         : `Next check at ${clock(new Date(s.nextCheckAt).toISOString())}.`;
-    return `<p class="sub" data-vm-summary>${working} of ${PROVIDERS.length} VM providers working. ${next}</p>`;
+    const count = shown.length
+      ? `${working.length} of ${shown.length} VM providers working.`
+      : "No VM provider connected.";
+    const issues = problems.length
+      ? ` <span class="text-state-failed" data-vm-problems>${esc(problems.join(", "))}.</span>`
+      : "";
+    return `<p class="sub" data-vm-summary>${count}${issues} ${next}</p>`;
   };
 
   const paint = () => {
@@ -192,8 +236,12 @@ export function createRunnerVmKeys() {
     const note = message
       ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>`
       : "";
+    const shown = status ? PROVIDERS.filter(listed) : [];
+    const providers = shown.length
+      ? `<section class="col" aria-labelledby="vm-providers-heading"><h2 id="vm-providers-heading">VM providers</h2><div class="card"><div>${shown.map(row).join("")}</div></div></section>`
+      : "";
     const body = status
-      ? `${summary()}${note}<section class="col" aria-labelledby="vm-providers-heading"><h2 id="vm-providers-heading">VM providers</h2><div class="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2 [&>*]:min-w-0">${PROVIDERS.map(card).join("")}</div></section><section class="col" aria-labelledby="vm-network-heading"><h2 id="vm-network-heading">Network</h2>${card("tailscale")}</section>`
+      ? `${summary()}${note}${providers}${connectSection()}<section class="col" aria-labelledby="vm-network-heading"><h2 id="vm-network-heading">Network</h2><div class="card"><div>${row("tailscale")}</div></div></section>`
       : note || '<p class="muted">Loading VM providers…</p>';
     renderMarkup(root, `<div class="col">${body}</div>`);
   };
@@ -288,6 +336,7 @@ export function createRunnerVmKeys() {
     else {
       replacing = (replace as Name | undefined) ?? null;
       connecting = (connectOpen as Name | undefined) ?? null;
+      fresh = connecting && connecting !== "tailscale" && !listed(connecting) ? connecting : null;
       found = undefined;
       message = "";
       paint();
@@ -303,7 +352,7 @@ export function createRunnerVmKeys() {
       root = next;
       engine = nextEngine;
       status = null;
-      connecting = replacing = null;
+      connecting = replacing = fresh = null;
       message = "";
       root.addEventListener("submit", submit);
       root.addEventListener("click", click);

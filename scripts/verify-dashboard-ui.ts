@@ -537,7 +537,6 @@ try {
     await expect(admin.locator("[data-provider-state]")).toHaveText([
       "✓Working",
       "✕Key rejected",
-      "–Not connected",
       "✓Working",
     ]);
     await expect(admin.locator('[data-vm-provider="boat"] [role="alert"]')).toHaveText(
@@ -546,7 +545,7 @@ try {
     await admin.screenshot({ path: join(out, `runner-vms-light-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "dark" });
     await admin.reload();
-    await expect(admin.locator("[data-provider-state]")).toHaveCount(4);
+    await expect(admin.locator("[data-provider-state]")).toHaveCount(3);
     await admin.screenshot({ path: join(out, `runner-vms-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
     await admin.locator('[data-check="boat"]').click();
