@@ -18,6 +18,16 @@ Check these rules when the change touches them:
 - Added lines carry no code comments.
 - Database helpers stay synchronous with short transactions, and external adapters stay asynchronous.
 
+## Invariants to check in changed code
+
+Apply these rules to lines the change adds or edits. Report each violation as a finding whose explanation starts with the rule number, for example `Invariant 2:`. Report a violation in a line the change did not touch as an ordinary finding at its `path:line`; Closeout marks it pre-existing and it does not block.
+
+1. Every awaited external call (database, GitHub, Linear, runner, process) has a handled error path, and no promise is `void`ed without a catch. Flag an await whose rejection escapes a timer, event handler or loop and leaves work stuck, and a `void promise` with no `.catch`.
+2. Every `Map` or `Set` in a long-lived object or module scope has a removal path. Flag an entry added per item, run, request or connection that nothing deletes when that item ends.
+3. Every read-modify-write in `src/db` holds a row lock, an advisory lock or a version check. Flag a select followed by an update or insert based on the read without `for update`, an advisory lock or a `where` on the version or previous value.
+4. Every new or changed HTTP route checks the session or a signature and bounds its body. Flag a route that reads its body before authenticating, or reads it without a size limit.
+5. A new module or export has a production caller in the same change. Flag one reached only from tests.
+
 Check authentication and authorization, webhook verification, runner pairing and signed runner requests, GitHub App token handling, filesystem and process operations, and recovery after a crash or stop when the change touches them. Report a security finding only when the change creates a concrete risk or removes a safety check. Report any suspected real credential as P0 without repeating its value.
 
 For changes to setup, chat, orchestration, stop, or recovery, assess the evidence produced with the repository's verify-paws skill against the requested behavior. Report a missing or contradicted observation when it leaves a concrete failure unverified.

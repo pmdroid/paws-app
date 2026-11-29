@@ -233,6 +233,10 @@ test("Fast mode shows only for a model with fast support and keeps a hidden save
   data.defaults.reviewer = { agent: "codex", model: "gpt-5.4", fast: true };
   const markup = renderAgentSettings(view(data));
   expect(markup).toContain('id="defaults-implementer-fast"');
+  expect(markup).toMatch(
+    /id="defaults-implementer-fast"[^>]*>Fast mode<\/label><small class="sub" id="defaults-implementer-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it\.<\/small>/,
+  );
+  expect(markup).not.toContain("defaults-reviewer-fast-hint");
   expect(markup).not.toContain('id="defaults-reviewer-fast"');
   expect(markup).toContain("Fast mode isn't available for this model");
   data.defaults.implementer.fast = true;

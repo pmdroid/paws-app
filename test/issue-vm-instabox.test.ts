@@ -56,11 +56,11 @@ function setup(boxOptions: FakeInstaBoxOptions = {}, startsPerMinute = 10) {
     },
     clock,
   });
-  const create = (name: string, size = SIZE) =>
+  const create = (name: string, size = SIZE, snapshot: string | null = SNAPSHOT) =>
     vms.create({
       name,
       key: `key-${name}`,
-      snapshot: SNAPSHOT,
+      snapshot,
       size,
       mintToken: async () => `token-${now}`,
     });
@@ -77,6 +77,21 @@ async function refusal(promise: Promise<unknown>): Promise<InstaBoxIssueVmError>
 }
 
 describe("InstaBox issue VMs", () => {
+  test("without a snapshot, the VM starts from the agent-browser template and installs the runner", async () => {
+    const { instaBox, bootstrap, create } = setup();
+    expect(await create("pas-1-vm", SIZE, null)).toMatchObject({ runnerId: "runner-pas-1-vm" });
+    expect(instaBox.machines.get("pas-1-vm")).toMatchObject({ from: null, state: "running" });
+    expect(bootstrap.calls.map((call) => call.step)).toEqual([
+      "startInstall",
+      "installStatus",
+      "installStatus",
+      "stageToken",
+      "joinTailnet",
+      "enroll",
+      "startRunner",
+    ]);
+  });
+
   test("an issue gets a VM from the snapshot, sleeps, wakes and is deleted", async () => {
     const { instaBox, bootstrap, vms, create, remembered } = setup();
     const vm = await create("pas-1-vm");
