@@ -508,7 +508,7 @@ linuxOnly(
         { what: "the result is posted", timeoutMs: 10_000 },
       );
       expect(f.posted[0]!.candidateSha).toBe(f.checkpointSha);
-      expect(f.posted[0]!.failure).toBeUndefined();
+      expect(f.posted[0]!.interrupted).toBeUndefined();
       expect(f.accesses).toEqual(["read", "read", "write", "write", "write", "write"]);
       expect(f.calls).toEqual({ credential: 6, transcript: 2, finish: 2 });
     } finally {
