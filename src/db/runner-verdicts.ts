@@ -21,6 +21,7 @@ export type ItemRunnerVerdicts = {
   model?: string | null;
   runners: ItemRunnerVerdict[];
   pinnedRunnerId?: string;
+  placementPinnedRunnerId?: string;
 };
 
 export type RunnerHostRefusal = {

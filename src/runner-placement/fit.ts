@@ -336,6 +336,7 @@ export function* itemRunnerVerdictsSteps(
     agent: input.agent,
     model: input.model ?? null,
     runners,
+    ...(placement.pinnedRunnerId ? { placementPinnedRunnerId: placement.pinnedRunnerId } : {}),
     ...(placement.pinnedRunnerId &&
     order.length &&
     order.every((id) => id === placement.pinnedRunnerId)

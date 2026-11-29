@@ -1032,10 +1032,12 @@ async function admit(
         });
     for (const { item, capped } of waiting) {
       const noRunner = capped ? null : yield* noRunnerLine(item.id);
+      const pin = capped ? undefined : (yield* verdictsFor(item.id))?.placementPinnedRunnerId;
       holds.push({
         itemId: item.id,
         reason: capped ? "cap" : "slot",
         blockers: noRunner === null ? [] : [noRunner],
+        ...(pin ? { pinnedRunnerId: pin } : {}),
       });
     }
     for (const [itemId, wait] of vmWaits) holds.push({ itemId, reason: "slot", blockers: [wait] });
