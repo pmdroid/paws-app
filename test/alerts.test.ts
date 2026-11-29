@@ -362,7 +362,7 @@ test("shared_check_failure fires once when two items fail the same unchanged tes
     expect.objectContaining({
       id: SHARED_ID,
       severity: "warning",
-      title: `\`${BUDGET_TEST.file}\` "spends the budget" fails Closeout for PAS-2646 and PAS-2717: likely broken on main, fix it in its own issue`,
+      title: `\`${BUDGET_TEST.file}\` "spends the budget" failed Closeout for PAS-2646 and PAS-2717, which didn't change it`,
       count: 2,
       since: NOW - 90 * MINUTE,
     }),
@@ -398,7 +398,7 @@ test("shared_check_failure reads proof FAIL lines as the scenario file and lists
     });
   const rows = [1, 2, 3, 4, 5, 6, 7].map((n) => proof(`PAS-260${n}`, n));
   expect(sharedCheckFailures(rows, [], NOW).map((alert) => alert.title)).toEqual([
-    "`test/proofs/candidate-ref-restoration.ts` fails Closeout for PAS-2601, PAS-2602, PAS-2603, PAS-2604, PAS-2605 and 2 more: likely broken on main, fix it in its own issue",
+    "`test/proofs/candidate-ref-restoration.ts` failed Closeout for PAS-2601, PAS-2602, PAS-2603, PAS-2604, PAS-2605 and 2 more, which didn't change it",
   ]);
 });
 
@@ -445,11 +445,34 @@ async function closeoutRun(db: Db, id: string, base: string, ago: number, step: 
   );
 }
 
-test("readAlerts raises shared_check_failure from stored steps until a newer base passes", async () => {
+test("readAlerts raises shared_check_failure from stored steps until a fix merges or a newer base passes", async () => {
   const db = await store();
   const failedTests = { total: 1, shown: [{ ...BUDGET_TEST, message: "boom", kind: "failed" }] };
   await closeoutRun(db, "pas-2717", "base-1", 90, { state: "failed", failedTests });
   await closeoutRun(db, "pas-2646", "base-1", 30, { state: "failed", failedTests });
+  expect(await ids(db)).toEqual([SHARED_ID]);
+  const merged = (itemId: string, ago: number, changedPaths: string[]) =>
+    seed(
+      db,
+      (q) =>
+        q.orm
+          .insert(q.t.candidateRisk)
+          .values({ itemId, headSha: "h", changedPaths, recordedAt: 0 }),
+      (q) =>
+        q.orm.insert(q.t.remoteMergeFact).values({
+          itemId,
+          repositoryOwner: "acme",
+          repositoryName: "app",
+          pullNumber: 1,
+          confirmedAt: NOW - ago * MINUTE,
+        }),
+    );
+  await merged("pas-2800", 20, ["src/loop/budget.ts"]);
+  await merged("pas-2801", 60, [BUDGET_TEST.file]);
+  expect(await ids(db)).toEqual([SHARED_ID]);
+  await merged("pas-2802", 20, [BUDGET_TEST.file]);
+  expect(await ids(db)).toEqual([]);
+  await db.run((q) => q.exec(q.orm.delete(q.t.remoteMergeFact)));
   expect(await ids(db)).toEqual([SHARED_ID]);
   await closeoutRun(db, "pas-2730", "base-2", 10, {
     state: "passed",

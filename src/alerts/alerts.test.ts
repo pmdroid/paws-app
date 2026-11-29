@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentQuotaExhausted, mergeStalled, normalizeFailure } from "./alerts";
+import { agentQuotaExhausted, mergeStalled, normalizeFailure, sharedCheckFailures } from "./alerts";
 
 test.each([0, 1, 3])("quota alert with %i waiting issues", (count) => {
   const identifiers = Array.from({ length: count }, (_, i) => `PAS-${i + 1}`);
@@ -88,4 +88,36 @@ test.each([
 ])("normalizeFailure strips ids, SHAs, numbers and paths", (first, second, normalized) => {
   expect(normalizeFailure(first)).toBe(normalized);
   expect(normalizeFailure(second)).toBe(normalized);
+});
+
+const NOW = Date.UTC(2026, 10, 29, 12);
+const HOUR = 60 * 60_000;
+const FILE = "test/loop.e2e.test.ts";
+const failed = (identifier: string, hoursAgo: number) => ({
+  identifier,
+  base: "base",
+  at: NOW - hoursAgo * HOUR,
+  failedTests: [{ file: FILE, name: "a merge waiting across a restart" }],
+  output: "",
+  changedPaths: ["src/loop/x.ts"],
+});
+const merged = (hoursAgo: number, paths = [FILE]) => ({ at: NOW - hoursAgo * HOUR, paths });
+
+test("shared check failure names the test neutrally and says how to tell main from load", () => {
+  const [alert] = sharedCheckFailures([failed("PAS-2740", 22), failed("PAS-2846", 3)], [], NOW);
+  expect([alert?.title, alert?.detail]).toEqual([
+    `\`${FILE}\` "a merge waiting across a restart" failed Closeout for PAS-2846 and PAS-2740, which didn't change it`,
+    `\`${FILE}\` "a merge waiting across a restart" failed Closeout for 2 items in the last 24 hours. Check it on main: if it fails there, main is broken; if it passes, it is slow or flaky under load. Either way, fix it in its own issue.`,
+  ]);
+});
+
+test("a merge that changed the test after its last failure clears the alert until it fails again", () => {
+  const rows = [failed("PAS-2740", 22), failed("PAS-2846", 3)];
+  const alerts = (merges: { at: number; paths: string[] }[], more = [] as typeof rows) =>
+    sharedCheckFailures([...rows, ...more], [], NOW, merges).length;
+  expect(alerts([])).toBe(1);
+  expect(alerts([merged(2)])).toBe(0);
+  expect(alerts([merged(4)])).toBe(1);
+  expect(alerts([merged(2, ["src/loop/x.ts"])])).toBe(1);
+  expect(alerts([merged(2)], [failed("PAS-2900", 1)])).toBe(1);
 });
