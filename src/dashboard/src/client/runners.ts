@@ -674,8 +674,8 @@ function slotGaugeMarkup(runner: Runner): string {
 function versionMarkup(runner: Runner, view: RunnerListView): string {
   const latest = view.latestRunnerVersion ?? view.serverVersion;
   if (!updateAvailable(runner, latest))
-    return `<span class="mono">${esc(runner.version ?? "—")}</span>`;
-  return `<span class="mono font-semibold text-state-awaiting" data-runner-version-behind title="${esc(`Older than the latest release, ${latest}`)}">${esc(runner.version!)}</span>`;
+    return `<span class="mono whitespace-nowrap">${esc(runner.version ?? "—")}</span>`;
+  return `<span class="mono font-semibold whitespace-nowrap text-state-awaiting" data-runner-version-behind title="${esc(`Older than the latest release, ${latest}`)}">${esc(runner.version!)}</span>`;
 }
 
 export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {

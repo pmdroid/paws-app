@@ -123,7 +123,7 @@ describe("runner list rows", () => {
     expect(html).toContain('<span class="tag ok">Idle</span>');
     expect(html).toContain("Seen just now · ubuntu 24.04");
     expect(html).toContain('<span class="tag">Claude signed in</span>');
-    expect(html).toContain('<span class="mono">1.2.0</span>');
+    expect(html).toContain('<span class="mono whitespace-nowrap">1.2.0</span>');
     expect(html).not.toContain("Update available");
     expect(html).not.toContain("data-runner-seat");
     expect(html).not.toContain("<dl");
@@ -147,7 +147,7 @@ describe("runner list rows", () => {
     expect(html).toContain("Update available");
     expect(html).toContain('href="/settings/agent-accounts"');
     expect(html).toContain(
-      '<span class="mono font-semibold text-state-awaiting" data-runner-version-behind title="Older than the latest release, 1.2.0">1.1.0</span>',
+      '<span class="mono font-semibold whitespace-nowrap text-state-awaiting" data-runner-version-behind title="Older than the latest release, 1.2.0">1.1.0</span>',
     );
   });
 
