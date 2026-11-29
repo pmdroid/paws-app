@@ -489,6 +489,7 @@ export async function broadTestCheck(input: {
   repo: string;
   base: string;
   head: string;
+  covers: (ci: string) => boolean;
   home?: string;
   policyRoot?: string;
 }): Promise<string | null> {
@@ -496,7 +497,7 @@ export async function broadTestCheck(input: {
   if (!loaded.ok) return null;
   for (const item of loaded.policy.items) {
     if (item.kind !== "command" || "supported" in item || item.gate !== "beforePR") continue;
-    if (item.ci === undefined || item.select === undefined) continue;
+    if (item.ci === undefined || item.select === undefined || !input.covers(item.ci)) continue;
     const selection = await planTestSelection({
       item: { ...item, select: item.select },
       cwd: input.repo,

@@ -251,14 +251,18 @@ async function candidateTest(run: Partial<FakeCiRun>, conclusion = "success") {
   return { result, sleeps };
 }
 
-test("a candidate's CI run passes test, sends failing jobs to a fix, or leaves test to run locally", async () => {
+test("a candidate's CI run passes or fails test, or leaves test to run locally", async () => {
   const passed = await candidateTest({});
-  expect(passed.result).toMatchObject({ kind: "passed", ci: { id: "test", run: `${RUNS}/9` } });
-  expect(passed.result.kind === "passed" && passed.result.ci.checks.length).toBe(9);
+  expect(passed.result).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9` } });
+  expect(passed.result.kind === "ci" && passed.result.ci.checks.length).toBe(9);
   expect(passed.sleeps).toEqual([]);
   expect((await candidateTest({}, "failure")).result).toEqual({
-    kind: "failed",
-    checks: [{ name: "test (1/6)", url: `${RUNS}/9` }],
+    kind: "ci",
+    ci: {
+      id: "test",
+      run: `${RUNS}/9`,
+      checks: [{ name: "test (1/6)", conclusion: "failure", url: `${RUNS}/9` }],
+    },
   });
   expect((await candidateTest({ conclusion: "cancelled" })).result).toEqual({
     kind: "local",

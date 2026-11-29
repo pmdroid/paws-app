@@ -13,10 +13,7 @@ export const CI_RECHECK_POLL_MS = 15_000;
 export const CI_RECHECK_WAIT_MS = 45 * 60_000;
 export const CANDIDATE_CI_POLL_MS = 30_000;
 
-type CandidateTest =
-  | { kind: "passed"; ci: CiResult }
-  | { kind: "failed"; checks: FailedCiCheck[] }
-  | { kind: "local"; reason: string };
+type CandidateTest = { kind: "ci"; ci: CiResult } | { kind: "local"; reason: string };
 
 export async function testFromCandidateCi(input: {
   id: string;
@@ -30,13 +27,14 @@ export async function testFromCandidateCi(input: {
   const deadline = input.now() + (input.maxWaitMs ?? CI_RECHECK_WAIT_MS);
   for (;;) {
     const result = await input.read();
-    const url = "run" in result ? input.runUrl(result.run) : null;
-    if (result.state === "passed") {
-      const checks = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success", url }));
-      return { kind: "passed", ci: { id: input.id, run: url, checks } };
+    if (result.state === "passed" || result.state === "failed") {
+      const url = input.runUrl(result.run);
+      const checks =
+        result.state === "passed"
+          ? CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success", url }))
+          : result.jobs.map((name) => ({ name, conclusion: "failure", url }));
+      return { kind: "ci", ci: { id: input.id, run: url, checks } };
     }
-    if (result.state === "failed")
-      return { kind: "failed", checks: result.jobs.map((name) => ({ name, url })) };
     if (result.state === "unusable") return { kind: "local", reason: result.reason };
     if (input.now() >= deadline) return { kind: "local", reason: "CI did not finish in time" };
     await input.sleep(input.pollMs ?? CANDIDATE_CI_POLL_MS);

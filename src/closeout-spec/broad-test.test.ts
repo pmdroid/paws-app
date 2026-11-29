@@ -43,13 +43,17 @@ function repoWith(tests: number) {
   return { repo, policyRoot, base: commit(repo, files) };
 }
 
+const covers = (ci: string) => ci === "test (*)";
+
 test("a 30-file selection is not broad, a full suite or more than 120 files is", async () => {
-  const small = repoWith(30);
+  const small = { ...repoWith(30), covers };
   const head = commit(small.repo, { "src/a.ts": "export const a = 2;\n" });
   expect(await broadTestCheck({ ...small, head })).toBeNull();
   const full = commit(small.repo, { "scripts/run.ts": "" });
   expect(await broadTestCheck({ ...small, base: head, head: full })).toBe("test");
-  const large = repoWith(121);
+  const other = { ...small, base: head, head: full, covers: () => false };
+  expect(await broadTestCheck(other)).toBeNull();
+  const large = { ...repoWith(121), covers };
   const changed = commit(large.repo, { "src/a.ts": "export const a = 2;\n" });
   expect(await broadTestCheck({ ...large, head: changed })).toBe("test");
 });

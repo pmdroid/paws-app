@@ -478,6 +478,7 @@ import {
   readReviewThreads,
   readPullCi,
   candidateCiResult,
+  CI_TEST_SHARDS,
   commentOnPullRequest,
   editPullRequestComment,
   listPullRequestComments,
@@ -669,7 +670,13 @@ import {
   waitingSuggestions,
   withDecisions,
 } from "./suggested-findings";
-import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
+import {
+  ciForRecheck,
+  ciPattern,
+  conflictsAt,
+  testFromCandidateCi,
+  type CiRecheck,
+} from "./ci-recheck";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
 import { incompleteReport, listsNoChecks } from "./incomplete-report";
@@ -4813,11 +4820,7 @@ export class Orchestrator {
       ci === null && options.ciCandidate
         ? await this.candidateTest(item, worktree, base, head, options.fromTurn ?? [])
         : null;
-    if (test?.kind === "failed" && (await this.sendBackForCi(item, head, test.checks))) {
-      await this.flush();
-      return;
-    }
-    const fromCi = ci?.kind === "check" ? ci.fromCi : test?.kind === "passed" ? [test.ci] : [];
+    const fromCi = ci?.kind === "check" ? ci.fromCi : test?.kind === "ci" ? [test.ci] : [];
     const fromCiFix = options.ci
       ? await this.ciFixCarried(item, worktree, head, options.ci, options.fromTurn ?? [])
       : undefined;
@@ -7431,7 +7434,9 @@ export class Orchestrator {
     if (!ci) return null;
     const { owner, repo } = ci.repository;
     const home = await this.closeoutHome(item);
-    const id = await broadTestCheck({ repo: worktree, base, head, ...home });
+    const covers = (pattern: string) =>
+      CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
+    const id = await broadTestCheck({ repo: worktree, base, head, covers, ...home });
     if (id === null || fromTurn.some((pass) => pass.id === id && pass.head === head)) return null;
     const short = head.slice(0, 7);
     const signal = await this.signalForItem(item.id);
@@ -7456,7 +7461,7 @@ export class Orchestrator {
       now: () => this.now(),
     });
     this.options.journal?.(
-      `item ${item.linearIdentifier} ${id} at ${short} from CI: ${test.kind === "local" ? `runs locally, ${test.reason}` : test.kind}`,
+      `item ${item.linearIdentifier} ${id} at ${short} from CI: ${test.kind === "local" ? `runs locally, ${test.reason}` : `read ${test.ci.run}`}`,
     );
     return test;
   }
