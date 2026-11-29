@@ -12,6 +12,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { JOB_KIND } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { type Q, type Steps } from "./db";
 import { jsonItemId } from "./jobs";
@@ -375,4 +376,106 @@ export function* quotaExhaustionFactsSteps(q: Q): Steps<QuotaExhaustionFacts> {
       .where(eq(workItem.state, "queued")),
   )) as QuotaExhaustionFacts["queued"];
   return { accounts: [...accounts.values()], paused, queued };
+}
+
+export type MergeStallFacts = {
+  waiting: { identifier: string; since: number; hold: string | null }[];
+  lastMergeAt: number | null;
+  mainFailedChecks: string[] | null;
+};
+
+function mergeHold(lastError: string | null, payload: string): string | null {
+  const parsed = JSON.parse(payload) as {
+    mergeFailure?: { message?: unknown };
+    mergeWait?: { message?: unknown };
+  };
+  const failure = parsed.mergeFailure?.message;
+  const wait = parsed.mergeWait?.message;
+  if (typeof failure === "string") return failure;
+  return lastError ?? (typeof wait === "string" ? wait : null);
+}
+
+export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
+  const { job, mergeQueueEntry: m, pullCiFailure: f, setting, workItem: w, workItemEvent: e } = q.t;
+  const merged = yield* q.one(
+    q.orm
+      .select({ at: max(e.at) })
+      .from(e)
+      .where(eq(e.toState, "merged")),
+  );
+  const lastMergeAt = merged?.at == null ? null : Number(merged.at);
+  const items = yield* q.all(
+    q.orm
+      .select({ id: w.id, identifier: w.linearIdentifier, readyAt: m.readyAt })
+      .from(w)
+      .leftJoin(m, eq(m.itemId, w.id))
+      .where(
+        and(
+          eq(w.cancelRequested, 0),
+          or(eq(w.state, "merge_queue"), and(eq(w.state, "verifying"), isNotNull(m.itemId))),
+        ),
+      ),
+  );
+  if (items.length === 0) return { waiting: [], lastMergeAt, mainFailedChecks: null };
+  const itemId = jsonItemId(q, sql`${job.payload}`);
+  const holds = new Map<string, string | null>();
+  for (const row of yield* q.all(
+    q.orm
+      .select({
+        itemId: sql<string>`${itemId}`,
+        lastError: job.lastError,
+        payload: jsonText(q, job.payload),
+      })
+      .from(job)
+      .where(
+        and(
+          or(eq(job.queue, JOB_KIND.merge), like(job.queue, `${JOB_KIND.merge}.%`)),
+          inArray(
+            itemId,
+            items.map((item) => item.id),
+          ),
+        ),
+      )
+      .orderBy(desc(job.id)),
+  ))
+    if (!holds.has(row.itemId)) holds.set(row.itemId, mergeHold(row.lastError, row.payload));
+  const waiting: MergeStallFacts["waiting"] = [];
+  for (const item of items) {
+    const entered = yield* q.one(
+      q.orm
+        .select({ at: max(e.at) })
+        .from(e)
+        .where(and(eq(e.itemId, item.id), eq(e.toState, "merge_queue"))),
+    );
+    const since = item.readyAt ?? entered?.at ?? null;
+    if (since === null) continue;
+    waiting.push({
+      identifier: item.identifier,
+      since: Number(since),
+      hold: holds.get(item.id) ?? null,
+    });
+  }
+  const failures = yield* q.all(
+    q.orm
+      .select({ checks: jsonText(q, f.failedChecks) })
+      .from(f)
+      .where(gte(f.observedAt, lastMergeAt ?? 0)),
+  );
+  const names = failures.flatMap((row) =>
+    (JSON.parse(row.checks) as { name: string; failsOnBase?: boolean }[])
+      .filter((check) => check.failsOnBase)
+      .map((check) => check.name),
+  );
+  const slowed = yield* q.one(
+    q.orm
+      .select({ key: setting.key })
+      .from(setting)
+      .where(and(like(setting.key, "merge.batch:%"), like(setting.value, '%"slowed":true%')))
+      .limit(1),
+  );
+  return {
+    waiting,
+    lastMergeAt,
+    mainFailedChecks: names.length > 0 || slowed ? [...new Set(names)].sort() : null,
+  };
 }
