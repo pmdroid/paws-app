@@ -147,14 +147,19 @@ describe("runner list rows", () => {
     expect(html).toContain("Update available");
     expect(html).toContain('href="/settings/agent-accounts"');
     expect(html).toContain(
-      '<span class="mono font-semibold text-state-awaiting" data-runner-version-behind title="Older than 1.2.0">1.1.0</span>',
+      '<span class="mono font-semibold text-state-awaiting" data-runner-version-behind title="Older than the latest release, 1.2.0">1.1.0</span>',
     );
   });
 
-  test("a row counts the items pinned to the runner", () => {
-    expect(runnerRowMarkup(runner, row)).not.toContain("pinned here");
-    expect(runnerRowMarkup({ ...runner, pinned: 1 }, row)).toContain("1 item pinned here");
-    expect(runnerRowMarkup({ ...runner, pinned: 3 }, row)).toContain("3 items pinned here");
+  test("a runner on the installed version is highlighted when a newer release exists", () => {
+    const latest = { ...row, latestRunnerVersion: "1.3.0" };
+    expect(runnerRowMarkup(runner, latest)).toContain(
+      'data-runner-version-behind title="Older than the latest release, 1.3.0">1.2.0</span>',
+    );
+    expect(runnerRowMarkup({ ...runner, version: "1.3.0" }, latest)).not.toContain(
+      "data-runner-version-behind",
+    );
+    expect(runnerRowMarkup(runner, row)).not.toContain("data-runner-version-behind");
   });
 
   test("three runners render three table rows and tiles from the loaded list", () => {

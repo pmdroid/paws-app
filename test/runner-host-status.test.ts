@@ -95,7 +95,7 @@ async function fixture() {
   });
   const skillsRoot = join(root, "skills");
   const http = createRunnerWorkHttp(work, { skillsRoot });
-  const browser = createRunnerHttp(control);
+  const browser = createRunnerHttp(control, { latestRunnerVersion: async () => "2.4.0" });
   return {
     db,
     runnerId,
@@ -127,6 +127,7 @@ async function fixture() {
           idle: boolean;
         }[];
         serverVersion: string | null;
+        latestRunnerVersion: string | null;
       },
     advance(ms: number) {
       now += ms;
@@ -156,6 +157,7 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect((await runner.heartbeat({ ...sample, capacity: 2 }))!.status).toBe(200);
   const listed = await runner.list();
   expect(listed.serverVersion).toBe("2.3.4");
+  expect(listed.latestRunnerVersion).toBe("2.4.0");
   expect(listed.runners).toHaveLength(1);
   expect(listed.runners[0]).toMatchObject({
     id: runner.runnerId,
