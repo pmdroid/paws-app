@@ -6,6 +6,7 @@ export {
   secretFileExists,
   uncopiedSecretFile,
   storedSecrets,
+  refreshStoredSecrets,
   openSecretAt,
   decodeSecretEnvelope,
   envelopeSubkey,
