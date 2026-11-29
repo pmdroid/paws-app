@@ -1365,15 +1365,22 @@ export async function runnerAgentQuota(
   return store.run((q) => runnerAgentQuotaSteps(q, runnerId, agent));
 }
 
+export function* ensureRunnerAgentPolicySteps(q: Q, input: { runnerId: string; agent: string }) {
+  yield* q.exec(
+    q.orm
+      .insert(q.t.runnerAgentPolicy)
+      .values({ runnerId: input.runnerId, agent: input.agent })
+      .onConflictDoNothing(),
+  );
+}
+
 /** Charge one placement to a runner's agent, creating its policy row on first use. */
 export function* chargeRunnerAgentSteps(
   q: Q,
   input: { runnerId: string; agent: string; at: number },
 ) {
   const { runnerAgentPolicy: p } = q.t;
-  yield* q.exec(
-    q.orm.insert(p).values({ runnerId: input.runnerId, agent: input.agent }).onConflictDoNothing(),
-  );
+  yield* ensureRunnerAgentPolicySteps(q, input);
   yield* q.exec(
     q.orm
       .update(p)
