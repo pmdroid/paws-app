@@ -1886,6 +1886,46 @@ for (const recommendation of ["Sonnet 5.5", "claude-sonnet-5-5"]) {
   });
 }
 
+for (const [description, model] of [
+  ["Sonnet", "sonnet"],
+  ["Opus 5.5", "opus"],
+]) {
+  test(`ACP resolves the Claude default described as ${description} to ${model}`, async () => {
+    const layout = await layoutRepo();
+    const files = await writeScript(layout.root, {
+      model: "default",
+      modelOptions: [
+        { value: "default", name: "Default (recommended)", description },
+        { value: "sonnet", name: "Sonnet 5.5" },
+        { value: "fable", name: "Fable 5.2" },
+        { value: "opus", name: "Opus 5.5" },
+        { value: "haiku", name: "Haiku 5.5" },
+      ],
+      steps: [{ type: "end" }],
+    });
+    const result = await runAgent({
+      role: "implementer",
+      profile: { agent: "claude", model: null },
+      itemId: "ENG-1",
+      runId: "family-default-preflight",
+      prompt: "",
+      prepareOnly: true,
+      checkpoint: false,
+      worktreePath: layout.worktree,
+      pawsRoot: layout.pawsRoot,
+      command: process.execPath,
+      args: fakeAgentArgs(files),
+    });
+    expect(result.stopReason).toBe("end_turn");
+    expect(result.identity?.model).toBe(model);
+    expect((await readResult(files.resultPath)).modelSelection).toEqual({
+      sessionId: result.sessionId,
+      configId: "model",
+      value: model,
+    });
+  });
+}
+
 for (const failure of ["missing", "unknown", "ambiguous", "rejected", "unconfirmed"]) {
   test(`ACP does not invent a model for a ${failure} default recommendation`, async () => {
     const layout = await layoutRepo();
@@ -1922,7 +1962,15 @@ for (const failure of ["missing", "unknown", "ambiguous", "rejected", "unconfirm
     expect(result.identity).toBeUndefined();
     const trace = await readResult(files.resultPath);
     expect(trace.methods).not.toContain("session/prompt");
-    if (["rejected", "unconfirmed"].includes(failure)) {
+    if (failure === "unknown" || failure === "ambiguous") {
+      expect(result.stopReason).toBe("error");
+      expect(result.errorMessage).toBe(
+        failure === "unknown"
+          ? `claude's default model "Unknown" matches no advertised model`
+          : `claude's default model "Sonnet 5.5" matches several advertised models`,
+      );
+      expect(trace.modelSelection).toBeUndefined();
+    } else if (["rejected", "unconfirmed"].includes(failure)) {
       expect(result.stopReason).toBe("error");
       expect(result.errorMessage).toContain("model");
     } else expect(trace.modelSelection).toBeUndefined();

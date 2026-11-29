@@ -27,6 +27,7 @@ import {
   WORKSPACE_PAGES,
   ownSettingsPages,
   settingsAreEditable,
+  SETTINGS_PAGES,
   shownSettingsPage,
 } from "./settings-pages";
 import { AppearanceControl, initializeAppearance } from "./appearance";
@@ -208,7 +209,7 @@ export function Navigation({
   );
 }
 
-function Breadcrumb({
+export function Breadcrumb({
   authenticated,
   route,
   detail: shown,
@@ -218,17 +219,24 @@ function Breadcrumb({
   detail: { issueId: string | null; entityId: string } | null;
 }) {
   const settingsPage = shownSettingsPage(route);
-  const detail = settingsPage ? { issueId: null, entityId: settingsPage } : shown;
-  const current = "text-foreground";
-  const slash = <span aria-hidden="true">/</span>;
-  const title = settingsPage ? route.view : PAGES[route.view].title;
+  const detail = settingsPage
+    ? { issueId: null, entityId: SETTINGS_PAGES.find((page) => page.id === settingsPage)!.name }
+    : shown;
+  const current = "truncate text-foreground";
+  const ancestor = "shrink-0 hover:text-foreground max-md:sr-only max-md:focus-visible:not-sr-only";
+  const slash = (
+    <span aria-hidden="true" className="max-md:hidden">
+      /
+    </span>
+  );
+  const title = PAGES[route.view].title;
   return (
     <nav
       aria-label="Breadcrumb"
-      className="flex min-w-0 flex-wrap items-center gap-x-2 font-mono text-xs text-muted-foreground"
+      className="flex min-w-0 items-center gap-x-2 whitespace-nowrap font-mono text-xs text-muted-foreground"
     >
       {authenticated ? (
-        <Link to={routePath({ view: "overview" })} className="hover:text-foreground">
+        <Link to={routePath({ view: "overview" })} className={ancestor}>
           paws
         </Link>
       ) : (
@@ -238,12 +246,12 @@ function Breadcrumb({
         <>
           {slash}
           {detail && route.view === "issues" ? (
-            <Link to={routePath({ view: route.view, id: null })} className="hover:text-foreground">
+            <Link to={routePath({ view: route.view, id: null })} className={ancestor}>
               {title}
             </Link>
           ) : (
             <span
-              className={detail ? undefined : current}
+              className={detail ? "shrink-0 max-md:sr-only" : current}
               aria-current={detail ? undefined : "page"}
             >
               {title}
@@ -256,11 +264,11 @@ function Breadcrumb({
                 <>
                   <Link
                     to={routePath({ view: "issues", id: detail.issueId })}
-                    className="hover:text-foreground"
+                    className="shrink-0 hover:text-foreground"
                   >
                     {detail.issueId}
                   </Link>
-                  {slash}
+                  <span aria-hidden="true">/</span>
                 </>
               )}
               <span className={current} aria-current="page">
@@ -368,7 +376,7 @@ export function mountShell(): {
           </Sidebar>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex min-h-13 flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2">
+          <header className="sticky top-0 z-20 flex min-h-13 items-center justify-between gap-3 border-b border-border bg-background px-4 py-2">
             <div className="flex min-w-0 items-center gap-3">
               {authenticated && (
                 <Sheet
@@ -420,7 +428,7 @@ export function mountShell(): {
               )}
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}

@@ -135,7 +135,8 @@ function heartbeat(db: Db, runnerId: string, at: number) {
 async function fixture({
   active = true,
   available = true,
-}: { active?: boolean; available?: boolean } = {}) {
+  admin = false,
+}: { active?: boolean; available?: boolean; admin?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-onboarding-runner-"));
   roots.push(root);
   const clock = new FakeClock(Date.UTC(2026, 9, 25));
@@ -166,7 +167,7 @@ async function fixture({
   await syncWorkspaceMember(db, {
     workspaceId: workspace.id,
     userId,
-    role: "member",
+    role: admin ? "admin" : "member",
     active,
     teamIds: ["team"],
     now: clock.now(),
@@ -174,7 +175,7 @@ async function fixture({
   const member: WorkspacePrincipal = {
     workspaceId: workspace.id,
     userId,
-    role: "member",
+    role: admin ? "admin" : "member",
     authenticatedAt: clock.now(),
     teamIds: ["team"],
   };
@@ -444,7 +445,7 @@ test("a failed VM step shows its error and a member's Retry is refused", async (
 });
 
 test("Add a host shows the one command with a single-use token that a reload never shows again", async () => {
-  const f = await fixture();
+  const f = await fixture({ admin: true });
   const page = await f.open();
   const host = page.document.querySelector("#host")!;
   expect(host.hasAttribute("hidden")).toBe(true);

@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  getLinkAskSteps,
   beginImplementRun,
   ensureCloseoutProgress,
   insertQueuedItem,
@@ -12,7 +13,13 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import { findOpenQuestion, getQuestion, openQuestion } from "../src/questions";
+import {
+  cancelQuestionSteps,
+  openLinkAsk,
+  findOpenQuestion,
+  getQuestion,
+  openQuestion,
+} from "../src/questions";
 import {
   answerPg as answer,
   askPg as ask,
@@ -254,3 +261,35 @@ test("cancelling the task cancels its open and queued questions", async () => {
   expect((await getQuestion(db, queued.question.id))?.status).toBe("cancelled");
   expect(await elicitations(db)).toEqual([]);
 });
+
+for (const stale of [false, true]) {
+  test(`cancellation cleans link asks and pending deliveries, stale=${stale}`, async () => {
+    const { db, asker } = await setup();
+    const first = stale ? await openQuestion(db, { ...asker, body: "First", now: NOW }) : null;
+    const { question } = await openLinkAsk(db, {
+      asker,
+      kind: "risk",
+      head: "head",
+      link: "https://example.test/ask",
+      detail: "Approve risk",
+      answerers: ["human-1"],
+      now: NOW + 1,
+    });
+    if (first) {
+      await setCurrentRun(db, asker.itemId, null);
+      await db.transaction((q) => cancelQuestionSteps(q, first.id, NOW + 2));
+    } else {
+      await db.transaction((q) => cancelQuestionSteps(q, question.id, NOW + 2));
+    }
+    expect((await getQuestion(db, question.id))?.status).toBe("cancelled");
+    expect((await db.run((q) => getLinkAskSteps(q, question.id)))?.closedAt).toBe(NOW + 2);
+    expect(
+      (await listOutbox(db)).filter((row) => row.op === "elicitation" && row.status === "pending"),
+    ).toEqual([]);
+    expect(
+      (await listOutbox(db)).filter((row) =>
+        row.idempotencyKey?.startsWith("link-ask-url-removed:"),
+      ),
+    ).toHaveLength(stale ? 0 : 1);
+  });
+}

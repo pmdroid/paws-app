@@ -435,13 +435,23 @@ async function firstDelegation(
       assignments.authorizeIntakeSteps(q, sessionId, spec),
   });
   const state = async () => (await listWorkItems(db))[0]?.state ?? null;
+  const delivering = async () =>
+    (await listOutbox(db)).some(
+      (row) => row.status === "pending" && (row.lockedUntil ?? 0) > clock.now(),
+    );
+  const drain = async () => {
+    for (;;) {
+      await outbox.idle();
+      if ((await outbox.tick()).length === 0 && !(await delivering())) return;
+    }
+  };
   /** Runs every due job and outbox row, then lets `minutes` of fake time pass with nothing due. */
   const settle = async (minutes = 1) => {
     for (let minute = 0; minute < minutes; minute++) {
       // Runners heartbeat on their own; that is a database write, not a Linear request.
       await rows(db, sql`UPDATE runner SET last_seen_at=${clock.now()}`);
       for (;;) {
-        while ((await outbox.tick()).length > 0) await outbox.idle();
+        await drain();
         if ((await jobs.tick()) === null) break;
       }
       clock.advance(60_000);
@@ -547,7 +557,7 @@ async function firstDelegation(
       if (Date.now() > deadline) throw new Error(`The task is stuck in ${await state()}`);
       await settle();
     }
-    while ((await outbox.tick()).length > 0) await outbox.idle();
+    await drain();
     return {
       server,
       refused: false as const,

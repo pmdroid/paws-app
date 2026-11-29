@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { USER_SETTINGS_PAGES, WORKSPACE_PAGES, setSettingsAdmin } from "./settings-pages";
 import type { Route } from "./route";
-import { Navigation } from "./shell";
+import { Breadcrumb, Navigation } from "./shell";
 
 afterEach(() => setSettingsAdmin(false));
 
@@ -106,4 +106,18 @@ test("the Settings submenu is closed away from Settings and opens on its first p
   expect(first.filter((link) => link.current === "page").map((link) => link.text)).toEqual([
     "Your account",
   ]);
+});
+
+test("the breadcrumb names the settings page and keeps its ancestors for screen readers on narrow screens", () => {
+  setSettingsAdmin(true);
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter initialEntries={["/workspace/brief"]}>
+      <Breadcrumb authenticated route={{ view: "workspace", page: "brief" }} detail={null} />
+    </MemoryRouter>,
+  );
+  const crumb = document.querySelector("nav")!;
+  expect(crumb.textContent).toBe("paws/Workspace/Agent instructions");
+  expect(crumb.querySelector("[aria-current=page]")?.textContent).toBe("Agent instructions");
+  expect(crumb.querySelector("a")?.className).toContain("max-md:sr-only");
 });

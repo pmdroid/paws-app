@@ -84,8 +84,8 @@ function* chosenProviderSteps(
   }
   const cloud = CLOUD_PROVIDERS.filter((provider) => input.providers.includes(provider));
   if (cloud.length > 0) {
-    const { prices, snapshots } = yield* issueVmSpendLimitSteps(q, input.workspaceId);
-    const provider = cloud.find((name) => prices[name] !== null && snapshots[name] !== null);
+    const { prices } = yield* issueVmSpendLimitSteps(q, input.workspaceId);
+    const provider = cloud.find((name) => prices[name] !== null);
     if (provider !== undefined) return { provider, hostRunnerId: null };
   }
   return hostWait === null ? null : { wait: hostWait };

@@ -60,12 +60,11 @@ Each Create VM makes a new VM, so a member may have several: `<name>-paws`, then
 Each item can run in its own issue VM. Paws picks the provider in this order: a VM host with a free slot, then boat, then InstaBox. It uses boat or InstaBox only when all of these hold:
 
 - the provider's key is saved on Settings › Runner VMs, and the provider is not in `off_providers`;
-- its hourly price is set under Cost on Settings › Issue VMs;
-- its snapshot is set under Snapshots on Settings › Issue VMs.
+- its hourly price is set under Cost on Settings › Issue VMs.
 
-The snapshot is the boat snapshot or the InstaBox snapshot id that every new issue VM on that provider starts from. Both are per workspace, so clearing one stops new issue VMs on that provider; VMs that already exist keep running. With no provider usable, items run on the workspace's runners as before. A workspace that has VM hosts but none online or free uses boat or InstaBox when one is usable. Otherwise its items wait for a host.
+A snapshot under Snapshots on Settings › Issue VMs is optional. It is the boat snapshot or the InstaBox snapshot id that every new issue VM on that provider starts from, set per workspace. Without one, Paws creates the VM from the provider's base image, as Create VM does: boat's default image, or InstaBox's `agent-browser` template. Each VM then installs the runner first, which takes a few minutes; a snapshot with the runner already installed saves that wait. With no provider usable, items run on the workspace's runners as before. A workspace that has VM hosts but none online or free uses boat or InstaBox when one is usable. Otherwise its items wait for a host.
 
-Paws creates the VM from the snapshot, installs the runner and enrolls it with a single-use token bound to that VM. The runner takes work only for its own item, and an item that has an issue VM runs only on that VM's runner.
+Paws creates the VM, from the snapshot when one is set, installs the runner and enrolls it with a single-use token bound to that VM. The runner takes work only for its own item, and an item that has an issue VM runs only on that VM's runner.
 
 ## Paws reachable only on Tailscale
 

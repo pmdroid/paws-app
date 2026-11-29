@@ -485,7 +485,7 @@ test("agent_quota_exhausted counts the paused items and turns critical a day bef
 
 test("agent_quota_exhausted asks for a reviewer fallback only when the reviewer has none", () => {
   const detail = (agents: Parameters<typeof agentQuotaExhausted>[2]) =>
-    agentQuotaExhausted(quota(RESET, []), NOW, agents)[0]!.detail;
+    agentQuotaExhausted(quota(RESET, ["PAS-1"]), NOW, agents)[0]!.detail;
   const codex = { agent: "codex" };
   expect(detail({ reviewer: codex })).toEqual(
     `${FREE} To keep reviews running meanwhile, set a reviewer fallback in Settings › Agents.`,

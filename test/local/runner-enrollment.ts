@@ -117,7 +117,13 @@ export async function probeRunnerEnrollment(
     };
     return principal;
   }
-  const member = await person("member");
+  const member: WorkspacePrincipal = {
+    workspaceId: workspace.id,
+    userId: ownerUserId,
+    role: "admin",
+    authenticatedAt: now,
+    teamIds: [],
+  };
   const inactive = await person("inactive", false);
   const control = createRunnerControl({
     store: db,
@@ -166,7 +172,7 @@ export async function probeRunnerEnrollment(
       q.all(q.orm.select({ tokenHash: q.t.runnerEnrollment.tokenHash }).from(q.t.runnerEnrollment)),
     );
     assert.deepEqual(stored, [{ tokenHash: workspaceTokenHash(issued.token) }]);
-    observe("any active member mints a ten-minute token and only its hash is stored", true, {
+    observe("an admin mints a ten-minute token for themselves and only its hash is stored", true, {
       inactiveDenied: true,
       hashesOnly: true,
     });

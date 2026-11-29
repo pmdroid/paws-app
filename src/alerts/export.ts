@@ -59,7 +59,7 @@ export async function exportAlerts(db: Db, telemetry: Telemetry, now = Date.now(
         severity: alert.severity,
         title: alert.title,
         since: alert.since,
-        count: alert.count,
+        count: alert.count ?? 0,
       });
   const stored = await db.run((q) => exportedAlertsSteps(q));
   const known = new Set(stored.map((row) => row.key));
