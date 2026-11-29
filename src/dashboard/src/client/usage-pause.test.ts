@@ -6,8 +6,11 @@ import {
   type FullStatus,
 } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { parseIssueDetailResponse } from "../contract";
+import { createExecutionControls } from "./execution-controls";
 import { render } from "./render";
+import { settleReactWork } from "./settle-react";
 
 function pausedSnapshot(): FullStatus {
   const snapshot = fullStatusFixture();
@@ -88,5 +91,53 @@ describe("run page while the agent waits for its usage limit", () => {
     const broken = detail();
     broken.runs.find((run: { id: string }) => run.id === "r-102").usagePause.resumeAt = "soon";
     expect(parseIssueDetailResponse(broken).ok).toBe(false);
+  });
+
+  test("an item loaded without a pause, then at the same version with one, shows Resume now", async () => {
+    const window = new Window({ url: "http://127.0.0.1:8787/dashboard/issues/ENG-102" });
+    const names = ["window", "document", "location"] as const;
+    const saved = names.map((name) => (globalThis as Record<string, unknown>)[name]);
+    const realFetch = globalThis.fetch;
+    for (const name of names)
+      (globalThis as Record<string, unknown>)[name] =
+        name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+    let actions = ["stop", "pause"];
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      asked.push(url);
+      return Response.json({ available: true, itemId: "ENG-102", actions });
+    }) as unknown as typeof fetch;
+    try {
+      const controls = createExecutionControls(async () => {});
+      const versioned = (snapshot: FullStatus) => ({
+        ...snapshot,
+        items: snapshot.items.map((item) =>
+          item.id === "ENG-102" ? { ...item, version: 7 } : item,
+        ),
+      });
+      const load = async (snapshot: FullStatus) => {
+        window.document.body.innerHTML = runPage(versioned(snapshot));
+        const element = window.document.querySelector("#execution-controls")!;
+        controls.mount(element as unknown as HTMLElement, window.location.origin, "live");
+        await settleReactWork();
+        return element;
+      };
+      expect((await load(fullStatusFixture())).textContent).toContain("Pause item");
+      actions = ["stop", "resume_now"];
+      const paused = await load(pausedSnapshot());
+      expect(paused.closest("section")?.className).toBe("usage-pause");
+      expect(paused.textContent).toContain("Resume now");
+      expect(paused.textContent).toContain("Stop");
+      expect(asked).toEqual([
+        "/api/execution-controls?itemId=ENG-102",
+        "/api/execution-controls?itemId=ENG-102",
+      ]);
+    } finally {
+      globalThis.fetch = realFetch;
+      names.forEach((name, index) => {
+        (globalThis as Record<string, unknown>)[name] = saved[index];
+      });
+      await window.happyDOM.close();
+    }
   });
 });

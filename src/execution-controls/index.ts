@@ -10,6 +10,7 @@ import {
   getLinearSessionSteps,
   getWorkItemSteps,
   getWorkspaceSteps,
+  itemIdsWithLinearIdentifierSteps,
   linearSessionClientIdSteps,
   parseDeadDeliveryRef,
   resumeUsagePauseNowSteps,
@@ -66,13 +67,26 @@ export function createExecutionControls(input: {
     sessionIds: readonly string[] | null,
     options: { stoppedSession?: boolean } = {},
   ): Steps<WorkItemRecord | null> {
+    const direct = yield* getWorkItemSteps(q, itemId);
+    if (direct) return yield* permittedSteps(q, direct, principal, sessionIds, options);
+    for (const id of yield* itemIdsWithLinearIdentifierSteps(q, itemId)) {
+      const item = yield* getWorkItemSteps(q, id);
+      if (item && (yield* permittedSteps(q, item, principal, sessionIds, options))) return item;
+    }
+    return null;
+  }
+  function* permittedSteps(
+    q: Q,
+    item: WorkItemRecord,
+    principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
+    sessionIds: readonly string[] | null,
+    options: { stoppedSession?: boolean },
+  ): Steps<WorkItemRecord | null> {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
-    const item = yield* getWorkItemSteps(q, itemId);
-    const session = item?.sessionKey ? yield* getLinearSessionSteps(q, item.sessionKey) : null;
+    const session = item.sessionKey ? yield* getLinearSessionSteps(q, item.sessionKey) : null;
     const workspace = yield* getWorkspaceSteps(q, principal.workspaceId);
     const clientId = session ? yield* linearSessionClientIdSteps(q, session.sessionId) : null;
     return workspaceMemberUsable(member) &&
-      item &&
       session &&
       workspace &&
       clientId &&

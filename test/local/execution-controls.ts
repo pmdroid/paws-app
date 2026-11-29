@@ -324,12 +324,19 @@ export async function probeExecutionControls(root: string) {
       resumeAt: resetsAt + 60_000,
       pausedAt: Date.now(),
     });
-    assert.deepEqual(((await (await call()).json()) as { actions: string[] }).actions, [
-      "stop",
-      "resume_now",
-    ]);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ linearIdentifier: "PAS-7" })
+        .where(eq(q.t.workItem.id, "controlled")),
+    );
+    for (const itemId of ["controlled", "PAS-7"])
+      assert.deepEqual(
+        ((await (await call(undefined, "member", itemId)).json()) as { actions: string[] }).actions,
+        ["stop", "resume_now"],
+      );
     assert.equal((await call("resume_now", "inactive")).status, 401);
-    assert.equal((await call("resume_now")).status, 200);
+    assert.equal((await call("resume_now", "member", "PAS-7")).status, 200);
     assert((await usagePause(db, fixture.runId))!.resumeAt <= Date.now());
     assert.equal((await getWorkItem(db, "controlled"))!.state, "running");
     await seed(db, (q) => q.orm.delete(q.t.usagePause));
