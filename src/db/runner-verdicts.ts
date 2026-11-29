@@ -31,14 +31,6 @@ export type RunnerHostRefusal = {
   agent: string;
 };
 
-export function heldPinRunnerId(verdicts: ItemRunnerVerdicts | null): string | undefined {
-  if (!verdicts) return undefined;
-  if (verdicts.pinnedRunnerId) return verdicts.pinnedRunnerId;
-  return verdicts.runners.find((pin) =>
-    verdicts.runners.some((other) => other.rejection === `run pinned to ${pin.name}`),
-  )?.id;
-}
-
 export function modelUnofferedReason(agent: string, model: string): string {
   return `${agent} does not offer ${model}`;
 }

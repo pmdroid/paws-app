@@ -1,4 +1,3 @@
-import { eq } from "drizzle-orm";
 import { afterEach, expect, test } from "bun:test";
 import {
   agentQuotaExhausted,
@@ -6,16 +5,8 @@ import {
   readAlerts,
   sharedCheckFailures,
 } from "../src/alerts";
-import {
-  insertInboxEvent,
-  heldPinRunnerId,
-  insertMetricMinutesSteps,
-  saveItemHolds,
-  type Db,
-  type Q,
-} from "../src/db";
+import { insertInboxEvent, insertMetricMinutesSteps, type Db, type Q } from "../src/db";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
-import { insertRunnerSteps } from "./runner-dialect-seed";
 import { tempStore } from "./pglite";
 
 const MINUTE = 60_000;
@@ -524,94 +515,4 @@ test("readAlerts raises agent_quota_exhausted until the account's quota row clea
   ]);
   await seed(db, (q) => q.orm.update(q.t.agentAccountHealth).set({ state: "ok" }));
   expect(await ids(db)).toEqual([]);
-});
-
-async function pinnedBacklog(
-  blocked: number,
-  heldMinutes: number,
-  pinnedMinutes = 60,
-  chained = false,
-) {
-  const db = await store();
-  const items = Array.from({ length: blocked + 1 }, (_, i) => `PAS-${i + 1}`);
-  for (const id of items) await db.run((q) => insertWorkItemSteps(q, id));
-  await db.run(function* (q) {
-    yield* insertRunnerSteps(q, "runner-h");
-    yield* q.exec(
-      q.orm.update(q.t.runner).set({ name: "hetzner-01" }).where(eq(q.t.runner.id, "runner-h")),
-    );
-  });
-  const front = {
-    itemId: "PAS-1",
-    reason: "slot" as const,
-    blockers: ["No runner can take acme/app: hetzner-01: no free capacity"],
-  };
-  const followers = items.slice(1).map((itemId, index) => ({
-    itemId,
-    reason: "overlap" as const,
-    blockers: [chained && index > 0 ? "PAS-2" : "PAS-1"],
-    files: ["a.ts"],
-  }));
-  let pinned = false;
-  let held = false;
-  for (const [minutes, step] of [
-    [pinnedMinutes, "pin"],
-    [heldMinutes, "hold"],
-  ].sort((a, b) => Number(b[0]) - Number(a[0]))) {
-    if (step === "pin") pinned = true;
-    else held = true;
-    await saveItemHolds(
-      db,
-      [pinned ? { ...front, pinnedRunnerId: "runner-h" } : front, ...(held ? followers : [])],
-      NOW - Number(minutes) * MINUTE,
-    );
-  }
-  return (await readAlerts(db, NOW)).filter((alert) => alert.id.startsWith("runner_pinned"));
-}
-
-test("runner_pinned_backlog fires when work pinned to one runner holds 5 items for 30 minutes", async () => {
-  expect(await pinnedBacklog(5, 31)).toEqual([
-    {
-      id: "runner_pinned_backlog:hetzner-01",
-      severity: "warning",
-      title: "Work pinned to hetzner-01 blocks 5 items behind PAS-1",
-      detail:
-        "PAS-1 waits for hetzner-01; 5 queued items have waited behind work pinned there for over 30 minutes.",
-      since: NOW - 31 * MINUTE,
-      count: 5,
-    },
-  ]);
-  expect(await pinnedBacklog(4, 31)).toEqual([]);
-  expect(await pinnedBacklog(5, 29)).toEqual([]);
-  expect(await pinnedBacklog(5, 60, 10)).toEqual([]);
-  expect((await pinnedBacklog(5, 60, 40))[0]?.since).toBe(NOW - 40 * MINUTE);
-  expect((await pinnedBacklog(6, 31, 60, true))[0]?.title).toBe(
-    "Work pinned to hetzner-01 blocks 6 items behind PAS-1",
-  );
-});
-
-test("a slot hold records the runner the others were rejected for", () => {
-  const runner = (id: string, rejection: string | null) => ({
-    id,
-    name: `${id}-name`,
-    rejection,
-    hostConfig: null,
-  });
-  const verdicts = (runners: ReturnType<typeof runner>[], pinnedRunnerId?: string) => ({
-    repository: "acme/app",
-    agent: "claude",
-    runners,
-    ...(pinnedRunnerId ? { pinnedRunnerId } : {}),
-  });
-  expect(heldPinRunnerId(null)).toBeUndefined();
-  expect(heldPinRunnerId(verdicts([runner("a", null)], "a"))).toBe("a");
-  expect(
-    heldPinRunnerId(
-      verdicts([
-        runner("b", "run pinned to a-name"),
-        runner("a", "not available for this placement"),
-      ]),
-    ),
-  ).toBe("a");
-  expect(heldPinRunnerId(verdicts([runner("a", "no free capacity")]))).toBeUndefined();
 });

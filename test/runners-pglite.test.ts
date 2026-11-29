@@ -19,7 +19,6 @@ import {
   runnerOwnerSteps,
   runnerStandingSteps,
   runnerTargetForRestoreSteps,
-  saveItemHoldsSteps,
   runRunnerAvailabilitySteps,
   runRunnerNameSteps,
   runnerRepositoryListsSteps,
@@ -215,32 +214,7 @@ describePglite((connect) => {
       concurrency: null,
       conversations: null,
       running: [],
-      pinned: 0,
     });
-  });
-
-  test("a runner counts the queued items whose slot hold is pinned to it", async () => {
-    const db = await open();
-    await db.run(function* (q) {
-      yield* insertRunnerSteps(q, "box");
-      yield* insertRunnerSteps(q, "other");
-      for (const id of ["PAS-1", "PAS-2", "PAS-3", "PAS-4"]) yield* insertWorkItemSteps(q, id);
-      yield* saveItemHoldsSteps(
-        q,
-        [
-          { itemId: "PAS-1", reason: "slot", blockers: [], pinnedRunnerId: "box" },
-          { itemId: "PAS-2", reason: "slot", blockers: [], pinnedRunnerId: "box" },
-          { itemId: "PAS-3", reason: "slot", blockers: [], pinnedRunnerId: "other" },
-          { itemId: "PAS-4", reason: "slot", blockers: ["x: box: run pinned to other"] },
-        ],
-        NOW,
-      );
-    });
-    const listed = await db.run((q) => listRunnerOverviewSteps(q, "acme", NOW));
-    expect(listed.map((runner) => [runner.id, runner.pinned])).toEqual([
-      ["box", 2],
-      ["other", 1],
-    ]);
   });
 
   test("a pending command makes a runner busy, and only work commands count as run work", async () => {

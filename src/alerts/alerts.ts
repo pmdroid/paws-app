@@ -5,14 +5,12 @@ import {
   inboxBacklogSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
-  pinnedHoldsSteps,
   quotaExhaustionFactsSteps,
   type AlertJobRow,
   type CloseoutTestFailureRow,
   type CloseoutTestPass,
   type Db,
   type OrphanedBlockerRow,
-  type PinnedHold,
   type QuotaExhaustionFacts,
 } from "../db";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
@@ -32,8 +30,6 @@ export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
 export const INTAKE_BACKLOG_WARNING_MS = 10 * MINUTE_MS;
 export const INTAKE_BACKLOG_CRITICAL_MS = 30 * MINUTE_MS;
 export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
-const PINNED_BACKLOG_ITEMS = 5;
-const PINNED_BACKLOG_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 const QUOTA_CRITICAL_MS = 24 * 60 * MINUTE_MS;
@@ -190,42 +186,6 @@ export function orphanedBlockers(rows: readonly OrphanedBlockerRow[], now: numbe
   });
 }
 
-function runnerPinnedBacklog(holds: readonly PinnedHold[], now: number): Alert[] {
-  const runners = new Map<string, { front: string; most: number; blocked: Map<string, number> }>();
-  for (const hold of holds) {
-    const late = hold.blocked.filter(
-      (item) =>
-        now - Math.max(item.since, hold.since) > PINNED_BACKLOG_MS &&
-        !holds.some(
-          (other) => other.runner === hold.runner && other.identifier === item.identifier,
-        ),
-    );
-    const found = runners.get(hold.runner) ?? {
-      front: hold.identifier,
-      most: 0,
-      blocked: new Map(),
-    };
-    if (late.length > found.most)
-      Object.assign(found, { front: hold.identifier, most: late.length });
-    for (const item of late)
-      found.blocked.set(
-        item.identifier,
-        Math.min(found.blocked.get(item.identifier) ?? now, Math.max(item.since, hold.since)),
-      );
-    runners.set(hold.runner, found);
-  }
-  return [...runners]
-    .filter(([, { blocked }]) => blocked.size >= PINNED_BACKLOG_ITEMS)
-    .map(([runner, { front, blocked }]) => ({
-      id: `runner_pinned_backlog:${runner}`,
-      severity: "warning",
-      title: `Work pinned to ${runner} blocks ${blocked.size} items behind ${front}`,
-      detail: `${front} waits for ${runner}; ${blocked.size} queued items have waited behind work pinned there for over ${PINNED_BACKLOG_MS / MINUTE_MS} minutes.`,
-      since: Math.min(...blocked.values()),
-      count: blocked.size,
-    }));
-}
-
 function utcWhen(at: number): string {
   const [day, date, month, , time] = new Date(at).toUTCString().split(" ");
   return `${day!.slice(0, 3)} ${Number(date)} ${month} ${time!.slice(0, 5)} UTC`;
@@ -364,7 +324,6 @@ export async function readAlerts(
   const backlog = await db.run((q) => inboxBacklogSteps(q, now));
   const orphans = await db.run((q) => orphanedBlockerFactsSteps(q));
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
-  const pinned = await db.run((q) => pinnedHoldsSteps(q));
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
@@ -385,7 +344,6 @@ export async function readAlerts(
     ...intakeBacklog(backlog, now),
     ...orphanedBlockers(orphans, now),
     ...agentQuotaExhausted(quota, now, agents),
-    ...runnerPinnedBacklog(pinned, now),
     ...sharedCheckFailures(failures, passes, now),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),
   ].sort((a, b) => b.since - a.since);
