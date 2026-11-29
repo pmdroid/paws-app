@@ -230,6 +230,7 @@ test("over_max direct runs the change's direct tests when the selection is over 
     mode: "selected",
     direct: true,
     targets: ["lib/math.test.ts", "test/always.test.ts", "test/lazy.test.ts"],
+    affected: 4,
     reasons: [
       "4 test files are selected, more than max_selected 1",
       "running the change's direct tests and leaving the rest to CI",

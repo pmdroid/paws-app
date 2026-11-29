@@ -495,20 +495,29 @@ export async function broadTestCheck(input: {
 }): Promise<string | null> {
   const loaded = await loadOrigin(input.repo, input.home, input.policyRoot);
   if (!loaded.ok) return null;
-  for (const item of loaded.policy.items) {
-    if (item.kind !== "command" || "supported" in item || item.gate !== "beforePR") continue;
-    if (item.ci === undefined || item.select === undefined || !input.covers(item.ci)) continue;
-    const selection = await planTestSelection({
-      item: { ...item, select: item.select },
-      cwd: input.repo,
-      base: input.base,
-      head: input.head,
-      env: scrubCommandEnv(),
-    });
-    if (selection?.mode === "full" || (selection?.targets.length ?? 0) > BROAD_TEST_FILES)
-      return item.id;
-  }
-  return null;
+  const covered = loaded.policy.items.flatMap((item) =>
+    item.kind === "command" &&
+    !("supported" in item) &&
+    item.gate === "beforePR" &&
+    item.ci !== undefined &&
+    item.select !== undefined &&
+    input.covers(item.ci)
+      ? [{ ...item, select: item.select }]
+      : [],
+  );
+  const item = covered.length === 1 ? covered[0]! : undefined;
+  if (!item) return null;
+  const selection = await planTestSelection({
+    item,
+    cwd: input.repo,
+    base: input.base,
+    head: input.head,
+    env: scrubCommandEnv(),
+  });
+  if (!selection) return null;
+  if (selection.mode === "full") return item.id;
+  const files = Math.max(selection.targets.length, selection.affected ?? 0);
+  return files > BROAD_TEST_FILES ? item.id : null;
 }
 
 /**
