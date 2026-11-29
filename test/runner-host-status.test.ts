@@ -435,8 +435,8 @@ test("a pending upgrade is reported until the runner runs it, and on health once
   expect(sampleHost().upgradingTo).toBeUndefined();
   expect((await runner.heartbeat({ ...sampleHost(), healthFailure: null }))!.status).toBe(200);
   expect(await stored()).toEqual({ upgradingTo: null });
-  writeFileSync(pending, JSON.stringify({ version: "1.4.0", since: 0 }));
-  expect(sampleHost()).not.toHaveProperty("upgradingTo");
+  writeFileSync(pending, JSON.stringify({ version: "1.4.0", since: runner.now() }));
+  expect(sampleHost()).toMatchObject({ runnerVersion: "1.4.0", upgradingTo: "1.4.0" });
 });
 
 test("release versions come only from a releases/<semver> path", () => {

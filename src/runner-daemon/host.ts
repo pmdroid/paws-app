@@ -80,7 +80,7 @@ export function createRunnerHostSampler(options: RunnerHostSamplerOptions) {
     const upgrade = existsSync(pending)
       ? attempt(() => PendingUpgradeSchema.parse(JSON.parse(readFileSync(pending, "utf8"))))
       : undefined;
-    if (upgrade && upgrade.version !== version) {
+    if (upgrade) {
       sample.upgradingTo = upgrade.version;
       const hours = Math.floor(((options.now ?? Date.now)() - upgrade.since) / 3_600_000);
       if (hours >= UPGRADE_OVERDUE_HOURS)

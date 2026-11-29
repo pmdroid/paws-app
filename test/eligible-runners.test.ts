@@ -34,6 +34,7 @@ type Runner = {
   ready?: number;
   authExpired?: number;
   vmHost?: boolean;
+  upgradingTo?: string;
 };
 
 const MEMBERS: Record<string, Member> = {
@@ -99,6 +100,7 @@ async function workspace(runners: Record<string, Runner>) {
         runnerId: id,
         runnerVersion:
           runner.version === undefined ? MINIMUM_RUNNER_VERSION.join(".") : runner.version,
+        upgradingTo: runner.upgradingTo ?? null,
         reportedAt: now,
       }),
     );
@@ -252,6 +254,17 @@ const CASES: {
     reason: "offline",
   },
   { name: "a paused own runner", runner: { owner: "me", status: "paused" }, reason: "paused" },
+  {
+    name: "an own runner draining for an upgrade",
+    runner: { owner: "me", upgradingTo: "9.0.0" },
+    reason: "upgrading",
+  },
+  {
+    name: "an own runner draining for an upgrade while preparing",
+    runner: { owner: "me", upgradingTo: "9.0.0" },
+    purpose: "prepare",
+    reason: "upgrading",
+  },
   {
     name: "a draining own runner",
     runner: { owner: "me", status: "draining" },
