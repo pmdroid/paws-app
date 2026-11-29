@@ -43,9 +43,9 @@ export function mountSecretRotations(
         : `<div class="row" data-rotation-pending><span>Rotation pending since ${clock24(new Date(row.since).toISOString())}</span><button class="btn" type="button" data-rotation-retry${off}>Retry</button></div>`
     }${
       row.open
-        ? `<form class="flex w-full min-w-0 flex-col gap-4" autocomplete="off">${row.note ? `<p class="sub">${esc(row.note)}</p>` : ""}${row.fields.map(input).join("")}<div class="row"><button class="btn primary" type="submit"${off}>Rotate ${esc(row.label.toLowerCase())}</button><button class="btn" type="button" data-rotation-cancel${off}>Cancel</button></div></form>`
+        ? `<form class="flex w-full min-w-0 flex-col gap-4" autocomplete="off">${row.note ? `<p class="sub">${esc(row.note)}</p>` : ""}${row.fields.map(input).join("")}<div class="row"><button class="btn primary" type="submit"${off}>Rotate ${esc(row.label.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase()))}</button><button class="btn" type="button" data-rotation-cancel${off}>Cancel</button></div></form>`
         : ""
-    }${row.result ? `<p role="${row.result.kind === "success" ? "status" : "alert"}" data-rotation-result="${row.result.kind}">${esc(row.result.text)}</p>` : ""}</div>`;
+    }${row.result ? `<p ${row.result.kind === "success" ? 'role="status"' : 'role="alert" class="text-state-failed"'} data-rotation-result="${row.result.kind}">${esc(row.result.text)}</p>` : ""}</div>`;
   };
   const paint = () => renderMarkup(container, rows.map(markup).join(""));
   async function submit(row: Row, form: HTMLFormElement | null) {
