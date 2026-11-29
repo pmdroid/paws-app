@@ -22,15 +22,11 @@ export function* providerUsageSteps(q: Q, id: string) {
 }
 const UNKNOWN_RESET_RECHECK_MS = 300_000;
 
-export function* saveProviderUsageSteps(
-  q: Q,
+function usageRow(
   account: { id: string; workspaceId: string; agent: string; extraUsage?: boolean | number },
   limits: RunnerAgentLimit[],
   now: number,
 ) {
-  const previous = yield* providerUsageSteps(q, account.id);
-  if (previous && now <= previous.observedAt) return;
-  const h = q.t.agentAccountHealth;
   const spent = account.extraUsage ? [] : limits.filter((limit) => limit.usedPercent >= 100);
   const resetsAt =
     spent.length === 0 || spent.some((limit) => limit.resetsAt === null)
@@ -43,7 +39,7 @@ export function* saveProviderUsageSteps(
       : resetsAt === null
         ? now + UNKNOWN_RESET_RECHECK_MS
         : resetsAt + ACCOUNT_RESET_SLACK_MS;
-  const values = {
+  return {
     kind: "quota",
     scope: "account",
     scopeId: account.id,
@@ -59,6 +55,18 @@ export function* saveProviderUsageSteps(
     nextCheckAt,
     limitsJson: JSON.stringify({ limits, observedAt: now, stale: false }),
   };
+}
+
+export function* saveProviderUsageSteps(
+  q: Q,
+  account: Parameters<typeof usageRow>[0],
+  limits: RunnerAgentLimit[],
+  now: number,
+) {
+  const previous = yield* providerUsageSteps(q, account.id);
+  if (previous && now <= previous.observedAt) return;
+  const h = q.t.agentAccountHealth;
+  const values = usageRow(account, limits, now);
   const applied = yield* q.one(
     q.orm
       .insert(h)
@@ -70,7 +78,7 @@ export function* saveProviderUsageSteps(
       })
       .returning({ scopeId: h.scopeId }),
   );
-  if (applied && previous?.state === "exhausted" && state === "ok")
+  if (applied && previous?.state === "exhausted" && values.state === "ok")
     yield* wakeUsageLimitWaitsSteps(q, account.agent, now);
 }
 
@@ -81,26 +89,14 @@ export function* staleProviderUsageSteps(
   now: number,
 ) {
   const previous = yield* providerUsageSteps(q, account.id);
+  const h = q.t.agentAccountHealth;
   if (!previous)
     yield* q.exec(
       q.orm
-        .insert(q.t.agentAccountHealth)
-        .values({
-          kind: "quota",
-          scope: "account",
-          scopeId: account.id,
-          model: "",
-          workspaceId: account.workspaceId,
-          agent: account.agent,
-          state: "ok",
-          source: "login_check",
-          sourceId: "provider-usage",
-          observedAt: 0,
-          updatedAt: now,
-        })
+        .insert(h)
+        .values({ ...usageRow(account, [], now), observedAt: 0 })
         .onConflictDoNothing(),
     );
-  const h = q.t.agentAccountHealth;
   yield* q.exec(
     q.orm
       .update(h)
