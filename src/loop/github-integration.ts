@@ -16,6 +16,7 @@ import {
   githubIntegrationHoldStatusSteps,
   insertGithubIntegrationHoldSteps,
   pendingGithubIntegrationHoldsSteps,
+  saveCheckpointSteps,
   setGithubIntegrationHoldStatus,
   setGithubIntegrationHoldStatusSteps,
   setOpenQuestionBodySteps,
@@ -96,6 +97,7 @@ type Hold = {
 
 const RECENT_READY_MS = 10 * 60_000;
 const UNREACHABLE_STATUS_MS = 10 * 60_000;
+const RATE_LIMIT_RETRIES = 3;
 const TRANSIENT_CHECK_ERROR =
   /fetch failed|timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|getaddrinfo|EHOSTUNREACH|ENETUNREACH|socket|network|rate.?limit|\b429\b|\b5\d\d\b|temporarily unavailable/i;
 
@@ -360,6 +362,9 @@ export class GitHubInstallationCheck {
       hold.phase === "publication" ? "reverify_requested" : "answer_received",
       { now: this.now() },
     );
+    const resumed = yield* getWorkItemSteps(q, hold.item_id);
+    if (hold.phase === "publication" && resumed?.checkpoint)
+      yield* saveCheckpointSteps(q, hold.item_id, { ...resumed.checkpoint, phase: "verifying" });
     yield* enqueueJobOnceSteps(q, {
       queue: hold.phase === "initial" ? JOB_KIND.resume : JOB_KIND.reverify,
       jobKey: `github-integration:${question.id}`,
@@ -426,6 +431,7 @@ export class GitHubInstallationCheck {
     item: WorkItemRecord,
     signal: AbortSignal,
     retryMs: readonly number[] = this.integration.unavailableRetryMs ?? [],
+    limits = RATE_LIMIT_RETRIES,
   ): Promise<"ready" | "installation" | "unavailable" | Denied | Unreachable> {
     try {
       const result = await this.check(item, signal);
@@ -454,14 +460,14 @@ export class GitHubInstallationCheck {
           : error instanceof Error && /\bRATELIMITED\b/.test(error.message)
             ? 60_000
             : null;
-      if (limited !== null && !this.closed && !signal.aborted) {
+      if (limited !== null && limits > 0 && !this.closed && !signal.aborted) {
         await sleep(limited, signal);
-        if (!this.closed && !signal.aborted) return this.probe(item, signal, retryMs);
+        if (!this.closed && !signal.aborted) return this.probe(item, signal, retryMs, limits - 1);
       }
       const [delay, ...rest] = retryMs;
       if (delay !== undefined && !this.closed && !signal.aborted) {
         await sleep(delay, signal);
-        if (!this.closed && !signal.aborted) return this.probe(item, signal, rest);
+        if (!this.closed && !signal.aborted) return this.probe(item, signal, rest, limits);
       }
       const last = this.lastReady.get(item.id);
       const message = error instanceof Error ? error.message : String(error);

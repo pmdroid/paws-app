@@ -16,6 +16,7 @@ import {
   syncSteps,
   type Db,
 } from "../db";
+import { decideStartup } from "../core";
 import { LinearRateLimitError } from "../linear";
 import { getQuestion } from "../questions";
 import { GitHubInstallationCheck } from "./github-integration";
@@ -326,6 +327,32 @@ test("App publication recovery queues fresh verification, not publication", asyn
   }
 });
 
+test("App publication recovery puts the checkpoint back to verifying, so a restart reverifies", async () => {
+  const f = await fixture();
+  try {
+    const item = await f.item("member");
+    await applyWorkItemEvent(f.db, item.id, "turn_ended");
+    await saveCheckpoint(f.db, item.id, { phase: "verifying", wipCommit: "candidate" });
+    await f.auth.ensure((await getWorkItem(f.db, item.id))!, "publication", f.signal);
+    expect((await getWorkItem(f.db, item.id))?.checkpoint?.phase).toBe("awaiting_input");
+    f.ready();
+    await f.auth.recover();
+    const resumed = (await getWorkItem(f.db, item.id))!;
+    expect(resumed.state).toBe("verifying");
+    expect(resumed.checkpoint).toEqual({ phase: "verifying", wipCommit: "candidate" });
+    expect(
+      decideStartup({
+        itemState: resumed.state,
+        recoveryAttempts: 0,
+        checkpoint: resumed.checkpoint,
+      }),
+    ).toEqual({ type: "reverify", resumed: true });
+  } finally {
+    f.auth.close();
+    await f.close();
+  }
+});
+
 for (const source of ["local", "live"] as const) {
   test(`denied: ${source} loss of access before a hold cancels instead of stranding running work`, async () => {
     const f = await fixture();
@@ -458,6 +485,35 @@ test("a check that keeps failing still holds the task after the quiet retries", 
     expect(await f.auth.ensure(item, "initial", f.signal)).toBe(false);
     expect(calls).toBe(3);
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
+  } finally {
+    f.auth.close();
+    await f.close();
+  }
+});
+
+test("a hold recheck stops retrying a rate limit that doesn't lift and keeps the task held", async () => {
+  const f = await fixture();
+  try {
+    const item = await f.item("limited");
+    expect(await f.auth.ensure(item, "initial", f.signal)).toBe(false);
+    let calls = 0;
+    f.integration.check = async () => {
+      if (++calls <= 100)
+        throw new LinearRateLimitError(0, {
+          requestsRemaining: 0,
+          requestsLimit: 5000,
+          requestsResetMs: null,
+          complexityRemaining: null,
+          complexityLimit: null,
+          complexityResetMs: null,
+          complexity: null,
+        });
+      return true;
+    };
+    await f.auth.recover();
+    expect(calls).toBe(4);
+    expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
+    expect((await holds(f.db)).map((hold) => hold.status)).toEqual(["pending"]);
   } finally {
     f.auth.close();
     await f.close();
