@@ -516,7 +516,10 @@ test("app_uninstalled and bot tokens_revoked end only that team's installation",
     api_app_id: "A1",
     event: { type: "tokens_revoked", tokens: { oauth, bot } },
   });
-  expect((await f.event(revoked("T111111", [], ["U1"]))).status).toBe(400);
+  expect((await f.event(revoked("T111111", [], ["U1"]))).status).toBe(200);
+  expect(
+    (await f.event({ ...revoked("T111111", []), event: { type: "tokens_revoked" } })).status,
+  ).toBe(400);
   expect((await f.event(revoked("T111111", ["BT999999"]))).status).toBe(200);
   expect(
     (
