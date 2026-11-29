@@ -257,6 +257,7 @@ import {
   type CiResult,
   type CarriedPass,
   type TurnPass,
+  broadTestCheck,
   candidatePolicyDigests,
   ciMappings,
   trustedMergeResultPolicyError,
@@ -476,6 +477,7 @@ import {
   readHeadCheckRuns,
   readReviewThreads,
   readPullCi,
+  candidateCiResult,
   commentOnPullRequest,
   editPullRequestComment,
   listPullRequestComments,
@@ -667,7 +669,7 @@ import {
   waitingSuggestions,
   withDecisions,
 } from "./suggested-findings";
-import { ciForRecheck, conflictsAt, type CiRecheck } from "./ci-recheck";
+import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
 import { incompleteReport, listsNoChecks } from "./incomplete-report";
@@ -4712,9 +4714,10 @@ export class Orchestrator {
     await this.store.run((q) =>
       saveCheckpointSteps(q, item.id, { phase: "verifying", baseSha: base, wipCommit: head }),
     );
-    await this.pushCiCandidate(verifying, worktree, head);
+    const ciCandidate = await this.pushCiCandidate(verifying, worktree, head);
     await this.evaluateHead(verifying, worktree, base, head, candidate, {
       fromTurn,
+      ciCandidate,
       ...(conflict ? { conflict } : {}),
       ...(ci ? { ci } : {}),
     });
@@ -4739,6 +4742,7 @@ export class Orchestrator {
       fromTurn?: readonly TurnPass[];
       conflict?: ConflictChecks;
       ci?: CiChecks;
+      ciCandidate?: boolean;
     } = {},
   ): Promise<void> {
     const startRound =
@@ -4777,6 +4781,7 @@ export class Orchestrator {
       fromTurn?: readonly TurnPass[];
       conflict?: ConflictChecks;
       ci?: CiChecks;
+      ciCandidate?: boolean;
     },
     assertCurrent: () => Promise<void>,
     assertOwned: () => Promise<void>,
@@ -4804,7 +4809,15 @@ export class Orchestrator {
       await this.flush();
       return;
     }
-    const fromCi = ci?.kind === "check" ? ci.fromCi : [];
+    const test =
+      ci === null && options.ciCandidate
+        ? await this.candidateTest(item, worktree, base, head, options.fromTurn ?? [])
+        : null;
+    if (test?.kind === "failed" && (await this.sendBackForCi(item, head, test.checks))) {
+      await this.flush();
+      return;
+    }
+    const fromCi = ci?.kind === "check" ? ci.fromCi : test?.kind === "passed" ? [test.ci] : [];
     const fromCiFix = options.ci
       ? await this.ciFixCarried(item, worktree, head, options.ci, options.fromTurn ?? [])
       : undefined;
@@ -7372,7 +7385,7 @@ export class Orchestrator {
   private async pushCiCandidate(item: WorkItemRecord, worktree: string, head: string) {
     try {
       const ci = await this.ciRepository(item, worktree);
-      if (!ci) return;
+      if (!ci) return false;
       const at = await this.itemHead(item);
       const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
@@ -7396,13 +7409,56 @@ export class Orchestrator {
         if (error instanceof BranchMovedError) return push(error.tip);
         throw error;
       });
+      return true;
     } catch (error) {
       this.options.journal?.(
         `item ${item.linearIdentifier} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+      return false;
     }
+  }
+
+  private async candidateTest(
+    item: WorkItemRecord,
+    worktree: string,
+    base: string,
+    head: string,
+    fromTurn: readonly TurnPass[],
+  ) {
+    const ci = await this.ciRepository(item, worktree);
+    if (!ci) return null;
+    const { owner, repo } = ci.repository;
+    const home = await this.closeoutHome(item);
+    const id = await broadTestCheck({ repo: worktree, base, head, ...home });
+    if (id === null || fromTurn.some((pass) => pass.id === id && pass.head === head)) return null;
+    const short = head.slice(0, 7);
+    const signal = await this.signalForItem(item.id);
+    this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run ${id} at ${short}`);
+    const test = await testFromCandidateCi({
+      id,
+      read: async () => {
+        await this.assertJobCurrent(item.id);
+        return candidateCiResult({
+          client: ci.github.client,
+          owner,
+          repo,
+          sha: head,
+          ...this.gitHubCredentials(ci.github),
+        }).catch((error: unknown) => ({
+          state: "unusable" as const,
+          reason: error instanceof Error ? error.message : String(error),
+        }));
+      },
+      runUrl: (run) => `https://github.com/${owner}/${repo}/actions/runs/${run}`,
+      sleep: (ms) => this.waitWithoutAwake(item.id, "ci", ms, signal),
+      now: () => this.now(),
+    });
+    this.options.journal?.(
+      `item ${item.linearIdentifier} ${id} at ${short} from CI: ${test.kind === "local" ? `runs locally, ${test.reason}` : test.kind}`,
+    );
+    return test;
   }
 
   private async deleteCiBranch(itemId: string): Promise<void> {

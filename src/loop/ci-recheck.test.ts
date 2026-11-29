@@ -1,13 +1,25 @@
 import { expect, test } from "bun:test";
 import {
+  candidateCiResult,
+  CI_TEST_SHARDS,
+  createFakeCiRuns,
   fakeMergeReadiness,
   fakeRequiredChecks,
   readPullCi,
+  type FakeCiRun,
   type FakeCheckContext,
   type GitHubClient,
   type PullMergeable,
 } from "../github";
-import { ciForRecheck, ciPattern, conflictsAt, fromGreenCi, type CiMapping } from "./ci-recheck";
+import {
+  CI_RECHECK_WAIT_MS,
+  ciForRecheck,
+  ciPattern,
+  conflictsAt,
+  fromGreenCi,
+  testFromCandidateCi,
+  type CiMapping,
+} from "./ci-recheck";
 
 const HEAD = "a".repeat(40);
 const RUNS = "https://github.com/pmdroid/paws-app/actions/runs";
@@ -213,4 +225,47 @@ test("a ci pattern matches the whole name, with * as any text", () => {
   expect(ciPattern("test (*)").test("e2e test (2/4)")).toBe(false);
   expect(ciPattern(CHECK_JOB).test(CHECK_JOB)).toBe(true);
   expect(ciPattern("lint").test("lint, format")).toBe(false);
+});
+
+async function candidateTest(run: Partial<FakeCiRun>, conclusion = "success") {
+  const jobs = CI_TEST_SHARDS.map((name, i) => ({ name, conclusion: i ? "success" : conclusion }));
+  const receipt = { sha: HEAD, run_id: 9, run_attempt: 1, jobs };
+  const fake = createFakeCiRuns([
+    { id: 9, head_sha: HEAD, head_branch: "paws-ci/A", receipt, ...run },
+  ]);
+  const sleeps: number[] = [];
+  const result = await testFromCandidateCi({
+    id: "test",
+    read: () =>
+      candidateCiResult({
+        client: { request: async (request) => fake.respond(request) ?? { status: 404, body: {} } },
+        owner: "pmdroid",
+        repo: "paws-app",
+        sha: HEAD,
+        tokenProvider: { mode: "app", tokenFor: async () => "token" },
+      }),
+    runUrl: (id) => `${RUNS}/${id}`,
+    sleep: async (ms) => void sleeps.push(ms),
+    now: () => sleeps.reduce((sum, ms) => sum + ms, 0),
+  });
+  return { result, sleeps };
+}
+
+test("a candidate's CI run passes test, sends failing jobs to a fix, or leaves test to run locally", async () => {
+  const passed = await candidateTest({});
+  expect(passed.result).toMatchObject({ kind: "passed", ci: { id: "test", run: `${RUNS}/9` } });
+  expect(passed.result.kind === "passed" && passed.result.ci.checks.length).toBe(9);
+  expect(passed.sleeps).toEqual([]);
+  expect((await candidateTest({}, "failure")).result).toEqual({
+    kind: "failed",
+    checks: [{ name: "test (1/6)", url: `${RUNS}/9` }],
+  });
+  expect((await candidateTest({ conclusion: "cancelled" })).result).toEqual({
+    kind: "local",
+    reason: "CI run 9 was cancelled",
+  });
+  const pending = await candidateTest({ status: "in_progress" });
+  expect(pending.result).toEqual({ kind: "local", reason: "CI did not finish in time" });
+  expect(new Set(pending.sleeps)).toEqual(new Set([30_000]));
+  expect(pending.sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
 });

@@ -1,10 +1,47 @@
 import type { CiResult } from "../closeout";
-import type { PassedCheck, PullCi, PullMergeable } from "../github";
+import {
+  CI_TEST_SHARDS,
+  type CandidateCiResult,
+  type PassedCheck,
+  type PullCi,
+  type PullMergeable,
+} from "../github";
 import type { FailedCiCheck } from "../merge";
 
 /** How often a merge-queue re-check reads CI again while it waits, and for how long at most. */
 export const CI_RECHECK_POLL_MS = 15_000;
 export const CI_RECHECK_WAIT_MS = 45 * 60_000;
+export const CANDIDATE_CI_POLL_MS = 30_000;
+
+type CandidateTest =
+  | { kind: "passed"; ci: CiResult }
+  | { kind: "failed"; checks: FailedCiCheck[] }
+  | { kind: "local"; reason: string };
+
+export async function testFromCandidateCi(input: {
+  id: string;
+  read: () => Promise<CandidateCiResult>;
+  runUrl: (run: number) => string;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
+  pollMs?: number;
+  maxWaitMs?: number;
+}): Promise<CandidateTest> {
+  const deadline = input.now() + (input.maxWaitMs ?? CI_RECHECK_WAIT_MS);
+  for (;;) {
+    const result = await input.read();
+    const url = "run" in result ? input.runUrl(result.run) : null;
+    if (result.state === "passed") {
+      const checks = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success", url }));
+      return { kind: "passed", ci: { id: input.id, run: url, checks } };
+    }
+    if (result.state === "failed")
+      return { kind: "failed", checks: result.jobs.map((name) => ({ name, url })) };
+    if (result.state === "unusable") return { kind: "local", reason: result.reason };
+    if (input.now() >= deadline) return { kind: "local", reason: "CI did not finish in time" };
+    await input.sleep(input.pollMs ?? CANDIDATE_CI_POLL_MS);
+  }
+}
 
 /** A Closeout command check and the CI check names that run the same command (`ci:`). */
 export type CiMapping = { id: string; ci: string };
