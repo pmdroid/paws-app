@@ -401,3 +401,18 @@ test("fixes left follow the latest failed review, not the evidence path order", 
     unreviewed.close();
   }
 });
+
+test("fixes left count a failed setup step at its own limit", async () => {
+  const fx = fixture(12, "task", {
+    setup: [
+      { id: "install", exec: [process.execPath, "-e", "process.exit(1)"], timeoutSeconds: 10 },
+    ],
+  });
+  try {
+    const result = await run({ ...fx.input(), pawsHome: join(fx.root, "paws") });
+    expect(result.items.find((item) => item.id === "install")?.state).toBe("exhausted");
+    expect(await fixesLeft(fx.input(), ["install"])).toBe(0);
+  } finally {
+    fx.close();
+  }
+});
