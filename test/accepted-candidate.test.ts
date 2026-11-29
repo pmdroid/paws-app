@@ -50,7 +50,7 @@ test("an agent session past its time cap after Closeout accepted the candidate s
   expect(result.errors, result.detail).toEqual([]);
 }, 120_000);
 
-test("a pull-request step that keeps failing names the branch when its retries are exhausted", async () => {
+test("a pull-request step that keeps failing differently names the branch when its retries are exhausted", async () => {
   const result = await runAccepted({ failedPullRequests: Infinity });
   expect(result.state, result.detail).toBe("failed");
   expect(result.implementRuns, result.detail).toBe(1);
@@ -121,7 +121,10 @@ async function runAccepted(options: {
             pullRequestPosts += 1;
             if (remainingFailures > 0) {
               remainingFailures -= 1;
-              return { status: 502, body: { message: "Server Error" } };
+              return {
+                status: 500 + (pullRequestPosts % 3) + 2,
+                body: { message: "Server Error" },
+              };
             }
           }
           return client.request(req);
