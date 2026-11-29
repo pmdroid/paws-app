@@ -36,9 +36,6 @@ export function helperSandboxFailure(
     : `Sandboxed helper turns cannot start: ${failures.join(" ")}`;
 }
 
-export function heartbeatHealthFailure(
-  sandbox: string | null,
-  operation: string | null | undefined,
-): string | null {
-  return [sandbox, operation].filter(Boolean).join(" ").slice(0, 500) || null;
+export function heartbeatHealthFailure(...failures: (string | null | undefined)[]): string | null {
+  return failures.filter(Boolean).join(" ").slice(0, 500) || null;
 }

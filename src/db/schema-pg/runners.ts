@@ -348,6 +348,7 @@ export const runnerHostStatus = pgTable(
     miseVersion: text("mise_version"),
     agentUser: text("agent_user"),
     healthFailure: text("health_failure"),
+    upgradingTo: text("upgrading_to"),
   },
   () => [
     check("runner_host_status_check_1", sql`cpu_percent BETWEEN 0 AND 100`),

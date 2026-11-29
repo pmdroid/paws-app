@@ -21,6 +21,7 @@ export type EligibleRunnerReason =
   | "not-yours"
   | "vm-host"
   | "outdated"
+  | "upgrading"
   | "offline"
   | "paused"
   | "revoked"
@@ -52,6 +53,7 @@ export type EligibleRunner = {
   resolvedModel: string | null;
   eligible: boolean;
   reason: EligibleRunnerReason;
+  upgradingTo?: string;
 };
 export type RepositoryRefusal = {
   runnerId: string;

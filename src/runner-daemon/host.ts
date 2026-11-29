@@ -1,6 +1,7 @@
 import { journalCaught } from "../journal";
-import { readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { z } from "zod";
 import {
   RunnerHostStatusSchema,
   miseVersionFromOutput,
@@ -20,7 +21,16 @@ export type RunnerHostSamplerOptions = {
   /** The runner process. Processes of its user outside its tree are reported as strays. */
   rootPid?: number;
   uid?: number;
+  upgradePending?: string;
+  now?: () => number;
 };
+
+const RUNNER_UPGRADE_PENDING = "/var/lib/paws-runner-agents/upgrade-pending.json";
+const UPGRADE_OVERDUE_HOURS = 2;
+const PendingUpgradeSchema = z.object({
+  version: RunnerHostStatusSchema.shape.runnerVersion.unwrap(),
+  since: z.number().int().nonnegative(),
+});
 
 type CpuTicks = { idle: number; total: number };
 
@@ -66,6 +76,16 @@ export function createRunnerHostSampler(options: RunnerHostSamplerOptions) {
         attempt(() => join(dirname(realpathSync(options.executable ?? process.execPath)), "mise")),
     );
     sample.strayProcesses = attempt(strays);
+    const pending = options.upgradePending ?? RUNNER_UPGRADE_PENDING;
+    const upgrade = existsSync(pending)
+      ? attempt(() => PendingUpgradeSchema.parse(JSON.parse(readFileSync(pending, "utf8"))))
+      : undefined;
+    if (upgrade && upgrade.version !== version) {
+      sample.upgradingTo = upgrade.version;
+      const hours = Math.floor(((options.now ?? Date.now)() - upgrade.since) / 3_600_000);
+      if (hours >= UPGRADE_OVERDUE_HOURS)
+        sample.healthFailure = `Upgrade to ${upgrade.version} pending for ${hours} h: running work has not ended.`;
+    }
     const kept: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(sample)) {
       const field = RunnerHostStatusSchema.shape[name as keyof typeof RunnerHostStatusSchema.shape];

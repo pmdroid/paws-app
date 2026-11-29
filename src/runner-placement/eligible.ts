@@ -14,6 +14,7 @@ import {
   runnerIsVmHostSteps,
   runnerNameSteps,
   runnerRepositoryRefusalSteps,
+  runnerUpgradingToSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserIdForLinearUserSteps,
@@ -43,7 +44,13 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   const runners: EligibleRunner[] = [];
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
     const reason = yield* reasonSteps();
-    runners.push({ ...runner, eligible: reason === "own" || reason === "issue-vm", reason });
+    const upgradingTo = reason === "upgrading" ? yield* runnerUpgradingToSteps(q, runner.id) : null;
+    runners.push({
+      ...runner,
+      eligible: reason === "own" || reason === "issue-vm",
+      reason,
+      ...(upgradingTo === null ? {} : { upgradingTo }),
+    });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
       if (revokedAt !== null || status === "revoked") return "revoked";
       if (yield* runnerIsVmHostSteps(q, runner.id)) return "vm-host";
@@ -60,6 +67,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
           !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
         )
           return "outdated";
+        if ((yield* runnerUpgradingToSteps(q, runner.id)) !== null) return "upgrading";
         let expired = false;
         let healthy = false;
         for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId)) {
@@ -84,8 +92,12 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
 }
 
 /** A rejection reason as placement reports it: an outdated runner names the release it needs. */
-export function eligibleReasonText(reason: EligibleRunnerReason): string {
+export function eligibleReasonText({
+  reason,
+  upgradingTo,
+}: Pick<EligibleRunner, "reason" | "upgradingTo">): string {
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
+  if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
   return reason === "vm-host" ? "hosts issue VMs only" : reason;
 }
 
@@ -121,7 +133,8 @@ export function* runnerSetupNeedSteps(
     runner.ownerId === owner.ownerUserId || runner.isolation === "issue_vm";
   if (
     runners.some(
-      (runner) => usable(runner) && ["offline", "paused", "outdated"].includes(runner.reason),
+      (runner) =>
+        usable(runner) && ["offline", "paused", "outdated", "upgrading"].includes(runner.reason),
     )
   )
     return null;

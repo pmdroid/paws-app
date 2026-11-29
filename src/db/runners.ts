@@ -104,6 +104,7 @@ export type RunnerHostSample = {
   strayProcesses?: RunnerStrayProcess[];
   agentUser?: RunnerAgentUser;
   healthFailure?: string | null;
+  upgradingTo?: string;
 };
 
 /** A process of the runner user outside the runner's process tree, as last reported. */
@@ -262,6 +263,7 @@ export function* recordRunnerHostStatusSteps(
     strayProcesses: sample.strayProcesses ? JSON.stringify(sample.strayProcesses) : null,
     agentUser: sample.agentUser ?? null,
     healthFailure: sample.healthFailure,
+    upgradingTo: sample.upgradingTo ?? null,
   };
   const {
     runnerId: _runnerId,
@@ -1030,6 +1032,17 @@ export function* runnerHostVersionSteps(q: Q, runnerId: string) {
       .where(eq(runnerHostStatus.runnerId, runnerId)),
   );
   return row?.version ?? null;
+}
+
+export function* runnerUpgradingToSteps(q: Q, runnerId: string) {
+  const { runnerHostStatus } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ upgradingTo: runnerHostStatus.upgradingTo })
+      .from(runnerHostStatus)
+      .where(eq(runnerHostStatus.runnerId, runnerId)),
+  );
+  return row?.upgradingTo ?? null;
 }
 
 export function* runnerCpuPercentSteps(q: Q, runnerId: string, since: number) {

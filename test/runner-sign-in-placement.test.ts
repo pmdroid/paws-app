@@ -347,3 +347,22 @@ test("a Claude review with a setup token needs a runner that passes the token to
     rejected: ["Upgrade this runner to 0.1.110"],
   });
 });
+
+test("a runner draining for an upgrade takes no new work until the upgrade clears", async () => {
+  const f = await acme();
+  const account = await f.createAccount("Team");
+  for (const id of ["acme-1", "acme-2"]) await f.bind(id, account.id);
+  const upgrading = (upgradingTo: string | null) =>
+    seed(f.db, (q) =>
+      q.orm
+        .update(q.t.runnerHostStatus)
+        .set({ upgradingTo })
+        .where(eq(q.t.runnerHostStatus.runnerId, "acme-1")),
+    );
+  await upgrading("0.1.200");
+  const { placed, rejected } = await f.place();
+  expect(placed.map((runner) => runner.id)).toEqual(["acme-2"]);
+  expect(rejected).toEqual([{ runnerId: "acme-1", reason: "upgrading to 0.1.200" }]);
+  await upgrading(null);
+  expect((await f.place()).placed.map((runner) => runner.id).sort()).toEqual(["acme-1", "acme-2"]);
+});

@@ -381,7 +381,11 @@ export async function runRunnerCli(
           name: config.agentUser === "paws-agent" ? "paws-agent" : "paws-runner",
           uid: daemonIds.agentUid,
         });
-        return { ...sampleHost(), healthFailure: heartbeatHealthFailure(sandbox, healthFailure) };
+        const host = sampleHost();
+        return {
+          ...host,
+          healthFailure: heartbeatHealthFailure(sandbox, host.healthFailure, healthFailure),
+        };
       },
       accountBindings: () =>
         runnerAccountBindings("/var/lib/paws-agent", {
