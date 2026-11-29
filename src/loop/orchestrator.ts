@@ -12,6 +12,7 @@ import {
   workspaceForOrganizationSteps,
 } from "../db";
 import { queueWaitingFor } from "./queue-waiting-for";
+import { readLegacyRunProfile } from "./run-profile-backfill";
 import {
   bindWorkItemRepositorySteps,
   listRepositoryCandidates,
@@ -39,6 +40,7 @@ import {
   getItemCandidateSteps,
   getItemRunCommitPolicySteps,
   getRunProfileSteps,
+  insertRunProfileIfMissingSteps,
   saveAdmissionLabelsSteps,
   saveRunProfileSteps,
   pinRunCheckoutSteps,
@@ -155,7 +157,7 @@ import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -4985,7 +4987,6 @@ export class Orchestrator {
     try {
       const now = () => this.now();
       const snapshotOf = (q: Q, runId: string) => this.profileSnapshotSteps(q, runId);
-      let copiedProfile: ProfileSnapshot | null = null;
       const holder = (q: Q, current: WorkItemRecord) =>
         this.verificationHolderSteps(q, current, false);
       const ownerInstance = this.options.instanceId ?? null;
@@ -5039,11 +5040,9 @@ export class Orchestrator {
         ownedRunId = run.id;
         // The recheck run verifies the same candidate with the same profiles.
         yield* saveRunProfileSteps(q, run.id, snapshot, now());
-        copiedProfile = snapshot;
         yield* setCurrentRunSteps(q, current.id, run.id);
         return (yield* getWorkItemSteps(q, current.id))!;
       });
-      if (ownedRunId && copiedProfile) this.writeProfileFile(ownedRunId, copiedProfile);
       const operationLive = this.live.get(`operation:${item.id}`);
       if (ownedRunId && operationLive) this.live.set(ownedRunId, operationLive);
       const runId = item.currentRunId!;
@@ -11795,45 +11794,19 @@ export class Orchestrator {
   /**
    * A run's profile snapshot comes from the database, so an instance that takes over the run reads
    * what the instance that started it saved. A run saved before the database kept it has only the
-   * file in this instance's home. The file is also what the dashboard reads, so a missing one is
-   * written back.
+   * file in this instance's home; reading that file stores it.
    */
   private *profileSnapshotSteps(q: Q, runId: string): Steps<ProfileSnapshot | null> {
     const stored = (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
-    if (stored) {
-      if (!existsSync(this.profileFile(runId))) this.writeProfileFile(runId, stored);
-      return stored;
-    }
-    try {
-      return JSON.parse(readFileSync(this.profileFile(runId), "utf8"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        journalCaught(
-          error,
-          "orchestrator.readProfileSnapshot.parse",
-          null,
-          "optional file may be absent",
-          this.options.journal,
-        );
-        return null;
-      }
-      throw error;
-    }
+    if (stored) return stored;
+    const legacy = readLegacyRunProfile(this.options.pawsRoot, runId, this.options.journal);
+    if (legacy) yield* insertRunProfileIfMissingSteps(q, runId, legacy, this.now());
+    return legacy as ProfileSnapshot | null;
   }
 
   private async saveProfileSnapshot(runId: string, snapshot: ProfileSnapshot): Promise<void> {
     const now = this.now();
     await this.store.run((q) => saveRunProfileSteps(q, runId, snapshot, now));
-    this.writeProfileFile(runId, snapshot);
-  }
-
-  private profileFile(runId: string): string {
-    return join(runDir(this.options.pawsRoot, runId), "agent-profile.json");
-  }
-
-  private writeProfileFile(runId: string, snapshot: ProfileSnapshot): void {
-    mkdirSync(runDir(this.options.pawsRoot, runId), { recursive: true, mode: 0o700 });
-    writeFileSync(this.profileFile(runId), JSON.stringify(snapshot), { mode: 0o600 });
   }
 
   async applyAgentSettingsToWaiting(): Promise<number> {
@@ -13174,7 +13147,7 @@ function brokenRuleOf(report: string | undefined): string | undefined {
 type ProfileRole = "implementer" | "reviewer";
 type ProfileLabels = Partial<Record<ProfileRole, string>>;
 
-/** What a run saved about its agents: in `run_profile`, and in `agent-profile.json` for the dashboard. */
+/** What a run saved about its agents, in `run_profile`. */
 type ProfileSnapshot = {
   profiles: AgentProfiles;
   profileLabels?: ProfileLabels;
