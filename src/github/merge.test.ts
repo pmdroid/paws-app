@@ -14,6 +14,7 @@ import { pushDenial } from "./push";
 import { PushOutageError, isPushOutage, pushOutageCause } from "./transport";
 import {
   GitCommandError,
+  GitHubHttpError,
   INSTALLATION_PERMISSIONS,
   NothingToPublishError,
   type GitExec,
@@ -492,6 +493,32 @@ describe("merge lane: read facts, rebase, squash with the expected head", () => 
       expect(result).toMatchObject({ merged: false, outcome: "sha_moved", head });
       expect(merges).toBe(1);
       expect(shas).toEqual([head]);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  test("a rate-limited squash throws GitHub's error for the merge job to wait, not an unknown outcome", async () => {
+    const repo = await oneClone();
+    try {
+      await commitFile(repo.work, "file.txt", "one\n");
+      let merges = 0;
+      const client = mergingClient(repo.bare, [], () => {
+        merges += 1;
+        throw new GitHubHttpError({
+          status: 403,
+          body: { message: "API rate limit exceeded for installation ID 2" },
+          rateLimitResetAt: 1_800_000_000_000,
+        });
+      });
+      const head = await revParse(repo.work, "HEAD");
+      const failure = await squashPull(
+        lane(repo, client, 8),
+        { head, base: await remoteBranch(repo.bare, "main") },
+        "accepted",
+      ).catch((error: unknown) => error);
+      expect(failure).toMatchObject({ status: 403, rateLimitResetAt: 1_800_000_000_000 });
+      expect(merges).toBe(1);
     } finally {
       await repo.cleanup();
     }

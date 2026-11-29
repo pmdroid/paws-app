@@ -23,40 +23,47 @@ const { privateKey } = generateKeyPairSync("rsa", {
 const RESET_AT = Math.ceil((Date.now() + 20 * 60_000) / 1000) * 1000;
 const SPENT = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(RESET_AT / 1000) };
 
-test("a merge GitHub rate-limits waits for the reset without spending attempts, then merges", async () => {
-  const run = await delegate(SPENT, 12);
-  try {
-    const clock = new Date(RESET_AT).toISOString().slice(11, 16);
-    let checked = 0;
-    await run.until(
-      async () => (await stateOfPg(run.db, "ENG-11")) === "merged",
-      async () => {
-        if (run.injected === checked) return;
-        checked = run.injected;
-        const merge = (await listJobs(run.db)).find(
-          (job) => job.queue === JOB_KIND.merge && job.status === "pending",
-        );
-        expect(merge, await run.detail()).toMatchObject({
-          attempts: 0,
-          payload: {
-            mergeWait: {
-              reason: "rate_limit",
-              message: `Waiting for GitHub's API rate limit to reset at ${clock} UTC`,
+test.each([
+  ["a branch read", "/git/ref/heads/", 12],
+  ["the squash", "/merge", 3],
+] as const)(
+  "%s GitHub rate-limits waits for the reset without spending attempts, then merges",
+  async (_, target, times) => {
+    const run = await delegate(SPENT, times, target);
+    try {
+      const clock = new Date(RESET_AT).toISOString().slice(11, 16);
+      let checked = 0;
+      await run.until(
+        async () => (await stateOfPg(run.db, "ENG-11")) === "merged",
+        async () => {
+          if (run.injected === checked) return;
+          checked = run.injected;
+          const merge = (await listJobs(run.db)).find(
+            (job) => job.queue === JOB_KIND.merge && job.status === "pending",
+          );
+          expect(merge, await run.detail()).toMatchObject({
+            attempts: 0,
+            payload: {
+              mergeWait: {
+                reason: "rate_limit",
+                message: `Waiting for GitHub's API rate limit to reset at ${clock} UTC`,
+              },
             },
-          },
-        });
-        expect(merge!.runAt).toBeGreaterThanOrEqual(RESET_AT + 30_000);
-        expect(merge!.runAt).toBeLessThan(RESET_AT + 90_000);
-        await pendingMerge(run.db, { runAt: 0 });
-      },
-    );
-    expect(run.injected).toBe(12);
-    expect(run.progress("error"), await run.detail()).toEqual([]);
-    expect(run.progress("elicitation"), await run.detail()).toEqual([]);
-  } finally {
-    await run.cleanup();
-  }
-}, 150_000);
+          });
+          expect(merge!.runAt).toBeGreaterThanOrEqual(RESET_AT + 30_000);
+          expect(merge!.runAt).toBeLessThan(RESET_AT + 90_000);
+          await pendingMerge(run.db, { runAt: 0 });
+        },
+      );
+      expect(run.injected).toBe(times);
+      expect(run.progress("error"), await run.detail()).toEqual([]);
+      expect(run.progress("elicitation"), await run.detail()).toEqual([]);
+    } finally {
+      await run.cleanup();
+    }
+  },
+  150_000,
+);
 
 test("ten merge failures that are not a spent rate limit still fail the item", async () => {
   const run = await delegate({ ...SPENT, "x-ratelimit-remaining": "40" }, Infinity);
@@ -73,7 +80,11 @@ test("ten merge failures that are not a spent rate limit still fail the item", a
   }
 }, 150_000);
 
-async function delegate(headers: Record<string, string>, times: number) {
+async function delegate(
+  headers: Record<string, string>,
+  times: number,
+  target = "/git/ref/heads/",
+) {
   const layout = await repoLayout("paws-merge-rate-limit-");
   const tracker = createFakeTracker([
     {
@@ -116,7 +127,7 @@ async function delegate(headers: Record<string, string>, times: number) {
         async request(req) {
           if (
             remaining > 0 &&
-            req.path.includes("/git/ref/heads/") &&
+            req.path.includes(target) &&
             (await stateOfPg(db, "ENG-11")) === "merge_queue"
           ) {
             remaining -= 1;

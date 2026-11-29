@@ -36,6 +36,7 @@ import {
   rebaseOntoMain,
   squashPull,
   SquashServerError,
+  githubRateLimitResetAt,
   updateBranchOnGitHub,
   type GitExec,
   type GitHubBinding,
@@ -389,7 +390,10 @@ export async function advanceMerge(
         { head, base: facts.base },
         published.summary,
       ).catch(async (error: unknown) => {
-        if (error instanceof SquashServerError)
+        if (
+          error instanceof SquashServerError ||
+          githubRateLimitResetAt(error, caps.now()) !== null
+        )
           await store.run((q) => endMergeCallSteps(q, item.id));
         throw error;
       });
