@@ -2,6 +2,7 @@ import {
   alertFactsSteps,
   closeoutTestFailuresSteps,
   closeoutTestPassesSteps,
+  failureOccurrencesSteps,
   inboxBacklogSteps,
   mergeStallFactsSteps,
   metricMinutesSteps,
@@ -12,6 +13,7 @@ import {
   type CloseoutTestPass,
   type Db,
   type MergeStallFacts,
+  type FailureOccurrence,
   type OrphanedBlockerRow,
   type QuotaExhaustionFacts,
 } from "../db";
@@ -36,6 +38,8 @@ export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
 export const MERGE_STALL_CRITICAL_MS = 2 * 60 * MINUTE_MS;
+export const SHARED_CAUSE_WINDOW_MS = 10 * MINUTE_MS;
+export const SHARED_CAUSE_QUIET_MS = 30 * MINUTE_MS;
 const QUOTA_CRITICAL_MS = 24 * 60 * MINUTE_MS;
 
 export type AlertSeverity = "critical" | "warning" | "info";
@@ -348,6 +352,63 @@ export function sharedCheckFailures(
   return alerts;
 }
 
+export function normalizeFailure(text: string): string {
+  return text
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")
+    .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "<id>")
+    .replace(/\b[A-Z][A-Z0-9]*-\d+\b/g, "<id>")
+    .replace(/(?:[~.]{0,2}\/|\b[\w.-]+\/)[^\s'"`:,;()]*/g, "<path>")
+    .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b/gi, "<sha>")
+    .replace(/\d+/g, "#")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function liveEpisodes(rows: readonly FailureOccurrence[], now: number) {
+  const groups = new Map<string, FailureOccurrence[]>();
+  for (const row of [...rows].sort((a, b) => a.at - b.at)) {
+    const key = normalizeFailure(row.text);
+    const group = groups.get(key) ?? [];
+    const quiet = group.length > 0 && row.at - group.at(-1)!.at > SHARED_CAUSE_QUIET_MS;
+    groups.set(key, [...(quiet ? [] : group), row]);
+  }
+  return [...groups].filter(([, group]) => now - group.at(-1)!.at < SHARED_CAUSE_QUIET_MS);
+}
+
+function sharedFailureCauses(rows: readonly FailureOccurrence[], now: number): Alert[] {
+  const alerts: Alert[] = [];
+  for (const [error, group] of liveEpisodes(rows, now)) {
+    const close = (a: FailureOccurrence) =>
+      group.some((b) => a.itemId !== b.itemId && Math.abs(a.at - b.at) <= SHARED_CAUSE_WINDOW_MS);
+    if (!group.some(close)) continue;
+    const items = [...new Set(group.map((row) => row.identifier))];
+    const more = items.length - 5;
+    const listed = `${items.slice(0, 5).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+    const common = (["account", "profile", "runner"] as const).flatMap((trait) => {
+      const value = group[0]![trait];
+      if (!value || group.some((row) => row[trait] !== value)) return [];
+      return [`${trait === "account" ? "agent account" : trait} ${value}`];
+    });
+    alerts.push({
+      id: `shared_failure_cause:${Bun.hash(error).toString(16)}`,
+      severity: "warning",
+      title: `One error failed or stopped ${items.length} items: ${listed}`,
+      detail: `${error.slice(0, 500).replace(/[^.!?]$/, "$&.")}${common.length > 0 ? ` They share ${common.join(", ")}.` : ""}`,
+      since: group[0]!.at,
+      count: items.length,
+    });
+  }
+  return alerts;
+}
+
+async function failureOccurrences(db: Db, now: number): Promise<FailureOccurrence[]> {
+  for (let since = now - SHARED_FAILURE_WINDOW_MS; ; since -= SHARED_FAILURE_WINDOW_MS) {
+    const rows = await db.run((q) => failureOccurrencesSteps(q, since));
+    const episodes = liveEpisodes(rows, now);
+    if (!episodes.some(([, group]) => group[0]!.at - since <= SHARED_CAUSE_QUIET_MS)) return rows;
+  }
+}
+
 export async function readAlerts(
   db: Db,
   now = Date.now(),
@@ -372,6 +433,7 @@ export async function readAlerts(
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
+  const causes = await failureOccurrences(db, now);
   const files = new Set(failureGroups(failures, now).map((group) => group.file));
   const passes = await db.run((q) =>
     closeoutTestPassesSteps(
@@ -391,6 +453,7 @@ export async function readAlerts(
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),
     ...sharedCheckFailures(failures, passes, now),
+    ...sharedFailureCauses(causes, now),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),
   ].sort((a, b) => b.since - a.since);
 }

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import {
   agentQuotaExhausted,
   orphanedBlockers,
@@ -515,4 +516,88 @@ test("readAlerts raises agent_quota_exhausted until the account's quota row clea
   ]);
   await seed(db, (q) => q.orm.update(q.t.agentAccountHealth).set({ state: "ok" }));
   expect(await ids(db)).toEqual([]);
+});
+
+const PREPARATION =
+  "Agent preparation failed after 3 retries.\nimplementer preparation failed: claude (default model) did not report a concrete session model";
+
+async function preparationFailure(db: Db, id: string, at: number, how: string) {
+  const [runId, shared] = [`run-${id}`, { workspaceId: "ws-1", runnerId: "runner-1" }];
+  const snapshot = { profiles: { implementer: { agent: "claude", model: null } } };
+  const lease = { generation: 1, runnerFence: 0, leaseUntil: at };
+  await db.run((q) => insertWorkItemSteps(q, id));
+  await seed(
+    db,
+    (q) => q.orm.update(q.t.workItem).set({ currentRunId: runId }).where(eq(q.t.workItem.id, id)),
+    (q) =>
+      q.orm.insert(q.t.workItemEvent).values({
+        ...{ itemId: id, version: 1, at, fromState: "running", toState: "failed" },
+        ...(how === "stopped" ? { event: "answer_stopped" } : { event: "run_failed" }),
+        reason: "run_error",
+      }),
+    (q) => q.orm.insert(q.t.runProfile).values({ runId, snapshot, updatedAt: at }),
+    (q) => q.orm.insert(q.t.runnerWork).values({ ...shared, ...lease, runId, commandId: id }),
+    (q) =>
+      q.orm.insert(q.t.runnerCommandAccount).values({
+        ...{ ...shared, commandId: id, agent: "claude", accountId: "acct-1" },
+        ...{ bindingId: "binding-1", named: 1, recordedAt: at },
+      }),
+    (q) =>
+      ["fail", "closed", "stopped"].includes(how)
+        ? q.orm.insert(q.t.outbox).values({
+            ...{ target: "linear", op: "activity", payload: { body: `Closed: ${PREPARATION}` } },
+            ...{ idempotencyKey: `${how === "fail" ? "fail" : "closed"}:${id}:3`, createdAt: at },
+          })
+        : q.orm.insert(q.t.question).values({
+            ...{ id, itemId: id, runId, sessionId: id, body: PREPARATION, status: "open" },
+            ...(how === "budget"
+              ? { kind: "closeout-help", reason: "budget_spent" }
+              : { kind: how }),
+            createdAt: at,
+          }),
+  );
+}
+
+async function sharedCauses(db: Db, now: number) {
+  return (await readAlerts(db, now)).filter((alert) => alert.id.startsWith("shared_failure"));
+}
+
+test("shared_failure_cause raises one alert for three items with one preparation error", async () => {
+  const db = await store();
+  const runner = { id: "runner-1", ownerUserId: "u", name: "Astra", status: "active" };
+  const account = { id: "acct-1", agent: "claude", label: "Team", updatedAt: 0 };
+  const at = { workspaceId: "ws-1", createdAt: 0 };
+  await seed(
+    db,
+    (q) => q.orm.insert(q.t.runner).values({ ...at, ...runner }),
+    (q) => q.orm.insert(q.t.agentAccount).values({ ...at, ...account }),
+  );
+  await preparationFailure(db, "PAS-1", NOW - 9 * MINUTE, "closeout-help");
+  expect(await sharedCauses(db, NOW)).toEqual([]);
+  await preparationFailure(db, "PAS-4", NOW - 8 * MINUTE, "stopped");
+  await preparationFailure(db, "PAS-5", NOW - 7 * MINUTE, "time-limit");
+  await preparationFailure(db, "PAS-6", NOW - 6 * MINUTE, "budget");
+  expect(await sharedCauses(db, NOW)).toEqual([]);
+  await preparationFailure(db, "PAS-2", NOW - 5 * MINUTE, "closed");
+  await preparationFailure(db, "PAS-3", NOW - MINUTE, "runner-wait");
+  const alerts = await sharedCauses(db, NOW);
+  expect(alerts).toMatchObject([{ severity: "warning", count: 3, since: NOW - 9 * MINUTE }]);
+  expect(alerts[0]!.title).toBe("One error failed or stopped 3 items: PAS-1, PAS-2, PAS-3");
+  expect(alerts[0]!.detail).toBe(
+    "Agent preparation failed after # retries. implementer preparation failed: claude (default model) did not report a concrete session model. They share agent account Team, profile claude, runner Astra.",
+  );
+  expect(await sharedCauses(db, NOW + 29 * MINUTE)).toEqual([]);
+});
+
+test("shared_failure_cause stays while the error recurs for more than a day", async () => {
+  const db = await store();
+  await preparationFailure(db, "PAS-1", NOW - 25 * 60 * MINUTE, "fail");
+  await preparationFailure(db, "PAS-2", NOW - 25 * 60 * MINUTE, "fail");
+  const ask = (i: number) => (q: Q) =>
+    q.orm.insert(q.t.question).values({
+      ...{ id: `q-${i}`, itemId: "PAS-1", sessionId: `q-${i}`, kind: "runner-wait" },
+      ...{ body: PREPARATION, status: "answered", createdAt: NOW - i * 25 * MINUTE },
+    });
+  await seed(db, ...Array.from({ length: 60 }, (_, i) => ask(i)));
+  expect(await sharedCauses(db, NOW)).toMatchObject([{ count: 2, since: NOW - 25 * 60 * MINUTE }]);
 });
