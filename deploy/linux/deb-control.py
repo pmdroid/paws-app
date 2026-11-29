@@ -142,24 +142,26 @@ def configure_user_namespaces(root=pathlib.Path("/"), command=None):
 
 def configure():
     docker = installer.docker_access_choice()
+    applying = installer.applying_configure()
     try:
         bind_node_exporter()
     except (OSError, ValueError) as error:
         print(json.dumps({"event": "node_exporter_skipped", "reason": " ".join(str(error).split())[:300]}), file=sys.stderr)
-    if installer.active_executions():
-        print(json.dumps(installer.defer_configure(docker)))
-        return
     journal = installer.Journal()
     arguments = SimpleNamespace(**{name: str(ROOT / filename) for name, filename in (("manifest", "manifest.json"), ("artifact", "artifact.tar"))})
     with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:
         with journal.phase("verify"):
             manifest, artifact, fingerprint = installer.release.verify_release(arguments, pathlib.Path(temporary))
+        defer = lambda: installer.defer_configure(docker, manifest["version"])
+        if installer.active_executions():
+            print(json.dumps(defer()))
+            return
         if not RESTART.exists():
             installer.write_atomic(RESTART, json.dumps(active_services()).encode(), 0o600)
         # The release goes in place and the agents install beside the current ones while the runner keeps
         # running; a failure stops here, naming the agent, with the runner, its release and agents unchanged.
         # install() stops the runner only to switch `current`.
-        installed, agents = installer.install(manifest, artifact, fingerprint, reinstall=True, prepare=lambda: installer.prepare_agents(artifact), journal=journal, defer=lambda: installer.defer_configure(docker))
+        installed, agents = installer.install(manifest, artifact, fingerprint, reinstall=True, prepare=lambda: installer.prepare_agents(artifact), journal=journal, defer=defer)
         if installed.get("pending"):
             print(json.dumps(installed))
             return
@@ -169,7 +171,7 @@ def configure():
         installed["linger"] = installer.configure_agent_linger()
         configure_user_namespaces()
     restore()
-    installer.pending_configure().unlink(missing_ok=True)
+    installer.clear_pending_configure(applying)
     journal.end("stop-to-start")
     # Agent versions sent from the Runners page install through this path unit (install.py agent-requests).
     installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-agents.path"])
