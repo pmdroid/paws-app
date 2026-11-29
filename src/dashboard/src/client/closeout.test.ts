@@ -155,6 +155,10 @@ describe("closeout checks", () => {
     expect(testSelectionText({ ...full, reasons: ["a changed", "b changed", "c changed"] })).toBe(
       "Ran the full suite: a changed, and 2 more",
     );
+    expect(testSelectionText({ ...full, head: "bbbbbbb" })).toContain("at abc..bbbbbbb");
+    expect(
+      testSelectionText({ ...full, mode: "selected", selectedBy: "direct", head: "bbbbbbb" }),
+    ).toContain("direct tests at abc..bbbbbbb");
     expect(testSelectionText({ ...full, reasons: [] })).toBe("");
     expect(testSelectionText(undefined)).toBe("");
     expect(
