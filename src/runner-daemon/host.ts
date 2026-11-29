@@ -5,8 +5,10 @@ import {
   RunnerHostStatusSchema,
   miseVersionFromOutput,
   releaseVersionFromPath,
+  runnerReleaseAtLeast,
   type RunnerHostStatus,
   type RunnerStrayProcess,
+  type RunnerVersion,
 } from "../runner-protocol";
 
 export type RunnerHostSamplerOptions = {
@@ -20,7 +22,7 @@ export type RunnerHostSamplerOptions = {
   /** The runner process. Processes of its user outside its tree are reported as strays. */
   rootPid?: number;
   uid?: number;
-  pendingConfigure?: string;
+  packageManifest?: string;
 };
 
 type CpuTicks = { idle: number; total: number };
@@ -67,12 +69,17 @@ export function createRunnerHostSampler(options: RunnerHostSamplerOptions) {
         attempt(() => join(dirname(realpathSync(options.executable ?? process.execPath)), "mise")),
     );
     sample.strayProcesses = attempt(strays);
-    const pending =
-      options.pendingConfigure ?? "/var/lib/paws-runner-install/configure-pending.json";
-    if (existsSync(pending))
-      sample.upgradingTo = attempt(
-        () => (JSON.parse(readFileSync(pending, "utf8")) as { version?: unknown }).version,
-      );
+    const manifest = options.packageManifest ?? "/usr/lib/paws-runner-package/manifest.json";
+    const packaged = existsSync(manifest)
+      ? attempt(() => (JSON.parse(readFileSync(manifest, "utf8")) as { version?: unknown }).version)
+      : undefined;
+    if (
+      version &&
+      typeof packaged === "string" &&
+      packaged !== version &&
+      runnerReleaseAtLeast(packaged, version.split(".").map(Number) as unknown as RunnerVersion)
+    )
+      sample.upgradingTo = packaged;
     const kept: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(sample)) {
       const field = RunnerHostStatusSchema.shape[name as keyof typeof RunnerHostStatusSchema.shape];

@@ -408,24 +408,45 @@ test("mise versions come only from calendar version output", () => {
   expect(miseVersionFromOutput("")).toBeNull();
 });
 
-test("the host sampler reports the version a pending configure names", () => {
+test("the host sampler reports a packaged release newer than the running one", () => {
   const root = temporary();
-  const pendingConfigure = join(root, "configure-pending.json");
-  const sampleHost = createRunnerHostSampler({ workRoot: root, pendingConfigure });
-  expect(sampleHost().upgradingTo).toBeUndefined();
-  writeFileSync(pendingConfigure, JSON.stringify({ docker: "", version: "1.4.1" }));
-  expect(sampleHost().upgradingTo).toBe("1.4.1");
-  writeFileSync(pendingConfigure, JSON.stringify({ docker: "" }));
+  const release = join(root, "releases", "1.4.0", "bin");
+  mkdirSync(release, { recursive: true });
+  writeFileSync(join(release, "paws-runner"), "");
+  const packageManifest = join(root, "manifest.json");
+  const sampleHost = createRunnerHostSampler({
+    workRoot: root,
+    executable: join(release, "paws-runner"),
+    packageManifest,
+  });
   expect(sampleHost()).not.toHaveProperty("upgradingTo");
-  writeFileSync(pendingConfigure, "{");
+  for (const [manifest, upgradingTo] of [
+    [{ version: "1.4.1" }, "1.4.1"],
+    [{ version: "1.4.0" }, undefined],
+    [{ version: "1.3.9" }, undefined],
+    [{ version: "next" }, undefined],
+    [{}, undefined],
+  ] as const) {
+    writeFileSync(packageManifest, JSON.stringify(manifest));
+    expect(sampleHost().upgradingTo).toBe(upgradingTo);
+  }
+  writeFileSync(packageManifest, "{");
   expect(sampleHost()).not.toHaveProperty("upgradingTo");
+  writeFileSync(packageManifest, JSON.stringify({ version: "1.4.1" }));
+  expect(
+    createRunnerHostSampler({
+      workRoot: root,
+      executable: join(root, "missing"),
+      packageManifest,
+    })(),
+  ).not.toHaveProperty("upgradingTo");
 });
 
 test("the host sampler omits fields it cannot read", () => {
   const root = temporary();
   const sampleHost = createRunnerHostSampler({
     workRoot: join(root, "missing"),
-    pendingConfigure: join(root, "missing"),
+    packageManifest: join(root, "missing"),
     procRoot: join(root, "missing"),
     osRelease: join(root, "missing"),
     executable: join(root, "missing"),
