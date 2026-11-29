@@ -30,6 +30,7 @@ import {
   deleteCancelledLinearTurnSteps,
   enqueueJobOnce,
   enqueueOutboxOnceSteps,
+  usageLimitLine,
   ensureLinearSessionSteps,
   gatherLinearComments,
   getConversationSteps,
@@ -9110,7 +9111,9 @@ export class Orchestrator {
             sessionId,
             kind: "thought",
             body: reason
-              ? `Queued. ${reason.text}. Paws starts ${name} once a runner can take it.`
+              ? reason.kind === "quota"
+                ? `Queued. ${usageLimitLine(reason.agent ?? "the agent", reason.until ?? null)}. Paws starts ${name} when the quota is back or a runner can take it.`
+                : `Queued. ${reason.text}. Paws starts ${name} once a runner can take it.`
               : `${position ? queueLine(position) : "Queued: every runner slot is busy."} Paws starts ${name} when a slot frees.`,
           },
           now,
