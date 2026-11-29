@@ -5,6 +5,7 @@ import {
   failureOccurrencesSteps,
   inboxBacklogSteps,
   mergeStallFactsSteps,
+  mergedPathsSinceSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
   quotaExhaustionFactsSteps,
@@ -14,6 +15,7 @@ import {
   type Db,
   type MergeStallFacts,
   type FailureOccurrence,
+  type MergedPaths,
   type OrphanedBlockerRow,
   type QuotaExhaustionFacts,
 } from "../db";
@@ -326,12 +328,14 @@ export function sharedCheckFailures(
   rows: readonly CloseoutTestFailureRow[],
   passes: readonly CloseoutTestPass[],
   now: number,
+  merges: readonly MergedPaths[] = [],
 ): Alert[] {
   const alerts: Alert[] = [];
   for (const { file, name, items, bases } of failureGroups(rows, now)) {
     const last = Math.max(...items.values());
     if (passes.some((pass) => pass.file === file && pass.at > last && !bases.has(pass.base)))
       continue;
+    if (merges.some((merge) => merge.at > last && merge.paths.includes(file))) continue;
     const ordered = [...items].sort((a, b) => b[1] - a[1]).map(([identifier]) => identifier);
     const listed = ordered.slice(0, 5);
     const more = ordered.length - listed.length;
@@ -343,8 +347,8 @@ export function sharedCheckFailures(
     alerts.push({
       id: `shared_check_failure:${file}:${name}`,
       severity: "warning",
-      title: `${test} fails Closeout for ${named}: likely broken on main, fix it in its own issue`,
-      detail: `${test} failed Closeout for ${items.size} items in the last ${SHARED_FAILURE_WINDOW_MS / (60 * MINUTE_MS)} hours, and none of them changed ${file}.`,
+      title: `${test} failed Closeout for ${named}, which didn't change it`,
+      detail: `${test} failed Closeout for ${items.size} items in the last ${SHARED_FAILURE_WINDOW_MS / (60 * MINUTE_MS)} hours. Check it on main: if it fails there, main is broken; if it passes, it is slow or flaky under load. Either way, fix it in its own issue.`,
       since: Math.min(...items.values()),
       count: items.size,
     });
@@ -442,6 +446,9 @@ export async function readAlerts(
       [...files].map((file) => ({ file, needle: sharedFailureNeedle(file) })),
     ),
   );
+  const fixes = files.size
+    ? await db.run((q) => mergedPathsSinceSteps(q, now - SHARED_FAILURE_WINDOW_MS))
+    : [];
   return [
     ...runnerHttp4xx(metrics),
     ...repeatedFailures(facts.jobs),
@@ -452,7 +459,7 @@ export async function readAlerts(
     ...orphanedBlockers(orphans, now),
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),
-    ...sharedCheckFailures(failures, passes, now),
+    ...sharedCheckFailures(failures, passes, now, fixes),
     ...sharedFailureCauses(causes, now),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),
   ].sort((a, b) => b.since - a.since);

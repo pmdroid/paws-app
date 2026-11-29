@@ -108,6 +108,25 @@ function* candidatePathsAtSteps(q: Q, itemId: string, head: string | null, at: n
   return row ? (JSON.parse(row.paths) as string[]) : [];
 }
 
+export type MergedPaths = { at: number; paths: string[] };
+
+export function* mergedPathsSinceSteps(q: Q, since: number): Steps<MergedPaths[]> {
+  const { remoteMergeFact } = q.t;
+  const merges = yield* q.all(
+    q.orm
+      .select({ itemId: remoteMergeFact.itemId, at: remoteMergeFact.confirmedAt })
+      .from(remoteMergeFact)
+      .where(gt(remoteMergeFact.confirmedAt, since)),
+  );
+  const found: MergedPaths[] = [];
+  for (const merge of merges)
+    found.push({
+      at: merge.at,
+      paths: yield* candidatePathsAtSteps(q, merge.itemId, null, merge.at),
+    });
+  return found;
+}
+
 /** Lower-case `owner/repo`, the key hot files and the scheduler compare repositories by. */
 export function repositoryKey(owner: string, repo: string): string {
   return `${owner}/${repo}`.toLowerCase();
