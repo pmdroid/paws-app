@@ -6,6 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { assertSafeSegment, runAgent } from "../acp";
 import type { AgentLaunch } from "./agents";
+import { helperProfile } from "./task-classifier";
 
 export function repositoryAnswer(
   answer: string,
@@ -77,11 +78,12 @@ export async function interpretRepositoryAnswer(options: {
       accessibleCandidates: names,
     }),
   ].join("\n\n");
+  const profile = helperProfile(options.profile);
   const launched = options.agentRunner
     ? {}
     : options.launch({
         role: "implementer",
-        profile: options.profile,
+        profile,
         purpose: "select_repository",
         itemId: options.itemId,
         worktree: workspace,
@@ -91,7 +93,7 @@ export async function interpretRepositoryAnswer(options: {
   const result = await (options.agentRunner ?? runAgent)({
     ...launched,
     role: "implementer",
-    profile: options.profile,
+    profile,
     itemId: options.itemId,
     runId: "repository-selection",
     worktreePath: workspace,

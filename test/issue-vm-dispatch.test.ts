@@ -158,59 +158,71 @@ const spendSettings = (db: Db, changes: Partial<IssueVmSpendSettings>) =>
     }),
   );
 
-test("a cloud provider without a snapshot name is not used, so the item runs on a normal runner", async () => {
+test("a cloud provider without an hourly price is not used, so the item runs on a normal runner", async () => {
   const db = await world();
-  await spendSettings(db, { boatHourlyUsd: 1, instaboxHourlyUsd: 1, boatSnapshot: "paws-base" });
+  await spendSettings(db, {
+    boatHourlyUsd: 1,
+    boatSnapshot: "paws-base",
+    instaboxSnapshot: "snap",
+  });
   const drivers = { host: createFakeIssueVmDriver(), instabox: createFakeIssueVmDriver() };
   expect(await tick(db, drivers)).toEqual(["PAS-1"]);
   expect(await vms(db)).toEqual([]);
 });
 
-test("with a boat key, hourly price and snapshot, an item creates a boat issue VM and runs on it", async () => {
-  const db = await world();
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: "owner", linearUserId: "owner", name: "Owner", email: "o@example.invalid" }),
-    (q) =>
-      q.orm.insert(q.t.workspaceMember).values({
-        workspaceId: "ws",
-        userId: "owner",
-        role: "member",
-        source: "linear",
-        active: 1,
-        checkedAt: 0,
-      }),
-  );
-  await spendSettings(db, {
-    boatHourlyUsd: 1,
-    instaboxHourlyUsd: 1,
-    boatSnapshot: "paws-base",
-    instaboxSnapshot: "snap",
-  });
-  const options = cloud();
-  const drivers = createIssueVmDrivers(db, undefined, options);
-  const sweep = createIssueVmSweep(db, { drivers });
-  expect(await tick(db, drivers)).toEqual([]);
-  expect(await listItemHolds(db)).toEqual(hold("Waiting for its issue VM to be created"));
-  await sweep();
-  const [vm, ...others] = await vms(db);
-  expect(others).toEqual([]);
-  const name = `paws-${vm!.id.toLowerCase()}`;
-  expect(vm).toMatchObject({ provider: "boat", state: "awake", runnerId: `runner-${name}` });
-  expect(options.boat.sandboxes.get(name)).toMatchObject({ from: "paws-base", state: "ready" });
-  expect((vm as IssueVm & { providerVmId: string }).providerVmId).toBe(
-    options.boat.sandboxes.get(name)!.id,
-  );
-  const enrollments = await db.run((q) => q.all(q.orm.select().from(q.t.runnerEnrollment)));
-  expect(enrollments.map((row) => [row.issueVmId, row.userId])).toEqual([[vm!.id, "owner"]]);
+test.each([
+  ["and snapshot", "paws-base"],
+  ["and no snapshot", null],
+])(
+  "with a boat key, hourly price %s, an item creates a boat issue VM and runs on it",
+  async (_, boatSnapshot) => {
+    const db = await world();
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.workspaceUser).values({
+          id: "owner",
+          linearUserId: "owner",
+          name: "Owner",
+          email: "o@example.invalid",
+        }),
+      (q) =>
+        q.orm.insert(q.t.workspaceMember).values({
+          workspaceId: "ws",
+          userId: "owner",
+          role: "member",
+          source: "linear",
+          active: 1,
+          checkedAt: 0,
+        }),
+    );
+    await spendSettings(db, {
+      boatHourlyUsd: 1,
+      instaboxHourlyUsd: 1,
+      boatSnapshot,
+    });
+    const options = cloud();
+    const drivers = createIssueVmDrivers(db, undefined, options);
+    const sweep = createIssueVmSweep(db, { drivers });
+    expect(await tick(db, drivers)).toEqual([]);
+    expect(await listItemHolds(db)).toEqual(hold("Waiting for its issue VM to be created"));
+    await sweep();
+    const [vm, ...others] = await vms(db);
+    expect(others).toEqual([]);
+    const name = `paws-${vm!.id.toLowerCase()}`;
+    expect(vm).toMatchObject({ provider: "boat", state: "awake", runnerId: `runner-${name}` });
+    expect(options.boat.sandboxes.get(name)).toMatchObject({ from: boatSnapshot, state: "ready" });
+    expect((vm as IssueVm & { providerVmId: string }).providerVmId).toBe(
+      options.boat.sandboxes.get(name)!.id,
+    );
+    const enrollments = await db.run((q) => q.all(q.orm.select().from(q.t.runnerEnrollment)));
+    expect(enrollments.map((row) => [row.issueVmId, row.userId])).toEqual([[vm!.id, "owner"]]);
 
-  expect(await tick(db, drivers)).toEqual(["PAS-1"]);
-  const placed = await db.run((q) => schedulerRunnerSlotsSteps(q, Date.now()));
-  expect(placed.map((row) => row.runnerId)).toEqual([`runner-${name}`]);
-});
+    expect(await tick(db, drivers)).toEqual(["PAS-1"]);
+    const placed = await db.run((q) => schedulerRunnerSlotsSteps(q, Date.now()));
+    expect(placed.map((row) => row.runnerId)).toEqual([`runner-${name}`]);
+  },
+);
 
 test("an item whose owner is over their issue VM budget waits with the reason", async () => {
   const db = await world();
@@ -230,7 +242,7 @@ test("an item whose owner is over their issue VM budget waits with the reason", 
   expect(await listItemHolds(db)).toEqual(
     hold("Waiting for an issue VM: its owner already has 2 of 2"),
   );
-  expect((await vms(db)).map((vm) => vm.itemId)).toEqual(["PAS-8", "PAS-9"]);
+  expect((await vms(db)).map((vm) => vm.itemId).sort()).toEqual(["PAS-8", "PAS-9"]);
 });
 
 test("with every configured VM host paused or offline, the item waits instead of running elsewhere", async () => {

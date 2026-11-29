@@ -45,6 +45,8 @@ For each pattern:
 - Give one testable success condition that would show the change worked, such as a regression test, a probe or an observed workflow result.
 - If the digest lists an existing improvement or filed issue for the same problem, name it as related work to reuse instead of proposing a duplicate. It is a candidate or context only: a filed issue, a merged pull request or a pattern going quiet does not prove the problem is fixed.
 
+Also read the digest's closeout and waits blocks for recurring throughput patterns: the checks and test files that take the most time; broad test runs and what triggered them; a test or proof that fails for several unrelated items (propose fixing it in its own issue); and the hot files and blockers that held other items longest, including orphaned blockers. Propose one concrete change for each, such as moving a file out of a full-suite trigger, narrowing a proof, replacing polling with completion signals, splitting a slow file, adding a parallel_files entry or reordering a dependency.
+
 Include up to {{worked_well}} observations about what worked well, each with its evidence.
 
 You only propose changes. You cannot file, link or delegate issues, and you cannot declare work verified.
@@ -436,6 +438,59 @@ export function sampleRetroDigest(): RetroDigest {
       transitionGaps: [],
       unknownIntervals: [],
       unavailable: [],
+    },
+    closeout: {
+      label: "stored_closeout_steps",
+      omitted: 0,
+      windows: [
+        {
+          repository: SAMPLE_REPOSITORY,
+          checks: [
+            {
+              step: "test",
+              runs: 3,
+              medianMs: 600_000,
+              p90Ms: 1_500_000,
+              totalMs: 2_700_000,
+              timeouts: 0,
+              failures: 1,
+            },
+          ],
+          broadTests: [
+            {
+              identifier: "SAMPLE-2",
+              step: "test",
+              durationMs: 1_500_000,
+              selectionMode: "full",
+              selectedCount: 400,
+              reasons: ["Synthetic reason: package.json changed."],
+            },
+          ],
+        },
+      ],
+    },
+    waits: {
+      label: "stored_hold_intervals",
+      omitted: 0,
+      windows: [
+        {
+          repository: SAMPLE_REPOSITORY,
+          reasons: [
+            { reason: "overlap", itemHours: 2.5, items: 1, evidenceIds: ["sample-SAMPLE-2"] },
+          ],
+          hotFiles: [
+            {
+              file: "src/sample/shared.ts",
+              itemHours: 2.5,
+              holders: ["SAMPLE-1"],
+              held: ["SAMPLE-2"],
+              evidenceIds: ["sample-SAMPLE-2"],
+            },
+          ],
+          blockers: [],
+          orphanedBlockers: [],
+        },
+      ],
     },
   };
 }

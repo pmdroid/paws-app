@@ -328,7 +328,10 @@ test("an admin sees spend against the limit and saves the limit and prices", asy
 
 test("an admin saves the snapshot each cloud provider starts issue VMs from", async () => {
   const root = await mount();
-  expect(root.textContent).toContain("No cloud issue VMs until a snapshot is set");
+  expect(root.textContent).toContain(
+    "Optional: issue VMs start faster from a snapshot; without one each VM installs the runner first, which takes a few minutes.",
+  );
+  expect(root.textContent).not.toContain("No cloud issue VMs until a snapshot is set");
   type(root, "#issue-vm-snapshot-boat", " paws-base ");
   await submit(root, "[data-snapshots]");
   expect(calls.find((call) => call.path.endsWith("/spend") && call.method === "PUT")?.body).toEqual(

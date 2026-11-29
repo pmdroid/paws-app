@@ -9,6 +9,8 @@ import {
   listJobs,
   recordAccountObservationSteps,
   resumeAccountHealthNowSteps,
+  saveProviderUsageSteps,
+  staleProviderUsageSteps,
   type AccountObservation,
   type Db,
 } from "../src/db";
@@ -156,6 +158,63 @@ describePglite((connect) => {
     });
     expect(await runAt(claude)).toBe(NOW + 60_000);
     expect(await runAt(codex)).toBe(NOW + USAGE_LIMIT_RETRY_MS);
+  });
+
+  test("new provider quota wakes waits while stale readings leave result exhaustion unchanged", async () => {
+    const handle = await connect();
+    open.push(handle);
+    const { db } = handle;
+    await accounts(db);
+    await observe(db, {
+      bindingId: "A-R1",
+      source: "result",
+      sourceId: "run",
+      observedAt: NOW,
+      now: NOW,
+      state: "exhausted",
+      resetsAt: NOW + 1000,
+    });
+    const job = await enqueueJob(db, {
+      queue: JOB_KIND.resume,
+      runAt: NOW + USAGE_LIMIT_RETRY_MS,
+      payload: { itemId: "I1", usageLimitAgent: "claude" },
+      now: NOW,
+    });
+    const health = () => db.run((q) => bindingAccountHealthSteps(q, "A-R1"));
+    const original = await health();
+    const account = { id: "A", workspaceId: "acme", agent: "claude" };
+    await db.transaction((q) => staleProviderUsageSteps(q, account, "unavailable", NOW + 1));
+    const stale = (await health())[0]!;
+    expect({ ...stale, limitsJson: undefined }).toEqual({ ...original[0]!, limitsJson: undefined });
+    expect(JSON.parse(stale.limitsJson!)).toMatchObject({
+      stale: true,
+      unavailable: "unavailable",
+    });
+    expect((await listJobs(db)).find((j) => j.id === job)?.runAt).toBe(NOW + USAGE_LIMIT_RETRY_MS);
+    original[0] = stale;
+    const limits = [{ window: "Weekly", usedPercent: 0, resetsAt: null }];
+    await db.transaction((q) => saveProviderUsageSteps(q, account, limits, NOW - 1));
+    expect(await health()).toEqual(original);
+    expect((await listJobs(db)).find((j) => j.id === job)?.runAt).toBe(NOW + USAGE_LIMIT_RETRY_MS);
+    await db.transaction((q) => saveProviderUsageSteps(q, account, limits, NOW + 1));
+    expect((await health())[0]).toMatchObject({
+      state: "ok",
+      resetsAt: null,
+      nextCheckAt: NOW + 1,
+      source: "login_check",
+      sourceId: "provider-usage",
+      observedAt: NOW + 1,
+      updatedAt: NOW + 1,
+    });
+    expect((await listJobs(db)).find((j) => j.id === job)?.runAt).toBe(NOW + 1);
+    const spent = [{ window: "Weekly", usedPercent: 100, resetsAt: NOW + 2000 }];
+    await db.transaction((q) => saveProviderUsageSteps(q, account, spent, NOW + 2));
+    expect((await health())[0]).toMatchObject({
+      state: "exhausted",
+      resetsAt: NOW + 2000,
+      nextCheckAt: NOW + 2000 + ACCOUNT_RESET_SLACK_MS,
+      observedAt: NOW + 2,
+    });
   });
 
   test("attempts in flight count open usage and retro dispatches on the account or binding", async () => {

@@ -72,7 +72,8 @@ const EXE_FIELDS: [keyof VmSize, string][] = [
   ["pool", "Default pool"],
 ];
 const NO_PRICE = "No cloud issue VMs until a price is set";
-const NO_SNAPSHOT = "No cloud issue VMs until a snapshot is set";
+const SNAPSHOT_HINT =
+  "Optional: issue VMs start faster from a snapshot; without one each VM installs the runner first, which takes a few minutes.";
 const usd = (value: number) => `$${value.toFixed(2)}`;
 
 async function request<T>(engine: string, path: string, method = "GET", body?: unknown) {
@@ -158,7 +159,7 @@ export function createIssueVmSettings() {
     if (!spend || !admin()) return "";
     const names = spend.snapshots ?? { boat: null, instabox: null };
     const input = ([key, label]: [Provider, string]) =>
-      `<div class="settings-field"><label for="issue-vm-snapshot-${key}">${label} snapshot</label><input id="issue-vm-snapshot-${key}" name="${key}" type="text" spellcheck="false" autocomplete="off" value="${esc(names[key] ?? "")}"><p class="sub">${names[key] === null ? NO_SNAPSHOT : "Each new issue VM starts from this snapshot."}</p></div>`;
+      `<div class="settings-field"><label for="issue-vm-snapshot-${key}">${label} snapshot</label><input id="issue-vm-snapshot-${key}" name="${key}" type="text" spellcheck="false" autocomplete="off" value="${esc(names[key] ?? "")}"><p class="sub">${names[key] === null ? SNAPSHOT_HINT : "Each new issue VM starts from this snapshot."}</p></div>`;
     return section(
       "Snapshots",
       `<form data-snapshots class="col" novalidate>${PROVIDERS.map(input).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save snapshots</button></div></form>${note("snapshots")}`,

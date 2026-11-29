@@ -1,6 +1,6 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, lt } from "drizzle-orm";
 import type { Q } from "./db";
-import { ACCOUNT_RESET_SLACK_MS } from "./agent-account-health";
+import { ACCOUNT_RESET_SLACK_MS, wakeUsageLimitWaitsSteps } from "./agent-account-health";
 import type { RunnerAgentLimit } from "./runners";
 export function* usageAccountsSteps(q: Q) {
   const a = q.t.agentAccount;
@@ -11,24 +11,21 @@ export function* usageAccountsSteps(q: Q) {
       .where(and(isNull(a.removedAt), eq(a.enabled, 1))),
   );
 }
-export function* providerUsageSteps(q: Q, id: string) {
+export function* providerUsageSteps(q: Q, id: string, lock = false) {
   const h = q.t.agentAccountHealth;
-  return yield* q.one(
-    q.orm
-      .select()
-      .from(h)
-      .where(and(eq(h.scopeId, id), eq(h.kind, "quota"), eq(h.model, ""))),
-  );
+  const query = q.orm
+    .select()
+    .from(h)
+    .where(and(eq(h.scopeId, id), eq(h.kind, "quota"), eq(h.model, "")));
+  return yield* q.one(lock ? query.for("update") : query);
 }
 const UNKNOWN_RESET_RECHECK_MS = 300_000;
 
-export function* saveProviderUsageSteps(
-  q: Q,
+function usageRow(
   account: { id: string; workspaceId: string; agent: string; extraUsage?: boolean | number },
   limits: RunnerAgentLimit[],
   now: number,
 ) {
-  const h = q.t.agentAccountHealth;
   const spent = account.extraUsage ? [] : limits.filter((limit) => limit.usedPercent >= 100);
   const resetsAt =
     spent.length === 0 || spent.some((limit) => limit.resetsAt === null)
@@ -41,7 +38,7 @@ export function* saveProviderUsageSteps(
       : resetsAt === null
         ? now + UNKNOWN_RESET_RECHECK_MS
         : resetsAt + ACCOUNT_RESET_SLACK_MS;
-  const values = {
+  return {
     kind: "quota",
     scope: "account",
     scopeId: account.id,
@@ -57,18 +54,31 @@ export function* saveProviderUsageSteps(
     nextCheckAt,
     limitsJson: JSON.stringify({ limits, observedAt: now, stale: false }),
   };
-  yield* q.exec(
+}
+
+export function* saveProviderUsageSteps(
+  q: Q,
+  account: Parameters<typeof usageRow>[0],
+  limits: RunnerAgentLimit[],
+  now: number,
+) {
+  const previous = yield* providerUsageSteps(q, account.id, true);
+  if (previous && now <= previous.observedAt) return;
+  const h = q.t.agentAccountHealth;
+  const values = usageRow(account, limits, now);
+  const applied = yield* q.one(
     q.orm
       .insert(h)
       .values(values)
       .onConflictDoUpdate({
         target: [h.kind, h.scopeId, h.model],
-        set:
-          state === "exhausted"
-            ? { limitsJson: values.limitsJson, state, resetsAt, nextCheckAt, updatedAt: now }
-            : { limitsJson: values.limitsJson },
-      }),
+        set: values,
+        setWhere: lt(h.observedAt, now),
+      })
+      .returning({ scopeId: h.scopeId }),
   );
+  if (applied && previous?.state === "exhausted" && values.state === "ok")
+    yield* wakeUsageLimitWaitsSteps(q, account.agent, now);
 }
 
 export function* staleProviderUsageSteps(
@@ -78,8 +88,14 @@ export function* staleProviderUsageSteps(
   now: number,
 ) {
   const previous = yield* providerUsageSteps(q, account.id);
-  if (!previous?.limitsJson) yield* saveProviderUsageSteps(q, account, [], now);
   const h = q.t.agentAccountHealth;
+  if (!previous)
+    yield* q.exec(
+      q.orm
+        .insert(h)
+        .values({ ...usageRow(account, [], now), observedAt: 0 })
+        .onConflictDoNothing(),
+    );
   yield* q.exec(
     q.orm
       .update(h)

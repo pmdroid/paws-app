@@ -108,12 +108,17 @@ export default {
         resetsAt: NOW + 120000,
       }),
     );
-    await db.transaction((q) => saveProviderUsageSteps(q, account, [], NOW + 60002));
+    await db.transaction((q) => saveProviderUsageSteps(q, account, [], NOW + 60000));
     const readiness = await ready(binding.id, NOW + 60003);
     proof.expect(
-      "provider poll preserves the runner cooldown",
+      "an older provider reading preserves the runner cooldown",
       !readiness.ready && readiness.reason === "exhausted",
       readiness,
+    );
+    await db.transaction((q) => saveProviderUsageSteps(q, account, [], NOW + 60002));
+    proof.expect(
+      "a newer provider reading with quota left clears the runner cooldown",
+      (await ready(binding.id, NOW + 60003)).ready,
     );
     const spent = await db.transaction((q) =>
       createAgentAccountSteps(q, {
