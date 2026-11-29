@@ -2683,13 +2683,20 @@ function mergeSettings(kept: TaskMergeSettings | undefined): StatusMergeSettings
 }
 
 /** What the merge job said it waits for the last time it parked. */
-function mergeWait(
-  job: Job | undefined,
-): { reason: "ci" | "review" | "branch_update" | "ahead"; message: string | null } | null {
+function mergeWait(job: Job | undefined): {
+  reason: "ci" | "review" | "branch_update" | "ahead" | "rate_limit";
+  message: string | null;
+} | null {
   const wait = isRecord(job?.payload) ? job.payload.mergeWait : undefined;
   if (!isRecord(wait)) return null;
   const reason = wait.reason;
-  if (reason !== "ci" && reason !== "review" && reason !== "branch_update" && reason !== "ahead")
+  if (
+    reason !== "ci" &&
+    reason !== "review" &&
+    reason !== "branch_update" &&
+    reason !== "ahead" &&
+    reason !== "rate_limit"
+  )
     return null;
   return { reason, message: blank(readString(wait, "message")) };
 }

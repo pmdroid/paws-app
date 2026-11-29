@@ -503,6 +503,7 @@ import {
   pushOutageCause,
   GitHubHttpError,
   SquashServerError,
+  githubRateLimitResetAt,
   type GitExec,
   type GitHubBinding,
   type PullRequestMember,
@@ -618,6 +619,7 @@ import {
   mergeFailureStreak,
   retryMergeLater,
   waitForMergeTurn,
+  waitForGitHubRateLimit,
   waitForRunnerSlot,
 } from "./merge-jobs";
 import { handlePullComments } from "./pull-comments";
@@ -2306,6 +2308,19 @@ export class Orchestrator {
           (await this.holdForPushOutage(job, error))
         )
           return;
+        const resetAt = githubRateLimitResetAt(error, this.now());
+        if (!this.shuttingDown && resetAt !== null && (await context.isCurrent())) {
+          if ((await waitForGitHubRateLimit(this.store, job, resetAt, this.now())) === "lost")
+            throw error;
+          journalCaught(
+            error,
+            "orchestrator.register.mergeAttempt",
+            ownerId,
+            "waiting for GitHub's API rate limit to reset",
+            this.options.journal,
+          );
+          return;
+        }
         const transient = isTransient(error) || error instanceof SquashServerError;
         const streak = mergeFailureStreak(
           job,
@@ -3536,6 +3551,7 @@ export class Orchestrator {
         // A push outage holds the item; it never fails it (PAS-867).
         !pushOutageCause(error) &&
         !(error instanceof SquashServerError) &&
+        (reason !== "merge" || githubRateLimitResetAt(error, this.now()) === null) &&
         !this.shuttingDown &&
         (await context.isCurrent()) &&
         !this.jobContexts.has(item.id) &&

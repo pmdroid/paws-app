@@ -169,6 +169,7 @@ const STEP: Record<MergeWaitReason, { label: string; state: string }> = {
   review: { label: "Waiting for review", state: "warn" },
   branch_update: { label: "Updating branch", state: "running" },
   closeout: { label: "Closeout re-check", state: "verifying" },
+  rate_limit: { label: "GitHub rate limit", state: "warn" },
 };
 
 /** What the head waits on, after "waiting on" in its predicate line. */
@@ -178,6 +179,7 @@ const WAITING_ON: Record<MergeWaitReason, string> = {
   review: "review",
   branch_update: "branch update",
   closeout: "Closeout re-check",
+  rate_limit: "GitHub's rate limit",
 };
 
 /** A step's glyph, in the color `statePill` gives its state. A step has no failed state, so no ✗. */

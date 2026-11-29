@@ -55,6 +55,39 @@ export async function waitForMergeTurn(
   return parked ? "parked" : "lost";
 }
 
+const GITHUB_RATE_LIMIT_MARGIN_MS = 30_000;
+const GITHUB_RATE_LIMIT_SPREAD_MS = 60_000;
+
+function githubRateLimitRunAt(resetAt: number, now: number, jobId: number): number {
+  return (
+    Math.max(resetAt, now) +
+    GITHUB_RATE_LIMIT_MARGIN_MS +
+    ((jobId * 1_000) % GITHUB_RATE_LIMIT_SPREAD_MS)
+  );
+}
+
+export async function waitForGitHubRateLimit(
+  store: Db,
+  job: Job,
+  resetAt: number,
+  now: number,
+): Promise<"parked" | "lost"> {
+  const clock = new Date(Math.max(resetAt, now)).toISOString().slice(11, 16);
+  const message = `Waiting for GitHub's API rate limit to reset at ${clock} UTC`;
+  const parked = await store.run((q) =>
+    parkLeasedJobSteps(q, job, {
+      runAt: githubRateLimitRunAt(resetAt, now, job.id),
+      payload: {
+        ...payloadRecord(job.payload),
+        mergeWait: { reason: "rate_limit", message, at: now },
+      },
+      attempts: job.attempts - 1,
+      now,
+    }),
+  );
+  return parked ? "parked" : "lost";
+}
+
 export async function waitForRunnerSlot(
   store: Db,
   job: Job,
