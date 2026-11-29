@@ -240,7 +240,19 @@ function ignoredSection(repositories: readonly IgnoredComments[], view: View): s
         })
         .join("")
     : '<p class="sub">No repositories yet. Connect one under Integrations.</p>';
-  return `<section class="settings-section" id="merge-ignored-comments"><div class="settings-label"><h2>Ignored PR comments</h2><p class="sub">Comments that only report status, so they never send the pull request back to the agent. One entry per line. Applies to the next comment.</p></div><div class="col">${body}</div></section>`;
+  const bots = repositories.reduce((sum, entry) => sum + entry.ignoreCommentBots.length, 0);
+  const markers = repositories.reduce((sum, entry) => sum + entry.ignoreCommentMarkers.length, 0);
+  return group(
+    "merge-ignored-comments",
+    "Ignored PR comments",
+    bots + markers
+      ? [tally(bots, "bot account", "bot accounts"), tally(markers, "marker", "markers")]
+          .filter((part) => !part.startsWith("0 "))
+          .join(", ")
+      : "None",
+    Boolean(view.error && view.field?.startsWith("ignoredComments.")),
+    `<section class="settings-section" id="merge-ignored-comments"><div class="settings-label"><p class="sub">Comments that only report status, so they never send the pull request back to the agent. One entry per line. Applies to the next comment.</p></div><div class="col">${body}</div></section>`,
+  );
 }
 
 function repositoryProjectSection(data: MergeSettingsView): string {
@@ -260,8 +272,33 @@ function repositoryProjectSection(data: MergeSettingsView): string {
     )
     .join("");
   const add = (kind: string, label: string) =>
-    `<div class="settings-field"><label for="new-${kind}">${label}</label><input id="new-${kind}" name="new-${kind}"><button class="btn" type="button" data-merge="add-${kind}">Add ${kind}</button></div>`;
-  return `<section class="settings-section" id="merge-repositories-projects"><div class="settings-label"><h2>Repositories and projects</h2><p class="sub">Package roots such as apps/* identify related changes. Review apps must approve before merging. Project overrides choose which lane a project uses.</p></div><div class="col min-w-0">${repositories || '<p class="sub">No repository overrides.</p>'}${data.repositories ? add("repository", "Repository, owner/repo") : ""}${projects || '<p class="sub">No project overrides.</p>'}${data.projects ? add("project", "Linear project ID") : ""}</div></section>`;
+    `<details id="merge-add-${kind}"><summary class="btn">Add ${kind}</summary><div class="settings-field"><label for="new-${kind}">${label}</label><input id="new-${kind}" name="new-${kind}"><button class="btn" type="button" data-merge="add-${kind}">Add ${kind}</button></div></details>`;
+  const counts = [
+    tally(Object.keys(data.repositories ?? {}).length, "repository", "repositories"),
+    tally(Object.keys(data.projects ?? {}).length, "project", "projects"),
+  ].filter((part) => !part.startsWith("0 "));
+  return group(
+    "merge-repositories-projects",
+    "Repositories and projects",
+    counts.join(", ") || "No overrides",
+    false,
+    `<section class="settings-section" id="merge-repositories-projects"><div class="settings-label"><p class="sub">Package roots such as apps/* identify related changes. Review apps must approve before merging. Project overrides choose which lane a project uses.</p></div><div class="col min-w-0">${repositories}${data.repositories ? add("repository", "Repository, owner/repo") : ""}${projects}${data.projects ? add("project", "Linear project ID") : ""}</div></section>`,
+  );
+}
+
+function tally(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function group(
+  id: string,
+  title: string,
+  summary: string,
+  open: boolean,
+  body: string,
+  headingId?: string,
+): string {
+  return `<details id="${id}-group"${open ? " open" : ""}><summary class="[&>h2]:inline"><h2${headingId ? ` id="${headingId}"` : ""}>${title}</h2> <span class="sub font-normal">${esc(summary)}</span></summary>${body}</details>`;
 }
 
 export function renderMergeSettings(view: View): string {
@@ -278,15 +315,14 @@ export function renderMergeSettings(view: View): string {
       : "";
   return `${intro}${data.githubQueueError ? `<p class="settings-message" role="status">${esc(data.githubQueueError)}</p>` : ""}<form id="merge-settings-form"><div id="merge-feedback">${feedback}</div>
     <fieldset class="settings-fields" ${view.busy ? "disabled" : ""}>
-      <section class="settings-section"><div class="settings-label"><h2>Merging</h2><p class="sub">Used by every project.</p></div><div class="col">${choiceFields("default", data.default, repos)}</div></section>
+      <section class="settings-section"><div class="settings-label"><p class="sub">Used by every project.</p></div><div class="col">${choiceFields("default", data.default, repos)}</div></section>
       ${data.lanes ? lanesSection(data, view.queue) : ""}
+      ${riskApprovalSection(data)}
+      ${data.highRiskRepositories ? riskSection(data.highRiskRepositories) : ""}
       ${repositoryProjectSection(data)}
       ${data.commentWait ? commentWaitSection(data.commentWait) : ""}
       ${checksSection(view.ciFix)}
-      ${sessionSection(data)}
-      ${riskGateSection(data.riskGate)}
-      ${data.autoApproveHighRisk === undefined ? "" : `<section class="settings-section"><div class="settings-label"><h2>High-risk approval</h2><p class="sub" id="auto-approve-high-risk-help">Off by default. When on, a high-risk change can merge without a person only when Closeout accepted the exact commit, neither security nor independent review has a P2-or-worse finding, including in pre-existing code, and no rule probe failed. A new commit needs its own reviews. Changes to the risk rules or agent instructions still need a person.${data.riskGate?.on === true ? "" : " Turn on the risk gate before changing this setting."}</p></div><div class="col"><label><input type="checkbox" name="auto-approve-high-risk" aria-describedby="auto-approve-high-risk-help"${data.autoApproveHighRisk ? " checked" : ""}${data.riskGate?.on === true ? "" : " disabled"}> Let high-risk changes through when both reviews are clean</label></div></section>`}
-      ${data.highRiskRepositories ? riskSection(data.highRiskRepositories) : ""}
+      ${sessionSection(data, view)}
       ${data.ignoredComments ? ignoredSection(data.ignoredComments, view) : ""}
       ${data.hotFiles || data.overlapHold !== undefined || data.conflictProneAfter !== undefined || data.conflictProneDays !== undefined ? hotFileSection(data, view) : ""}
       <div class="settings-actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-merge="reload">Discard changes</button></div>
@@ -373,69 +409,121 @@ function hotFileSection(data: MergeSettingsView, view: View): string {
       ? ""
       : `<label><input type="checkbox" name="overlap-hold" aria-describedby="merge-overlap-hold-help"${data.overlapHold ? " checked" : ""}> Hold work that changes conflict-prone files</label><small class="sub" id="merge-overlap-hold-help">On, a restart that changes one of these files waits until the other work on it has merged. Off, it does not wait for these files and is rebased if it conflicts.</small>`;
   const fields = conflictProneFields(data, view);
-  return `<section class="settings-section" id="merge-hot-files"><div class="settings-label"><h2>Conflict-prone files</h2><p class="sub">These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.</p></div><div class="col min-w-0">${hold}${fields ? `<div class="settings-controls">${fields}</div>` : ""}${body}</div></section>`;
+  const holding = sorted.filter((file) => file.held !== false && file.holds?.length).length;
+  return group(
+    "merge-hot-files",
+    "Conflict-prone files",
+    data.hotFiles
+      ? `${tally(sorted.length, "file", "files")}${holding ? `, ${holding} holding work` : ""}${data.overlapHold === false ? ", not held" : ""}`
+      : data.overlapHold === false
+        ? "Not held"
+        : "",
+    CONFLICT_PRONE_FIELDS.some((rule) => view.error && view.field === rule.key),
+    `<section class="settings-section" id="merge-hot-files"><div class="settings-label"><p class="sub">These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.</p></div><div class="col min-w-0">${hold}${fields ? `<div class="settings-controls">${fields}</div>` : ""}${body}</div></section>`,
+  );
 }
 
-/** Whether high-risk pull requests wait for an approval in Paws, and why not. */
 function commentWaitSection(wait: CommentWait): string {
   const field = (name: string, id: string, title: string, value: number, help: string) =>
     `<div class="settings-field"><label for="${id}">${title}</label><input id="${id}" name="${name}" type="number" inputmode="numeric" min="0" max="3600" step="1" value="${value}" aria-describedby="${id}-help"><small class="sub" id="${id}-help">${help}</small></div>`;
-  return `<section class="settings-section" id="merge-comment-wait"><div class="settings-label"><h2>Pull request comments</h2><p class="sub">How long Paws collects review comments, changes-requested reviews and bot reviews on a pull request before it sends them to the agent in one fix round. Applies to the next comment.</p></div><div class="col"><div class="settings-controls">${field(
-    "comment-quiet",
-    "merge-comment-quiet",
-    "Quiet time (seconds)",
-    wait.quietSeconds,
-    "Wait this long after the latest comment or review.",
-  )}${field(
-    "comment-max",
-    "merge-comment-max",
-    "Longest wait (seconds)",
-    wait.maxWaitSeconds,
-    "Send them anyway this long after the first one, even while comments keep coming.",
-  )}</div></div></section>`;
+  return group(
+    "merge-comment-wait",
+    "Pull request comments",
+    `Quiet ${wait.quietSeconds} s, at most ${wait.maxWaitSeconds} s`,
+    false,
+    `<section class="settings-section" id="merge-comment-wait"><div class="settings-label"><p class="sub">How long Paws collects review comments, changes-requested reviews and bot reviews on a pull request before it sends them to the agent in one fix round. Applies to the next comment.</p></div><div class="col"><div class="settings-controls">${field(
+      "comment-quiet",
+      "merge-comment-quiet",
+      "Quiet time (seconds)",
+      wait.quietSeconds,
+      "Wait this long after the latest comment or review.",
+    )}${field(
+      "comment-max",
+      "merge-comment-max",
+      "Longest wait (seconds)",
+      wait.maxWaitSeconds,
+      "Send them anyway this long after the first one, even while comments keep coming.",
+    )}</div></div></section>`,
+  );
 }
 
 function checksSection(ciFix: View["ciFix"]): string {
   if (!ciFix) return "";
-  const label = `<div class="settings-label"><h2>Pull request checks</h2><p class="sub">When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks in the issue's Linear session.</p></div>`;
+  const label = `<div class="settings-label"><p class="sub">When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks in the issue's Linear session.</p></div>`;
   if ("error" in ciFix)
-    return `<section class="settings-section" id="merge-pull-request-checks">${label}<div class="col"><p class="settings-message err" role="status">${esc(ciFix.error)}</p></div></section>`;
+    return group(
+      "merge-pull-request-checks",
+      "Pull request checks",
+      "Couldn't load",
+      false,
+      `<section class="settings-section" id="merge-pull-request-checks">${label}<div class="col"><p class="settings-message err" role="status">${esc(ciFix.error)}</p></div></section>`,
+    );
   const { attempts } = ciFix;
   const problem = ciFixProblem(attempts);
-  return `<section class="settings-section" id="merge-pull-request-checks">${label}<div class="col">
+  return group(
+    "merge-pull-request-checks",
+    "Pull request checks",
+    problem
+      ? ""
+      : `${tally(attempts, "CI fix attempt", "CI fix attempts")}${attempts === CI_FIX_ATTEMPTS_DEFAULT ? " (default)" : ""}`,
+    Boolean(problem),
+    `<section class="settings-section" id="merge-pull-request-checks">${label}<div class="col">
       <label for="merge-ci-fix-attempts">CI fix attempts</label><input id="merge-ci-fix-attempts" name="merge-ci-fix-attempts" type="number" inputmode="numeric" min="0" max="${CI_FIX_ATTEMPTS_MAX}" step="1" required value="${Number.isFinite(attempts) ? attempts : ""}" aria-describedby="merge-ci-fix-attempts-help${problem ? " merge-ci-fix-attempts-error" : ""}"${problem ? ' aria-invalid="true"' : ""}>
-      <p class="sub" id="merge-ci-fix-attempts-help">From 0 to ${CI_FIX_ATTEMPTS_MAX}. With 0, Paws asks in Linear on the first failure.</p>${problem ? `<small class="err" id="merge-ci-fix-attempts-error" role="alert">${esc(problem)}</small>` : ""}</div></section>`;
+      <p class="sub" id="merge-ci-fix-attempts-help">From 0 to ${CI_FIX_ATTEMPTS_MAX}. With 0, Paws asks in Linear on the first failure.</p>${problem ? `<small class="err" id="merge-ci-fix-attempts-error" role="alert">${esc(problem)}</small>` : ""}</div></section>`,
+  );
 }
 
-function sessionSection(data: MergeSettingsView): string {
+function sessionSection(data: MergeSettingsView, view: View): string {
   if (!data.sessionDone) return "";
   const choices = {
     pull_request: "When the pull request opens",
     ci_green: "When CI is green",
     settled: "When CI is green and the pull request has been quiet",
   };
-  return `<section class="settings-section" id="merge-session"><div class="settings-label"><h2 id="merge-session-title">When Paws finishes the Linear session</h2></div><div class="col"><div class="col" role="radiogroup" aria-labelledby="merge-session-title" aria-describedby="merge-session-help">${Object.entries(
-    choices,
-  )
-    .map(
-      ([value, label]) =>
-        `<label><input type="radio" name="session-done" value="${value}"${data.sessionDone === value ? " checked" : ""}> ${label}</label>`,
+  const quiet = data.sessionQuietMinutes ?? 10;
+  return group(
+    "merge-session",
+    "When Paws finishes the Linear session",
+    data.sessionDone === "settled" && Number.isFinite(quiet)
+      ? `${choices.settled} for ${tally(quiet, "minute", "minutes")}`
+      : choices[data.sessionDone],
+    Boolean(
+      view.error &&
+      data.sessionDone === "settled" &&
+      !(Number.isInteger(quiet) && quiet >= 1 && quiet <= 120),
+    ),
+    `<section class="settings-section" id="merge-session"><div class="col"><div class="col" role="radiogroup" aria-labelledby="merge-session-title" aria-describedby="merge-session-help">${Object.entries(
+      choices,
     )
-    .join(
-      "",
-    )}</div><p class="sub" id="merge-session-help">Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</p>${data.sessionDone === "settled" ? `<div class="settings-field"><label for="merge-session-quiet">Quiet for, minutes</label><input id="merge-session-quiet" name="session-quiet" type="number" inputmode="numeric" min="1" max="120" step="1" required value="${data.sessionQuietMinutes ?? 10}"></div>` : ""}</div></section>`;
+      .map(
+        ([value, label]) =>
+          `<label><input type="radio" name="session-done" value="${value}"${data.sessionDone === value ? " checked" : ""}> ${label}</label>`,
+      )
+      .join(
+        "",
+      )}</div><p class="sub" id="merge-session-help">Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</p>${data.sessionDone === "settled" ? `<div class="settings-field"><label for="merge-session-quiet">Quiet for, minutes</label><input id="merge-session-quiet" name="session-quiet" type="number" inputmode="numeric" min="1" max="120" step="1" required value="${data.sessionQuietMinutes ?? 10}"></div>` : ""}</div></section>`,
+    "merge-session-title",
+  );
 }
 
 function storedCiFix(settings: AgentSettings): number {
   return settings.merge?.ciFixAttempts ?? CI_FIX_ATTEMPTS_DEFAULT;
 }
 
-function riskGateSection(gate: MergeSettingsView["riskGate"]): string {
-  if (!gate) return "";
-  const body = gate.on
-    ? '<p class="sub">A pull request that changes a high-risk path waits for an approval on its issue page in Paws before it joins the merge queue.</p>'
-    : `<p class="settings-message" role="status">${esc(gate.reason ?? "The risk gate is off.")}</p>`;
-  return `<section class="settings-section" id="merge-risk-gate"><div class="settings-label"><h2>High-risk approval</h2><p class="sub">The person who delegated the issue or the project lead approves each high-risk head.</p></div><div class="col">${body}</div></section>`;
+function riskApprovalSection(data: MergeSettingsView): string {
+  const { riskGate: gate, autoApproveHighRisk: auto } = data;
+  if (!gate && auto === undefined) return "";
+  const on = gate?.on === true;
+  const effective = !gate
+    ? ""
+    : on
+      ? `<p>A pull request that changes a high-risk path waits for an approval on its issue page in Paws before it joins the merge queue${auto ? ", unless both reviews are clean" : ""}. The person who delegated the issue or the project lead approves each high-risk head.</p>`
+      : `<p class="settings-message" role="status">${esc(gate.reason ?? "The risk gate is off.")}</p>`;
+  const toggle =
+    auto === undefined
+      ? ""
+      : `<label><input type="checkbox" name="auto-approve-high-risk" aria-describedby="auto-approve-high-risk-help"${auto ? " checked" : ""}${on ? "" : " disabled"}> Let high-risk changes through when both reviews are clean</label><small class="sub" id="auto-approve-high-risk-help">Off by default. When on, a high-risk change can merge without a person only when Closeout accepted the exact commit, neither security nor independent review has a P2-or-worse finding, including in pre-existing code, and no rule probe failed. A new commit needs its own reviews. Changes to the risk rules or agent instructions still need a person.${on ? "" : " Turn on the risk gate before changing this setting."}</small>`;
+  return `<section class="settings-section" id="merge-risk-gate"><div class="settings-label"><h2>High-risk approval</h2></div><div class="col">${effective}${toggle}</div></section>`;
 }
 
 /**
@@ -745,7 +833,12 @@ export function createMergeSettings(invalidate: () => void): {
         Object.keys(entries).some((key) => key.toLowerCase() === name.toLowerCase())
       )
         view.error = "This entry already exists.";
-      else if (entries) entries[name] = {};
+      else if (entries) {
+        entries[name] = {};
+        root?.querySelector(`#merge-add-${kind}`)?.removeAttribute("open");
+        const input = root?.querySelector<HTMLInputElement>(`#new-${kind}`);
+        if (input) input.value = "";
+      }
       paint();
     }
     if (button.dataset.merge === "reload") void load();
