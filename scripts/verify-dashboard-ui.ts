@@ -569,6 +569,18 @@ try {
 
     let merging = {
       default: { order: "queue", mainMoved: "overlap" },
+      lanes: ["project"],
+      noProject: "own",
+      parallel: 1,
+      riskGate: { on: true },
+      autoApproveHighRisk: false,
+      ignoredComments: [
+        {
+          repository: "acme/platform",
+          ignoreCommentBots: ["codecov[bot]"],
+          ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
+        },
+      ],
       sessionDone: "pull_request",
       sessionQuietMinutes: 10,
       repositories: {
@@ -581,14 +593,31 @@ try {
       projects: { "project-one": { lane: "repository" } },
     };
     await admin.route("**/api/settings/merging", async (route) => {
-      if (route.request().method() === "PUT")
-        merging = { ...merging, ...route.request().postDataJSON() };
+      if (route.request().method() === "PUT") {
+        const body = route.request().postDataJSON();
+        if (body.ignoredComments?.[0]?.ignoreCommentMarkers.some((m: string) => m.length > 200))
+          return route.fulfill({
+            status: 400,
+            json: {
+              error: "ignoredComments.0.ignoreCommentMarkers.1 must be at most 200 characters",
+              field: "ignoredComments.0.ignoreCommentMarkers",
+            },
+          });
+        merging = { ...merging, ...body };
+      }
       await route.fulfill({ json: merging });
     });
     await visit(admin, width, "settings-merging", "/dashboard/workspace/merging", "Merging");
+    if (width === 1440) {
+      await expect(admin.locator("#default-order")).toBeInViewport();
+      await expect(admin.locator("#merge-risk-gate")).toBeInViewport();
+    }
+    await admin.screenshot({ path: join(out, `settings-merging-top-${width}.png`) });
     await expect(admin.locator("#repo-packages-0")).toHaveValue("apps/*");
+    await admin.locator("#merge-repositories-projects-group > summary").click();
     await admin.locator("#repo-apps-0").fill("updated-review");
     await admin.locator("#project-lane-0").selectOption("project");
+    await admin.locator("#merge-session-group > summary").click();
     await admin.locator('[name="session-done"][value="settled"]').check();
     const quiet = admin.locator('[name="session-quiet"]');
     await expect(quiet).toHaveValue("10");
@@ -613,11 +642,24 @@ try {
     await admin.reload();
     await expect(admin.locator('[name="session-done"][value="settled"]')).toBeChecked();
     await expect(admin.locator('[name="session-quiet"]')).toHaveValue("17");
+    await admin.locator("#merge-session-group > summary").click();
     await admin.locator("#merge-session").scrollIntoViewIfNeeded();
     await admin.screenshot({
       path: join(out, `settings-merging-settled-${width}.png`),
       fullPage: true,
     });
+    await admin.goto(`${f.origin}/dashboard/workspace/merging?q=Ignored%20PR%20comments`);
+    await expect(admin.locator("#ignore-markers-0")).toBeVisible();
+    await admin
+      .locator("#ignore-markers-0")
+      .fill(`<!-- deploy-security-proof -->\n${"x".repeat(201)}`);
+    await admin.locator('#merge-settings-form button[type="submit"]').click();
+    await expect(admin.locator("#ignore-markers-0-error")).toHaveText(
+      "Line 2 must be at most 200 characters",
+    );
+    await expect(admin.locator("#ignore-markers-0")).toHaveAttribute("aria-invalid", "true");
+    await admin.locator("#merge-ignored-comments").scrollIntoViewIfNeeded();
+    await admin.screenshot({ path: join(out, `settings-merging-rejected-marker-${width}.png`) });
 
     let storage: {
       kind: string;

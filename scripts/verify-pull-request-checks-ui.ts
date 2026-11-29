@@ -81,7 +81,7 @@ try {
       });
 
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
-      await expect(page.locator("#merge-settings-form h2").first()).toHaveText("Merging");
+      await expect(page.locator("#default-order")).toBeVisible();
       if (!before) {
         await expect(checks).toBeVisible();
         const order = await page
@@ -90,6 +90,7 @@ try {
         expect(order.indexOf("Pull request checks")).toBe(
           order.indexOf("Pull request comments") + 1,
         );
+        await page.locator("#merge-pull-request-checks-group > summary").click();
         const input = page.getByLabel("CI fix attempts");
         await expect(input).toHaveValue("3");
         await input.fill("5");
