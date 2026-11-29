@@ -240,7 +240,7 @@ test("the classifier runs without the implementer's Fast mode and effort, and th
     ))!;
     expect(await getTaskMode(f.db, item.id)).toBe("answer");
     expect(item.state).toBe("completed");
-    expect(lines.filter((line) => line.includes("task classification answer"))).toEqual([]);
+    expect(lines.filter((line) => line.includes("task classification"))).toEqual([]);
   } finally {
     restore();
     await f.close();

@@ -75,6 +75,18 @@ test("loads, saves without replacing the stored header, and shows the test resul
     expect(root.querySelector('[role="alert"]')?.textContent).toBe(
       "Test export failed (401): Unauthorized",
     );
+    const hint = () => root.querySelector("[data-telemetry-hint]")?.textContent ?? null;
+    expect(hint()).toBeNull();
+    const endpoint = root.querySelector<HTMLInputElement>("#telemetry-endpoint")!;
+    endpoint.value = "https://otlp-gateway-prod-us-west-0.grafana.net/otlp";
+    endpoint.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+    await settleReactWork();
+    expect(hint()).toBe("Grafana Cloud accepts only cumulative metrics; choose Cumulative.");
+    const temporality = root.querySelector<HTMLSelectElement>("#telemetry-metrics-temporality")!;
+    temporality.value = "cumulative";
+    temporality.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+    await settleReactWork();
+    expect(hint()).toBeNull();
   } finally {
     await settleReactWork();
     globalThis.fetch = realFetch;

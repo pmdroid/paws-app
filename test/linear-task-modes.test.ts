@@ -12,9 +12,10 @@ import {
   listOutbox,
   saveTaskMode,
 } from "../src/db";
+import type { runAgent } from "../src/acp";
+import { setJournalSink } from "../src/journal";
 import { classifyTask, parseTaskClassification } from "../src/loop";
 import { createLiveStatusProvider } from "../src/dashboard";
-import { setJournalSink } from "../src/journal";
 import { tempHome, withHomeStore } from "./helpers";
 import { tempStore } from "./pglite";
 
@@ -73,6 +74,86 @@ test("task classification keeps a valid understood sentence and drops any other 
       JSON.stringify({ mode: "clarify", question: "Which file?", understood: sentence }),
     ),
   ).toEqual({ mode: "clarify", question: "Which file?" });
+});
+
+async function classifyAnswers(answers: string[]) {
+  const prompts: string[] = [];
+  const lines: string[] = [];
+  const agentRunner: typeof runAgent = async (input) => {
+    prompts.push(input.prompt);
+    const text = answers.shift() ?? "";
+    input.onEvent?.({
+      type: "session_update",
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+    } as never);
+    return {
+      role: "implementer",
+      stopReason: "end_turn",
+      timedOut: false,
+      cancelled: false,
+      authRequired: false,
+      agentExited: true,
+    };
+  };
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const result = await classifyTask({
+      itemId: "ENG-1",
+      runId: "run-1",
+      pawsRoot: tempHome(),
+      request: "Fix the retry policy",
+      profile: { agent: "claude", model: "opus" },
+      signal: new AbortController().signal,
+      launch: () => {
+        throw new Error("The fake runner does not launch");
+      },
+      agentRunner,
+    });
+    return { result, prompts, lines };
+  } finally {
+    restore();
+  }
+}
+
+test.each([
+  ['> {"mode":"code"}', { mode: "code" }],
+  ['> {"mode":"answer"}', { mode: "answer" }],
+  [
+    'Here it is: {"mode":"answer","repository":true} as asked.',
+    { mode: "answer", repository: true },
+  ],
+  ['My answer:\n\n```json\n{"mode":"artifact"}\n```', { mode: "artifact" }],
+  ['```bash\necho {x}\n```\n{"mode":"answer"}', { mode: "answer" }],
+  [
+    '{"mode":"clarify","question":"Which {file}?"} done',
+    { mode: "clarify", question: "Which {file}?" },
+  ],
+] as const)("classification reads %j in one turn", async (answer, expected) => {
+  const { result, prompts, lines } = await classifyAnswers([answer]);
+  expect(result).toEqual(expected);
+  expect(prompts).toHaveLength(1);
+  expect(lines).toEqual([]);
+});
+
+test("classification asks once more for an unparsable answer and accepts valid JSON", async () => {
+  const { result, prompts, lines } = await classifyAnswers(["I think code", '{"mode":"answer"}']);
+  expect(result).toEqual({ mode: "answer" });
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toBe(`${prompts[0]}\n\nAnswer with the JSON object only.`);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toStartWith("task classification item=ENG-1 retried error=");
+  expect(lines[0]).toEndWith("answer=I think code");
+});
+
+test("classification falls back to code after two unusable answers and journals the first", async () => {
+  const garbage = `>   This\n\nlooks like ${"code ".repeat(100)}`;
+  const { result, prompts, lines } = await classifyAnswers([garbage, "still not JSON"]);
+  expect(result).toEqual({ mode: "code" });
+  expect(prompts).toHaveLength(2);
+  expect(lines).toHaveLength(1);
+  const start = garbage.replace(/\s+/g, " ").slice(0, 300);
+  expect(lines[0]).toContain("task classification item=ENG-1 fell back to code");
+  expect(lines[0]).toEndWith(`answer=${start}`);
 });
 
 test.each(["code", "answer", "artifact", "plan"] as const)(
@@ -137,55 +218,6 @@ test.each(["code", "answer", "artifact", "plan"] as const)(
     expect(existsSync(join(root, "worktrees"))).toBe(false);
   },
 );
-
-test("a classifier answer that does not parse is journaled up to 300 characters", async () => {
-  const home = tempHome();
-  const root = join(home, "paws");
-  mkdirSync(root);
-  const script = join(home, "script.json");
-  const answer = `> ${JSON.stringify({ mode: "code", understood: "x".repeat(400) })}`;
-  writeFileSync(
-    script,
-    JSON.stringify({
-      steps: [
-        {
-          type: "update",
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } },
-        },
-        { type: "end" },
-      ],
-    }),
-  );
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
-  try {
-    await expect(
-      classifyTask({
-        itemId: "ENG-1",
-        runId: "run-1",
-        pawsRoot: root,
-        home,
-        request: "Fix the bug",
-        profile: { agent: "claude", model: null },
-        signal: new AbortController().signal,
-        launch: () => ({
-          command: process.execPath,
-          args: [
-            resolve(import.meta.dir, "../src/acp/testing/fake-agent.ts"),
-            join(home, "result.json"),
-            script,
-          ],
-          env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home },
-        }),
-      }),
-    ).rejects.toThrow("Unrecognized token '>'");
-  } finally {
-    restore();
-  }
-  expect(lines.filter((line) => line.includes("task classification answer"))).toEqual([
-    `task classification answer for ENG-1 did not parse: ${JSON.stringify(answer.slice(0, 300))}`,
-  ]);
-});
 
 test("answer mode and full prepared response survive reopen as a terminal completion", async () => {
   const home = tempHome();

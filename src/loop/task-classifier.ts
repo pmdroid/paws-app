@@ -1,11 +1,13 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { assertSafeSegment, runAgent } from "../acp";
-import { journal } from "../journal";
 import type { AgentProfile } from "../config";
 import { TASK_MODES, type TaskMode } from "../core";
+import { journal } from "../journal";
 import type { AgentLaunch } from "./agents";
 import { fitPrompt, RUNNER_PROMPT_LIMIT, type PromptPart } from "./prompt-fit";
+
+const JSON_ONLY = "\n\nAnswer with the JSON object only.";
 
 export type TaskClassification =
   | { mode: TaskMode; repository?: boolean; understood?: string }
@@ -19,9 +21,56 @@ function understoodSentence(value: unknown): string | undefined {
   return sentence;
 }
 
+function firstObject(text: string): string | undefined {
+  const start = text.indexOf("{");
+  if (start < 0) return undefined;
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index++) {
+    const char = text[index];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === "{") depth++;
+    else if (char === "}" && --depth === 0) return text.slice(start, index + 1);
+  }
+  return undefined;
+}
+
+function parseObject(candidate: string): unknown {
+  try {
+    return JSON.parse(candidate);
+  } catch (error) {
+    const object = firstObject(candidate);
+    if (object === undefined) throw error;
+    return JSON.parse(object);
+  }
+}
+
+function attempt<T>(run: () => T): T | Error {
+  try {
+    return run();
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+}
+
 export function parseTaskClassification(text: string): TaskClassification {
-  const match = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(text.trim());
-  const value: unknown = JSON.parse(match?.[1] ?? text.trim());
+  const unquoted = text.replace(/^[ \t]*>[ \t]?/gm, "").trim();
+  const fence = /```(?:json)?\s*([\s\S]*?)\s*```/.exec(unquoted);
+  if (!fence) return classification(parseObject(unquoted));
+  const fenced = attempt(() => classification(parseObject(fence[1]!)));
+  if (!(fenced instanceof Error)) return fenced;
+  const outside = unquoted.slice(0, fence.index) + unquoted.slice(fence.index + fence[0].length);
+  const rest = attempt(() => classification(parseObject(outside.trim())));
+  if (!(rest instanceof Error)) return rest;
+  throw fenced;
+}
+
+function classification(value: unknown): TaskClassification {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Task classification requires an object");
   const input = value as Record<string, unknown>;
@@ -82,10 +131,28 @@ export async function classifyTask(options: {
         "[private input file]",
       ),
     })),
-    RUNNER_PROMPT_LIMIT - `${instructions}\n\n${JSON.stringify({ request: "" })}`.length,
+    RUNNER_PROMPT_LIMIT -
+      `${instructions}\n\n${JSON.stringify({ request: "" })}${JSON_ONLY}`.length,
     (text) => JSON.stringify(text).length - 2,
   );
   const prompt = `${instructions}\n\n${JSON.stringify({ request })}`;
+  const first = await classifierAnswer(options, workspace, prompt);
+  const parsed = attempt(() => parseTaskClassification(first));
+  if (!(parsed instanceof Error)) return parsed;
+  const second = await classifierAnswer(options, workspace, `${prompt}${JSON_ONLY}`);
+  const retried = attempt(() => parseTaskClassification(second));
+  const start = first.replace(/\s+/g, " ").trim().slice(0, 300);
+  journal(
+    `task classification item=${options.itemId} ${retried instanceof Error ? `fell back to code error=${retried.message}` : `retried error=${parsed.message}`} answer=${start}`,
+  );
+  return retried instanceof Error ? { mode: "code" } : retried;
+}
+
+async function classifierAnswer(
+  options: Parameters<typeof classifyTask>[0],
+  workspace: string,
+  prompt: string,
+): Promise<string> {
   const profile = helperProfile(options.profile);
   const launched = options.agentRunner
     ? {}
@@ -131,12 +198,5 @@ export async function classifyTask(options: {
     result.errorMessage
   )
     throw new Error(result.errorMessage ?? `Task classification stopped (${result.stopReason})`);
-  try {
-    return parseTaskClassification(text);
-  } catch (error) {
-    journal(
-      `task classification answer for ${options.itemId} did not parse: ${JSON.stringify(text.slice(0, 300))}`,
-    );
-    throw error;
-  }
+  return text;
 }

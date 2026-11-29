@@ -62,15 +62,20 @@ test.each(cells)(
 );
 
 test.each(cells)(
-  "%s: %s that persists fails the task with its reason",
+  "%s: %s that persists fails the task, or asks after three alike, with its reason",
   async (phase, fault) => {
     const result = await runWithFault(phase, fault, Infinity);
+    if (phase === "merge readiness read") {
+      expect(result.state, result.detail).toBe("awaiting_input");
+      expect(result.asked.length, result.detail).toBe(1);
+      expect(result.asked[0], result.detail).toContain(
+        "3 times in a row with the same error: could not read GitHub CI and review threads",
+      );
+      return;
+    }
     expect(result.state, result.detail).toBe("failed");
-    const terminal = phase === "merge readiness read" ? result.closed : result.errors;
-    expect(terminal.length, result.detail).toBe(1);
-    expect(terminal[0], result.detail).toStartWith(
-      phase === "merge readiness read" ? "Closed: Stopped after" : "Stopped after",
-    );
+    expect(result.errors.length, result.detail).toBe(1);
+    expect(result.errors[0], result.detail).toStartWith("Stopped after");
     expect(result.questions, result.detail).toEqual([]);
     expect(result.pending, result.detail).toEqual([]);
     if (phase === "token mint" && fault === "a rate limit") {
@@ -91,8 +96,8 @@ async function runWithFault(
 ): Promise<{
   state: string | null;
   errors: string[];
-  closed: string[];
   questions: string[];
+  asked: string[];
   pending: string[];
   injected: number;
   injectedAt: number[];
@@ -228,8 +233,8 @@ async function runWithFault(
     return {
       state: await stateOfPg(db, "ENG-7"),
       errors: progress("error"),
-      closed: progress("response").filter((body) => body.startsWith("Closed:")),
       questions: progress("elicitation"),
+      asked: tracker.questions.map((question) => question.body),
       pending: (await listJobs(db))
         .filter((job) => job.status === "pending" || job.status === "running")
         .map((job) => job.queue),

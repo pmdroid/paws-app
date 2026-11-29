@@ -73,14 +73,11 @@ export function createCloudIssueVmDrivers(
   }
 
   async function snapshot(provider: PricedIssueVmProvider, id: string) {
-    const name = await store.run(function* (q) {
+    return store.run(function* (q) {
       const vm = yield* issueVmByIdSteps(q, id);
       if (vm === null) return null;
       return (yield* issueVmSpendLimitSteps(q, vm.workspaceId)).snapshots[provider];
     });
-    if (name === null)
-      throw new Error(`No ${provider} snapshot is set for issue VMs on Settings › Issue VMs`);
-    return name;
   }
 
   async function mintToken(id: string) {
@@ -130,7 +127,6 @@ export function createCloudIssueVmDrivers(
     ...driver,
     async create(id, call) {
       await options.bootstrap(provider);
-      await snapshot(provider, id);
       return driver.create(id, call);
     },
   });
