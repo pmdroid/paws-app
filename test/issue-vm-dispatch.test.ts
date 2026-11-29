@@ -230,7 +230,7 @@ test("an item whose owner is over their issue VM budget waits with the reason", 
   expect(await listItemHolds(db)).toEqual(
     hold("Waiting for an issue VM: its owner already has 2 of 2"),
   );
-  expect((await vms(db)).map((vm) => vm.itemId)).toEqual(["PAS-8", "PAS-9"]);
+  expect((await vms(db)).map((vm) => vm.itemId).sort()).toEqual(["PAS-8", "PAS-9"]);
 });
 
 test("with every configured VM host paused or offline, the item waits instead of running elsewhere", async () => {
