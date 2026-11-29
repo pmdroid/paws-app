@@ -140,6 +140,7 @@ async function fixture(
   ]);
   const denied = new Set(["private"]);
   const unavailable = new Set<string>();
+  const flaky = new Set<string>();
   const checked: string[] = [];
   let launches = 0;
   const interpretationTraces: string[] = [];
@@ -169,6 +170,8 @@ async function fixture(
       repositoryAccess: async (repository) => {
         checked.push(repository.repo);
         if (unavailable.has(repository.repo)) throw new Error("Temporary GitHub failure");
+        if (flaky.has(repository.repo))
+          throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
         return !denied.has(repository.repo);
       },
       launch: (input) => {
@@ -213,6 +216,7 @@ async function fixture(
     tracker,
     denied,
     unavailable,
+    flaky,
     checked,
     clock,
     attach,
@@ -291,22 +295,42 @@ test("an incomplete access scan retries without binding the surviving repository
     await f.attach().onLinearEvent(event());
     await f.jobs.tick();
     const item = await firstItem(f.db);
-    expect((await getWorkItem(f.db, item.id))?.state).toBe("queued");
+    expect((await getWorkItem(f.db, item.id))?.state).toBe("recovering");
     expect(await getWorkItemRepository(f.db, item.id)).toBeNull();
     expect(await findOpenQuestion(f.db, "session")).toBeNull();
     expect(
-      (await listJobs(f.db)).some(
-        (job) =>
-          job.status === "pending" &&
-          (job.attempts === 1 || (job.payload as { reason?: string }).reason === "follow_up"),
-      ),
+      (await listJobs(f.db)).some((job) => job.status === "pending" && job.runAt > f.clock.now()),
     ).toBe(true);
     f.unavailable.clear();
-    f.clock.advance(10_000);
+    f.clock.advance(30_000);
     await workspaceDispatchPg(f.db, { now: f.clock.now() });
     await f.jobs.tick();
     expect((await findOpenQuestion(f.db, "session"))?.options).toHaveLength(2);
     expect(await getWorkItemRepository(f.db, item.id)).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test("a transient repository access error waits out the retry backoff instead of restarting at once", async () => {
+  const f = await fixture();
+  try {
+    f.flaky.add("two");
+    await f.attach().onLinearEvent(event());
+    await f.jobs.tick();
+    const item = await firstItem(f.db);
+    expect((await getWorkItem(f.db, item.id))?.state).toBe("recovering");
+    const pending = (await listJobs(f.db)).filter((job) => job.status === "pending");
+    expect(pending.map((job) => (job.payload as { reason?: string }).reason)).not.toContain(
+      "follow_up",
+    );
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.payload).toMatchObject({ retry: 1 });
+    expect(pending[0]!.runAt).toBeGreaterThan(f.clock.now());
+    const checks = f.checked.length;
+    await workspaceDispatchPg(f.db, { now: f.clock.now() });
+    expect(await f.jobs.tick()).toBeNull();
+    expect(f.checked).toHaveLength(checks);
   } finally {
     await f.close();
   }
@@ -656,7 +680,7 @@ test("a retried repository selection reuses the hints and suggestions it already
     expect(await getWorkItemRepository(f.db, itemId)).toBeNull();
     expect([hintReads, suggestionReads]).toEqual([1, 3]);
     f.unavailable.clear();
-    f.clock.advance(10_000);
+    f.clock.advance(30_000);
     await workspaceDispatchPg(f.db, { now: f.clock.now() });
     await f.jobs.tick();
     expect(await getWorkItemRepository(f.db, itemId)).toEqual(repositories[1]!);

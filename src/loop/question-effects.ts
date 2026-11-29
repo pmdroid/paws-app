@@ -109,7 +109,6 @@ export function questionEffects(
     now: number;
     maxAwakeMs?: number | undefined;
     timeLimits?: (() => StageLimits) | undefined;
-    asking?: (runId: string) => boolean;
     redirect?: boolean;
     marks?: readonly VisualReviewMark[];
   },
