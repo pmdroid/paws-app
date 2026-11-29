@@ -18,8 +18,9 @@ import {
   runnerGitHubReadId,
 } from "../src/runner-answers";
 import { z } from "zod";
+import { waitFor } from "./wait-for";
 import { openRunnerRuntime } from "../src/runner-runtime";
-import type { RunnerCommand } from "../src/runner-protocol";
+import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 
 const GRANT_MS = 60_000;
 
@@ -42,6 +43,7 @@ function git(args: string[], cwd: string) {
 }
 
 type Refusal = "expired-once" | "fenced" | null;
+type InTransit = Partial<Record<"credential" | "transcript" | "finish", number[]>>;
 
 async function settleUntil(
   tick: () => Promise<unknown>,
@@ -62,6 +64,7 @@ async function fixture(input: {
   pushMs?: number;
   chunkMs?: number;
   refuse?: Refusal;
+  inTransit?: InTransit;
   githubRead?: { failures: number; token: string; error?: () => Error };
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-grant-"));
@@ -128,6 +131,13 @@ async function fixture(input: {
   const stopped: string[] = [];
   let refusedOnce = false;
   let readAttempts = 0;
+  const calls = { credential: 0, transcript: 0, finish: 0 };
+  const posted: RunnerResult[] = [];
+  const accesses: string[] = [];
+  const refuseInTransit = (endpoint: keyof InTransit) => {
+    if (input.inTransit?.[endpoint]?.includes(++calls[endpoint]))
+      throw new RunnerRequestError(403, "POST", endpoint, 1, "Runner grant expired.");
+  };
   const expired = (token: string) => (grants.get(token) ?? 0) <= wall;
   const refuseExpired = (token: string, path: string) => {
     if (expired(token))
@@ -211,10 +221,13 @@ async function fixture(input: {
         refuseExpired(token, "/v1/runs/run/answers");
         return { answers: [] };
       },
-      async postResult() {
+      async postResult(_runId, _generation, result) {
+        posted.push(result);
         return { duplicate: false };
       },
       async repositoryCredential(_runId, _generation, access, token) {
+        accesses.push(access);
+        refuseInTransit("credential");
         refuseExpired(token, "/v1/runs/run/repository-credential");
         return {
           token: "acme-token",
@@ -239,9 +252,11 @@ async function fixture(input: {
         return { ok: true };
       },
       async uploadTranscript(_runId, chunk) {
+        refuseInTransit("transcript");
         return { offset: chunk.offset, duplicate: false };
       },
       async finishTranscript() {
+        refuseInTransit("finish");
         return { uri: "transcript" };
       },
     },
@@ -256,6 +271,33 @@ async function fixture(input: {
     chunks,
     stopped,
     grants,
+    posted,
+    calls,
+    accesses,
+    checkpointSha,
+    finish() {
+      const bundle = join(directory, "candidate.bundle");
+      copyFileSync(join(root, "checkpoint.bundle"), bundle);
+      chmodSync(bundle, 0o640);
+      const file = join(directory, "result.json");
+      writeFileSync(
+        file,
+        JSON.stringify({
+          executionId: execution,
+          commandId: command.id,
+          run: {
+            role: "implementer",
+            stopReason: "end_turn",
+            timedOut: false,
+            cancelled: false,
+            authRequired: false,
+            agentExited: true,
+          },
+          candidateSha: checkpointSha,
+        }),
+      );
+      chmodSync(file, 0o640);
+    },
     issuedCount: () => issued,
     checkpoint() {
       const bundle = join(directory, `checkpoint-${checkpointSha}.bundle`);
@@ -286,6 +328,7 @@ async function fixture(input: {
     progress(text: string) {
       event({ type: "progress", text });
     },
+    tick,
     readAttempts: () => readAttempts,
     readToken: () => readRunnerAnswer(spool, execution, runnerGitHubReadId(1))?.answer ?? null,
     readFailures: () =>
@@ -420,6 +463,54 @@ linuxOnly(
       expect(f.readFailures()).toEqual(["format"]);
       expect(f.readToken()).toBeNull();
       expect(JSON.stringify(f.readFailures())).not.toContain(token);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  30_000,
+);
+
+linuxOnly(
+  "a checkpoint whose credential requests outlive their grant retries each with a new grant",
+  async () => {
+    const f = await fixture({ inTransit: { credential: [1, 3, 5] } });
+    try {
+      f.checkpoint();
+      await waitFor(
+        async () => {
+          await f.tick();
+          return f.sent.some((event) => event.type === "checkpoint") || f.stopped.length > 0;
+        },
+        { what: "the checkpoint event or a stop", timeoutMs: 10_000 },
+      );
+      expect(f.stopped).toEqual([]);
+      expect(f.accesses).toEqual(["read", "read", "write", "write", "write", "write"]);
+      expect(f.sent.map((event) => event.type)).toContain("checkpoint");
+    } finally {
+      await f.cleanup();
+    }
+  },
+  30_000,
+);
+
+linuxOnly(
+  "a finished turn whose publication requests outlive their grant still posts its candidate",
+  async () => {
+    const f = await fixture({ inTransit: { credential: [1, 3, 5], transcript: [1], finish: [1] } });
+    try {
+      f.progress("Working on the acme widgets");
+      f.finish();
+      await waitFor(
+        async () => {
+          await f.tick();
+          return f.posted.length > 0;
+        },
+        { what: "the result is posted", timeoutMs: 10_000 },
+      );
+      expect(f.posted[0]!.candidateSha).toBe(f.checkpointSha);
+      expect(f.posted[0]!.failure).toBeUndefined();
+      expect(f.accesses).toEqual(["read", "read", "write", "write", "write", "write"]);
+      expect(f.calls).toEqual({ credential: 6, transcript: 2, finish: 2 });
     } finally {
       await f.cleanup();
     }

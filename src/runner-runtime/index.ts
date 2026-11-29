@@ -1263,8 +1263,7 @@ export async function openRunnerRuntime(options: {
       if (!entry || entry.execution.command.id !== command.id)
         throw new Error("Runner command is not active");
       check(entry);
-      const token = await grant(entry);
-      const credential = await remote(() =>
+      const credential = await withGrant(entry, (token) =>
         options.daemon.repositoryCredential(command.runId, command.generation, access, token),
       );
       check(entry);
@@ -1470,13 +1469,15 @@ export async function openRunnerRuntime(options: {
       );
       let received: Awaited<ReturnType<NonNullable<typeof options.daemon.readSession>>>;
       try {
-        const token = await grant(entry);
-        received = await options.daemon.readSession(
-          command.runId,
-          { generation: command.generation, snapshotGeneration: restore.generation },
-          token,
-          fd,
-          restore.sizeBytes,
+        const read = options.daemon.readSession;
+        received = await withGrant(entry, (token) =>
+          read(
+            command.runId,
+            { generation: command.generation, snapshotGeneration: restore.generation },
+            token,
+            fd,
+            restore.sizeBytes,
+          ),
         );
         fsyncSync(fd);
       } finally {
@@ -1670,8 +1671,7 @@ export async function openRunnerRuntime(options: {
     while (offset < end) {
       const previous = offset;
       const bytes = raw.subarray(offset, Math.min(offset + RUNNER_TRANSCRIPT_CHUNK_BYTES, end));
-      const token = await grant(entry);
-      await remote(() =>
+      await withGrant(entry, (token) =>
         options.daemon.uploadTranscript(
           entry.execution.command.runId,
           {
@@ -1689,8 +1689,7 @@ export async function openRunnerRuntime(options: {
       journal.transcriptUploaded(entry.execution.id, previous, offset);
     }
     if (final && !journal.transcriptSealed(entry.execution.id)) {
-      const token = await grant(entry);
-      await remote(() =>
+      await withGrant(entry, (token) =>
         options.daemon.finishTranscript(
           entry.execution.command.runId,
           {
@@ -1840,8 +1839,7 @@ export async function openRunnerRuntime(options: {
   async function publishCheckpoint(entry: Active, sha: string) {
     const command = entry.execution.command;
     if (command.type !== "run") throw new Error("Only a run can publish a checkpoint");
-    const token = await grant(entry);
-    const credential = await remote(() =>
+    const credential = await withGrant(entry, (token) =>
       options.daemon.repositoryCredential(command.runId, command.generation, "write", token),
     );
     check(entry);
@@ -2016,8 +2014,7 @@ export async function openRunnerRuntime(options: {
       if (entry.execution.command.type !== "run" || result.cancelled || !result.agentExited)
         throw new Error("Unsafe runner candidate result");
       if ((entry.pushAt ?? 0) > monotonic()) return;
-      const token = await grant(entry);
-      const credential = await remote(() =>
+      const credential = await withGrant(entry, (token) =>
         options.daemon.repositoryCredential(
           entry.execution.command.runId,
           entry.execution.command.generation,
