@@ -349,8 +349,8 @@ export function createStorageDisk() {
     const off = busy || !engine ? " disabled" : "";
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label col"><h2>Disk use</h2><div class="row"><button class="btn" type="button" data-disk="refresh-all"${off}>Refresh all</button><button class="btn" type="button" data-disk="preview"${off}>Preview cleanup</button></div></div><div class="col">${message ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>` : ""}${diskError && !usage ? `<p class="settings-message err" role="alert">Could not read disk use: ${esc(diskError)}</p>` : ""}${warning()}${machineCards(now)}</div></section>
-      <section class="settings-section"><div class="settings-label"><h2>Cleanup</h2></div><div class="col"><div class="col">${rulesForm()}</div><div class="col">${engine && (rules || history.length) ? historyTable() : ""}</div></div></section>${dialog()}`,
+      `<section class="settings-section"><div class="settings-label col"><h2>Disk use</h2><div class="row"><button class="btn" type="button" data-disk="refresh-all"${off}>Refresh all</button><button class="btn" type="button" data-disk="preview"${off}>Preview cleanup</button></div></div><div class="col">${message ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>` : ""}${diskError && !usage && !failed ? `<p class="settings-message err" role="alert">Could not read disk use: ${esc(diskError)}</p>` : ""}${warning()}${machineCards(now)}</div></section>
+      ${rules ? `<section class="settings-section"><div class="settings-label"><h2>Cleanup</h2></div><div class="col"><div class="col">${rulesForm()}</div><div class="col">${historyTable()}</div></div></section>` : ""}${dialog()}`,
     );
     const open = root.querySelector<HTMLDialogElement>("#cleanup-preview");
     if (open) {
