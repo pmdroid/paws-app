@@ -89,7 +89,6 @@ import {
   RUNNER_VM_KEYS_SETTINGS_PATH,
   handleLinearClientSettingsRequest,
   LINEAR_CLIENT_SETTINGS_PATH,
-  storedLinearWebhookSecret,
   handleVmProvidersSettingsRequest,
   VM_PROVIDERS_CHECK_PATH,
   VM_PROVIDERS_SETTINGS_PATH,
@@ -246,7 +245,7 @@ export type ServerOptions = {
   ) => Promise<Response | null>;
   hostname?: string;
   port?: number;
-  linearWebhookSecret?: string | null;
+  linearWebhookSecret?: string | null | (() => string | null);
   githubWebhookSecret?: string | null;
   githubWebhook?: GitHubWebhook;
   slackSigningSecret?: string | null | (() => string | null);
@@ -322,7 +321,11 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
   const store = serverStore(options);
   const health = createHealthReport({
     ...(store ? { store } : {}),
-    linearWebhook: webhooks && Boolean(linearWebhookSecret),
+    linearWebhook:
+      webhooks &&
+      Boolean(
+        typeof linearWebhookSecret === "function" ? linearWebhookSecret() : linearWebhookSecret,
+      ),
     githubWebhook:
       webhooks &&
       Boolean(
@@ -479,7 +482,7 @@ type Secrets = {
   questionAnswers?: ServerOptions["questionAnswers"];
   findingIssues?: ServerOptions["findingIssues"];
   slackSigningSecret: string | null | (() => string | null);
-  linearWebhookSecret: string | null;
+  linearWebhookSecret: string | null | (() => string | null);
   githubWebhookSecret: string | null;
   githubWebhook: GitHubWebhook | undefined;
   linearWebhook: LinearWebhookDeps | undefined;
@@ -1310,10 +1313,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
-      const source = secrets.statusEnv ?? process.env;
       const secret =
-        storedLinearWebhookSecret(loadRuntime(source).env.home, source) ??
-        secrets.linearWebhookSecret;
+        typeof secrets.linearWebhookSecret === "function"
+          ? secrets.linearWebhookSecret()
+          : secrets.linearWebhookSecret;
       return handleLinearWebhook(request, secret, secrets.linearWebhook);
     }
     return new Response("not found", { status: 404 });

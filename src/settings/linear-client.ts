@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ENV_SETTINGS, envSettingRefusal } from "../config";
+import { envSetting, envSettingRefusal } from "../config";
 import { readSecretFile, saveSecrets, secretFileExists } from "../credentials";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
@@ -70,11 +70,12 @@ export async function handleLinearClientSettingsRequest(
   return json({ rotated: true, restartRequired: true });
 }
 
-export function storedLinearWebhookSecret(
+export function linearWebhookSecret(
   home: string,
   env: Record<string, string | undefined>,
 ): string | null {
-  if (env[ENV_SETTINGS.linear.webhookSecret]?.trim()) return null;
+  const environment = envSetting(env, "linear", "webhookSecret");
+  if (environment !== undefined) return environment;
   try {
     return readSecretFile(join(home, "secrets", "linear-webhook"), false)?.trim() || null;
   } catch (error) {

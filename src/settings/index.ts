@@ -62,7 +62,7 @@ export type { SplitSettingsOptions } from "./splits";
 export {
   LINEAR_CLIENT_SETTINGS_PATH,
   handleLinearClientSettingsRequest,
-  storedLinearWebhookSecret,
+  linearWebhookSecret,
 } from "./linear-client";
 export { RUNNER_VM_KEYS_SETTINGS_PATH, handleRunnerVmKeysSettingsRequest } from "./runner-vm-keys";
 export type { RunnerVmKeysSettingsOptions, VmProviderCheckService } from "./runner-vm-keys";

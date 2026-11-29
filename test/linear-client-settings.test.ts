@@ -3,10 +3,10 @@ import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
-import { saveSecret, useDatabaseSecrets } from "../src/credentials";
+import { removeSecret, saveSecret, useDatabaseSecrets } from "../src/credentials";
 import { resolveLinearClient } from "../src/onboarding";
 import { startServer } from "../src/server";
-import { handleLinearClientSettingsRequest } from "../src/settings";
+import { handleLinearClientSettingsRequest, linearWebhookSecret } from "../src/settings";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -77,8 +77,7 @@ test("an admin rotation checks the client with Linear and replaces all three val
     hostname: "127.0.0.1",
     port: 0,
     webhooks: true,
-    linearWebhookSecret: "old-hook-marker",
-    statusEnv: { PAWS_HOME: home },
+    linearWebhookSecret: () => linearWebhookSecret(home, {}),
   });
   cleanup.push(() => server.stop(true));
   const deliver = async (secret: string) => {
@@ -96,6 +95,8 @@ test("an admin rotation checks the client with Linear and replaces all three val
   ]);
   expect(await stored()).toEqual(NEW);
   expect(audits).toEqual(["settings.linear_client: Rotated the Linear client and webhook secret"]);
+  await removeSecret(join(home, "secrets", "linear-webhook"));
+  expect([await deliver("new-hook-marker"), await deliver("old-hook-marker")]).toEqual([401, 401]);
 });
 
 test("a failed webhook secret write leaves all three old values in place", async () => {
