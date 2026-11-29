@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { assertSafeSegment, runAgent } from "../acp";
+import { journal } from "../journal";
 import type { AgentProfile } from "../config";
 import { TASK_MODES, type TaskMode } from "../core";
 import type { AgentLaunch } from "./agents";
@@ -38,6 +39,10 @@ export function parseTaskClassification(text: string): TaskClassification {
   if (input.mode === "clarify" && typeof input.question === "string" && input.question.trim())
     return { mode: "clarify", question: input.question.trim() };
   throw new Error("Task classification requires a supported mode");
+}
+
+export function helperProfile(profile: AgentProfile): AgentProfile {
+  return { agent: profile.agent, model: profile.model, fast: false };
 }
 
 export async function classifyTask(options: {
@@ -81,11 +86,12 @@ export async function classifyTask(options: {
     (text) => JSON.stringify(text).length - 2,
   );
   const prompt = `${instructions}\n\n${JSON.stringify({ request })}`;
+  const profile = helperProfile(options.profile);
   const launched = options.agentRunner
     ? {}
     : options.launch({
         role: "implementer",
-        profile: options.profile,
+        profile,
         purpose: "classify",
         itemId: options.itemId,
         worktree: workspace,
@@ -95,7 +101,7 @@ export async function classifyTask(options: {
   const result = await (options.agentRunner ?? runAgent)({
     ...launched,
     role: "implementer",
-    profile: options.profile,
+    profile,
     itemId: options.itemId,
     runId: `${options.runId}-classify`,
     worktreePath: workspace,
@@ -125,5 +131,12 @@ export async function classifyTask(options: {
     result.errorMessage
   )
     throw new Error(result.errorMessage ?? `Task classification stopped (${result.stopReason})`);
-  return parseTaskClassification(text);
+  try {
+    return parseTaskClassification(text);
+  } catch (error) {
+    journal(
+      `task classification answer for ${options.itemId} did not parse: ${JSON.stringify(text.slice(0, 300))}`,
+    );
+    throw error;
+  }
 }

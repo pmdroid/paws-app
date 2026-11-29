@@ -14,6 +14,7 @@ import {
 } from "../src/db";
 import { classifyTask, parseTaskClassification } from "../src/loop";
 import { createLiveStatusProvider } from "../src/dashboard";
+import { setJournalSink } from "../src/journal";
 import { tempHome, withHomeStore } from "./helpers";
 import { tempStore } from "./pglite";
 
@@ -136,6 +137,55 @@ test.each(["code", "answer", "artifact", "plan"] as const)(
     expect(existsSync(join(root, "worktrees"))).toBe(false);
   },
 );
+
+test("a classifier answer that does not parse is journaled up to 300 characters", async () => {
+  const home = tempHome();
+  const root = join(home, "paws");
+  mkdirSync(root);
+  const script = join(home, "script.json");
+  const answer = `> ${JSON.stringify({ mode: "code", understood: "x".repeat(400) })}`;
+  writeFileSync(
+    script,
+    JSON.stringify({
+      steps: [
+        {
+          type: "update",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } },
+        },
+        { type: "end" },
+      ],
+    }),
+  );
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    await expect(
+      classifyTask({
+        itemId: "ENG-1",
+        runId: "run-1",
+        pawsRoot: root,
+        home,
+        request: "Fix the bug",
+        profile: { agent: "claude", model: null },
+        signal: new AbortController().signal,
+        launch: () => ({
+          command: process.execPath,
+          args: [
+            resolve(import.meta.dir, "../src/acp/testing/fake-agent.ts"),
+            join(home, "result.json"),
+            script,
+          ],
+          env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home },
+        }),
+      }),
+    ).rejects.toThrow("Unrecognized token '>'");
+  } finally {
+    restore();
+  }
+  expect(lines.filter((line) => line.includes("task classification answer"))).toEqual([
+    `task classification answer for ENG-1 did not parse: ${JSON.stringify(answer.slice(0, 300))}`,
+  ]);
+});
 
 test("answer mode and full prepared response survive reopen as a terminal completion", async () => {
   const home = tempHome();

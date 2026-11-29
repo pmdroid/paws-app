@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { writeAgentSettings, type AgentProfile } from "../src/config";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getLinearSession, getTaskMode, getWorkItem } from "../src/db";
 import type { GitHubBinding } from "../src/github";
@@ -11,6 +12,7 @@ import {
   type EpicSnapshot,
   type TrackerAdapter,
 } from "../src/linear";
+import { setJournalSink } from "../src/journal";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
@@ -46,24 +48,36 @@ function githubListing(pulls: PullList): GitHubBinding {
   };
 }
 
-async function setup(epic: EpicSnapshot, pulls?: PullList) {
+async function setup(epic: EpicSnapshot, pulls?: PullList, implementer?: AgentProfile) {
   const { db, close } = await tempStore();
   const home = tempHome();
   const root = join(home, "paws");
   mkdirSync(root);
+  if (implementer)
+    await writeAgentSettings(root, {
+      defaults: { implementer, reviewer: { agent: "codex", model: null } },
+    });
   const launches: string[] = [];
+  const profiles: Array<AgentLaunch extends (input: infer I) => unknown ? I : never> = [];
   const calls: string[] = [];
   const launch: AgentLaunch = (input) => {
+    profiles.push(input);
     launches.push(`${input.purpose}@${calls.length}`);
     const script = join(home, `${launches.length}.script.json`);
     const text = input.purpose === "classify" ? JSON.stringify({ mode: "answer" }) : "Answer.";
     writeFileSync(
       script,
       JSON.stringify({
+        fast: "boolean",
+        efforts: ["low", "medium", "high"],
         steps: [
           {
             type: "update",
             update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+            fastUpdate: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: `> ${text}` },
+            },
           },
           { type: "end" },
         ],
@@ -145,7 +159,7 @@ async function setup(epic: EpicSnapshot, pulls?: PullList) {
       await orchestrator.onLinearEvent(event);
       intakeCalls.push(...calls.slice(acknowledged));
     });
-  return { db, close, jobs, orchestrator, calls, intakeCalls, launches, intake };
+  return { db, close, jobs, orchestrator, calls, intakeCalls, launches, profiles, home, intake };
 }
 
 const solo: EpicSnapshot = {
@@ -193,6 +207,42 @@ test("a lone issue hydrates its session context and classifies at start", async 
     expect(await getTaskMode(f.db, item.id)).toBe("answer");
     expect(item.state).toBe("completed");
   } finally {
+    await f.close();
+  }
+});
+
+test("the classifier runs without the implementer's Fast mode and effort, and the answer turn keeps them", async () => {
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  const f = await setup(solo, undefined, {
+    agent: "claude",
+    model: null,
+    effort: "high",
+    fast: true,
+  });
+  try {
+    await f.intake();
+    await f.jobs.tick();
+    expect(f.profiles.map(({ purpose, profile }) => ({ purpose, profile }))).toEqual([
+      { purpose: "classify", profile: { agent: "claude", model: null, fast: false } },
+      { purpose: "answer", profile: { agent: "claude", model: null, effort: "high", fast: true } },
+    ]);
+    const [classified, answered] = [1, 2].map((n) =>
+      JSON.parse(readFileSync(join(f.home, `${n}.result.json`), "utf8")),
+    );
+    expect(classified.fastSelection).toBeUndefined();
+    expect(classified.effortSelection).toBeUndefined();
+    expect(answered.fastSelection).toMatchObject({ value: true });
+    expect(answered.effortSelection).toMatchObject({ value: "high" });
+    const item = (await getWorkItem(
+      f.db,
+      (await getLinearSession(f.db, "session"))!.activeItemId!,
+    ))!;
+    expect(await getTaskMode(f.db, item.id)).toBe("answer");
+    expect(item.state).toBe("completed");
+    expect(lines.filter((line) => line.includes("task classification answer"))).toEqual([]);
+  } finally {
+    restore();
     await f.close();
   }
 });
