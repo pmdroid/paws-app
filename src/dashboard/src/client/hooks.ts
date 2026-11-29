@@ -48,7 +48,7 @@ export type HookView = {
 const AGENT_NAMES: Record<HookAgent, string> = { claude: "Claude", codex: "Codex" };
 const PATH = "/api/settings/hooks";
 
-const label = (lead: string) =>
+const heading = (lead: string) =>
   `<div class="settings-label"><h2>Hooks</h2>${lead ? `<p class="sub">${lead}</p>` : ""}</div>`;
 
 function hookRow(hook: WorkspaceHook, label: string, busy: boolean): string {
@@ -63,7 +63,7 @@ function hookRow(hook: WorkspaceHook, label: string, busy: boolean): string {
 export function renderHookSettings(view: HookView): string {
   if (view.denied) return "";
   if (!view.data)
-    return `<section class="settings-section">${label("")}<div class="col"><div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading hooks…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-hook="reload">Try again</button></div>' : ""}</div></section>`;
+    return `<section class="settings-section">${heading("")}<div class="col"><div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading hooks…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-hook="reload">Try again</button></div>' : ""}</div></section>`;
   const data = view.data;
   const draft: HookDraft = view.draft ?? {
     event: "after_edit",
@@ -90,7 +90,7 @@ export function renderHookSettings(view: HookView): string {
     : "";
   const megabytes = Math.round((data.limitBytes ?? 50 * 1024 * 1024) / (1024 * 1024));
   const lead = data.hooks.length ? "Run alongside Paws's own Closeout hook." : "";
-  return `<section class="settings-section">${label(esc(lead))}<div class="col">${table}${feedback}
+  return `<section class="settings-section">${heading(esc(lead))}<div class="col">${table}${feedback}
     <details id="hook-add"><summary class="btn">Add hook</summary><form id="hook-add-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
       <div class="settings-field"><label for="hook-event">Event</label><select id="hook-event" name="hook-event">${data.events.map((event) => `<option value="${event.id}" ${draft.event === event.id ? "selected" : ""}>${esc(event.label)}</option>`).join("")}</select></div>
       <div class="settings-field"><label for="hook-command">Command</label><input id="hook-command" name="hook-command" value="${esc(draft.command)}" placeholder="Command" autocapitalize="none" spellcheck="false" aria-describedby="hook-command-help"><small class="sub" id="hook-command-help">Runs as the agent's user and never sees your secrets.</small></div>
