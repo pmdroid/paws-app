@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_FILE_RETIRED, databaseUrlOf, loadRuntime, startupSettings } from "../src/config";
 import { openPawsStore, PgliteInUseError } from "../src/db";
@@ -110,3 +110,32 @@ test("importing the store does not load PGlite when Paws uses a Postgres server"
   ]);
   expect({ stdout: stdout.trim(), code, stderr }).toEqual({ stdout: "0", code: 0, stderr: "" });
 }, 30_000);
+
+test("a second store in the same process refuses a PGlite directory the first still holds", async () => {
+  const pgliteDir = join(tempHome(), "pglite");
+  await copyMigratedPglite(pgliteDir);
+  const first = await openPawsStore({ url: null, pgliteDir });
+  try {
+    await expect(openPawsStore({ url: null, pgliteDir })).rejects.toBeInstanceOf(PgliteInUseError);
+    expect(readFileSync(`${pgliteDir}.lock`, "utf8")).toBe(String(process.pid));
+  } finally {
+    await first.close();
+  }
+  expect(existsSync(`${pgliteDir}.lock`)).toBe(false);
+}, 30_000);
+
+test("a lock with this process id that this process does not hold is stale", async () => {
+  const pgliteDir = join(tempHome(), "pglite");
+  await copyMigratedPglite(pgliteDir);
+  writeFileSync(`${pgliteDir}.lock`, String(process.pid));
+  const store = await openPawsStore({ url: null, pgliteDir });
+  await store.close();
+  expect(existsSync(`${pgliteDir}.lock`)).toBe(false);
+}, 30_000);
+
+test("a lock that is gone when read is retried instead of failing on the missing file", async () => {
+  const pgliteDir = join(tempHome(), "pglite");
+  symlinkSync(`${pgliteDir}.missing`, `${pgliteDir}.lock`);
+  await expect(openPawsStore({ url: null, pgliteDir })).rejects.toBeInstanceOf(PgliteInUseError);
+  expect(existsSync(pgliteDir)).toBe(false);
+});

@@ -1,5 +1,6 @@
 import { assetPath, compiled } from "../assets";
 import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import { linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
@@ -72,8 +73,10 @@ function alive(pid: number): boolean {
   }
 }
 
-function stale(pid: number): boolean {
-  return pid > 0 && (pid === process.pid || !alive(pid));
+const heldLocks = new Set<string>();
+
+function stale(pid: number, path: string): boolean {
+  return pid > 0 && (pid === process.pid ? !heldLocks.has(path) : !alive(pid));
 }
 
 function linked(written: string, path: string): boolean {
@@ -99,7 +102,8 @@ function removeStale(dir: string, path: string, holder: number, written: string)
   const claim = `${path}.claim`;
   if (!linked(written, claim)) {
     const claimant = holderOf(claim);
-    if (claimant === null || !stale(claimant)) throw new PgliteInUseError(dir, claimant ?? holder);
+    if (claimant === null || !stale(claimant, claim))
+      throw new PgliteInUseError(dir, claimant ?? holder);
     removeStale(dir, claim, claimant, written);
     if (!linked(written, claim)) throw new PgliteInUseError(dir, holder);
   }
@@ -113,16 +117,24 @@ function removeStale(dir: string, path: string, holder: number, written: string)
 }
 
 function lockPglite(dir: string): () => void {
-  const lock = `${dir}.lock`;
+  const lock = resolve(`${dir}.lock`);
   const written = `${lock}.${process.pid}`;
   writeFileSync(written, String(process.pid), { mode: 0o600 });
   try {
-    for (let attempt = 0; ; attempt += 1) {
-      if (linked(written, lock)) return () => rmSync(lock, { force: true });
-      const holder = Number(readFileSync(lock, "utf8"));
-      if (attempt > 0 || !stale(holder)) throw new PgliteInUseError(dir, holder);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (linked(written, lock)) {
+        heldLocks.add(lock);
+        return () => {
+          heldLocks.delete(lock);
+          rmSync(lock, { force: true });
+        };
+      }
+      const holder = holderOf(lock);
+      if (holder === null) continue;
+      if (!stale(holder, lock)) throw new PgliteInUseError(dir, holder);
       removeStale(dir, lock, holder, written);
     }
+    throw new PgliteInUseError(dir, holderOf(lock) ?? 0);
   } finally {
     rmSync(written, { force: true });
   }
