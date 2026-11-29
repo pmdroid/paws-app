@@ -46,6 +46,7 @@ type Entry = {
   deadline: number;
   result?: RunnerHealthResult | RunnerHelperResult;
   stopped?: Promise<void>;
+  interrupted?: boolean;
   pulsing?: Promise<void>;
   tools?: {
     offset: number;
@@ -245,7 +246,7 @@ export async function openRunnerHealthRuntime(options: {
     tools.offset = read.offset;
     tools.queue.push(...read.requests);
     for (const request of tools.queue.splice(0)) {
-      if (tools.answered.has(request.requestId) || closed || entry.stopped || entry.result)
+      if (tools.answered.has(request.requestId) || closed || entry.interrupted || entry.result)
         continue;
       let answer: { text: string; isError?: boolean };
       try {
@@ -272,7 +273,7 @@ export async function openRunnerHealthRuntime(options: {
   function forwarding(entry: Entry) {
     const tools = entry.tools;
     if (!tools || tools.forwarding) return;
-    if (closed || entry.stopped || entry.result) {
+    if (closed || entry.interrupted || entry.result) {
       clearInterval(tools.timer);
       return;
     }
@@ -410,7 +411,12 @@ export async function openRunnerHealthRuntime(options: {
     const read = readRunnerToolRequests(raw, repositories.offset);
     repositories.offset = read.offset;
     for (const request of read.repositories) {
-      if (repositories.answered.has(request.requestId) || closed || entry.stopped || entry.result)
+      if (
+        repositories.answered.has(request.requestId) ||
+        closed ||
+        entry.interrupted ||
+        entry.result
+      )
         continue;
       repositories.answered.add(request.requestId);
       let answer: { path: string; commit: string } | { error: string };
@@ -429,7 +435,7 @@ export async function openRunnerHealthRuntime(options: {
   function adding(entry: Entry) {
     const repositories = entry.repositories;
     if (!repositories || repositories.adding) return;
-    if (closed || entry.stopped || entry.result) {
+    if (closed || entry.interrupted || entry.result) {
       clearInterval(repositories.timer);
       return;
     }
@@ -442,16 +448,21 @@ export async function openRunnerHealthRuntime(options: {
   async function interrupt(entry: Entry) {
     clearInterval(entry.tools?.timer);
     clearInterval(entry.repositories?.timer);
+    entry.interrupted = true;
     entry.stopped ??= (async () => {
       await broker.stop(entry.id);
+      returnCredentials(entry);
       setPhase(entry.id, "interrupted");
-    })();
+    })().catch((error) => {
+      entry.stopped = undefined;
+      throw error;
+    });
     await entry.stopped;
   }
   function check(entry: Entry) {
     if (
       closed ||
-      entry.stopped ||
+      entry.interrupted ||
       (entry.unreachable &&
       entry.command.type === "helper" &&
       entry.command.purpose === "conversation"
@@ -483,8 +494,8 @@ export async function openRunnerHealthRuntime(options: {
     return entry.pulsing;
   }
   async function advance(entry: Entry): Promise<"released" | "finished" | "held"> {
-    if (entry.stopped) {
-      await entry.stopped;
+    if (entry.interrupted) {
+      await interrupt(entry);
       return "released";
     }
     try {
@@ -506,16 +517,15 @@ export async function openRunnerHealthRuntime(options: {
         try {
           raw = readRunnerResultFile(options.results, entry.id, "result.json");
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-            journalCaught(
-              error,
-              "runner-health-runtime.step.readRunnerResultFile",
-              null,
-              "optional file may be absent",
-            );
-            return "held";
-          }
-          throw error;
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          journalCaught(
+            error,
+            "runner-health-runtime.step.readRunnerResultFile",
+            null,
+            "optional file may be absent",
+          );
+          if (broker.alive?.(entry.id) !== false) return "held";
+          raw = readRunnerResultFile(options.results, entry.id, "result.json");
         }
         try {
           JSON.parse(raw.toString("utf8"));
@@ -752,7 +762,7 @@ export async function openRunnerHealthRuntime(options: {
   }, 15_000);
   const watchdog = setInterval(() => {
     for (const entry of entries()) {
-      if (entry.stopped) continue;
+      if (entry.interrupted) continue;
       try {
         check(entry);
       } catch (caughtError7) {
