@@ -43,6 +43,7 @@ async function fixture(broker: RunnerBrokerClient) {
   const clock = { now: Date.now() };
   const command = helper(clock.now);
   const returned: { commandId: string; executionId: string }[] = [];
+  const lease = { unreachable: false };
   const runtime = await openRunnerHealthRuntime({
     root,
     conversations: () => 1,
@@ -63,6 +64,7 @@ async function fixture(broker: RunnerBrokerClient) {
         return { commands: [command], rejected: [], deniedRepositories: [] };
       },
       async helperLease() {
+        if (lease.unreachable) throw new Error("connect ECONNREFUSED");
         return { expiresAt: command.expiresAt };
       },
       async acknowledgeCommand() {},
@@ -92,6 +94,7 @@ async function fixture(broker: RunnerBrokerClient) {
     runtime,
     clock,
     command,
+    lease,
     returned,
     async close() {
       await runtime.stop();
@@ -100,36 +103,38 @@ async function fixture(broker: RunnerBrokerClient) {
   };
 }
 
-test("a helper worker that exits without a result releases its slot before the command expires", async () => {
-  const stopped: string[] = [];
-  let alive = true;
-  const harness = await fixture({
-    async start() {
-      return { alreadyAdmitted: false };
-    },
-    async stop(id) {
-      stopped.push(id);
-    },
-    alive: () => alive,
+for (const reachable of [true, false])
+  test(`a helper worker that exits without a result releases its slot before the command expires${reachable ? "" : " while Paws is unreachable"}`, async () => {
+    const stopped: string[] = [];
+    let alive = true;
+    const harness = await fixture({
+      async start() {
+        return { alreadyAdmitted: false };
+      },
+      async stop(id) {
+        stopped.push(id);
+      },
+      alive: () => alive,
+    });
+    try {
+      await harness.runtime.tick();
+      const [held] = harness.runtime.status().conversations;
+      expect(held).toBeDefined();
+      await harness.runtime.tick();
+      expect(harness.runtime.status().conversations).toEqual([held!]);
+      alive = false;
+      harness.lease.unreachable = !reachable;
+      await harness.runtime.tick();
+      await harness.runtime.tick();
+      expect(harness.runtime.status().conversations).toEqual([]);
+      expect(stopped).toEqual([held!.executionId]);
+      expect(harness.returned).toEqual([
+        { commandId: harness.command.id, executionId: held!.executionId },
+      ]);
+    } finally {
+      await harness.close();
+    }
   });
-  try {
-    await harness.runtime.tick();
-    const [held] = harness.runtime.status().conversations;
-    expect(held).toBeDefined();
-    await harness.runtime.tick();
-    expect(harness.runtime.status().conversations).toEqual([held!]);
-    alive = false;
-    await harness.runtime.tick();
-    await harness.runtime.tick();
-    expect(harness.runtime.status().conversations).toEqual([]);
-    expect(stopped).toEqual([held!.executionId]);
-    expect(harness.returned).toEqual([
-      { commandId: harness.command.id, executionId: held!.executionId },
-    ]);
-  } finally {
-    await harness.close();
-  }
-});
 
 test("an interrupted helper returns its credentials and retries a stop that failed", async () => {
   const stops: string[] = [];

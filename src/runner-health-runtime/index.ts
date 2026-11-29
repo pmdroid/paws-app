@@ -508,7 +508,7 @@ export async function openRunnerHealthRuntime(options: {
             throw error;
           entry.unreachable = true;
           check(entry);
-          return "held";
+          if (entry.result || broker.alive?.(entry.id) !== false) return "held";
         }
       }
       check(entry);
