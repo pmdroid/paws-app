@@ -7,7 +7,8 @@ import {
   onOutboxReady,
   pgSchema,
 } from "../src/db";
-import { faultyStore, secondConnection, serverPostgres, sqlRows, tempStore } from "./pglite";
+import { faultyStore, secondConnection } from "./db-faults";
+import { serverPostgres, sqlRows, tempStore } from "./pglite";
 
 const closers: (() => Promise<void>)[] = [];
 
