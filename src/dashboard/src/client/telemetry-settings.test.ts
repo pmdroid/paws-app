@@ -136,6 +136,15 @@ test("a vendor host with another path loads as that vendor and needs new credent
   });
 });
 
+test("a saved grafana.net endpoint outside the gateway pattern still saves unrelated changes", async () => {
+  await withPage({ endpoint: "https://tempo-prod-04.grafana.net/otlp" }, async (root, bodies) => {
+    expect(root.querySelector<HTMLSelectElement>("#telemetry-destination")!.value).toBe("grafana");
+    root.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await settleReactWork();
+    expect(bodies[0]).toMatchObject({ endpoint: "https://tempo-prod-04.grafana.net/otlp" });
+  });
+});
+
 test("an endpoint set by the environment locks the destination", async () => {
   const sources = { endpoint: { source: "environment", variable: "PAWS_OTLP_ENDPOINT" } };
   await withPage({ sources }, async (root) => {

@@ -259,7 +259,11 @@ export function createTelemetrySettings() {
           : "";
   const invalid = () => {
     if (!draft || !data) return "";
-    if (destination === "grafana" && !GRAFANA_GATEWAY.test(draft.endpoint))
+    if (
+      destination === "grafana" &&
+      draft.endpoint !== data.endpoint &&
+      !GRAFANA_GATEWAY.test(draft.endpoint)
+    )
       return "Paste the OTLP gateway URL from the OpenTelemetry card: https://otlp-gateway-<region>.grafana.net/otlp.";
     if (destination === "grafana" && !credentials.presetId !== !credentials.presetToken)
       return "Enter both the instance ID and the access policy token.";
