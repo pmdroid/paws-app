@@ -803,7 +803,7 @@ import {
   waitForRunner,
   type RunnerWaitQuestion,
 } from "./runner-wait";
-import { waitForTestLane } from "./test-lane";
+import { TEST_LANE_ACTIVITY, waitForTestLane } from "./test-lane";
 import { createRepositoryGit } from "./repository-git";
 import { readFixDiff, settleReviewEscapes } from "./review-escapes";
 import { recordAcceptedFindings } from "./review-findings";
@@ -5422,7 +5422,7 @@ export class Orchestrator {
           worktreePath: this.runnerWorkspace(checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,
-          closeoutProgress: this.runnerCloseoutHook(item, head),
+          closeoutProgress: this.runnerCloseoutHook(item, head, lane.finished),
           testLane: lane.wait,
           onEvent: () => {
             const activity = this.checksActivity.get(item.id);
@@ -5549,11 +5549,18 @@ export class Orchestrator {
   ): {
     wait: NonNullable<RunAgentOptions["testLane"]>;
     release(): Promise<void>;
+    finished(id: string): Promise<void>;
     failed: unknown;
   } {
     const runs = new Set<string>();
+    const tests = new Set<string>();
     const lane = {
       failed: undefined as unknown,
+      finished: async (id: string) => {
+        if (!tests.delete(id) || tests.size > 0) return;
+        for (const runId of runs) await releaseTestPermit(this.store, runId, this.now(), true);
+        runs.clear();
+      },
       release: async () => {
         if (!(signal?.reason instanceof PawsShutdown))
           for (const runId of runs) await releaseTestPermit(this.store, runId, this.now());
@@ -5577,11 +5584,15 @@ export class Orchestrator {
             runner,
             needed: async () => {
               await input.assertCurrent();
-              const ids = mainTestCheckIds(
-                (await this.itemHead(item)).repo,
-                (await this.closeoutHome(item)).policyRoot,
-              );
-              return (ids ?? []).some((id) => !skipped.includes(id));
+              const ids = (
+                mainTestCheckIds(
+                  (await this.itemHead(item)).repo,
+                  (await this.closeoutHome(item)).policyRoot,
+                ) ?? []
+              ).filter((id) => !skipped.includes(id));
+              tests.clear();
+              for (const id of ids) tests.add(id);
+              return ids.length > 0;
             },
             take: () => takeTestPermit(this.store, { runId, runnerId, now: this.now() }),
             release: () => releaseTestPermit(this.store, runId, this.now()),
@@ -5592,6 +5603,12 @@ export class Orchestrator {
               return owner?.linearIdentifier ?? holder;
             },
             waiting: async (reason) => {
+              const activity = this.checksActivity.get(item.id);
+              if (activity) {
+                activity.since = this.now();
+                if (reason) activity.commands.add(TEST_LANE_ACTIVITY);
+                else activity.commands.delete(TEST_LANE_ACTIVITY);
+              }
               if (reason) input.report(reason);
               if (input.stepId)
                 await this.store.transaction((q) =>
@@ -9504,10 +9521,15 @@ export class Orchestrator {
     }
   }
 
-  private runnerCloseoutHook(item: WorkItemRecord, head: string): CloseoutProgressHook {
+  private runnerCloseoutHook(
+    item: WorkItemRecord,
+    head: string,
+    finished?: (id: string) => Promise<void>,
+  ): CloseoutProgressHook {
     return {
       record: async (progress) => {
         if (progress.head !== head) return;
+        if (progress.type === "finished") await finished?.(progress.id);
         const activity = this.checksActivity.get(item.id);
         if (activity) {
           activity.since = this.now();

@@ -77,16 +77,16 @@ export function takeTestPermit(db: Db, input: PermitRequest): Promise<TestPermit
   return db.transaction((q) => takeTestPermitSteps(q, input));
 }
 
-export function* releaseTestPermitSteps(q: Q, runId: string, now: number) {
+export function* releaseTestPermitSteps(q: Q, runId: string, now: number, done = false) {
   const { runnerTestPermit: permit } = q.t;
   const row = yield* q.one(
     q.orm.select({ grantedAt: permit.grantedAt }).from(permit).where(eq(permit.runId, runId)),
   );
-  if (row?.grantedAt == null || (yield* runnerWorkSettledSteps(q, runId, now)))
+  if (done || row?.grantedAt == null || (yield* runnerWorkSettledSteps(q, runId, now)))
     yield* q.exec(q.orm.delete(permit).where(eq(permit.runId, runId)));
   else yield* q.exec(q.orm.update(permit).set({ expiresAt: now }).where(eq(permit.runId, runId)));
 }
 
-export function releaseTestPermit(db: Db, runId: string, now: number): Promise<void> {
-  return db.transaction((q) => releaseTestPermitSteps(q, runId, now));
+export function releaseTestPermit(db: Db, runId: string, now: number, done = false): Promise<void> {
+  return db.transaction((q) => releaseTestPermitSteps(q, runId, now, done));
 }

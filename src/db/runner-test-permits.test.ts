@@ -119,3 +119,10 @@ test("a waiter that leaves the queue frees its place at once", async () => {
   });
   expect(await take(db, "c", "r1", NOW + 4)).toEqual({ granted: true });
 });
+
+test("a holder whose test checks finished frees the permit while its run goes on", async () => {
+  const db = await store({ a: { runnerId: "r1" }, b: { runnerId: "r1" } });
+  expect(await take(db, "a")).toEqual({ granted: true });
+  await releaseTestPermit(db, "a", NOW + 1, true);
+  expect(await take(db, "b", "r1", NOW + 2)).toEqual({ granted: true });
+});
