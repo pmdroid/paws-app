@@ -1,30 +1,27 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { afterEach, beforeEach, expect } from "bun:test";
+import { waitFor } from "../../../../test/wait-for";
+import { domEnvironment } from "./dom-environment";
 import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { settingsPageShown } from "./settings-loads";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 
-const GLOBALS = ["window", "document", "sessionStorage", "HTMLElement", "Event"];
-const saved = new Map<string, unknown>();
+const environment = domEnvironment("http://127.0.0.1:8787/dashboard/settings/integrations", [
+  "window",
+  "document",
+  "sessionStorage",
+  "HTMLElement",
+  "Event",
+]);
+const test = environment.test;
 const realFetch = globalThis.fetch;
-let window: Window;
 let puts: unknown[];
 
 beforeEach(() => {
-  window = new Window({ url: "http://127.0.0.1:8787/dashboard/settings/integrations" });
-  for (const name of GLOBALS) {
-    saved.set(name, (globalThis as Record<string, unknown>)[name]);
-    (globalThis as Record<string, unknown>)[name] =
-      name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
-  }
   puts = [];
 });
 
-afterEach(async () => {
+afterEach(() => {
   globalThis.fetch = realFetch;
-  for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
-  saved.clear();
-  await window.happyDOM.close();
 });
 
 function serve(status: string, setup: Record<string, unknown>) {
@@ -37,20 +34,13 @@ function serve(status: string, setup: Record<string, unknown>) {
   }) as typeof fetch;
 }
 
-async function mount(member = false) {
-  const root = window.document.createElement("div");
-  window.document.body.append(root as never);
+async function mount(ready: (root: Element) => unknown, member = false) {
+  const root = environment.window.document.createElement("div");
+  environment.window.document.body.append(root as never);
   if (member) initializeWorkspaceGitHub(root as unknown as HTMLElement, "t");
   else initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t");
   settingsPageShown("integrations");
-  for (
-    let i = 0;
-    i < 20 &&
-    !root.querySelector("[data-badge] .pill, [data-login], [data-github-repositories] li");
-    i++
-  )
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(() => ready(root as unknown as Element), { what: "the GitHub section to load" });
   return root;
 }
 
@@ -67,7 +57,7 @@ test("a connected workspace shows the Connected badge and the cached selector wi
     mappings: [{ repository: "acme/api", teamId: "t1" }],
     refreshedAt: Date.now(),
   });
-  const root = await mount();
+  const root = await mount((section) => section.querySelector("[data-badge] .pill"));
   expect(root.querySelector("[data-badge] .pill")?.textContent).toBe("Connected");
   expect(root.querySelector("[data-badge]")?.textContent).toContain("acme");
   expect(root.querySelector("[data-status]")?.textContent).toContain("Updated just now.");
@@ -83,8 +73,13 @@ test("a connected workspace shows the Connected badge and the cached selector wi
   boxes[1]!.click();
   root
     .querySelector("form")!
-    .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+    .dispatchEvent(
+      new environment.window.Event("submit", { bubbles: true, cancelable: true }) as never,
+    );
+  await waitFor(
+    () => root.querySelector("[data-feedback]")?.textContent === "Repository access saved.",
+    { what: "the repository access save" },
+  );
   expect(puts).toEqual([
     {
       installationId: "7",
@@ -98,7 +93,11 @@ test("a connected workspace shows the Connected badge and the cached selector wi
 
 test("a workspace without GitHub keeps Sign in with GitHub", async () => {
   serve("needs_connection", { signedIn: false, mappings: [] });
-  const root = await mount();
+  const root = await mount(
+    (section) =>
+      section.querySelector("[data-status]")?.textContent ===
+      "Sign in with GitHub to choose your repositories.",
+  );
   expect(root.querySelector("[data-login]")?.textContent).toBe("Sign in with GitHub");
   expect(root.querySelector("[data-badge] .pill")).toBeNull();
 });
@@ -111,7 +110,10 @@ test("a member of a connected workspace sees the badge and the mapped repositori
       { repository: "acme/web", teamId: "t1" },
     ],
   });
-  const root = await mount(true);
+  const root = await mount(
+    (section) => section.querySelector("[data-github-repositories] li"),
+    true,
+  );
   expect(root.querySelector("[data-github-status] .pill")?.textContent).toBe("Connected");
   expect(root.querySelector("[data-github-status]")?.textContent).toContain("acme");
   expect(

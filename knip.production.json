@@ -6,6 +6,7 @@
   "src/closeout-spec/policy/index.ts": "no issue yet",
   "src/closeout-spec/run/index.ts": "no issue yet",
   "src/dashboard/build.ts": "no issue yet",
+  "src/dashboard/src/client/dom-environment.ts": "no issue yet",
   "src/dashboard/src/client/settle-react.ts": "PAS-2826",
   "src/dashboard/src/client/transcript.tsx": "no issue yet",
   "src/dashboard/src/engine.ts": "PAS-2826",
