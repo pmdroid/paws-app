@@ -207,14 +207,8 @@ describePglite((connect) => {
       updatedAt: NOW + 1,
     });
     expect((await listJobs(db)).find((j) => j.id === job)?.runAt).toBe(NOW + 1);
-    await db.transaction((q) =>
-      saveProviderUsageSteps(
-        q,
-        account,
-        [{ window: "Weekly", usedPercent: 100, resetsAt: NOW + 2000 }],
-        NOW + 2,
-      ),
-    );
+    const spent = [{ window: "Weekly", usedPercent: 100, resetsAt: NOW + 2000 }];
+    await db.transaction((q) => saveProviderUsageSteps(q, account, spent, NOW + 2));
     expect((await health())[0]).toMatchObject({
       state: "exhausted",
       resetsAt: NOW + 2000,

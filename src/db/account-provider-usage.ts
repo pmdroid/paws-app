@@ -11,14 +11,13 @@ export function* usageAccountsSteps(q: Q) {
       .where(and(isNull(a.removedAt), eq(a.enabled, 1))),
   );
 }
-export function* providerUsageSteps(q: Q, id: string) {
+export function* providerUsageSteps(q: Q, id: string, lock = false) {
   const h = q.t.agentAccountHealth;
-  return yield* q.one(
-    q.orm
-      .select()
-      .from(h)
-      .where(and(eq(h.scopeId, id), eq(h.kind, "quota"), eq(h.model, ""))),
-  );
+  const query = q.orm
+    .select()
+    .from(h)
+    .where(and(eq(h.scopeId, id), eq(h.kind, "quota"), eq(h.model, "")));
+  return yield* q.one(lock ? query.for("update") : query);
 }
 const UNKNOWN_RESET_RECHECK_MS = 300_000;
 
@@ -63,7 +62,7 @@ export function* saveProviderUsageSteps(
   limits: RunnerAgentLimit[],
   now: number,
 ) {
-  const previous = yield* providerUsageSteps(q, account.id);
+  const previous = yield* providerUsageSteps(q, account.id, true);
   if (previous && now <= previous.observedAt) return;
   const h = q.t.agentAccountHealth;
   const values = usageRow(account, limits, now);
