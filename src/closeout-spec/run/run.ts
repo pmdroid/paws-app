@@ -1187,7 +1187,13 @@ async function blockPending(
 ): Promise<void> {
   if (progress === undefined) return;
   for (const action of actions) {
-    if (action.kind === "skip" || action.kind === "ci" || action.kind === "carried") continue;
+    if (
+      action.kind === "skip" ||
+      action.kind === "ci" ||
+      action.kind === "turn" ||
+      action.kind === "carried"
+    )
+      continue;
     await progress.step(identity, {
       ...blankStep(action.item, ordinalOf(actions, action.item.id)),
       state: "blocked",
