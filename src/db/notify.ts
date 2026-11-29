@@ -11,6 +11,8 @@ type ListenClient = {
 
 const NOTIFY_IDLE_MS = 10_000;
 
+const LISTEN_RETRY_MS = 1_000;
+
 function listenClient(store: Db): ListenClient | null {
   const client = (store.orm as { $client?: Partial<ListenClient> }).$client;
   return typeof client?.listen === "function" ? (client as ListenClient) : null;
@@ -88,13 +90,28 @@ export function listenForNotify(
 ): () => Promise<void> {
   let unlisten: (() => Promise<void>) | undefined;
   let stopped = false;
-  void subscribe(store, channel, wake, site).then((stop) => {
-    if (stopped) return stop();
-    unlisten = stop;
-    subscribed?.();
-  });
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const attempt = (failures: number) =>
+    void subscribe(store, channel, wake, site).then((stop) => {
+      if (stopped) return stop?.();
+      if (stop === null) {
+        retry = setTimeout(
+          () => {
+            wake(undefined);
+            attempt(failures + 1);
+          },
+          Math.min(LISTEN_RETRY_MS * 2 ** failures, NOTIFY_IDLE_MS),
+        );
+        retry.unref?.();
+        return;
+      }
+      unlisten = stop;
+      subscribed?.();
+    });
+  attempt(0);
   return async () => {
     stopped = true;
+    clearTimeout(retry);
     await unlisten?.();
   };
 }
@@ -104,7 +121,7 @@ async function subscribe(
   channel: string,
   wake: (payload?: string) => void,
   site: string,
-): Promise<() => Promise<void>> {
+): Promise<(() => Promise<void>) | null> {
   const client = listenClient(store);
   if (client === null) return async () => {};
   let subscribed = false;
@@ -126,6 +143,6 @@ async function subscribe(
     };
   } catch (error) {
     journalCaught(error, `${site}.listen`, null);
-    return async () => {};
+    return null;
   }
 }
