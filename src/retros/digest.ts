@@ -372,6 +372,7 @@ export function buildRetroDigest(
     unavailable: [
       "raw runner transcripts are not in the digest; the transcripts section has a redacted index and per-run summary",
       "selected-provider quota cooldowns are not recorded per item; capacity wait is time spent queued",
+      CLOSEOUT_UNAVAILABLE,
     ],
   };
   const items = new Map<string, RetroActivityItem>();
@@ -900,12 +901,22 @@ export function buildRetroDigest(
   };
 }
 
+const CLOSEOUT_CHARS = 8_000;
+const CLOSEOUT_UNAVAILABLE =
+  "Closeout results do not store where a check ran (source is null, runsBySource is unknown), which test files a selection held (selectionFiles is null; selectedCount is the stored count) or proof scenario times, so the closeout block has no slowest proof scenarios and no recurring proof scenario failures";
+
 function closeoutBlock(
   records: RetroDigestRecord[],
   snapshot: RetroActivitySnapshot,
   secrets: readonly string[],
 ): string {
   const checks = records.filter((r) => r.sourceKind === "check" && r.scope === "counted");
+  const stored = new Map(
+    snapshot.checks.map((c): [string, RetroActivitySnapshot["checks"][number]] => [
+      `closeout_step/${c.progressId}/${c.stepId}`,
+      c,
+    ]),
+  );
   const entries: { total: number; text: string }[] = [];
   const groups = new Map<string, RetroDigestRecord[]>();
   for (const r of checks) {
@@ -930,7 +941,10 @@ function closeoutBlock(
         totalMs: n ? total : null,
         timeouts: rows.filter((r) => r.attributes.timedOut).length,
         failures: rows.filter((r) => r.attributes.state !== "passed").length,
-        retries: rows.filter((r) => Number(r.attributes.attempt) > 1).length,
+        retries: rows.reduce(
+          (sum, r) => sum + Math.max(0, Number(r.attributes.attempt ?? 1) - 1),
+          0,
+        ),
         runsBySource: { unknown: rows.length },
         evidenceIds: rows.map((r) => r.evidenceId),
       }),
@@ -961,10 +975,7 @@ function closeoutBlock(
     for (const r of checks.filter(
       (row) => row.repository === repository && row.attributes.state !== "passed",
     )) {
-      const check = snapshot.checks.find(
-        (c) => r.sourceRef === `closeout_step/${c.progressId}/${c.stepId}`,
-      );
-      for (const test of check?.failedTests?.shown ?? []) {
+      for (const test of stored.get(r.sourceRef)?.failedTests?.shown ?? []) {
         if (!test.file || !test.name || test.kind === "skipped-crash") continue;
         const key = JSON.stringify([test.file, test.name]);
         failures.set(key, [...(failures.get(key) ?? []), r]);
@@ -983,20 +994,23 @@ function closeoutBlock(
       });
     }
   }
+  const open = ["<closeout>", `unavailable: ${CLOSEOUT_UNAVAILABLE}`];
+  const room = CLOSEOUT_CHARS - [...open, "</closeout>"].join("\n").length - 1;
   for (const entry of entries) {
-    if (entry.text.length <= 7977) continue;
+    if (entry.text.length <= room) continue;
     const value = JSON.parse(entry.text);
     const evidenceIds = value.evidenceIds as string[];
     value.evidenceIdsOmitted = 0;
-    while (evidenceIds.length > 1 && JSON.stringify(value).length > 7977) {
+    while (evidenceIds.length > 1 && JSON.stringify(value).length > room) {
       evidenceIds.pop();
       value.evidenceIdsOmitted += 1;
     }
     entry.text = JSON.stringify(value);
   }
   entries.sort((a, b) => b.total - a.total || byText(a.text, b.text));
-  while (entries.length && entries.map((e) => e.text).join("\n").length + 23 > 8000) entries.pop();
-  return ["<closeout>", ...entries.map((e) => e.text), "</closeout>"].join("\n");
+  const block = () => [...open, ...entries.map((e) => e.text), "</closeout>"].join("\n");
+  while (entries.length && block().length > CLOSEOUT_CHARS) entries.pop();
+  return block();
 }
 
 export type RetroPromptSessionCoverage = {
