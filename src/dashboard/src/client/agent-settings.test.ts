@@ -173,8 +173,14 @@ describe("agent settings", () => {
   });
 
   test("load errors give retry and a busy form cannot be edited", () => {
+    const failed = renderAgentSettings({ ...view(null), error: "" });
+    expect(failed).toContain("Couldn't load agent settings.</span>");
+    expect(failed).toContain('data-settings="reload">Retry</button>');
     expect(renderAgentSettings({ ...view(null), error: "Engine unavailable" })).toContain(
-      'data-settings="reload"',
+      "Couldn't load agent settings. Engine unavailable",
+    );
+    expect(renderAgentSettings({ ...view(), catalogError: "x" })).toContain(
+      'Couldn\'t load model choices.</span><button class="btn" type="button" data-settings="models">Retry</button>',
     );
     expect(renderAgentSettings({ ...view(), busy: "Saving agent settings…" })).toContain(
       'class="settings-fields" disabled',
@@ -211,6 +217,11 @@ describe("agent settings", () => {
     await expect(
       settingsRequest("http://localhost:8787", "PUT", settings(), "csrf", failing),
     ).rejects.toThrow("Settings could not be saved");
+    const html = (async () =>
+      new Response("<html>Bad gateway</html>", { status: 502 })) as unknown as typeof fetch;
+    await expect(
+      settingsRequest("http://localhost:8787", "GET", undefined, "", html),
+    ).rejects.toMatchObject({ message: "Request failed (502).", fromServer: false, cause: 502 });
   });
 });
 

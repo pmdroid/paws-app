@@ -831,6 +831,10 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-[12rem_12rem_minmax(0,1fr)_auto] [&>button]:justify-self-start",
     );
+  if (has("settings-load"))
+    return styled(
+      "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm text-state-failed [&>button]:text-foreground",
+    );
   if (has("settings-account")) return styled("flex min-w-0 flex-col items-start gap-4");
   if (has("settings-section")) return styled(SETTINGS_SECTION_LAYOUT);
   if (has("overview-section"))

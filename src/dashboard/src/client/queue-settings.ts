@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import type { AgentSettings } from "../agent-settings";
-import { settingsRequest } from "./agent-settings";
+import { aboutDisclosure, loadDetail, loadFailed, settingsRequest } from "./agent-settings";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
@@ -39,7 +39,7 @@ const intro =
 export function renderQueueSettings(view: QueueView): string {
   if (view.denied) return "";
   if (!view.queue)
-    return `<section class="settings-section">${intro}<div class="col"><div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading queue settings…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-queue-settings="reload">Try again</button></div>' : ""}</div></section>`;
+    return `<section class="settings-section">${intro}${view.error === null ? '<p class="sub" role="status">Loading queue settings…</p>' : loadFailed("queue settings", 'data-queue-settings="reload"', view.error)}</section>`;
   const hours = view.queue.startTimeoutHours;
   const cap = view.queue.maxRunningPerOwner ?? null;
   const problems = queueProblems(view.queue);
@@ -54,7 +54,7 @@ export function renderQueueSettings(view: QueueView): string {
       <label for="queue-start-timeout">Fail an item that has not started after, in hours</label><input id="queue-start-timeout" name="queue-start-timeout" type="number" inputmode="numeric" min="1" max="${QUEUE_START_TIMEOUT_MAX}" step="1" required value="${Number.isFinite(hours) ? hours : ""}" aria-describedby="queue-start-timeout-help">
       <p class="sub" id="queue-start-timeout-help">From 1 to ${QUEUE_START_TIMEOUT_MAX} hours. The default is ${QUEUE_START_TIMEOUT_DEFAULT}. Paws then fails the item in Linear, and delegating it again retries.</p>
       <label for="queue-owner-cap">Most items one person or project runs at once</label><input id="queue-owner-cap" name="queue-owner-cap" type="number" inputmode="numeric" min="1" max="${OWNER_CAP_MAX}" step="1" value="${cap !== null && Number.isFinite(cap) ? cap : ""}" aria-describedby="queue-owner-cap-help">
-      <p class="sub" id="queue-owner-cap-help">Free runners take turns between the people and projects with queued work. Empty means no cap, so one person alone still gets every runner.</p>
+      <p class="sub" id="queue-owner-cap-help">Empty means no cap, so one person alone still gets every runner.</p>${aboutDisclosure("queue-sharing-about", "How free runners are shared", "Free runners take turns between the people and projects with queued work.")}
       <div id="queue-problems" class="settings-message err" role="alert" ${problems.length ? "" : "hidden"}>${problems.map(esc).join("<br>")}</div>
       ${feedback}<div class="row"><button class="btn" type="submit" ${view.busy || problems.length ? "disabled" : ""}>Save queue settings</button></div></form></section>`;
 }
@@ -97,6 +97,7 @@ export function createQueueSettings(onSaved: () => void = () => {}): {
       journalCaught(error, "queue-settings.createQueueSettings.request", null);
       if (started !== generation) return;
       if (error instanceof Error && error.cause === 403 && !queue) view.denied = true;
+      else if (!view.queue) view.error = loadDetail(error);
       else view.error = error instanceof Error ? error.message : "Could not save queue settings.";
     }
     view.busy = null;

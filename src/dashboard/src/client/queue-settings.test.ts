@@ -165,3 +165,37 @@ test("an invalid start timeout shows the problem and saves nothing", async () =>
   await settle();
   expect(requests.map((request) => request.init.method)).toEqual(["GET"]);
 });
+
+test("a non-JSON load failure names the queue settings, and Retry repeats the read", async () => {
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  const working = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
+    requests.push({ url: String(url), init });
+    return new Response("<html>Bad gateway</html>", { status: 502 });
+  }) as typeof fetch;
+  createQueueSettings().mount(root, "http://127.0.0.1:8787");
+  await settle();
+  const alert = root.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toBe("Couldn't load queue settings.Retry");
+  expect(root.innerHTML).not.toContain("Bad gateway");
+  expect(root.querySelector("#queue-settings-form")).toBeNull();
+  globalThis.fetch = working;
+  root.querySelector<HTMLButtonElement>('[data-queue-settings="reload"]')!.click();
+  await settle();
+  expect(requests.map((request) => request.init.method)).toEqual(["GET", "GET"]);
+  expect(root.querySelector<HTMLInputElement>("#queue-start-timeout")!.value).toBe("24");
+});
+
+test("a load failure keeps the server's own message", async () => {
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  globalThis.fetch = (async () =>
+    Response.json(
+      { error: "Settings file is unreadable" },
+      { status: 500 },
+    )) as unknown as typeof fetch;
+  createQueueSettings().mount(root, "http://127.0.0.1:8787");
+  await settle();
+  expect(root.querySelector('[role="alert"] span')!.textContent).toBe(
+    "Couldn't load queue settings. Settings file is unreadable",
+  );
+});
