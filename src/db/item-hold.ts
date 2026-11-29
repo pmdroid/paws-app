@@ -270,6 +270,15 @@ export function* pinnedHoldsSteps(q: Q): Steps<PinnedHold[]> {
     since: Number(row.since ?? 0),
     blockers: JSON.parse(row.blockers) as string[],
   }));
+  const behind = (front: (typeof holds)[number]) => {
+    const found = new Map<string, number>([[front.identifier, 0]]);
+    for (const [identifier, since] of found)
+      for (const other of holds)
+        if (!found.has(other.identifier) && other.blockers.includes(identifier))
+          found.set(other.identifier, Math.max(since, other.since));
+    found.delete(front.identifier);
+    return [...found].map(([identifier, since]) => ({ identifier, since }));
+  };
   return holds.flatMap((hold) =>
     hold.runnerId === null || hold.runner === null
       ? []
@@ -279,9 +288,7 @@ export function* pinnedHoldsSteps(q: Q): Steps<PinnedHold[]> {
             runner: hold.runner,
             identifier: hold.identifier,
             since: Number(hold.pinnedSince ?? 0),
-            blocked: holds
-              .filter((other) => other !== hold && other.blockers.includes(hold.identifier))
-              .map((other) => ({ identifier: other.identifier, since: other.since })),
+            blocked: behind(hold),
           },
         ],
   );
