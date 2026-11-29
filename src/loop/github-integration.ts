@@ -462,6 +462,7 @@ export class GitHubInstallationCheck {
             : null;
       const message = error instanceof Error ? error.message : String(error);
       if (limited !== null) {
+        this.lastReady.delete(item.id);
         if (limits > 0 && !this.closed && !signal.aborted) {
           await sleep(limited, signal);
           if (!this.closed && !signal.aborted) return this.probe(item, signal, retryMs, limits - 1);

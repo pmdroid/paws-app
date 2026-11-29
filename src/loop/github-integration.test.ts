@@ -552,3 +552,38 @@ test("a rate limit that outlasts the retries never reuses an earlier ready check
     await f.close();
   }
 });
+
+test("a network error after a rate limit never reuses an earlier ready check", async () => {
+  const f = await fixture();
+  try {
+    f.ready();
+    const item = await f.item("limited");
+    expect(await f.auth.ensure(item, "initial", f.signal)).toBe(true);
+    let calls = 0;
+    Object.assign(f.integration, {
+      unavailableRetryMs: [0],
+      async check() {
+        calls += 1;
+        if (calls <= 4)
+          throw new LinearRateLimitError(0, {
+            requestsRemaining: 0,
+            requestsLimit: 5000,
+            requestsResetMs: null,
+            complexityRemaining: null,
+            complexityLimit: null,
+            complexityResetMs: null,
+            complexity: null,
+          });
+        if (calls <= 8) throw new TypeError("fetch failed");
+        return false;
+      },
+    });
+    const current = (await getWorkItem(f.db, item.id))!;
+    expect(await f.auth.ensure(current, "publication", f.signal, { fresh: true })).toBe(false);
+    expect(calls).toBe(9);
+    expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
+  } finally {
+    f.auth.close();
+    await f.close();
+  }
+});
