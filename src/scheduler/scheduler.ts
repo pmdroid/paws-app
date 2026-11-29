@@ -974,7 +974,7 @@ async function admit(
       held.push(next);
       occupants.push(item);
       admitted.push(item.id);
-      if (!vm) free -= 1 - reused;
+      if (!vm || slots?.open.has(vm.runnerId)) free -= 1 - reused;
     }
     yield* claimPinned();
     yield* savePinnedSlotsSteps(q, reservedSlots);
