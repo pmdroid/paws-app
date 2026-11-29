@@ -5,11 +5,13 @@ import {
   inboxBacklogSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
+  quotaExhaustionFactsSteps,
   type AlertJobRow,
   type CloseoutTestFailureRow,
   type CloseoutTestPass,
   type Db,
   type OrphanedBlockerRow,
+  type QuotaExhaustionFacts,
 } from "../db";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 
@@ -30,6 +32,7 @@ export const INTAKE_BACKLOG_CRITICAL_MS = 30 * MINUTE_MS;
 export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
+const QUOTA_CRITICAL_MS = 24 * 60 * MINUTE_MS;
 
 export type AlertSeverity = "critical" | "warning" | "info";
 
@@ -183,6 +186,58 @@ export function orphanedBlockers(rows: readonly OrphanedBlockerRow[], now: numbe
   });
 }
 
+function utcWhen(at: number): string {
+  const [day, date, month, , time] = new Date(at).toUTCString().split(" ");
+  return `${day!.slice(0, 3)} ${Number(date)} ${month} ${time!.slice(0, 5)} UTC`;
+}
+
+type AgentRoles = { reviewer: { agent: string }; reviewerFallback?: unknown };
+
+export function agentQuotaExhausted(
+  facts: QuotaExhaustionFacts,
+  now: number,
+  agents?: AgentRoles,
+): Alert[] {
+  return facts.accounts.map((account) => {
+    const waiting = [
+      ...new Set([
+        ...facts.paused.filter((p) => p.agent === account.agent).map((p) => p.identifier),
+        ...facts.queued
+          .filter(
+            ({ waitingFor: w }) => w?.kind === "quota" && w.text.includes(`: ${account.label} `),
+          )
+          .map((item) => item.identifier),
+      ]),
+    ].sort();
+    const name =
+      account.agent === "opencode"
+        ? "OpenCode"
+        : account.agent.replace(/^./, (c) => c.toUpperCase());
+    const until =
+      account.resetsAt === null ? ", reset time unknown" : ` until ${utcWhen(account.resetsAt)}`;
+    const more = waiting.length - 5;
+    const listed =
+      waiting.length === 0
+        ? ""
+        : `: ${waiting.slice(0, 5).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+    const hint =
+      agents?.reviewer.agent === account.agent && agents.reviewerFallback === undefined
+        ? " To keep reviews running meanwhile, set a reviewer fallback in Settings › Agents."
+        : "";
+    return {
+      id: `agent_quota_exhausted:${account.agent}:${account.accountId}`,
+      severity:
+        account.resetsAt !== null && account.resetsAt - now > QUOTA_CRITICAL_MS
+          ? "critical"
+          : "warning",
+      title: `${name} usage limit reached${until}, ${waiting.length} ${waiting.length === 1 ? "issue" : "issues"} waiting${listed}`,
+      detail: `Paws continues on its own as soon as the quota is free again.${hint}`,
+      since: account.since,
+      count: waiting.length,
+    };
+  });
+}
+
 const PROOF_FAIL = /^FAIL ([\w.-]+):/gm;
 
 function failingTests(row: CloseoutTestFailureRow): { file: string; name: string }[] {
@@ -253,6 +308,7 @@ export async function readAlerts(
   db: Db,
   now = Date.now(),
   deployLag?: DeployLagCheck,
+  agents?: AgentRoles,
 ): Promise<Alert[]> {
   const from = Math.floor((now - RUNNER_4XX_WINDOW_MS) / MINUTE_MS) * MINUTE_MS;
   const metrics = await db.run((q) =>
@@ -267,6 +323,7 @@ export async function readAlerts(
   );
   const backlog = await db.run((q) => inboxBacklogSteps(q, now));
   const orphans = await db.run((q) => orphanedBlockerFactsSteps(q));
+  const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
@@ -286,6 +343,7 @@ export async function readAlerts(
     ...idleCapacity(facts, now),
     ...intakeBacklog(backlog, now),
     ...orphanedBlockers(orphans, now),
+    ...agentQuotaExhausted(quota, now, agents),
     ...sharedCheckFailures(failures, passes, now),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),
   ].sort((a, b) => b.since - a.since);

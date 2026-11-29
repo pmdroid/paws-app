@@ -1,4 +1,5 @@
 export { ALERTS_PATH, orphanedBlockers, readAlerts, sharedCheckFailures } from "./alerts";
+export { agentQuotaExhausted } from "./alerts";
 export type { Alert, AlertSeverity } from "./alerts";
 export {
   createDeployLagCheck,
