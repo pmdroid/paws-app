@@ -528,7 +528,22 @@ async function preparationFailure(db: Db, id: string, at: number, how: string) {
   await db.run((q) => insertWorkItemSteps(q, id));
   await seed(
     db,
-    (q) => q.orm.update(q.t.workItem).set({ currentRunId: runId }).where(eq(q.t.workItem.id, id)),
+    (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ currentRunId: `next-${id}` })
+        .where(eq(q.t.workItem.id, id)),
+    (q) =>
+      q.orm.insert(q.t.run).values(
+        [runId, `next-${id}`].map((run, i) => ({
+          ...{ id: run, itemId: id, kind: "implement", agent: "claude", status: "ended" },
+          ...{ createdAt: at - MINUTE + i * 2 * MINUTE, updatedAt: at },
+        })),
+      ),
+    (q) =>
+      q.orm
+        .insert(q.t.itemPullRequest)
+        .values({ itemId: id, pullNumber: 1, openedAt: 0, openFindingsLine: `Findings: ${id}.` }),
     (q) =>
       q.orm.insert(q.t.workItemEvent).values({
         ...{ itemId: id, version: 1, at, fromState: "running", toState: "failed" },
@@ -545,7 +560,11 @@ async function preparationFailure(db: Db, id: string, at: number, how: string) {
     (q) =>
       ["fail", "closed", "stopped"].includes(how)
         ? q.orm.insert(q.t.outbox).values({
-            ...{ target: "linear", op: "activity", payload: { body: `Closed: ${PREPARATION}` } },
+            ...{
+              target: "linear",
+              op: "activity",
+              payload: { body: `Closed: ${PREPARATION}\n\nFindings: ${id}.` },
+            },
             ...{ idempotencyKey: `${how === "fail" ? "fail" : "closed"}:${id}:3`, createdAt: at },
           })
         : q.orm.insert(q.t.question).values({

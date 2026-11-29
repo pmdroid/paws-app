@@ -13,6 +13,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import type { AnyColumn } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { type Q, type Steps } from "./db";
@@ -490,8 +491,14 @@ const ERROR_QUESTION_KINDS = ["closeout-help", "runner-wait", "runner-repository
 
 export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccurrence[]> {
   const { agentAccount, closeoutRecovery, outbox, question, runProfile, runner } = q.t;
-  const { runnerCommandAccount, runnerWork, workItem, workItemEvent } = q.t;
+  const { itemPullRequest, run, runnerCommandAccount, runnerWork, workItem, workItemEvent } = q.t;
   const profile = sql`(${runProfile.snapshot}->'profiles'->'implementer')`;
+  const body = sql`coalesce(${outbox.payload}->>'body', '')`;
+  const line = itemPullRequest.openFindingsLine;
+  const runAt = (at: AnyColumn) =>
+    sql<
+      string | null
+    >`(select ${run.id} from ${run} where ${run.itemId} = ${workItem.id} and ${run.createdAt} <= ${at} order by ${run.createdAt} desc, ${run.id} desc limit 1)`;
   const failedAt = q.orm
     .select({ one: sql`1` })
     .from(workItemEvent)
@@ -505,7 +512,7 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
         identifier: workItem.linearIdentifier,
         text: sql<string>`coalesce(${closeoutRecovery.summary}, ${question.body})`,
         at: question.createdAt,
-        runId: sql<string | null>`coalesce(${question.runId}, ${workItem.currentRunId})`,
+        runId: sql<string | null>`coalesce(${question.runId}, ${runAt(question.createdAt)})`,
       })
       .from(question)
       .innerJoin(workItem, eq(workItem.id, question.itemId))
@@ -523,12 +530,13 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
       .select({
         itemId: workItem.id,
         identifier: workItem.linearIdentifier,
-        text: sql<string>`regexp_replace(coalesce(${outbox.payload}->>'body', ''), '^Closed: ', '')`,
+        text: sql<string>`regexp_replace(case when ${line} <> '' and right(${body}, length(${line}) + 2) = chr(10) || chr(10) || ${line} then left(${body}, length(${body}) - length(${line}) - 2) else ${body} end, '^Closed: ', '')`,
         at: outbox.createdAt,
-        runId: workItem.currentRunId,
+        runId: runAt(outbox.createdAt),
       })
       .from(outbox)
       .innerJoin(workItem, eq(workItem.id, sql`split_part(${outbox.idempotencyKey}, ':', 2)`))
+      .leftJoin(itemPullRequest, eq(itemPullRequest.itemId, workItem.id))
       .where(
         and(
           gte(outbox.createdAt, since),
