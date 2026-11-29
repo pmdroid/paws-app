@@ -162,11 +162,16 @@ function largestValid(schema: Schema, value: Record<string, unknown>, optional: 
   const subsets = Array.from({ length: 1 << optional.length }, (_, mask) =>
     optional.filter((_key, index) => mask & (1 << index)),
   ).sort((a, b) => a.length - b.length);
+  const covered = new Set<string>();
+  const kept: Record<string, unknown>[] = [];
   for (const drop of subsets) {
-    const kept = Object.fromEntries(Object.entries(value).filter(([key]) => !drop.includes(key)));
-    if (schema.safeParse(kept).success) return [kept];
+    const sample = Object.fromEntries(Object.entries(value).filter(([key]) => !drop.includes(key)));
+    if (!schema.safeParse(sample).success || Object.keys(sample).every((key) => covered.has(key)))
+      continue;
+    kept.push(sample);
+    for (const key of Object.keys(sample)) covered.add(key);
   }
-  return [];
+  return kept;
 }
 
 export function eventSamples(schema: Schema, depth = 0): unknown[] {

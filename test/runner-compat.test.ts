@@ -36,6 +36,8 @@ test("every runner event type is sampled with every field its schema allows, and
   for (const sample of samples) expect(RunnerEventSchema.safeParse(sample).success).toBe(true);
   const sent = samples.map((sample) => JSON.stringify(sample));
   expect(sent).toContainEqual(expect.stringMatching(/"head":"a{40}","selectedBy":"direct"/));
+  expect(sent).toContainEqual(expect.stringMatching(/^\{"type":"recall","query"/));
+  expect(sent).toContainEqual(expect.stringMatching(/^\{"type":"recall","id"/));
   expect(sent).toContainEqual(expect.stringMatching(/"options":\["a+",\{"label":"a+","value"/));
 });
 
