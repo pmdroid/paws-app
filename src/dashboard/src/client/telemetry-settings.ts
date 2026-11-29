@@ -1,4 +1,5 @@
 import { readCsrfToken } from "./csrf";
+import { envNote, envVariable, type FieldSources } from "./env-source";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
 
@@ -14,7 +15,55 @@ type Status = { error: string | null } & Record<
   "metrics" | "logs" | "traces",
   { lastExportAt: number | null; failuresLastHour: number }
 >;
-type View = Settings & { headerValue: "set" | "notSet"; status: Status };
+type View = Settings & { headerValue: "set" | "notSet"; status: Status; sources?: FieldSources };
+
+const PRESETS = {
+  grafana: ["Grafana Cloud", "Authorization", "cumulative", ""],
+  datadog: ["Datadog", "dd-api-key", "delta", "API key"],
+  honeycomb: ["Honeycomb", "x-honeycomb-team", "cumulative", "API key"],
+  newrelic: ["New Relic", "api-key", "delta", "License key"],
+} as const;
+type Destination = keyof typeof PRESETS | "custom";
+type Placed = Exclude<Destination, "grafana" | "custom">;
+
+const DATADOG_SITES = [
+  "datadoghq.com",
+  "us3.datadoghq.com",
+  "us5.datadoghq.com",
+  "datadoghq.eu",
+  "ap1.datadoghq.com",
+  "ap2.datadoghq.com",
+  "uk1.datadoghq.com",
+];
+const PLACES: Record<Placed, [string, string, string][]> = {
+  datadog: DATADOG_SITES.map((site) => [`https://otlp.${site}`, site, "Site"]),
+  honeycomb: [
+    ["https://api.honeycomb.io", "US", "Region"],
+    ["https://api.eu1.honeycomb.io", "EU", "Region"],
+  ],
+  newrelic: [
+    ["https://otlp.nr-data.net:4318", "US", "Region"],
+    ["https://otlp.eu01.nr-data.net:4318", "EU", "Region"],
+  ],
+};
+const GRAFANA_GATEWAY = /^https:\/\/otlp-gateway-[a-z0-9-]+\.grafana\.net\/otlp\/?$/;
+
+function detect(endpoint: string): Destination {
+  try {
+    const host = new URL(endpoint).hostname;
+    if (host === "grafana.net" || host.endsWith(".grafana.net")) return "grafana";
+  } catch {
+    return "custom";
+  }
+  const place = (Object.keys(PLACES) as Placed[]).find((key) =>
+    PLACES[key].some(([url]) => url === endpoint),
+  );
+  return place ?? "custom";
+}
+
+function base64(text: string): string {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+}
 
 const PROTOCOLS = [
   ["http/protobuf", "HTTP/protobuf"],
@@ -157,12 +206,62 @@ export function createTelemetrySettings() {
   let data: View | null = null;
   let draft: Settings | null = null;
   let headerValue = "";
+  let destination: Destination = "custom";
+  let credentials = { presetId: "", presetToken: "", presetKey: "" };
   let busy = false;
   let message = "";
   let error = false;
   let generation = 0;
   const switchButton = (key: string, on: boolean, label: string) =>
     `<label class="settings-inherit"><button type="button" role="switch" aria-checked="${on}" data-telemetry-switch="${key}" aria-label="${label}" class="${on ? "primary" : ""}">${on ? "On" : "Off"}</button><span class="min-w-0 flex-1">${label}</span></label>`;
+  const textField = (
+    key: (typeof TEXT)[number],
+    label: string,
+    placeholder: string,
+    view: View,
+  ) => {
+    const variable = envVariable(view.sources, key);
+    return `<div class="settings-field"><label for="telemetry-${key}">${label}</label><input id="telemetry-${key}" name="${key}" type="${key === "endpoint" ? "url" : "text"}" autocomplete="off" placeholder="${placeholder}" value="${esc(draft?.[key] ?? "")}"${variable ? " readonly" : ""}>${variable ? envNote(variable) : ""}</div>`;
+  };
+  const secret = (name: string, label: string, value: string, view: View) =>
+    `<div class="settings-field"><label for="telemetry-${name}">${label}</label><input id="telemetry-${name}" name="${name}" type="password" autocomplete="new-password" value="${esc(value)}"${view.headerValue === "set" ? ' placeholder="Stored as a secret"' : ""}><small class="sub">${view.headerValue === "set" ? "Set. Leave empty to keep it." : "Not set"}</small></div>`;
+  const destinationFields = (d: Settings, view: View) => {
+    if (destination === "custom")
+      return `${textField("endpoint", "Endpoint", "https://otel.example.com:4318", view)}${textField("headerName", "Header name", "Authorization", view)}${secret("headerValue", "Header value", headerValue, view)}`;
+    if (destination === "grafana")
+      return `${textField("endpoint", "OTLP gateway URL", "https://otlp-gateway-prod-us-east-0.grafana.net/otlp", view)}<div class="settings-field"><label for="telemetry-presetId">Instance ID</label><input id="telemetry-presetId" name="presetId" type="text" autocomplete="off" value="${esc(credentials.presetId)}"></div>${secret("presetToken", "Access policy token", credentials.presetToken, view)}`;
+    const places = PLACES[destination];
+    return `<div class="settings-field"><label for="telemetry-endpoint">${places[0]![2]}</label><select id="telemetry-endpoint" name="endpoint"${envVariable(view.sources, "endpoint") ? " disabled" : ""}>${places.map(([url, label]) => `<option value="${url}"${d.endpoint === url ? " selected" : ""}>${label}</option>`).join("")}</select></div>${secret("presetKey", PRESETS[destination][3], credentials.presetKey, view)}`;
+  };
+  const choose = (next: Destination) => {
+    destination = next;
+    credentials = { presetId: "", presetToken: "", presetKey: "" };
+    if (!draft || next === "custom") return;
+    const [, header, temporality] = PRESETS[next];
+    draft.protocol = "http/protobuf";
+    draft.headerName = header;
+    draft.metrics.temporality = temporality;
+    if (next === "grafana") {
+      if (!GRAFANA_GATEWAY.test(draft.endpoint)) draft.endpoint = "";
+    } else if (!PLACES[next].some(([url]) => url === draft!.endpoint))
+      draft.endpoint = PLACES[next][0]![0];
+  };
+  const header = () =>
+    destination === "custom"
+      ? headerValue
+      : destination !== "grafana"
+        ? credentials.presetKey
+        : credentials.presetId && credentials.presetToken
+          ? `Basic ${base64(`${credentials.presetId}:${credentials.presetToken}`)}`
+          : "";
+  const invalid = () => {
+    if (destination !== "grafana" || !draft) return "";
+    if (!GRAFANA_GATEWAY.test(draft.endpoint))
+      return "Paste the OTLP gateway URL from the OpenTelemetry card: https://otlp-gateway-<region>.grafana.net/otlp.";
+    if (!credentials.presetId !== !credentials.presetToken)
+      return "Enter both the instance ID and the access policy token.";
+    return "";
+  };
   const paint = () => {
     const d = draft;
     const dim = d && !d.enabled ? " opacity-60" : "";
@@ -192,14 +291,13 @@ export function createTelemetrySettings() {
         ${switchButton("enabled", d.enabled, "Export to OpenTelemetry")}
         <p class="sub" role="status" data-telemetry-status>${esc(statusLine(data))}</p>
         ${data.status.error ? `<p class="settings-message err">${esc(data.status.error)}</p>` : ""}
-        <div class="card col${dim}"><h3>Destination</h3>
+        <div class="card col${dim}"><h3>Connection</h3>
           <div class="settings-controls">
-            <div class="settings-field"><label for="telemetry-endpoint">Endpoint</label><input id="telemetry-endpoint" name="endpoint" type="url" autocomplete="off" placeholder="https://otel.example.com:4318" value="${esc(d.endpoint)}"></div>
-            <div class="settings-field"><label for="telemetry-headerName">Header name</label><input id="telemetry-headerName" name="headerName" type="text" autocomplete="off" value="${esc(d.headerName)}"></div>
-            <div class="settings-field"><label for="telemetry-headerValue">Header value</label><input id="telemetry-headerValue" name="headerValue" type="password" autocomplete="new-password" value="${esc(headerValue)}"${data.headerValue === "set" ? ' placeholder="Stored as a secret"' : ""}><small class="sub">${data.headerValue === "set" ? "Set. Leave empty to keep it." : "Not set"}</small></div>
-            <div class="settings-field"><label for="telemetry-environment">Environment</label><input id="telemetry-environment" name="environment" type="text" autocomplete="off" placeholder="production" value="${esc(d.environment)}"></div>
+            <div class="settings-field"><label for="telemetry-destination">Destination</label><select id="telemetry-destination" name="destination"${envVariable(data.sources, "endpoint") ? " disabled" : ""}>${[...Object.entries(PRESETS).map(([key, [label]]) => [key, label]), ["custom", "Custom OTLP"]].map(([key, label]) => `<option value="${key}"${destination === key ? " selected" : ""}>${label}</option>`).join("")}</select></div>
+            ${destinationFields(d, data)}
+            ${textField("environment", "Environment", "production", data)}
           </div>
-          <div class="col" role="radiogroup" aria-labelledby="telemetry-protocol-title"><p id="telemetry-protocol-title">Protocol</p>${PROTOCOLS.map(([value, label]) => `<label><input type="radio" name="protocol" value="${value}"${d.protocol === value ? " checked" : ""}> ${label}</label>`).join("")}</div>
+          ${destination === "custom" ? `<div class="col" role="radiogroup" aria-labelledby="telemetry-protocol-title"><p id="telemetry-protocol-title">Protocol</p>${PROTOCOLS.map(([value, label]) => `<label><input type="radio" name="protocol" value="${value}"${d.protocol === value ? " checked" : ""}> ${label}</label>`).join("")}</div>` : ""}
           <p class="sub">Sent as <span class="mono">service.name=paws</span>, <span class="mono">service.version</span>, <span class="mono">service.instance.id</span>${d.environment ? `, <span class="mono">deployment.environment=${esc(d.environment)}</span>` : ""}</p>
           <div class="row"><button class="btn" type="button" data-telemetry="check">Send test</button></div>
         </div>
@@ -219,6 +317,9 @@ export function createTelemetrySettings() {
     )) {
       const name = input.name;
       if (name === "headerValue") headerValue = input.value;
+      else if (name === "destination") destination = input.value as Destination;
+      else if (Object.hasOwn(credentials, name))
+        credentials[name as keyof typeof credentials] = input.value;
       else if ((TEXT as readonly string[]).includes(name))
         draft[name as (typeof TEXT)[number]] = input.value;
       else if (name === "protocol") {
@@ -243,14 +344,24 @@ export function createTelemetrySettings() {
       traces: view.traces,
     });
     headerValue = "";
+    destination = detect(view.endpoint);
+    credentials = { presetId: "", presetToken: "", presetKey: "" };
   };
   const run = async (action: "reload" | "save" | "check") => {
     if (!engine || busy) return;
     const started = generation;
+    const problem = action === "reload" ? "" : invalid();
+    if (problem) {
+      error = true;
+      message = problem;
+      paint();
+      return;
+    }
+    const value = header();
     const payload =
       action === "reload" || !draft
         ? undefined
-        : { ...draft, ...(headerValue ? { headerValue } : {}) };
+        : { ...draft, ...(value ? { headerValue: value } : {}) };
     busy = true;
     error = false;
     message =
@@ -298,13 +409,15 @@ export function createTelemetrySettings() {
     paint();
   };
   const change = (event: Event) => {
+    const before = destination;
     read();
+    if (destination !== before) choose(destination);
     const target = event.target as HTMLInputElement;
     if (
       target.tagName === "SELECT" ||
       target.type === "radio" ||
       target.name === "environment" ||
-      target.name === "endpoint"
+      (target.name === "endpoint" && destination === "custom")
     )
       paint();
   };

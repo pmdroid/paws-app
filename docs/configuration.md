@@ -147,6 +147,15 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 `[vm_sizes]` holds one size per VM provider, and `provider`, where Create VM makes new VMs: `exe-dev` (the default), `boat` or `instabox`. exe.dev takes **CPUs**, **Memory (GB)**, **Disk (GB)**, **Image** and **Default pool**; boat and InstaBox take CPUs and memory from their own sizes, and saving refuses any other with the allowed list. A provider without a size uses its default, and existing VMs keep their size; see [Choose the provider](create-vm.md#choose-the-provider). A single size saved under the old `[member_vm]` moves to the provider it named, or to exe.dev, when Paws starts. Save each provider's API key, and the Tailscale auth key, on Settings › Runner VMs.
 
+### Telemetry
+
+Settings › Telemetry exports metrics, alerts, item events and traces over OTLP. **Destination** fills the endpoint, protocol, header name and metrics temporality for a vendor and asks only for its credentials; **Custom OTLP** shows every field. The page picks the destination from the saved endpoint, and an endpoint set by the environment keeps the destination fixed.
+
+- **Grafana Cloud**: paste the OTLP gateway URL and instance ID from the OpenTelemetry card and an access policy token ([Grafana Cloud OTLP](https://grafana.com/docs/grafana-cloud/send-data/otlp/send-data-otlp/)).
+- **Datadog**: choose your site and enter an API key; Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).
+- **Honeycomb**: choose US or EU and enter an API key ([Honeycomb OpenTelemetry](https://docs.honeycomb.io/send-data/opentelemetry/)).
+- **New Relic**: choose US or EU and enter a license key ([New Relic OTLP](https://docs.newrelic.com/docs/opentelemetry/best-practices/opentelemetry-otlp/)).
+
 ### Linear comments
 
 People's issue comments reach Paws. `agents` under `[linear_comments]` lists the Linear app user IDs of external Linear agents whose issue comments also reach Paws; the dashboard has no control for it.

@@ -22,7 +22,14 @@ const view = {
   },
 };
 
-test("loads, saves without replacing the stored header, and shows the test result", async () => {
+async function withPage(
+  loaded: Record<string, unknown>,
+  body: (
+    root: HTMLElement,
+    bodies: Record<string, unknown>[],
+    set: (selector: string, value: string) => Promise<void>,
+  ) => Promise<void>,
+) {
   const window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/telemetry" });
   const globals = ["window", "document", "Element", "HTMLElement", "Event"] as const;
   const saved = globals.map((name) => globalThis[name]);
@@ -34,16 +41,88 @@ test("loads, saves without replacing the stored header, and shows the test resul
         name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
     globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
       if (init?.body) bodies.push(JSON.parse(String(init.body)));
+      const { headerValue: _secret, ...last } = bodies.at(-1) ?? {};
       return Response.json(
         String(url).endsWith("/check")
           ? { ok: false, status: 401, error: "Unauthorized" }
-          : { ...view, ...bodies.at(-1), headerValue: "set" },
+          : { ...view, ...loaded, ...last, headerValue: "set" },
       );
     }) as typeof fetch;
     const root = window.document.createElement("div") as unknown as HTMLElement;
     window.document.body.appendChild(root as never);
     createTelemetrySettings().mount(root, "http://127.0.0.1:8787");
     await settleReactWork();
+    await body(root, bodies, async (selector, value) => {
+      const field = root.querySelector<HTMLInputElement>(selector)!;
+      field.value = value;
+      field.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+      await settleReactWork();
+    });
+  } finally {
+    await settleReactWork();
+    globalThis.fetch = realFetch;
+    globals.forEach((name, index) => {
+      (globalThis as Record<string, unknown>)[name] = saved[index];
+    });
+    await window.happyDOM.close();
+  }
+}
+
+test("Grafana Cloud and Datadog fill the settings and build the header", async () => {
+  await withPage({}, async (root, bodies, set) => {
+    const destination = () => root.querySelector<HTMLSelectElement>("#telemetry-destination")!;
+    const save = async () => {
+      root.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+      await settleReactWork();
+    };
+    expect(destination().value).toBe("custom");
+    await set("#telemetry-destination", "grafana");
+    expect(root.querySelector("#telemetry-headerName")).toBeNull();
+    await save();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain(
+      "Paste the OTLP gateway URL",
+    );
+    expect(bodies).toHaveLength(0);
+    await set("#telemetry-endpoint", "https://otlp-gateway-prod-us-west-0.grafana.net/otlp");
+    await set("#telemetry-presetId", "123");
+    await set("#telemetry-presetToken", "abc");
+    await save();
+    expect(bodies[0]).toMatchObject({
+      endpoint: "https://otlp-gateway-prod-us-west-0.grafana.net/otlp",
+      headerName: "Authorization",
+      headerValue: "Basic MTIzOmFiYw==",
+      protocol: "http/protobuf",
+      metrics: { temporality: "cumulative" },
+    });
+    expect(destination().value).toBe("grafana");
+    await set("#telemetry-destination", "datadog");
+    await set("#telemetry-endpoint", "https://otlp.datadoghq.eu");
+    await set("#telemetry-presetKey", "dd-key");
+    await save();
+    expect(bodies[1]).toMatchObject({
+      endpoint: "https://otlp.datadoghq.eu",
+      headerName: "dd-api-key",
+      headerValue: "dd-key",
+      protocol: "http/protobuf",
+      metrics: { temporality: "delta" },
+    });
+    expect(destination().value).toBe("datadog");
+  });
+});
+
+test("an endpoint set by the environment locks the destination", async () => {
+  const sources = { endpoint: { source: "environment", variable: "PAWS_OTLP_ENDPOINT" } };
+  await withPage({ sources }, async (root) => {
+    const destination = root.querySelector<HTMLSelectElement>("#telemetry-destination")!;
+    expect(destination.value).toBe("custom");
+    expect(destination.disabled).toBe(true);
+    expect(root.querySelector("#telemetry-endpoint")?.hasAttribute("readonly")).toBe(true);
+    expect(root.querySelector("[data-env-source]")?.textContent).toContain("PAWS_OTLP_ENDPOINT");
+  });
+});
+
+test("loads, saves without replacing the stored header, and shows the test result", async () => {
+  await withPage({}, async (root, bodies, set) => {
     expect(root.querySelector("[data-telemetry-status]")?.textContent).toBe(
       "Exporting · no export yet · 2 failures in the last hour",
     );
@@ -77,22 +156,9 @@ test("loads, saves without replacing the stored header, and shows the test resul
     );
     const hint = () => root.querySelector("[data-telemetry-hint]")?.textContent ?? null;
     expect(hint()).toBeNull();
-    const endpoint = root.querySelector<HTMLInputElement>("#telemetry-endpoint")!;
-    endpoint.value = "https://otlp-gateway-prod-us-west-0.grafana.net/otlp";
-    endpoint.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
-    await settleReactWork();
+    await set("#telemetry-endpoint", "https://otlp-gateway-prod-us-west-0.grafana.net/otlp");
     expect(hint()).toBe("Grafana Cloud accepts only cumulative metrics; choose Cumulative.");
-    const temporality = root.querySelector<HTMLSelectElement>("#telemetry-metrics-temporality")!;
-    temporality.value = "cumulative";
-    temporality.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
-    await settleReactWork();
+    await set("#telemetry-metrics-temporality", "cumulative");
     expect(hint()).toBeNull();
-  } finally {
-    await settleReactWork();
-    globalThis.fetch = realFetch;
-    globals.forEach((name, index) => {
-      (globalThis as Record<string, unknown>)[name] = saved[index];
-    });
-    await window.happyDOM.close();
-  }
+  });
 });
