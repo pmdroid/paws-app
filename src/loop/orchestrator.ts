@@ -255,6 +255,7 @@ import {
   type ResolvedEvidence,
   type CandidateIdentity,
   type CiResult,
+  type CiSource,
   type CarriedPass,
   type TurnPass,
   broadTestCheck,
@@ -4816,11 +4817,11 @@ export class Orchestrator {
       await this.flush();
       return;
     }
+    const fromCi = ci?.kind === "check" ? ci.fromCi : [];
     const test =
       ci === null && options.ciCandidate
         ? await this.candidateTest(item, worktree, base, head, options.fromTurn ?? [])
         : null;
-    const fromCi = ci?.kind === "check" ? ci.fromCi : test?.kind === "ci" ? [test.ci] : [];
     const fromCiFix = options.ci
       ? await this.ciFixCarried(item, worktree, head, options.ci, options.fromTurn ?? [])
       : undefined;
@@ -4838,7 +4839,7 @@ export class Orchestrator {
         candidate,
         assertCurrent,
         decide,
-        fromCi,
+        test ? [...fromCi, test] : fromCi,
         options.fromTurn,
         carried,
         fromCiFix?.since,
@@ -5113,7 +5114,7 @@ export class Orchestrator {
     candidate: CandidateIdentity,
     assertCurrent: () => Promise<void> = async () => {},
     decide = false,
-    fromCi: readonly CiResult[] = [],
+    fromCi: readonly CiSource[] = [],
     fromTurn: readonly TurnPass[] = [],
     carried: readonly CarriedPass[] = [],
     since?: CiSince,
@@ -5199,7 +5200,9 @@ export class Orchestrator {
     let stoppedOnRule: string | undefined;
     const runnerChecks = new Map<string, Promise<void>>();
     const runnerResults = (commit: string, stepId: string | undefined) => {
-      let checks = runnerChecks.get(commit);
+      const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
+      const key = later ? `${commit}:${stepId}` : commit;
+      let checks = runnerChecks.get(key);
       if (!checks) {
         checks = this.runRunnerCloseout(item, deps, {
           worktree,
@@ -5212,11 +5215,14 @@ export class Orchestrator {
           report: (body) => report(body),
           rulesFirst,
           // CI's results are for the head it ran on; a fixed head runs every check.
-          fromCi: commit === head ? fromCi.map((entry) => entry.id) : [],
+          fromCi:
+            commit === head
+              ? fromCi.filter((entry) => !later || !("later" in entry)).map((entry) => entry.id)
+              : [],
           carried: commit === head ? carried.map((entry) => entry.id) : [],
           ...(commit === head && since ? { since } : {}),
         });
-        runnerChecks.set(commit, checks);
+        runnerChecks.set(key, checks);
       }
       return checks;
     };
@@ -7429,20 +7435,20 @@ export class Orchestrator {
     base: string,
     head: string,
     fromTurn: readonly TurnPass[],
-  ) {
+  ): Promise<CiSource | null> {
     const ci = await this.ciRepository(item, worktree);
-    if (!ci) return null;
+    if (!ci || fromTurn.some((pass) => pass.id === TEST_CHECK && pass.head === head)) return null;
     const { owner, repo } = ci.repository;
-    const home = await this.closeoutHome(item);
     const covers = (pattern: string) =>
       CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
-    const id = await broadTestCheck({ repo: worktree, base, head, covers, ...home });
-    if (id === null || fromTurn.some((pass) => pass.id === id && pass.head === head)) return null;
+    const home = await this.closeoutHome(item);
+    if (!(await broadTestCheck({ id: TEST_CHECK, repo: worktree, base, head, covers, ...home })))
+      return null;
     const short = head.slice(0, 7);
     const signal = await this.signalForItem(item.id);
-    this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run ${id} at ${short}`);
-    const test = await testFromCandidateCi({
-      id,
+    this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run test at ${short}`);
+    const later = testFromCandidateCi({
+      id: TEST_CHECK,
       read: async () => {
         await this.assertJobCurrent(item.id);
         return candidateCiResult({
@@ -7457,13 +7463,16 @@ export class Orchestrator {
         }));
       },
       runUrl: (run) => `https://github.com/${owner}/${repo}/actions/runs/${run}`,
-      sleep: (ms) => this.waitWithoutAwake(item.id, "ci", ms, signal),
+      sleep: (ms) => delay(ms, undefined, signal ? { signal } : {}),
       now: () => this.now(),
+    }).then((test) => {
+      this.options.journal?.(
+        `item ${item.linearIdentifier} test at ${short} from CI: ${test.kind === "local" ? `runs locally, ${test.reason}` : `read ${test.ci.run}`}`,
+      );
+      return test.kind === "ci" ? test.ci : null;
     });
-    this.options.journal?.(
-      `item ${item.linearIdentifier} ${id} at ${short} from CI: ${test.kind === "local" ? `runs locally, ${test.reason}` : `read ${test.ci.run}`}`,
-    );
-    return test;
+    later.catch((error: unknown) => journalCaught(error, "orchestrator.candidateTest", item.id));
+    return { id: TEST_CHECK, later };
   }
 
   private async deleteCiBranch(itemId: string): Promise<void> {
@@ -13088,6 +13097,7 @@ const PUSH_CONFLICT_RESTARTED =
 const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
+const TEST_CHECK = "test";
 const RATE_LIMIT_RETRY_MS = 5_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;

@@ -5,11 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { broadTestCheck } from "./facade";
 
-const POLICY = `specVersion: "0.1"
-items:
-  - { id: test, kind: command, gate: beforePR, exec: ["bun", "test"], timeoutSeconds: 60, ci: "test (*)", select: { runner: bun, full_on: ["scripts/**"] } }
-`;
-
+const TEST = `  - { id: test, kind: command, gate: beforePR, exec: ["bun", "test"], timeoutSeconds: 60, ci: "test (*)", select: { runner: bun, full_on: ["scripts/**"] } }\n`;
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
@@ -20,59 +16,46 @@ function write(root: string, files: Record<string, string>): void {
   }
 }
 
-function git(repo: string, ...args: string[]): string {
-  const identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
-  return execFileSync("git", ["-C", repo, ...identity, ...args], { encoding: "utf8" }).trim();
-}
-
 function commit(repo: string, files: Record<string, string>): string {
   write(repo, files);
-  git(repo, "add", ".");
-  git(repo, "commit", "-qm", "change");
-  return git(repo, "rev-parse", "HEAD");
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      encoding: "utf8",
+    }).trim();
+  git("add", ".");
+  git("commit", "-qm", "change");
+  return git("rev-parse", "HEAD");
 }
 
-function repoWith(tests: number, policy = POLICY, from = "./a") {
+async function broad(tests: number, change: Record<string, string>, items = TEST, from = "./a") {
   const repo = mkdtempSync(join(tmpdir(), "paws-broad-test-"));
   const policyRoot = mkdtempSync(join(tmpdir(), "paws-broad-policy-"));
   dirs.push(repo, policyRoot);
-  write(policyRoot, { ".agents/closeout.yaml": policy });
-  git(repo, "init", "-q", "-b", "main");
+  write(policyRoot, { ".agents/closeout.yaml": `specVersion: "0.1"\nitems:\n${items}` });
+  execFileSync("git", ["-C", repo, "init", "-q", "-b", "main"]);
   const files: Record<string, string> = {
-    "src/a.ts": "export const a = 1;\n",
+    "src/a.ts": "1;\n",
     "src/b.ts": 'export * from "./a";\n',
   };
-  for (let i = 0; i < tests; i++) files[`src/a${i}.test.ts`] = `import { a } from "${from}";\n`;
-  return { repo, policyRoot, base: commit(repo, files) };
+  for (let i = 0; i < tests; i++) files[`src/a${i}.test.ts`] = `import "${from}";\n`;
+  const base = commit(repo, files);
+  const head = commit(repo, change);
+  const covers = (ci: string) => ci === "test (*)";
+  return broadTestCheck({ id: "test", repo, policyRoot, base, head, covers });
 }
 
-const covers = (ci: string) => ci === "test (*)";
-
-test("a 30-file selection is not broad, a full suite or more than 120 files is", async () => {
-  const small = { ...repoWith(30), covers };
-  const head = commit(small.repo, { "src/a.ts": "export const a = 2;\n" });
-  expect(await broadTestCheck({ ...small, head })).toBeNull();
-  const full = commit(small.repo, { "scripts/run.ts": "" });
-  expect(await broadTestCheck({ ...small, base: head, head: full })).toBe("test");
-  const other = { ...small, base: head, head: full, covers: () => false };
-  expect(await broadTestCheck(other)).toBeNull();
-  const large = { ...repoWith(121), covers };
-  const changed = commit(large.repo, { "src/a.ts": "export const a = 2;\n" });
-  expect(await broadTestCheck({ ...large, head: changed })).toBe("test");
+test("a 30-file selection is not broad; a full suite, 121 files or 121 before over_max is", async () => {
+  expect(await broad(30, { "src/a.ts": "2;\n" })).toBe(false);
+  expect(await broad(30, { "scripts/run.ts": "" })).toBe(true);
+  expect(await broad(121, { "src/a.ts": "2;\n" })).toBe(true);
+  const direct = TEST.replace('full_on: ["scripts/**"]', "max_selected: 120, over_max: direct");
+  const change = { "src/a.test.ts": 'import "./a";\n', "src/a.ts": "2;\n" };
+  expect(await broad(121, change, direct, "./b")).toBe(true);
 });
 
-test("over_max direct counts the selection before the fallback, and two covering checks take none from CI", async () => {
-  const direct = POLICY.replace('full_on: ["scripts/**"]', "max_selected: 120, over_max: direct");
-  const barrel = { ...repoWith(121, direct, "./b"), covers };
-  commit(barrel.repo, { "src/a.test.ts": 'import { a } from "./a";\n' });
-  const head = commit(barrel.repo, { "src/a.ts": "export const a = 2;\n" });
-  expect(await broadTestCheck({ ...barrel, head })).toBe("test");
-  const two = POLICY + POLICY.split("\n")[2]!.replace("id: test", "id: other") + "\n";
-  const both = { ...repoWith(0, two), covers };
-  const full = commit(both.repo, { "scripts/run.ts": "" });
-  expect(await broadTestCheck({ ...both, head: full })).toBeNull();
-  const one = { ...repoWith(0), covers };
-  expect(await broadTestCheck({ ...one, head: commit(one.repo, { "scripts/run.ts": "" }) })).toBe(
-    "test",
-  );
+test("only the test check is taken from CI, and only with a mapping that covers the shards", async () => {
+  const unmapped = TEST.replace(', ci: "test (*)"', "");
+  const other = TEST.replace("id: test", "id: other");
+  expect(await broad(0, { "scripts/run.ts": "" }, unmapped + other)).toBe(false);
+  expect(await broad(0, { "scripts/run.ts": "" }, TEST.replace("test (*)", "lint"))).toBe(false);
 });

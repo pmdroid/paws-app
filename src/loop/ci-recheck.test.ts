@@ -1,12 +1,9 @@
 import { expect, test } from "bun:test";
 import {
-  candidateCiResult,
-  CI_TEST_SHARDS,
-  createFakeCiRuns,
   fakeMergeReadiness,
   fakeRequiredChecks,
   readPullCi,
-  type FakeCiRun,
+  type CandidateCiResult,
   type FakeCheckContext,
   type GitHubClient,
   type PullMergeable,
@@ -227,36 +224,20 @@ test("a ci pattern matches the whole name, with * as any text", () => {
   expect(ciPattern("lint").test("lint, format")).toBe(false);
 });
 
-async function candidateTest(run: Partial<FakeCiRun>, conclusion = "success") {
-  const jobs = CI_TEST_SHARDS.map((name, i) => ({ name, conclusion: i ? "success" : conclusion }));
-  const receipt = { sha: HEAD, run_id: 9, run_attempt: 1, jobs };
-  const fake = createFakeCiRuns([
-    { id: 9, head_sha: HEAD, head_branch: "paws-ci/A", receipt, ...run },
-  ]);
+test("candidate CI passes or fails test, or leaves it to run locally when unusable or late", async () => {
   const sleeps: number[] = [];
-  const result = await testFromCandidateCi({
-    id: "test",
-    read: () =>
-      candidateCiResult({
-        client: { request: async (request) => fake.respond(request) ?? { status: 404, body: {} } },
-        owner: "pmdroid",
-        repo: "paws-app",
-        sha: HEAD,
-        tokenProvider: { mode: "app", tokenFor: async () => "token" },
-      }),
-    runUrl: (id) => `${RUNS}/${id}`,
-    sleep: async (ms) => void sleeps.push(ms),
-    now: () => sleeps.reduce((sum, ms) => sum + ms, 0),
-  });
-  return { result, sleeps };
-}
-
-test("a candidate's CI run passes or fails test, or leaves test to run locally", async () => {
-  const passed = await candidateTest({});
-  expect(passed.result).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9` } });
-  expect(passed.result.kind === "ci" && passed.result.ci.checks.length).toBe(9);
-  expect(passed.sleeps).toEqual([]);
-  expect((await candidateTest({}, "failure")).result).toEqual({
+  const wait = (...results: CandidateCiResult[]) =>
+    testFromCandidateCi({
+      id: "test",
+      read: async () => results.shift() ?? { state: "pending" },
+      runUrl: (id) => `${RUNS}/${id}`,
+      sleep: async (ms) => void sleeps.push(ms),
+      now: () => sleeps.reduce((sum, ms) => sum + ms, 0),
+    });
+  const passed = await wait({ state: "pending" }, { state: "passed", run: 9 });
+  expect(passed).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9` } });
+  expect(passed.kind === "ci" && passed.ci.checks.length).toBe(9);
+  expect(await wait({ state: "failed", run: 9, jobs: ["test (1/6)"] })).toEqual({
     kind: "ci",
     ci: {
       id: "test",
@@ -264,12 +245,9 @@ test("a candidate's CI run passes or fails test, or leaves test to run locally",
       checks: [{ name: "test (1/6)", conclusion: "failure", url: `${RUNS}/9` }],
     },
   });
-  expect((await candidateTest({ conclusion: "cancelled" })).result).toEqual({
-    kind: "local",
-    reason: "CI run 9 was cancelled",
-  });
-  const pending = await candidateTest({ status: "in_progress" });
-  expect(pending.result).toEqual({ kind: "local", reason: "CI did not finish in time" });
-  expect(new Set(pending.sleeps)).toEqual(new Set([30_000]));
-  expect(pending.sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
+  const unusable = { state: "unusable" as const, reason: "CI run 9 was cancelled" };
+  expect(await wait(unusable)).toEqual({ kind: "local", reason: unusable.reason });
+  sleeps.length = 0;
+  expect(await wait()).toEqual({ kind: "local", reason: "CI did not finish in time" });
+  expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
 });

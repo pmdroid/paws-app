@@ -14,6 +14,7 @@ export type {
   CiCheckConclusion,
   CiProvenance,
   CiResult,
+  CiSource,
   TurnPass,
   CarriedPass,
   CommandExec,

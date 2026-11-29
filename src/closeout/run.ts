@@ -50,7 +50,7 @@ import {
   type DecisionDocument as SpecDecision,
   type EvidenceApproval,
   type PublishedEvidence,
-  type CiResult,
+  type CiSource,
   type TurnPass,
   type CarriedPass,
   type SinceRun,
@@ -81,7 +81,7 @@ export type EvaluateInput = {
   /** Visual reviews of those files, read again for each evaluation. */
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
   /** Command checks taken from green CI at `head` instead of running. */
-  fromCi?: readonly CiResult[];
+  fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   carried?: readonly CarriedPass[];
   since?: SinceRun;
@@ -126,7 +126,7 @@ export type GateInput = {
   published?: () => Promise<readonly PublishedEvidence[]>;
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
   /** Command checks taken from green CI at the first head. A fixed head runs them again. */
-  fromCi?: readonly CiResult[];
+  fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   carried?: readonly CarriedPass[];
   since?: SinceRun;
