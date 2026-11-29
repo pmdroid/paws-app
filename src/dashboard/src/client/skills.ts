@@ -81,8 +81,7 @@ const AGENT_NAMES: Record<SkillAgent, string> = { claude: "Claude", codex: "Code
 const ALL_AGENTS: SkillAgent[] = ["claude", "codex", "grok"];
 const PATH = "/api/settings/skills";
 
-const intro =
-  '<div class="settings-label"><h2>Skills</h2><p class="sub">Installed for every agent on every runner before each run. Versions are pinned until you update them.</p></div>';
+const intro = '<div class="settings-label"><h2>Skills</h2></div>';
 
 /** An npm package (optionally `name@version`) or a git URL, read from the one source field. */
 export function parseSkillSource(
@@ -232,16 +231,23 @@ export function renderSkillSettings(view: SkillView): string {
         ? `<p class="settings-message" role="status">${esc(view.notice)}</p>`
         : "";
   const megabytes = Math.round(view.data.limitBytes / (1024 * 1024));
+  const roots =
+    view.roots ??
+    Object.entries(view.data.projectRoots?.projects ?? {}).map(([repo, value]) => ({
+      repo,
+      root: value.root,
+    }));
+  const saved = Object.keys(view.data.projectRoots?.projects ?? {}).length;
   return `<section class="settings-section">${intro}<div class="col">${table}${feedback}
-    <form id="skill-roots-form" class="col"><h3>Repository skill roots</h3><p class="sub">Absolute directories on the Paws host for each repository's skills.</p><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${(view.roots ?? Object.entries(view.data.projectRoots?.projects ?? {}).map(([repo, value]) => ({ repo, root: value.root }))).map((entry, index) => `<div class="settings-controls" data-root-row><div class="settings-field"><label for="root-repo-${index}">Repository</label><input id="root-repo-${index}" name="root-repo" value="${esc(entry.repo)}" placeholder="owner/repo" required></div><div class="settings-field"><label for="root-path-${index}">Skill root</label><input id="root-path-${index}" name="root-path" value="${esc(entry.root)}" required spellcheck="false"></div><button class="btn" type="button" data-skill="remove-root" data-index="${index}">Remove root</button></div>`).join("")}<div class="row"><button class="btn" type="button" data-skill="add-root">Add repository</button><button class="btn primary" type="submit">Save skill roots</button></div></fieldset></form>
-    <form id="skill-add-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
-      <div class="settings-field"><label for="skill-source">Add a skill</label><input id="skill-source" name="skill-source" value="${esc(draft.source)}" placeholder="npm package, git URL, or upload a folder" autocapitalize="none" spellcheck="false" aria-describedby="skill-source-help"><small class="sub" id="skill-source-help">Paws pins the exact package version or commit. Each skill needs a SKILL.md and stays under ${megabytes} MB.</small></div>
+    <div class="row"><details id="skill-add"><summary class="btn">Add skill</summary><form id="skill-add-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
+      <div class="settings-field"><label for="skill-source">Source</label><input id="skill-source" name="skill-source" value="${esc(draft.source)}" placeholder="npm package, git URL, or upload a folder" autocapitalize="none" spellcheck="false" aria-describedby="skill-source-help"><small class="sub" id="skill-source-help">Paws pins the exact package version or commit. Each skill needs a SKILL.md and stays under ${megabytes} MB.</small></div>
       ${view.found ? foundMarkup(view.found.skills) : ""}
       <details class="skill-options" ${draft.ref || draft.subfolder || view.found?.skills.length === 0 ? "open" : ""}><summary>Git ref and subfolder</summary><small class="sub">A GitHub tree or blob URL fills these in. Change either to pin something else.</small><div class="settings-controls"><div class="settings-field"><label for="skill-ref">Git ref</label><input id="skill-ref" name="skill-ref" value="${esc(draft.ref)}" placeholder="main, v1.2.0, or a commit" autocapitalize="none" spellcheck="false"></div><div class="settings-field"><label for="skill-subfolder">Subfolder</label><input id="skill-subfolder" name="skill-subfolder" value="${esc(draft.subfolder)}" placeholder="skills/review" autocapitalize="none" spellcheck="false"></div></div></details>
       <div class="settings-field"><span class="sub">Agents</span><div class="row">${view.data.agents.map((agent) => `<label class="settings-inherit"><input type="checkbox" name="skill-agent" value="${agent}" ${draft.agents.includes(agent) ? "checked" : ""}>${AGENT_NAMES[agent]}</label>`).join("")}</div></div>
-      <div class="row"><button class="btn primary" type="submit">${view.found?.skills.length ? "Add selected skills" : "Add skill"}</button></div>
+      <div class="row"><button class="btn primary" type="submit">${view.found?.skills.length ? "Add selected skills" : "Add skill"}</button><button class="btn" type="button" data-skill="cancel">Cancel</button></div>
       <div class="settings-field"><label for="skill-upload">Or upload a folder</label><input id="skill-upload" name="skill-upload" type="file" webkitdirectory="" multiple></div>
-    </fieldset></form></div></section>`;
+    </fieldset></form></details>
+    <details id="skill-roots"><summary class="btn">Repository skill roots${saved ? ` (${saved})` : ""}</summary><form id="skill-roots-form" class="col"><p class="sub">Absolute directories on the Paws host for each repository's skills.</p><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${roots.map((entry, index) => `<div class="settings-controls" data-root-row><div class="settings-field"><label for="root-repo-${index}">Repository</label><input id="root-repo-${index}" name="root-repo" value="${esc(entry.repo)}" placeholder="owner/repo" required></div><div class="settings-field"><label for="root-path-${index}">Skill root</label><input id="root-path-${index}" name="root-path" value="${esc(entry.root)}" required spellcheck="false"></div><button class="btn" type="button" data-skill="remove-root" data-index="${index}">Remove root</button></div>`).join("")}<div class="row"><button class="btn" type="button" data-skill="add-root">Add repository</button><button class="btn primary" type="submit">Save skill roots</button></div></fieldset></form></details></div></div></section>`;
 }
 
 async function skillRequest(
@@ -335,6 +341,7 @@ export function createSkillSettings(): {
       if (reset) {
         view.draft = undefined;
         view.found = undefined;
+        root?.querySelector("#skill-add")?.removeAttribute("open");
       }
     } catch (error) {
       journalCaught(error, "skills.createSkillSettings.skillRequest", null);
@@ -354,6 +361,16 @@ export function createSkillSettings(): {
       if (button.dataset.skill === "add-root") view.roots!.push({ repo: "", root: "" });
       else view.roots!.splice(Number(button.dataset.index), 1);
       paint();
+      return;
+    }
+    if (button.dataset.skill === "cancel") {
+      button.closest("form")?.reset();
+      view.draft = undefined;
+      view.found = undefined;
+      view.error = null;
+      root?.querySelector("#skill-add")?.removeAttribute("open");
+      paint();
+      root?.querySelector<HTMLElement>("#skill-add > summary")?.focus();
       return;
     }
     const name = button.dataset.name ?? "";

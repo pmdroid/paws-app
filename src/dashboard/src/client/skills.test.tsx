@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
+import { settleReactWork } from "./settle-react";
 import { themedMarkup } from "./theme";
 import {
+  createSkillSettings,
   discoversSkills,
   parseSkillSource,
   renderSkillSettings,
@@ -489,4 +492,64 @@ describe("a found skill's own hooks", () => {
     expect(html).toMatch(/<span[^>]*class="[^"]*whitespace-normal[^"]*">Not supported/);
     expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
   });
+});
+
+test("installed skills lead; Add skill and skill roots open on demand and close when done", async () => {
+  const window = new Window({ url: "http://127.0.0.1:8787/workspace/brief" });
+  const names = ["window", "document", "Element", "HTMLElement", "Event", "fetch"];
+  const saved = names.map((name) => (globalThis as Record<string, unknown>)[name]);
+  const posts: unknown[] = [];
+  const data = { ...listing, projectRoots: { projects: { "acme/app": { root: "/srv/skills" } } } };
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    Element: window.Element,
+    HTMLElement: window.HTMLElement,
+    Event: window.Event,
+    fetch: async (_url: URL, init?: RequestInit) => {
+      if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
+      return Response.json(data);
+    },
+  });
+  const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    const root = window.document.createElement("div") as unknown as HTMLElement;
+    window.document.body.append(root as never);
+    createSkillSettings().mount(root, "http://127.0.0.1:8787");
+    while (!root.querySelector("#skill-add")) await turn();
+    const add = () => root.querySelector<HTMLDetailsElement>("#skill-add")!;
+    const roots = root.querySelector<HTMLDetailsElement>("#skill-roots")!;
+    expect(add().open).toBe(false);
+    expect(roots.open).toBe(false);
+    expect(add().contains(root.querySelector("#skill-upload"))).toBe(true);
+    expect(roots.contains(root.querySelector("#skill-roots-form"))).toBe(true);
+    expect(roots.querySelector("summary")?.textContent).toBe("Repository skill roots (1)");
+    expect(root.querySelector("table")?.compareDocumentPosition(add() as never)).toBe(4);
+    add().open = true;
+    root.querySelector<HTMLInputElement>("#skill-source")!.value = "polish@2.0.0";
+    root
+      .querySelector("#skill-add-form")!
+      .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+    while (posts.length === 0 || root.querySelector('[role="status"]')) await turn();
+    expect(posts).toEqual([
+      {
+        action: "add",
+        source: { kind: "npm", package: "polish", version: "2.0.0" },
+        agents: ["claude", "codex", "grok"],
+      },
+    ]);
+    expect(add().open).toBe(false);
+    add().open = true;
+    root.querySelector<HTMLInputElement>("#skill-source")!.value = "draft";
+    root
+      .querySelector('[data-skill="cancel"]')!
+      .dispatchEvent(new window.Event("click", { bubbles: true }) as never);
+    expect(add().open).toBe(false);
+    expect(root.querySelector<HTMLInputElement>("#skill-source")!.value).toBe("");
+    expect(window.document.activeElement as unknown).toBe(add().querySelector("summary"));
+  } finally {
+    await settleReactWork();
+    names.forEach((name, index) => ((globalThis as Record<string, unknown>)[name] = saved[index]));
+    await window.happyDOM.close();
+  }
 });

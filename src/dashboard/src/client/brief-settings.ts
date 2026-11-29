@@ -30,16 +30,18 @@ export function createBriefSettings() {
       );
       return;
     }
+    const custom = data.template !== null;
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label"><h2>Agent brief</h2><p class="sub">Edit the instructions given to the coding agent in every repository.</p></div><div class="col">
+      `<section class="settings-section"><div class="settings-label"><h2>Agent brief</h2></div><div class="col">
+      <p>${custom ? "Customized for this workspace" : "Built-in default"}</p>
+      <details id="brief-editor"><summary class="btn">Edit brief</summary><div class="col">
       <label for="brief-template">Template</label><textarea id="brief-template" name="brief-template" rows="18">${esc(template)}</textarea>
       <small class="sub">Placeholders: ${data.placeholders.map((p) => esc(`{{${p}}}`)).join(", ")}</small>
-      <div class="row"><button class="btn" data-brief="save" ${busy ? "disabled" : ""}>Save</button><button class="btn" data-brief="reset" ${busy ? "disabled" : ""}>Reset to default</button></div>
-      <small class="sub">Reset clears the workspace template and uses the built-in default.</small>
-      <h3>Preview</h3><p class="sub">Shows the template with unsaved edits. Run-only sections use marked samples.</p><label>Linear issue identifier <input name="brief-identifier" value="${esc(identifier)}" placeholder="PAS-864"></label><div><button class="btn" data-brief="preview" ${busy ? "disabled" : ""}>Preview</button></div>
-      ${error ? `<p role="alert" class="err">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}
-      ${preview ? `<p>Total: ${preview.total} characters</p><ul>${preview.sections.map((s) => `<li>${esc(s.name)}: ${s.characters} characters</li>`).join("")}</ul><pre>${esc(preview.text)}</pre>` : ""}</div></section>`,
+      <div class="row"><button class="btn" data-brief="save" ${busy ? "disabled" : ""}>Save</button>${custom ? `<button class="btn" data-brief="reset" ${busy ? "disabled" : ""}>Reset to built-in</button>` : ""}</div>
+      <h3>Preview</h3><p class="sub">Uses the unsaved template. Run-only sections use marked samples.</p><label>Linear issue identifier <input name="brief-identifier" value="${esc(identifier)}" placeholder="PAS-864"></label><div><button class="btn" data-brief="preview" ${busy ? "disabled" : ""}>Preview</button></div>
+      ${preview ? `<p>Total: ${preview.total} characters</p><ul>${preview.sections.map((s) => `<li>${esc(s.name)}: ${s.characters} characters</li>`).join("")}</ul><pre>${esc(preview.text)}</pre>` : ""}</div></details>
+      ${error ? `<p role="alert" class="err">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</div></section>`,
     );
   };
   const request = async (path: string, method = "GET", body?: unknown) => {

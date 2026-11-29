@@ -48,8 +48,8 @@ export type HookView = {
 const AGENT_NAMES: Record<HookAgent, string> = { claude: "Claude", codex: "Codex" };
 const PATH = "/api/settings/hooks";
 
-const intro =
-  '<div class="settings-label"><h2>Hooks</h2><p class="sub">Run alongside Paws\'s own Closeout hook. Hooks run as the agent\'s user and never see your secrets.</p></div>';
+const heading = (lead: string) =>
+  `<div class="settings-label"><h2>Hooks</h2>${lead ? `<p class="sub">${lead}</p>` : ""}</div>`;
 
 function hookRow(hook: WorkspaceHook, label: string, busy: boolean): string {
   const details = [
@@ -63,7 +63,7 @@ function hookRow(hook: WorkspaceHook, label: string, busy: boolean): string {
 export function renderHookSettings(view: HookView): string {
   if (view.denied) return "";
   if (!view.data)
-    return `<section class="settings-section">${intro}<div class="col"><div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading hooks…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-hook="reload">Try again</button></div>' : ""}</div></section>`;
+    return `<section class="settings-section">${heading("")}<div class="col"><div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading hooks…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-hook="reload">Try again</button></div>' : ""}</div></section>`;
   const data = view.data;
   const draft: HookDraft = view.draft ?? {
     event: "after_edit",
@@ -89,16 +89,17 @@ export function renderHookSettings(view: HookView): string {
     ? `<div class="settings-field"><label for="hook-skill">Script from a skill</label><select id="hook-skill" name="hook-skill"><option value="">No skill</option>${data.skills.map((skill) => `<option value="${esc(skill.name)}" ${draft.skill === skill.name ? "selected" : ""}>${esc(skill.name)}</option>`).join("")}</select><small class="sub">The command runs with $PAWS_SKILL_DIR set to the skill's installed folder.</small></div>`
     : "";
   const megabytes = Math.round((data.limitBytes ?? 50 * 1024 * 1024) / (1024 * 1024));
-  return `<section class="settings-section">${intro}<div class="col">${table}${feedback}
+  const lead = data.hooks.length ? "Run alongside Paws's own Closeout hook." : "";
+  return `<section class="settings-section">${heading(esc(lead))}<div class="col">${table}${feedback}
     <details id="hook-add"><summary class="btn">Add hook</summary><form id="hook-add-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
       <div class="settings-field"><label for="hook-event">Event</label><select id="hook-event" name="hook-event">${data.events.map((event) => `<option value="${event.id}" ${draft.event === event.id ? "selected" : ""}>${esc(event.label)}</option>`).join("")}</select></div>
-      <div class="settings-field"><label for="hook-command">Command</label><input id="hook-command" name="hook-command" value="${esc(draft.command)}" placeholder="Command" autocapitalize="none" spellcheck="false"></div>
+      <div class="settings-field"><label for="hook-command">Command</label><input id="hook-command" name="hook-command" value="${esc(draft.command)}" placeholder="Command" autocapitalize="none" spellcheck="false" aria-describedby="hook-command-help"><small class="sub" id="hook-command-help">Runs as the agent's user and never sees your secrets.</small></div>
       <details id="hook-options" class="skill-options"><summary>Tool matcher, timeout and skill</summary><div class="settings-controls"><div class="settings-field"><label for="hook-matcher">Tool matcher</label><input id="hook-matcher" name="hook-matcher" value="${esc(draft.matcher)}" placeholder="Edit|Write" autocapitalize="none" spellcheck="false" aria-describedby="hook-matcher-help"><small class="sub" id="hook-matcher-help">Only for a hook before a tool call. Empty matches every tool.</small></div><div class="settings-field"><label for="hook-timeout">Timeout in seconds</label><input id="hook-timeout" name="hook-timeout" type="number" min="1" max="600" inputmode="numeric" value="${esc(draft.timeout)}"></div>${skills}</div></details>
       <div class="settings-field"><span class="sub">Agents</span><div class="row">${data.agents.map((agent) => `<label class="settings-inherit"><input type="checkbox" name="hook-agent" value="${agent}" ${draft.agents.includes(agent) ? "checked" : ""}>${AGENT_NAMES[agent]}</label>`).join("")}</div></div>
       <div class="row"><button class="btn primary" type="submit">Add hook</button><button class="btn" type="button" data-hook="cancel">Cancel</button></div>
     </fieldset></form>
     <form id="hook-upload-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
-      <div class="settings-field"><label for="hook-upload">Upload a hook script</label><input id="hook-upload" name="hook-upload" type="file" aria-describedby="hook-upload-help"><small class="sub" id="hook-upload-help">Upload one executable script (up to ${megabytes} MB). Paws stores it as a Claude/Codex skill bundle under hooks/, makes it executable, prefills $PAWS_SKILL_DIR, and sets correct settings to run it—review and add the hook to finish.</small></div>
+      <div class="settings-field"><label for="hook-upload">Upload a hook script</label><input id="hook-upload" name="hook-upload" type="file" aria-describedby="hook-upload-help"><small class="sub" id="hook-upload-help">One executable script, up to ${megabytes} MB. Paws stores it as a skill and fills in the command above; review it, then add the hook.</small></div>
     </fieldset></form></details></div></section>`;
 }
 
