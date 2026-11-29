@@ -5,6 +5,7 @@ import {
   listImprovementsSteps,
   type ImprovementSource,
 } from "./improvements";
+import { holdIntervalsSteps, type HoldInterval } from "./item-hold";
 import { jsonText } from "./json-text";
 import { migrationTags, PG_MIGRATIONS_FOLDER } from "./migrate";
 import { teamRepositoryAllowedSql } from "./repository-catalog";
@@ -159,6 +160,14 @@ export type RetroActivityImprovement = {
   evidence: string[];
 };
 
+export type RetroActivityBlocker = {
+  itemId: string;
+  identifier: string;
+  state: string;
+  createdAt: number;
+  transitions: Pick<RetroActivityTransition, "at" | "fromState" | "toState">[];
+};
+
 export type RetroActivitySnapshot = {
   workspaceId: string;
   schema: { latest: string | null; applied: number };
@@ -174,10 +183,17 @@ export type RetroActivitySnapshot = {
   escapes: RetroActivityEscape[];
   rebaseReturns: RetroActivityRebaseReturn[];
   ciRounds: RetroActivityCiRound[];
+  holds: HoldInterval[];
+  blockerItems: RetroActivityBlocker[];
   improvements: RetroActivityImprovement[];
 };
 
-type RetroActivityInput = { workspaceId: string; repositories: readonly string[]; before: number };
+type RetroActivityInput = {
+  workspaceId: string;
+  repositories: readonly string[];
+  before: number;
+  since?: number;
+};
 
 export function* readRetroActivitySteps(
   q: Q,
@@ -442,6 +458,43 @@ export function* readRetroActivitySteps(
       .where(and(inArray(c.itemId, ids), lt(c.recordedAt, before)))
       .orderBy(asc(c.recordedAt), asc(c.itemId), asc(c.head)),
   );
+  const holds = yield* holdIntervalsSteps(q, {
+    itemIds: ids,
+    from: input.since ?? 0,
+    to: before,
+  });
+  const blockerNames = [
+    ...new Set(holds.flatMap((hold) => (hold.reason === "blocked" ? hold.blockers : []))),
+  ];
+  const w = t.workItem;
+  const blockerRows = yield* q.all(
+    q.orm
+      .select({
+        itemId: w.id,
+        identifier: w.linearIdentifier,
+        state: w.state,
+        createdAt: w.createdAt,
+      })
+      .from(w)
+      .innerJoin(t.linearSession, eq(t.linearSession.sessionId, w.sessionKey))
+      .innerJoin(t.workspace, eq(t.workspace.linearOrganizationId, t.linearSession.organizationId))
+      .where(
+        and(
+          eq(t.workspace.id, input.workspaceId),
+          inArray(w.linearIdentifier, blockerNames),
+          lt(w.createdAt, before),
+        ),
+      )
+      .orderBy(asc(w.createdAt), asc(w.id)),
+  );
+  const blockerIds = blockerRows.map((row) => row.itemId);
+  const blockerSteps = yield* q.all(
+    q.orm
+      .select({ itemId: e.itemId, at: e.at, fromState: e.fromState, toState: e.toState })
+      .from(e)
+      .where(inArray(e.itemId, blockerIds))
+      .orderBy(asc(e.itemId), asc(e.version)),
+  );
   const improvements: RetroActivityImprovement[] = [];
   for (const improvement of yield* listImprovementsSteps(q, input.workspaceId)) {
     if (
@@ -502,6 +555,12 @@ export function* readRetroActivitySteps(
         .filter((check) => check.state === "failed")
         .map((check) => check.name)
         .sort(),
+    })),
+    holds,
+    blockerItems: blockerRows.map((row) => ({
+      ...row,
+      identifier: row.identifier!,
+      transitions: blockerSteps.filter((step) => step.itemId === row.itemId),
     })),
     improvements,
   };

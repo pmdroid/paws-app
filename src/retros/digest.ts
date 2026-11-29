@@ -8,6 +8,7 @@ import {
   recordRetroEvidence,
   writeRetroArtifact,
   type Retro,
+  type RetroActivityBlocker,
   type RetroActivityCheck,
   type RetroActivityItem,
   type RetroActivitySnapshot,
@@ -23,7 +24,7 @@ import {
   type RetroTranscriptSection,
 } from "./transcripts";
 
-export const RETRO_DIGEST_VERSION = 2;
+export const RETRO_DIGEST_VERSION = 3;
 export const RETRO_PROMPT_DIGEST_CHARS = 120_000;
 const RETRO_CLOSEOUT_BLOCK_CHARS = 6_000;
 const BROAD_TEST_SELECTED = 120;
@@ -32,6 +33,11 @@ const SELECTION_REASONS = 3;
 const EXCERPT_CHARS = 1_500;
 const CONTEXT_RECORDS_PER_SESSION = 6;
 const SESSION_MIN_CHARS = 600;
+const RETRO_WAITS_BLOCK_CHARS = 6_000;
+const WAIT_ENTRIES = 10;
+const WAIT_EVIDENCE = 5;
+const ORPHANED_MS = 30 * 60_000;
+const ISSUE_IDENTIFIER = /^[A-Z][A-Z0-9]*-\d+$/;
 
 export type RetroWindow = { repository: string; start: number; end: number };
 
@@ -47,7 +53,8 @@ export type RetroRecordKind =
   | "finding"
   | "escape"
   | "rebase_return"
-  | "ci_round";
+  | "ci_round"
+  | "hold";
 
 export type RetroRecordBasis = "observed" | "reported" | "hypothesis";
 
@@ -189,6 +196,7 @@ export type RetroDigest = {
   outcomeContext: RetroOutcomeContext;
   coverage: RetroDigestCoverage;
   closeout?: ReturnType<typeof closeoutBlock>;
+  waits?: ReturnType<typeof waitsBlock>;
   transcripts?: RetroTranscriptSection;
 };
 
@@ -417,6 +425,174 @@ function closeoutBlock(
     if (size <= RETRO_CLOSEOUT_BLOCK_CHARS) size = JSON.stringify(block).length;
   }
   if (size > RETRO_CLOSEOUT_BLOCK_CHARS) block.windows = [];
+  return block;
+}
+
+type Wait = {
+  id: string;
+  identifier: string;
+  repository: string;
+  reason: string;
+  blockers: string[];
+  files: string[];
+  start: number;
+  end: number;
+  ms: number;
+};
+
+type Span = { state: string; start: number; end: number };
+
+const hours = (ms: number) => Math.round(ms / 36_000) / 100;
+const sumMs = (waits: readonly Wait[]) => waits.reduce((sum, wait) => sum + wait.ms, 0);
+const names = (list: readonly string[]) => [...new Set(list)].sort(byText).slice(0, WAIT_ENTRIES);
+const cite = (waits: readonly Wait[]) =>
+  [...waits]
+    .sort((a, b) => b.ms - a.ms || byText(a.id, b.id))
+    .slice(0, WAIT_EVIDENCE)
+    .map((wait) => `item_hold_interval:${wait.id}`);
+
+function spansOf(items: readonly RetroActivityBlocker[]): Span[] {
+  return items.flatMap((item) => {
+    const steps = item.transitions
+      .map((step) => ({ ...step, at: normalizeTime(step.at) }))
+      .sort((a, b) => a.at - b.at);
+    const points = [
+      { state: steps[0]?.fromState ?? item.state, at: normalizeTime(item.createdAt) },
+      ...steps.map((step) => ({ state: step.toState, at: step.at })),
+    ];
+    return points.map((point, index) => ({
+      state: point.state,
+      start: point.at,
+      end: points[index + 1]?.at ?? Number.POSITIVE_INFINITY,
+    }));
+  });
+}
+
+function stateDuring(spans: readonly Span[], at: number): string {
+  const current = spans.filter((span) => span.start <= at && at < span.end);
+  if (current.some((span) => !FINISHED_STATES.has(span.state))) return "live";
+  return current.sort((a, b) => b.start - a.start)[0]?.state ?? "none";
+}
+
+function statesDuring(spans: readonly Span[], from: number, to: number): Map<string, number> {
+  const cuts = [...new Set([from, ...spans.flatMap((span) => [span.start, span.end])])]
+    .filter((at) => at >= from && at < to)
+    .sort((a, b) => a - b);
+  const out = new Map<string, number>();
+  cuts.forEach((at, index) => {
+    const state = stateDuring(spans, at);
+    out.set(state, (out.get(state) ?? 0) + (cuts[index + 1] ?? to) - at);
+  });
+  return out;
+}
+
+function waitsBlock(
+  waits: readonly Wait[],
+  windows: readonly string[],
+  blockerItems: readonly RetroActivityBlocker[],
+) {
+  const group = (list: readonly Wait[], keys: (wait: Wait) => string[]) => {
+    const groups = new Map<string, Wait[]>();
+    for (const wait of list)
+      for (const key of new Set(keys(wait))) groups.set(key, [...(groups.get(key) ?? []), wait]);
+    return [...groups]
+      .map(([key, members]) => ({ key, list: members, ms: sumMs(members) }))
+      .sort((a, b) => b.ms - a.ms || byText(a.key, b.key));
+  };
+  const block = {
+    label: "stored_hold_intervals" as const,
+    omitted: 0,
+    windows: windows.map((repository) => {
+      const mine = waits.filter((wait) => wait.repository === repository);
+      const blocked = group(
+        mine.filter((wait) => wait.reason === "blocked"),
+        (wait) => wait.blockers,
+      ).map(({ key, list, ms }) => {
+        const issue = ISSUE_IDENTIFIER.test(key);
+        const history = spansOf(blockerItems.filter((item) => item.identifier === key));
+        const states = new Map<string, number>();
+        const orphanedBy = new Map<string, number>();
+        for (const wait of list)
+          for (const [state, spent] of issue
+            ? statesDuring(history, wait.start, wait.end)
+            : [["unknown", wait.ms] as const]) {
+            states.set(state, (states.get(state) ?? 0) + spent);
+            if (issue && state !== "live")
+              orphanedBy.set(wait.identifier, (orphanedBy.get(wait.identifier) ?? 0) + spent);
+          }
+        const orphaned = [...orphanedBy].filter(([, spent]) => spent > ORPHANED_MS);
+        return {
+          blocker: key,
+          itemHours: hours(ms),
+          dependents: names(list.map((wait) => wait.identifier)),
+          states: Object.fromEntries(
+            [...states]
+              .sort((a, b) => b[1] - a[1] || byText(a[0], b[0]))
+              .map(([state, spent]) => [state, hours(spent)]),
+          ),
+          orphanedMs: orphaned.reduce((sum, [, spent]) => sum + spent, 0),
+          orphanedDependents: names(orphaned.map(([name]) => name)),
+          evidenceIds: cite(list),
+        };
+      });
+      return {
+        repository,
+        reasons: group(mine, (wait) => [wait.reason]).map(({ key, list, ms }) => ({
+          reason: key,
+          itemHours: hours(ms),
+          items: new Set(list.map((wait) => wait.identifier)).size,
+          evidenceIds: cite(list),
+        })),
+        hotFiles: group(
+          mine.filter((wait) => wait.reason === "overlap"),
+          (wait) => wait.files,
+        )
+          .slice(0, WAIT_ENTRIES)
+          .map(({ key, list, ms }) => ({
+            file: key,
+            itemHours: hours(ms),
+            holders: names(list.flatMap((wait) => wait.blockers)),
+            held: names(list.map((wait) => wait.identifier)),
+            evidenceIds: cite(list),
+          })),
+        blockers: blocked
+          .slice(0, WAIT_ENTRIES)
+          .map(({ blocker, itemHours, dependents, states, evidenceIds }) => ({
+            blocker,
+            itemHours,
+            dependents,
+            states,
+            evidenceIds,
+          })),
+        orphanedBlockers: blocked
+          .filter((entry) => entry.orphanedMs > 0)
+          .sort((a, b) => b.orphanedMs - a.orphanedMs || byText(a.blocker, b.blocker))
+          .map((entry) => ({
+            blocker: entry.blocker,
+            orphanedItemHours: hours(entry.orphanedMs),
+            dependents: entry.orphanedDependents,
+            states: entry.states,
+            evidenceIds: entry.evidenceIds,
+          })),
+      };
+    }),
+  };
+  const drops = block.windows
+    .flatMap((window) =>
+      [window.reasons, window.hotFiles, window.blockers, window.orphanedBlockers].flatMap(
+        (list: { itemHours?: number; orphanedItemHours?: number }[]) =>
+          list.map(
+            (entry) => [list, entry, entry.itemHours ?? entry.orphanedItemHours ?? 0] as const,
+          ),
+      ),
+    )
+    .sort((a, b) => a[2] - b[2]);
+  for (const [list, entry] of drops) {
+    if (JSON.stringify(block).length <= RETRO_WAITS_BLOCK_CHARS) break;
+    list.splice(list.indexOf(entry), 1);
+    block.omitted += 1;
+  }
+  if (JSON.stringify(block).length > RETRO_WAITS_BLOCK_CHARS) block.windows = [];
   return block;
 }
 
@@ -654,6 +830,40 @@ export function buildRetroDigest(
       ),
       attributes: { next: round.next, fix: round.fix, fixLimit: round.fixLimit },
     });
+  const waits: Wait[] = [];
+  for (const hold of snapshot.holds) {
+    const item = items.get(hold.itemId);
+    const window = item && windows.get(item.repository);
+    if (!item || !window) continue;
+    const start = Math.max(hold.startedAt, window.start);
+    const end = Math.min(hold.endedAt, window.end);
+    if (end <= start) continue;
+    const blockers = hold.blockers.map((name) => excerpt(name, secrets, 200));
+    const files = hold.files.map((file) => excerpt(file, secrets, 300));
+    waits.push({
+      id: hold.id,
+      identifier: item.identifier,
+      repository: item.repository,
+      reason: hold.reason,
+      blockers,
+      files,
+      start,
+      end,
+      ms: end - start,
+    });
+    add(hold.itemId, {
+      evidenceId: `item_hold_interval:${hold.id}`,
+      sourceKind: "hold",
+      sourceRef: `item_hold_interval/${hold.id}`,
+      occurredAt: start,
+      basis: "observed",
+      summary: excerpt(
+        `Held (${hold.reason})${blockers.length ? ` behind ${blockers.join(", ")}` : ""}${files.length ? ` on ${files.join(", ")}` : ""} for ${Math.round((end - start) / 60_000)} min`,
+        secrets,
+      ),
+      attributes: { reason: hold.reason, blockers, files, durationMs: end - start },
+    });
+  }
 
   const inWindow = (record: { repository: string; occurredAt: number }) => {
     const window = windows.get(record.repository);
@@ -978,6 +1188,7 @@ export function buildRetroDigest(
       [...windows.keys()].sort(byText),
       secrets,
     ),
+    waits: waitsBlock(waits, [...windows.keys()].sort(byText), snapshot.blockerItems),
   };
 }
 
@@ -1050,6 +1261,11 @@ export function boundRetroDigest(
       ? []
       : [
           `Closeout steps in the windows (stored step rows; durationMs null when the row has none; broadTests are test runs with mode full or more than ${BROAD_TEST_SELECTED} selected files): ${JSON.stringify(digest.closeout)}`,
+        ]),
+    ...(digest.waits === undefined
+      ? []
+      : [
+          `Hold waits in the windows (stored hold intervals clipped to the window; itemHours sum each held item's wait; holders are the items an overlap waits to merge; orphanedBlockers had no open item for more than 30 minutes of their dependents' waits): ${JSON.stringify(digest.waits)}`,
         ]),
     "Counts above include every counted record, including any this view omits.",
   ].join("\n");
@@ -1177,6 +1393,7 @@ export async function collectRetroDigest(
     workspaceId: retro.workspaceId,
     repositories: retro.repositories,
     before: Math.max(cut, ...windows.map((window) => window.end)),
+    since: Math.min(cut, ...windows.map((window) => window.start)),
   });
   const built = buildRetroDigest(snapshot, {
     retroId: retro.id,

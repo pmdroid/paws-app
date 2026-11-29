@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonText, jsonValue, parsedJson } from "./json-text";
 import { ulid } from "./ulid";
@@ -187,7 +187,7 @@ export type HoldInterval = {
 
 export function* holdIntervalsSteps(
   q: Q,
-  window: { repository?: string; from: number; to: number },
+  window: { repository?: string; itemIds?: readonly string[]; from: number; to: number },
 ): Steps<HoldInterval[]> {
   const { itemHoldInterval: i, workItemRepository: r } = q.t;
   const [owner, repo] = window.repository?.split("/") ?? [];
@@ -200,6 +200,7 @@ export function* holdIntervalsSteps(
         and(
           lt(i.startedAt, window.to),
           or(isNull(i.endedAt), gt(i.endedAt, window.from)),
+          window.itemIds === undefined ? undefined : inArray(i.itemId, [...window.itemIds]),
           window.repository === undefined
             ? undefined
             : and(eq(r.owner, owner ?? ""), eq(r.repo, repo ?? "")),
