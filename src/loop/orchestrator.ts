@@ -7377,7 +7377,8 @@ export class Orchestrator {
     if (!repository || !github) return null;
     const { home, policyRoot } = await this.closeoutHome(item);
     const repo = worktree ?? (await this.itemHead(item)).repo;
-    if (!existsSync(repo) || (await ciMappings(repo, home, policyRoot)).length === 0) return null;
+    if (!this.storedCandidates() && !existsSync(repo)) return null;
+    if ((await ciMappings(repo, home, policyRoot)).length === 0) return null;
     return { repository, github };
   }
 
@@ -10398,16 +10399,20 @@ export class Orchestrator {
   private async fetchUpstreamMain(item: WorkItemRecord): Promise<string | null> {
     const repository = await this.repositoryForItem(item);
     const github = repository ? this.githubForRepository(repository) : null;
+    if (!repository || !github) return null;
     const worktree = (await this.itemHead(item)).repo;
-    if (!repository || !github || !existsSync(worktree)) return null;
-    const main = await fetchUpstreamMain({
-      worktree,
+    const read = {
       owner: repository.owner,
       repo: repository.repo,
       client: github.client,
-      remoteUrl: repository.remoteUrl,
       ...this.gitHubCredentials(github),
-    });
+    };
+    const main = this.storedCandidates()
+      ? await readBranchTip({ ...read, branch: "main" })
+      : existsSync(worktree)
+        ? await fetchUpstreamMain({ ...read, worktree, remoteUrl: repository.remoteUrl })
+        : null;
+    if (main === null) return null;
     await this.retryPolicyBlocks(item, main);
     return main;
   }
