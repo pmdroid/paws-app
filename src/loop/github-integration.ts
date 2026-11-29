@@ -460,9 +460,13 @@ export class GitHubInstallationCheck {
           : error instanceof Error && /\bRATELIMITED\b/.test(error.message)
             ? 60_000
             : null;
-      if (limited !== null && limits > 0 && !this.closed && !signal.aborted) {
-        await sleep(limited, signal);
-        if (!this.closed && !signal.aborted) return this.probe(item, signal, retryMs, limits - 1);
+      const message = error instanceof Error ? error.message : String(error);
+      if (limited !== null) {
+        if (limits > 0 && !this.closed && !signal.aborted) {
+          await sleep(limited, signal);
+          if (!this.closed && !signal.aborted) return this.probe(item, signal, retryMs, limits - 1);
+        }
+        return { unreachable: message };
       }
       const [delay, ...rest] = retryMs;
       if (delay !== undefined && !this.closed && !signal.aborted) {
@@ -470,7 +474,6 @@ export class GitHubInstallationCheck {
         if (!this.closed && !signal.aborted) return this.probe(item, signal, rest, limits);
       }
       const last = this.lastReady.get(item.id);
-      const message = error instanceof Error ? error.message : String(error);
       if (!TRANSIENT_CHECK_ERROR.test(message) && !isTransient(error)) return "unavailable";
       return last !== undefined &&
         last.authority === (await this.store.run((q) => this.integration.identity(q, item))) &&
