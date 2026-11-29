@@ -1,6 +1,6 @@
 import { assetPath, compiled } from "../assets";
 import { pathToFileURL } from "node:url";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 async function pgliteOptions() {
@@ -32,7 +32,7 @@ import * as pgSchema from "./schema-pg";
 import { refuseOlderDatabase } from "./db-check";
 import { postgresDb, type PgDb } from "./db";
 
-const runtimeOptions = await pgliteOptions();
+let runtimeOptions: ReturnType<typeof pgliteOptions> | undefined;
 
 export type PostgresDb = BunSQLDatabase<typeof pgSchema> & { $client: SQL };
 
@@ -72,24 +72,48 @@ function alive(pid: number): boolean {
   }
 }
 
+function removeStaleLock(dir: string, lock: string, holder: number): void {
+  const claim = `${lock}.${holder}.stale`;
+  try {
+    linkSync(lock, claim);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new PgliteInUseError(dir, holder);
+    throw error;
+  }
+  try {
+    const claimed = readFileSync(claim, "utf8");
+    if (claimed !== String(holder)) throw new PgliteInUseError(dir, Number(claimed));
+    rmSync(lock, { force: true });
+  } finally {
+    rmSync(claim, { force: true });
+  }
+}
+
 function lockPglite(dir: string): () => void {
   const lock = `${dir}.lock`;
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-      return () => rmSync(lock, { force: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  const written = `${lock}.${process.pid}`;
+  writeFileSync(written, String(process.pid), { mode: 0o600 });
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        linkSync(written, lock);
+        return () => rmSync(lock, { force: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      const holder = Number(readFileSync(lock, "utf8"));
+      if (attempt > 0 || !(holder > 0) || (holder !== process.pid && alive(holder)))
+        throw new PgliteInUseError(dir, holder);
+      removeStaleLock(dir, lock, holder);
     }
-    const holder = existsSync(lock) ? Number(readFileSync(lock, "utf8")) : 0;
-    if (attempt > 0 || (holder > 0 && holder !== process.pid && alive(holder)))
-      throw new PgliteInUseError(dir, holder);
-    rmSync(lock, { force: true });
+  } finally {
+    rmSync(written, { force: true });
   }
 }
 
 export async function openPglite(dir: string): Promise<PgliteDb> {
-  const client = new PGlite(dir, runtimeOptions);
+  const client = new PGlite(dir, await (runtimeOptions ??= pgliteOptions()));
   const db = drizzlePglite({ client, schema: pgSchema });
   try {
     await migrateOwnPglite(db);
