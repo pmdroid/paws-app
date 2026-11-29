@@ -146,7 +146,7 @@ function instance(input: {
     });
     if (input.checkpointAtCheck)
       await saveCheckpoint(db, item.id, {
-        ...(await getWorkItem(db, item.id))?.checkpoint,
+        ...(await getWorkItem(db, item.id))!.checkpoint!,
         checkpointMain: { sha, main: CHECKPOINT_MAIN },
       });
     return result;
