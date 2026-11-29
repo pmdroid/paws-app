@@ -3,6 +3,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSync, Visitor } from "oxc-parser";
 
+function isHandler(argument: { type: string; name?: string } | undefined): boolean {
+  if (!argument || argument.type === "SpreadElement") return false;
+  if (argument.type === "Identifier" && argument.name === "undefined") return false;
+  if (argument.type === "Literal") return false;
+  return true;
+}
+
 function voidCalls(file: string, source: string): string[] {
   const parsed = parseSync(file, source);
   expect(parsed.errors).toEqual([]);
@@ -16,8 +23,8 @@ function voidCalls(file: string, source: string): string[] {
         callee.type === "MemberExpression" &&
         !callee.computed &&
         callee.property.type === "Identifier" &&
-        ((callee.property.name === "catch" && call.arguments.length >= 1) ||
-          (callee.property.name === "then" && call.arguments.length >= 2))
+        ((callee.property.name === "catch" && isHandler(call.arguments[0])) ||
+          (callee.property.name === "then" && isHandler(call.arguments[1])))
       )
         return;
       const before = source.slice(0, node.start);
@@ -54,6 +61,7 @@ test("new void calls fail with a location; rejection handlers are allowed", () =
   ]);
   expect(check("void call().catch(log); void call().then(ok, log);")).toEqual([]);
   expect(check("void call().then(ok); void call().catch();")).toHaveLength(2);
+  expect(check("void call().catch(undefined); void call().then(ok, undefined);")).toHaveLength(2);
   expect(check('const text = "void call()"; void 0;')).toEqual([]);
 });
 
