@@ -892,19 +892,17 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   }
   const retroPath = (id: string, action: string) =>
     `/v1/retro-commands/${encodeURIComponent(id)}/${action}`;
-  async function forgetCommands() {
+  function forgetCredentials() {
     for (const row of q.select().from(agentCredential).all()) {
-      try {
-        options.agentCredentials?.remove(
-          { accountId: row.accountId, bindingId: row.bindingId },
-          row.agent as RunnerCodingAgent,
-        );
-      } catch (error) {
-        journalCaught(error, "daemon.forgetCommands", null);
-      }
+      options.agentCredentials?.remove(
+        { accountId: row.accountId, bindingId: row.bindingId },
+        row.agent as RunnerCodingAgent,
+      );
+      q.delete(agentCredential).where(eq(agentCredential.bindingId, row.bindingId)).run();
     }
+  }
+  async function forgetCommands() {
     await store.transaction(function* (tx) {
-      yield* tx.exec(q.delete(agentCredential));
       yield* tx.exec(q.delete(pendingCommand));
       yield* tx.exec(q.delete(pendingRetroCommand));
       yield* tx.exec(q.delete(retroAttempt));
@@ -948,6 +946,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (current && (token === "" || !(await identityRefused()))) return status();
       const parsedName = runnerName.parse(name);
       const parsedToken = EnrollmentTokenSchema.parse(token);
+      if (previous) forgetCredentials();
       if (current) {
         retireIdentity(options.root, now());
         await forgetCommands();

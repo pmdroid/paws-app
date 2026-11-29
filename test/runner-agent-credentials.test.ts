@@ -363,6 +363,12 @@ test("re-enrolling forgets the sign-ins sealed for the retired identity", async 
     expect(existsSync(credentials)).toBe(true);
     plane.revoke();
     plane.runnerId = "runner-next";
+    rmSync(credentials);
+    mkdirSync(join(credentials, "held"), { recursive: true });
+    await expect(daemon.enroll("credential-proof", "t".repeat(43))).rejects.toThrow();
+    expect(daemon.carriesCredential("check-20")).toBe(true);
+    rmSync(credentials, { recursive: true });
+    writeFileSync(credentials, '{"claudeAiOauth":{"refreshToken":"r1"}}');
     await daemon.enroll("credential-proof", "t".repeat(43));
     expect(daemon.carriesCredential("check-20")).toBe(false);
     expect(existsSync(credentials)).toBe(false);
