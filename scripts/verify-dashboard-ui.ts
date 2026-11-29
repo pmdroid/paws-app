@@ -46,7 +46,13 @@ const AGENT_ACCOUNTS = [
   ["A3", "codex", "Team", false, { refreshedAt: Date.now() - 60_000, runner: null }],
 ].map(([id, agent, label, extraUsage, credential], index) => ({
   ...{ id, agent, label, extraUsage, credential, signingIn: false },
-  usage: index === 0 ? { limits: [{ window: "5h", usedPercent: 62 }] } : null,
+  usage:
+    index === 0
+      ? {
+          observedAt: Date.now() - 120_000,
+          limits: [{ window: "5h", usedPercent: 62, resetsAt: Date.now() + 7_200_000 }],
+        }
+      : null,
   ...(index === 2 ? { auth: "api_key" } : {}),
 }));
 
@@ -1818,8 +1824,10 @@ try {
       await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Agent accounts");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
       await expect(reader.locator("#agent-account-settings button")).toHaveCount(
-        canManage ? 18 : 0,
+        canManage ? 10 : 0,
       );
+      const last = await reader.locator("#agent-account-settings li").last().boundingBox();
+      expect(last!.y + last!.height).toBeLessThanOrEqual(900);
       await expect(reader.locator("#agent-account-settings")).toContainText(
         "API key · billed per use",
       );
@@ -1831,6 +1839,7 @@ try {
           }),
         );
         const card = reader.locator('[data-account-id="A2"]');
+        await card.getByRole("button", { name: "Manage Personal" }).click();
         await card.getByRole("button", { name: "Use an API key" }).click();
         await expect(card.getByPlaceholder("Anthropic API key")).toBeVisible();
         await card.getByPlaceholder("Anthropic API key").fill("sk-ant-api03-rejected");
@@ -1839,6 +1848,7 @@ try {
           "This key was not accepted by Anthropic.",
         );
         await expect(card.getByPlaceholder("Anthropic API key")).toHaveValue("");
+        await expect(reader.locator("#agent-account-settings .acct-panel")).toHaveCount(1);
         await reader.screenshot({
           path: join(out, `agent-account-api-key-${width}.png`),
           fullPage: true,
