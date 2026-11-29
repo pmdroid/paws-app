@@ -94,7 +94,6 @@ const ICONS: Record<Level, string> = {
   warn: '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path>',
   bad: '<circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path>',
 };
-const EMPTY = '<p class="sub">No data in this range</p>';
 
 export const lagLevel = (ms: number): Level => (ms < 100 ? "ok" : ms <= 1_000 ? "warn" : "bad");
 export const apiLevel = (ms: number): Level => (ms < 300 ? "ok" : ms <= 2_000 ? "warn" : "bad");
@@ -130,7 +129,7 @@ function combine(series: Series[]) {
   const total = sum(weighted.map((point) => point.count));
   return {
     count,
-    max: Math.max(0, ...points.map((point) => point.max)),
+    max: points.length ? Math.max(...points.map((point) => point.max)) : null,
     p95: total > 0 ? sum(weighted.map((point) => point.p95! * point.count)) / total : null,
   };
 }
@@ -189,7 +188,6 @@ function lineChart(
   shown: (v: number) => string,
   warnAt?: number,
 ): string {
-  if (points.length === 0) return `<div class="col"><h3>${title}</h3>${EMPTY}</div>`;
   const top = Math.max(...points.map((point) => point.v), warnAt ? warnAt * 1.2 : 0) || 1;
   const x = (at: number) => ((at - data.from) / (data.to - data.from)) * 600;
   const y = (v: number) => 150 - (v / top) * 140;
@@ -248,23 +246,21 @@ function repositoryTable(repositories: Repository[]): string {
   return section(
     "repositories",
     "By repository",
-    rows.length
-      ? table(
-          [
-            "Repository",
-            "Issues",
-            "Merged",
-            "Median total",
-            "Median Closeout",
-            "Closeout rounds",
-            "Check failures",
-            "Waiting for a person",
-            "Slowest check",
-          ],
-          rows,
-          repositories.map((row) => ` data-perf-repository="${esc(row.repository)}"`),
-        )
-      : EMPTY,
+    table(
+      [
+        "Repository",
+        "Issues",
+        "Merged",
+        "Median total",
+        "Median Closeout",
+        "Closeout rounds",
+        "Check failures",
+        "Waiting for a person",
+        "Slowest check",
+      ],
+      rows,
+      repositories.map((row) => ` data-perf-repository="${esc(row.repository)}"`),
+    ),
   );
 }
 
@@ -291,7 +287,7 @@ function callRows(series: Series[], label: string, top = 15): string[][] {
 
 function stageBar(medians: { key: StageKey; label: string; color: string; ms: number }[]): string {
   const total = sum(medians.map((stage) => stage.ms));
-  if (total <= 0) return EMPTY;
+  if (total <= 0) return "";
   let left = 0;
   const rects = medians
     .filter((stage) => stage.ms > 0)
@@ -342,6 +338,11 @@ export function renderPerformance(view: {
   )
     return `${head}<p class="sub" role="status" data-perf-empty>No data in this range</p>`;
   const stepMs = PERFORMANCE_RANGES[view.range].step === "minute" ? 60_000 : 3_600_000;
+  const missing = new Set<string>();
+  const when = (present: boolean, name: string, markup: () => string) => {
+    if (!present) missing.add(name);
+    return present ? markup() : "";
+  };
   const lag = combine(named(data, "process.event_loop_lag"));
   const cpu = timeline(named(data, "process.cpu_percent"), (point) => point.gauge);
   const api = combine(
@@ -349,7 +350,23 @@ export function renderPerformance(view: {
   );
   const merged = data.items.filter((item) => item.state === "merged");
   const mergeMs = median(merged.map((item) => sum(Object.values(item.stagesMs))));
-  const tiles = `<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">${tile("Event-loop lag p95", lag.p95, formatMs, lagLevel)}${tile("Process CPU", cpu.length ? sum(cpu.map((point) => point.v)) / cpu.length : null, percent, cpuLevel)}${tile("Dashboard API p95", api.p95, formatMs, apiLevel)}${tile("Delegation to merge, median", mergeMs, formatMs, mergeLevel)}</div>`;
+  const tileList = [
+    when(lag.p95 !== null, "event-loop lag", () =>
+      tile("Event-loop lag p95", lag.p95, formatMs, lagLevel),
+    ),
+    when(cpu.length > 0, "process CPU", () =>
+      tile("Process CPU", sum(cpu.map((point) => point.v)) / cpu.length, percent, cpuLevel),
+    ),
+    when(api.p95 !== null, "dashboard API", () =>
+      tile("Dashboard API p95", api.p95, formatMs, apiLevel),
+    ),
+    when(mergeMs !== null, "merged issues", () =>
+      tile("Delegation to merge, median", mergeMs, formatMs, mergeLevel),
+    ),
+  ].join("");
+  const tiles = tileList
+    ? `<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">${tileList}</div>`
+    : "";
 
   const medians = STAGES.map((stage) => ({
     ...stage,
@@ -374,37 +391,70 @@ export function renderPerformance(view: {
       `<a href="${esc(routeHref({ view: "issues", id: item.itemId }))}">${esc(item.identifier ?? item.itemId)}</a> ${esc(item.title ?? "")}`,
       `<span class="mono">${formatMs(ms)}</span>`,
     ]);
-  const work = section(
-    "work",
-    picked ? `Where an issue's time goes in ${esc(picked)}` : "Where an issue's time goes",
-    `<h3>Median per stage, merged issues</h3>${merged.length ? stageBar(medians) : EMPTY}${table(
-      ["Stage", "Median"],
-      medians.map((stage) => [stage.label, `<span class="mono">${formatMs(stage.ms)}</span>`]),
-    )}<h3>Slowest Closeout checks</h3>${slowChecks.length ? table(["Check", "Runs", "Failures", "Median", "", "p95", "Timeouts"], slowChecks) : EMPTY}<h3>Slowest issues</h3>${slowItems.length ? table(["Issue", "Total"], slowItems) : EMPTY}`,
-  );
+  const workBody = [
+    when(
+      merged.length > 0,
+      "merged issues",
+      () =>
+        `<h3>Median per stage, merged issues</h3>${stageBar(medians)}${table(
+          ["Stage", "Median"],
+          medians.map((stage) => [stage.label, `<span class="mono">${formatMs(stage.ms)}</span>`]),
+        )}`,
+    ),
+    when(
+      slowItems.length > 0,
+      "issue timings",
+      () => `<h3>Slowest issues</h3>${table(["Issue", "Total"], slowItems)}`,
+    ),
+    when(
+      slowChecks.length > 0,
+      "Closeout checks",
+      () =>
+        `<h3>Slowest Closeout checks</h3>${table(["Check", "Runs", "Failures", "Median", "", "p95", "Timeouts"], slowChecks)}`,
+    ),
+  ].join("");
+  const work = workBody
+    ? section(
+        "work",
+        picked ? `Where an issue's time goes in ${esc(picked)}` : "Where an issue's time goes",
+        workBody,
+      )
+    : "";
 
   const operations = [...groups(named(data, "host.operation"), "operation")]
     .map(([name, entries]) => ({ name, ...combine(entries) }))
-    .sort((a, b) => b.max - a.max)
+    .sort((a, b) => (b.max ?? 0) - (a.max ?? 0))
     .slice(0, 10)
     .map((row) => [
       `<span class="mono">${esc(row.name)}</span>`,
-      `<span class="mono">${formatMs(row.max)}</span>`,
+      `<span class="mono">${row.max === null ? "—" : formatMs(row.max)}</span>`,
       `<span class="mono">${row.count}</span>`,
     ]);
   const memory = timeline(named(data, "process.rss_bytes"), (point) => point.gauge);
-  const responsiveness = section(
-    "responsiveness",
-    "Responsiveness",
-    `<p class="sub">Lag p95 ${lag.p95 === null ? "—" : formatMs(lag.p95)}, max ${formatMs(lag.max)}.</p>${lineChart(
-      "Event-loop lag p95",
-      timeline(named(data, "process.event_loop_lag"), (point) => point.p95),
-      data,
-      formatMs,
-      100,
-    )}${lineChart("Process CPU", cpu, data, percent)}${lineChart("Memory (RSS)", memory, data, megabytes)}<h3>What blocked the loop longest</h3>${operations.length ? table(["Operation", "Longest", "Times"], operations) : EMPTY}`,
-    picked !== null,
-  );
+  const lagPoints = timeline(named(data, "process.event_loop_lag"), (point) => point.p95);
+  const lagSummary = [
+    lag.p95 === null ? "" : `Lag p95 ${formatMs(lag.p95)}`,
+    lag.max === null ? "" : `max ${formatMs(lag.max)}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const responsivenessBody = [
+    lagSummary ? `<p class="sub">${lagSummary}.</p>` : "",
+    when(lagPoints.length > 0, "event-loop lag", () =>
+      lineChart("Event-loop lag p95", lagPoints, data, formatMs, 100),
+    ),
+    when(cpu.length > 0, "process CPU", () => lineChart("Process CPU", cpu, data, percent)),
+    when(memory.length > 0, "memory", () => lineChart("Memory (RSS)", memory, data, megabytes)),
+    when(
+      operations.length > 0,
+      "blocking operations",
+      () =>
+        `<h3>What blocked the loop longest</h3>${table(["Operation", "Longest", "Times"], operations)}`,
+    ),
+  ].join("");
+  const responsiveness = responsivenessBody
+    ? section("responsiveness", "Responsiveness", responsivenessBody, picked !== null)
+    : "";
 
   const queueRows = (["job", "outbox"] as const).flatMap((kind) => {
     const label = kind === "job" ? "queue" : "kind";
@@ -424,31 +474,52 @@ export function renderPerformance(view: {
       ];
     });
   });
-  const queues = section(
-    "queues",
-    "Queues",
-    queueRows.length
-      ? table(["Queue", "Waiting now", "Oldest", "Wait p95", "State"], queueRows)
-      : EMPTY,
-    picked !== null,
+  const queues = when(queueRows.length > 0, "queues", () =>
+    section(
+      "queues",
+      "Queues",
+      table(["Queue", "Waiting now", "Oldest", "Wait p95", "State"], queueRows),
+      picked !== null,
+    ),
   );
 
   const remaining = (name: string) => {
     const points = timeline(named(data, name), (point) => point.gauge);
-    return points.length ? String(Math.round(points.at(-1)!.v)) : "—";
+    return points.length ? String(Math.round(points.at(-1)!.v)) : null;
   };
   const callHead = ["Caller", "Calls", "p95", "", "Errors"];
-  const linear = callRows(named(data, "linear.call"), "caller");
-  const github = callRows(named(data, "github.call"), "caller");
+  const service = (title: string, metric: string) => {
+    const rows = callRows(named(data, `${metric}.call`), "caller");
+    const left = remaining(`${metric}.rate_remaining`);
+    const parts =
+      (left === null
+        ? ""
+        : `<p class="sub">Rate limit left: <span class="mono">${left}</span></p>`) +
+      when(rows.length > 0, `${title} calls`, () => table(callHead, rows));
+    if (left === null) missing.add(`${title} rate limit`);
+    return parts ? `<h3>${title}</h3>${parts}` : "";
+  };
   const routes = callRows(named(data, "http.request"), "route");
-  const services = section(
-    "services",
-    "Linear, GitHub and the dashboard",
-    `<h3>Linear</h3><p class="sub">Rate limit left: <span class="mono">${remaining("linear.rate_remaining")}</span></p>${linear.length ? table(callHead, linear) : EMPTY}<h3>GitHub</h3><p class="sub">Rate limit left: <span class="mono">${remaining("github.rate_remaining")}</span></p>${github.length ? table(callHead, github) : EMPTY}<h3>Dashboard routes</h3>${routes.length ? table(["Route", "Requests", "p95", "", "Errors"], routes) : EMPTY}`,
-    picked !== null,
-  );
-  const byRepository = picked ? "" : repositoryTable(data.repositories ?? []);
-  return `${head}${tiles}${byRepository}${work}${responsiveness}${queues}${services}`;
+  const servicesBody = [
+    service("Linear", "linear"),
+    service("GitHub", "github"),
+    when(
+      routes.length > 0,
+      "dashboard routes",
+      () => `<h3>Dashboard routes</h3>${table(["Route", "Requests", "p95", "", "Errors"], routes)}`,
+    ),
+  ].join("");
+  const services = servicesBody
+    ? section("services", "Linear, GitHub and the dashboard", servicesBody, picked !== null)
+    : "";
+  const repositoryRows = data.repositories ?? [];
+  const byRepository = picked
+    ? ""
+    : when(repositoryRows.length > 0, "repositories", () => repositoryTable(repositoryRows));
+  const unavailable = missing.size
+    ? `<p class="sub" data-perf-unavailable>No data in this range for ${[...missing].join(", ")}.</p>`
+    : "";
+  return `${head}${tiles}${work}${byRepository}${responsiveness}${queues}${services}${unavailable}`;
 }
 
 export function createPerformance() {
