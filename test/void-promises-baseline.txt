@@ -5,7 +5,6 @@ src/closeout-spec/facade.ts 1
 src/closeout-spec/run/exec.ts 1
 src/config/file.ts 1
 src/db/dispatcher.ts 3
-src/db/loop.ts 1
 src/db/notify.ts 2
 src/github/publication.ts 1
 src/host/index.ts 1
