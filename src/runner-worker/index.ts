@@ -1284,6 +1284,10 @@ export async function executeRunnerCommand(
       .filter(Boolean)
       .join(" ")}`;
   };
+  const agentKeys = (keysHome: string) =>
+    ["claude", "codex", "grok", "opencode"].flatMap((name) =>
+      Object.values(accountAgentEnv(name, keysHome)),
+    );
   let skillsRoot: string | undefined;
   let preview: Promise<LivePreview | null> | undefined;
   const previewStart = new AbortController();
@@ -2606,9 +2610,7 @@ export async function executeRunnerCommand(
         "agent",
         new Error(run.errorMessage ?? ""),
         turnEnded(run, lifetime.signal.aborted && !options.signal?.aborted),
-        ["claude", "codex", "grok", "opencode"].flatMap((name) =>
-          Object.values(accountAgentEnv(name, agentEnv.HOME ?? home)),
-        ),
+        agentKeys(agentEnv.HOME ?? home),
       );
       writeJournal(
         `execution ${job.executionId} agent turn failed: ${run.errorMessage.replace(/\s+/g, " ")}`,
@@ -2864,7 +2866,7 @@ export async function executeRunnerCommand(
       run: {
         role: command.type === "review" ? "reviewer" : "implementer",
         stopReason: "error",
-        errorMessage: workerFailure(failurePhase, error),
+        errorMessage: workerFailure(failurePhase, error, undefined, agentKeys(home)),
         cancelled: false,
         timedOut: false,
         authRequired: false,
@@ -2873,16 +2875,29 @@ export async function executeRunnerCommand(
     };
     returnCredentials();
     const staging = `.failure-${randomUUID()}.tmp`;
-    const fd = outputFile(options.outputDirectory, staging, options.resultsGid);
     try {
-      writeFileSync(fd, JSON.stringify(result));
-      fsyncSync(fd);
+      const fd = outputFile(options.outputDirectory, staging, options.resultsGid);
+      try {
+        writeFileSync(fd, JSON.stringify(result));
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
       renameSync(
         join(options.outputDirectory, staging),
         join(options.outputDirectory, "result.json"),
       );
     } finally {
-      closeSync(fd);
+      rmSync(join(options.outputDirectory, staging), { force: true });
+    }
+    const directory = openSync(
+      options.outputDirectory,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    try {
+      fsyncSync(directory);
+    } finally {
+      closeSync(directory);
     }
     return result;
   } finally {
