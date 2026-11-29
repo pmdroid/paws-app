@@ -931,7 +931,7 @@ function tableCell(has: (...names: string[]) => boolean): string | undefined {
   );
 }
 
-function numberInput(node: DOMNode): boolean {
+function numberInput(node: unknown): boolean {
   return node instanceof Element && node.name === "input" && node.attribs.type === "number";
 }
 
