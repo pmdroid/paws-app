@@ -551,3 +551,42 @@ test("the old Member VMs page opens the VM sizes section", () => {
     expect(settingsRedirect("/settings/member-vm")).toBe("/workspace/issue-vms#vm-sizes");
   }
 });
+
+test("an admin sees limits, spend and grants as values before any editor opens", async () => {
+  others = [{ ...member(), userId: "user-3", name: "Sam" }];
+  const root = await mount();
+  expect(root.querySelectorAll("details[open]").length).toBe(0);
+  expect(root.querySelector(".kv")?.textContent).toBe(
+    "Each member2 at onceWhole workspace10 at onceSleeping VMsDeleted after 7 days",
+  );
+  expect(root.textContent).toContain("No grants. Every member has the default limit.");
+  expect(root.querySelector("#issue-vm-members summary")?.textContent).toBe(
+    "Usage and limits (2 members)",
+  );
+  const loose = [...root.querySelectorAll("input, select")].filter(
+    (element) => !element.closest("details") && element.getAttribute("role") !== "switch",
+  );
+  expect(loose).toEqual([]);
+  expect(root.querySelector(`[data-slots="${RUNNER}"]`)?.closest("details")).toBeNull();
+  expect(root.querySelector("#vm-sizes")?.closest("details")).toBeNull();
+  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe("Provider default");
+});
+
+test("an active grant leads the extra usage, and a spent budget stays visible", async () => {
+  grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
+  spend = { ...spend, spentUsd: 50, snapshots: { boat: "paws-base", instabox: null } };
+  const root = await mount();
+  expect(root.querySelector('[data-grant-row="grant1"]')?.textContent).toBe(
+    "Robin: 4 until 2099-02-01Revoke",
+  );
+  expect(root.querySelector("#issue-vm-grant-add")).toBeNull();
+  expect(root.querySelector("[data-spend-exhausted]")?.textContent).toContain(
+    "monthly limit is reached",
+  );
+  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe(
+    "Provider default · snapshot paws-base",
+  );
+  const own = await mount(false);
+  expect(own.querySelector("[data-spend-exhausted]")).not.toBeNull();
+  expect(own.querySelector("details")).toBeNull();
+});

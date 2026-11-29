@@ -381,6 +381,9 @@ try {
       await route.fulfill({ json: vmHost });
     });
     await visit(admin, width, "issue-vms", "/dashboard/workspace/issue-vms", "Issue VMs");
+    await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
+    await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
+    await admin.locator("#issue-vm-limits-edit > summary").click();
     await admin.locator("#issue-vm-workspaceMax").fill("900");
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
     await expect(admin.getByRole("alert")).toContainText("from 1 to 500");
@@ -400,11 +403,14 @@ try {
       .fill(new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10));
     await admin.getByRole("button", { name: "Add grant", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Grant added.");
+    await admin.locator(`#vm-host-edit-${vmRunner} > summary`).click();
     await admin.locator(`#vm-host-${vmRunner}-vmVcpus`).fill("4");
     await admin.getByRole("button", { name: "Save VM size", exact: true }).click();
     await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toHaveText(
       "3 slots, limited by vCPUs",
     );
+    for (const key of ["boat", "instabox", "exe-dev"])
+      await admin.locator(`#vm-size-edit-${key} > summary`).click();
     await admin.locator("#vm-size-boat").selectOption("4/8");
     await admin.getByRole("button", { name: "Save boat size", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("boat size saved.");
