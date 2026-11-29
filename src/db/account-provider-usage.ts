@@ -1,6 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import type { Q } from "./db";
-import { ACCOUNT_RESET_SLACK_MS } from "./agent-account-health";
+import { ACCOUNT_RESET_SLACK_MS, wakeUsageLimitWaitsSteps } from "./agent-account-health";
 import type { RunnerAgentLimit } from "./runners";
 export function* usageAccountsSteps(q: Q) {
   const a = q.t.agentAccount;
@@ -28,6 +28,8 @@ export function* saveProviderUsageSteps(
   limits: RunnerAgentLimit[],
   now: number,
 ) {
+  const previous = yield* providerUsageSteps(q, account.id);
+  if (previous && now <= previous.observedAt) return;
   const h = q.t.agentAccountHealth;
   const spent = account.extraUsage ? [] : limits.filter((limit) => limit.usedPercent >= 100);
   const resetsAt =
@@ -63,12 +65,11 @@ export function* saveProviderUsageSteps(
       .values(values)
       .onConflictDoUpdate({
         target: [h.kind, h.scopeId, h.model],
-        set:
-          state === "exhausted"
-            ? { limitsJson: values.limitsJson, state, resetsAt, nextCheckAt, updatedAt: now }
-            : { limitsJson: values.limitsJson },
+        set: values,
       }),
   );
+  if (previous?.state === "exhausted" && state === "ok")
+    yield* wakeUsageLimitWaitsSteps(q, account.agent, now);
 }
 
 export function* staleProviderUsageSteps(
