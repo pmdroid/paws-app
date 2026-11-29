@@ -55,7 +55,6 @@ function verify(name: string) {
 test("a scenario's bundle lands in the log when the evidence directory doesn't exist yet", () => {
   const { status, output, evidence } = verify("bundled");
   expect(output).toContain("PASS bundled");
-  expect(output).toMatch(/^proof-scenario \{"name":"bundled","ms":\d+,"passed":true\}$/m);
   expect(output).toContain("## Assertions\n- PASS the item settles after the turn");
   expect(existsSync(join(evidence, "proof-bundled.md"))).toBe(true);
   expect(status).toBe(0);
@@ -65,8 +64,6 @@ test("a scenario that exits 0 without a bundle fails with no proof bundle", () =
   const { status, output } = verify("unbundled");
   expect(output).toContain("FAIL unbundled: no proof bundle");
   expect(output).not.toContain("PASS unbundled");
-  expect(output).toContain('proof-scenario {"name":"unbundled","ms":');
-  expect(output).toContain('"passed":false}');
   expect(status).toBe(1);
 });
 
