@@ -12930,6 +12930,10 @@ export class Orchestrator {
           .filter((candidate) => !sameRepository(candidate, choice.bind))
           .slice(0, 3);
       }
+      if (ranked.length === 0) {
+        await this.fail(item, "no_repository", "No configured GitHub repository is accessible.");
+        return false;
+      }
       const sessionId = this.activitySession(item);
       if (sessionId === null) throw new Error("Repository selection has no tracker session");
       const now = this.now();
