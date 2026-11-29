@@ -102,7 +102,9 @@ export function createRunnerControl(options: {
           return true;
         }
         const ownerUserId =
-          kind === "personal" && input.addedByAdmin ? input.ownerUserId : principal.userId;
+          kind === "personal" && input.addedByAdmin
+            ? (input.ownerUserId ?? principal.userId)
+            : principal.userId;
         if (
           !ownerUserId ||
           !workspaceMemberUsable(yield* workspaceMemberSteps(q, principal.workspaceId, ownerUserId))

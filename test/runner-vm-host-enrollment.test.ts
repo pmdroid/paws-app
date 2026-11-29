@@ -172,14 +172,18 @@ test("an admin's vm_host token enrolls a VM host with its size and no agent bind
 
 test("a token minted without a kind enrolls a personal runner with its bindings", async () => {
   const { db, adminId, mint, enroll } = await fixture();
-  const response = await mint(adminId, { name: "laptop", ownerUserId: adminId });
+  const response = await mint(adminId, { name: "laptop" });
   expect(response?.status).toBe(200);
   const { token } = (await response!.json()) as { token: string };
   const runnerId = await enroll(token, "laptop");
   const { vmHost, bindings } = await runnerRows(db, runnerId);
   expect(vmHost).toBeUndefined();
   expect(bindings.map((binding) => binding.accountId)).toEqual(["account"]);
-  expect((await rows(db)).enrollments[0]).toMatchObject({ kind: "personal", vmHostSettings: null });
+  expect((await rows(db)).enrollments[0]).toMatchObject({
+    kind: "personal",
+    userId: adminId,
+    vmHostSettings: null,
+  });
 });
 
 test("a member asking for a vm_host token gets 403 and an audit row, and nothing is stored", async () => {
@@ -208,7 +212,7 @@ test("an invalid vmHost size is refused with the parser's message", async () => 
 
 test("personal enrollment requires a usable owner and audits member denial", async () => {
   const { db, adminId, memberId, mint } = await fixture();
-  for (const ownerUserId of [undefined, "unknown"]) {
+  for (const ownerUserId of ["", "unknown"]) {
     expect((await mint(adminId, { name: "laptop", ownerUserId }))?.status).toBe(400);
   }
   expect((await rows(db)).enrollments).toEqual([]);
