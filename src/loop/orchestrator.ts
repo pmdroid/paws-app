@@ -85,6 +85,7 @@ import {
   setCurrentRunSteps,
   claimRunSteps,
   runOwnerSteps,
+  workItemStatesSteps,
 } from "../db";
 import { dashboardUrl } from "../dashboard-links";
 import { RiskDisplayReader, type RiskDisplay } from "./risk-display";
@@ -283,6 +284,7 @@ import {
   JOB_KIND,
   OUTBOX_ACTIVITY,
   isTerminalWorkItemState,
+  type WorkItemState,
   isReadOnlyTaskMode,
   isResponseTaskMode,
   type Clock,
@@ -1031,7 +1033,7 @@ export class Orchestrator {
   private tracker: TrackerAdapter | null;
   private catchUpFn: () => Promise<void>;
   private readonly askedRuns = new Set<string>();
-  private readonly linearFiled = new Map<string, number>();
+  private readonly linearFiled = new Map<string, Map<string, number>>();
   /** Temporary errors thrown while the agent was being prepared, before it started. */
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
@@ -1070,7 +1072,7 @@ export class Orchestrator {
   );
   private shuttingDown = false;
   private readonly admissionLabelReads = new Set<string>();
-  private readonly activitySeqs = new Map<string, number>();
+  private readonly activitySeqs = new Map<string, Map<string, number>>();
   private readonly posts: (() => Promise<void>)[] = [];
   private posting: Promise<void> | null = null;
   private waitFaces = new Map<string, string>();
@@ -1620,6 +1622,7 @@ export class Orchestrator {
       result = await this.intakeLinearTask(event.issueId, event.sessionId, taskKey ?? undefined, {
         acknowledged: session !== null,
         startFresh,
+        keepReads: event.action === "created",
       });
     } catch (error) {
       const current = session
@@ -1762,6 +1765,7 @@ export class Orchestrator {
       conversation?: string;
       acknowledged?: boolean;
       startFresh?: boolean;
+      keepReads?: boolean;
     } = {},
   ) {
     const tracker = this.tracker;
@@ -1933,7 +1937,7 @@ export class Orchestrator {
       adoptParent: this.options.adoptLinearParent,
     });
     if (!(await isCurrent())) throw new Error("The Linear request changed during intake");
-    if (sessionId && loadedSnapshot && !result.alreadyExisted)
+    if (options.keepReads && sessionId && loadedSnapshot && !result.alreadyExisted)
       this.intakeReads.set(sessionId, { snapshot: loadedSnapshot, edges });
     if (result.ok && classification && classification.mode !== "clarify") {
       for (const item of result.items) {
@@ -3903,7 +3907,7 @@ export class Orchestrator {
             item,
             update.kind,
             update.body,
-            this.activityKey(`${run.id}:answer`, origin),
+            this.activityKey(item.id, `${run.id}:answer`, origin),
             update,
           );
       },
@@ -4185,7 +4189,7 @@ export class Orchestrator {
         item,
         "action",
         body,
-        this.activityKey(`${run.id}:live`),
+        this.activityKey(item.id, `${run.id}:live`),
         { ephemeral: true, action: details },
         () => (posted = true),
       ).then((allowed) => (allowed ? this.flush() : undefined));
@@ -4197,7 +4201,7 @@ export class Orchestrator {
           item,
           update.kind,
           update.body,
-          this.activityKey(`${run.id}:acp`, origin),
+          this.activityKey(item.id, `${run.id}:acp`, origin),
           update,
           () => (posted = true),
         );
@@ -5245,9 +5249,16 @@ export class Orchestrator {
     const key = `${item.currentRunId ?? item.id}:closeout:${crypto.randomUUID()}`;
     const report = (body: string) => {
       if (deps.signal?.aborted) return;
-      void this.postWhileReporting(item, "thought", body, this.activityKey(key), {}, () => {
-        if (live) live.progress = body;
-      });
+      void this.postWhileReporting(
+        item,
+        "thought",
+        body,
+        this.activityKey(item.id, key),
+        {},
+        () => {
+          if (live) live.progress = body;
+        },
+      );
     };
     const activity = createAcpActivityReporter(
       (update, origin) => {
@@ -5256,7 +5267,7 @@ export class Orchestrator {
           item,
           update.kind,
           update.body,
-          this.activityKey(`${key}:acp`, origin),
+          this.activityKey(item.id, `${key}:acp`, origin),
           update,
         );
       },
@@ -8665,7 +8676,37 @@ export class Orchestrator {
 
   async reconcileExecution(): Promise<void> {
     await this.releaseStaleOperations();
+    await this.forgetEndedItems();
     await this.dispatch();
+  }
+
+  private async forgetEndedItems(): Promise<void> {
+    const remembered = new Set([
+      ...this.linearFiled.keys(),
+      ...this.pullRequestReads,
+      ...this.runStartHeads.keys(),
+      ...this.authRetries.keys(),
+      ...this.activitySeqs.keys(),
+      ...this.replies.keys(),
+    ]);
+    if (remembered.size === 0) return;
+    const states = await this.store.run((q) => workItemStatesSteps(q, [...remembered]));
+    for (const itemId of remembered) {
+      const state = states.get(itemId) as WorkItemState | undefined;
+      if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
+      if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
+      this.linearFiled.delete(itemId);
+      this.pullRequestReads.delete(itemId);
+      this.runStartHeads.delete(itemId);
+      this.authRetries.delete(itemId);
+      this.activitySeqs.delete(itemId);
+      this.replies.delete(itemId);
+    }
+  }
+
+  private liveItem(itemId: string): boolean {
+    for (const live of this.live.values()) if (live.itemId === itemId) return true;
+    return false;
   }
 
   async recoverStalledCloseout(): Promise<void> {
@@ -9503,7 +9544,7 @@ export class Orchestrator {
         this.replies.set(item.id, { turn, count: count + 1 });
         const key = origin
           ? `reply:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
-          : this.activityKey(`reply:${item.id}`);
+          : this.activityKey(item.id, `reply:${item.id}`);
         await this.post(item, "response", publicToolText(text), key, {}, "ordered");
         await this.flush();
         return { posted: true };
@@ -9546,16 +9587,16 @@ export class Orchestrator {
    * so a replay after a restart finds its earlier row. Any other update takes the next number
    * after the keys already stored, so a key from before a restart is not reused.
    */
-  private activityKey(prefix: string, origin?: ActivityOrigin): Deferred<string> {
+  private activityKey(itemId: string, prefix: string, origin?: ActivityOrigin): Deferred<string> {
     if (origin)
       return `${prefix}:${origin.runId}:${origin.generation}:${origin.sequence}:${origin.part}`;
-    return (q) => this.activitySequenceSteps(q, prefix);
+    return (q) => this.activitySequenceSteps(q, itemId, prefix);
   }
 
-  private *activitySequenceSteps(q: Q, prefix: string): Steps<string> {
-    const next =
-      (this.activitySeqs.get(prefix) ?? (yield* lastOutboxSequenceSteps(q, `${prefix}:`))) + 1;
-    this.activitySeqs.set(prefix, next);
+  private *activitySequenceSteps(q: Q, itemId: string, prefix: string): Steps<string> {
+    const sequences = itemEntries(this.activitySeqs, itemId);
+    const next = (sequences.get(prefix) ?? (yield* lastOutboxSequenceSteps(q, `${prefix}:`))) + 1;
+    sequences.set(prefix, next);
     return `${prefix}:${next}`;
   }
 
@@ -12129,7 +12170,7 @@ export class Orchestrator {
             tracker: this.tracker,
             item,
             runId: input.runId,
-            filed: this.linearFiled,
+            filed: itemEntries(this.linearFiled, item.id),
           })
         : undefined,
       repositories,
@@ -13291,4 +13332,10 @@ function sortedWait(wait: ItemWait): ItemWait {
 
 function narrowKey(itemId: string): string {
   return `narrow:${itemId}:`;
+}
+
+function itemEntries<V>(byItem: Map<string, Map<string, V>>, itemId: string): Map<string, V> {
+  const entries = byItem.get(itemId) ?? new Map<string, V>();
+  byItem.set(itemId, entries);
+  return entries;
 }
