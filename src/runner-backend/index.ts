@@ -1090,13 +1090,12 @@ export function createRemoteAgentRunner(options: {
                   );
                 if (
                   !result.identity &&
-                  !result.errorMessage &&
                   result.agentExited &&
                   !result.cancelled &&
                   !result.timedOut
                 ) {
                   interruption.unidentified.push(
-                    `${await runnerName(selected.id)} (${profile.agent}, ${profile.model ?? "default model"}) reported no session model: ${result.stopReason}`,
+                    `${await runnerName(selected.id)} (${profile.agent}, ${profile.model ?? "default model"}) reported no session model: ${result.errorMessage ?? result.stopReason}`,
                   );
                   const missed = interruption.unidentified.join("; ");
                   if (interruption.unidentified.length > 1) throw new Error(missed);
