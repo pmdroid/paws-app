@@ -14,6 +14,7 @@ import {
   isNull,
   max,
   ne,
+  notExists,
   or,
   sql,
 } from "drizzle-orm";
@@ -477,6 +478,16 @@ export function* bindAgentAccountSteps(
   return (yield* bindingRowSteps(q, id))!;
 }
 
+function notVmHostEnrollmentWhere(q: Q, runnerId: AnyColumn) {
+  const { runnerEnrollment: e } = q.t;
+  return notExists(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .where(and(eq(e.runnerId, runnerId), eq(e.kind, "vm_host"))),
+  );
+}
+
 export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
   const { agentAccount: a, runner: r } = q.t;
   const owned = yield* q.one(
@@ -496,6 +507,7 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
           eq(r.ownerUserId, owned.ownerUserId),
           eq(r.status, "active"),
           isNull(r.revokedAt),
+          notVmHostEnrollmentWhere(q, r.id),
         ),
       )
       .orderBy(asc(r.id)),
@@ -518,7 +530,14 @@ export function* bindSignedInAccountsToRunnerSteps(q: Q, runnerId: string, now: 
     q.orm
       .select({ workspaceId: r.workspaceId, ownerUserId: r.ownerUserId })
       .from(r)
-      .where(and(eq(r.id, runnerId), eq(r.status, "active"), isNull(r.revokedAt))),
+      .where(
+        and(
+          eq(r.id, runnerId),
+          eq(r.status, "active"),
+          isNull(r.revokedAt),
+          notVmHostEnrollmentWhere(q, r.id),
+        ),
+      ),
   );
   if (!owner || owner.ownerUserId === null) return;
   const accounts = yield* q.all(
