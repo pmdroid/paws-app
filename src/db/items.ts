@@ -1483,7 +1483,11 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
           ? `closeout-fault:${item.id}:${fault.jobId}`
           : `${REVIEWER_ALERT}${fault.reviewer}:${item.id}:${fault.jobId}`
         : `retry:${item.id}:${current.version}`,
-      payload: { sessionId: item.sessionKey ?? item.id, kind: "thought", body: input.message },
+      payload: {
+        sessionId: item.sessionKey ?? item.id,
+        kind: input.usageLimitAgent ? "action" : "thought",
+        body: input.message,
+      },
       now: input.now,
     });
   return inserted;
