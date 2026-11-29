@@ -935,24 +935,22 @@ describe("hold waits", () => {
     const { db, root } = await world();
     const blocker = await item(db, "PAS-5", { createdAt: at(0) });
     await transition(db, blocker, { at: at(0, 1), from: "queued", to: "cancelled" });
-    await item(db, "PAS-7", { createdAt: at(0), state: "running" });
-    const dependent = await item(db, "PAS-6", { createdAt: at(0) });
-    const other = await item(db, "PAS-8", { createdAt: at(0) });
+    const failing = await item(db, "PAS-7", { createdAt: at(0), state: "running" });
+    await transition(db, failing, { at: at(0, 1.5 * HOUR), from: "running", to: "failed" });
+    const dependents = await Promise.all(
+      ["PAS-6", "PAS-8", "PAS-9"].map((name) => item(db, name, { createdAt: at(0) })),
+    );
     await seed(db, (q) =>
-      q.orm.insert(q.t.itemHoldInterval).values([
-        hold("b1", dependent, {
-          reason: "blocked",
-          blockers: ["PAS-5"],
-          from: at(0, HOUR),
-          to: at(0, 3 * HOUR),
-        }),
-        hold("b2", other, {
-          reason: "blocked",
-          blockers: ["PAS-7"],
-          from: at(0, HOUR),
-          to: at(0, 2 * HOUR),
-        }),
-      ]),
+      q.orm.insert(q.t.itemHoldInterval).values(
+        dependents.map((id, index) =>
+          hold(`b${index + 1}`, id, {
+            reason: "blocked",
+            blockers: [index === 0 ? "PAS-5" : "PAS-7"],
+            from: at(0, HOUR),
+            to: at(0, (index === 0 ? 3 : 2) * HOUR),
+          }),
+        ),
+      ),
     );
     const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
     const window = digest.waits!.windows[0]!;
@@ -961,24 +959,24 @@ describe("hold waits", () => {
         blocker: "PAS-5",
         itemHours: 2,
         dependents: ["PAS-6"],
-        state: "cancelled",
+        states: { cancelled: 2 },
         evidenceIds: ["item_hold_interval:b1"],
       },
       {
         blocker: "PAS-7",
-        itemHours: 1,
-        dependents: ["PAS-8"],
-        state: "live",
-        evidenceIds: ["item_hold_interval:b2"],
+        itemHours: 2,
+        dependents: ["PAS-8", "PAS-9"],
+        states: { failed: 1, live: 1 },
+        evidenceIds: ["item_hold_interval:b2", "item_hold_interval:b3"],
       },
     ]);
     expect(window.orphanedBlockers).toEqual([
       {
         blocker: "PAS-5",
-        dependents: ["PAS-6"],
-        state: "cancelled",
-        evidenceIds: ["item_hold_interval:b1"],
         orphanedItemHours: 2,
+        dependents: ["PAS-6"],
+        states: { cancelled: 2 },
+        evidenceIds: ["item_hold_interval:b1"],
       },
     ]);
   });

@@ -188,7 +188,12 @@ export type RetroActivitySnapshot = {
   improvements: RetroActivityImprovement[];
 };
 
-type RetroActivityInput = { workspaceId: string; repositories: readonly string[]; before: number };
+type RetroActivityInput = {
+  workspaceId: string;
+  repositories: readonly string[];
+  before: number;
+  since?: number;
+};
 
 export function* readRetroActivitySteps(
   q: Q,
@@ -453,10 +458,11 @@ export function* readRetroActivitySteps(
       .where(and(inArray(c.itemId, ids), lt(c.recordedAt, before)))
       .orderBy(asc(c.recordedAt), asc(c.itemId), asc(c.head)),
   );
-  const itemIds = new Set(ids);
-  const holds = (yield* holdIntervalsSteps(q, { from: 0, to: before })).filter((hold) =>
-    itemIds.has(hold.itemId),
-  );
+  const holds = yield* holdIntervalsSteps(q, {
+    itemIds: ids,
+    from: input.since ?? 0,
+    to: before,
+  });
   const blockerNames = [
     ...new Set(holds.flatMap((hold) => (hold.reason === "blocked" ? hold.blockers : []))),
   ];

@@ -468,26 +468,22 @@ function spansOf(items: readonly RetroActivityBlocker[]): Span[] {
   });
 }
 
-function liveMs(spans: readonly Span[], from: number, to: number): number {
-  const live = spans
-    .filter((span) => !FINISHED_STATES.has(span.state))
-    .map((span) => [Math.max(span.start, from), Math.min(span.end, to)] as const)
-    .filter(([start, end]) => end > start)
-    .sort((a, b) => a[0] - b[0]);
-  let total = 0;
-  let reach = from;
-  for (const [start, end] of live)
-    if (end > reach) {
-      total += end - Math.max(start, reach);
-      reach = end;
-    }
-  return total;
-}
-
 function stateDuring(spans: readonly Span[], at: number): string {
   const current = spans.filter((span) => span.start <= at && at < span.end);
   if (current.some((span) => !FINISHED_STATES.has(span.state))) return "live";
   return current.sort((a, b) => b.start - a.start)[0]?.state ?? "none";
+}
+
+function statesDuring(spans: readonly Span[], from: number, to: number): Map<string, number> {
+  const cuts = [...new Set([from, ...spans.flatMap((span) => [span.start, span.end])])]
+    .filter((at) => at >= from && at < to)
+    .sort((a, b) => a - b);
+  const out = new Map<string, number>();
+  cuts.forEach((at, index) => {
+    const state = stateDuring(spans, at);
+    out.set(state, (out.get(state) ?? 0) + (cuts[index + 1] ?? to) - at);
+  });
+  return out;
 }
 
 function waitsBlock(
@@ -514,16 +510,28 @@ function waitsBlock(
       ).map(({ key, list, ms }) => {
         const issue = ISSUE_IDENTIFIER.test(key);
         const history = spansOf(blockerItems.filter((item) => item.identifier === key));
-        const orphanedMs = issue
-          ? list.reduce((sum, wait) => sum + wait.ms - liveMs(history, wait.start, wait.end), 0)
-          : 0;
-        const last = Math.max(...list.map((wait) => wait.end)) - 1;
+        const states = new Map<string, number>();
+        const orphanedBy = new Map<string, number>();
+        for (const wait of list)
+          for (const [state, spent] of issue
+            ? statesDuring(history, wait.start, wait.end)
+            : [["unknown", wait.ms] as const]) {
+            states.set(state, (states.get(state) ?? 0) + spent);
+            if (issue && state !== "live")
+              orphanedBy.set(wait.identifier, (orphanedBy.get(wait.identifier) ?? 0) + spent);
+          }
+        const orphaned = [...orphanedBy].filter(([, spent]) => spent > ORPHANED_MS);
         return {
           blocker: key,
           itemHours: hours(ms),
           dependents: names(list.map((wait) => wait.identifier)),
-          state: issue ? stateDuring(history, last) : "unknown",
-          orphanedMs,
+          states: Object.fromEntries(
+            [...states]
+              .sort((a, b) => b[1] - a[1] || byText(a[0], b[0]))
+              .map(([state, spent]) => [state, hours(spent)]),
+          ),
+          orphanedMs: orphaned.reduce((sum, [, spent]) => sum + spent, 0),
+          orphanedDependents: names(orphaned.map(([name]) => name)),
           evidenceIds: cite(list),
         };
       });
@@ -547,13 +555,24 @@ function waitsBlock(
             held: names(list.map((wait) => wait.identifier)),
             evidenceIds: cite(list),
           })),
-        blockers: blocked.slice(0, WAIT_ENTRIES).map(({ orphanedMs: _, ...entry }) => entry),
+        blockers: blocked
+          .slice(0, WAIT_ENTRIES)
+          .map(({ blocker, itemHours, dependents, states, evidenceIds }) => ({
+            blocker,
+            itemHours,
+            dependents,
+            states,
+            evidenceIds,
+          })),
         orphanedBlockers: blocked
-          .filter((entry) => entry.orphanedMs > ORPHANED_MS)
+          .filter((entry) => entry.orphanedMs > 0)
           .sort((a, b) => b.orphanedMs - a.orphanedMs || byText(a.blocker, b.blocker))
-          .map(({ orphanedMs, itemHours: _, ...entry }) => ({
-            ...entry,
-            orphanedItemHours: hours(orphanedMs),
+          .map((entry) => ({
+            blocker: entry.blocker,
+            orphanedItemHours: hours(entry.orphanedMs),
+            dependents: entry.orphanedDependents,
+            states: entry.states,
+            evidenceIds: entry.evidenceIds,
           })),
       };
     }),
@@ -1374,6 +1393,7 @@ export async function collectRetroDigest(
     workspaceId: retro.workspaceId,
     repositories: retro.repositories,
     before: Math.max(cut, ...windows.map((window) => window.end)),
+    since: Math.min(cut, ...windows.map((window) => window.start)),
   });
   const built = buildRetroDigest(snapshot, {
     retroId: retro.id,
