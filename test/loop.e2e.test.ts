@@ -432,6 +432,7 @@ test("a retried run starts with the main that moved while it was failed", async 
     tracker,
     caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -727,6 +728,7 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
     linearTaskModes: true,
     files: artifactFiles,
     secretsDir: path.join(layout.pawsRoot, "secrets"),
+    publicationGitExec,
     githubForRepository(selected) {
       selectedRepositories.push(selected);
       expect(selected).toEqual(repository);
@@ -941,6 +943,7 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "",
       installationId: "",
@@ -1188,6 +1191,7 @@ test.each([false, true])(
       files,
       secretsDir: path.join(layout.pawsRoot, "secrets"),
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -1490,6 +1494,7 @@ for (const recovery of [
         tracker,
         launch,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+        publicationGitExec,
         githubForRepository: () => ({
           appId: "1",
           installationId: "2",
@@ -1705,6 +1710,7 @@ test("grok implementer runs the demo delegation with ask_team and one Closeout f
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -1995,6 +2001,7 @@ for (const sameModel of [true, false]) {
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -2079,6 +2086,7 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -2179,6 +2187,7 @@ test("a verifying candidate with no commit and no session model restarts impleme
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -2468,6 +2477,7 @@ test("the active task merges while a later task in its session also waits to mer
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -2566,6 +2576,7 @@ test.each(["pending", "merged"] as const)(
         home: layout.home,
         tracker,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+        publicationGitExec,
         githubForRepository: () => ({
           appId: "1",
           installationId: "2",
@@ -2752,6 +2763,7 @@ test("post_update posts one Linear thought and refuses a second update within a 
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -2836,6 +2848,7 @@ test("reply posts each answer as a Linear response and refuses a sixth in one tu
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -2924,6 +2937,7 @@ test.each([false, true])(
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -3064,6 +3078,7 @@ test("a repository without a Closeout policy merges without Closeout checks or a
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3259,6 +3274,7 @@ async function runGitHubQueue(
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3503,6 +3519,7 @@ async function runCiFix(options: {
     ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
     ...(options.liveLineMs ? { liveLineMs: options.liveLineMs } : {}),
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3687,6 +3704,7 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3800,6 +3818,7 @@ test("an unreadable CI read retries the merge job and fails the task with the re
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3901,6 +3920,7 @@ test.each([
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -4026,6 +4046,7 @@ async function runRebaseConflict(
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
