@@ -69,11 +69,25 @@ test("a stale lock another process is already taking over is left to it", async 
   const pgliteDir = join(tempHome(), "pglite");
   const exited = String(Bun.spawnSync(["true"]).pid);
   writeFileSync(`${pgliteDir}.lock`, exited);
-  writeFileSync(`${pgliteDir}.lock.${exited}.stale`, exited);
+  writeFileSync(`${pgliteDir}.lock.claim`, String(process.ppid));
   await expect(openPawsStore({ url: null, pgliteDir })).rejects.toBeInstanceOf(PgliteInUseError);
   expect(readFileSync(`${pgliteDir}.lock`, "utf8")).toBe(exited);
+  expect(readFileSync(`${pgliteDir}.lock.claim`, "utf8")).toBe(String(process.ppid));
   expect(existsSync(pgliteDir)).toBe(false);
 });
+
+test("a takeover abandoned by a process that exited does not hold PGlite", async () => {
+  const pgliteDir = join(tempHome(), "pglite");
+  await copyMigratedPglite(pgliteDir);
+  const [holder, claimant] = [Bun.spawnSync(["true"]).pid, Bun.spawnSync(["true"]).pid];
+  writeFileSync(`${pgliteDir}.lock`, String(holder));
+  writeFileSync(`${pgliteDir}.lock.claim`, String(claimant));
+  const store = await openPawsStore({ url: null, pgliteDir });
+  expect(readFileSync(`${pgliteDir}.lock`, "utf8")).toBe(String(process.pid));
+  expect(existsSync(`${pgliteDir}.lock.claim`)).toBe(false);
+  await store.close();
+  expect(existsSync(`${pgliteDir}.lock`)).toBe(false);
+}, 30_000);
 
 test("importing the store does not load PGlite when Paws uses a Postgres server", async () => {
   const script = `

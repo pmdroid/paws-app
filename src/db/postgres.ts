@@ -72,19 +72,41 @@ function alive(pid: number): boolean {
   }
 }
 
-function removeStaleLock(dir: string, lock: string, holder: number): void {
-  const claim = `${lock}.${holder}.stale`;
+function stale(pid: number): boolean {
+  return pid > 0 && (pid === process.pid || !alive(pid));
+}
+
+function linked(written: string, path: string): boolean {
   try {
-    linkSync(lock, claim);
+    linkSync(written, path);
+    return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new PgliteInUseError(dir, holder);
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return false;
+  }
+}
+
+function holderOf(path: string): number | null {
+  try {
+    return Number(readFileSync(path, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return null;
+  }
+}
+
+function removeStale(dir: string, path: string, holder: number, written: string): void {
+  const claim = `${path}.claim`;
+  if (!linked(written, claim)) {
+    const claimant = holderOf(claim);
+    if (claimant === null || !stale(claimant)) throw new PgliteInUseError(dir, claimant ?? holder);
+    removeStale(dir, claim, claimant, written);
+    if (!linked(written, claim)) throw new PgliteInUseError(dir, holder);
   }
   try {
-    const claimed = readFileSync(claim, "utf8");
-    if (claimed !== String(holder)) throw new PgliteInUseError(dir, Number(claimed));
-    rmSync(lock, { force: true });
+    const current = holderOf(path);
+    if (current !== null && current !== holder) throw new PgliteInUseError(dir, current);
+    rmSync(path, { force: true });
   } finally {
     rmSync(claim, { force: true });
   }
@@ -96,16 +118,10 @@ function lockPglite(dir: string): () => void {
   writeFileSync(written, String(process.pid), { mode: 0o600 });
   try {
     for (let attempt = 0; ; attempt += 1) {
-      try {
-        linkSync(written, lock);
-        return () => rmSync(lock, { force: true });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
+      if (linked(written, lock)) return () => rmSync(lock, { force: true });
       const holder = Number(readFileSync(lock, "utf8"));
-      if (attempt > 0 || !(holder > 0) || (holder !== process.pid && alive(holder)))
-        throw new PgliteInUseError(dir, holder);
-      removeStaleLock(dir, lock, holder);
+      if (attempt > 0 || !stale(holder)) throw new PgliteInUseError(dir, holder);
+      removeStale(dir, lock, holder, written);
     }
   } finally {
     rmSync(written, { force: true });
