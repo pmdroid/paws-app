@@ -130,24 +130,17 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
     const mapped = `${links.replace("exit(0)", "exit(1)")}    ci: "test (*)"\n`;
     const later = await seed(path.join(root, "later"), POLICY.replace(links, mapped));
     const ci = Promise.withResolvers<CiResult | null>();
-    const linksFailed = Promise.withResolvers<void>();
-    const step = async (_: unknown, { id, state }: { id: string; state: string }) => {
-      if (id === "links" && state === "failed") linksFailed.resolve();
-    };
-    const pending = runCloseoutGate({
+    const lint = await runCloseoutGate({
       ...input,
       worktree: later.dir,
       base: later.base,
       fromCi: [{ id: "test", later: ci.promise }],
-      progress: { begin: async () => {}, output: async () => {}, finish: async () => {}, step },
     });
-    await linksFailed.promise;
-    ci.resolve({ id: "test", run: RUN, checks: [{ ...red, conclusion: "success" }] });
-    const lint = await pending;
     expect(lint.decision?.items.find((item) => item.id === "links")?.message).toBe(
       "command exited 1",
     );
-    expect(lint.decision?.items.find((item) => item.id === "test")?.state).toBe("passed");
+    expect(lint.outcome).not.toBe("accepted");
+    expect(lint.decision?.items.find((item) => item.id === "test")?.state).not.toBe("passed");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

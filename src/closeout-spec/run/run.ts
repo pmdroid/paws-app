@@ -295,6 +295,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     const dispositions: CommandDisposition[] = [...taken];
     const unjudged: string[] = [];
     let stop = false;
+    let failed = false;
     try {
       try {
         await checkoutPatterns(tree, exclusionPatterns(input.checkoutExclusions ?? []), env);
@@ -335,12 +336,12 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           });
           continue;
         }
-        if (stop) {
+        if (stop || (action.kind === "later" && failed)) {
           const skipped = {
             id: action.item.id,
             kind: action.item.kind,
             state: "skipped" as const,
-            message: "setup failed",
+            message: stop ? "setup failed" : "another check failed",
           };
           dispositions.push(skipped);
           await input.progress?.step(
@@ -417,6 +418,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           message: execMessage(exec, action.item.kind === "setup"),
         });
         if (action.item.kind === "setup" && executionFailed(exec, true)) stop = true;
+        if (executionFailed(exec, action.item.kind === "setup")) failed = true;
       }
     } finally {
       await git(input.repo, ["worktree", "remove", "--force", tree], env);
