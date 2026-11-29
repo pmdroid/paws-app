@@ -6,7 +6,7 @@ export type TestChange = { status: string; path: string; oldPath?: string };
 
 export type TestSelection =
   | { mode: "full"; reasons: string[] }
-  | { mode: "selected"; targets: string[]; reasons: string[]; direct?: true };
+  | { mode: "selected"; targets: string[]; reasons: string[] };
 
 export type TestInvocation = { cwd: string; argv: string[] };
 
@@ -55,10 +55,9 @@ export type FailedTest = {
 export type StoredFailedTests = { total: number; shown: FailedTest[] };
 
 export type StoredTestSelection = {
-  mode: "full" | "graph" | "direct";
+  mode: "full" | "selected";
   reasons: string[];
-  files: number;
+  selected: number;
   total?: number;
   base: string;
-  head: string;
 };

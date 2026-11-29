@@ -119,32 +119,13 @@ const closeoutFailedTests = z.strictObject({
     .max(200),
 });
 
-const closeoutTestCount = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-
-const closeoutTestSelection = z.union([
-  z.strictObject({
-    mode: z.enum(["full", "graph", "direct"]),
-    reasons: z.array(closeoutTestText).max(200),
-    files: closeoutTestCount,
-    total: closeoutTestCount.optional(),
-    base: closeoutHead,
-    head: closeoutHead,
-  }),
-  z
-    .strictObject({
-      mode: z.enum(["full", "selected"]),
-      reasons: z.array(closeoutTestText).max(200),
-      selected: closeoutTestCount,
-      total: closeoutTestCount.optional(),
-      base: closeoutHead,
-    })
-    .transform(({ mode, selected, ...rest }) => ({
-      ...rest,
-      mode: mode === "selected" ? ("graph" as const) : ("full" as const),
-      files: selected,
-      head: "",
-    })),
-]);
+const closeoutTestSelection = z.strictObject({
+  mode: z.enum(["full", "selected"]),
+  reasons: z.array(closeoutTestText).max(200),
+  selected: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  base: closeoutHead,
+});
 
 export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
   z.strictObject({

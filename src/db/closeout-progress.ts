@@ -24,31 +24,12 @@ export type CloseoutFailedTest = {
 export type CloseoutFailedTests = { total: number; shown: CloseoutFailedTest[] };
 
 export type CloseoutTestSelection = {
-  mode: "full" | "graph" | "direct";
-  reasons: string[];
-  files: number;
-  total?: number;
-  base: string;
-  head: string;
-};
-
-type LegacyTestSelection = {
   mode: "full" | "selected";
   reasons: string[];
   selected: number;
   total?: number;
   base: string;
 };
-
-export type CloseoutProofScenario = { name: string; ms: number; passed: boolean };
-
-function testSelectionOf(
-  value: CloseoutTestSelection | LegacyTestSelection,
-): CloseoutTestSelection {
-  if (!("selected" in value)) return value;
-  const { mode, selected, ...rest } = value;
-  return { ...rest, mode: mode === "selected" ? "graph" : "full", files: selected, head: "" };
-}
 
 export type CloseoutStepWrite = {
   id: string;
@@ -77,7 +58,6 @@ export type CloseoutStepWrite = {
   preExisting?: readonly number[] | null;
   failedTests?: CloseoutFailedTests | null;
   testSelection?: CloseoutTestSelection | null;
-  proofScenarios?: CloseoutProofScenario[] | null;
 };
 
 export type CloseoutOutputPointer = { key: string; bytes: number; sha256: string };
@@ -250,7 +230,6 @@ export function* upsertCloseoutStepSteps(
     reviewPreExisting: preExisting,
     failedTests: step.failedTests ?? null,
     testSelection: step.testSelection ?? null,
-    proofScenarios: step.proofScenarios ?? null,
   };
   yield* q.exec(
     q.orm
@@ -722,10 +701,7 @@ function mapStep(row: StepRow): CloseoutStepRecord {
     preExisting: indexes(row.reviewPreExisting),
     ...(row.failedTests != null ? { failedTests: row.failedTests as CloseoutFailedTests } : {}),
     ...(row.testSelection != null
-      ? { testSelection: testSelectionOf(row.testSelection as CloseoutTestSelection) }
-      : {}),
-    ...(row.proofScenarios != null
-      ? { proofScenarios: row.proofScenarios as CloseoutProofScenario[] }
+      ? { testSelection: row.testSelection as CloseoutTestSelection }
       : {}),
     stdout: row.stdout,
     stderr: row.stderr,

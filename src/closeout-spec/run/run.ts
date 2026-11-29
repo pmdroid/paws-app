@@ -678,7 +678,6 @@ async function runOne(
     evidencePath: evidenceRelative(digest, head, item.id, attempt),
     failedTests: exec.failedTests ? storedFailedTests(exec.failedTests) : null,
     testSelection: exec.testSelection ?? null,
-    proofScenarios: exec.proofScenarios ?? null,
   });
   return record.exec;
 }
@@ -723,7 +722,7 @@ async function runSelected(
     exitCode: tests.ok ? 0 : last.exitCode || 1,
     failedTests: tests.problem ? [{ message: tests.problem, kind: "error" }, ...failed] : failed,
     ...(tests.note ? { testNote: tests.note } : {}),
-    testSelection: storedTestSelection(tests.selection, base, head),
+    testSelection: storedTestSelection(tests.selection, base),
   };
 }
 

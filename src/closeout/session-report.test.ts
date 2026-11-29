@@ -175,13 +175,12 @@ test("a remote command result carries a well-formed test selection and drops a m
   const root = mkdtempSync(join(tmpdir(), "paws-session-selection-"));
   roots.push(root);
   const testSelection = {
-    mode: "graph",
+    mode: "selected",
     reasons: ["a.test.ts changed"],
-    files: 1,
+    selected: 1,
     base: head,
-    head,
   };
-  const logged = (selection: unknown, extra: object = {}) =>
+  const logged = (selection: unknown) =>
     loggedSessionCloseout(
       JSON.stringify({
         required: [
@@ -199,7 +198,6 @@ test("a remote command result carries a well-formed test selection and drops a m
               stderr: "",
               truncated: false,
               testSelection: selection,
-              ...extra,
             },
           },
         ],
@@ -215,21 +213,5 @@ test("a remote command result carries a well-formed test selection and drops a m
       },
     );
   expect(logged(testSelection).testSelection).toEqual(testSelection as never);
-  const scenarios = [{ name: "merge", ms: 1200, passed: true }];
-  const bad = [...scenarios, { name: "ask", ms: -1, passed: true }];
-  expect(logged(testSelection, { proofScenarios: bad }).proofScenarios).toEqual(scenarios);
-  expect(logged(testSelection)).not.toHaveProperty("proofScenarios");
-  const line = 'proof-scenario {"name":"ask","ms":30,"passed":false}';
-  expect(logged(testSelection, { stdout: `${line}\n` }).proofScenarios).toEqual([
-    { name: "ask", ms: 30, passed: false },
-  ]);
   expect(logged({ ...testSelection, mode: "some" })).not.toHaveProperty("testSelection");
-  const legacy = { mode: "selected", reasons: ["a"], selected: 2, base: head };
-  expect(logged(legacy).testSelection).toEqual({
-    mode: "graph",
-    reasons: ["a"],
-    files: 2,
-    base: head,
-    head: "",
-  });
 });

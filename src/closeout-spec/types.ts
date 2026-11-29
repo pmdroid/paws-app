@@ -786,7 +786,6 @@ export type CommandRunResult = CommandExec & {
   failedTests?: FailedTest[];
   testNote?: string;
   testSelection?: StoredTestSelection;
-  proofScenarios?: { name: string; ms: number; passed: boolean }[];
 };
 
 /**

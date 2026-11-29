@@ -129,37 +129,6 @@ test("review reports expose both configured limits rather than an ordinary remai
   });
 });
 
-test("a proof check's scenario lines survive output past the stdout tail and the log cap", async () => {
-  const root = initRepo();
-  const lines = [
-    'proof-scenario {"name":"merge","ms":1200,"passed":true}',
-    "${'x'.repeat(30_000)}",
-    'proof-scenario {"name":"ask","ms":30,"passed":false}',
-    "${'y'.repeat(16_000_001)}",
-    'proof-scenario {"name":"late","ms":5,"passed":true}',
-    "${'z'.repeat(30_000)}",
-  ];
-  const script = `process.stdout.write(\`${lines.join("\\n")}\`)`;
-  writePolicy(root, [
-    'specVersion: "0.1"',
-    "items:",
-    command("proof", [process.execPath, "-e", script], "src/**"),
-  ]);
-  writeFileSync(join(root, "src", "main.ts"), "export const value = 1;\n");
-  const session = createCloseoutSession(root, local(root));
-  expect(await session.run("proof")).toBe("proof passed.");
-  const report = JSON.parse(await session.report()) as {
-    required: { id: string; result?: { stdout: string; proofScenarios?: unknown } }[];
-  };
-  const result = report.required.find((item) => item.id === "proof")?.result;
-  expect(result?.stdout).not.toContain("proof-scenario");
-  expect(result?.proofScenarios).toEqual([
-    { name: "merge", ms: 1200, passed: true },
-    { name: "ask", ms: 30, passed: false },
-    { name: "late", ms: 5, passed: true },
-  ]);
-});
-
 test("a path miss is not required and is not run", async () => {
   const root = initRepo();
   const mark = join(root, "ran.txt");

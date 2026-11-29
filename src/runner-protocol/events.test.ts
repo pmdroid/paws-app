@@ -91,15 +91,10 @@ test("a finished closeout event carries failed tests and the test selection, or 
     failedTests: { total: 1, shown: [{ file: "a.test.ts", message: "boom", kind: "failed" }] },
     testSelection: { mode: "selected", reasons: ["a.test.ts changed"], selected: 1, base: "" },
   };
-  const graph = {
-    testSelection: { mode: "graph", reasons: ["a.test.ts changed"], files: 1, base: "", head: "" },
-  };
-  for (const progress of [finished, { ...finished, ...graph }]) {
+  for (const progress of [finished, { ...finished, ...tests }]) {
     const event = { type: "closeout", progress };
     expect(RunnerEventSchema.parse(event)).toEqual(event as never);
   }
-  const legacy = RunnerEventSchema.parse({ type: "closeout", progress: { ...finished, ...tests } });
-  expect(legacy).toMatchObject({ progress: { testSelection: { ...graph.testSelection } } });
   const long = { ...tests.failedTests.shown[0], message: "x".repeat(4_001) };
   const event = {
     type: "closeout",

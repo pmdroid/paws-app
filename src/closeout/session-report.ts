@@ -4,8 +4,6 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   CommandWithheldError,
-  storedProofScenarios,
-  stdoutProofScenarios,
   writeProbeLog,
   type CommandRunResult,
   type LoggedCommandRequest,
@@ -263,34 +261,21 @@ export function loggedSessionCloseout(
     ],
     ...(Array.isArray(result.failedTests) ? { failedTests: result.failedTests } : {}),
     ...testSelectionOf(result.testSelection),
-    ...proofScenariosOf(result.proofScenarios, stdout),
   };
-}
-
-function proofScenariosOf(
-  value: unknown,
-  stdout: string,
-): Pick<CommandRunResult, "proofScenarios"> {
-  const proofScenarios = storedProofScenarios(value) ?? stdoutProofScenarios(stdout);
-  return proofScenarios ? { proofScenarios } : {};
 }
 
 function testSelectionOf(value: unknown): Pick<CommandRunResult, "testSelection"> {
   if (typeof value !== "object" || value === null) return {};
   const selection = value as Record<string, unknown>;
-  const { reasons, base, head = "" } = selection;
-  const legacy = selection.mode === "selected" || selection.mode === "full";
-  const mode = selection.mode === "selected" ? "graph" : selection.mode;
-  const files = "files" in selection ? selection.files : legacy ? selection.selected : undefined;
+  const { mode, reasons, selected, base } = selection;
   if (
-    (mode !== "full" && mode !== "graph" && mode !== "direct") ||
+    (mode !== "full" && mode !== "selected") ||
     !Array.isArray(reasons) ||
     !reasons.every((reason) => typeof reason === "string") ||
-    typeof files !== "number" ||
-    !Number.isSafeInteger(files) ||
-    typeof base !== "string" ||
-    typeof head !== "string"
+    typeof selected !== "number" ||
+    !Number.isSafeInteger(selected) ||
+    typeof base !== "string"
   )
     return {};
-  return { testSelection: { mode, reasons: reasons.slice(0, 10), files, base, head } };
+  return { testSelection: { mode, reasons, selected, base } };
 }

@@ -30,7 +30,7 @@ export function scrubFailures(
 const STORED_FAILED_TESTS = 200;
 const STORED_MESSAGE_CHARS = 4_000;
 const STORED_NAME_CHARS = 1_000;
-const STORED_REASONS = 10;
+const STORED_REASONS = 200;
 
 export function storedFailedTests(failures: readonly FailedTest[]): StoredFailedTests {
   return {
@@ -44,20 +44,14 @@ export function storedFailedTests(failures: readonly FailedTest[]): StoredFailed
   };
 }
 
-export function storedTestSelection(
-  selection: TestSelection,
-  base: string,
-  head: string,
-): StoredTestSelection {
-  const selected = selection.mode === "selected";
+export function storedTestSelection(selection: TestSelection, base: string): StoredTestSelection {
   return {
-    mode: !selected ? "full" : selection.direct ? "direct" : "graph",
+    mode: selection.mode,
     reasons: selection.reasons
       .slice(0, STORED_REASONS)
       .map((reason) => reason.slice(0, STORED_NAME_CHARS)),
-    files: selected ? selection.targets.length : 0,
+    selected: selection.mode === "selected" ? selection.targets.length : 0,
     base,
-    head,
   };
 }
 

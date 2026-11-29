@@ -2349,17 +2349,7 @@ function toLiveCheck(
           },
         }
       : {}),
-    ...(step.testSelection
-      ? {
-          testSelection: {
-            mode: step.testSelection.mode === "full" ? "full" : "selected",
-            reasons: step.testSelection.reasons,
-            selected: step.testSelection.files,
-            ...(step.testSelection.total === undefined ? {} : { total: step.testSelection.total }),
-            base: step.testSelection.base,
-          },
-        }
-      : {}),
+    ...(step.testSelection ? { testSelection: step.testSelection } : {}),
   };
 }
 

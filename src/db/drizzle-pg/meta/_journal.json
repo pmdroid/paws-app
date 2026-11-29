@@ -400,13 +400,6 @@
       "when": 1795849694663,
       "tag": "0056_drop_runner_metrics_url",
       "breakpoints": true
-    },
-    {
-      "idx": 57,
-      "version": "7",
-      "when": 1795888475749,
-      "tag": "0057_closeout_step_proof_scenarios",
-      "breakpoints": true
     }
   ]
 }
