@@ -3,6 +3,7 @@ import {
   asc,
   desc,
   eq,
+  exists,
   gte,
   inArray,
   isNotNull,
@@ -12,6 +13,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import type { AnyColumn } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { type Q, type Steps } from "./db";
@@ -478,4 +480,96 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
     lastMergeAt,
     mainFailedChecks: names.length > 0 || slowed ? [...new Set(names)].sort() : null,
   };
+}
+
+type RunTraits = Record<"runner" | "account" | "profile", string | null>;
+type OccurrenceText = Record<"itemId" | "identifier" | "text", string>;
+export type FailureOccurrence = OccurrenceText & RunTraits & { at: number };
+const NO_RUN: RunTraits = { runner: null, account: null, profile: null };
+
+const ERROR_QUESTION_KINDS = ["closeout-help", "runner-wait", "runner-repository"];
+
+export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccurrence[]> {
+  const { agentAccount, closeoutRecovery, outbox, question, runProfile, runner } = q.t;
+  const { itemPullRequest, run, runnerCommandAccount, runnerWork, workItem, workItemEvent } = q.t;
+  const profile = sql`(${runProfile.snapshot}->'profiles'->'implementer')`;
+  const body = sql`coalesce(${outbox.payload}->>'body', '')`;
+  const line = itemPullRequest.openFindingsLine;
+  const runAt = (at: AnyColumn) =>
+    sql<
+      string | null
+    >`(select ${run.id} from ${run} where ${run.itemId} = ${workItem.id} and ${run.createdAt} <= ${at} order by ${run.createdAt} desc, ${run.id} desc limit 1)`;
+  const failedAt = q.orm
+    .select({ one: sql`1` })
+    .from(workItemEvent)
+    .where(
+      sql`${workItemEvent.itemId} = ${workItem.id} and ${workItemEvent.at} = ${outbox.createdAt} and ${workItemEvent.toState} = 'failed' and ${workItemEvent.event} <> 'answer_stopped' and ${workItemEvent.reason} not like 'cap:%'`,
+    );
+  const asked = yield* q.all(
+    q.orm
+      .select({
+        itemId: question.itemId,
+        identifier: workItem.linearIdentifier,
+        text: sql<string>`coalesce(${closeoutRecovery.summary}, ${question.body})`,
+        at: question.createdAt,
+        runId: sql<string | null>`coalesce(${question.runId}, ${runAt(question.createdAt)})`,
+      })
+      .from(question)
+      .innerJoin(workItem, eq(workItem.id, question.itemId))
+      .leftJoin(closeoutRecovery, eq(closeoutRecovery.questionId, question.id))
+      .where(
+        and(
+          gte(question.createdAt, since),
+          inArray(question.kind, ERROR_QUESTION_KINDS),
+          sql`(coalesce(${question.reason}, '') not in ('budget_spent', 'rule_approval') or ${closeoutRecovery.summary} like 'Agent preparation failed%')`,
+        ),
+      ),
+  );
+  const failed = yield* q.all(
+    q.orm
+      .select({
+        itemId: workItem.id,
+        identifier: workItem.linearIdentifier,
+        text: sql<string>`regexp_replace(case when ${line} <> '' and right(${body}, length(${line}) + 2) = chr(10) || chr(10) || ${line} then left(${body}, length(${body}) - length(${line}) - 2) else ${body} end, '^Closed: ', '')`,
+        at: outbox.createdAt,
+        runId: runAt(outbox.createdAt),
+      })
+      .from(outbox)
+      .innerJoin(workItem, eq(workItem.id, sql`split_part(${outbox.idempotencyKey}, ':', 2)`))
+      .leftJoin(itemPullRequest, eq(itemPullRequest.itemId, workItem.id))
+      .where(
+        and(
+          gte(outbox.createdAt, since),
+          or(
+            like(outbox.idempotencyKey, "fail:%"),
+            and(like(outbox.idempotencyKey, "closed:%"), exists(failedAt)),
+          ),
+        ),
+      ),
+  );
+  const rows = [...asked, ...failed];
+  const runIds = rows.flatMap((row) => (row.runId ? [row.runId] : []));
+  const runs = yield* q.all(
+    q.orm
+      .select({
+        runId: runProfile.runId,
+        runner: runner.name,
+        account: agentAccount.label,
+        profile: sql<
+          string | null
+        >`nullif(concat_ws(' ', ${profile}->>'agent', ${profile}->>'model'), '')`,
+      })
+      .from(runProfile)
+      .leftJoin(runnerWork, eq(runnerWork.runId, runProfile.runId))
+      .leftJoin(runner, eq(runner.id, runnerWork.runnerId))
+      .leftJoin(runnerCommandAccount, eq(runnerCommandAccount.commandId, runnerWork.commandId))
+      .leftJoin(agentAccount, eq(agentAccount.id, runnerCommandAccount.accountId))
+      .where(inArray(runProfile.runId, runIds)),
+  );
+  const traits = new Map(runs.map(({ runId, ...found }) => [runId, found]));
+  return rows.map(({ runId, ...row }) => ({
+    ...row,
+    at: Number(row.at),
+    ...(traits.get(runId ?? "") ?? NO_RUN),
+  }));
 }

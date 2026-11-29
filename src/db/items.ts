@@ -1624,7 +1624,7 @@ function* commitFailureSteps(
   stoppedByAnswer = false,
 ) {
   const { outbox } = q.t;
-  const version = yield* moveToFailedSteps(q, item, stoppedByAnswer);
+  const version = yield* moveToFailedSteps(q, item, stoppedByAnswer, { now, reason });
   journal(`item ${item.linearIdentifier} failed: ${reason}`);
   yield* setItemSteps(q, item.id, { cancelRequested: 1 });
   if (item.currentRunId !== null) yield* markRunSteps(q, item.currentRunId, "lost", now);
@@ -1665,14 +1665,19 @@ function* commitFailureSteps(
   });
 }
 
-function* moveToFailedSteps(q: Q, item: WorkItemRecord, stopped: boolean): Steps<number> {
+function* moveToFailedSteps(
+  q: Q,
+  item: WorkItemRecord,
+  stopped: boolean,
+  record: { now: number; reason: string },
+): Steps<number> {
   if (item.state === "failed") return item.version;
   const event =
     stopped && item.state === "awaiting_input" ? "answer_stopped" : failureEvent(item.state);
   if (event === null) {
     throw new TransitionRejectedError("illegal_transition");
   }
-  return (yield* applyWorkItemEventSteps(q, item.id, event)).version;
+  return (yield* applyWorkItemEventSteps(q, item.id, event, record)).version;
 }
 
 function failureEvent(state: WorkItemState): WorkItemEvent | null {
