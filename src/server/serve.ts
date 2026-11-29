@@ -1284,15 +1284,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
     if (request.method === "POST" && path === "/webhooks/github") {
       const source = secrets.statusEnv ?? process.env;
+      if (!secrets.githubWebhookSecret)
+        await refreshStoredSecrets().catch((caught: unknown) =>
+          journalCaught(caught, "serve.route.refreshStoredSecrets", null),
+        );
       const secret =
         secrets.githubWebhookSecret ?? gitHubWebhookSecrets(loadRuntime(source).env.home, source);
       if (!secrets.webhooks && !secret?.length) return new Response("not found", { status: 404 });
-      const reload = async () => {
-        await refreshStoredSecrets();
-        return gitHubWebhookSecrets(loadRuntime(source).env.home, source);
-      };
-      const reloads = secrets.githubWebhookSecret ? undefined : reload;
-      return handleGitHubWebhook(request, secret, secrets.githubWebhook, reloads);
+      return handleGitHubWebhook(request, secret, secrets.githubWebhook);
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {

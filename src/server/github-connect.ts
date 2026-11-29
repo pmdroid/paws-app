@@ -43,12 +43,11 @@ import {
   envSetting,
   envSettingRefusal,
   gitHubAppSources,
-  gitHubWebhookSecret,
   loadGitHubAppCredentials,
-  pendingGitHubWebhookSecret,
   saveGitHubWebhookSecrets,
+  savedGitHubWebhookSecrets,
 } from "../config";
-import { saveSecret, storedSecrets } from "../credentials";
+import { refreshStoredSecrets, saveSecret, storedSecrets } from "../credentials";
 import {
   GitHubHttpError,
   createFetchGitHubClient,
@@ -165,33 +164,44 @@ export function createHostedGitHubConnect(options: {
           return false;
         }
       };
-      const promote = async (secret: string) => {
+      await refreshStoredSecrets();
+      const saved = savedGitHubWebhookSecrets(options.home);
+      const refused = () =>
+        reply({ error: "A previous rotation is still pending. Try again." }, 409);
+      if (saved.rotatingUntil > now()) return refused();
+      const until = now() + 120000;
+      let state: Record<"webhookSecret" | "pendingWebhookSecret", string | null> = saved;
+      const save = async (next: typeof state, lease: boolean) => {
         try {
-          await saveGitHubWebhookSecrets(options.home, { webhookSecret: secret });
+          await saveGitHubWebhookSecrets(options.home, {
+            ...next,
+            rotatingUntil: lease ? until : undefined,
+          });
+          state = next;
           return true;
         } catch (caught) {
-          journalCaught(caught, "github-connect.rotateWebhookSecret.promote", null);
+          journalCaught(caught, "github-connect.rotateWebhookSecret.save", null);
           return false;
         }
       };
-      const pending = pendingGitHubWebhookSecret(options.home);
-      if (pending !== null && !((await send(pending)) && (await promote(pending))))
-        return reply({ error: "A previous rotation is still pending. Try again." }, 409);
-      const next = randomBytes(32).toString("hex");
+      if (!(await save(state, true))) return refused();
       try {
-        await saveGitHubWebhookSecrets(options.home, {
-          webhookSecret: gitHubWebhookSecret(options.home, options.env),
-          pendingWebhookSecret: next,
-        });
-      } catch (caught) {
-        journalCaught(caught, "github-connect.rotateWebhookSecret.save", null);
-        return reply({ error: "Paws could not save the new webhook secret. Try again." }, 503);
+        const pending = state.pendingWebhookSecret;
+        const settled = { webhookSecret: pending, pendingWebhookSecret: null };
+        if (pending !== null && !((await send(pending)) && (await save(settled, true))))
+          return refused();
+        const next = randomBytes(32).toString("hex");
+        if (!(await save({ webhookSecret: state.webhookSecret, pendingWebhookSecret: next }, true)))
+          return reply({ error: "Paws could not save the new webhook secret. Try again." }, 503);
+        if (!(await send(next)))
+          return reply({ error: "GitHub refused the new secret. Retry." }, 502);
+        if (!(await save({ webhookSecret: next, pendingWebhookSecret: null }, false)))
+          return reply({ error: "Rotation is pending. Retry." }, 503);
+        await audit("github.webhook_secret.rotated");
+        return reply({ rotated: true });
+      } finally {
+        await save(state, false);
       }
-      if (!(await send(next)))
-        return reply({ error: "GitHub refused the new secret. Retry." }, 502);
-      if (!(await promote(next))) return reply({ error: "Rotation is pending. Retry." }, 503);
-      await audit("github.webhook_secret.rotated");
-      return reply({ rotated: true });
     }
     const repositoriesOf = (workspaceId: string) =>
       store.run((q) => listWorkspaceRepositoriesSteps(q, workspaceId));

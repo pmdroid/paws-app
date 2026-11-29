@@ -69,30 +69,31 @@ export function gitHubWebhookSecret(home: string, env: EnvSource): string | null
 }
 
 export function gitHubWebhookSecrets(home: string, env: EnvSource): string[] {
-  const active = gitHubWebhookSecret(home, env);
-  const pending =
-    envSetting(env, "github", "webhookSecret") === undefined
-      ? pendingGitHubWebhookSecret(home)
-      : null;
-  return [active, pending].filter((secret): secret is string => secret !== null);
+  const saved = savedGitHubWebhookSecrets(home);
+  const fromEnv = envSetting(env, "github", "webhookSecret");
+  const secrets =
+    fromEnv === undefined ? [saved.webhookSecret, saved.pendingWebhookSecret] : [fromEnv];
+  return secrets.filter((secret): secret is string => !!secret);
 }
 
-export function pendingGitHubWebhookSecret(home: string): string | null {
-  return text(readSavedGitHubApp(home).pendingWebhookSecret);
+export function savedGitHubWebhookSecrets(home: string) {
+  const saved = readSavedGitHubApp(home);
+  return {
+    webhookSecret: text(saved.webhookSecret),
+    pendingWebhookSecret: text(saved.pendingWebhookSecret),
+    rotatingUntil: typeof saved.rotatingUntil === "number" ? saved.rotatingUntil : 0,
+  };
 }
 
-export async function saveGitHubWebhookSecrets(
-  home: string,
-  secrets: { webhookSecret: string | null; pendingWebhookSecret?: string },
-): Promise<void> {
-  const { webhookSecret: _, pendingWebhookSecret: __, ...saved } = readSavedGitHubApp(home);
+export async function saveGitHubWebhookSecrets(home: string, secrets: Record<string, unknown>) {
+  const cleared = {
+    webhookSecret: undefined,
+    pendingWebhookSecret: undefined,
+    rotatingUntil: undefined,
+  };
   await saveSecret(
     join(pawsPaths(home).secretsDir, APP_RECORD),
-    JSON.stringify({
-      ...saved,
-      webhookSecret: secrets.webhookSecret ?? undefined,
-      pendingWebhookSecret: secrets.pendingWebhookSecret,
-    }),
+    JSON.stringify({ ...readSavedGitHubApp(home), ...cleared, ...secrets }),
   );
 }
 

@@ -32,7 +32,6 @@ export async function handleGitHubWebhook(
   request: Request,
   secret: string | null | readonly string[],
   inbox?: GitHubWebhook,
-  reload?: () => Promise<readonly string[]>,
 ): Promise<Response> {
   const secrets = (typeof secret === "string" ? [secret] : (secret ?? [])).filter(Boolean);
   const signature = request.headers.get("x-hub-signature-256");
@@ -46,14 +45,7 @@ export async function handleGitHubWebhook(
     return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
   const body = await readWebhookBody(request, 25 * 1024 * 1024);
   if (body instanceof Response) return body;
-  const verified = (keys: readonly string[]) =>
-    keys.some((key) => checkGitHubSignature({ signature, secret: key, body }).ok);
-  const reloaded = () =>
-    reload?.().then(verified, (caught: unknown) => {
-      journalCaught(caught, "webhook.handleGitHubWebhook.reload", null);
-      return false;
-    });
-  if (!verified(secrets) && !(await reloaded()))
+  if (!secrets.some((key) => checkGitHubSignature({ signature, secret: key, body }).ok))
     return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
   const deliveryId = request.headers.get("x-github-delivery");
   const event = request.headers.get("x-github-event");

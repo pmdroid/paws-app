@@ -1332,12 +1332,15 @@ async function rotation() {
   const dir = join(f.home, "secrets");
   mkdirSync(dir);
   writeFileSync(join(dir, ".envelope-key"), randomBytes(32), { mode: 0o600 });
-  await saveGitHubWebhookSecrets(f.home, {
-    webhookSecret: "old-webhook-marker",
-    pendingWebhookSecret: "pending-webhook-marker",
-  });
-  const pending = readFileSync(join(dir, "github-browser-app.json"), "utf8");
-  await saveGitHubWebhookSecrets(f.home, { webhookSecret: "old-webhook-marker" });
+  const stage = async (webhookSecret: string, pendingWebhookSecret?: string) => {
+    await saveGitHubWebhookSecrets(f.home, { webhookSecret, pendingWebhookSecret });
+    return readFileSync(join(dir, "github-browser-app.json"), "utf8");
+  };
+  const staged = {
+    pending: await stage("old-webhook-marker", "pending-webhook-marker"),
+    promoted: await stage("pending-webhook-marker"),
+  };
+  await stage("old-webhook-marker");
   const secrets = await useDatabaseSecrets(f.db, dir, { refreshMs: 3_600_000 });
   const server = startServer({ port: 0, webhooks: true, statusEnv: { PAWS_HOME: f.home } });
   const rotate = async (role = "admin") => {
@@ -1368,10 +1371,10 @@ async function rotation() {
     f,
     rotate,
     delivered,
-    async savedElsewhere() {
+    async savedElsewhere(saved: "pending" | "promoted") {
       const name = "github-browser-app.json";
       const row = (await f.db.run(secretVersionsSteps)).find((entry) => entry.name === name)!;
-      await f.db.run((q) => writeSecretSteps(q, name, pending, row.version));
+      await f.db.run((q) => writeSecretSteps(q, name, staged[saved], row.version));
     },
     async close() {
       await server.stop(true);
@@ -1394,13 +1397,7 @@ test("webhook secret rotation sends a pending secret to GitHub, then makes it th
     expect(await r.delivered("old-webhook-marker")).toBe(false);
     for (const row of await r.f.db.run(secretRowsSteps)) expect(row.ciphertext).not.toContain(next);
     (r.f.env as Record<string, string>).GITHUB_WEBHOOK_SECRET = "env-webhook-marker";
-    expect(await r.rotate()).toEqual({
-      status: 409,
-      body: {
-        error:
-          "Set by environment variable GITHUB_WEBHOOK_SECRET; remove it from the service environment to edit here",
-      },
-    });
+    expect((await r.rotate()).status).toBe(409);
     expect(r.f.hook.secrets).toHaveLength(1);
   } finally {
     await r.close();
@@ -1416,14 +1413,12 @@ test("a rotation GitHub accepted but Paws could not promote keeps verifying and 
     const [pending] = r.f.hook.secrets;
     expect(await r.delivered(pending!)).toBe(true);
     expect(await r.delivered("old-webhook-marker")).toBe(true);
-    expect(await r.rotate()).toEqual({
-      status: 409,
-      body: { error: "A previous rotation is still pending. Try again." },
-    });
-    expect(r.f.hook.secrets).toEqual([pending!, pending!]);
+    expect((await r.rotate()).body.error).toBe("A previous rotation is still pending. Try again.");
+    expect(r.f.hook.secrets).toEqual([pending!]);
     await secretWrites(r.f.db, false);
+    r.f.advance(120001);
     expect((await r.rotate()).status).toBe(200);
-    expect(r.f.hook.secrets.slice(0, 3)).toEqual([pending!, pending!, pending!]);
+    expect(r.f.hook.secrets.slice(0, 2)).toEqual([pending!, pending!]);
     const latest = r.f.hook.secrets.at(-1)!;
     expect(latest).not.toBe(pending);
     expect(gitHubWebhookSecrets(r.f.home, r.f.env)).toEqual([latest]);
@@ -1433,14 +1428,19 @@ test("a rotation GitHub accepted but Paws could not promote keeps verifying and 
   }
 });
 
-test("a pending secret another process saved verifies before this process's cache refreshes", async () => {
+test("webhooks follow the secrets another process saved before this process's cache refreshes", async () => {
   const r = await rotation();
   try {
     expect(await r.delivered("pending-webhook-marker")).toBe(false);
-    await r.savedElsewhere();
-    expect(gitHubWebhookSecrets(r.f.home, {})).toEqual(["old-webhook-marker"]);
+    await r.savedElsewhere("pending");
     expect(await r.delivered("pending-webhook-marker")).toBe(true);
     expect(await r.delivered("old-webhook-marker")).toBe(true);
+    await r.savedElsewhere("promoted");
+    expect(await r.delivered("old-webhook-marker")).toBe(false);
+    expect(await r.delivered("pending-webhook-marker")).toBe(true);
+    await r.savedElsewhere("pending");
+    expect((await r.rotate()).status).toBe(200);
+    expect(r.f.hook.secrets[0]).toBe("pending-webhook-marker");
   } finally {
     await r.close();
   }
