@@ -486,6 +486,8 @@ export const itemHold = pgTable(
     blockers: jsonb().notNull(),
     files: jsonb().default([]).notNull(),
     overlapSince: bigint("overlap_since", { mode: "number" }),
+    pinnedRunnerId: text("pinned_runner_id"),
+    pinnedSince: bigint("pinned_since", { mode: "number" }),
   },
   () => [
     check(

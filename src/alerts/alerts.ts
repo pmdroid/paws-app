@@ -8,6 +8,7 @@ import {
   mergedPathsSinceSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
+  pinnedRunnerBacklogsSteps,
   quotaExhaustionFactsSteps,
   type AlertJobRow,
   type CloseoutTestFailureRow,
@@ -17,6 +18,7 @@ import {
   type FailureOccurrence,
   type MergedPaths,
   type OrphanedBlockerRow,
+  type PinnedRunnerBacklog,
   type QuotaExhaustionFacts,
 } from "../db";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
@@ -36,6 +38,8 @@ export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
 export const INTAKE_BACKLOG_WARNING_MS = 10 * MINUTE_MS;
 export const INTAKE_BACKLOG_CRITICAL_MS = 30 * MINUTE_MS;
 export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
+const PINNED_BACKLOG_ITEMS = 5;
+const PINNED_BACKLOG_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
@@ -236,6 +240,21 @@ export function mergeStalled(facts: MergeStallFacts, now: number): Alert[] {
   ];
 }
 
+function runnerPinnedBacklog(rows: readonly PinnedRunnerBacklog[], now: number): Alert[] {
+  return rows
+    .filter(
+      (row) => row.behind >= PINNED_BACKLOG_ITEMS && now - row.front.since >= PINNED_BACKLOG_MS,
+    )
+    .map((row) => ({
+      id: `runner_pinned_backlog:${row.runnerId}`,
+      severity: "warning",
+      title: `${row.behind} queued items wait behind ${row.front.identifier}, pinned to ${row.runnerName} for ${duration(now - row.front.since)}`,
+      detail: `${row.front.identifier} waits for a slot on ${row.runnerName}, the runner its run is pinned to. ${row.pinned === 1 ? "1 queued item is" : `${row.pinned} queued items are`} pinned to ${row.runnerName}. Free a slot there or stop ${row.front.identifier}.`,
+      since: row.front.since,
+      count: row.behind,
+    }));
+}
+
 function utcWhen(at: number): string {
   const [day, date, month, , time] = new Date(at).toUTCString().split(" ");
   return `${day!.slice(0, 3)} ${Number(date)} ${month} ${time!.slice(0, 5)} UTC`;
@@ -434,6 +453,7 @@ export async function readAlerts(
   const orphans = await db.run((q) => orphanedBlockerFactsSteps(q));
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
+  const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
@@ -459,6 +479,7 @@ export async function readAlerts(
     ...orphanedBlockers(orphans, now),
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),
+    ...runnerPinnedBacklog(pinned, now),
     ...sharedCheckFailures(failures, passes, now, fixes),
     ...sharedFailureCauses(causes, now),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),

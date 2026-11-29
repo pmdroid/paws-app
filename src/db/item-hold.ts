@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonText, jsonValue, parsedJson } from "./json-text";
 import { ulid } from "./ulid";
@@ -22,6 +22,7 @@ export type ItemHold = {
   blockers: string[];
   files?: string[];
   start?: true;
+  pinnedRunnerId?: string;
 };
 
 const FINISHED = new Set(["completed", "merged", "cancelled"]);
@@ -84,6 +85,18 @@ export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date
   yield* lockItemHoldsSteps(q);
   const before = new Map((yield* listItemHoldsSteps(q)).map((hold) => [hold.itemId, hold]));
   const ages = yield* listOverlapHoldAgesSteps(q);
+  const pins = new Map(
+    (yield* q.all(
+      q.orm
+        .select({
+          itemId: itemHold.itemId,
+          runnerId: itemHold.pinnedRunnerId,
+          since: itemHold.pinnedSince,
+        })
+        .from(itemHold)
+        .where(isNotNull(itemHold.pinnedRunnerId)),
+    )).map((row) => [row.itemId, row]),
+  );
   const kept = new Set(holds.map((hold) => hold.itemId));
   const changes: ItemHoldChange[] = [];
   const finished = new Set(
@@ -105,7 +118,13 @@ export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date
       yield* q.exec(
         q.orm
           .update(itemHold)
-          .set({ reason: null, blockers: jsonValue(q, []), files: jsonValue(q, []) })
+          .set({
+            reason: null,
+            blockers: jsonValue(q, []),
+            files: jsonValue(q, []),
+            pinnedRunnerId: null,
+            pinnedSince: null,
+          })
           .where(eq(itemHold.itemId, itemId)),
       );
     } else yield* q.exec(q.orm.delete(itemHold).where(eq(itemHold.itemId, itemId)));
@@ -121,11 +140,16 @@ export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date
       old?.reason !== hold.reason || JSON.stringify(old.blockers) !== JSON.stringify(hold.blockers);
     const same = !moved && JSON.stringify(old!.files ?? []) === JSON.stringify(files);
     if (moved) yield* openHoldIntervalSteps(q, hold, now);
-    if (same && (since === null || ages.has(hold.itemId))) continue;
+    const pin = hold.pinnedRunnerId ?? null;
+    const pinned = pins.get(hold.itemId);
+    const repinned = (pinned?.runnerId ?? null) !== pin;
+    if (same && !repinned && (since === null || ages.has(hold.itemId))) continue;
     const values = {
       reason: hold.reason,
       blockers: jsonValue(q, hold.blockers),
       files: jsonValue(q, files),
+      pinnedRunnerId: pin,
+      pinnedSince: pin === null ? null : repinned ? now : pinned!.since,
       ...(since === null ? {} : { overlapSince: since }),
     };
     yield* q.exec(
@@ -145,6 +169,59 @@ export async function saveItemHolds(
   now?: number,
 ): Promise<ItemHoldChange[]> {
   return store.transaction((q) => saveItemHoldsSteps(q, holds, now));
+}
+
+export type PinnedRunnerBacklog = {
+  runnerId: string;
+  runnerName: string;
+  pinned: number;
+  front: { itemId: string; identifier: string; since: number };
+  behind: number;
+};
+
+export function* pinnedRunnerBacklogsSteps(q: Q): Steps<PinnedRunnerBacklog[]> {
+  const { itemHold, queuePosition, runner, workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        itemId: itemHold.itemId,
+        identifier: workItem.linearIdentifier,
+        runnerId: itemHold.pinnedRunnerId,
+        runnerName: runner.name,
+        since: itemHold.pinnedSince,
+        position: queuePosition.position,
+      })
+      .from(itemHold)
+      .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
+      .leftJoin(runner, eq(runner.id, itemHold.pinnedRunnerId))
+      .leftJoin(queuePosition, eq(queuePosition.itemId, itemHold.itemId))
+      .where(
+        and(
+          isNotNull(itemHold.pinnedRunnerId),
+          isNotNull(itemHold.reason),
+          eq(workItem.state, "queued"),
+        ),
+      )
+      .orderBy(asc(queuePosition.position), asc(itemHold.pinnedSince), asc(itemHold.itemId)),
+  );
+  if (rows.length === 0) return [];
+  const [{ waiting }] = (yield* q.all(q.orm.select({ waiting: count() }).from(queuePosition))) as [
+    { waiting: number },
+  ];
+  const backlogs = new Map<string, PinnedRunnerBacklog>();
+  for (const row of rows) {
+    const found = backlogs.get(row.runnerId!);
+    if (found) found.pinned += 1;
+    else
+      backlogs.set(row.runnerId!, {
+        runnerId: row.runnerId!,
+        runnerName: row.runnerName ?? row.runnerId!,
+        pinned: 1,
+        front: { itemId: row.itemId, identifier: row.identifier, since: row.since! },
+        behind: row.position === null ? 0 : waiting - row.position,
+      });
+  }
+  return [...backlogs.values()];
 }
 
 const MAX_BLOCKERS = 10;
