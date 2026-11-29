@@ -68,6 +68,36 @@ export function gitHubWebhookSecret(home: string, env: EnvSource): string | null
   );
 }
 
+export function gitHubWebhookSecrets(home: string, env: EnvSource): string[] {
+  const active = gitHubWebhookSecret(home, env);
+  const pending =
+    envSetting(env, "github", "webhookSecret") === undefined
+      ? pendingGitHubWebhookSecret(home)
+      : null;
+  return [active, pending].filter((secret): secret is string => secret !== null);
+}
+
+export function pendingGitHubWebhookSecret(home: string): string | null {
+  return text(readSavedGitHubApp(home).pendingWebhookSecret);
+}
+
+export async function saveGitHubWebhookSecrets(
+  home: string,
+  secrets: { webhookSecret: string | null; pendingWebhookSecret?: string },
+): Promise<void> {
+  const { webhookSecret: _, pendingWebhookSecret: __, ...saved } = readSavedGitHubApp(home);
+  await saveSecret(
+    join(pawsPaths(home).secretsDir, APP_RECORD),
+    JSON.stringify({
+      ...saved,
+      ...(secrets.webhookSecret === null ? {} : { webhookSecret: secrets.webhookSecret }),
+      ...(secrets.pendingWebhookSecret
+        ? { pendingWebhookSecret: secrets.pendingWebhookSecret }
+        : {}),
+    }),
+  );
+}
+
 export function loadGitHubAppCredentials(
   home: string,
   env: EnvSource,

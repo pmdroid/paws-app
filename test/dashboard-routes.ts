@@ -515,6 +515,9 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
       unprobed: "GitHub setup throws on the fixture's http origin",
     }),
   ),
+  api("POST", "/api/workspaces/github-app/webhook-secret", "delegated", "src/server", {
+    unprobed: "GitHub setup throws on the fixture's http origin",
+  }),
   api("GET POST", "/setup", "delegated", "src/onboarding", {
     anonymous: 404,
     publicReason: "first-run setup before any session exists",
