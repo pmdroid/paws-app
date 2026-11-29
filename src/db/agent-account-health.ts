@@ -218,7 +218,7 @@ export async function recordAccountObservation(
   return outcomes;
 }
 
-function* wakeUsageLimitWaitsSteps(q: Q, agent: string, now: number) {
+export function* wakeUsageLimitWaitsSteps(q: Q, agent: string, now: number) {
   const { job } = q.t;
   yield* q.exec(
     q.orm
