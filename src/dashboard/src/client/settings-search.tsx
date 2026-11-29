@@ -10,6 +10,7 @@ import {
   type SettingsPage,
 } from "./settings-pages";
 import { typing } from "./shortcuts";
+import { openEnclosingDetails } from "./theme";
 import { SidebarMenu, SidebarMenuLink } from "./ui/sidebar";
 
 let refocus = false;
@@ -100,11 +101,21 @@ export function scrollToSettingsMatch(root: HTMLElement | null, key: string, que
   const needle = query.trim().toLowerCase();
   if (!root || needle === "" || scrolled === key) return;
   const reveal = () => {
-    const found = [...root.querySelectorAll<HTMLElement>("h2, h3, legend, summary, label")].find(
-      (element) =>
-        element.getClientRects().length > 0 &&
-        (element.textContent ?? "").toLowerCase().includes(needle),
-    );
+    const matches = [
+      ...root.querySelectorAll<HTMLElement>("h2, h3, legend, summary, label"),
+    ].filter((element) => (element.textContent ?? "").toLowerCase().includes(needle));
+    const found = matches.find((element) => {
+      if (
+        element.tagName === "SUMMARY" &&
+        matches.some((other) => other !== element && element.parentElement?.contains(other))
+      )
+        return false;
+      if (element.getClientRects().length > 0) return true;
+      const opened = openEnclosingDetails(element);
+      if (element.getClientRects().length > 0) return true;
+      for (const details of opened) details.open = false;
+      return false;
+    });
     if (!found) return false;
     scrolled = key;
     watcher?.disconnect();

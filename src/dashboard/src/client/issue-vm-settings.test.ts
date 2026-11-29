@@ -7,11 +7,19 @@ import {
   settingsRedirect,
   shownSettingsPage,
 } from "./settings-pages";
+import { scrollToSettingsMatch } from "./settings-search";
 import { settleReactWork } from "./settle-react";
 
 const ENGINE = "http://127.0.0.1:8787";
 const RUNNER = "01JRRNNER0000000000000000A";
-const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
+const GLOBALS = [
+  "window",
+  "document",
+  "Element",
+  "HTMLElement",
+  "Event",
+  "MutationObserver",
+] as const;
 const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 let window: Window;
@@ -402,6 +410,50 @@ test("a rejected grant keeps the chosen member, and a saved one clears the form"
   ]);
   expect(root.querySelector<HTMLInputElement>("#issue-vm-grant-limit")!.value).toBe("");
   expect(root.querySelector<HTMLInputElement>("#issue-vm-grant-ends")!.value).toBe("");
+});
+
+test("Add grant opens after the members, keeps a draft through an unrelated save, and cancels", async () => {
+  const root = await mount();
+  const add = () => root.querySelector<HTMLDetailsElement>("#issue-vm-grant-add")!;
+  const limit = () => root.querySelector<HTMLInputElement>("#issue-vm-grant-limit")!;
+  expect(add().open).toBe(false);
+  expect(add().previousElementSibling?.querySelector("table")).not.toBeNull();
+  expect(add().querySelector("summary")?.textContent).toBe("Add grant");
+  add().open = true;
+  type(root, "#issue-vm-grant-limit", "70");
+  limit().focus();
+  await submit(root, "[data-limits]");
+  expect(root.textContent).toContain("Limits saved.");
+  expect(add().open).toBe(true);
+  expect(limit().value).toBe("70");
+  expect(window.document.activeElement as unknown).toBe(limit());
+  await submit(root, "[data-grant]");
+  expect(add().open).toBe(true);
+  root
+    .querySelector<HTMLElement>("[data-grant-cancel]")!
+    .dispatchEvent(new window.Event("click", { bubbles: true }) as never);
+  await settle();
+  expect(add().open).toBe(false);
+  expect(limit().value).toBe("");
+  expect(window.document.activeElement as unknown).toBe(add().querySelector("summary"));
+});
+
+test("a search for a collapsed grant field opens Add grant", async () => {
+  const root = await mount();
+  const rects = window.Element.prototype.getClientRects;
+  window.Element.prototype.getClientRects = function (this: Element) {
+    const closed = this.parentElement?.closest("details:not([open])");
+    return (closed ? [] : [{}]) as unknown as ReturnType<typeof rects>;
+  } as typeof rects;
+  globalThis.requestAnimationFrame = ((done: () => void) => setTimeout(done, 0)) as never;
+  try {
+    scrollToSettingsMatch(root, "grant-search", "ends on");
+    await settle();
+    expect(root.querySelector<HTMLDetailsElement>("#issue-vm-grant-add")!.open).toBe(true);
+  } finally {
+    window.Element.prototype.getClientRects = rects;
+    delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+  }
 });
 
 test("a blank limit is refused before it can reset the saved value", async () => {
