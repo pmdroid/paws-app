@@ -565,7 +565,7 @@ test("a claim failure does not cancel or repeat an in-flight handler", async () 
   await closeReal();
 });
 
-test("a failed completion neither retries a succeeded handler nor rejects silently", async () => {
+test("a failed completion is retried under the claim, not by rerunning the handler", async () => {
   const clock = new FakeClock(1_000);
   const { db: real, close } = await tempStore();
   let failComplete = true;
@@ -598,9 +598,10 @@ test("a failed completion neither retries a succeeded handler nor rejects silent
     expect(lines.join("\n")).toContain("operation=loop.tick.settleJob");
     expect(lines.join("\n")).toContain("connection reset");
     expect(lines.join("\n")).not.toContain("operation=loop.tick.handler");
-    clock.advance(1_000);
+    clock.advance(10 * 60_000);
     expect(await loop.tick()).toBeNull();
     expect(runs).toBe(1);
+    expect(await getJob(real, id)).toMatchObject({ status: "done", attempts: 1 });
   } finally {
     restore();
     await close();
