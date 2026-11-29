@@ -5,7 +5,7 @@ import { renderMarkup } from "./theme";
 export async function initializeGitHubAppSetup(
   root: HTMLElement,
   csrfToken: string,
-  proceed: () => void,
+  proceed: (sources?: FieldSources) => void,
 ) {
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
@@ -33,7 +33,7 @@ export async function initializeGitHubAppSetup(
     const pemVariable = variable("privateKeyPem");
     if (data.configured) {
       section.remove();
-      proceed();
+      proceed(data.sources);
       return;
     }
     renderMarkup(

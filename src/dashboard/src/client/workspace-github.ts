@@ -7,6 +7,8 @@ import { esc } from "./format";
 import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { githubUrl } from "./github-url";
 import { githubDeliveryLine, type GitHubDelivery } from "./github-delivery";
+import { envVariable, type FieldSources } from "./env-source";
+import { mountSecretRotations } from "./secret-rotation";
 
 type GitHubStatus = {
   status:
@@ -31,8 +33,8 @@ export function initializeWorkspaceGitHub(
   loadWhenShown(
     "integrations",
     () =>
-      void initializeGitHubAppSetup(root, csrfToken, () =>
-        initializeConfiguredWorkspaceGitHub(root, csrfToken, canEditRepositories),
+      void initializeGitHubAppSetup(root, csrfToken, (sources) =>
+        initializeConfiguredWorkspaceGitHub(root, csrfToken, canEditRepositories, sources),
       ),
   );
 }
@@ -41,9 +43,23 @@ function initializeConfiguredWorkspaceGitHub(
   root: HTMLElement,
   csrfToken: string,
   canEditRepositories: boolean,
+  sources?: FieldSources,
 ) {
   if (canEditRepositories) {
     initializeGitHubRepositorySetup(root, csrfToken);
+    const variable = envVariable(sources, "webhookSecret");
+    const account = root.querySelector("#workspace-github-integration .settings-account");
+    mountSecretRotations(account, csrfToken, [
+      {
+        id: "github-webhook",
+        label: "Webhook secret",
+        path: "/api/workspaces/github-app/webhook-secret",
+        fields: [],
+        variables: variable ? [variable] : [],
+        pendable: true,
+        note: "Paws makes a new secret, sends it to GitHub and keeps the old one until GitHub accepts it.",
+      },
+    ]);
     return;
   }
   const section = document.createElement("section");
