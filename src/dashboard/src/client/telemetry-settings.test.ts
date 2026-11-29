@@ -153,17 +153,6 @@ test("a saved vendor endpoint with markup in its path is shown as text", async (
   });
 });
 
-test("an endpoint set by the environment locks the destination", async () => {
-  const sources = { endpoint: { source: "environment", variable: "PAWS_OTLP_ENDPOINT" } };
-  await withPage({ sources }, async (root) => {
-    const destination = root.querySelector<HTMLSelectElement>("#telemetry-destination")!;
-    expect(destination.value).toBe("custom");
-    expect(destination.disabled).toBe(true);
-    expect(root.querySelector("#telemetry-endpoint")?.hasAttribute("readonly")).toBe(true);
-    expect(root.querySelector("[data-env-source]")?.textContent).toContain("PAWS_OTLP_ENDPOINT");
-  });
-});
-
 test("loads, saves without replacing the stored header, and shows the test result", async () => {
   await withPage({}, async (root, bodies, set) => {
     expect(root.querySelector("[data-telemetry-status]")?.textContent).toBe(

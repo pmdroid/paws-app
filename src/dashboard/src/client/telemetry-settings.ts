@@ -1,5 +1,4 @@
 import { readCsrfToken } from "./csrf";
-import { envNote, envVariable, type FieldSources } from "./env-source";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
 
@@ -15,7 +14,7 @@ type Status = { error: string | null } & Record<
   "metrics" | "logs" | "traces",
   { lastExportAt: number | null; failuresLastHour: number }
 >;
-type View = Settings & { headerValue: "set" | "notSet"; status: Status; sources?: FieldSources };
+type View = Settings & { headerValue: "set" | "notSet"; status: Status };
 
 const PRESETS = {
   grafana: ["Grafana Cloud", "Authorization", "cumulative", ""],
@@ -215,26 +214,19 @@ export function createTelemetrySettings() {
   let generation = 0;
   const switchButton = (key: string, on: boolean, label: string) =>
     `<label class="settings-inherit"><button type="button" role="switch" aria-checked="${on}" data-telemetry-switch="${key}" aria-label="${label}" class="${on ? "primary" : ""}">${on ? "On" : "Off"}</button><span class="min-w-0 flex-1">${label}</span></label>`;
-  const textField = (
-    key: (typeof TEXT)[number],
-    label: string,
-    placeholder: string,
-    view: View,
-  ) => {
-    const variable = envVariable(view.sources, key);
-    return `<div class="settings-field"><label for="telemetry-${key}">${label}</label><input id="telemetry-${key}" name="${key}" type="${key === "endpoint" ? "url" : "text"}" autocomplete="off" placeholder="${placeholder}" value="${esc(draft?.[key] ?? "")}"${variable ? " readonly" : ""}>${variable ? envNote(variable) : ""}</div>`;
-  };
+  const textField = (key: (typeof TEXT)[number], label: string, placeholder: string) =>
+    `<div class="settings-field"><label for="telemetry-${key}">${label}</label><input id="telemetry-${key}" name="${key}" type="${key === "endpoint" ? "url" : "text"}" autocomplete="off" placeholder="${placeholder}" value="${esc(draft?.[key] ?? "")}"></div>`;
   const secret = (name: string, label: string, value: string, view: View) =>
     `<div class="settings-field"><label for="telemetry-${name}">${label}</label><input id="telemetry-${name}" name="${name}" type="password" autocomplete="new-password" value="${esc(value)}"${view.headerValue === "set" ? ' placeholder="Stored as a secret"' : ""}><small class="sub">${view.headerValue === "set" ? "Set. Leave empty to keep it." : "Not set"}</small></div>`;
   const destinationFields = (d: Settings, view: View) => {
     if (destination === "custom")
-      return `${textField("endpoint", "Endpoint", "https://otel.example.com:4318", view)}${textField("headerName", "Header name", "Authorization", view)}${secret("headerValue", "Header value", headerValue, view)}`;
+      return `${textField("endpoint", "Endpoint", "https://otel.example.com:4318")}${textField("headerName", "Header name", "Authorization")}${secret("headerValue", "Header value", headerValue, view)}`;
     if (destination === "grafana")
-      return `${textField("endpoint", "OTLP gateway URL", "https://otlp-gateway-prod-us-east-0.grafana.net/otlp", view)}<div class="settings-field"><label for="telemetry-presetId">Instance ID</label><input id="telemetry-presetId" name="presetId" type="text" autocomplete="off" value="${esc(credentials.presetId)}"></div>${secret("presetToken", "Access policy token", credentials.presetToken, view)}`;
+      return `${textField("endpoint", "OTLP gateway URL", "https://otlp-gateway-prod-us-east-0.grafana.net/otlp")}<div class="settings-field"><label for="telemetry-presetId">Instance ID</label><input id="telemetry-presetId" name="presetId" type="text" autocomplete="off" value="${esc(credentials.presetId)}"></div>${secret("presetToken", "Access policy token", credentials.presetToken, view)}`;
     const places = PLACES[destination].some(([url]) => url === d.endpoint)
       ? PLACES[destination]
       : [[d.endpoint, d.endpoint, PLACES[destination][0]![2]] as const, ...PLACES[destination]];
-    return `<div class="settings-field"><label for="telemetry-endpoint">${places[0]![2]}</label><select id="telemetry-endpoint" name="endpoint"${envVariable(view.sources, "endpoint") ? " disabled" : ""}>${places.map(([url, label]) => `<option value="${esc(url)}"${d.endpoint === url ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></div>${secret("presetKey", PRESETS[destination][3], credentials.presetKey, view)}`;
+    return `<div class="settings-field"><label for="telemetry-endpoint">${places[0]![2]}</label><select id="telemetry-endpoint" name="endpoint">${places.map(([url, label]) => `<option value="${esc(url)}"${d.endpoint === url ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></div>${secret("presetKey", PRESETS[destination][3], credentials.presetKey, view)}`;
   };
   const choose = (next: Destination) => {
     destination = next;
@@ -302,9 +294,9 @@ export function createTelemetrySettings() {
         ${data.status.error ? `<p class="settings-message err">${esc(data.status.error)}</p>` : ""}
         <div class="card col${dim}"><h3>Connection</h3>
           <div class="settings-controls">
-            <div class="settings-field"><label for="telemetry-destination">Destination</label><select id="telemetry-destination" name="destination"${envVariable(data.sources, "endpoint") ? " disabled" : ""}>${[...Object.entries(PRESETS).map(([key, [label]]) => [key, label]), ["custom", "Custom OTLP"]].map(([key, label]) => `<option value="${key}"${destination === key ? " selected" : ""}>${label}</option>`).join("")}</select></div>
+            <div class="settings-field"><label for="telemetry-destination">Destination</label><select id="telemetry-destination" name="destination">${[...Object.entries(PRESETS).map(([key, [label]]) => [key, label]), ["custom", "Custom OTLP"]].map(([key, label]) => `<option value="${key}"${destination === key ? " selected" : ""}>${label}</option>`).join("")}</select></div>
             ${destinationFields(d, data)}
-            ${textField("environment", "Environment", "production", data)}
+            ${textField("environment", "Environment", "production")}
           </div>
           ${destination === "custom" ? `<div class="col" role="radiogroup" aria-labelledby="telemetry-protocol-title"><p id="telemetry-protocol-title">Protocol</p>${PROTOCOLS.map(([value, label]) => `<label><input type="radio" name="protocol" value="${value}"${d.protocol === value ? " checked" : ""}> ${label}</label>`).join("")}</div>` : ""}
           <p class="sub">Sent as <span class="mono">service.name=paws</span>, <span class="mono">service.version</span>, <span class="mono">service.instance.id</span>${d.environment ? `, <span class="mono">deployment.environment=${esc(d.environment)}</span>` : ""}</p>
