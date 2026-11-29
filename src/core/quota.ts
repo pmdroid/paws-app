@@ -159,9 +159,7 @@ export function usageLimitCause(resetsAt: number | null): string {
 /** What a person reads about a paused run, on the item and in Linear. */
 export const USAGE_LIMIT_RETRY_MS = 15 * 60_000;
 
-export function usageLimitNotice(agent: string, resumeAt: number, now: number): string {
-  const time = new Date(resumeAt).toISOString();
-  const day =
-    time.slice(0, 10) === new Date(now).toISOString().slice(0, 10) ? "" : `${time.slice(0, 10)} `;
-  return `${agent.charAt(0).toUpperCase()}${agent.slice(1)} usage limit reached; resumes at ${day}${time.slice(11, 16)} UTC.`;
+export function usageLimitNotice(agent: string, resetsAt: number): string {
+  const time = new Date(resetsAt).toUTCString();
+  return `Waiting for ${agent.charAt(0).toUpperCase()}${agent.slice(1)}: its usage limit is reached until ${time.slice(0, 3)} ${Number(time.slice(5, 7))} ${time.slice(8, 11)} ${time.slice(17, 22)} UTC. Paws continues on its own when the quota is free again.`;
 }

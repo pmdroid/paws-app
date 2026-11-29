@@ -2923,7 +2923,7 @@ export class Orchestrator {
           message:
             readString(job.payload, "usageLimitAgent") === agent
               ? null
-              : usageLimitNotice(agent, resetAt, this.now()),
+              : usageLimitNotice(agent, resetAt),
           now: this.now(),
           usageLimitAgent: agent,
         });
@@ -9458,17 +9458,17 @@ export class Orchestrator {
 
   private updateHook(item: WorkItemRecord): PostUpdateHook {
     return {
-      post: async (text, origin) => {
+      post: async (text, origin, visible) => {
         if (!(await this.store.run((q) => this.canReportProgressSteps(q, item.id))))
           throw new Error("Progress updates are closed for this run");
-        const allowed = this.updates.take(item.id);
+        const allowed = visible ? { posted: true as const } : this.updates.take(item.id);
         if (allowed.posted) {
           const line = publicToolText(text);
           for (const live of this.live.values()) if (live.itemId === item.id) live.progress = line;
           const key = origin
             ? `update:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
             : `update:${item.id}:${this.now()}`;
-          await this.post(item, "thought", line, key);
+          await this.post(item, visible ? "action" : "thought", line, key);
           await this.flush();
         }
         return allowed;

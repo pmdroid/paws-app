@@ -72,7 +72,7 @@ import { answerQuestionPg as answerQuestion, askPg as askQuestion } from "../que
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
 import { applyWorkItemEvent, applyWorkItemEventSteps } from "../../src/db";
-import { PawsShutdown, RunnerCapacityWait } from "../../src/core";
+import { PawsShutdown, RunnerCapacityWait, usageLimitNotice } from "../../src/core";
 import { createRunnerPlacement } from "../../src/runner-placement";
 
 async function slotsTaken(
@@ -3301,14 +3301,8 @@ export async function probeRunnerBackend(
       assert.equal(limitedPause?.resumeAt, now + 240_000);
       await delay(20);
       assert.equal(finished, false);
-      // The line names the date too when the resume falls on the next UTC day.
-      const resume = new Date(now + 240_000).toISOString();
-      const day =
-        resume.slice(0, 10) === new Date(now).toISOString().slice(0, 10)
-          ? ""
-          : `${resume.slice(0, 10)} `;
       assert.deepEqual(lines, [
-        `Paused: Codex usage limit reached; resumes at ${day}${resume.slice(11, 16)} UTC.`,
+        usageLimitNotice("codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
       ]);
       now += 240_000;
       for (const hostId of hostIds) await work.heartbeat(hostId);

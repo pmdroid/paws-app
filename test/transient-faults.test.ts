@@ -178,9 +178,13 @@ test("a usage limit days away is rechecked every 15 minutes and posts one notice
   for (const wait of result.waits)
     expect(wait.delayMs, result.detail).toBeLessThanOrEqual(USAGE_LIMIT_RETRY_MS);
   expect(
-    result.thoughts.filter((body) => body.includes("usage limit reached")),
+    result.actions.filter((body) => body.includes("usage limit is reached")),
     result.detail,
   ).toHaveLength(1);
+  expect(
+    result.thoughts.filter((body) => body.includes("usage limit")),
+    result.detail,
+  ).toEqual([]);
 }, 90_000);
 
 test("a helper that finds every runner slot busy waits without spending retries or failing the task", async () => {
@@ -524,6 +528,7 @@ async function runWithFault(fault: {
   state: string | null;
   states: (string | null)[];
   thoughts: string[];
+  actions: string[];
   errors: string[];
   retries: number[];
   runs: string[];
@@ -787,6 +792,7 @@ async function runWithFault(fault: {
       state: await stateOfPg(db, "ENG-7"),
       states,
       thoughts: progress("thought"),
+      actions: progress("action"),
       errors: progress("error"),
       retries: (await listJobs(db))
         .filter(

@@ -31,7 +31,7 @@ export type RunOutcome = StopReason | "timeout" | "error";
 
 /** Events the Linear module can map onto agent activities. */
 export type AcpEvent =
-  | { type: "progress"; text: string; messageChunk?: boolean }
+  | { type: "progress"; text: string; messageChunk?: boolean; visible?: boolean }
   /** A workspace hook exited with an error or timed out. The run goes on. */
   | { type: "hook_failed"; hookId: string; hookEvent: HookEvent; command: string; reason: string }
   /** The turn's read-only GitHub token did not reach the agent, for a fixed reason. */

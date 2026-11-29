@@ -31,7 +31,7 @@ export function shouldKeepAlive(sinceLastActivityMs: number): boolean {
 export function activityFromAcpEvent(event: AcpEvent): AcpActivity | null {
   switch (event.type) {
     case "progress":
-      return clip("thought", event.text);
+      return clip(event.visible ? "action" : "thought", event.text);
     case "session_update":
       return null;
     case "permission":
