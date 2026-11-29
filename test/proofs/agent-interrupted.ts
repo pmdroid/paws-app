@@ -12,8 +12,22 @@ export default {
   async run(proof) {
     const root = mkdtempSync(join(tmpdir(), "paws-interrupted-proof-"));
     try {
-      await probeRunnerBackend(root, (name, passed, observed) =>
-        proof.expect(name, passed, observed),
+      const observed: string[] = [];
+      await probeRunnerBackend(
+        root,
+        (name, passed, value) => {
+          observed.push(name);
+          proof.expect(name, passed, value);
+        },
+        { interruptionOnly: true },
+      );
+      proof.expect(
+        "the interrupted turn and its refused stop checkpoint were both checked",
+        observed.includes("an unsolicited interruption saves WIP and restarts only once") &&
+          observed.includes(
+            "a refused, failed or missing stop checkpoint prevents interruption retry",
+          ),
+        observed,
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
