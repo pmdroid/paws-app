@@ -218,7 +218,9 @@ async function failOnAgentbox(f: Awaited<ReturnType<typeof fixture>>, fail = tru
       agentExited: true,
       errorMessage: "agent exited with code 1",
     });
-    expect((await failed).errorMessage).toBe("agent exited with code 1");
+    await expect(failed).rejects.toThrow(
+      "agentbox (codex, model) reported no session model: agent exited with code 1",
+    );
   }
   await signInFixtureRunner(f.db, f.goldbox, "codex");
   await offerFixtureModels(f.db, f.goldbox, "codex", ["model"]);
