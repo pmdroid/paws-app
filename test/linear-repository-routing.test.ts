@@ -987,6 +987,29 @@ test("a repo label on the issue binds without asking or reading suggestions", as
   }
 });
 
+test("a lone labelled repository that loses access fails instead of asking with no options", async () => {
+  const f = await fixture({
+    interpretation: { output: '{"repositoryFullName":"acme/one"}', removeAccess: "two" },
+  });
+  try {
+    f.tracker.repositoryHints.set("issue", hints({ issueLabels: ["acme/one", "acme/two"] }));
+    const orchestrator = f.attach();
+    await orchestrator.onLinearEvent(event());
+    await f.jobs.tick();
+    const question = (await findOpenQuestion(f.db, "session"))!;
+    expect(question.options).toHaveLength(2);
+    f.denied.add("one");
+    await orchestrator.onLinearEvent(event("The backend one."));
+    await f.jobs.tick();
+    expect(f.interpretationTraces).toHaveLength(1);
+    expect(await getWorkItemRepository(f.db, question.itemId)).toBeNull();
+    expect(await findOpenQuestion(f.db, "session")).toBeNull();
+    expect((await getWorkItem(f.db, question.itemId))?.state).toBe("failed");
+  } finally {
+    await f.close();
+  }
+});
+
 test("two repo labels on the issue ask with just those repositories", async () => {
   const f = await fixture({ confidence: 0.95 });
   try {

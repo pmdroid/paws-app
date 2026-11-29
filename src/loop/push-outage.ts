@@ -195,7 +195,8 @@ export function pushOutageQuestion(outage: PushOutage): string {
 }
 
 /** The App installation's settings on GitHub, where its permissions and repositories are. */
-export function installationSettingsUrl(installationId: string): string {
+export function installationSettingsUrl(installationId: string): string | null {
+  if (installationId === "") return null;
   return `https://github.com/settings/installations/${encodeURIComponent(installationId)}`;
 }
 
