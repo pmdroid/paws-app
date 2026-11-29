@@ -61,7 +61,7 @@ const live = (vm: IssueVm, ready = false): IssueVmReadiness => ({ ok: true, vm, 
 
 export function* requestIssueVmAwakeSteps(q: Q, input: IssueVmRequest) {
   const latest = yield* latestItemIssueVmSteps(q, input.itemId);
-  if (latest?.state === "failed")
+  if (latest?.state === "failed" && latest.deletedAt === null)
     return { ok: false, reason: "failed", vm: latest } as IssueVmReadiness;
   if (latest?.state === "deleting") return live(latest);
   if (latest === null || !LIVE.includes(latest.state)) {
