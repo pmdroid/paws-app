@@ -53,6 +53,15 @@ test("a spent GitHub rate limit carries its reset time, and a GitHub 502 carries
   const left = await reply(403, { ...spent, "x-ratelimit-remaining": "12" });
   expect(githubRateLimitResetAt(left, 0)).toBeNull();
   expect(githubRateLimitResetAt(await reply(502, spent), 0)).toBeNull();
+  const forbidden = (headers: Record<string, string>) =>
+    createFetchGitHubClient(
+      async () => new Response(JSON.stringify({ message: "Forbidden" }), { status: 403, headers }),
+    )
+      .request(request)
+      .catch((failure: unknown) => failure);
+  expect(githubRateLimitResetAt(await forbidden(spent), 0)).toBe(1_800_000_000_000);
+  expect(githubRateLimitResetAt(await forbidden({ "retry-after": "60" }), 0)).toBe(60_000);
+  expect(await forbidden({})).toEqual({ status: 403, body: { message: "Forbidden" } });
 });
 
 test.each([400, 401, 403, 404, 409, 422])(
