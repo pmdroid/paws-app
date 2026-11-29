@@ -356,7 +356,8 @@ export class JobLoop {
           .catch((error: unknown) => {
             journalCaught(error, "loop.tick.renewLease", null, `job ${job.id}`);
           })
-          .then(() => this.settlements.get(job.id)?.());
+          .then(() => this.settlements.get(job.id)?.())
+          .catch((error) => journalCaught(error, "loop.tick.settle", null, `job ${job.id}`));
       },
       Math.max(1, Math.min(10_000, leaseMs / 3)),
     );
