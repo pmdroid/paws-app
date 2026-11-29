@@ -145,6 +145,7 @@ jobs:
       - run: bun run raw-sql
       - run: bun run graphql
       - run: bun run knip
+      - run: bun run knip:production
       - run: bun scripts/check-runner-versions.ts --since-latest-release
 
   runner-compatibility:
