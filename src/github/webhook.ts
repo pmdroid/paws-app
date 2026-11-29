@@ -30,11 +30,12 @@ export function checkGitHubSignature(input: {
 
 export async function handleGitHubWebhook(
   request: Request,
-  secret: string | null,
+  secret: string | null | readonly string[],
   inbox?: GitHubWebhook,
 ): Promise<Response> {
   const signature = request.headers.get("x-hub-signature-256");
-  if (!signature || !secret) {
+  const keys = (typeof secret === "string" ? [secret] : (secret ?? [])).filter(Boolean);
+  if (!signature || keys.length === 0) {
     return Response.json(
       { ok: false, reason: !signature ? "missing_signature" : "missing_secret" },
       { status: 401 },
@@ -44,7 +45,8 @@ export async function handleGitHubWebhook(
     return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
   const body = await readWebhookBody(request, 25 * 1024 * 1024);
   if (body instanceof Response) return body;
-  const check = checkGitHubSignature({ signature, secret, body });
+  const checks = keys.map((key) => checkGitHubSignature({ signature, secret: key, body }));
+  const check = checks.find((result) => result.ok) ?? checks[0]!;
   if (!check.ok) return Response.json(check, { status: 401 });
   const deliveryId = request.headers.get("x-github-delivery");
   const event = request.headers.get("x-github-event");

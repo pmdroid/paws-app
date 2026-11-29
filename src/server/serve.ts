@@ -31,6 +31,7 @@ import {
   DEFAULT_HOST,
   DEFAULT_PORT,
   gitHubWebhookSecret,
+  gitHubWebhookSecrets,
   loadRuntime,
   loadSettings,
   resolveAgentProfiles,
@@ -92,6 +93,8 @@ import {
   VM_PROVIDERS_SETTINGS_PATH,
   handleTimeLimitSettingsRequest,
   handleSplitSettingsRequest,
+  handleLinearClientSettingsRequest,
+  LINEAR_CLIENT_SETTINGS_PATH,
   handleLinearCommentSettingsRequest,
   LINEAR_COMMENT_SETTINGS_PATH,
   handleGitHubAccessSettingsRequest,
@@ -1090,6 +1093,24 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
+  if (path === LINEAR_CLIENT_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
+    const store = secrets.store;
+    return (await handleLinearClientSettingsRequest(request, {
+      home: secrets.agentSettings.home,
+      env: secrets.statusEnv ?? process.env,
+      csrfToken,
+      ...(principal === undefined ? {} : { role: principal.role }),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    }))!;
+  }
   if (path === LINEAR_COMMENT_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleLinearCommentSettingsRequest(request, {
@@ -1281,9 +1302,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
     if (request.method === "POST" && path === "/webhooks/github") {
       const source = secrets.statusEnv ?? process.env;
-      const secret =
-        secrets.githubWebhookSecret ?? gitHubWebhookSecret(loadRuntime(source).env.home, source);
-      if (!secrets.webhooks && !secret) return new Response("not found", { status: 404 });
+      const secret = secrets.githubWebhookSecret
+        ? [secrets.githubWebhookSecret]
+        : gitHubWebhookSecrets(loadRuntime(source).env.home, source);
+      if (!secrets.webhooks && secret.length === 0)
+        return new Response("not found", { status: 404 });
       return handleGitHubWebhook(request, secret, secrets.githubWebhook);
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });

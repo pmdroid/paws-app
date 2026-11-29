@@ -91,6 +91,31 @@ export function loadGitHubAppCredentials(
   };
 }
 
+export function gitHubWebhookSecrets(home: string, env: EnvSource): string[] {
+  const fromEnv = envSetting(env, "github", "webhookSecret");
+  if (fromEnv !== undefined) return [fromEnv];
+  const saved = readSavedGitHubApp(home);
+  return [text(saved.webhookSecret), text(saved.pendingWebhookSecret)].filter(
+    (value): value is string => value !== null,
+  );
+}
+
+async function writeWebhookFields(home: string, fields: Record<string, string>) {
+  const { pendingWebhookSecret: _, ...saved } = readSavedGitHubApp(home);
+  await saveSecret(
+    join(pawsPaths(home).secretsDir, APP_RECORD),
+    JSON.stringify({ ...saved, ...fields }),
+  );
+}
+
+export async function stageGitHubWebhookSecret(home: string, pending: string | null) {
+  await writeWebhookFields(home, pending === null ? {} : { pendingWebhookSecret: pending });
+}
+
+export async function saveGitHubWebhookSecret(home: string, webhookSecret: string) {
+  await writeWebhookFields(home, { webhookSecret });
+}
+
 export async function importLegacyGitHubApp(home: string, env: EnvSource): Promise<void> {
   const dir = pawsPaths(home).secretsDir;
   if (secretFileExists(join(dir, APP_RECORD))) return;

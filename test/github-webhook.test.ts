@@ -54,7 +54,13 @@ test("GitHub webhook rejects unsigned, changed or invalid payloads before accept
   expect(
     (await handleGitHubWebhook(request(body, { "x-github-delivery": "" }), secret, inbox)).status,
   ).toBe(400);
+  expect((await handleGitHubWebhook(request(body), ["other-marker"], inbox)).status).toBe(401);
+  expect((await handleGitHubWebhook(request(body), [], inbox)).status).toBe(401);
   expect(accepted).toEqual([]);
+  expect((await handleGitHubWebhook(request(body), ["other-marker", secret], inbox)).status).toBe(
+    200,
+  );
+  accepted.length = 0;
   expect((await handleGitHubWebhook(request(body), secret, inbox)).status).toBe(200);
   expect(accepted).toEqual([{ deliveryId: "delivery-1", event: "ping", payload: body }]);
 });
