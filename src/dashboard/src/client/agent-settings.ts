@@ -54,13 +54,34 @@ export async function settingsRequest<T>(
     },
     ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
   });
-  const data = await response.json();
-  if (!response.ok)
-    throw new Error(
-      typeof data.error === "string" ? data.error : `Request failed (${response.status}).`,
-      { cause: response.status },
-    );
+  const data = (await response.json().catch(() => null)) as { error?: unknown } | null;
+  if (!response.ok || data === null)
+    throw typeof data?.error === "string"
+      ? new SettingsError(data.error, response.status, true)
+      : new SettingsError(`Request failed (${response.status}).`, response.status, false);
   return data as T;
+}
+
+export class SettingsError extends Error {
+  constructor(
+    message: string,
+    status: number,
+    readonly fromServer: boolean,
+  ) {
+    super(message, { cause: status });
+  }
+}
+
+export function loadDetail(error: unknown): string {
+  return error instanceof SettingsError && error.fromServer ? error.message : "";
+}
+
+export function loadFailed(resource: string, retry: string, detail: string): string {
+  return `<div class="settings-load" role="alert"><span>Couldn't load ${esc(resource)}.${detail ? ` ${esc(detail)}` : ""}</span><button class="btn" type="button" ${retry}>Retry</button></div>`;
+}
+
+export function aboutDisclosure(id: string, name: string, body: string): string {
+  return `<details id="${id}"><summary>${esc(name)}</summary><p class="sub">${body}</p></details>`;
 }
 
 type PresetRow = { name: string; preset: AgentPreset };
@@ -81,9 +102,15 @@ type SettingsView = {
 
 export function renderAgentSettings(view: SettingsView): string {
   if (view.denied) return "";
-  const intro = `<p class="sub">Agents run on an installed runner. Model and effort choices refresh automatically from your signed-in <a href="${routeHref({ view: "runners", id: null })}">Runners</a>.</p>`;
   if (!view.data)
-    return `${intro}<div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading agent settings…")}</div>${view.error ? '<button class="btn" type="button" data-settings="reload">Try again</button>' : ""}`;
+    return view.error === null
+      ? '<p class="sub" role="status">Loading agent settings…</p>'
+      : loadFailed("agent settings", 'data-settings="reload"', view.error);
+  const intro = aboutDisclosure(
+    "agent-settings-about",
+    "Where model choices come from",
+    `Agents run on an installed runner. Model and effort choices refresh automatically from your signed-in <a href="${routeHref({ view: "runners", id: null })}">Runners</a>.`,
+  );
   const problems = settingsProblems(view.data);
   const rows =
     view.presetRows ??
@@ -94,7 +121,7 @@ export function renderAgentSettings(view: SettingsView): string {
     : view.saved
       ? `<p class="settings-message" role="status">${view.waitingRuns === undefined ? "Agent settings saved. New work will use these profiles." : `Saved. ${view.waitingRuns} waiting ${view.waitingRuns === 1 ? "run will" : "runs will"} switch at their next step.`}</p>${view.warnings?.length ? `<p class="settings-message err" role="alert">${view.warnings.map(esc).join("<br>")} Closeout's review waits until a runner signs in to this agent.</p>` : ""}`
       : "";
-  return `${intro}${view.catalogError ? `<p class="settings-message err" role="status">${esc(view.catalogError)} <button class="btn" type="button" data-settings="models">Reload choices</button></p>` : ""}<form id="agent-settings-form"><div id="settings-feedback">${feedback}</div>
+  return `${intro}${view.catalogError ? loadFailed("model choices", 'data-settings="models"', "") : ""}<form id="agent-settings-form"><div id="settings-feedback">${feedback}</div>
     <fieldset class="settings-fields" ${view.busy ? "disabled" : ""}>
       <section class="settings-section"><div class="settings-label"><h2>Global defaults</h2><p class="sub">Used by every repository. The reviewer must use a different agent or model.</p></div><div class="settings-roles">${ROLES.map((role) => profileFields("defaults", role, view.data!.defaults[role], view.catalogs)).join("")}</div></section>
       <section class="settings-section"><div class="settings-label"><h2>Label presets</h2><p class="sub">Add a label with a preset's name to a Linear issue to run that issue with the preset's implementer and reviewer. A change applies from the issue's next run.</p></div><div class="col">
@@ -309,15 +336,13 @@ export function createAgentSettings(
       try {
         data = await settingsRequest<AgentSettings>(engine!, "GET");
       } catch (error) {
-        if (started === generation && error instanceof Error && error.cause === 403) {
-          view.denied = true;
-          view.data = null;
-          view.error = null;
-
-          journalCaught(error, "agent-settings.createAgentSettings.settingsRequest", null);
-          return;
-        }
-        throw error;
+        journalCaught(error, "agent-settings.createAgentSettings.settingsRequest", null);
+        if (started !== generation) return;
+        const denied = error instanceof Error && error.cause === 403;
+        view.denied = denied;
+        view.data = null;
+        view.error = denied ? null : loadDetail(error);
+        return;
       }
       if (started !== generation) return;
       view.denied = false;

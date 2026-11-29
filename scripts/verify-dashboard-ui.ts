@@ -1206,6 +1206,62 @@ try {
       fullPage: true,
     });
     await admin.unroute("**/api/settings/agents");
+    await admin.route("**/api/settings/agents", (route) =>
+      route.fulfill({ status: 502, contentType: "text/html", body: "<html>Bad gateway</html>" }),
+    );
+    await admin.goto(`${f.origin}/dashboard/workspace/agents`);
+    await expect(admin.getByText("Couldn't load agent settings.")).toBeVisible();
+    await expect(admin.getByText("Bad gateway")).toHaveCount(0);
+    await admin.screenshot({ path: join(out, `agent-settings-failed-${width}.png`) });
+    const timeLimits = { implementationMinutes: 120, fixesMinutes: 60, closeoutMinutes: 30 };
+    let timeLimitPuts = 0;
+    await admin.route("**/api/settings/time-limits", (route) => {
+      if (route.request().method() === "PUT") timeLimitPuts++;
+      return route.fulfill({ json: { configured: true, default: timeLimits } });
+    });
+    await admin.goto(`${f.origin}/dashboard/workspace/limits`);
+    const queueFailure = admin.locator("#queue-settings").getByRole("alert");
+    await expect(queueFailure).toContainText("Couldn't load queue settings.");
+    await expect(queueFailure).not.toContainText("Bad gateway");
+    const retry = queueFailure.getByRole("button", { name: "Retry" });
+    const [message, action] = await Promise.all([
+      queueFailure.locator("span").boundingBox(),
+      retry.boundingBox(),
+    ]);
+    expect(message!.width + action!.width).toBeLessThan(width);
+    expect(
+      Math.abs(message!.y + message!.height / 2 - (action!.y + action!.height / 2)),
+    ).toBeLessThan(8);
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await admin.getByRole("button", { name: "Save time limits" }).click();
+    await expect(admin.locator("#time-limit-settings").getByText("Saved")).toBeVisible();
+    expect(timeLimitPuts).toBe(1);
+    await admin.screenshot({
+      path: join(out, `queue-settings-failed-${width}.png`),
+      fullPage: true,
+    });
+    await admin.unroute("**/api/settings/agents");
+    await admin.route("**/api/settings/agents", (route) =>
+      route.fulfill({
+        json: {
+          defaults: {
+            implementer: { agent: "claude", model: null },
+            reviewer: { agent: "codex", model: null },
+          },
+          queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
+        },
+      }),
+    );
+    await retry.click();
+    await expect(admin.locator("#queue-start-timeout")).toHaveValue("24");
+    await admin.screenshot({
+      path: join(out, `queue-settings-retried-${width}.png`),
+      fullPage: true,
+    });
+    await admin.unroute("**/api/settings/agents");
+    await admin.unroute("**/api/settings/time-limits");
     await admin.unroute("**/api/runners/models");
     const at = Date.UTC(2026, 10, 20, 12);
     const latest = "Run bun run check before pushing; Closeout runs only the affected tests.";
