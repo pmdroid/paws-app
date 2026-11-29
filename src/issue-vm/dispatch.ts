@@ -66,7 +66,7 @@ function* chosenProviderSteps(
   if (
     latest !== null &&
     input.providers.includes(latest.provider) &&
-    (LIVE.includes(latest.state) || latest.state === "failed")
+    (LIVE.includes(latest.state) || (latest.state === "failed" && latest.deletedAt === null))
   )
     return { provider: latest.provider, hostRunnerId: null };
   let hostWait: string | null = null;

@@ -413,6 +413,14 @@ export function* openIssueVmAwakeSteps(
   yield* q.exec(q.orm.insert(q.t.issueVmAwake).values(row).onConflictDoNothing());
 }
 
+export function* issueVmWasAwakeSteps(q: Q, issueVmId: string) {
+  const { issueVmAwake: a } = q.t;
+  const row = yield* q.one(
+    q.orm.select({ id: a.id }).from(a).where(eq(a.issueVmId, issueVmId)).limit(1),
+  );
+  return row !== undefined && row !== null;
+}
+
 export function* closeIssueVmAwakeSteps(q: Q, input: { issueVmId: string; now: number }) {
   const { issueVmAwake: a } = q.t;
   yield* q.exec(
