@@ -47,8 +47,10 @@ import {
 import {
   createFakeGitHub,
   createFakeMergeQueue,
+  defaultGitExec,
   fakeMergeReadiness,
   type FakeMergeQueue,
+  type GitExec,
   type GitHubTokenProvider,
 } from "../src/github";
 import {
@@ -97,6 +99,9 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
 const PRIVATE_KEY = privateKey as string;
+const unownedGit = defaultGitExec();
+const publicationGitExec: GitExec = (args, { signal: _signal, ...options }) =>
+  unownedGit(args, options);
 
 test.each([false, true, "cap"] as const)(
   "Closeout repairs publish live progress to Linear and the dashboard, stopped: %s",
@@ -2277,6 +2282,7 @@ for (const movedHead of [false, true]) {
         home: layout.home,
         tracker,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+        publicationGitExec,
         githubForRepository: () => ({
           appId: "1",
           installationId: "2",
@@ -4816,6 +4822,7 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
       pawsRoot: layout.pawsRoot,
       home: layout.home,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
