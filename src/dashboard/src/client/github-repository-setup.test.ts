@@ -1,21 +1,33 @@
-import { afterEach, beforeEach, expect } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
-import { domEnvironment } from "./dom-environment";
 import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { settingsPageShown } from "./settings-loads";
+import { settleReactWork } from "./settle-react";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 
 const GLOBALS = ["window", "document", "sessionStorage", "HTMLElement", "Event"];
-const { test } = domEnvironment("http://127.0.0.1:8787/dashboard/settings/integrations", GLOBALS);
+const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
+let window: Window;
 let puts: unknown[];
 
 beforeEach(() => {
+  window = new Window({ url: "http://127.0.0.1:8787/dashboard/settings/integrations" });
+  for (const name of GLOBALS) {
+    saved.set(name, (globalThis as Record<string, unknown>)[name]);
+    (globalThis as Record<string, unknown>)[name] =
+      name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+  }
   puts = [];
 });
 
 afterEach(async () => {
+  await settleReactWork();
   globalThis.fetch = realFetch;
+  for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
+  saved.clear();
+  await window.happyDOM.close();
 });
 
 function serve(status: string, setup: Record<string, unknown>) {
