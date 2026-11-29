@@ -344,7 +344,15 @@ export function testSelectionText(selection: StatusTestSelection | null | undefi
   if (selection.mode === "selected") {
     const of = selection.total === undefined ? "" : ` of ${selection.total}`;
     const files = selection.total === undefined && selection.selected === 1 ? "file" : "files";
-    const since = selection.base ? `affected since ${selection.base.slice(0, 7)}` : "affected";
+    const range = selection.head
+      ? `${selection.base.slice(0, 7)}..${selection.head.slice(0, 7)}`
+      : "";
+    const since =
+      selection.selectedBy === "direct"
+        ? "the change's direct tests"
+        : selection.base
+          ? `affected since ${range || selection.base.slice(0, 7)}`
+          : "affected";
     return `Ran ${selection.selected}${of} test ${files}: ${since}`;
   }
   const more = selection.reasons.length - 1;

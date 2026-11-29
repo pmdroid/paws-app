@@ -91,7 +91,10 @@ test("a finished closeout event carries failed tests and the test selection, or 
     failedTests: { total: 1, shown: [{ file: "a.test.ts", message: "boom", kind: "failed" }] },
     testSelection: { mode: "selected", reasons: ["a.test.ts changed"], selected: 1, base: "" },
   };
-  for (const progress of [finished, { ...finished, ...tests }]) {
+  const newer = {
+    testSelection: { ...tests.testSelection, head: "b".repeat(40), selectedBy: "direct" },
+  };
+  for (const progress of [finished, { ...finished, ...tests }, { ...finished, ...newer }]) {
     const event = { type: "closeout", progress };
     expect(RunnerEventSchema.parse(event)).toEqual(event as never);
   }

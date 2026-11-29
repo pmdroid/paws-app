@@ -722,7 +722,7 @@ async function runSelected(
     exitCode: tests.ok ? 0 : last.exitCode || 1,
     failedTests: tests.problem ? [{ message: tests.problem, kind: "error" }, ...failed] : failed,
     ...(tests.note ? { testNote: tests.note } : {}),
-    testSelection: storedTestSelection(tests.selection, base),
+    testSelection: storedTestSelection(tests.selection, base, head),
   };
 }
 

@@ -125,6 +125,8 @@ const closeoutTestSelection = z.strictObject({
   selected: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   base: closeoutHead,
+  head: closeoutHead.optional(),
+  selectedBy: z.enum(["graph", "direct"]).optional(),
 });
 
 export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [

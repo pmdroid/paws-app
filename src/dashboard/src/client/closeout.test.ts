@@ -160,6 +160,13 @@ describe("closeout checks", () => {
     expect(
       testSelectionText({ mode: "selected", selected: 1, base: "", reasons: ["x reaches"] }),
     ).toBe("Ran 1 test file: affected");
+    const graph = { mode: "selected" as const, selected: 2, base: "a".repeat(40), reasons: ["x"] };
+    expect(testSelectionText({ ...graph, head: "b".repeat(40), selectedBy: "graph" })).toBe(
+      "Ran 2 test files: affected since aaaaaaa..bbbbbbb",
+    );
+    expect(testSelectionText({ ...graph, selectedBy: "direct" })).toBe(
+      "Ran 2 test files: the change's direct tests",
+    );
   });
 
   test("an open row without its output shows the log it loaded when it opened", () => {

@@ -135,11 +135,43 @@ describe("closeout command runner", () => {
         reasons: ["test/math.test.ts reaches a changed path"],
         selected: 1,
         base: fx.base,
+        head: fx.head,
+        selectedBy: "graph",
       });
       const plainStep = steps.findLast((step) => step.id === "plain")!;
       expect(plainStep.state).toBe("passed");
       expect(plainStep.failedTests).toBeNull();
       expect(plainStep.testSelection).toBeNull();
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  test("a select check stores the change that made it run the full suite", async () => {
+    const fx = await fixture();
+    try {
+      await commit(
+        fx.repo,
+        "test/ok.test.ts",
+        'import { test } from "bun:test";\ntest("ok", () => {});\n',
+      );
+      fx.head = await commit(fx.repo, "scripts/x.ts", "export {};\n");
+      const steps: CloseoutProgressStep[] = [];
+      const progress: CloseoutProgress = {
+        begin: async () => {},
+        step: async (_identity, step) => void steps.push(step),
+        output: async () => {},
+        finish: async () => {},
+      };
+      const select = { runner: "bun" as const, full_on: ["scripts/**"] };
+      await run(fx, { items: [{ ...command("test", ["bun", "test"]), select }] }, { progress });
+      expect(steps.findLast((step) => step.id === "test")!.testSelection).toEqual({
+        mode: "full",
+        reasons: ["scripts/x.ts matches select.full_on"],
+        selected: 0,
+        base: fx.base,
+        head: fx.head,
+      });
     } finally {
       await fx.cleanup();
     }

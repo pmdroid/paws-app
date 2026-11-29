@@ -517,6 +517,8 @@ export interface StatusTestSelection {
   selected: number;
   total?: number;
   base: string;
+  head?: string;
+  selectedBy?: "graph" | "direct";
 }
 
 /** Who decided a failed rule, why, and the commit the decision covers. */
@@ -2391,6 +2393,10 @@ function readTestSelection(input: unknown, path: string): StatusTestSelection {
     selected: count(body, "selected", path),
     ...(total === null ? {} : { total }),
     base: string(body, "base", path),
+    ...(typeof body.head === "string" ? { head: body.head } : {}),
+    ...(body.selectedBy === "graph" || body.selectedBy === "direct"
+      ? { selectedBy: body.selectedBy }
+      : {}),
   };
 }
 
