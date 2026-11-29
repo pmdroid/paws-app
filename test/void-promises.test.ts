@@ -3,11 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSync, Visitor } from "oxc-parser";
 
-function isHandler(argument: { type: string; name?: string } | undefined): boolean {
-  if (!argument || argument.type === "SpreadElement") return false;
-  if (argument.type === "Identifier" && argument.name === "undefined") return false;
-  if (argument.type === "Literal") return false;
-  return true;
+function isHandler(argument: { type: string; name?: unknown } | undefined): boolean {
+  if (!argument || argument.type === "SpreadElement" || argument.type === "Literal") return false;
+  return !(argument.type === "Identifier" && argument.name === "undefined");
 }
 
 function voidCalls(file: string, source: string): string[] {
