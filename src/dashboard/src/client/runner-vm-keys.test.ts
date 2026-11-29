@@ -231,3 +231,61 @@ test("Replace key shows the check message and Remove key disconnects", async () 
   expect(calls[1]).toEqual(["DELETE", "/api/settings/runner-vm-keys?key=tailscale", undefined]);
   expect(badge("tailscale")).toBe("–Not connected");
 });
+
+test("unused providers wait under Connect provider and open one flow at a time", async () => {
+  const status = none();
+  status.boat = { set: true, off: false, vms: [], check: check("working") };
+  const { root, card, click } = await mount(status, () => check("working", "InstaBox is fine."));
+  const section = (id: string) => root.querySelector(`#${id}`)!.closest("section")!;
+  expect(
+    [...section("vm-connect-heading").querySelectorAll("[data-connect-open]")].map(
+      (b) => b.textContent,
+    ),
+  ).toEqual(["exe.dev", "InstaBox"]);
+  expect(root.querySelectorAll("[data-vm-provider]").length).toBe(2);
+  expect(root.textContent).not.toContain("machines:read");
+  await click('[data-connect-open="instabox"]');
+  expect(root.querySelectorAll("[data-connect]").length).toBe(1);
+  expect(section("vm-connect-heading").querySelector("[data-connect-open]")).toBeNull();
+  expect(card("instabox").textContent).toContain("machines:read");
+  const input = root.querySelector<HTMLInputElement>("#runner-vm-instabox")!;
+  input.value = "ibx";
+  input.form!.dispatchEvent(
+    new window.Event("submit", { bubbles: true, cancelable: true }) as never,
+  );
+  await settle();
+  expect(card("instabox").querySelector("[data-connect-result]")?.textContent).toContain(
+    "InstaBox is fine.",
+  );
+  expect(root.querySelectorAll('[data-provider-on="instabox"]').length).toBe(1);
+  await click("[data-cancel]");
+  expect(
+    section("vm-providers-heading").querySelector('[data-vm-provider="instabox"]'),
+  ).not.toBeNull();
+  expect(
+    [...section("vm-connect-heading").querySelectorAll("[data-connect-open]")].map(
+      (b) => b.textContent,
+    ),
+  ).toEqual(["exe.dev"]);
+});
+
+test("a VM stays listed after its key is removed and failures reach the summary", async () => {
+  const status = none();
+  status.boat = {
+    set: true,
+    off: false,
+    vms: [{ vmName: "vm-9", runnerId: null, step: "failed", failure: "boat ran out of quota" }],
+    check: check("rejected"),
+  };
+  const { root, card, badge, click } = await mount(status);
+  const problems = root.querySelector("[data-vm-problems]")?.textContent;
+  expect(problems).toBe("boat rejected the key, 1 VM failed on boat.");
+  expect(card("boat").querySelector<HTMLDetailsElement>("details")!.open).toBe(true);
+  await click('[data-clear="boat"]');
+  expect(badge("boat")).toBe("–Not connected");
+  expect(card("boat").textContent).toContain("vm-9");
+  expect(card("boat").querySelector("[data-connect-open]")?.textContent).toBe("Connect");
+  expect(root.querySelector("[data-vm-summary]")?.textContent).toContain(
+    "0 of 1 VM providers working.",
+  );
+});
