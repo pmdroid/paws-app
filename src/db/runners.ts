@@ -528,7 +528,7 @@ export function* listRunnerOverviewSteps(
       runtimes: yield* listRunnerRuntimesSteps(q, row.id),
       codingAgents: yield* listRunnerAgentsSteps(q, row.id),
       repositories: yield* runnerRepositoryListsSteps(q, row.id),
-      pinned: pinnedHolds.filter((hold) => hold.runner === row.name).length,
+      pinned: pinnedHolds.filter((hold) => hold.runnerId === row.id).length,
     });
   return overview;
 }

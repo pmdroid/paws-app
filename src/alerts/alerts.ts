@@ -195,7 +195,7 @@ function runnerPinnedBacklog(holds: readonly PinnedHold[], now: number): Alert[]
   for (const hold of holds) {
     const late = hold.blocked.filter(
       (item) =>
-        now - item.since > PINNED_BACKLOG_MS &&
+        now - Math.max(item.since, hold.since) > PINNED_BACKLOG_MS &&
         !holds.some(
           (other) => other.runner === hold.runner && other.identifier === item.identifier,
         ),
@@ -210,7 +210,7 @@ function runnerPinnedBacklog(holds: readonly PinnedHold[], now: number): Alert[]
     for (const item of late)
       found.blocked.set(
         item.identifier,
-        Math.min(found.blocked.get(item.identifier) ?? item.since, item.since),
+        Math.min(found.blocked.get(item.identifier) ?? now, Math.max(item.since, hold.since)),
       );
     runners.set(hold.runner, found);
   }
