@@ -630,3 +630,39 @@ test("adding an account with API key opens its key field; Subscription is the de
   expect(root.querySelector('[data-account-id="A2"] [data-account-api-key]')).toBeNull();
   expect(root.querySelector<HTMLDetailsElement>("#agent-account-add")!.open).toBe(false);
 });
+
+test("opening another row closes the previous row's key field and confirmation", async () => {
+  const root = await mount();
+  await click(root, "A1", "api-key");
+  await click(root, "A2", "open");
+  expect(root.querySelectorAll(".acct-panel")).toHaveLength(1);
+  expect(root.querySelector("[data-account-api-key]")).toBeNull();
+  expect(
+    root
+      .querySelector('[data-account-id="A1"] [data-account-action="open"]')
+      ?.getAttribute("aria-expanded"),
+  ).toBe("false");
+  await click(root, "A2", "remove");
+  await click(root, "A1", "open");
+  expect(root.querySelector('[role="alert"]')).toBeNull();
+  expect(root.querySelector('[data-account-id="A1"] .acct-panel')).not.toBeNull();
+});
+
+test("an open key field replaces the row's sign-in action, and a runnerless key account gets no runner hint", () => {
+  const html = (row: CentralAccount, view: { open?: string; apiKey?: string }) =>
+    renderAgentAccountSettings({
+      canManage: true,
+      accounts: [row],
+      runners: {},
+      busy: null,
+      error: null,
+      confirm: null,
+      ...view,
+    });
+  const out = { ...account("A1", "Work"), agent: "grok" as const, credential: null, usage: null };
+  expect(html(out, {})).toContain('data-account-action="sign-in"');
+  expect(html(out, { apiKey: "A1" })).not.toContain('data-account-action="sign-in"');
+  const keyed = { ...account("A1", "Work"), agent: "codex" as const, auth: "api_key" as const };
+  expect(html(keyed, { open: "A1" })).not.toContain("data-account-runnerless");
+  expect(html({ ...keyed, auth: undefined }, { open: "A1" })).toContain("data-account-runnerless");
+});

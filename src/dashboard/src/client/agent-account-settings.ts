@@ -137,6 +137,7 @@ const runnerless = (view: AccountsView, account: CentralAccount) =>
 
 function nextAction(account: CentralAccount, view: AccountsView, busy: string): string {
   if (!view.canManage || account.signingIn || account.enabled === false) return "";
+  if (view.apiKey === account.id) return "";
   if (account.agent === "claude")
     return (!account.credential || account.health === "expiring") && view.open !== account.id
       ? `<button class="btn primary" type="button" data-account-action="open">${account.credential ? "Renew setup token" : "Add setup token"}</button>`
@@ -174,7 +175,9 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
     account.agent === "claude" || !account.credential
       ? ""
       : runnerless(view, account)
-        ? runnerlessHint()
+        ? account.auth === "api_key"
+          ? ""
+          : runnerlessHint()
         : `<button class="btn" type="button" data-account-action="sign-in"${busy}>Sign in again</button>`;
   const signOut = account.credential
     ? `<button class="btn" type="button" data-account-action="sign-out"${busy}>Sign out</button>`
@@ -383,9 +386,13 @@ export function createAgentAccountSettings(): {
         id,
       );
     else if (action === "open" || action === "close") {
-      view.open = action === "open" ? id : null;
-      if (view.apiKey === id) view.apiKey = null;
-      view.rowError = null;
+      Object.assign(view, {
+        open: action === "open" ? id : null,
+        apiKey: null,
+        confirm: null,
+        removing: null,
+        rowError: null,
+      });
       paint();
       const row = [...(root?.querySelectorAll<HTMLElement>("[data-account-id]") ?? [])].find(
         (entry) => entry.dataset.accountId === id,
@@ -398,6 +405,7 @@ export function createAgentAccountSettings(): {
       )?.focus();
     } else if (action === "api-key" || action === "api-key-cancel") {
       view.apiKey = action === "api-key" ? id : null;
+      view.open = id;
       view.rowError = null;
       paint();
       root?.querySelector<HTMLInputElement>("[data-account-api-key] input")?.focus();
@@ -405,10 +413,12 @@ export function createAgentAccountSettings(): {
     else if (action === "sign-out" || action === "keep") {
       view.confirm = action === "keep" ? null : id;
       view.removing = null;
+      view.open = id;
       paint();
     } else if (action === "remove") {
       view.removing = id;
       view.confirm = null;
+      view.open = id;
       paint();
     } else if (action === "remove-confirm")
       void run(
