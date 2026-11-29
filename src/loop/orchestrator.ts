@@ -6900,6 +6900,17 @@ export class Orchestrator {
     if (!live) throw new Error("GitHub publication has no owned operation.");
     run.publicationCandidate = mergeCandidate(item, run.payload);
     const freshReads = new Set<string>();
+    const asserted = new Set<string>();
+    let state: Promise<WorkItemRecord | null> | undefined;
+    const read = (fresh = false) => {
+      if (!fresh && state) return state;
+      const pending = this.store.run((q) => this.publicationStateSteps(q, item.id, live));
+      const forget = () => {
+        if (state === pending) state = undefined;
+      };
+      pending.then((current) => current ?? forget(), forget);
+      return (state = pending);
+    };
     const repositoryName = `${repository.owner}/${repository.repo}`;
     const github = guardGitHubPublication({
       github: configuredGitHub,
@@ -6912,14 +6923,12 @@ export class Orchestrator {
         after: () => this.pushWorked(repositoryName),
       },
       onCleanupFailure: () => this.blockConversation(item.id),
-      isCurrent: async () =>
-        !(await this.stopped(item.id)) &&
-        (live.sessionId === null ||
-          (await this.store.run((q) => getLinearSessionGenerationSteps(q, live.sessionId!))) ===
-            live.generation),
-      assert: async (purpose, merging) => {
-        const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+      isCurrent: async (fresh) => (await read(fresh)) !== null,
+      assert: async (purpose, merging, mutation) => {
+        const current = await read();
         if (!current) throw new Error("The published task no longer exists.");
+        const key = `${purpose}:${merging === true}`;
+        if (!mutation && asserted.has(key)) return;
         await this.assertPublicationReady(
           current,
           purpose === "merge" ? "merge" : "publish",
@@ -6938,6 +6947,7 @@ export class Orchestrator {
           throw new Error(
             "The GitHub App installation must cover the repository before publication.",
           );
+        asserted.add(key);
       },
     });
     const candidate = await this.candidateForItem(item);
@@ -10705,7 +10715,25 @@ export class Orchestrator {
   }
 
   private *stoppedSteps(q: Q, itemId: string): Steps<boolean> {
+    return yield* this.itemStoppedSteps(q, itemId, yield* getWorkItemSteps(q, itemId));
+  }
+
+  private *publicationStateSteps(
+    q: Q,
+    itemId: string,
+    live: Pick<LiveOperation, "sessionId" | "generation">,
+  ): Steps<WorkItemRecord | null> {
     const current = yield* getWorkItemSteps(q, itemId);
+    if (yield* this.itemStoppedSteps(q, itemId, current)) return null;
+    if (
+      live.sessionId !== null &&
+      (yield* getLinearSessionGenerationSteps(q, live.sessionId)) !== live.generation
+    )
+      return null;
+    return current;
+  }
+
+  private *itemStoppedSteps(q: Q, itemId: string, current: WorkItemRecord | null): Steps<boolean> {
     return (
       this.shuttingDown ||
       (yield* this.signalForItemSteps(q, itemId))?.aborted === true ||
