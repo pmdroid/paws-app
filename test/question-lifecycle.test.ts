@@ -286,5 +286,10 @@ for (const stale of [false, true]) {
     expect(
       (await listOutbox(db)).filter((row) => row.op === "elicitation" && row.status === "pending"),
     ).toEqual([]);
+    expect(
+      (await listOutbox(db)).filter((row) =>
+        row.idempotencyKey?.startsWith("link-ask-url-removed:"),
+      ),
+    ).toHaveLength(stale ? 0 : 1);
   });
 }
