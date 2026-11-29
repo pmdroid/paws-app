@@ -227,3 +227,5 @@ Runners keep working during a short Paws outage and retain events and results un
 ## Restarting a runner
 
 Restarting the runner interrupts unfinished turns. Paws retries lost work from the item's branch. A turn that has finished and saved its result resumes publication after the restart, including its candidate and transcript. Follow the issue page to see whether work is continuing or needs your decision.
+
+Only workspace admins add runners. For a personal runner, the admin may supply the `ownerUserId` of an active workspace member. When omitted, the requesting admin owns the runner. The selected member owns the runner and their signed-in accounts bind to it. Workspace VM hosts remain owned by the admin who adds them.

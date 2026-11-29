@@ -72,10 +72,6 @@ export function createRunnerControl(options: {
     return runner;
   }
   return {
-    /**
-     * Mint a single-use enrollment token for ten minutes. Any active member may mint one, and owns the runner it produces. The token is returned once; only
-     * its hash is stored.
-     */
     async createEnrollment(
       principal: WorkspacePrincipal,
       input: {
@@ -83,6 +79,8 @@ export function createRunnerControl(options: {
         adminRepositories?: readonly string[];
         kind?: RunnerEnrollmentKind;
         vmHost?: unknown;
+        ownerUserId?: string;
+        addedByAdmin?: boolean;
       },
     ) {
       const name = runnerName(input.name);
@@ -93,16 +91,25 @@ export function createRunnerControl(options: {
       const kind = input.kind ?? "personal";
       const denied = await store.transaction(function* (q) {
         const member = yield* enrollingMemberSteps(q, principal.workspaceId, principal.userId);
-        if (kind === "vm_host" && !isWorkspaceAdmin(member.role)) {
+        if ((input.addedByAdmin || kind === "vm_host") && !isWorkspaceAdmin(member.role)) {
           yield* auditWorkspaceAccessSteps(q, {
             workspaceId: principal.workspaceId,
             userId: principal.userId,
             action: "runner.enrollment_denied",
-            subject: "vm_host",
+            subject: kind,
             now: at,
           });
           return true;
         }
+        const ownerUserId =
+          kind === "personal" && input.addedByAdmin
+            ? (input.ownerUserId ?? principal.userId)
+            : principal.userId;
+        if (
+          !ownerUserId ||
+          !workspaceMemberUsable(yield* workspaceMemberSteps(q, principal.workspaceId, ownerUserId))
+        )
+          throw new RunnerEnrollmentInvalid("An active workspace member ownerUserId is required.");
         let vmHostSettings: VmHostSettings | undefined;
         if (kind === "vm_host")
           try {
@@ -116,7 +123,7 @@ export function createRunnerControl(options: {
           id,
           tokenHash: workspaceTokenHash(token),
           workspaceId: principal.workspaceId,
-          userId: principal.userId,
+          userId: ownerUserId,
           name,
           expiresAt,
           now: at,
@@ -127,7 +134,7 @@ export function createRunnerControl(options: {
           workspaceId: principal.workspaceId,
           userId: principal.userId,
           action: "runner.enrollment_created",
-          subject: id,
+          subject: `${id} admin:${principal.userId} owner:${ownerUserId}`,
           now: at,
         });
         return false;
@@ -340,7 +347,7 @@ export type RunnerControl = ReturnType<typeof createRunnerControl>;
 /** A used, expired or unknown enrollment token, or one whose member may no longer own a runner. */
 export class VmHostEnrollmentForbidden extends Error {
   constructor() {
-    super("Only workspace admins can add a workspace VM host");
+    super("Only workspace admins add runners");
   }
 }
 
