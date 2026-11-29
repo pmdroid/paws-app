@@ -23,6 +23,7 @@ const originalFetch = globalThis.fetch;
 let window: Window;
 let calls: { path: string; method: string; body: unknown; csrf: unknown }[];
 let invalid = false;
+let accessDown = false;
 let descriptions: { repository: string; text: string | null; source: string | null }[];
 beforeEach(() => {
   window = new Window({ url: "http://localhost/dashboard" });
@@ -34,6 +35,7 @@ beforeEach(() => {
   setSettingsAdmin(true);
   calls = [];
   invalid = false;
+  accessDown = false;
   descriptions = [
     { repository: "owner/repo", text: "Billing service", source: "paws" },
     { repository: "owner/docs", text: "Product docs", source: "github" },
@@ -59,6 +61,8 @@ beforeEach(() => {
       );
       return Response.json({ repositories: descriptions });
     }
+    if (accessDown)
+      return Response.json({ error: "GitHub access is unavailable" }, { status: 503 });
     if (init.method === "PUT")
       return invalid
         ? Response.json({ error: "Server says this value is invalid" }, { status: 400 })
@@ -126,24 +130,59 @@ test("settings have no Linear page and no Comment agents section", async () => {
   expect(isWorkspacePage("linear")).toBe(false);
   expect(searchSettings("Comment agents")).toEqual([]);
 });
+function edit(index: number) {
+  window.document.querySelector<HTMLButtonElement>(`[data-description-edit="${index}"]`)!.click();
+}
 function describe(index: number, text: string) {
+  if (!window.document.querySelector(`#description-${index}`)) edit(index);
   const input = window.document.querySelector<HTMLInputElement>(`#description-${index}`)!;
   input.value = text;
   input.dispatchEvent(new window.Event("input", { bubbles: true }));
   input.form!.dispatchEvent(new window.SubmitEvent("submit", { bubbles: true, cancelable: true }));
 }
 const project = (index: number) =>
-  window.document.querySelectorAll(".settings-project")[index]!.textContent;
+  window.document.querySelectorAll(".repository-description")[index]!.textContent;
 test("repository descriptions show their text and who wrote it", async () => {
   await mount("repositories");
   const text = window.document.body.textContent;
   expect(text).toContain("Agents see this when they choose which repository to read.");
   expect(project(0)).toContain("Written by Paws");
   expect(project(1)).toContain("From GitHub");
-  expect(project(2)).toContain("No description yet");
+  expect(window.document.querySelector("#description-1")).toBeNull();
+  expect(window.document.querySelectorAll("[data-description]")).toHaveLength(0);
+  edit(1);
   expect(window.document.querySelector<HTMLInputElement>("#description-1")!.value).toBe(
     "Product docs",
   );
+});
+test("an empty repository is one row with one Add description action", async () => {
+  await mount("repositories");
+  const row = window.document.querySelectorAll(".repository-description")[2]!;
+  expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+    "Add description",
+  ]);
+  expect(row.querySelectorAll("input")).toHaveLength(0);
+  expect(row.textContent).toBe("owner/emptyAdd description");
+  edit(2);
+  expect(window.document.querySelector<HTMLInputElement>("#description-2")!.value).toBe("");
+  window.document.querySelector<HTMLButtonElement>('[data-description-cancel="2"]')!.click();
+  expect(window.document.querySelector("#description-2")).toBeNull();
+  expect(window.document.querySelector('[data-description-edit="2"]')?.textContent).toBe(
+    "Add description",
+  );
+});
+test("a failed GitHub access load leaves description rows usable", async () => {
+  accessDown = true;
+  await mount("repositories");
+  expect(window.document.body.textContent).toContain("GitHub access is unavailable");
+  describe(2, "Docs site");
+  await settleReactWork();
+  expect(calls.at(-1)).toMatchObject({
+    method: "PUT",
+    body: { repository: "owner/empty", text: "Docs site" },
+  });
+  expect(project(2)).toContain("Docs site");
+  expect(window.document.querySelector('[data-description-edit="2"]')?.textContent).toBe("Edit");
 });
 test("saving a description calls PUT and Let Paws write it calls DELETE", async () => {
   await mount("repositories");
@@ -156,10 +195,14 @@ test("saving a description calls PUT and Let Paws write it calls DELETE", async 
     csrf: "test-token",
   });
   expect(project(0)).toContain("Written by an admin");
+  expect(window.document.querySelector("#description-0")).toBeNull();
+  edit(0);
   window.document.querySelector<HTMLButtonElement>('[data-description-clear="0"]')!.click();
   await settleReactWork();
   expect(calls.at(-1)).toMatchObject({ method: "DELETE", body: { repository: "owner/repo" } });
-  expect(project(0)).toContain("No description yet");
+  expect(window.document.querySelector('[data-description-edit="0"]')?.textContent).toBe(
+    "Add description",
+  );
 });
 test("a description over 300 characters is not sent and the counter shows from 250", async () => {
   await mount("repositories");

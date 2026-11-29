@@ -1280,7 +1280,9 @@ try {
         await expect(
           admin.getByText("Restart Paws for Closeout policy reads to use the new mirrors setting."),
         ).toBeVisible();
-        await expect(admin.getByText("No description yet")).toBeVisible();
+        await expect(admin.getByRole("button", { name: "Add description" })).toHaveCount(1);
+        await expect(admin.locator("#description-0")).toHaveCount(0);
+        await admin.locator('[data-description-edit="0"]').click();
         await admin.locator("#description-0").fill("Paws runs delegated Linear issues.");
         await admin.getByRole("button", { name: "Save description" }).first().click();
         await expect(admin.getByText("Written by an admin")).toBeVisible();
