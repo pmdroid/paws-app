@@ -2317,6 +2317,7 @@ export class Orchestrator {
           (await this.askAboutRepeatedMergeFailure(job, error, streak.count))
         )
           return;
+        await this.failLastAttempt(job, context, "merge", error);
         if (
           this.shuttingDown ||
           (job.attempts >= job.maxAttempts && !(error instanceof SquashServerError)) ||
@@ -2698,31 +2699,29 @@ export class Orchestrator {
     context: JobContext,
     onWait: (wait: MergeWait | undefined) => void,
   ): Promise<void> {
-    await this.failOnLastAttempt(job, context, "merge", () =>
-      this.runLeasedJob(job, context, async () => {
-        try {
-          await this.runOwnedJob(job.payload, async () => {
-            const step = await this.merge(job.payload, job.id);
-            if (step.kind === "wait") onWait(step);
-            else await this.settleMerge(job.payload, step);
-          });
-        } catch (error) {
-          if (await this.sendBackAfterServerError(job.payload, error, context)) return;
-          if (!(error instanceof LinearReconciliationPendingError)) throw error;
-          journalCaught(
-            error,
-            "orchestrator.mergeAttempt.runOwnedJob",
-            readString(job.payload, "itemId"),
-            undefined,
-            this.options.journal,
-          );
-          const { inserted } = await this.store.transaction((q) =>
-            this.mergeReconciliationSteps(q, job, context),
-          );
-          if (inserted) emitJobReady(this.store);
-        }
-      }),
-    );
+    await this.runLeasedJob(job, context, async () => {
+      try {
+        await this.runOwnedJob(job.payload, async () => {
+          const step = await this.merge(job.payload, job.id);
+          if (step.kind === "wait") onWait(step);
+          else await this.settleMerge(job.payload, step);
+        });
+      } catch (error) {
+        if (await this.sendBackAfterServerError(job.payload, error, context)) return;
+        if (!(error instanceof LinearReconciliationPendingError)) throw error;
+        journalCaught(
+          error,
+          "orchestrator.mergeAttempt.runOwnedJob",
+          readString(job.payload, "itemId"),
+          undefined,
+          this.options.journal,
+        );
+        const { inserted } = await this.store.transaction((q) =>
+          this.mergeReconciliationSteps(q, job, context),
+        );
+        if (inserted) emitJobReady(this.store);
+      }
+    });
   }
 
   private *mergeReconciliationSteps(q: Q, job: Job, context: JobContext) {
@@ -3527,27 +3526,35 @@ export class Orchestrator {
     try {
       await operation();
     } catch (error) {
-      const itemId = readString(job.payload, "itemId");
-      const item =
-        itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (
-        job.attempts >= job.maxAttempts &&
-        item &&
-        // A push outage holds the item; it never fails it (PAS-867).
-        !pushOutageCause(error) &&
-        !(error instanceof SquashServerError) &&
-        !this.shuttingDown &&
-        (await context.isCurrent()) &&
-        !this.jobContexts.has(item.id) &&
-        !item.cancelRequested &&
-        (item.state === "verifying" || item.state === "merge_queue")
-      ) {
-        const message = error instanceof Error ? error.message : String(error);
-        const accepted = item.state === "merge_queue" || item.checkpoint?.phase === "merge_queue";
-        const text = `Stopped after ${job.attempts} attempts. ${message}`;
-        await this.fail(item, reason, accepted ? withAcceptedBranch(text, item) : text, error);
-      }
+      await this.failLastAttempt(job, context, reason, error);
       throw error;
+    }
+  }
+
+  private async failLastAttempt(
+    job: Job,
+    context: JobContext,
+    reason: string,
+    error: unknown,
+  ): Promise<void> {
+    const itemId = readString(job.payload, "itemId");
+    const item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
+    if (
+      job.attempts >= job.maxAttempts &&
+      item &&
+      // A push outage holds the item; it never fails it (PAS-867).
+      !pushOutageCause(error) &&
+      !(error instanceof SquashServerError) &&
+      !this.shuttingDown &&
+      (await context.isCurrent()) &&
+      !this.jobContexts.has(item.id) &&
+      !item.cancelRequested &&
+      (item.state === "verifying" || item.state === "merge_queue")
+    ) {
+      const message = error instanceof Error ? error.message : String(error);
+      const accepted = item.state === "merge_queue" || item.checkpoint?.phase === "merge_queue";
+      const text = `Stopped after ${job.attempts} attempts. ${message}`;
+      await this.fail(item, reason, accepted ? withAcceptedBranch(text, item) : text, error);
     }
   }
 
