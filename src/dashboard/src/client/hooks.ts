@@ -90,16 +90,16 @@ export function renderHookSettings(view: HookView): string {
     : "";
   const megabytes = Math.round((data.limitBytes ?? 50 * 1024 * 1024) / (1024 * 1024));
   return `<section class="settings-section">${intro}<div class="col">${table}${feedback}
-    <form id="hook-add-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
-      <div class="settings-field"><label for="hook-event">Add a hook</label><select id="hook-event" name="hook-event">${data.events.map((event) => `<option value="${event.id}" ${draft.event === event.id ? "selected" : ""}>${esc(event.label)}</option>`).join("")}</select></div>
+    <details id="hook-add"><summary class="btn">Add hook</summary><form id="hook-add-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
+      <div class="settings-field"><label for="hook-event">Event</label><select id="hook-event" name="hook-event">${data.events.map((event) => `<option value="${event.id}" ${draft.event === event.id ? "selected" : ""}>${esc(event.label)}</option>`).join("")}</select></div>
       <div class="settings-field"><label for="hook-command">Command</label><input id="hook-command" name="hook-command" value="${esc(draft.command)}" placeholder="Command" autocapitalize="none" spellcheck="false"></div>
-      <details class="skill-options"><summary>Tool matcher, timeout and skill</summary><div class="settings-controls"><div class="settings-field"><label for="hook-matcher">Tool matcher</label><input id="hook-matcher" name="hook-matcher" value="${esc(draft.matcher)}" placeholder="Edit|Write" autocapitalize="none" spellcheck="false" aria-describedby="hook-matcher-help"><small class="sub" id="hook-matcher-help">Only for a hook before a tool call. Empty matches every tool.</small></div><div class="settings-field"><label for="hook-timeout">Timeout in seconds</label><input id="hook-timeout" name="hook-timeout" type="number" min="1" max="600" inputmode="numeric" value="${esc(draft.timeout)}"></div>${skills}</div></details>
+      <details id="hook-options" class="skill-options"><summary>Tool matcher, timeout and skill</summary><div class="settings-controls"><div class="settings-field"><label for="hook-matcher">Tool matcher</label><input id="hook-matcher" name="hook-matcher" value="${esc(draft.matcher)}" placeholder="Edit|Write" autocapitalize="none" spellcheck="false" aria-describedby="hook-matcher-help"><small class="sub" id="hook-matcher-help">Only for a hook before a tool call. Empty matches every tool.</small></div><div class="settings-field"><label for="hook-timeout">Timeout in seconds</label><input id="hook-timeout" name="hook-timeout" type="number" min="1" max="600" inputmode="numeric" value="${esc(draft.timeout)}"></div>${skills}</div></details>
       <div class="settings-field"><span class="sub">Agents</span><div class="row">${data.agents.map((agent) => `<label class="settings-inherit"><input type="checkbox" name="hook-agent" value="${agent}" ${draft.agents.includes(agent) ? "checked" : ""}>${AGENT_NAMES[agent]}</label>`).join("")}</div></div>
-      <div class="row"><button class="btn primary" type="submit">Add hook</button></div>
+      <div class="row"><button class="btn primary" type="submit">Add hook</button><button class="btn" type="button" data-hook="cancel">Cancel</button></div>
     </fieldset></form>
     <form id="hook-upload-form" class="col"><fieldset class="settings-fields" ${busy ? "disabled" : ""}>
       <div class="settings-field"><label for="hook-upload">Upload a hook script</label><input id="hook-upload" name="hook-upload" type="file" aria-describedby="hook-upload-help"><small class="sub" id="hook-upload-help">Upload one executable script (up to ${megabytes} MB). Paws stores it as a Claude/Codex skill bundle under hooks/, makes it executable, prefills $PAWS_SKILL_DIR, and sets correct settings to run it—review and add the hook to finish.</small></div>
-    </fieldset></form></div></section>`;
+    </fieldset></form></details></div></section>`;
 }
 
 async function hookRequest(
@@ -140,6 +140,11 @@ export function createHookSettings(): {
   let view: HookView = { data: null, busy: null, error: null, notice: null };
   const paint = () => {
     if (root) renderMarkup(root, renderHookSettings(view));
+  };
+  const close = () => {
+    root?.querySelector("#hook-add")?.removeAttribute("open");
+    paint();
+    root?.querySelector<HTMLElement>("#hook-add > summary")?.focus();
   };
   const readDraft = (): HookDraft | undefined => {
     const form = root?.querySelector<HTMLFormElement>("#hook-add-form");
@@ -191,7 +196,12 @@ export function createHookSettings(): {
           agents: draft.agents.length ? draft.agents : data.agents,
         };
       }
-      if (reset) view.draft = undefined;
+      if (reset) {
+        view.draft = undefined;
+        view.busy = null;
+        close();
+        return;
+      }
     } catch (error) {
       journalCaught(error, "hooks.createHookSettings.hookRequest", null);
       if (started !== generation) return;
@@ -204,6 +214,12 @@ export function createHookSettings(): {
   const click = (event: Event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-hook]");
     if (!button || view.busy) return;
+    if (button.dataset.hook === "cancel") {
+      button.closest("form")?.reset();
+      view.draft = undefined;
+      view.error = null;
+      close();
+    }
     if (button.dataset.hook === "reload") void run("Loading hooks…", undefined);
     if (button.dataset.hook === "remove" && confirm("Remove this hook from every new run?"))
       void run("Removing the hook…", { action: "remove", id: button.dataset.id ?? "" });

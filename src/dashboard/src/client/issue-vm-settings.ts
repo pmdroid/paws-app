@@ -185,12 +185,9 @@ export function createIssueVmSettings() {
       `<option value="${esc(member.userId)}"${member.userId === recipient ? " selected" : ""}>${esc(member.name ?? member.userId)}</option>`;
     const form =
       admin() && open.length
-        ? `<form data-grant class="col" novalidate><div class="settings-field"><label for="issue-vm-grant-member">Member</label><select id="issue-vm-grant-member" name="memberUserId">${open.map(option).join("")}</select><p class="sub">Revoke a member's grant before giving them a new one.</p></div>${field("issue-vm-grant-limit", "limit", "Issues at once", "", 1, 50)}<div class="settings-field"><label for="issue-vm-grant-ends">Ends on</label><input id="issue-vm-grant-ends" name="endsAt" type="date" min="${day(now + DAY)}" max="${day(now + 89 * DAY)}"><p class="sub">At most 90 days ahead</p></div><div class="row"><button class="btn" type="submit"${off()}>Add grant</button></div></form>`
+        ? `<details id="issue-vm-grant-add"><summary class="btn">Add grant</summary><form data-grant class="col" novalidate><p class="sub">Give one member a higher limit until a date. Their grant replaces the default until it ends.</p><div class="settings-field"><label for="issue-vm-grant-member">Member</label><select id="issue-vm-grant-member" name="memberUserId">${open.map(option).join("")}</select><p class="sub">Revoke a member's grant before giving them a new one.</p></div>${field("issue-vm-grant-limit", "limit", "Issues at once", "", 1, 50)}<div class="settings-field"><label for="issue-vm-grant-ends">Ends on</label><input id="issue-vm-grant-ends" name="endsAt" type="date" min="${day(now + DAY)}" max="${day(now + 89 * DAY)}"><p class="sub">At most 90 days ahead</p></div><div class="row"><button class="btn" type="submit"${off()}>Add grant</button><button class="btn" type="button" data-grant-cancel>Cancel</button></div></form></details>`
         : "";
-    return section(
-      "Extra usage",
-      `<p class="sub">Give one member a higher limit until a date. Their grant replaces the default above until it ends.</p>${table}${form}${note("grants")}`,
-    );
+    return section("Extra usage", `${table}${form}${note("grants")}`);
   };
   const deletesSection = () => {
     if (!failingDeletes.length) return "";
@@ -439,6 +436,7 @@ export function createIssueVmSettings() {
         recipient = "";
         for (const input of root!.querySelectorAll<HTMLInputElement>("[data-grant] input"))
           input.value = "";
+        closeGrant();
         await refreshMembers("Grant added.");
       });
     } else if (form.matches("[data-host]")) {
@@ -481,7 +479,19 @@ export function createIssueVmSettings() {
       vmRequest({ offProviders: on ? others : [...others, provider] }),
     );
   };
+  const closeGrant = () => {
+    root?.querySelector("#issue-vm-grant-add")?.removeAttribute("open");
+    root?.querySelector<HTMLElement>("#issue-vm-grant-add > summary")?.focus();
+  };
   const click = (event: Event) => {
+    const cancel = (event.target as HTMLElement).closest("[data-grant-cancel]");
+    if (cancel) {
+      cancel.closest("form")?.reset();
+      recipient = "";
+      delete notes.grants;
+      closeGrant();
+      paint();
+    }
     const revoke = (event.target as HTMLElement).closest<HTMLElement>("[data-revoke]")?.dataset
       .revoke;
     if (!revoke || !engine || busy) return;

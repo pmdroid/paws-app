@@ -121,8 +121,53 @@ function restoreFields(root: globalThis.Element, held: HeldField[]): void {
   }
 }
 
+const revealing = new WeakSet<globalThis.Element>();
+
+export function openEnclosingDetails(element: globalThis.Element): HTMLDetailsElement[] {
+  const start = element.tagName === "SUMMARY" ? element.parentElement?.parentElement : element;
+  const opened: HTMLDetailsElement[] = [];
+  for (let at = start?.closest("details"); at; at = at.parentElement?.closest("details"))
+    if (!(at as HTMLDetailsElement).open) {
+      (at as HTMLDetailsElement).open = true;
+      opened.push(at as HTMLDetailsElement);
+    }
+  return opened;
+}
+
+function sameControl(
+  root: globalThis.Element,
+  active: globalThis.Element | null,
+): ((element: globalThis.Element) => boolean) | null {
+  if (!active || active === root || !root.contains(active)) return null;
+  const details = active.tagName === "SUMMARY" ? (active.parentElement?.id ?? "") : "";
+  if (details)
+    return (element) => element.tagName === "SUMMARY" && element.parentElement?.id === details;
+  if (active.id) return (element) => element.id === active.id;
+  const name = active.getAttribute("name");
+  const form = active.closest("form")?.id;
+  if (!name || !form) return null;
+  const value = active.getAttribute("value");
+  return (element) =>
+    element.getAttribute("name") === name &&
+    element.getAttribute("value") === value &&
+    element.closest("form")?.id === form;
+}
+
 export function renderMarkup(root: globalThis.Element, html: string): void {
   const held = typeof document === "undefined" ? [] : captureFields(root);
+  const opened = [...root.querySelectorAll("details[id][open]")].map((details) => details.id);
+  const refocus = sameControl(
+    root,
+    typeof document === "undefined" ? null : document.activeElement,
+  );
+  if (!revealing.has(root)) {
+    revealing.add(root);
+    root.addEventListener(
+      "invalid",
+      (event) => openEnclosingDetails(event.target as globalThis.Element),
+      true,
+    );
+  }
   for (const child of root.querySelectorAll("*")) {
     const mounted = roots.get(child);
     if (!mounted) continue;
@@ -157,6 +202,14 @@ export function renderMarkup(root: globalThis.Element, html: string): void {
       ),
     ),
   );
+  for (const id of opened) {
+    const details = root.querySelector<HTMLDetailsElement>(`details[id="${id}"]`);
+    if (details) details.open = true;
+  }
+  if (refocus)
+    [...root.querySelectorAll<HTMLElement>("summary, [id], [name]")]
+      .find(refocus)
+      ?.focus({ preventScroll: true });
   restoreFields(root, held);
 }
 
