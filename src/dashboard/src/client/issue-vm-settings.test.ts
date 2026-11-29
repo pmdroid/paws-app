@@ -267,6 +267,32 @@ test("a revoked runner is neither listed as a VM host nor offered as a new one",
   expect(root.textContent).not.toContain("goldbox");
 });
 
+test("Host issue VMs on this runner lists only the viewer's own runners", async () => {
+  const listing = globalThis.fetch;
+  const THEIRS = "01JTHEIRS00000000000000000";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/api/auth/session") return Response.json({ userId: "me", role: "admin" });
+    if (path === "/api/runners")
+      return Response.json({
+        runners: [
+          { id: RUNNER, name: "goldbox", ownerUserId: "me" },
+          { id: THEIRS, name: "dana-box", ownerUserId: "dana" },
+        ],
+      });
+    if (path.endsWith("/vm-host"))
+      return Response.json({ ...host, runnerId: path.split("/")[3], vmHost: false });
+    return listing(input, init);
+  }) as typeof fetch;
+  const root = await mount();
+  expect(
+    [...root.querySelectorAll<HTMLOptionElement>("#vm-host-add option")].map((option) => [
+      option.value,
+      option.textContent,
+    ]),
+  ).toEqual([[RUNNER, "goldbox"]]);
+});
+
 test("a member sees only their own limit and grant, read-only", async () => {
   grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
   const root = await mount(false);

@@ -339,28 +339,105 @@ test("only VMs that are not Ready get a card, and Retry posts the card's id", as
   expect(posted("/api/runners/vm/retry")).toEqual([{ id: "broken" }]);
 });
 
-test("Create VM sits in the header, names size and pool in its dialog, posts and shows a refusal", async () => {
-  const refusal = "You already have 5 VMs. Delete one to create another.";
-  const root = await mountWithVms(
-    [memberVm("ready", "ready", { runnerId: RUNNER })],
-    null,
-    refusal,
-    true,
-  );
-  const header = root.querySelector("[data-runner-add]")!.parentElement!;
-  expect(header.querySelector("[data-vm-create]")).not.toBeNull();
-  expect(root.querySelector("[data-vm-delete]")).toBeNull();
-  expect(root.querySelector("#vm-create-size")).toBeNull();
-  root.querySelector<HTMLElement>("[data-vm-create]")!.click();
+const MEMBERS = [
+  { id: "zoe", name: "Zoe", active: 1, revokedAt: null },
+  { id: "gone", name: "Gone", active: 1, revokedAt: 5 },
+  { id: "idle", name: "Idle", active: 0, revokedAt: null },
+  { id: "owner", name: "Owner", active: 1, revokedAt: null },
+  { id: "ada", name: "Ada", active: 1, revokedAt: null },
+];
+
+const fire = (element: Element, type: string) =>
+  element.dispatchEvent(new window.Event(type, { bubbles: true }) as unknown as Event);
+
+test("Add a runner offers a member's runner, a member's cloud VM and a workspace VM host, each with its own body", async () => {
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) =>
+    new URL(String(url), ORIGIN).pathname === "/api/workspaces/members"
+      ? Response.json({ members: MEMBERS })
+      : fallback(url as string, init)) as unknown as typeof fetch;
+  const root = await mountWithVms([], null, undefined, true);
+  expect(root.querySelector("[data-vm-create]")).toBeNull();
+  expect(root.textContent).not.toContain("Create VM");
+  const open = async () => {
+    root.querySelector<HTMLElement>("[data-runner-add]")!.click();
+    await settle();
+  };
+  const choose = async (choice: string) => {
+    const radio = root.querySelector<HTMLInputElement>(`[data-runner-add-choice="${choice}"]`)!;
+    radio.checked = true;
+    fire(radio, "change");
+    await settle();
+  };
+  const enroll = async () => {
+    const input = root.querySelector<HTMLInputElement>('input[name="host-name"]')!;
+    input.value = "box";
+    fire(input, "input");
+    fire(root.querySelector("#runner-enrollment")!, "submit");
+    await settle();
+  };
+  await open();
+  expect(
+    [...root.querySelectorAll("[data-runner-add-choice]")].map((radio) =>
+      radio.getAttribute("data-runner-add-choice"),
+    ),
+  ).toEqual(["personal", "vm", "vm_host"]);
+  const options = () =>
+    [...root.querySelectorAll<HTMLOptionElement>("[data-runner-member] option")].map((option) => [
+      option.value,
+      option.textContent,
+    ]);
+  expect(options()).toEqual([
+    ["owner", "Owner (you)"],
+    ["ada", "Ada"],
+    ["zoe", "Zoe"],
+  ]);
+  const picker = root.querySelector<HTMLSelectElement>("[data-runner-member]")!;
+  picker.value = "zoe";
+  fire(picker, "change");
   await settle();
-  const dialog = root.querySelector("#vm-create-dialog")!;
+  await enroll();
+  expect(posted("/api/runners/enrollments")).toEqual([
+    { name: "box", kind: "personal", ownerUserId: "zoe" },
+  ]);
+  await choose("vm");
+  const dialog = root.querySelector("#runner-add-dialog")!;
   expect(dialog.querySelector("#vm-create-size")?.textContent).toContain("2 CPUs");
-  expect(dialog.querySelector("[data-vm-pool]")).not.toBeNull();
-  dialog.querySelector<HTMLElement>("[data-vm-create-confirm]")!.click();
+  expect(root.querySelector<HTMLSelectElement>("[data-runner-member]")!.value).toBe("zoe");
+  const pool = root.querySelector<HTMLSelectElement>("[data-vm-pool]")!;
+  pool.value = "build";
+  fire(pool, "change");
+  root.querySelector<HTMLElement>("[data-vm-create-confirm]")!.click();
   await settle();
-  expect(posted("/api/runners/vm")).toEqual([{}]);
-  expect(root.querySelector("#vm-create-dialog")).toBeNull();
-  expect(root.querySelector('[role="alert"]')?.textContent).toBe(refusal);
+  expect(posted("/api/runners/vm")).toEqual([{ memberUserId: "zoe", pool: "build" }]);
+  expect(root.querySelector("#runner-add-dialog")).toBeNull();
+  await open();
+  await choose("vm_host");
+  expect(root.querySelector("[data-runner-member]")).toBeNull();
+  expect(
+    [...root.querySelectorAll<HTMLInputElement>("[data-runner-vm-host]")].map((input) => [
+      input.name,
+      input.value,
+    ]),
+  ).toEqual([
+    ["vmVcpus", "2"],
+    ["vmMemoryGb", "4"],
+    ["vmDiskGb", "30"],
+  ]);
+  await enroll();
+  expect(posted("/api/runners/enrollments")[1]).toEqual({
+    name: "box",
+    kind: "vm_host",
+    vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30 },
+  });
+});
+
+test("a member never gets the Add a runner dialog or the member list", async () => {
+  const root = await mountWithVms([], null);
+  expect(root.querySelector("[data-runner-add]")).toBeNull();
+  expect(root.querySelector("#runner-add-dialog")).toBeNull();
+  expect(root.querySelector("[data-runner-add-choice]")).toBeNull();
+  expect(requests.some((request) => request.url === "/api/workspaces/members")).toBe(false);
 });
 
 test("a VM runner's page offers Delete VM and posts the VM's id", async () => {
@@ -481,7 +558,7 @@ test("an admin sees their runners, the shared hosts, members' runners and the ad
   expect(members!.querySelector('[data-runner-owner="Dana"] h3')?.textContent).toBe("Dana");
   expect(members!.querySelector(`[data-runner-row="${othersRunner.id}"]`)).not.toBeNull();
   expect(root.querySelector("[data-runner-add]")).not.toBeNull();
-  expect(root.querySelector("[data-vm-create]")).not.toBeNull();
+  expect(root.querySelector("[data-vm-create]")).toBeNull();
 });
 
 test("a member sees their runners, the hosts and their allowance, without add or admin controls", async () => {

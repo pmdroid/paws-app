@@ -111,7 +111,8 @@ export function createIssueVmSettings() {
   let spend: Spend | null = null;
   let members: Member[] = [];
   let failingDeletes: FailingDelete[] = [];
-  let runners: { id: string; name: string }[] = [];
+  let runners: { id: string; name: string; ownerUserId?: string }[] = [];
+  let viewer: string | null = null;
   let hosts = new Map<string, Host>();
   let notes: Record<string, Note> = {};
   let vm: VmSizes | null = null;
@@ -211,7 +212,9 @@ export function createIssueVmSettings() {
   };
   const hostsSection = () => {
     const shown = [...hosts.values()].filter((host) => host.vmHost);
-    const others = runners.filter((runner) => hosts.get(runner.id)?.vmHost === false);
+    const others = runners.filter(
+      (runner) => runner.ownerUserId === viewer && hosts.get(runner.id)?.vmHost === false,
+    );
     const add = others.length
       ? `<form data-add-host class="row"><label class="sr-only" for="vm-host-add">Runner</label><select id="vm-host-add" name="runnerId">${others.map((runner) => `<option value="${runner.id}">${esc(runner.name)}</option>`).join("")}</select><button class="btn secondary" type="submit"${off()}>Host issue VMs on this runner</button></form>`
       : "";
@@ -305,12 +308,16 @@ export function createIssueVmSettings() {
     }
   };
   const loadHosts = async () => {
-    const listed = await attempt("hosts", () =>
-      request<{ runners: { id: string; name: string; status?: string }[] }>(
-        engine!,
-        "/api/runners",
+    const [listed, session] = await Promise.all([
+      attempt("hosts", () =>
+        request<{ runners: { id: string; name: string; ownerUserId?: string; status?: string }[] }>(
+          engine!,
+          "/api/runners",
+        ),
       ),
-    );
+      attempt("hosts", () => request<{ userId?: string }>(engine!, "/api/auth/session")),
+    ]);
+    viewer = session?.userId ?? null;
     runners = (listed?.runners ?? []).filter((runner) => runner.status !== "revoked");
     const views = await Promise.all(
       runners.map((runner) =>
