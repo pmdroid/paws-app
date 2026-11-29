@@ -110,7 +110,6 @@ export function scrollToSettingsMatch(root: HTMLElement | null, key: string, que
         matches.some((other) => other !== element && element.parentElement?.contains(other))
       )
         return false;
-      if (element.getClientRects().length > 0) return true;
       const opened = openEnclosingDetails(element);
       if (element.getClientRects().length > 0) return true;
       for (const details of opened) details.open = false;

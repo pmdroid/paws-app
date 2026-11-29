@@ -393,6 +393,7 @@ try {
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Limits saved.");
     expect(issueVmLimits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterDays: 14 });
+    await admin.locator("#issue-vm-grant-add > summary").click();
     await admin.locator("#issue-vm-grant-limit").fill("5");
     await admin
       .locator("#issue-vm-grant-ends")
