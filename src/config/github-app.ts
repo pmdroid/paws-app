@@ -90,10 +90,8 @@ export async function saveGitHubWebhookSecrets(
     join(pawsPaths(home).secretsDir, APP_RECORD),
     JSON.stringify({
       ...saved,
-      ...(secrets.webhookSecret === null ? {} : { webhookSecret: secrets.webhookSecret }),
-      ...(secrets.pendingWebhookSecret
-        ? { pendingWebhookSecret: secrets.pendingWebhookSecret }
-        : {}),
+      webhookSecret: secrets.webhookSecret ?? undefined,
+      pendingWebhookSecret: secrets.pendingWebhookSecret,
     }),
   );
 }

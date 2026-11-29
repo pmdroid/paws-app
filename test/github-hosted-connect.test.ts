@@ -1,7 +1,7 @@
 import { mkdirSync, existsSync } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
 import { useDatabaseSecrets, readSecretFile } from "../src/credentials";
-import { secretRowsSteps } from "../src/db";
+import { secretRowsSteps, secretVersionsSteps, writeSecretSteps } from "../src/db";
 import {
   gitHubWebhookSecrets,
   loadGitHubAppCredentials,
@@ -19,6 +19,7 @@ import {
   createHostedGitHubConnect,
   createInstallationRepositoryCache,
   refreshingInstallations,
+  startServer,
   type GitHubStatusCache,
   type InstallationRepositoryCache,
 } from "../src/server";
@@ -40,7 +41,7 @@ import {
   workspaceTokenHash,
   WORKSPACE_COOKIE,
 } from "../src/workspace";
-import { handleGitHubWebhook, INSTALLATION_PERMISSIONS } from "../src/github";
+import { INSTALLATION_PERMISSIONS } from "../src/github";
 import { copyMigratedPglite } from "./pglite";
 
 const key = generateKeyPairSync("rsa", {
@@ -1331,8 +1332,14 @@ async function rotation() {
   const dir = join(f.home, "secrets");
   mkdirSync(dir);
   writeFileSync(join(dir, ".envelope-key"), randomBytes(32), { mode: 0o600 });
-  const secrets = await useDatabaseSecrets(f.db, dir);
+  await saveGitHubWebhookSecrets(f.home, {
+    webhookSecret: "old-webhook-marker",
+    pendingWebhookSecret: "pending-webhook-marker",
+  });
+  const pending = readFileSync(join(dir, "github-browser-app.json"), "utf8");
   await saveGitHubWebhookSecrets(f.home, { webhookSecret: "old-webhook-marker" });
+  const secrets = await useDatabaseSecrets(f.db, dir, { refreshMs: 3_600_000 });
+  const server = startServer({ port: 0, webhooks: true, statusEnv: { PAWS_HOME: f.home } });
   const rotate = async (role = "admin") => {
     const response = (await f.handler()(
       f.request(role, "https://paws.example/api/workspaces/github-app/webhook-secret", {
@@ -1347,28 +1354,27 @@ async function rotation() {
     for (const secret of f.hook.secrets) expect(text).not.toContain(secret);
     return { status: response.status, body: JSON.parse(text) as Record<string, unknown> };
   };
-  const delivered = async (secret: string) => {
-    const payload = JSON.stringify({ zen: "rotation" });
-    const response = await handleGitHubWebhook(
-      new Request("https://paws.example/webhooks/github", {
+  const delivered = async (secret: string) =>
+    (
+      await fetch(`http://127.0.0.1:${server.port}/webhooks/github`, {
         method: "POST",
-        body: payload,
         headers: {
-          "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(payload).digest("hex")}`,
-          "x-github-delivery": "delivery-rotation",
-          "x-github-event": "ping",
+          "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update("{}").digest("hex")}`,
         },
-      }),
-      gitHubWebhookSecrets(f.home, f.env),
-      { async accept() {} },
-    );
-    return response.status;
-  };
+        body: "{}",
+      })
+    ).status === 400;
   return {
     f,
     rotate,
     delivered,
+    async savedElsewhere() {
+      const name = "github-browser-app.json";
+      const row = (await f.db.run(secretVersionsSteps)).find((entry) => entry.name === name)!;
+      await f.db.run((q) => writeSecretSteps(q, name, pending, row.version));
+    },
     async close() {
+      await server.stop(true);
       await secrets.close();
       await f.close();
     },
@@ -1384,8 +1390,8 @@ test("webhook secret rotation sends a pending secret to GitHub, then makes it th
     const [next] = r.f.hook.secrets;
     expect(next).toMatch(/^[a-f0-9]{64}$/);
     expect(gitHubWebhookSecrets(r.f.home, r.f.env)).toEqual([next!]);
-    expect(await r.delivered(next!)).toBe(200);
-    expect(await r.delivered("old-webhook-marker")).toBe(401);
+    expect(await r.delivered(next!)).toBe(true);
+    expect(await r.delivered("old-webhook-marker")).toBe(false);
     for (const row of await r.f.db.run(secretRowsSteps)) expect(row.ciphertext).not.toContain(next);
     (r.f.env as Record<string, string>).GITHUB_WEBHOOK_SECRET = "env-webhook-marker";
     expect(await r.rotate()).toEqual({
@@ -1408,21 +1414,33 @@ test("a rotation GitHub accepted but Paws could not promote keeps verifying and 
     expect((await r.rotate()).status).toBe(503);
     r.f.hook.before = undefined;
     const [pending] = r.f.hook.secrets;
-    expect(await r.delivered(pending!)).toBe(200);
-    expect(await r.delivered("old-webhook-marker")).toBe(200);
+    expect(await r.delivered(pending!)).toBe(true);
+    expect(await r.delivered("old-webhook-marker")).toBe(true);
     expect(await r.rotate()).toEqual({
       status: 409,
       body: { error: "A previous rotation is still pending. Try again." },
     });
     expect(r.f.hook.secrets).toEqual([pending!, pending!]);
-    expect(await r.delivered(pending!)).toBe(200);
     await secretWrites(r.f.db, false);
     expect((await r.rotate()).status).toBe(200);
     expect(r.f.hook.secrets.slice(0, 3)).toEqual([pending!, pending!, pending!]);
     const latest = r.f.hook.secrets.at(-1)!;
     expect(latest).not.toBe(pending);
     expect(gitHubWebhookSecrets(r.f.home, r.f.env)).toEqual([latest]);
-    expect(await r.delivered(pending!)).toBe(401);
+    expect(await r.delivered(pending!)).toBe(false);
+  } finally {
+    await r.close();
+  }
+});
+
+test("a pending secret another process saved verifies before this process's cache refreshes", async () => {
+  const r = await rotation();
+  try {
+    expect(await r.delivered("pending-webhook-marker")).toBe(false);
+    await r.savedElsewhere();
+    expect(gitHubWebhookSecrets(r.f.home, {})).toEqual(["old-webhook-marker"]);
+    expect(await r.delivered("pending-webhook-marker")).toBe(true);
+    expect(await r.delivered("old-webhook-marker")).toBe(true);
   } finally {
     await r.close();
   }

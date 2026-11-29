@@ -153,11 +153,13 @@ export function createHostedGitHubConnect(options: {
       const send = async (secret: string) => {
         try {
           const token = signAppJwt(app.appId, app.privateKeyPem!);
-          const body = { secret };
-          return (
-            (await client.request({ method: "PATCH", path: "/app/hook/config", token, body }))
-              .status === 200
-          );
+          const sent = {
+            method: "PATCH" as const,
+            path: "/app/hook/config",
+            token,
+            body: { secret },
+          };
+          return (await client.request(sent)).status === 200;
         } catch (caught) {
           journalCaught(caught, "github-connect.rotateWebhookSecret.send", null);
           return false;
@@ -186,15 +188,8 @@ export function createHostedGitHubConnect(options: {
         return reply({ error: "Paws could not save the new webhook secret. Try again." }, 503);
       }
       if (!(await send(next)))
-        return reply(
-          { error: "GitHub did not accept the new webhook secret. Rotate again to retry it." },
-          502,
-        );
-      if (!(await promote(next)))
-        return reply(
-          { error: "GitHub uses the new webhook secret, but Paws could not finish. Rotate again." },
-          503,
-        );
+        return reply({ error: "GitHub refused the new secret. Retry." }, 502);
+      if (!(await promote(next))) return reply({ error: "Rotation is pending. Retry." }, 503);
       await audit("github.webhook_secret.rotated");
       return reply({ rotated: true });
     }

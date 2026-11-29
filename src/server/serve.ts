@@ -2,6 +2,7 @@ import { createHealthReport, type HealthOptions } from "./health";
 import { FIX_RECORDS_PATH, handleFixRecordsRequest } from "./fix-records";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
+import { refreshStoredSecrets } from "../credentials";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
@@ -1286,7 +1287,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       const secret =
         secrets.githubWebhookSecret ?? gitHubWebhookSecrets(loadRuntime(source).env.home, source);
       if (!secrets.webhooks && !secret?.length) return new Response("not found", { status: 404 });
-      return handleGitHubWebhook(request, secret, secrets.githubWebhook);
+      const reload = async () => {
+        await refreshStoredSecrets();
+        return gitHubWebhookSecrets(loadRuntime(source).env.home, source);
+      };
+      const reloads = secrets.githubWebhookSecret ? undefined : reload;
+      return handleGitHubWebhook(request, secret, secrets.githubWebhook, reloads);
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
