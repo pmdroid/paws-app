@@ -1,9 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { JOB_KIND, USAGE_LIMIT_RETRY_MS } from "../src/core";
 import {
   ACCOUNT_RESET_SLACK_MS,
   accountAttemptsInFlightSteps,
   bindingAccountHealthSteps,
+  enqueueJob,
+  listJobs,
   recordAccountObservationSteps,
   resumeAccountHealthNowSteps,
   type AccountObservation,
@@ -116,6 +119,43 @@ describePglite((connect) => {
       await observe(db, { ...ok, sourceId: "s3", observedAt: NOW + 10, now: NOW + 10 }),
     ).toEqual({ quota: "removed" });
     expect(await db.run((q) => bindingAccountHealthSteps(q, "missing"))).toEqual([]);
+  });
+
+  test("a quota that leaves exhausted wakes the jobs deferred on that agent's usage limit", async () => {
+    const handle = await connect();
+    open.push(handle);
+    const { db } = handle;
+    await accounts(db);
+    const deferred = (itemId: string, usageLimitAgent: string) =>
+      enqueueJob(db, {
+        queue: JOB_KIND.resume,
+        runAt: NOW + USAGE_LIMIT_RETRY_MS,
+        payload: { itemId, usageLimitAgent },
+        now: NOW,
+      });
+    const claude = await deferred("I1", "claude");
+    const codex = await deferred("I2", "codex");
+    const runAt = async (id: number) => (await listJobs(db)).find((job) => job.id === id)?.runAt;
+    const base = { bindingId: "A-R1", source: "login_check" } as const;
+    await observe(db, {
+      ...base,
+      sourceId: "e1",
+      observedAt: NOW,
+      now: NOW,
+      state: "exhausted",
+      resetsAt: NOW + 3 * 24 * 60 * 60_000,
+    });
+    expect(await runAt(claude)).toBe(NOW + USAGE_LIMIT_RETRY_MS);
+    await observe(db, {
+      ...base,
+      sourceId: "o1",
+      observedAt: NOW + 60_000,
+      now: NOW + 60_000,
+      state: "ok",
+      clears: ["quota"],
+    });
+    expect(await runAt(claude)).toBe(NOW + 60_000);
+    expect(await runAt(codex)).toBe(NOW + USAGE_LIMIT_RETRY_MS);
   });
 
   test("attempts in flight count open usage and retro dispatches on the account or binding", async () => {

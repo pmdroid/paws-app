@@ -1397,6 +1397,7 @@ type DeferInput = {
   now: number;
   lastError?: string;
   capacityWait?: RunnerCapacityWaitState;
+  usageLimitAgent?: string;
   closeoutFault?: CloseoutFaults & { jobId: number; reviewer?: string };
 };
 
@@ -1415,7 +1416,10 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
     if (run && (run.status === "active" || run.status === "provisioning"))
       yield* markRunSteps(q, run.id, "lost", input.now);
   }
-  const capacityWait = input.capacityWait ? { capacityWait: input.capacityWait } : {};
+  const waits = {
+    ...(input.capacityWait ? { capacityWait: input.capacityWait } : {}),
+    ...(input.usageLimitAgent ? { usageLimitAgent: input.usageLimitAgent } : {}),
+  };
   const lastError = input.lastError === undefined ? {} : { lastError: input.lastError };
   const fault = input.closeoutFault;
   const { inserted } =
@@ -1448,7 +1452,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
               retry: input.retry,
               recheckHead: true,
               failClosed: true,
-              ...capacityWait,
+              ...waits,
               ...lastError,
             },
             now: input.now,
@@ -1464,7 +1468,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
               retry: input.retry,
               ...(yield* pendingRestartHandoffSteps(q, item.id)),
               ...(input.handoff === null ? {} : { handoff: input.handoff }),
-              ...capacityWait,
+              ...waits,
               ...lastError,
             },
             now: input.now,

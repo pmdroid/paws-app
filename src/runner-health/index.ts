@@ -387,7 +387,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
             : null;
           const resetsAt = spent.every((limit) => limit.resetsAt !== null) ? until : null;
           const low = result.agentLimits.some((limit) => limit.usedPercent >= 80);
-          yield* observe(spent.length > 0 ? "exhausted" : low ? "low" : "ok", "quota", resetsAt);
+          if (
+            yield* observe(spent.length > 0 ? "exhausted" : low ? "low" : "ok", "quota", resetsAt)
+          )
+            woke = true;
         }
         yield* touchRunnerSeenSteps(q, runnerId, at);
         return { duplicate: false };

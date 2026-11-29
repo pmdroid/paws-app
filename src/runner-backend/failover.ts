@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { FallbackHistory, FallbackOutcome } from "../db";
+import { USAGE_LIMIT_RETRY_MS } from "../core";
 import { journalCaught } from "../journal";
 import {
   DEFAULT_RUN_TIMEOUT_MS,
@@ -27,7 +28,6 @@ export class RetryableRunnerError extends Error {
 
 /** Paws continues a minute after the reset, or tries again every 15 minutes without one. */
 export const USAGE_LIMIT_RESUME_SLACK_MS = 60_000;
-export const USAGE_LIMIT_RETRY_MS = 15 * 60_000;
 
 /** No runner can take the work until the agent's usage limit resets. */
 export class UsageLimitPause extends Error {

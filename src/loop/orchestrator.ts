@@ -294,6 +294,7 @@ import {
   RunnerSlotsBusyError,
   AgentServiceError,
   isAgentServiceError,
+  USAGE_LIMIT_RETRY_MS,
   usageLimitNotice,
   ordinal,
   queueLine,
@@ -2913,18 +2914,18 @@ export class Orchestrator {
       }
       const resetAt = usageResetAt(error);
       if (resetAt !== null) {
-        const delayMs = Math.max(0, resetAt - this.now());
+        const agent = (error as Error & { agent: string }).agent;
         await this.settleItemAwake(item.id);
         await deferWorkItem(this.store, item, {
           retry: retryCount(job.payload),
-          delayMs,
+          delayMs: Math.min(Math.max(0, resetAt - this.now()), USAGE_LIMIT_RETRY_MS),
           handoff: readString(job.payload, "handoff"),
-          message: usageLimitNotice(
-            (error as Error & { agent: string }).agent,
-            resetAt,
-            this.now(),
-          ),
+          message:
+            readString(job.payload, "usageLimitAgent") === agent
+              ? null
+              : usageLimitNotice(agent, resetAt, this.now()),
           now: this.now(),
+          usageLimitAgent: agent,
         });
         journalCaught(
           error,

@@ -232,4 +232,10 @@ export {
   OUT_OF_MEMORY_RETRY,
   OUT_OF_MEMORY_STOP,
 } from "./out-of-memory";
-export { quotaSignal, usageLimitCause, usageLimitNotice, type QuotaSignal } from "./quota";
+export {
+  quotaSignal,
+  USAGE_LIMIT_RETRY_MS,
+  usageLimitCause,
+  usageLimitNotice,
+  type QuotaSignal,
+} from "./quota";

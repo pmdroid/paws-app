@@ -1,6 +1,9 @@
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthFailureSteps } from "./agent-auth";
-import { and, count, eq, gt, gte, isNull, sql } from "drizzle-orm";
+import { and, count, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
+import { JOB_KIND } from "../core";
+import { emitJobReady } from "./jobs";
+import { jsonField } from "./json-text";
 import type { RunnerCodingAgent } from "../runner-protocol";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
 import { type Q, type Db } from "./db";
@@ -198,6 +201,8 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
         .onConflictDoUpdate({ target: [health.kind, health.scopeId, health.model], set: update }),
     );
     outcomes[kind] = "applied";
+    if (kind === "quota" && current?.state === "exhausted" && state !== "exhausted")
+      yield* wakeUsageLimitWaitsSteps(q, binding.agent, observation.now);
   }
   if (observation.state === "ok" && Object.values(outcomes).includes("applied"))
     yield* enqueueRunnerSetupChecksSteps(q, observation.now, { runnerId: binding.runnerId });
@@ -208,7 +213,26 @@ export async function recordAccountObservation(
   store: Db,
   observation: AccountObservation,
 ): Promise<Partial<Record<AccountHealthKind, AccountObservationOutcome>>> {
-  return store.transaction((q) => recordAccountObservationSteps(q, observation));
+  const outcomes = await store.transaction((q) => recordAccountObservationSteps(q, observation));
+  if (outcomes.quota === "applied") emitJobReady(store);
+  return outcomes;
+}
+
+function* wakeUsageLimitWaitsSteps(q: Q, agent: string, now: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ runAt: now })
+      .where(
+        and(
+          eq(job.status, "pending"),
+          inArray(job.queue, [JOB_KIND.resume, JOB_KIND.reverify]),
+          eq(jsonField(q, job.payload, "usageLimitAgent"), agent),
+          gt(job.runAt, now),
+        ),
+      ),
+  );
 }
 
 /** When to look again at the quota limit a command's result recorded. */

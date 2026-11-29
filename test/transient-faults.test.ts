@@ -13,6 +13,7 @@ import {
   ReviewerModelConflict,
   RunnerCapacityWait,
   RunnerSlotsBusyError,
+  USAGE_LIMIT_RETRY_MS,
   UserFacingError,
   systemClock,
 } from "../src/core";
@@ -162,6 +163,24 @@ test("an agent usage limit waits for its reset without spending retries or faili
   expect(result.states, result.detail).not.toContain("failed");
   expect(result.events, result.detail).toContain("deferred");
   expect(result.events, result.detail).not.toContain("lease_expired");
+}, 90_000);
+
+test("a usage limit days away is rechecked every 15 minutes and posts one notice", async () => {
+  const clock = new FakeClock(Date.now());
+  const DAYS = 3 * 24 * 60 * 60_000;
+  const result = await runWithFault({
+    error: () => new UsageLimitPause("claude", clock.now() + DAYS, clock.now() + DAYS, null),
+    times: 3,
+    clock,
+  });
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.waits.length, result.detail).toBeGreaterThanOrEqual(3);
+  for (const wait of result.waits)
+    expect(wait.delayMs, result.detail).toBeLessThanOrEqual(USAGE_LIMIT_RETRY_MS);
+  expect(
+    result.thoughts.filter((body) => body.includes("usage limit reached")),
+    result.detail,
+  ).toHaveLength(1);
 }, 90_000);
 
 test("a helper that finds every runner slot busy waits without spending retries or failing the task", async () => {
