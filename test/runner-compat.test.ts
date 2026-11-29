@@ -34,15 +34,9 @@ test("every runner event type is sampled with every field its schema allows, and
   const samples = eventSamples(RunnerEventSchema as never) as { type: string }[];
   expect(new Set(samples.map((sample) => sample.type)).size).toBe(RunnerEventSchema.options.length);
   for (const sample of samples) expect(RunnerEventSchema.safeParse(sample).success).toBe(true);
-  expect(samples).toContainEqual(
-    expect.objectContaining({
-      type: "closeout",
-      progress: expect.objectContaining({
-        type: "finished",
-        testSelection: expect.objectContaining({ head: "a".repeat(40), selectedBy: "direct" }),
-      }),
-    }),
-  );
+  const sent = samples.map((sample) => JSON.stringify(sample));
+  expect(sent).toContainEqual(expect.stringMatching(/"head":"a{40}","selectedBy":"direct"/));
+  expect(sent).toContainEqual(expect.stringMatching(/"options":\["a+",\{"label":"a+","value"/));
 });
 
 test("a rejected event field fails naming the field and both revisions", () => {
@@ -55,13 +49,17 @@ test("a rejected event field fails naming the field and both revisions", () => {
       credentialDelivered: true,
       issueVmError: null,
       issueVmBodies: [],
-      eventRefusals: ["closeout event: event.progress.testSelection.head"],
+      eventRefusals: [
+        "rejected fields of the closeout event: event.progress.testSelection.head",
+        "did not take the preview event: Error: Runner request failed with HTTP 403.",
+      ],
       unsampledEvents: ["preview"],
     },
     { paws: "49123a944", runner: "v0.1.111" },
   );
   expect(failures).toEqual([
-    "Paws 49123a944 rejected fields of runner v0.1.111's closeout event: event.progress.testSelection.head",
+    "Paws 49123a944 rejected fields of the closeout event: event.progress.testSelection.head, runner v0.1.111",
+    "Paws 49123a944 did not take the preview event: Error: Runner request failed with HTTP 403., runner v0.1.111",
     "The check could not build a preview event.",
   ]);
 });

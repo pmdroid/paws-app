@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 
 type Paws = {
@@ -146,16 +147,11 @@ function everyHostField(runner: Runner, sampled: Record<string, unknown>) {
 const LEAVES: unknown[] = [
   "a".repeat(40),
   "a".repeat(64),
-  "fixture/repository",
-  "01JVM00000000000000000000A",
   "00000000-0000-4000-8000-000000000000",
   "text/plain",
   "paws-preview-a-1",
   "https://paws-preview-a-1.example.invalid/",
-  "/a",
-  "a",
   1,
-  1024,
   true,
   null,
 ];
@@ -192,14 +188,15 @@ export function eventSamples(schema: Schema, depth = 0): unknown[] {
       return Object.values(def.entries);
     case "union":
       return def.options.flatMap((option) => eventSamples(option, depth + 1));
-    case "array":
-      return eventSamples(def.element, depth + 1)
-        .slice(0, 1)
-        .map((value) => [value]);
-    case "record":
-      return eventSamples(def.valueType, depth + 1)
-        .slice(0, 1)
-        .map((value) => ({ a: value }));
+    case "array": {
+      const values = eventSamples(def.element, depth + 1);
+      return schema.safeParse(values).success ? [values] : values.map((value) => [value]);
+    }
+    case "record": {
+      const values = eventSamples(def.valueType, depth + 1);
+      const record = Object.fromEntries(values.map((value, index) => [`a${index}`, value]));
+      return schema.safeParse(record).success ? [record] : values.map((value) => ({ a: value }));
+    }
     case "object": {
       const shape = def.shape;
       const fields = Object.entries(shape).map(
@@ -376,7 +373,7 @@ export async function checkRunnerCompatibility(options: {
     const eventRefusals: string[] = [];
     for (const [index, event] of events.entries()) {
       const before = logged.length;
-      await daemon
+      const failure = await daemon
         .sendEvent(
           {
             runId: "01JVM00000000000000000000B",
@@ -386,10 +383,16 @@ export async function checkRunnerCompatibility(options: {
           } as never,
           "a".repeat(43),
         )
-        .catch(() => null);
-      for (const line of logged.slice(before))
-        if (line.includes("/v1/events answered") && line.includes("rejected fields:"))
-          eventRefusals.push(`${event.type} event:${line.split("rejected fields:")[1]}`);
+        .then(
+          () => null,
+          (error: { status?: number }) => (error.status === 409 ? null : String(error)),
+        );
+      const fields = logged
+        .slice(before)
+        .find((line) => /\/v1\/events answered .*rejected fields:/.test(line))
+        ?.split("rejected fields:")[1];
+      if (fields) eventRefusals.push(`rejected fields of the ${event.type} event:${fields}`);
+      else if (failure) eventRefusals.push(`did not take the ${event.type} event: ${failure}`);
     }
     return {
       eventRefusals: [...new Set(eventRefusals)],
@@ -416,8 +419,7 @@ export function compatibilityFailures(
 ): string[] {
   return [
     ...report.eventRefusals.map(
-      (refusal) =>
-        `Paws ${revisions.paws} rejected fields of runner ${revisions.runner}'s ${refusal}`,
+      (refusal) => `Paws ${revisions.paws} ${refusal}, runner ${revisions.runner}`,
     ),
     ...report.unsampledEvents.map((type) => `The check could not build a ${type} event.`),
     ...report.refusals,
@@ -437,21 +439,17 @@ async function revision(ref: string) {
 }
 
 async function main(args: string[]) {
-  const options = new Map<string, string>();
-  for (let index = 0; index < args.length; index += 2) options.set(args[index]!, args[index + 1]!);
-  const pawsRef = options.get("--paws-ref");
-  const runnerRef = options.get("--runner-ref") ?? ".";
-  if (
-    !pawsRef ||
-    args.length % 2 ||
-    [...options.keys()].some((key) => !["--paws-ref", "--runner-ref"].includes(key))
-  ) {
+  const { values } = parseArgs({
+    args,
+    options: { "paws-ref": { type: "string" }, "runner-ref": { type: "string", default: "." } },
+  });
+  if (!values["paws-ref"]) {
     console.error("Usage: bun scripts/runner-compat.ts --paws-ref <sha> [--runner-ref <ref>]");
     return 2;
   }
   const minimum = `v${MINIMUM_RUNNER_VERSION.join(".")}`;
   const pairs = [
-    { paws: pawsRef, runner: runnerRef },
+    { paws: values["paws-ref"], runner: values["runner-ref"] },
     { paws: ".", runner: minimum },
   ];
   const root = mkdtempSync(join(tmpdir(), "paws-runner-compat-"));

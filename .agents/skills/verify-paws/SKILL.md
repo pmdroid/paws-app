@@ -63,7 +63,7 @@ Promote a runner release only after the compatibility check passes against the P
 bun --no-env-file scripts/runner-compat.ts --paws-ref <deployed-sha> --runner-ref v<release>
 ```
 
-It pairs the runner with a Paws built at `--paws-ref`, sends every runner event type with every field the runner's schema allows, including Closeout test-selection progress, and fails on any field Paws rejects, naming the field and both revisions. If it fails, deploy a Paws that accepts the fields first. Don't loosen `/v1/events` validation.
+It pairs the runner with a Paws built at `--paws-ref`, sends every runner event type with every field the runner's schema allows, including Closeout test-selection progress, and fails on any field Paws rejects, naming the field and both revisions. The `runner release` workflow runs it against the `PAWS_DEPLOYED_REVISION` repository variable, so update that variable whenever a Paws deploy changes the revision. If it fails, deploy a Paws that accepts the fields first. Don't loosen `/v1/events` validation.
 
 ## Local integration audit
 

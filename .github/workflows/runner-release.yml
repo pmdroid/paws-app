@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       paws_ref:
-        description: Paws revision (sha) deployed, or about to be deployed, that the runner must work with; defaults to the newest main pull request the release notes name
+        description: Paws revision (sha) deployed, or about to be deployed, that the runner must work with; defaults to the PAWS_DEPLOYED_REVISION repository variable
         type: string
         default: ""
 
@@ -78,7 +78,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,27 +88,17 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - name: Choose the deployed Paws ref
+      - name: Choose the deployed Paws revision
         env:
-          GH_TOKEN: ${{ github.token }}
-          PAWS_REF: ${{ inputs.paws_ref }}
-          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          PAWS_REF: ${{ inputs.paws_ref || vars.PAWS_DEPLOYED_REVISION }}
         run: |
           set -euo pipefail
-          ref="$PAWS_REF"
-          if [ -z "$ref" ]; then
-            notes=$(gh release view "$RELEASE_TAG" --repo pmdroid/paws-app --json body --jq .body || true)
-            for number in $(grep -oE '#[0-9]+' <<<"$notes" | tr -d '#' | sort -rnu || true); do
-              ref=$(gh api "repos/pmdroid/paws-app/pulls/$number" --jq 'select(.merged_at != null and .base.ref == "main") | .merge_commit_sha' || true)
-              if [ -n "$ref" ]; then break; fi
-            done
+          if [ -z "$PAWS_REF" ]; then
+            echo "::error::Set the PAWS_DEPLOYED_REVISION repository variable to the Paws revision that is deployed, or about to be deployed, or run this workflow with paws_ref."
+            exit 1
           fi
-          if [ -z "$ref" ]; then
-            ref=$(git tag --list 'v*' --sort=-v:refname | grep -vxF "$RELEASE_TAG" | head -n 1)
-          fi
-          test -n "$ref"
-          echo "Deployed Paws: $ref"
-          echo "DEPLOYED_PAWS=$ref" >> "$GITHUB_ENV"
+          echo "Deployed Paws: $PAWS_REF"
+          echo "DEPLOYED_PAWS=$PAWS_REF" >> "$GITHUB_ENV"
       - run: bun scripts/runner-compat.ts --paws-ref "$DEPLOYED_PAWS"
 
   build:
