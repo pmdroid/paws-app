@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, lt } from "drizzle-orm";
 import type { Q } from "./db";
 import { ACCOUNT_RESET_SLACK_MS, wakeUsageLimitWaitsSteps } from "./agent-account-health";
 import type { RunnerAgentLimit } from "./runners";
@@ -59,16 +59,18 @@ export function* saveProviderUsageSteps(
     nextCheckAt,
     limitsJson: JSON.stringify({ limits, observedAt: now, stale: false }),
   };
-  yield* q.exec(
+  const applied = yield* q.one(
     q.orm
       .insert(h)
       .values(values)
       .onConflictDoUpdate({
         target: [h.kind, h.scopeId, h.model],
         set: values,
-      }),
+        setWhere: lt(h.observedAt, now),
+      })
+      .returning({ scopeId: h.scopeId }),
   );
-  if (previous?.state === "exhausted" && state === "ok")
+  if (applied && previous?.state === "exhausted" && state === "ok")
     yield* wakeUsageLimitWaitsSteps(q, account.agent, now);
 }
 
@@ -79,7 +81,25 @@ export function* staleProviderUsageSteps(
   now: number,
 ) {
   const previous = yield* providerUsageSteps(q, account.id);
-  if (!previous?.limitsJson) yield* saveProviderUsageSteps(q, account, [], now);
+  if (!previous)
+    yield* q.exec(
+      q.orm
+        .insert(q.t.agentAccountHealth)
+        .values({
+          kind: "quota",
+          scope: "account",
+          scopeId: account.id,
+          model: "",
+          workspaceId: account.workspaceId,
+          agent: account.agent,
+          state: "ok",
+          source: "login_check",
+          sourceId: "provider-usage",
+          observedAt: 0,
+          updatedAt: now,
+        })
+        .onConflictDoNothing(),
+    );
   const h = q.t.agentAccountHealth;
   yield* q.exec(
     q.orm

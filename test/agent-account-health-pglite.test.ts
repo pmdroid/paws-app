@@ -10,6 +10,7 @@ import {
   recordAccountObservationSteps,
   resumeAccountHealthNowSteps,
   saveProviderUsageSteps,
+  staleProviderUsageSteps,
   type AccountObservation,
   type Db,
 } from "../src/db";
@@ -182,6 +183,15 @@ describePglite((connect) => {
     const health = () => db.run((q) => bindingAccountHealthSteps(q, "A-R1"));
     const original = await health();
     const account = { id: "A", workspaceId: "acme", agent: "claude" };
+    await db.transaction((q) => staleProviderUsageSteps(q, account, "unavailable", NOW + 1));
+    const stale = (await health())[0]!;
+    expect({ ...stale, limitsJson: null }).toEqual(original[0]!);
+    expect(JSON.parse(stale.limitsJson!)).toMatchObject({
+      stale: true,
+      unavailable: "unavailable",
+    });
+    expect((await listJobs(db)).find((j) => j.id === job)?.runAt).toBe(NOW + USAGE_LIMIT_RETRY_MS);
+    original[0] = stale;
     const limits = [{ window: "Weekly", usedPercent: 0, resetsAt: null }];
     await db.transaction((q) => saveProviderUsageSteps(q, account, limits, NOW - 1));
     expect(await health()).toEqual(original);
