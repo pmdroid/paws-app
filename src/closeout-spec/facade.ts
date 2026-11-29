@@ -57,6 +57,7 @@ import { withRetryLock } from "./run/lock";
 import type { CloseoutProgress } from "./run/progress";
 import { runCloseoutCommands, type CloseoutCommandPort } from "./run/run";
 import { withSince, type SinceRun } from "./since";
+import { planTestSelection } from "./tests";
 import {
   SPEC_VERSION,
   type CandidateIdentity,
@@ -480,6 +481,33 @@ export async function ciMappings(
       ? [{ id: item.id, ci: item.ci }]
       : [],
   );
+}
+
+const BROAD_TEST_FILES = 120;
+
+export async function broadTestCheck(input: {
+  repo: string;
+  base: string;
+  head: string;
+  home?: string;
+  policyRoot?: string;
+}): Promise<string | null> {
+  const loaded = await loadOrigin(input.repo, input.home, input.policyRoot);
+  if (!loaded.ok) return null;
+  for (const item of loaded.policy.items) {
+    if (item.kind !== "command" || "supported" in item || item.gate !== "beforePR") continue;
+    if (item.ci === undefined || item.select === undefined) continue;
+    const selection = await planTestSelection({
+      item: { ...item, select: item.select },
+      cwd: input.repo,
+      base: input.base,
+      head: input.head,
+      env: scrubCommandEnv(),
+    });
+    if (selection?.mode === "full" || (selection?.targets.length ?? 0) > BROAD_TEST_FILES)
+      return item.id;
+  }
+  return null;
 }
 
 /**

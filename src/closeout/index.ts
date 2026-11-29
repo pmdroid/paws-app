@@ -14,6 +14,7 @@ export {
   type PolicyDigests,
 } from "../closeout-spec";
 export {
+  broadTestCheck,
   ciMappings,
   fixAttemptLimit,
   fixesLeft,
