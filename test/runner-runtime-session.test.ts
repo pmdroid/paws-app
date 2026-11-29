@@ -146,7 +146,7 @@ async function fixture(
   /** The session bundle the job carried to the worker, read when the worker starts. */
   let carried: Buffer | null | undefined;
   /** What Paws streams for a session read; tests set it. */
-  const served: { bytes?: Buffer; header?: string; fail?: boolean } = {};
+  const served: { bytes?: Buffer; header?: string; fail?: boolean; refuseOnce?: boolean } = {};
   const reads: unknown[] = [];
   const errors: string[] = [];
   const agents = {
@@ -247,6 +247,10 @@ async function fixture(
         },
         async readSession(runId, read, _token, output, maxBytes) {
           reads.push({ runId, ...read, maxBytes });
+          if (served.refuseOnce) {
+            served.refuseOnce = false;
+            throw new RunnerRequestError(403, "POST", "/session/read");
+          }
           const bytes = served.bytes ?? Buffer.alloc(0);
           writeSync(output, bytes.subarray(0, served.fail ? bytes.length >> 1 : bytes.length));
           if (served.fail) throw new RunnerRequestError(503, "POST", "/session/read");
@@ -579,6 +583,33 @@ test.skipIf(!linux)(
       expect(context.carried()?.equals(bundle)).toBe(true);
       // The download is removed once the job holds its copy.
       expect(context.repositories().filter((name) => name.startsWith("session-"))).toEqual([]);
+    } finally {
+      await runtime.stop();
+      context.cleanup();
+    }
+  },
+);
+
+test.skipIf(!linux)(
+  "a session download refused once for its grant restores the session with a new grant",
+  async () => {
+    const context = await fixture({ claudeVersion: "2.1.7" });
+    const bundle = randomBytes(700_000);
+    Object.assign(context.served, { bytes: bundle, refuseOnce: true });
+    context.command.resumeSessionId = "claude-session";
+    context.command.restoreSession = {
+      generation: 2,
+      agent: "claude",
+      agentVersion: "2.1.7",
+      sessionId: "claude-session",
+      sha256: sha(bundle),
+      sizeBytes: bundle.length,
+    };
+    const runtime = await context.open();
+    try {
+      await context.drive(runtime, () => context.started() !== "");
+      expect(context.reads).toHaveLength(2);
+      expect(context.carried()?.equals(bundle)).toBe(true);
     } finally {
       await runtime.stop();
       context.cleanup();
