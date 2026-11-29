@@ -148,6 +148,7 @@ export function createStorageDisk() {
   let busy = false;
   let message = "";
   let failed = false;
+  let diskError = "";
   let generation = 0;
   let polls = 0;
 
@@ -269,14 +270,33 @@ export function createStorageDisk() {
     return `<p class="checkout-note warn" role="status">/tmp is more than 80% full on ${full.map((entry) => `${esc(entry.name)} (${percent(entry.fs!)}%)`).join(", ")}.${temporary}</p>`;
   };
 
+  const machineList = () => [
+    { id: SERVER, name: "Paws server" },
+    ...(usage?.runners ?? []).map((runner) => ({ id: runner.machine, name: runner.name })),
+  ];
+
+  const rulesSummary = () => {
+    if (!rules) return "";
+    const names = rules.schedule.machines.map(
+      (id) => machineList().find((machine) => machine.id === id)?.name ?? id,
+    );
+    const deletes = [
+      ...(rules.categories.temporary.enabled
+        ? [`temporary files older than ${rules.categories.temporary.olderThanHours} hours`]
+        : []),
+      ...(rules.categories.closeout_logs.enabled ? ["Closeout logs past retention"] : []),
+    ];
+    const schedule = rules.schedule.enabled
+      ? `Daily at ${rules.schedule.timeUtc} UTC on ${names.join(", ") || "no machines"}`
+      : "No daily cleanup";
+    return `<p id="cleanup-summary">${esc(schedule)} · ${esc(deletes.length ? `Deletes ${deletes.join(" and ")}` : "Deletes nothing")}</p>`;
+  };
+
   const rulesForm = () => {
     if (!draft) return "";
-    const machines = [
-      { id: SERVER, name: "Paws server" },
-      ...(usage?.runners ?? []).map((runner) => ({ id: runner.machine, name: runner.name })),
-    ];
+    const machines = machineList();
     const off = busy ? " disabled" : "";
-    return `<form id="cleanup-form" class="col"><label class="settings-inherit"><input type="checkbox" id="cleanup-enabled" name="cleanup-enabled"${draft.schedule.enabled ? " checked" : ""}${off}> Clean up every day</label>
+    return `${rulesSummary()}<details id="cleanup-rules"><summary class="btn">Edit rules</summary><form id="cleanup-form" class="col"><label class="settings-inherit"><input type="checkbox" id="cleanup-enabled" name="cleanup-enabled"${draft.schedule.enabled ? " checked" : ""}${off}> Clean up every day</label>
       <div class="settings-field"><label for="cleanup-time">Time (UTC)</label><input id="cleanup-time" name="cleanup-time" type="time" required value="${esc(draft.schedule.timeUtc)}"${off}></div>
       <fieldset class="col"><legend>Machines</legend>${machines.map((machine, index) => `<label class="settings-inherit"><input type="checkbox" id="cleanup-machine-${index}" name="cleanup-machine" value="${esc(machine.id)}"${draft!.schedule.machines.includes(machine.id) ? " checked" : ""}${off}> ${esc(machine.name)}</label>`).join("")}</fieldset>
       <div class="overflow-x-auto [&_td]:[overflow-wrap:normal]"><table class="run-table"><thead><tr><th>Delete</th><th>Age</th></tr></thead><tbody>
@@ -284,7 +304,7 @@ export function createStorageDisk() {
       <tr><td><label class="settings-inherit"><input type="checkbox" id="cleanup-closeout" name="cleanup-closeout"${draft.categories.closeout_logs.enabled ? " checked" : ""}${off}> Closeout logs</label></td><td>After the Closeout log retention above</td></tr>
       </tbody></table></div>
       <h3>Never deleted</h3><ul>${NEVER_DELETED.map((entry) => `<li>${entry}</li>`).join("")}</ul>
-      <div class="settings-actions"><button class="btn primary" type="submit"${off}>Save rules</button><button class="btn" type="button" data-disk="preview-rules"${off}>Preview with these rules</button></div></form>`;
+      <div class="settings-actions"><button class="btn primary" type="submit"${off}>Save rules</button><button class="btn" type="button" data-disk="preview-rules"${off}>Preview with these rules</button></div></form></details>`;
   };
 
   const historyTable = () => {
@@ -295,7 +315,8 @@ export function createStorageDisk() {
       if (!open) return summary;
       return `${summary}<tr><td colspan="5"><div class="col"><h4>Deleted</h4>${run.deleted.length ? preCategory(run.deleted) : '<p class="sub">None</p>'}<h4>Skipped</h4>${run.skipped.length ? preCategory(run.skipped) : '<p class="sub">None</p>'}</div></td></tr>`;
     });
-    return `<div class="overflow-x-auto [&_td]:[overflow-wrap:normal] [&_th]:whitespace-nowrap"><table class="run-table"><thead><tr><th>Started</th><th>By</th><th>Freed</th><th>Result</th><th><span class="sr-only">Items</span></th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+    const last = history[0]!;
+    return `<p id="cleanup-last">Last cleanup ${when(last.startedAt)} by ${esc(last.actor)}, freed ${bytes(last.freedBytes)}${last.error ? ", failed" : last.finishedAt === null ? ", running" : ""}</p><details id="cleanup-history"><summary class="btn">Show history</summary><div class="overflow-x-auto [&_td]:[overflow-wrap:normal] [&_th]:whitespace-nowrap"><table class="run-table"><thead><tr><th>Started</th><th>By</th><th>Freed</th><th>Result</th><th><span class="sr-only">Items</span></th></tr></thead><tbody>${rows.join("")}</tbody></table></div></details>`;
   };
 
   const dialog = () => {
@@ -328,9 +349,8 @@ export function createStorageDisk() {
     const off = busy || !engine ? " disabled" : "";
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label col"><h2>Disk use</h2><p class="sub">What Paws keeps on the server and each runner.</p><div class="row"><button class="btn" type="button" data-disk="refresh-all"${off}>Refresh all</button><button class="btn" type="button" data-disk="preview"${off}>Preview cleanup</button></div></div><div class="col">${message ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>` : ""}${warning()}${machineCards(now)}</div></section>
-      <section class="settings-section"><div class="settings-label"><h2>Cleanup schedule and rules</h2><p class="sub">What a cleanup deletes and when the daily cleanup runs.</p></div><div class="col">${rulesForm()}</div></section>
-      <section class="settings-section"><div class="settings-label"><h2>Cleanup history</h2><p class="sub">The latest 20 cleanups.</p></div><div class="col">${historyTable()}</div></section>${dialog()}`,
+      `<section class="settings-section"><div class="settings-label col"><h2>Disk use</h2><div class="row"><button class="btn" type="button" data-disk="refresh-all"${off}>Refresh all</button><button class="btn" type="button" data-disk="preview"${off}>Preview cleanup</button></div></div><div class="col">${message ? `<p class="settings-message${failed ? " err" : ""}" role="${failed ? "alert" : "status"}">${esc(message)}</p>` : ""}${diskError && !usage ? `<p class="settings-message err" role="alert">Could not read disk use: ${esc(diskError)}</p>` : ""}${warning()}${machineCards(now)}</div></section>
+      <section class="settings-section"><div class="settings-label"><h2>Cleanup</h2></div><div class="col"><div class="col">${rulesForm()}</div><div class="col">${engine && (rules || history.length) ? historyTable() : ""}</div></div></section>${dialog()}`,
     );
     const open = root.querySelector<HTMLDialogElement>("#cleanup-preview");
     if (open) {
@@ -370,6 +390,7 @@ export function createStorageDisk() {
 
   const loadUsage = async () => {
     usage = await call<Usage>("/api/settings/storage-usage");
+    diskError = "";
   };
 
   const poll = () => {
@@ -392,7 +413,10 @@ export function createStorageDisk() {
   const load = () =>
     act(async () => {
       const [read, saved, past] = await Promise.all([
-        call<Usage>("/api/settings/storage-usage"),
+        call<Usage>("/api/settings/storage-usage").catch((cause: unknown) => {
+          diskError = cause instanceof Error ? cause.message : "Request failed.";
+          return null;
+        }),
         call<Rules>("/api/settings/storage-cleanup"),
         call<Cleanup[]>("/api/settings/storage-cleanup/history"),
       ]);
@@ -520,6 +544,7 @@ export function createStorageDisk() {
       generation++;
       busy = false;
       usage = rules = draft = background = preview = null;
+      diskError = "";
       history = [];
       opened = new Set();
       message = "";

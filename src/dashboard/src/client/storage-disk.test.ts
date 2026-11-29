@@ -155,3 +155,69 @@ test("shows every machine, previews and runs a cleanup, and opens history", asyn
     await window.happyDOM.close();
   }
 });
+
+test("a failed disk read keeps the cleanup rules, and an expired preview offers Preview again", async () => {
+  const window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/storage" });
+  window.HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  const globals = ["window", "document", "Element", "HTMLElement", "Event"] as const;
+  const saved = globals.map((name) => globalThis[name]);
+  const realFetch = globalThis.fetch;
+  let previews = 0;
+  try {
+    for (const name of globals)
+      (globalThis as Record<string, unknown>)[name] =
+        name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+    globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/storage-usage"))
+        return Response.json({ error: "Disk scan unavailable" }, { status: 503 });
+      if (path.endsWith("/storage-cleanup") && (init?.method ?? "GET") === "GET")
+        return Response.json({
+          schedule: { enabled: true, timeUtc: "03:00", machines: ["server"] },
+          categories: {
+            temporary: { enabled: true, olderThanHours: 24 },
+            closeout_logs: { enabled: false },
+          },
+        });
+      if (path.endsWith("/history")) return Response.json([]);
+      if (path.endsWith("/preview")) {
+        previews++;
+        return Response.json({ id: `p${previews}`, expiresAt: 0, items: [], kept: [] });
+      }
+      return Response.json({ error: "unexpected" }, { status: 500 });
+    }) as typeof fetch;
+    const root = window.document.createElement("div") as unknown as HTMLElement;
+    window.document.body.appendChild(root as never);
+    createStorageDisk().mount(root, "http://127.0.0.1:8787");
+    await settleReactWork();
+    await settleReactWork();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not read disk use: Disk scan unavailable",
+    );
+    expect(root.querySelector("#cleanup-summary")?.textContent).toBe(
+      "Daily at 03:00 UTC on Paws server · Deletes temporary files older than 24 hours",
+    );
+    expect(root.querySelector<HTMLDetailsElement>("#cleanup-rules")?.open).toBe(false);
+    expect(root.querySelector<HTMLInputElement>("#cleanup-hours")?.disabled).toBe(false);
+    expect(root.textContent).toContain("No cleanups yet.");
+    const button = (name: string) =>
+      [...root.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === name)!;
+    button("Preview cleanup").click();
+    await settleReactWork();
+    expect(root.querySelector("dialog")?.textContent).toContain("This preview expired.");
+    const before = previews;
+    button("Preview again").click();
+    await settleReactWork();
+    expect(previews).toBe(before + 1);
+    expect(root.querySelector("dialog")?.textContent).toContain("Preview expired");
+  } finally {
+    await settleReactWork();
+    globalThis.fetch = realFetch;
+    globals.forEach((name, index) => {
+      (globalThis as Record<string, unknown>)[name] = saved[index];
+    });
+    await window.happyDOM.close();
+  }
+});
