@@ -318,3 +318,78 @@ test("a focus with since runs the listed check's since argv when the digest matc
   });
   expect(await ranArgv(root, focus)).toEqual({ test: ["true", "all"], lint: ["true"] });
 });
+
+test("an exhausted setup step defers the checks that wait on it", async () => {
+  const root = repo();
+  lintPolicy(root);
+  write(root, "setup-broken", "1\n");
+  const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
+  await session.run("install");
+  write(root, "setup-broken", "2\n");
+  await session.run("install");
+  const report = JSON.parse(await session.report()) as Report;
+  expect(Object.fromEntries(report.required.map((item) => [item.id, item.status]))).toEqual({
+    install: "exhausted",
+    lint: "deferred",
+    test: "deferred",
+  });
+  expect(report.pending).toEqual([]);
+});
+
+test("a test plan problem fails the check without running the unselected command", async () => {
+  const root = repo();
+  write(
+    root,
+    ".agents/closeout.yaml",
+    [
+      'specVersion: "0.1"',
+      "items:",
+      "  - id: test",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["bun", "test"]',
+      "    select:",
+      "      runner: bun",
+      "      always: [test/gone.test.ts]",
+      "    timeoutSeconds: 30",
+    ].join("\n") + "\n",
+  );
+  const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
+  const answer = await session.run("test");
+  expect(answer).toContain("select.always names test/gone.test.ts");
+  const report = JSON.parse(await session.report()) as {
+    required: { result: { stdout: string; stderr: string; timedOut: boolean } }[];
+  };
+  const { result } = report.required[0]!;
+  expect(result).toMatchObject({ stdout: "", stderr: "", timedOut: false, exitCode: 1 });
+});
+
+test("trimming a long report keeps the recorded output for the next report", async () => {
+  const root = repo();
+  const loud = (id: string) =>
+    [
+      `  - id: ${id}`,
+      "    kind: command",
+      "    gate: beforePR",
+      `    exec: ["sh", "-c", "head -c 30000 /dev/zero | tr '\\\\0' x"]`,
+      "    timeoutSeconds: 30",
+      `    paths: ["services/${id}/**"]`,
+    ].join("\n");
+  write(
+    root,
+    ".agents/closeout.yaml",
+    ['specVersion: "0.1"', "items:", loud("a"), loud("b"), loud("c")].join("\n") + "\n",
+  );
+  for (const id of ["a", "b", "c"]) write(root, `services/${id}/main.ts`, `${id}1\n`);
+  const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
+  for (const id of ["a", "b", "c"]) expect(await session.run(id)).toBe(`${id} passed.`);
+  type Long = { required: { id: string; result?: { stdout: string; truncated: boolean } }[] };
+  const long = JSON.parse(await session.report()) as Long;
+  expect(long.required.some((item) => (item.result?.stdout.length ?? 0) < 24_000)).toBe(true);
+  write(root, "services/c/main.ts", "c2\n");
+  const short = JSON.parse(await session.report()) as Long;
+  const stdout = Object.fromEntries(
+    short.required.map((item) => [item.id, item.result?.stdout.length]),
+  );
+  expect(stdout).toEqual({ a: 24_000, b: 24_000, c: undefined });
+});
