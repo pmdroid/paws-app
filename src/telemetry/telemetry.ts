@@ -90,6 +90,19 @@ function tracked<T extends object>(
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const exportMessage = (error: unknown, headerValue: string | null) => {
+  const data = (error as { data?: unknown } | null)?.data;
+  if (typeof data !== "string") return message(error);
+  const secrets = headerValue ? [headerValue, ...headerValue.split(/\s+/)] : [];
+  const body = secrets
+    .map((secret) => secret.replace(/\s+/g, " ").trim())
+    .filter((secret) => secret.length > 0)
+    .sort((a, b) => b.length - a.length)
+    .reduce((text, secret) => text.replaceAll(secret, "[redacted]"), data.replace(/\s+/g, " "))
+    .trim()
+    .slice(0, 300);
+  return body ? `${message(error)}: ${body}` : message(error);
+};
 
 type Active = {
   settings: TelemetrySettings;
@@ -141,7 +154,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     const since = now() - HOUR_MS;
     failures[signal] = failures[signal].filter((at) => at > since).slice(-10_000);
   };
-  const record = (signal: TelemetrySignal) => (result: ExportResult) => {
+  const record = (signal: TelemetrySignal, header: string | null) => (result: ExportResult) => {
     if (result.code === ExportResultCode.SUCCESS) {
       lastExportAt[signal] = now();
       return;
@@ -151,7 +164,9 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     countFailure(signal);
     if (now() - journaledAt[signal] < JOURNAL_EVERY_MS) return;
     journaledAt[signal] = now();
-    journal(`OTLP ${signal} export failed: ${message(result.error ?? "unknown error")}`);
+    journal(
+      `OTLP ${signal} export failed: ${exportMessage(result.error ?? "unknown error", header)}`,
+    );
   };
 
   const resource = (settings: TelemetrySettings) =>
@@ -198,7 +213,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       );
       const reader = new PeriodicExportingMetricReader({
         metricProducers: [minutes.producer],
-        exporter: tracked(set.metrics(exporterConfig), record("metrics"), shut),
+        exporter: tracked(set.metrics(exporterConfig), record("metrics", headerValue), shut),
         exportIntervalMillis: settings.metrics.intervalMinutes * 60_000,
         exportTimeoutMillis: EXPORT_TIMEOUT_MS,
       });
@@ -208,7 +223,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       next.minutes = (rows) => (closed ? undefined : minutes.add(rows));
     }
     if (settings.alerts.enabled || settings.items.enabled) {
-      const exporter = tracked(set.logs(exporterConfig), record("logs"), shut);
+      const exporter = tracked(set.logs(exporterConfig), record("logs", headerValue), shut);
       const provider = new LoggerProvider({
         resource: res,
         processors: [
@@ -223,7 +238,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       next.logger = provider.getLogger("paws", options.version);
     }
     if (settings.alerts.enabled) {
-      const exporter = tracked(set.logs(exporterConfig), record("logs"), shut);
+      const exporter = tracked(set.logs(exporterConfig), record("logs", headerValue), shut);
       const captured: ReadableLogRecord[] = [];
       const logger = new LoggerProvider({
         resource: res,
@@ -248,7 +263,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       };
     }
     if (settings.traces.enabled) {
-      const exporter = tracked(set.traces(exporterConfig), record("traces"), shut);
+      const exporter = tracked(set.traces(exporterConfig), record("traces", headerValue), shut);
       const provider = new TracerProvider({
         resource: res,
         idGenerator,
@@ -347,7 +362,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       return {
         ok: false,
         status: typeof code === "number" ? code : null,
-        error: message(result?.error ?? "No metric was exported."),
+        error: exportMessage(result?.error ?? "No metric was exported.", headerValue),
       };
     },
     status() {
