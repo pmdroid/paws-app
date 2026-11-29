@@ -35,6 +35,8 @@ AGENT_REQUEST_LIMIT = 65_536
 # Inside each version folder: the packages its lockfile installed, with their sha512.
 AGENT_PACKAGE_RECORD = ".paws-packages.json"
 AGENT_POLL_SECONDS = 5
+CONFIGURE_OPERATION_ENV = "PAWS_RUNNER_CONFIGURE_OPERATION"
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
 def sync_directory(path):
@@ -720,21 +722,75 @@ def pending_configure():
     return STATE / "configure-pending.json"
 
 
+def operation_id():
+    value = time.time_ns() // 1_000_000 << 80 | int.from_bytes(os.urandom(10), "big")
+    return "".join(CROCKFORD[value >> shift & 31] for shift in range(125, -1, -5))
+
+
+@contextlib.contextmanager
+def lock_pending_configure():
+    root_directory(STATE, 0o700)
+    descriptor = os.open(STATE / "configure-pending.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def read_pending_configure():
+    try:
+        record = json.loads(release.read_regular(pending_configure(), 65536))
+    except FileNotFoundError:
+        return None
+    if not isinstance(record, dict) or record.get("docker") not in (None, "grant", "deny") or not isinstance(record.get("id", ""), str):
+        raise ValueError(f"Invalid pending runner configuration in {pending_configure()}")
+    return {"id": record.get("id"), "docker": record.get("docker") or ""}
+
+
+def applying_configure(environ=os.environ):
+    if CONFIGURE_OPERATION_ENV in environ:
+        return environ[CONFIGURE_OPERATION_ENV] or None
+    record = read_pending_configure()
+    if record is None or "DPKG_MAINTSCRIPT_NAME" not in environ and record["docker"] != environ.get(DOCKER_ACCESS_ENV, ""):
+        return ""
+    return record["id"]
+
+
+def clear_pending_configure(operation):
+    if not pending_configure().exists():
+        return
+    with lock_pending_configure():
+        record = read_pending_configure()
+        if record is not None and record["id"] == operation:
+            pending_configure().unlink()
+            sync_directory(STATE)
+
+
 def run_package_configure(env):
     subprocess.run(["/usr/bin/python3", "-I", "-B", str(pathlib.Path(__file__).with_name("deb-control.py")), "configure"], env=env, stdin=subprocess.DEVNULL, check=True)
 
 
 def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
-    while pending_configure().exists():
+    while (pending := read_pending_configure()) is not None:
         if active_executions():
             sleep(AGENT_POLL_SECONDS)
             continue
-        pending = json.loads(release.read_regular(pending_configure(), 65536))
-        run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending.get("docker") or ""})
+        run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending["docker"], CONFIGURE_OPERATION_ENV: pending["id"] or ""})
+        clear_pending_configure(pending["id"])
 
 
-def defer_configure(docker):
-    write_atomic(pending_configure(), json.dumps({"docker": docker}).encode(), 0o600)
+def agents_path_unit(artifact):
+    return read_member(artifact, release.inspect_archive(artifact), "deploy/linux/paws-runner-agents.path", 65536)
+
+
+def defer_configure(docker, version, unit):
+    write_atomic(asset_target("paws-runner-agents.path"), unit, 0o644)
+    release.command(["/usr/bin/systemctl", "daemon-reload"])
+    release.command(["/usr/bin/systemctl", "enable", "--", "paws-runner-agents.path"])
+    release.command(["/usr/bin/systemctl", "restart", "--", "paws-runner-agents.path"])
+    with lock_pending_configure():
+        write_atomic(pending_configure(), json.dumps({"id": operation_id(), "version": version, "docker": docker}).encode(), 0o600)
     release.command(["/usr/bin/systemctl", "start", "--no-block", "--", "paws-runner-agents.service"])
     return {"installed": False, "pending": True}
 

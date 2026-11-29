@@ -1883,6 +1883,7 @@ class RunnerUpgrade(unittest.TestCase):
             mock.patch.object(installer, "lock_install", lambda: os.open(self.state / "install.lock", os.O_RDWR | os.O_CREAT, 0o600)),
             mock.patch.object(installer, "lock_agents", lambda: os.open(self.state / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)),
             mock.patch.object(installer, "prerequisites", lambda: None),
+            mock.patch.object(installer, "asset_target", lambda name: self.root / "etc/systemd/system" / name),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.2.3", "platform": "linux-x64", "artifactSha256": "0" * 64}, self.artifact, "key")),
             mock.patch.object(installer.release, "verify_mise", lambda content, platform: None),
             mock.patch.object(installer.release, "command", self.systemctl),
@@ -1968,26 +1969,98 @@ class RunnerUpgrade(unittest.TestCase):
                 self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
                 agent_bin.rmdir() if agent_bin.is_dir() and not agent_bin.is_symlink() else agent_bin.unlink()
 
+    def apply(self, run, sleep=lambda seconds: None):
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches(lambda artifact: {"agents": {}}):
+                stack.enter_context(patch)
+            self.installer.apply_pending_configure(run, sleep)
+
+    def applying(self, environments, during=lambda: None):
+        def run(env):
+            environments.append(env[self.installer.DOCKER_ACCESS_ENV])
+            with mock.patch.dict(os.environ, env):
+                self.configure(lambda artifact: during() or {"agents": {}})
+        return run
+
     def test_configure_with_an_active_execution_finishes_and_applies_once_the_last_execution_ends(self):
         marker = self.state / "configure-pending.json"
         self.systemctl.active = b"paws-agent@01K00000000000000000000000.service loaded active running\n"
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
             self.assertEqual(self.configure(lambda artifact: {"agents": {}}), {"installed": False, "pending": True})
-        self.assertEqual(json.loads(marker.read_text()), {"docker": "grant"})
-        self.assertEqual(self.systemctl.calls[1:], [("start", "--no-block", "--", "paws-runner-agents.service")])
+        record = json.loads(marker.read_text())
+        self.assertRegex(record.pop("id"), "^[0-9A-HJKMNP-TV-Z]{26}$")
+        self.assertEqual(record, {"version": "1.2.3", "docker": "grant"})
+        self.assertEqual(self.systemctl.calls[1:], [("daemon-reload",), ("enable", "--", "paws-runner-agents.path"), ("restart", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
+        self.assertEqual((self.root / "etc/systemd/system/paws-runner-agents.path").read_bytes(), b"synthetic reviewed release file")
+        unit = pathlib.Path(sys.argv[1]).with_name("paws-runner-agents.path").read_text().splitlines()
+        self.assertIn(f"PathChanged={self.installer.pending_configure()}", unit)
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         environments = []
-        def run(env):
-            environments.append(env[self.installer.DOCKER_ACCESS_ENV])
-            with mock.patch.dict(os.environ, env):
-                self.configure(lambda artifact: {"agents": {}})
         def sleep(seconds):
             self.systemctl.active = b""
-        with mock.patch.object(self.installer, "STATE", self.state), mock.patch.object(self.installer.release, "command", self.systemctl):
-            self.installer.apply_pending_configure(run, sleep)
+        self.apply(self.applying(environments), sleep)
         self.assertEqual(environments, ["grant"])
         self.assertFalse(marker.exists())
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
+
+    def test_a_pending_configure_an_older_installer_wrote_is_applied(self):
+        (self.state / "configure-pending.json").write_text(json.dumps({"docker": "deny"}))
+        environments = []
+        self.apply(self.applying(environments))
+        self.assertEqual(environments, ["deny"])
+        self.assertFalse((self.state / "configure-pending.json").exists())
+        self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
+
+    def test_a_newer_pending_configure_written_during_an_apply_survives_its_cleanup_and_applies_next(self):
+        marker = self.state / "configure-pending.json"
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches(None):
+                stack.enter_context(patch)
+            self.installer.defer_configure("grant", "1.2.3", b"unit")
+        first = json.loads(marker.read_text())["id"]
+        newer = []
+        def during():
+            if not newer:
+                self.installer.defer_configure("deny", "1.2.4", b"unit")
+                newer.append(json.loads(marker.read_text())["id"])
+        environments = []
+        def run(env):
+            if not newer:
+                self.assertEqual(env[self.installer.CONFIGURE_OPERATION_ENV], first)
+                return self.applying(environments, during)(env)
+            self.assertEqual((env[self.installer.CONFIGURE_OPERATION_ENV], json.loads(marker.read_text())["version"]), (newer[0], "1.2.4"))
+            environments.append(env[self.installer.DOCKER_ACCESS_ENV])
+        self.apply(run)
+        self.assertEqual(environments, ["grant", "deny"])
+        self.assertFalse(marker.exists())
+
+    def test_a_configure_from_an_older_loop_claims_the_pending_record_only_for_its_docker_choice(self):
+        with mock.patch.object(self.installer, "STATE", self.state):
+            (self.state / "configure-pending.json").write_text(json.dumps({"id": "01K00000000000000000000001", "docker": "deny"}))
+            older_loop = {self.installer.DOCKER_ACCESS_ENV: "grant"}
+            self.assertEqual(self.installer.applying_configure(older_loop), "")
+            self.assertEqual(self.installer.applying_configure({self.installer.DOCKER_ACCESS_ENV: "deny"}), "01K00000000000000000000001")
+            self.assertEqual(self.installer.applying_configure({**older_loop, "DPKG_MAINTSCRIPT_NAME": "postinst"}), "01K00000000000000000000001")
+
+    def test_an_interrupted_pending_configure_write_leaves_the_previous_record_whole(self):
+        marker = self.state / "configure-pending.json"
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches(None):
+                stack.enter_context(patch)
+            self.installer.defer_configure("grant", "1.2.3", b"unit")
+            previous = marker.read_bytes()
+            replace = os.replace
+            def interrupted(source, target):
+                if pathlib.Path(target) == marker:
+                    raise KeyboardInterrupt
+                replace(source, target)
+            with mock.patch.object(self.installer.os, "replace", interrupted), self.assertRaises(KeyboardInterrupt):
+                self.installer.defer_configure("deny", "1.2.4", b"unit")
+            self.assertEqual(marker.read_bytes(), previous)
+            self.assertEqual(self.installer.read_pending_configure()["docker"], "grant")
+            self.installer.defer_configure("deny", "1.2.4", b"unit")
+        self.assertEqual({key: value for key, value in json.loads(marker.read_text()).items() if key != "id"}, {"version": "1.2.4", "docker": "deny"})
+        self.assertEqual(sorted(path.name for path in self.state.iterdir() if path.name.startswith(".paws-")), [])
 
     def test_an_execution_that_starts_before_the_stop_defers_configure_and_leaves_the_runner_running(self):
         def prepare_agents(artifact):
@@ -1996,8 +2069,8 @@ class RunnerUpgrade(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
             self.assertEqual(self.configure(prepare_agents), {"installed": False, "pending": True})
         self.assertNotIn("stop", self.systemctl.verbs())
-        self.assertEqual(self.systemctl.calls[-1], ("start", "--no-block", "--", "paws-runner-agents.service"))
-        self.assertEqual(json.loads((self.state / "configure-pending.json").read_text()), {"docker": "grant"})
+        self.assertEqual(self.systemctl.calls[-4:], [("daemon-reload",), ("enable", "--", "paws-runner-agents.path"), ("restart", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
+        self.assertEqual(json.loads((self.state / "configure-pending.json").read_text())["docker"], "grant")
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         self.assertFalse((self.state / "release.json").exists())
 
@@ -2014,8 +2087,7 @@ class RunnerUpgrade(unittest.TestCase):
         self.configure(lambda artifact: {"agents": {}})
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
         self.assertFalse((self.state / "configure-pending.json").exists())
-        with mock.patch.object(self.installer, "STATE", self.state):
-            self.installer.apply_pending_configure(lambda env: self.fail("nothing is pending"), lambda seconds: self.fail("nothing should wait"))
+        self.apply(lambda env: self.fail("nothing is pending"), lambda seconds: self.fail("nothing should wait"))
 
     def test_a_failing_agent_preparation_leaves_the_runner_running_on_its_release(self):
         def prepare_agents(artifact):
