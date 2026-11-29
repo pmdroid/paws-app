@@ -23,6 +23,7 @@ import {
   collectRetroDigest,
   redactRetroText,
   boundRetroTranscripts,
+  RETRO_PROMPT_DIGEST_CHARS,
   type RetroDigest,
   type RetroTranscriptReader,
 } from "./index";
@@ -218,6 +219,7 @@ function stepRow(
   command: string,
   ordinal: number,
   finishedAt: number,
+  extra: { durationMs?: number; attempt?: number; testSelection?: unknown } = {},
 ) {
   return q.orm.insert(q.t.closeoutStep).values({
     progressId,
@@ -225,10 +227,12 @@ function stepRow(
     kind: "command",
     state,
     command,
-    attempt: 1,
+    attempt: extra.attempt ?? 1,
     ordinal,
     exitCode: state === "failed" ? 1 : 0,
     finishedAt,
+    durationMs: extra.durationMs ?? null,
+    testSelection: extra.testSelection ?? null,
   });
 }
 
@@ -744,6 +748,265 @@ describe("evidence quality", () => {
     expect(redactRetroText("password=hunter22 Bearer abcdefghijklmnop")).toBe(
       "password=[redacted] Bearer [redacted]",
     );
+  });
+});
+
+describe("Closeout check timings", () => {
+  const selection = (mode: string, selected: number, reasons: string[]) =>
+    ({ mode, reasons, selected, base: "b" }) as const;
+  const stats = (step: string, runs: number, ms: (number | null)[], failures: number) => {
+    const [medianMs, p90Ms, totalMs] = ms as [number | null, number | null, number];
+    return { step, runs, medianMs, p90Ms, totalMs, timeouts: 0, failures };
+  };
+
+  test("a full and a 30-file test run give per-check stats and only the full one is broad", async () => {
+    const { db, root } = await world();
+    const full = await item(db, "PAS-1", { createdAt: at(0) });
+    const narrow = await item(db, "PAS-2", { createdAt: at(0) });
+    const reasons = ["scripts/ changed", "package.json changed", "a shared file changed", "more"];
+    await seed(
+      db,
+      (q) => progressRow(q, "p1", full, "h1", at(0, 1)),
+      (q) => progressRow(q, "p2", narrow, "h2", at(0, 1)),
+      (q) =>
+        stepRow(q, "p1", "test", "passed", "bun test", 1, at(0, 2), {
+          durationMs: 600_000,
+          testSelection: json(db, selection("full", 0, reasons)),
+        }),
+      (q) => stepRow(q, "p1", "lint", "passed", "bun lint", 2, at(0, 2), { durationMs: 1_000 }),
+      (q) =>
+        stepRow(q, "p2", "test", "failed", "bun test", 1, at(0, 3), {
+          durationMs: 60_000,
+          attempt: 2,
+          testSelection: json(db, selection("selected", 30, ["direct"])),
+        }),
+    );
+    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    expect(digest.version).toBe(3);
+    expect(digest.closeout!.windows).toEqual([
+      {
+        repository: REPO,
+        checks: [
+          stats("test", 2, [60_000, 600_000, 660_000], 1),
+          stats("lint", 1, [1_000, 1_000, 1_000], 0),
+        ],
+        broadTests: [
+          {
+            identifier: "PAS-1",
+            step: "test",
+            durationMs: 600_000,
+            selectionMode: "full",
+            selectedCount: 0,
+            reasons: reasons.slice(0, 3),
+          },
+        ],
+      },
+    ]);
+    expect(digest.counts.failedChecks.evidenceIds).toEqual(["closeout_step:p2/test"]);
+    expect(
+      digest.records.find((r) => r.evidenceId === "closeout_step:p2/test")!.attributes,
+    ).toMatchObject({
+      durationMs: 60_000,
+      attempt: 2,
+      selectionMode: "selected",
+      selectedCount: 30,
+      selectionReasons: ["direct"],
+    });
+    expect(boundRetroDigest(digest).text).toContain(JSON.stringify(digest.closeout));
+  });
+
+  test("an older step row without timings or a test selection gives nulls", async () => {
+    const { db, root } = await world();
+    const id = await item(db, "PAS-1", { createdAt: at(0) });
+    await seed(
+      db,
+      (q) => progressRow(q, "p1", id, "h1", at(0, 1)),
+      (q) => stepRow(q, "p1", "test", "failed", "bun test", 1, at(0, 2)),
+    );
+    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    expect(digest.records.find((r) => r.sourceKind === "check")!.attributes).toMatchObject({
+      durationMs: null,
+      attempt: 1,
+      selectionMode: null,
+      selectedCount: null,
+      selectionReasons: null,
+    });
+    expect(digest.closeout!.windows[0]!.checks).toEqual([stats("test", 1, [null, null, 0], 1)]);
+    expect(digest.closeout!.windows[0]!.broadTests).toEqual([]);
+  });
+
+  test("500 checks keep the block and the prompt under their caps", async () => {
+    const { db, root } = await world();
+    const id = await item(db, "PAS-1", { createdAt: at(0) });
+    await seed(
+      db,
+      (q) => progressRow(q, "p1", id, "h1", at(0, 1)),
+      (q) =>
+        q.orm.insert(q.t.closeoutStep).values(
+          Array.from({ length: 500 }, (_, index) => ({
+            progressId: "p1",
+            stepId: index < 20 ? `test-${index}` : `check-${index}`,
+            kind: "command",
+            state: index % 2 === 0 ? "failed" : "passed",
+            command: "bun run check",
+            attempt: 1,
+            ordinal: index,
+            exitCode: index % 2 === 0 ? 1 : 0,
+            finishedAt: at(0, 2 + index),
+            durationMs: (index + 1) * 1_000,
+            testSelection:
+              index < 20 ? json(db, selection("full", 0, ["x".repeat(300), "y", "z"])) : null,
+          })),
+        ),
+    );
+    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const block = digest.closeout!;
+    expect(JSON.stringify(block).length).toBeLessThanOrEqual(6_000);
+    expect(block.omitted).toBeGreaterThan(0);
+    expect(block.windows[0]!.checks[0]!.step).toBe("check-499");
+    expect(boundRetroDigest(digest).text.length).toBeLessThanOrEqual(RETRO_PROMPT_DIGEST_CHARS);
+  });
+});
+
+describe("hold waits", () => {
+  const HOUR = 3_600_000;
+  const JOURNAL = "src/db/drizzle-pg/meta/_journal.json";
+  const hold = (
+    id: string,
+    itemId: string,
+    input: { reason: string; blockers: string[]; files?: string[]; from: number; to: number },
+  ) => ({
+    id,
+    itemId,
+    reason: input.reason,
+    blockers: input.blockers,
+    files: input.files ?? [],
+    startedAt: input.from,
+    endedAt: input.to,
+  });
+
+  test("three items held 2 h behind one item on _journal.json give 6 item-hours on that file", async () => {
+    const { db, root } = await world();
+    await item(db, "PAS-1", { createdAt: at(0), state: "running" });
+    const held = await Promise.all(
+      ["PAS-2", "PAS-3", "PAS-4"].map((name) => item(db, name, { createdAt: at(0) })),
+    );
+    await seed(db, (q) =>
+      q.orm.insert(q.t.itemHoldInterval).values(
+        held.map((id, index) =>
+          hold(`h${index}`, id, {
+            reason: "overlap",
+            blockers: ["PAS-1"],
+            files: [JOURNAL],
+            from: at(0, HOUR),
+            to: at(0, 3 * HOUR),
+          }),
+        ),
+      ),
+    );
+    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const window = digest.waits!.windows[0]!;
+    expect(window.hotFiles).toEqual([
+      {
+        file: JOURNAL,
+        itemHours: 6,
+        holders: ["PAS-1"],
+        held: ["PAS-2", "PAS-3", "PAS-4"],
+        evidenceIds: ["item_hold_interval:h0", "item_hold_interval:h1", "item_hold_interval:h2"],
+      },
+    ]);
+    expect(window.reasons).toEqual([
+      expect.objectContaining({ reason: "overlap", itemHours: 6, items: 3 }),
+    ]);
+    expect(digest.records.find((r) => r.evidenceId === "item_hold_interval:h0")).toMatchObject({
+      sourceKind: "hold",
+      scope: "counted",
+      attributes: {
+        reason: "overlap",
+        blockers: ["PAS-1"],
+        files: [JOURNAL],
+        durationMs: 2 * HOUR,
+      },
+    });
+    expect(boundRetroDigest(digest).text).toContain(JSON.stringify(digest.waits));
+  });
+
+  test("a dependent waiting on a cancelled blocker lists it as orphaned", async () => {
+    const { db, root } = await world();
+    const blocker = await item(db, "PAS-5", { createdAt: at(0) });
+    await transition(db, blocker, { at: at(0, 1), from: "queued", to: "cancelled" });
+    const failing = await item(db, "PAS-7", { createdAt: at(0), state: "running" });
+    await transition(db, failing, { at: at(0, 1.5 * HOUR), from: "running", to: "failed" });
+    const dependents = await Promise.all(
+      ["PAS-6", "PAS-8", "PAS-9"].map((name) => item(db, name, { createdAt: at(0) })),
+    );
+    await seed(db, (q) =>
+      q.orm.insert(q.t.itemHoldInterval).values(
+        dependents.map((id, index) =>
+          hold(`b${index + 1}`, id, {
+            reason: "blocked",
+            blockers: [index === 0 ? "PAS-5" : "PAS-7"],
+            from: at(0, HOUR),
+            to: at(0, (index === 0 ? 3 : 2) * HOUR),
+          }),
+        ),
+      ),
+    );
+    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const window = digest.waits!.windows[0]!;
+    expect(window.blockers).toEqual([
+      {
+        blocker: "PAS-5",
+        itemHours: 2,
+        dependents: ["PAS-6"],
+        states: { cancelled: 2 },
+        evidenceIds: ["item_hold_interval:b1"],
+      },
+      {
+        blocker: "PAS-7",
+        itemHours: 2,
+        dependents: ["PAS-8", "PAS-9"],
+        states: { failed: 1, live: 1 },
+        evidenceIds: ["item_hold_interval:b2", "item_hold_interval:b3"],
+      },
+    ]);
+    expect(window.orphanedBlockers).toEqual([
+      {
+        blocker: "PAS-5",
+        orphanedItemHours: 2,
+        dependents: ["PAS-6"],
+        states: { cancelled: 2 },
+        evidenceIds: ["item_hold_interval:b1"],
+      },
+    ]);
+  });
+
+  test("400 holds keep the block and the prompt under their caps", async () => {
+    const { db, root } = await world();
+    const ids = await Promise.all(
+      Array.from({ length: 40 }, (_, index) =>
+        item(db, `PAS-${100 + index}`, { createdAt: at(0) }),
+      ),
+    );
+    await seed(db, (q) =>
+      q.orm.insert(q.t.itemHoldInterval).values(
+        Array.from({ length: 400 }, (_, index) =>
+          hold(`x${String(index).padStart(3, "0")}`, ids[index % 40]!, {
+            reason: index % 2 ? "overlap" : "blocked",
+            blockers: [`PAS-${900 + (index % 37)}`],
+            files: [`src/${"deep/".repeat(20)}file-${index % 31}.ts`],
+            from: at(0, index * 60_000),
+            to: at(0, index * 60_000 + (index + 1) * 120_000),
+          }),
+        ),
+      ),
+    );
+    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const block = digest.waits!;
+    expect(JSON.stringify(block).length).toBeLessThanOrEqual(6_000);
+    expect(block.omitted).toBeGreaterThan(0);
+    expect(block.windows[0]!.reasons.map((entry) => entry.reason)).toEqual(["overlap", "blocked"]);
+    expect(boundRetroDigest(digest).text.length).toBeLessThanOrEqual(RETRO_PROMPT_DIGEST_CHARS);
   });
 });
 
