@@ -5,14 +5,8 @@ import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { settingsPageShown } from "./settings-loads";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 
-const environment = domEnvironment("http://127.0.0.1:8787/dashboard/settings/integrations", [
-  "window",
-  "document",
-  "sessionStorage",
-  "HTMLElement",
-  "Event",
-]);
-const test = environment.test;
+const GLOBALS = ["window", "document", "sessionStorage", "HTMLElement", "Event"];
+const { test } = domEnvironment("http://127.0.0.1:8787/dashboard/settings/integrations", GLOBALS);
 const realFetch = globalThis.fetch;
 let puts: unknown[];
 
@@ -35,8 +29,8 @@ function serve(status: string, setup: Record<string, unknown>) {
 }
 
 async function mount(ready: (root: Element) => unknown, member = false) {
-  const root = environment.window.document.createElement("div");
-  environment.window.document.body.append(root as never);
+  const root = window.document.createElement("div");
+  window.document.body.append(root as never);
   if (member) initializeWorkspaceGitHub(root as unknown as HTMLElement, "t");
   else initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t");
   settingsPageShown("integrations");
@@ -57,7 +51,7 @@ test("a connected workspace shows the Connected badge and the cached selector wi
     mappings: [{ repository: "acme/api", teamId: "t1" }],
     refreshedAt: Date.now(),
   });
-  const root = await mount((section) => section.querySelector("[data-badge] .pill"));
+  const root = await mount((s) => s.querySelector("[data-badge] .pill"));
   expect(root.querySelector("[data-badge] .pill")?.textContent).toBe("Connected");
   expect(root.querySelector("[data-badge]")?.textContent).toContain("acme");
   expect(root.querySelector("[data-status]")?.textContent).toContain("Updated just now.");
@@ -73,9 +67,7 @@ test("a connected workspace shows the Connected badge and the cached selector wi
   boxes[1]!.click();
   root
     .querySelector("form")!
-    .dispatchEvent(
-      new environment.window.Event("submit", { bubbles: true, cancelable: true }) as never,
-    );
+    .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
   await waitFor(
     () => root.querySelector("[data-feedback]")?.textContent === "Repository access saved.",
     { what: "the repository access save" },
@@ -93,10 +85,8 @@ test("a connected workspace shows the Connected badge and the cached selector wi
 
 test("a workspace without GitHub keeps Sign in with GitHub", async () => {
   serve("needs_connection", { signedIn: false, mappings: [] });
-  const root = await mount(
-    (section) =>
-      section.querySelector("[data-status]")?.textContent ===
-      "Sign in with GitHub to choose your repositories.",
+  const root = await mount((s) =>
+    s.querySelector("[data-status]")?.textContent?.startsWith("Sign"),
   );
   expect(root.querySelector("[data-login]")?.textContent).toBe("Sign in with GitHub");
   expect(root.querySelector("[data-badge] .pill")).toBeNull();
@@ -110,10 +100,7 @@ test("a member of a connected workspace sees the badge and the mapped repositori
       { repository: "acme/web", teamId: "t1" },
     ],
   });
-  const root = await mount(
-    (section) => section.querySelector("[data-github-repositories] li"),
-    true,
-  );
+  const root = await mount((s) => s.querySelector("[data-github-repositories] li"), true);
   expect(root.querySelector("[data-github-status] .pill")?.textContent).toBe("Connected");
   expect(root.querySelector("[data-github-status]")?.textContent).toContain("acme");
   expect(

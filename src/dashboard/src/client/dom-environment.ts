@@ -1,32 +1,40 @@
-import { afterEach, beforeEach, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, test } from "bun:test";
 import { Window } from "happy-dom";
 import { settleReactWork } from "./settle-react";
 
+const scope = globalThis as Record<PropertyKey, unknown>;
+const LEAKED = Symbol.for("paws.dashboard.leakedReactUpdate");
+const TORN_DOWN = { event: undefined };
+
+function reportLeakedReactUpdate(): void {
+  const name = scope[LEAKED];
+  scope[LEAKED] = undefined;
+  if (typeof name === "string")
+    throw new Error(
+      `"${name}" left a pending React update after its DOM environment was torn down`,
+    );
+}
+
 export function openDomEnvironment(url: string, globals: readonly string[]) {
+  reportLeakedReactUpdate();
   const window = new Window({ url });
-  const scope = globalThis as Record<string, unknown>;
   const saved = new Map(globals.map((name) => [name, scope[name]]));
   for (const name of globals)
     scope[name] = name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   return {
     window,
     async close(testName: string): Promise<void> {
-      let late = false;
-      Object.defineProperty(window, "event", {
-        configurable: true,
+      Object.defineProperty(window.document, "defaultView", {
         get: () => {
-          late = true;
-          return undefined;
+          scope[LEAKED] ??= testName;
+          return window;
         },
-        set: () => {},
       });
       await settleReactWork();
-      for (const [name, value] of saved) scope[name] = value;
-      await window.happyDOM.close();
-      if (late)
-        throw new Error(
-          `"${testName}" left a pending React update after its DOM environment was torn down`,
-        );
+      for (const [name, value] of saved)
+        scope[name] = name === "window" && value === undefined ? TORN_DOWN : value;
+      await window.happyDOM.abort();
+      reportLeakedReactUpdate();
     },
   };
 }
@@ -37,7 +45,15 @@ export function domEnvironment(url: string, globals: readonly string[]) {
   beforeEach(() => {
     environment = openDomEnvironment(url, globals);
   });
-  afterEach(() => environment!.close(current));
+  afterEach(async () => {
+    const open = environment;
+    environment = undefined;
+    await open?.close(current);
+  });
+  afterAll(async () => {
+    await settleReactWork();
+    reportLeakedReactUpdate();
+  });
   return {
     get window(): Window {
       return environment!.window;
