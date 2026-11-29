@@ -22,7 +22,7 @@ import {
   type RetroTranscriptSection,
 } from "./transcripts";
 
-export const RETRO_DIGEST_VERSION = 1;
+export const RETRO_DIGEST_VERSION = 2;
 export const RETRO_PROMPT_DIGEST_CHARS = 120_000;
 const EXCERPT_CHARS = 1_500;
 const CONTEXT_RECORDS_PER_SESSION = 6;
@@ -57,7 +57,7 @@ export type RetroDigestRecord = {
   scope: "counted" | "context";
   basis: RetroRecordBasis;
   summary: string;
-  attributes: Record<string, string | number | boolean | null>;
+  attributes: Record<string, string | number | boolean | null | string[]>;
 };
 
 export type RetroCutoffStateBasis =
@@ -181,6 +181,7 @@ export type RetroDigest = {
   rates: RetroRate[];
   sessions: RetroDigestSession[];
   records: RetroDigestRecord[];
+  closeout?: string;
   outcomeContext: RetroOutcomeContext;
   coverage: RetroDigestCoverage;
   transcripts?: RetroTranscriptSection;
@@ -498,6 +499,19 @@ export function buildRetroDigest(
         exitCode: check.exitCode,
         timedOut: check.timedOut,
         head: check.head,
+        durationMs: check.durationMs ?? null,
+        attempt: check.attempt ?? null,
+        source: null,
+        ...(check.stepId === "test"
+          ? {
+              selectionMode: check.testSelection?.mode ?? null,
+              selectedCount: check.testSelection?.selected ?? null,
+              selectionReasons:
+                check.testSelection?.reasons
+                  .slice(0, 3)
+                  .map((reason) => excerpt(reason, secrets)) ?? null,
+            }
+          : {}),
       },
     });
   for (const finding of snapshot.findings)
@@ -702,7 +716,10 @@ export function buildRetroDigest(
       (record) => `${record.attributes.kind}/${record.attributes.reason ?? "none"}`,
     ),
     humanMessages: tally(of("message")),
-    failedChecks: grouped(of("check"), attribute("step")),
+    failedChecks: grouped(
+      of("check", (record) => record.attributes.state !== "passed"),
+      attribute("step"),
+    ),
     findings: {
       ...grouped(findings, attribute("severity")),
       distinctFindings: new Set(findings.map((record) => record.attributes.findingId)).size,
@@ -876,9 +893,98 @@ export function buildRetroDigest(
     rates,
     sessions,
     records,
+    closeout: closeoutBlock(records, snapshot, secrets),
     outcomeContext,
     coverage,
   };
+}
+
+function closeoutBlock(
+  records: RetroDigestRecord[],
+  snapshot: RetroActivitySnapshot,
+  secrets: readonly string[],
+): string {
+  const checks = records.filter((r) => r.sourceKind === "check" && r.scope === "counted");
+  const entries: { total: number; text: string }[] = [];
+  const groups = new Map<string, RetroDigestRecord[]>();
+  for (const r of checks) {
+    const key = JSON.stringify([r.repository, r.attributes.step]);
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  for (const [key, rows] of groups) {
+    const times = rows
+      .flatMap((r) =>
+        typeof r.attributes.durationMs === "number" ? [r.attributes.durationMs] : [],
+      )
+      .sort((a, b) => a - b);
+    const total = times.reduce((a, b) => a + b, 0);
+    const n = times.length;
+    entries.push({
+      total,
+      text: JSON.stringify({
+        check: JSON.parse(key),
+        runs: rows.length,
+        medianMs: n ? (times[Math.floor((n - 1) / 2)]! + times[Math.floor(n / 2)]!) / 2 : null,
+        p90Ms: n ? times[Math.ceil(n * 0.9) - 1] : null,
+        totalMs: n ? total : null,
+        timeouts: rows.filter((r) => r.attributes.timedOut).length,
+        failures: rows.filter((r) => r.attributes.state !== "passed").length,
+        retries: rows.filter((r) => Number(r.attributes.attempt) > 1).length,
+        runsBySource: { unknown: rows.length },
+        evidenceIds: rows.map((r) => r.evidenceId),
+      }),
+    });
+  }
+  for (const repository of new Set(checks.map((r) => r.repository))) {
+    const broad = checks
+      .filter(
+        (r) =>
+          r.repository === repository &&
+          r.attributes.step === "test" &&
+          (r.attributes.selectionMode === "full" || Number(r.attributes.selectedCount) > 120),
+      )
+      .sort((a, b) => Number(b.attributes.durationMs) - Number(a.attributes.durationMs))
+      .slice(0, 10);
+    for (const r of broad)
+      entries.push({
+        total: Number(r.attributes.durationMs),
+        text: JSON.stringify({
+          broadTest: repository,
+          item: r.identifier,
+          durationMs: r.attributes.durationMs,
+          reasons: r.attributes.selectionReasons,
+          evidenceIds: [r.evidenceId],
+        }),
+      });
+    const failures = new Map<string, RetroDigestRecord[]>();
+    for (const r of checks.filter(
+      (row) => row.repository === repository && row.attributes.state !== "passed",
+    )) {
+      const check = snapshot.checks.find(
+        (c) => r.sourceRef === `closeout_step/${c.progressId}/${c.stepId}`,
+      );
+      for (const test of check?.failedTests?.shown ?? []) {
+        if (!test.file || !test.name || test.kind === "skipped-crash") continue;
+        const key = JSON.stringify([test.file, test.name]);
+        failures.set(key, [...(failures.get(key) ?? []), r]);
+      }
+    }
+    for (const [key, rows] of failures) {
+      if (new Set(rows.map((r) => r.itemId)).size < 2) continue;
+      entries.push({
+        total: rows.reduce((sum, r) => sum + Number(r.attributes.durationMs), 0),
+        text: JSON.stringify({
+          recurringFailure: repository,
+          test: JSON.parse(excerpt(key, secrets, key.length)),
+          items: [...new Set(rows.map((r) => r.identifier))],
+          evidenceIds: [...new Set(rows.map((r) => r.evidenceId))],
+        }),
+      });
+    }
+  }
+  entries.sort((a, b) => b.total - a.total || byText(a.text, b.text));
+  while (entries.length && entries.map((e) => e.text).join("\n").length + 23 > 8000) entries.pop();
+  return ["<closeout>", ...entries.map((e) => e.text), "</closeout>"].join("\n");
 }
 
 export type RetroPromptSessionCoverage = {
@@ -946,6 +1052,7 @@ export function boundRetroDigest(
       (improvement) =>
         `Existing improvement ${improvement.improvementId} (${improvement.repository}): issue ${improvement.issueIdentifier ?? "unknown"}, implementation ${improvement.implementationState}, verification ${improvement.verificationState}, evidence ${improvement.relatedEvidenceIds.join(", ") || "none in this window"}`,
     ),
+    digest.closeout ?? "",
     "Counts above include every counted record, including any this view omits.",
   ].join("\n");
   const footer = "</session_digest>";

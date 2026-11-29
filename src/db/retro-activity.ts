@@ -82,7 +82,11 @@ export type RetroActivityCheck = {
   itemId: string;
   head: string;
   kind: string;
-  state: "failed" | "exhausted";
+  state: "passed" | "failed" | "exhausted";
+  durationMs?: number | null;
+  attempt?: number | null;
+  testSelection?: { mode: string; selected: number; reasons: string[] } | null;
+  failedTests?: { shown: { file?: string; name?: string; kind: string }[] } | null;
   command: string;
   detail: string | null;
   exitCode: number | null;
@@ -350,6 +354,10 @@ export function* readRetroActivitySteps(
   const checks = yield* q.all(
     q.orm
       .select({
+        durationMs: s.durationMs,
+        attempt: s.attempt,
+        testSelection: s.testSelection,
+        failedTests: s.failedTests,
         progressId: s.progressId,
         stepId: s.stepId,
         itemId: p.itemId,
@@ -367,7 +375,7 @@ export function* readRetroActivitySteps(
       .where(
         and(
           inArray(p.itemId, ids),
-          inArray(s.state, ["failed", "exhausted"]),
+          inArray(s.state, ["passed", "failed", "exhausted"]),
           isNotNull(s.finishedAt),
           lt(s.finishedAt, before),
         ),
@@ -472,6 +480,8 @@ export function* readRetroActivitySteps(
     messages: messages as RetroActivityMessage[],
     checks: checks.map((row) => ({
       ...row,
+      testSelection: row.testSelection as RetroActivityCheck["testSelection"],
+      failedTests: row.failedTests as RetroActivityCheck["failedTests"],
       state: row.state as RetroActivityCheck["state"],
       finishedAt: row.finishedAt!,
       timedOut: row.timedOut === 1,

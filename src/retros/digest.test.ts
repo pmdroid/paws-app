@@ -1036,3 +1036,62 @@ describe("transcript summaries", () => {
     expect(JSON.stringify(digest)).not.toContain("planted-secret-value");
   });
 });
+
+test("Closeout totals, broad runs and recurring failures cite both items and stay capped", async () => {
+  const { db } = await world();
+  await item(db, "PAS-1", { createdAt: at(0) });
+  await item(db, "PAS-2", { createdAt: at(0) });
+  const snapshot = await readRetroActivity(db, {
+    workspaceId: "ws",
+    repositories: [REPO],
+    before: at(2),
+  });
+  snapshot.checks = ["PAS-1", "PAS-2"].map((id, index) => ({
+    progressId: id,
+    stepId: "test",
+    itemId: `item-${id}`,
+    head: "head",
+    kind: "command",
+    state: index ? "passed" : "failed",
+    command: "bun test",
+    detail: null,
+    exitCode: index ? 0 : 1,
+    timedOut: false,
+    finishedAt: at(1),
+    durationMs: 100 + index * 200,
+    attempt: index + 1,
+    testSelection: {
+      mode: "full",
+      selected: 150,
+      reasons: ["shared", "second", "third", "fourth"],
+    },
+    failedTests: { shown: [{ file: "a.test.ts", name: "fails", kind: "failed" }] },
+  }));
+  snapshot.checks[1]!.state = "failed";
+  const build = () =>
+    buildRetroDigest(snapshot, {
+      retroId: "r",
+      windows: [{ repository: REPO, start: at(0), end: at(2) }],
+      cut: at(2),
+      collectedAt: at(2),
+    });
+  const digest = build();
+  expect(digest.version).toBe(2);
+  expect(digest.closeout).toContain('"totalMs":400');
+  expect(digest.closeout).toContain('"medianMs":200');
+  expect(digest.closeout).toContain('"retries":1');
+  expect(digest.closeout).toContain('"items":["PAS-1","PAS-2"]');
+  expect(digest.closeout).toContain("closeout_step:PAS-2/test");
+  expect(digest.closeout).toContain('"broadTest"');
+  expect(digest.records.find((r) => r.sourceKind === "check")!.attributes.selectionReasons).toEqual(
+    ["shared", "second", "third"],
+  );
+  snapshot.checks.push(
+    ...Array.from({ length: 100 }, (_, i) => ({
+      ...snapshot.checks[0]!,
+      progressId: `extra-${i}`,
+      stepId: "x".repeat(200) + i,
+    })),
+  );
+  expect(build().closeout!.length).toBeLessThanOrEqual(8000);
+});
