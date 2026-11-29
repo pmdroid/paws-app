@@ -2,6 +2,7 @@ import { createHealthReport, type HealthOptions } from "./health";
 import { FIX_RECORDS_PATH, handleFixRecordsRequest } from "./fix-records";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
+import { refreshStoredSecrets } from "../credentials";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
@@ -31,6 +32,7 @@ import {
   DEFAULT_HOST,
   DEFAULT_PORT,
   gitHubWebhookSecret,
+  gitHubWebhookSecrets,
   loadRuntime,
   loadSettings,
   resolveAgentProfiles,
@@ -540,6 +542,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }
     if (
       (path === "/api/workspaces/github-app" ||
+        path === "/api/workspaces/github-app/webhook-secret" ||
         path === "/api/workspaces/github-connect" ||
         path === "/api/workspaces/github-setup" ||
         path === "/auth/github-app/callback") &&
@@ -1281,9 +1284,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
     if (request.method === "POST" && path === "/webhooks/github") {
       const source = secrets.statusEnv ?? process.env;
+      if (!secrets.githubWebhookSecret)
+        await refreshStoredSecrets().catch((caught: unknown) =>
+          journalCaught(caught, "serve.route.refreshStoredSecrets", null),
+        );
       const secret =
-        secrets.githubWebhookSecret ?? gitHubWebhookSecret(loadRuntime(source).env.home, source);
-      if (!secrets.webhooks && !secret) return new Response("not found", { status: 404 });
+        secrets.githubWebhookSecret ?? gitHubWebhookSecrets(loadRuntime(source).env.home, source);
+      if (!secrets.webhooks && !secret?.length) return new Response("not found", { status: 404 });
       return handleGitHubWebhook(request, secret, secrets.githubWebhook);
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });

@@ -1,6 +1,7 @@
 import {
   errorText,
   getWorkItemSteps,
+  issueVmWasAwakeSteps,
   latestItemIssueVmSteps,
   latestSealedSnapshotSteps,
   markFailedIssueVmGoneSteps,
@@ -40,7 +41,12 @@ export function createIssueVmReplacer(
     return store.transaction(function* (q): Steps<IssueVmReplacement> {
       const item = yield* getWorkItemSteps(q, failed.itemId);
       const latest = yield* latestItemIssueVmSteps(q, failed.itemId);
-      if (item === null || ENDED_ITEM_STATES.includes(item.state) || latest?.id !== failed.id)
+      if (
+        item === null ||
+        ENDED_ITEM_STATES.includes(item.state) ||
+        latest?.id !== failed.id ||
+        !(yield* issueVmWasAwakeSteps(q, failed.id))
+      )
         return { failed: failed.id, outcome: "not_needed" };
       const admission = yield* issueVmAdmissionSteps(q, { ...failed, at });
       if (!admission.ok) return { failed: failed.id, outcome: "waiting", refusal: admission };

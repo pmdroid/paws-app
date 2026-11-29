@@ -26,7 +26,7 @@ import {
   type GitHubStatus,
   type GitHubStatusCache,
 } from "./github-status-cache";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   createWorkspaceGitHubActivation,
   createGitHubInstallationCheck,
@@ -44,8 +44,10 @@ import {
   envSettingRefusal,
   gitHubAppSources,
   loadGitHubAppCredentials,
+  saveGitHubWebhookSecrets,
+  savedGitHubWebhookSecrets,
 } from "../config";
-import { saveSecret, storedSecrets } from "../credentials";
+import { refreshStoredSecrets, saveSecret, storedSecrets } from "../credentials";
 import {
   GitHubHttpError,
   createFetchGitHubClient,
@@ -59,6 +61,8 @@ import { dashboardUrl } from "../dashboard-links";
 const START = "/api/workspaces/github-connect";
 const APP = "/api/workspaces/github-app";
 const CALLBACK = "/auth/github-app/callback";
+const ROTATE = "/api/workspaces/github-app/webhook-secret";
+let rotation: Promise<unknown> = Promise.resolve();
 type Intent = {
   app: ActiveGitHubApp;
   verifier: string;
@@ -84,7 +88,7 @@ export function createHostedGitHubConnect(options: {
   const activation = createWorkspaceGitHubActivation(store, options.home, options.env);
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
-    if (![START, CALLBACK, APP].includes(url.pathname)) return null;
+    if (![START, CALLBACK, APP, ROTATE].includes(url.pathname)) return null;
     const access = await store.run((q) => requestWorkspaceSessionSteps(q, request, now()));
     const selected = url.searchParams.get("workspaceId") ?? request.headers.get("x-paws-workspace");
     function* permittedSteps(q: Q) {
@@ -133,6 +137,72 @@ export function createHostedGitHubConnect(options: {
       );
     }
     const denied = () => store.run(deniedSteps);
+    async function rotateWebhookSecret(): Promise<Response> {
+      const reply = (body: unknown, status = 200) =>
+        Response.json(body, { status, headers: { "cache-control": "no-store" } });
+      const refusal = envSettingRefusal(options.env, "github", ["webhookSecret"]);
+      if (refusal !== null) return reply({ error: refusal }, 409);
+      const app = loadGitHubAppCredentials(options.home, options.env);
+      if (!app?.privateKeyPem) return reply({ error: "Set up the GitHub App first." }, 409);
+      if (storedSecrets() === null)
+        return reply({ error: "The database secret store is unavailable." }, 503);
+      const client = createFetchGitHubClient((target, init) =>
+        (options.fetch ?? fetch)(String(target), { ...init, signal: AbortSignal.timeout(30000) }),
+      );
+      const send = async (secret: string) => {
+        try {
+          const token = signAppJwt(app.appId, app.privateKeyPem!);
+          const sent = {
+            method: "PATCH" as const,
+            path: "/app/hook/config",
+            token,
+            body: { secret },
+          };
+          return (await client.request(sent)).status === 200;
+        } catch (caught) {
+          journalCaught(caught, "github-connect.rotateWebhookSecret.send", null);
+          return false;
+        }
+      };
+      await refreshStoredSecrets();
+      const saved = savedGitHubWebhookSecrets(options.home);
+      const refused = () =>
+        reply({ error: "A previous rotation is still pending. Try again." }, 409);
+      if (saved.rotatingUntil > now()) return refused();
+      const until = now() + 120000;
+      let state: Record<"webhookSecret" | "pendingWebhookSecret", string | null> = saved;
+      const save = async (next: typeof state, lease: boolean) => {
+        try {
+          await saveGitHubWebhookSecrets(options.home, {
+            ...next,
+            rotatingUntil: lease ? until : undefined,
+          });
+          state = next;
+          return true;
+        } catch (caught) {
+          journalCaught(caught, "github-connect.rotateWebhookSecret.save", null);
+          return false;
+        }
+      };
+      if (!(await save(state, true))) return refused();
+      try {
+        const pending = state.pendingWebhookSecret;
+        const settled = { webhookSecret: pending, pendingWebhookSecret: null };
+        if (pending !== null && !((await send(pending)) && (await save(settled, true))))
+          return refused();
+        const next = randomBytes(32).toString("hex");
+        if (!(await save({ webhookSecret: state.webhookSecret, pendingWebhookSecret: next }, true)))
+          return reply({ error: "Paws could not save the new webhook secret. Try again." }, 503);
+        if (!(await send(next)))
+          return reply({ error: "GitHub refused the new secret. Retry." }, 502);
+        if (!(await save({ webhookSecret: next, pendingWebhookSecret: null }, false)))
+          return reply({ error: "Rotation is pending. Retry." }, 503);
+        await audit("github.webhook_secret.rotated");
+        return reply({ rotated: true });
+      } finally {
+        await save(state, false);
+      }
+    }
     const repositoriesOf = (workspaceId: string) =>
       store.run((q) => listWorkspaceRepositoriesSteps(q, workspaceId));
     if (
@@ -254,6 +324,18 @@ export function createHostedGitHubConnect(options: {
         true,
       );
       return refusal === null ? reply({ configured: true }) : reply({ error: refusal }, 409);
+    }
+    if (url.pathname === ROTATE) {
+      if (
+        request.method !== "POST" ||
+        request.headers.get("origin") !== origin ||
+        !validWorkspaceCsrf(request, access!.session) ||
+        !(await permitted())
+      )
+        return denied();
+      const run = rotation.then(rotateWebhookSecret);
+      rotation = run.catch(() => undefined);
+      return run;
     }
     if (request.method !== "GET") cache.clear(access!.principal.workspaceId);
     if (url.pathname === START && request.method === "GET") {

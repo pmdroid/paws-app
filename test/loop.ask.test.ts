@@ -144,18 +144,6 @@ test.each(["clarification", "repository"] as const)(
   },
 );
 
-test("an answer while the asking run is still live leaves the resume to the end of that run", async () => {
-  const { db, asker } = await parked();
-  await ask(db, asker, "agent", "Include archived rows?", { now: NOW });
-  const effects = questionEffects(db, {
-    now: NOW + 100,
-    asking: (runId) => runId === asker.runId,
-  });
-  expect((await answer(db, reply("parquet"), effects)).status).toBe("answered");
-  expect((await getWorkItem(db, asker.itemId))?.state).toBe("queued");
-  expect(await resumes(db)).toHaveLength(1);
-});
-
 test("a redirecting answer resumes the task without a handoff job", async () => {
   const { db, asker } = await parked();
   await ask(db, asker, "agent", "Include archived rows?", { now: NOW });

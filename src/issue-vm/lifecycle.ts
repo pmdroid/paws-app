@@ -61,7 +61,7 @@ const live = (vm: IssueVm, ready = false): IssueVmReadiness => ({ ok: true, vm, 
 
 export function* requestIssueVmAwakeSteps(q: Q, input: IssueVmRequest) {
   const latest = yield* latestItemIssueVmSteps(q, input.itemId);
-  if (latest?.state === "failed")
+  if (latest?.state === "failed" && latest.deletedAt === null)
     return { ok: false, reason: "failed", vm: latest } as IssueVmReadiness;
   if (latest?.state === "deleting") return live(latest);
   if (latest === null || !LIVE.includes(latest.state)) {
@@ -176,12 +176,16 @@ export function createIssueVmLifecycle(
     return moved;
   }
 
-  const unknown = (vm: IssueVm, failure: string) =>
-    move(
+  function stopped(vm: IssueVm, set: IssueVmMove, failure: string) {
+    const reason = failure.slice(0, MAX_FAILURE);
+    return move(
       vm,
-      { state: "unknown", failure: failure.slice(0, MAX_FAILURE) },
-      `op=${vm.operation} reason=${JSON.stringify(failure.slice(0, MAX_FAILURE))}`,
+      { ...set, failure: reason },
+      `op=${vm.operation} reason=${JSON.stringify(reason)}`,
     );
+  }
+
+  const unknown = (vm: IssueVm, failure: string) => stopped(vm, { state: "unknown" }, failure);
 
   async function settle(vm: IssueVm, op: IssueVmOperation) {
     const at = now();
@@ -211,7 +215,11 @@ export function createIssueVmLifecycle(
       if (result === TIMED_OUT) await unknown(begun, MISSED[op]);
       else await settle(begun, op);
     } catch (error) {
-      await unknown(begun, errorText(error));
+      const set: IssueVmMove =
+        op === "create"
+          ? { state: "failed", operation: null, deadlineAt: null }
+          : { state: "unknown" };
+      await stopped(begun, set, errorText(error));
     }
   }
 

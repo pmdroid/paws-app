@@ -49,7 +49,8 @@ const ROUTES = `
 /api/runner-enrollments /api/auth/session /api/auth/logout /api/workspaces /api/workspaces/select
 /api/workspaces/members /api/workspaces/repositories /api/workspaces/audit
 /api/workspaces/decisions /api/workspaces/github-attribution /api/workspaces/github-integration
-/api/workspaces/github-connect /api/workspaces/github-app /api/workspaces/github-setup /setup
+/api/workspaces/github-connect /api/workspaces/github-app
+/api/workspaces/github-app/webhook-secret /api/workspaces/github-setup /setup
 /auth/linear /auth/linear/callback /auth/linear/install/callback /auth/github-app/callback
 /auth/github-attribution/callback /oauth/slack/callback /oauth/slack/link /api/workspaces/slack
 /api/workspaces/slack/connect /api/workspaces/slack/adopt /api/workspaces/slack/link

@@ -290,6 +290,46 @@ test("a denied authorization after an issue change still stops the task", async 
   }
 });
 
+test("invalidation forgets an ended item instead of reading it on every later event", async () => {
+  const { db, close } = await tempStore();
+  let reads = 0;
+  const counted = new Proxy(db, {
+    get(target, key) {
+      const value = Reflect.get(target, key) as unknown;
+      if (key === "run") reads += 1;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const env = { GITHUB_AUTH: "app" };
+  const host = createGitHubIntegration({
+    runtime: loadRuntime(env),
+    env,
+    repositoryForItem: async () => ({
+      owner: "acme",
+      repo: "widgets",
+      remoteUrl: "https://github.com/acme/widgets.git",
+    }),
+    integrationIdentity: () => syncSteps(() => "member"),
+    authorizeItem: async () => true,
+  });
+  host.check = async () => true;
+  const auth = new GitHubInstallationCheck(counted, host, () => 1_000);
+  await insertQueuedItem(db, { id: "ended", sessionKey: "ended", title: "ended" });
+  await beginImplementRun(db, "ended", 1_000);
+  const signal = new AbortController().signal;
+  try {
+    expect(await auth.ensure((await getWorkItem(db, "ended"))!, "initial", signal)).toBe(true);
+    await db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state: "merged" })));
+    await auth.invalidate();
+    reads = 0;
+    await auth.invalidate();
+    expect(reads).toBe(0);
+  } finally {
+    auth.close();
+    await close();
+  }
+});
+
 test("production App authorization retries an unavailable check for about a minute", () => {
   const env = { GITHUB_AUTH: "app", PAWS_HOME: mkdtempSync(join(tmpdir(), "paws-retry-")) };
   const host = createGitHubIntegration({

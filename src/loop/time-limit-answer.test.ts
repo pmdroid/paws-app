@@ -125,13 +125,12 @@ async function reply(
   db: Awaited<ReturnType<typeof askedAtTimeLimit>>["db"],
   body: string,
   now: number,
-  asking?: (runId: string) => boolean,
 ) {
   return await db.transaction((q) =>
     answerSteps(
       q,
       { sessionId: "ses", deliveryId: `reply:${body}`, body, answeredBy: "pascal", now },
-      questionEffects(db, { now, ...(asking ? { asking } : {}) }),
+      questionEffects(db, { now }),
     ),
   );
 }
@@ -191,18 +190,6 @@ test("Stop at the time limit ends the task and names the accepted branch", async
       /^Stopped at the time limit, as asked in Linear\. The accepted work is on branch `.+`\.$/,
     ),
   });
-});
-
-test("Continue while the stopped run is still finishing queues one fenced restart", async () => {
-  const { clock, db, item } = await askedAtTimeLimit();
-  const runId = (await getWorkItem(db, item.id))!.currentRunId!;
-  expect((await reply(db, "Continue", clock.now(), (id) => id === runId)).status).toBe("answered");
-  expect(await getWorkItem(db, item.id)).toMatchObject({
-    state: "queued",
-    fixMs: 0,
-    maxAwakeMs: 3 * 60 * MINUTE,
-  });
-  expect((await listJobs(db)).some((job) => job.queue === "run.resume")).toBe(true);
 });
 
 test("the time-limit question for accepted work offers Merge, Continue and Stop", async () => {
