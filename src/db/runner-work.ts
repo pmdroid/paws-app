@@ -54,7 +54,14 @@ export function* itemOpenRunnerWorkSteps(q: Q, itemId: string) {
       })
       .from(runnerWork)
       .innerJoin(run, eq(run.id, runnerWork.runId))
-      .where(and(eq(run.itemId, itemId), isNull(runnerWork.endedAt)))
+      .where(
+        and(
+          eq(run.itemId, itemId),
+          isNull(runnerWork.endedAt),
+          sql`NOT EXISTS (SELECT 1 FROM runner r WHERE r.id=${runnerWork.runnerId} AND r.revoked_at IS NOT NULL)`,
+        ),
+      )
+      .orderBy(desc(run.createdAt), desc(run.id))
       .limit(1),
   );
   return row ?? null;
@@ -960,17 +967,30 @@ export function* runnerFinishedRunsSteps(q: Q, runnerId: string, limit = 64) {
   return rows.map((row) => row.runId);
 }
 
-export function* setRunnerWorkLastSequenceSteps(q: Q, runId: string, sequence: number) {
+export function* setRunnerWorkLastSequenceSteps(
+  q: Q,
+  runId: string,
+  generation: number,
+  sequence: number,
+) {
   const { runnerWork: w } = q.t;
-  yield* q.exec(q.orm.update(w).set({ lastSequence: sequence }).where(eq(w.runId, runId)));
+  const rows = yield* q.all(
+    q.orm
+      .update(w)
+      .set({ lastSequence: sequence })
+      .where(and(eq(w.runId, runId), eq(w.generation, generation)))
+      .returning({ runId: w.runId }),
+  );
+  return rows.length;
 }
 
 export async function setRunnerWorkLastSequence(
   store: Db,
   runId: string,
+  generation: number,
   sequence: number,
-): Promise<void> {
-  await store.run((q) => setRunnerWorkLastSequenceSteps(q, runId, sequence));
+): Promise<number> {
+  return store.run((q) => setRunnerWorkLastSequenceSteps(q, runId, generation, sequence));
 }
 
 type WorkGrant = { tokenHash: string; runId: string; generation: number; expiresAt: number };
