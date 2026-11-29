@@ -13,7 +13,7 @@ export interface HealthAlert {
   title: string;
   detail: string;
   since: number;
-  count: number;
+  count?: number;
 }
 
 function readAlert(input: unknown): HealthAlert | null {
@@ -26,7 +26,7 @@ function readAlert(input: unknown): HealthAlert | null {
     typeof entry.title !== "string" ||
     typeof entry.detail !== "string" ||
     typeof entry.since !== "number" ||
-    typeof entry.count !== "number"
+    (entry.count !== undefined && typeof entry.count !== "number")
   )
     return null;
   return {
@@ -35,7 +35,7 @@ function readAlert(input: unknown): HealthAlert | null {
     title: entry.title,
     detail: entry.detail,
     since: entry.since,
-    count: entry.count,
+    ...(typeof entry.count === "number" ? { count: entry.count } : {}),
   };
 }
 
@@ -69,7 +69,12 @@ const LABELS: Record<HealthAlertSeverity, string> = {
 
 function line(alert: HealthAlert, now: string): string {
   const since = Number.isFinite(alert.since) ? ago(new Date(alert.since).toISOString(), now) : "";
-  const facts = [since ? `since ${since}` : "", `count ${alert.count}`].filter(Boolean).join(" · ");
+  const facts = [
+    since ? `since ${since}` : "",
+    alert.count === undefined ? "" : `count ${alert.count}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return `<li class="health-alert" data-severity="${alert.severity}" data-alert="${esc(alert.id)}"><span class="health-alert-severity">${LABELS[alert.severity]}</span><div class="min-w-0"><p><b>${esc(alert.title)}</b></p><p class="health-alert-detail">${esc(alert.detail)}</p><p class="muted">${esc(facts)}</p></div></li>`;
 }
 
