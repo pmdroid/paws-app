@@ -360,6 +360,7 @@ export class JobLoop {
     this.renewals.set(job.id, renew);
     const startedAt = this.clock.now();
     let outcome = "cancelled";
+    let failure: { error: unknown } | null = null;
     try {
       await trackHostOperation(
         `job:${job.queue}`,
@@ -367,20 +368,26 @@ export class JobLoop {
         undefined,
         journalItemId(job.payload) ?? undefined,
       );
+    } catch (error) {
+      journalCaught(error, "loop.tick.handler", journalItemId(job.payload));
+      failure = { error };
+    }
+    try {
       if (await stillCurrent()) {
         await this.settleAwake(job, "ending");
         const now = this.clock.now();
-        await this.store.run((q) => completeJobSteps(q, job, now));
-        outcome = "done";
+        if (failure === null) {
+          await this.store.run((q) => completeJobSteps(q, job, now));
+          outcome = "done";
+        } else {
+          const { error } = failure;
+          const options = { now, baseMs: this.options.backoffBaseMs };
+          await this.store.run((q) => failJobSteps(q, job, error, options));
+          outcome = "failed";
+        }
       }
     } catch (error) {
-      journalCaught(error, "loop.tick.handler", journalItemId(job.payload));
-      if (await stillCurrent()) {
-        await this.settleAwake(job, "ending");
-        const options = { now: this.clock.now(), baseMs: this.options.backoffBaseMs };
-        await this.store.run((q) => failJobSteps(q, job, error, options));
-        outcome = "failed";
-      }
+      journalCaught(error, "loop.tick.settleJob", journalItemId(job.payload), `job ${job.id}`);
     } finally {
       this.options.observe?.(
         "job.run",

@@ -20,7 +20,7 @@ import { tempStore } from "../../test/pglite";
 
 const CLAIM_SQL = 'update "job" set "status" = $1, "attempts" = "job"."attempts" + 1';
 
-function onClaim(db: Db, hook: () => void): Db {
+function onSql(db: Db, matches: (sql: string, params: unknown[]) => boolean, hook: () => void): Db {
   const watch = <T>(body: (q: Q) => Steps<T>) =>
     function* (q: Q): Steps<T> {
       const steps = body(q);
@@ -30,8 +30,10 @@ function onClaim(db: Db, hook: () => void): Db {
           next.value.kind === "transaction"
             ? { ...next.value, body: watch(next.value.body) }
             : next.value;
-        const query = "query" in step ? (step.query as { toSQL?(): { sql: string } }) : {};
-        if (query.toSQL?.().sql.startsWith(CLAIM_SQL)) hook();
+        const query =
+          "query" in step ? (step.query as { toSQL?(): { sql: string; params: unknown[] } }) : {};
+        const compiled = query.toSQL?.();
+        if (compiled !== undefined && matches(compiled.sql, compiled.params)) hook();
         let value: unknown;
         try {
           value = yield step;
@@ -44,6 +46,10 @@ function onClaim(db: Db, hook: () => void): Db {
       return next.value;
     };
   return { ...db, run: (body) => db.run(watch(body)) } as Db;
+}
+
+function onClaim(db: Db, hook: () => void): Db {
+  return onSql(db, (text) => text.startsWith(CLAIM_SQL), hook);
 }
 
 function failNextClaim(db: Db): { db: Db; failNext(): void } {
@@ -557,6 +563,48 @@ test("a claim failure does not cancel or repeat an in-flight handler", async () 
   await loop.tick();
   expect(await getJob(real, waitingId)).toMatchObject({ status: "done", attempts: 1 });
   await closeReal();
+});
+
+test("a failed completion neither retries a succeeded handler nor rejects silently", async () => {
+  const clock = new FakeClock(1_000);
+  const { db: real, close } = await tempStore();
+  let failComplete = true;
+  const db = onSql(
+    real,
+    (text, params) => text.startsWith('update "job" set "status"') && params[0] === "done",
+    () => {
+      if (!failComplete) return;
+      failComplete = false;
+      throw new Error("connection reset");
+    },
+  );
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const loop = new JobLoop(db, clock, { backoffBaseMs: 1 });
+    let runs = 0;
+    loop.register("work", () => {
+      runs += 1;
+    });
+    const id = await enqueueJob(real, { queue: "work", now: clock.now() });
+    await loop.tick();
+    expect(failComplete).toBe(false);
+    expect(runs).toBe(1);
+    expect(await getJob(real, id)).toMatchObject({
+      status: "running",
+      attempts: 1,
+      lastError: null,
+    });
+    expect(lines.join("\n")).toContain("operation=loop.tick.settleJob");
+    expect(lines.join("\n")).toContain("connection reset");
+    expect(lines.join("\n")).not.toContain("operation=loop.tick.handler");
+    clock.advance(1_000);
+    expect(await loop.tick()).toBeNull();
+    expect(runs).toBe(1);
+  } finally {
+    restore();
+    await close();
+  }
 });
 
 test("production run attributes a blocked claim to loop.tick", async () => {
