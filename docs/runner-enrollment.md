@@ -79,6 +79,8 @@ An upgrade from a release that ran `paws-agent-docker.service` as a system unit 
 
 Whether or not Docker access is granted, package configuration runs `loginctl enable-linger` for the account agents run as (`paws-agent`, or `paws-runner` with `agentUser = "runner"`), so its systemd user manager starts at boot, and turns linger off for the other account. Sandboxed helper turns start with `systemd-run --user` and need that manager. Removing the package turns linger off for both accounts.
 
+Package configuration also checks these kernel settings. Where AppArmor restricts unprivileged user namespaces, it writes `kernel.apparmor_restrict_unprivileged_userns = 0` to `/etc/sysctl.d/60-paws-runner-userns.conf` and loads it. Removal deletes this file. If the setting cannot be loaded, installation continues with a warning explaining the host fix.
+
 The runner checks on every heartbeat that this user manager runs and that the kernel allows unprivileged user namespaces (`user.max_user_namespaces` above 0, `kernel.unprivileged_userns_clone` not 0, `kernel.apparmor_restrict_unprivileged_userns` not 1). When either fails, the Runners page shows the runner as unhealthy with the reason, because sandboxed helper turns can't start there.
 
 An earlier release added `paws-runner` to the `docker` group instead. An upgrade removes that membership when the install state in `/var/lib/paws-runner-install/docker-group.json` records that Paws added it. A membership Paws did not record adding stays, and the install prints a warning.

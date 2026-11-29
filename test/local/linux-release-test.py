@@ -1328,6 +1328,7 @@ class DockerAccess(unittest.TestCase):
             mock.patch.object(deb, "active_services", lambda: ["paws-runner.service"]),
             mock.patch.object(deb, "enabled_services", lambda: []),
             mock.patch.object(deb, "bind_node_exporter", lambda: None),
+            mock.patch.object(deb, "configure_user_namespaces", lambda: None),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.0.0"}, None, "key")),
             mock.patch.object(installer.release, "command", command),
             mock.patch.object(installer, "prepare_agents", lambda artifact: None),
@@ -1443,7 +1444,7 @@ class DockerAccess(unittest.TestCase):
             (root / "bin/systemctl").chmod(0o755)
             (root / "bin/loginctl").write_text(f'#!/bin/sh\nprintf "loginctl %s\\n" "$*" >> {shlex.quote(str(log))}\n')
             (root / "bin/loginctl").chmod(0o755)
-            for name in ("etc/systemd/system/paws-docker.service", "etc/systemd/system/paws-agent-docker.service", "etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/paws-agent-docker/data/image", "var/lib/systemd/linger/paws-agent"):
+            for name in ("etc/systemd/system/paws-docker.service", "etc/systemd/system/paws-agent-docker.service", "etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/sysctl.d/60-paws-runner-userns.conf", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/paws-agent-docker/data/image", "var/lib/systemd/linger/paws-agent"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text("x")
             (root / "etc/subuid").write_text("pascal:100000:65536\npaws-runner:165536:65536\npaws-agent:262144:65536\n")
@@ -1463,6 +1464,7 @@ class DockerAccess(unittest.TestCase):
                 self.assertIn(line, log.read_text().splitlines())
             for name in ("etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/tmpfiles.d/paws-agent-docker.conf"):
                 self.assertFalse((root / name).exists())
+            self.assertFalse((root / "etc/sysctl.d/60-paws-runner-userns.conf").exists())
             if action == "remove":
                 self.assertTrue((root / "var/lib/paws-runner-docker/data/image").exists())
                 self.assertTrue((root / "var/lib/paws-agent-docker/data/image").exists())
@@ -1536,6 +1538,7 @@ class DockerAccess(unittest.TestCase):
             mock.patch.object(deb, "active_services", lambda: ["paws-runner.service"]),
             mock.patch.object(deb, "enabled_services", lambda: []),
             mock.patch.object(deb, "bind_node_exporter", lambda: None),
+            mock.patch.object(deb, "configure_user_namespaces", lambda: None),
             mock.patch.object(installer, "write_atomic", lambda path, content, mode: path.write_bytes(content)),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.0.0"}, None, "key")),
             mock.patch.object(installer.release, "command", command),
@@ -1875,6 +1878,7 @@ class RunnerUpgrade(unittest.TestCase):
             mock.patch.object(self.deb, "active_services", lambda: ["paws-runner.service"]),
             mock.patch.object(self.deb, "enabled_services", lambda: ["paws-runner.service"]),
             mock.patch.object(self.deb, "bind_node_exporter", lambda: None),
+            mock.patch.object(self.deb, "configure_user_namespaces", lambda: None),
             mock.patch.object(installer, "root_directory", lambda path, mode=0o755: path.mkdir(parents=True, exist_ok=True)),
             mock.patch.object(installer, "lock_install", lambda: os.open(self.state / "install.lock", os.O_RDWR | os.O_CREAT, 0o600)),
             mock.patch.object(installer, "lock_agents", lambda: os.open(self.state / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)),
@@ -2572,6 +2576,41 @@ class ControlPlaneRpmTests(unittest.TestCase):
             self.assertNotIn("systemctl stop paws.service", run("pre", "2"))
             self.assertEqual(run("preun", "0"), ["systemctl disable paws.service"])
             self.assertEqual(run("postun", "1"), [])
+
+
+class UserNamespaces(unittest.TestCase):
+    def test_configuration(self):
+        for value in ("1", "0", None):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as temporary:
+                root = pathlib.Path(temporary)
+                path = root / "proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+                path.parent.mkdir(parents=True)
+                if value is not None:
+                    path.write_text(value)
+                deb = load("deb-control")
+                calls = []
+                config = root / "etc/sysctl.d/60-paws-runner-userns.conf"
+                with mock.patch.object(deb.installer, "write_atomic", lambda path, content, mode: (path.parent.mkdir(parents=True, exist_ok=True), path.write_bytes(content))), contextlib.redirect_stderr(io.StringIO()) as output:
+                    deb.configure_user_namespaces(root, calls.append)
+                self.assertEqual(config.exists(), value == "1")
+                if value == "1":
+                    self.assertEqual(config.read_text(), "kernel.apparmor_restrict_unprivileged_userns = 0\n")
+                    self.assertIn("wrote and loaded", output.getvalue())
+                    self.assertEqual(calls, [["/usr/sbin/sysctl", "--load", str(config)]])
+                else:
+                    self.assertEqual(calls, [])
+
+    def test_load_failure_warns(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            path = root / "proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+            path.parent.mkdir(parents=True)
+            path.write_text("1")
+            deb = load("deb-control")
+            with mock.patch.object(deb.installer, "write_atomic"), contextlib.redirect_stderr(io.StringIO()) as output:
+                deb.configure_user_namespaces(root, mock.Mock(side_effect=ValueError("denied")))
+            self.assertIn("Warning:", output.getvalue())
+            self.assertIn("kernel.apparmor_restrict_unprivileged_userns = 0", output.getvalue())
 
 
 class NodeExporter(unittest.TestCase):
