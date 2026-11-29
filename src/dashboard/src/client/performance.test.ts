@@ -85,6 +85,17 @@ test("renders every section from fixture data, refetches on a new range and show
       expect(root.querySelector(`[data-perf-section="${name}"]`)).not.toBeNull();
     expect(root.querySelectorAll("[data-perf-tile]").length).toBe(4);
     expect(root.querySelectorAll("[data-perf-chart]").length).toBe(3);
+    expect(root.querySelectorAll("[data-perf-chart] details").length).toBe(3);
+    const stageRows = [...root.querySelectorAll('[data-perf-section="work"] tr')];
+    expect(stageRows.find((row) => row.textContent?.startsWith("Waiting"))?.textContent).toBe(
+      "Waiting for a person0 ms",
+    );
+    expect(root.querySelector('[data-perf-section="responsiveness"] p')?.textContent).toBe(
+      "Lag p95 40 ms, max 80 ms.",
+    );
+    expect(root.querySelector("[data-perf-unavailable]")?.textContent).toBe(
+      "No data in this range for Linear rate limit, repositories.",
+    );
     const text = root.textContent ?? "";
     expect(text).toContain("PAS-1");
     expect(text).toContain("closeout.report");
@@ -138,7 +149,17 @@ test("breaks the work down by repository and picks one repository", async () => 
     globalThis.fetch = (async (url: URL | string) => {
       const target = new URL(String(url));
       if (target.pathname !== "/api/metrics/stages")
-        return Response.json({ step: "hour", from: now - 86_400_000, to: now, series: [] });
+        return Response.json({
+          ...{ step: "hour", from: now - 86_400_000, to: now },
+          series: [
+            { name: "process.cpu_percent", labels: {}, points: [point(now - 3_600_000, 9, 9)] },
+            { name: "job.wait", labels: { queue: "merge" }, points: [point(now - 3_600_000, 5)] },
+            {
+              ...{ name: "linear.call", labels: { caller: "poll", status_class: "2xx" } },
+              points: [point(now - 3_600_000, 300)],
+            },
+          ],
+        });
       stages.push(target);
       const picked = target.searchParams.get("repository");
       return Response.json({
@@ -191,6 +212,65 @@ test("breaks the work down by repository and picks one repository", async () => 
     );
     await settleReactWork();
     expect(stages.at(-1)!.searchParams.get("repository")).toBe("acme/api");
+  } finally {
+    globalThis.fetch = realFetch;
+    globals.forEach((name, index) => {
+      (globalThis as Record<string, unknown>)[name] = saved[index];
+    });
+    await window.happyDOM.close();
+  }
+});
+
+test("leads a partial range with its slow issues and lists what has no data once", async () => {
+  const window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/performance" });
+  const globals = ["window", "document", "Element", "HTMLElement", "Event"];
+  const saved = globals.map((name) => (globalThis as Record<string, unknown>)[name]);
+  const realFetch = globalThis.fetch;
+  const now = Date.now();
+  const stagesMs = (scale: number) => ({
+    ...{ queued: 60_000 * scale, running: 600_000 * scale, verifying: 0 },
+    ...{ awaitingInput: 0, mergeQueue: 0 },
+  });
+  try {
+    for (const name of globals)
+      (globalThis as Record<string, unknown>)[name] =
+        name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+    globalThis.fetch = (async (url: URL | string) =>
+      new URL(String(url)).pathname === "/api/metrics/stages"
+        ? Response.json({
+            items: [1, 2, 3, 4].map((scale) => ({
+              ...{ itemId: `i${scale}`, identifier: `PAS-${scale}`, title: `Item ${scale}` },
+              ...{ state: "running", stagesMs: stagesMs(scale) },
+            })),
+            checks: [],
+          })
+        : Response.json({
+            step: "hour",
+            from: now - 86_400_000,
+            to: now,
+            series: [],
+          })) as typeof fetch;
+    const root = window.document.createElement("div") as unknown as HTMLElement;
+    window.document.body.appendChild(root as never);
+    createPerformance().mount(root, "http://127.0.0.1:8787");
+    await settleReactWork();
+
+    expect(root.querySelectorAll("[data-perf-tile]").length).toBe(0);
+    expect(
+      [...root.querySelectorAll("[data-perf-section]")].map((node) =>
+        node.getAttribute("data-perf-section"),
+      ),
+    ).toEqual(["work"]);
+    expect(root.querySelector("#perf-work + h3")?.textContent).toBe("Slowest issues");
+    expect(
+      [...root.querySelectorAll('[data-perf-section="work"] a')].map((a) => a.textContent),
+    ).toEqual(["PAS-4", "PAS-3", "PAS-2", "PAS-1"]);
+    expect(root.textContent).not.toContain("Median per stage");
+    expect(root.querySelectorAll("[data-perf-unavailable]").length).toBe(1);
+    expect(root.querySelector("[data-perf-unavailable]")?.textContent).toBe(
+      "No data in this range for event-loop lag, process CPU, dashboard API, merged issues, Closeout checks, memory, blocking operations, queues, Linear calls, Linear rate limit, GitHub calls, GitHub rate limit, dashboard routes, repositories.",
+    );
+    expect(root.querySelectorAll("p.sub").length).toBe(1);
   } finally {
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
