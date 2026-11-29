@@ -1,6 +1,11 @@
 import { assetPath, buildVersion, compiled } from "./assets";
 import { checkApiKey, checkClaudeToken, createAccountUsage, createAgentAuth } from "./agent-auth";
-import { browserSetupRuntime, SETUP_TOKEN_FILE, setupLink } from "./onboarding";
+import {
+  browserSetupRuntime,
+  resolveLinearClient,
+  SETUP_TOKEN_FILE,
+  setupLink,
+} from "./onboarding";
 import {
   createFindingGrouping,
   registerFindingGrouping,
@@ -641,13 +646,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     reconnectNeeded.resolve();
     return true;
   };
-  const linearRevoked = () =>
-    store.run((q) =>
-      isLinearAppRevokedSteps(q, {
-        oauthClientId: runtime.linearClientId,
-        appUserId: runtime.linearViewerId,
-      }),
-    );
+  const linearClient = () => resolveLinearClient(store, paths.secretsDir, envSource);
+  const linearClientId = async () => (await linearClient()).clientId ?? "";
+  const linearRevoked = async () => {
+    const { clientId, reconnect } = await linearClient();
+    if (reconnect) return true;
+    const identity = { oauthClientId: clientId, appUserId: runtime.linearViewerId };
+    return store.run((q) => isLinearAppRevokedSteps(q, identity));
+  };
   if (
     publicDashboard &&
     (browserSetup.pending ||
@@ -712,8 +718,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         db: store,
         home: paths.home,
         origin: runtime.publicUrl!,
-        clientId: runtime.linearClientId,
-        clientSecret: runtime.linearClientSecret,
+        clientId: null,
+        clientSecret: null,
+        client: linearClient,
         expectedOrganizationId: runtime.linearOrganizationId,
         reconnect: true,
         installed() {
@@ -942,6 +949,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
     budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
     secretsDir: paths.secretsDir,
+    client: linearClient,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
     beforeEvent: async (event, request) => {
       members?.invalidate(event);
@@ -1003,7 +1011,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }
       if (
         await handleLinearAdministration(store, event, {
-          oauthClientId: runtime.linearClientId,
+          oauthClientId: (await linearClient()).clientId,
           appUserId: runtime.linearViewerId,
           interrupt: async (sessionId) => {
             if (orchestrator === null) throw new Error("The loop is not attached.");
@@ -1055,7 +1063,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (
           workspace !== undefined &&
           administration?.kind === "teams" &&
-          administration.oauthClientId === runtime.linearClientId &&
+          administration.oauthClientId === (await linearClient()).clientId &&
           (runtime.linearViewerId === null ||
             administration.appUserId === runtime.linearViewerId) &&
           administration.organizationId === (await workspace.access).organizationId
@@ -1086,8 +1094,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await createLinearAuth({
         db: store,
         secretsDir: paths.secretsDir,
-        clientId: runtime.linearClientId,
-        clientSecret: runtime.linearClientSecret,
+        clientId: null,
+        clientSecret: null,
+        client: linearClient,
       })
     )
       .ensureFresh()
@@ -1096,7 +1105,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearTaskAccess = new LinearTaskAccess(store, {
       access: linear.access && linearCallerFor(linear.access, "task-access"),
       lifecycle: linear.issueLifecycle && linearCallerFor(linear.issueLifecycle, "task-access"),
-      oauthClientId: runtime.linearClientId,
+      oauthClientId: async () => (await linearClient()).clientId,
       appUserId: runtime.linearViewerId,
       stopSession: stopLinearSessionSteps,
       interruptSession: async (sessionId) => {
@@ -1134,7 +1143,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         assignments = createWorkspaceAssignments({
           store,
           origin: runtime.publicUrl!,
-          clientId: runtime.linearClientId!,
+          clientId: linearClientId,
           memberships: members!,
           resumeMemberships: linear.memberships,
           lifecycle: linear.issueLifecycle,
@@ -1165,7 +1174,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })(),
         store,
         publicUrl: runtime.publicUrl!,
-        clientId: runtime.linearClientId!,
+        clientId: linearClientId,
         memberships: linear.memberships,
         verifyTeam: (id, signal) => linear.access!.team(id, { signal }),
         readTeams: (signal) => linear.access!.teams!({ signal }),
@@ -1590,9 +1599,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         store,
         issues: linear.findingIssues,
         helper: readOnlyHelper,
-        sources: (workspaceId) => {
-          if (!runtime.linearClientId) return [];
-          return workspaceGroupingSources(store, workspaceId, runtime.linearClientId);
+        sources: async (workspaceId) => {
+          const clientId = await linearClientId();
+          return clientId ? workspaceGroupingSources(store, workspaceId, clientId) : [];
         },
       })
     : null;
@@ -3246,8 +3255,6 @@ function linearEnv(runtime: RuntimeConfig, source: EnvSource): EnvSource {
   if (runtime.linearViewerId !== null) next.LINEAR_APP_USER_ID = runtime.linearViewerId;
   if (runtime.linearAccessToken !== null) next.LINEAR_ACCESS_TOKEN = runtime.linearAccessToken;
   if (runtime.linearRefreshToken !== null) next.LINEAR_REFRESH_TOKEN = runtime.linearRefreshToken;
-  if (runtime.linearClientId !== null) next.LINEAR_CLIENT_ID = runtime.linearClientId;
-  if (runtime.linearClientSecret !== null) next.LINEAR_CLIENT_SECRET = runtime.linearClientSecret;
   if (runtime.publicUrl !== null) next.PAWS_PUBLIC_URL = runtime.publicUrl;
   next.LINEAR_WEBHOOKS = runtime.webhooks ? "true" : "false";
   return next;

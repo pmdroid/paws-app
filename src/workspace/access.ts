@@ -48,7 +48,7 @@ export type WorkspaceAccessOptions = {
   /** Runner and coding-agent state for the onboarding page. */
   onboardingReadiness?: OnboardingReadinessReader;
   publicUrl: string;
-  clientId: string;
+  clientId: string | (() => Promise<string>);
   installedOrganization: { id: string; name: string };
   memberships: LinearMembershipReads;
   fetch?: typeof fetch;
@@ -84,6 +84,8 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   const origin = configured.origin;
   const now = options.now ?? Date.now;
   const { store } = options;
+  const clientId = async () =>
+    typeof options.clientId === "string" ? options.clientId : options.clientId();
   const memberOf = (workspaceKey: string, userId: string) =>
     store.run((q) => workspaceMemberSteps(q, workspaceKey, userId));
   const workspaceOf = (organizationId: string) =>
@@ -285,7 +287,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       const perLink = limits.startsPerLink.take(link.link);
       if (!perLink.allowed) return limited(limits.startsPerLink, perLink.retryAfterSeconds);
       return beginWorkspaceOAuth(options.store, {
-        clientId: options.clientId,
+        clientId: await clientId(),
         origin,
         now: now(),
         bootstrap: null,
@@ -323,7 +325,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           410,
         );
       return beginWorkspaceOAuth(options.store, {
-        clientId: options.clientId,
+        clientId: await clientId(),
         origin,
         now: now(),
         bootstrap,
@@ -343,7 +345,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   async function callback(request: Request): Promise<Response> {
     try {
       const result = await completeWorkspaceOAuth(options.store, request, {
-        clientId: options.clientId,
+        clientId: await clientId(),
         origin,
         now: now(),
         fetch: options.fetch ?? fetch,
@@ -534,7 +536,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       store: options.store,
       ...access,
       origin,
-      clientId: options.clientId,
+      clientId: await clientId(),
       now,
     });
     if (decisionResponse !== null) return decisionResponse;
@@ -609,7 +611,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     handle: (request: Request, client?: WorkspaceClient) => track(() => handle(request, client)),
     origin,
     organizationId: options.installedOrganization.id,
-    clientId: options.clientId,
+    clientId,
     refreshMemberships: () => track(refreshMemberships),
     githubUserToken: (workspaceKey: string, userId: string) =>
       track(() => attribution.githubUserToken(workspaceKey, userId)),

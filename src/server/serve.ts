@@ -91,6 +91,8 @@ import {
   RUNNER_VM_KEYS_SETTINGS_PATH,
   handleLinearWebhookSecretSettingsRequest,
   LINEAR_WEBHOOK_SECRET_SETTINGS_PATH,
+  handleLinearClientSettingsRequest,
+  LINEAR_CLIENT_SETTINGS_PATH,
   handleVmProvidersSettingsRequest,
   VM_PROVIDERS_CHECK_PATH,
   VM_PROVIDERS_SETTINGS_PATH,
@@ -680,8 +682,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken = access.session.csrfToken;
       principal = access.principal;
       const { workspaceId, userId } = access.principal;
+      const clientId = await workspace.clientId();
       sessionIds = await store.run((q) =>
-        workspaceSessionIdsSteps(q, workspaceId, userId, workspace.clientId),
+        workspaceSessionIdsSteps(q, workspaceId, userId, clientId),
       );
       if (path === "/api/execution-controls" && secrets.executionControls !== undefined) {
         const response = await secrets.executionControls(request, access.principal, sessionIds);
@@ -989,9 +992,16 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     return Response.json({ checks: await secrets.doctor() });
   }
-  if (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH && secrets.store) {
+  if (
+    (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH || path === LINEAR_CLIENT_SETTINGS_PATH) &&
+    secrets.store
+  ) {
     const store = secrets.store;
-    return (await handleLinearWebhookSecretSettingsRequest(request, {
+    const handler =
+      path === LINEAR_CLIENT_SETTINGS_PATH
+        ? handleLinearClientSettingsRequest
+        : handleLinearWebhookSecretSettingsRequest;
+    return (await handler(request, {
       store,
       home: loadRuntime(secrets.statusEnv ?? process.env).env.home,
       csrfToken,
