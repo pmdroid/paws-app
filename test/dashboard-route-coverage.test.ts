@@ -15,6 +15,7 @@ import {
   routeHeads,
   routeMatches,
   sourceRoutes,
+  type RouteEntry,
 } from "./dashboard-routes";
 
 const ROOT = join(import.meta.dir, "..");
@@ -116,18 +117,36 @@ describe("dashboard routes on the production server", () => {
       headers,
     });
 
-  test("anonymous requests answer each entry's status", async () => {
-    const observed: string[] = [];
-    const expected: string[] = [];
-    for (const entry of http) {
-      if (entry.sample === undefined) continue;
-      const status = entry.anonymous ?? (entry.sample.startsWith("/api/") ? 401 : undefined);
-      if (status === undefined) continue;
-      const response = await request(entry.method, entry.sample);
-      observed.push(`${entry.method} ${entry.sample} ${response.status}`);
-      expected.push(`${entry.method} ${entry.sample} ${status}`);
+  const anonymousMismatches = async (entries: RouteEntry[]) => {
+    const mismatches: string[] = [];
+    for (const entry of entries) {
+      if (entry.unprobed !== undefined) continue;
+      const path =
+        entry.sample ?? (entry.disposition === "removed" ? undefined : sample(entry.pattern));
+      if (path === undefined) continue;
+      const response = await request(entry.method, path);
+      await response.body?.cancel();
+      if (response.status !== (entry.anonymous ?? 401))
+        mismatches.push(`${entry.method} ${path} ${response.status}`);
     }
-    expect(observed).toEqual(expected);
+    return mismatches;
+  };
+
+  test("anonymous requests answer each entry's status", async () => {
+    expect(await anonymousMismatches(http)).toEqual([]);
+  });
+
+  test("a route answering anonymous requests without a declaration fails", async () => {
+    const open = http.find((entry) => entry.pattern === "/health")!;
+    const { anonymous: _, publicReason: __, ...undeclared } = open;
+    expect(await anonymousMismatches([undeclared])).toEqual(["GET /health 200"]);
+  });
+
+  test("every anonymous declaration says why it is public", () => {
+    const unexplained = http
+      .filter((entry) => entry.anonymous !== undefined && !entry.publicReason?.trim())
+      .map((entry) => `${entry.method} ${entry.pattern}`);
+    expect(unexplained).toEqual([]);
   });
 
   test("a member's requests answer each entry's status", async () => {
