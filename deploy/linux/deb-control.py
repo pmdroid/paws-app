@@ -173,8 +173,8 @@ def configure():
         installed["linger"] = installer.configure_agent_linger()
         configure_user_namespaces()
     restore()
-    installer.pending_configure().unlink(missing_ok=True)
     installer.UPGRADE_PENDING.unlink(missing_ok=True)
+    installer.pending_configure().unlink(missing_ok=True)
     journal.end("stop-to-start")
     # Agent versions sent from the Runners page install through this path unit (install.py agent-requests).
     installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-agents.path"])
