@@ -115,6 +115,7 @@ export class JobLoop {
    * second activation ended the first one's claim (PAS-1491).
    */
   private readonly renewals = new Map<number, () => Promise<boolean>>();
+  private readonly settlements = new Map<number, () => Promise<void>>();
   private readonly wakers = new Set<() => void>();
   private anyInFlight = 0;
   private controlInFlight = 0;
@@ -284,6 +285,7 @@ export class JobLoop {
       } catch (error) {
         journalCaught(error, "loop.tick.renewLease", null, `job ${id}`);
       }
+    for (const settle of [...this.settlements.values()]) await settle();
     // claimNextJob used to sit outside the handler try. A locked or closed database rejected
     // the claimer permanently; the process kept serving HTTP and renewed nothing. The job
     // already claimed by another slot keeps its lease and its handler.
@@ -349,9 +351,12 @@ export class JobLoop {
     const renewal = setInterval(
       () => {
         this.noteTick();
-        context.extendLease().catch((error: unknown) => {
-          journalCaught(error, "loop.tick.renewLease", null, `job ${job.id}`);
-        });
+        void context
+          .extendLease()
+          .catch((error: unknown) => {
+            journalCaught(error, "loop.tick.renewLease", null, `job ${job.id}`);
+          })
+          .then(() => this.settlements.get(job.id)?.());
       },
       Math.max(1, Math.min(10_000, leaseMs / 3)),
     );
@@ -359,7 +364,7 @@ export class JobLoop {
     const renew = () => context.extendLease();
     this.renewals.set(job.id, renew);
     const startedAt = this.clock.now();
-    let outcome = "cancelled";
+    let failure: { error: unknown } | null = null;
     try {
       await trackHostOperation(
         `job:${job.queue}`,
@@ -367,21 +372,15 @@ export class JobLoop {
         undefined,
         journalItemId(job.payload) ?? undefined,
       );
-      if (await stillCurrent()) {
-        await this.settleAwake(job, "ending");
-        const now = this.clock.now();
-        await this.store.run((q) => completeJobSteps(q, job, now));
-        outcome = "done";
-      }
     } catch (error) {
       journalCaught(error, "loop.tick.handler", journalItemId(job.payload));
-      if (await stillCurrent()) {
-        await this.settleAwake(job, "ending");
-        const options = { now: this.clock.now(), baseMs: this.options.backoffBaseMs };
-        await this.store.run((q) => failJobSteps(q, job, error, options));
-        outcome = "failed";
-      }
-    } finally {
+      failure = { error };
+    }
+    let awakeSettled = false;
+    let settling: Promise<void> | null = null;
+    let settled!: () => void;
+    const finished = new Promise<void>((resolve) => (settled = resolve));
+    const finish = (outcome: string) => {
       this.options.observe?.(
         "job.run",
         { queue: job.queue, outcome },
@@ -389,7 +388,38 @@ export class JobLoop {
       );
       clearInterval(renewal);
       if (this.renewals.get(job.id) === renew) this.renewals.delete(job.id);
-    }
+      if (this.settlements.get(job.id) === settle) this.settlements.delete(job.id);
+      settled();
+    };
+    const attempt = async () => {
+      try {
+        if (!(await stillCurrent())) return finish("cancelled");
+        if (!awakeSettled) {
+          await this.settleAwake(job, "ending");
+          awakeSettled = true;
+        }
+        const now = this.clock.now();
+        if (failure === null) {
+          await this.store.run((q) => completeJobSteps(q, job, now));
+          return finish("done");
+        }
+        const { error } = failure;
+        const options = { now, baseMs: this.options.backoffBaseMs };
+        await this.store.run((q) => failJobSteps(q, job, error, options));
+        return finish("failed");
+      } catch (error) {
+        journalCaught(error, "loop.tick.settleJob", journalItemId(job.payload), `job ${job.id}`);
+        this.settlements.set(job.id, settle);
+      }
+    };
+    const settle = (): Promise<void> => {
+      settling ??= attempt().finally(() => {
+        settling = null;
+      });
+      return settling;
+    };
+    await settle();
+    await finished;
   }
 
   private track(done: Promise<void>, lane: "any" | "control"): void {

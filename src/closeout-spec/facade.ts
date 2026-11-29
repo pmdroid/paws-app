@@ -910,6 +910,13 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
   const evidenceDir = input.evidenceDir ?? join(input.repo, ".closeout");
   const evidence = createEvidenceStore({ root: evidenceDir });
   const ran = await runCloseoutCommands({
+    changedLineRanges: await reviewLineRanges(
+      input,
+      loaded.policy,
+      (await evidence.load()).records,
+      resolved.base,
+      resolved.head,
+    ),
     checkoutExclusions: input.checkoutExclusions,
     repo: input.repo,
     policy: loaded.policy,
