@@ -17,6 +17,7 @@ import {
   type Steps,
 } from "./index";
 import { tempStore } from "../../test/pglite";
+import { waitFor } from "../../test/wait-for";
 
 const CLAIM_SQL = 'update "job" set "status" = $1, "attempts" = "job"."attempts" + 1';
 
@@ -565,43 +566,41 @@ test("a claim failure does not cancel or repeat an in-flight handler", async () 
   await closeReal();
 });
 
-test("a failed completion is retried under the claim, not by rerunning the handler", async () => {
+test("a failed completion is settled under the claim before the loop stops", async () => {
   const clock = new FakeClock(1_000);
   const { db: real, close } = await tempStore();
-  let failComplete = true;
+  const controller = new AbortController();
+  let failures = 0;
   const db = onSql(
     real,
     (text, params) => text.startsWith('update "job" set "status"') && params[0] === "done",
     () => {
-      if (!failComplete) return;
-      failComplete = false;
+      if (controller.signal.aborted) return;
+      failures += 1;
       throw new Error("connection reset");
     },
   );
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   try {
-    const loop = new JobLoop(db, clock, { backoffBaseMs: 1 });
+    const loop = new JobLoop(db, clock, { backoffBaseMs: 1, leaseMs: 30 });
     let runs = 0;
     loop.register("work", () => {
       runs += 1;
     });
     const id = await enqueueJob(real, { queue: "work", now: clock.now() });
-    await loop.tick();
-    expect(failComplete).toBe(false);
-    expect(runs).toBe(1);
-    expect(await getJob(real, id)).toMatchObject({
-      status: "running",
-      attempts: 1,
-      lastError: null,
+    await loop.run(controller.signal, async () => {
+      await waitFor(() => lines.some((line) => line.includes("operation=loop.tick.settleJob")));
+      controller.abort();
     });
-    expect(lines.join("\n")).toContain("operation=loop.tick.settleJob");
+    expect(failures).toBeGreaterThan(0);
+    expect(runs).toBe(1);
+    expect(await getJob(real, id)).toMatchObject({ status: "done", attempts: 1 });
     expect(lines.join("\n")).toContain("connection reset");
     expect(lines.join("\n")).not.toContain("operation=loop.tick.handler");
     clock.advance(10 * 60_000);
     expect(await loop.tick()).toBeNull();
     expect(runs).toBe(1);
-    expect(await getJob(real, id)).toMatchObject({ status: "done", attempts: 1 });
   } finally {
     restore();
     await close();

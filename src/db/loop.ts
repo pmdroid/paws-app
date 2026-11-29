@@ -378,6 +378,8 @@ export class JobLoop {
     }
     let awakeSettled = false;
     let settling: Promise<void> | null = null;
+    let settled!: () => void;
+    const finished = new Promise<void>((resolve) => (settled = resolve));
     const finish = (outcome: string) => {
       this.options.observe?.(
         "job.run",
@@ -387,6 +389,7 @@ export class JobLoop {
       clearInterval(renewal);
       if (this.renewals.get(job.id) === renew) this.renewals.delete(job.id);
       if (this.settlements.get(job.id) === settle) this.settlements.delete(job.id);
+      settled();
     };
     const attempt = async () => {
       try {
@@ -416,6 +419,7 @@ export class JobLoop {
       return settling;
     };
     await settle();
+    await finished;
   }
 
   private track(done: Promise<void>, lane: "any" | "control"): void {
