@@ -164,3 +164,15 @@ test("an identified disclosure stays open with its summary focused, and an inval
   expect(field<HTMLDetailsElement>("#more").open).toBe(true);
   expect(field<HTMLDetailsElement>("#add").open).toBe(true);
 });
+
+test("a focused select or checkbox keeps focus across a re-render", () => {
+  const html = (time: string) =>
+    `<p>${time}</p><form id="add"><select id="event"><option>a</option></select><input type="checkbox" name="agent" value="claude"><input type="checkbox" name="agent" value="codex"></form>`;
+  renderMarkup(root, html("1 min ago"));
+  field<HTMLElement>("#event").focus();
+  renderMarkup(root, html("2 min ago"));
+  expect(window.document.activeElement as unknown).toBe(field("#event"));
+  field<HTMLElement>('[value="codex"]').focus();
+  renderMarkup(root, html("3 min ago"));
+  expect(window.document.activeElement as unknown).toBe(field('[value="codex"]'));
+});

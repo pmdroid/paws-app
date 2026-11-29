@@ -447,7 +447,7 @@ test("a search for a collapsed grant field opens Add grant", async () => {
   } as typeof rects;
   globalThis.requestAnimationFrame = ((done: () => void) => setTimeout(done, 0)) as never;
   try {
-    scrollToSettingsMatch(root, "grant-search", "ends on");
+    scrollToSettingsMatch(root, `grant-search-${crypto.randomUUID()}`, "ends on");
     await settle();
     expect(root.querySelector<HTMLDetailsElement>("#issue-vm-grant-add")!.open).toBe(true);
   } finally {

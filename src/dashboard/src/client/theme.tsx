@@ -134,12 +134,32 @@ export function openEnclosingDetails(element: globalThis.Element): HTMLDetailsEl
   return opened;
 }
 
+function sameControl(
+  root: globalThis.Element,
+  active: globalThis.Element | null,
+): ((element: globalThis.Element) => boolean) | null {
+  if (!active || active === root || !root.contains(active)) return null;
+  const details = active.tagName === "SUMMARY" ? (active.parentElement?.id ?? "") : "";
+  if (details)
+    return (element) => element.tagName === "SUMMARY" && element.parentElement?.id === details;
+  if (active.id) return (element) => element.id === active.id;
+  const name = active.getAttribute("name");
+  const form = active.closest("form")?.id;
+  if (!name || !form) return null;
+  const value = active.getAttribute("value");
+  return (element) =>
+    element.getAttribute("name") === name &&
+    element.getAttribute("value") === value &&
+    element.closest("form")?.id === form;
+}
+
 export function renderMarkup(root: globalThis.Element, html: string): void {
   const held = typeof document === "undefined" ? [] : captureFields(root);
   const opened = [...root.querySelectorAll("details[id][open]")].map((details) => details.id);
-  const active = typeof document === "undefined" ? null : document.activeElement;
-  const summary =
-    active?.tagName === "SUMMARY" && root.contains(active) ? (active.parentElement?.id ?? "") : "";
+  const refocus = sameControl(
+    root,
+    typeof document === "undefined" ? null : document.activeElement,
+  );
   if (!revealing.has(root)) {
     revealing.add(root);
     root.addEventListener(
@@ -186,7 +206,10 @@ export function renderMarkup(root: globalThis.Element, html: string): void {
     const details = root.querySelector<HTMLDetailsElement>(`details[id="${id}"]`);
     if (details) details.open = true;
   }
-  if (summary) root.querySelector<HTMLElement>(`details[id="${summary}"] > summary`)?.focus();
+  if (refocus)
+    [...root.querySelectorAll<HTMLElement>("summary, [id], [name]")]
+      .find(refocus)
+      ?.focus({ preventScroll: true });
   restoreFields(root, held);
 }
 
