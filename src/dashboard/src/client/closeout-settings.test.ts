@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { createCloseoutSettings, type CloseoutSummaryEntry } from "./closeout-settings";
 import { renderSettingsPage, setSettingsAdmin, WORKSPACE_PAGES } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const ENGINE = "http://127.0.0.1:8787";
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
@@ -59,7 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   setSettingsAdmin(false);
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;

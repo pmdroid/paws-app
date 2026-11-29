@@ -7,6 +7,7 @@ import {
 } from "./agent-account-settings";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const ENGINE = "http://127.0.0.1:8787";
 const account = (id: string, label: string): CentralAccount => ({
@@ -102,7 +103,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();

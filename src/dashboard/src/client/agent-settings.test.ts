@@ -4,6 +4,7 @@ import { renderAgentSettings, settingsProblems, settingsRequest } from "./agent-
 import { render } from "./render";
 import { parseRoute, routeHref } from "./route";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
+import { unmountReactRoots } from "./react-roots";
 
 beforeEach(() => setSettingsAdmin(true));
 
@@ -366,6 +367,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     expect(root.querySelector('[data-preset-row="0"] [role="alert"]')?.textContent).toBe(error);
     expect(methods).not.toContain("DELETE");
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = originalFetch;
     for (const [key, value] of previous) host[key] = value;
     await win.happyDOM.close();

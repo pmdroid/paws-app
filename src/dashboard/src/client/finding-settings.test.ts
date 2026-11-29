@@ -4,7 +4,7 @@ import type { FindingGroupsResponse } from "../finding-groups";
 import { createFindings } from "./findings";
 import { matchRoute } from "./route";
 import { SETTINGS_PAGES, renderSettingsPage } from "./settings-pages";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const ENGINE = "http://127.0.0.1:8787";
 const GLOBALS = [
@@ -64,7 +64,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();

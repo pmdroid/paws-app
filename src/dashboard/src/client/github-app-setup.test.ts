@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { initializeGitHubAppSetup } from "./github-app-setup";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 test("a GitHub App field set by the environment is read-only and the save leaves it out", async () => {
   const window = new Window({ url: "https://paws.example/dashboard/workspace" });
@@ -51,6 +52,7 @@ test("a GitHub App field set by the environment is read-only and the save leaves
       { appId: "123", clientId: "synthetic-client", clientSecret: "synthetic-secret" },
     ]);
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     names.forEach((name, index) => (globals[name] = saved[index]));
     await window.happyDOM.close();

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createStorageSettings } from "./storage-settings";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 test("connection checks display body failures at HTTP 200 and allow a successful retry", async () => {
   const window = new Window({ url: "http://127.0.0.1:8787/dashboard/settings/storage" });
@@ -34,7 +35,7 @@ test("connection checks display body failures at HTTP 200 and allow a successful
     expect(root.querySelector('[role="alert"]')).toBeNull();
     expect(root.textContent).toContain("Connection OK.");
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];
@@ -101,7 +102,7 @@ test("a storage field set by the environment is read-only and the save leaves it
       },
     ]);
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];
@@ -143,7 +144,7 @@ test("the destination and retention read as one line and the editor opens on Edi
     expect(editor().open).toBe(false);
     expect(root.textContent).toContain("Storage settings saved.");
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];

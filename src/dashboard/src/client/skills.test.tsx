@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 import { themedMarkup } from "./theme";
 import {
   createSkillSettings,
@@ -548,7 +548,7 @@ test("installed skills lead; Add skill and skill roots open on demand and close 
     expect(root.querySelector<HTMLInputElement>("#skill-source")!.value).toBe("");
     expect(window.document.activeElement as unknown).toBe(add().querySelector("summary"));
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     names.forEach((name, index) => ((globalThis as Record<string, unknown>)[name] = saved[index]));
     await window.happyDOM.close();
   }

@@ -16,7 +16,7 @@ import {
   settingsSearchPath,
 } from "./settings-pages";
 import { createSkillSettings, type SkillListing } from "./skills";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 import { initializeWorkspaceAccess } from "./workspace";
 
 const MOVED = ["brief-settings", "skill-settings", "hook-settings"];
@@ -238,7 +238,7 @@ test("Workspace pages show only once the session says admin", async () => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();

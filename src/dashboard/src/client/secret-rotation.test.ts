@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { mountSecretRotations } from "./secret-rotation";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 import { initializeWorkspaceAccess } from "./workspace";
 
 const GLOBALS = ["window", "document", "location", "sessionStorage", "HTMLElement", "FormData"];
@@ -19,7 +20,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   await window.happyDOM.close();

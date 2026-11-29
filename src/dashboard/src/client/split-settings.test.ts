@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { setSettingsAdmin } from "./settings-pages";
 import { createSplitSettings, renderSplitSettings } from "./split-settings";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const data = { enabled: true, maxSubIssues: 2, approvalsBeforeAuto: 3, approvedSplits: 1 };
 const view = { data, busy: null, error: null, saved: false };
@@ -82,7 +82,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
