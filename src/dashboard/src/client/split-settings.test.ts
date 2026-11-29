@@ -24,7 +24,7 @@ test("an admin edits the toggle and both ranges and sees the trust ramp", () => 
     "1 approved split so far; splits are automatic after 3.",
   );
   expect(doc.querySelector("h2, h3")).toBeNull();
-  const group = doc.querySelector(".settings-controls")!;
+  const group = doc.querySelector("#split-limits")!;
   expect(group.querySelectorAll('input[type="number"]').length).toBe(2);
   expect(group.nextElementSibling?.querySelector('button[type="submit"]')).not.toBeNull();
 });

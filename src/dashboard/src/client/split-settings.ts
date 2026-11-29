@@ -33,7 +33,7 @@ export function renderSplitSettings(view: SplitView, admin: boolean): string {
   const off = admin ? "" : " disabled";
   const fields = FIELDS.map(
     ([key, label, min, max, id]) =>
-      `<div class="settings-field"><label for="${id}">${label}</label><input id="${id}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${data[key]}" aria-describedby="${id}-help"${off}><small class="sub" id="${id}-help">From ${min} to ${max}.${min === 0 ? " At 0, splits are automatic as soon as splitting is on." : ""}</small></div>`,
+      `<div class="settings-field"><label class="basis-full" for="${id}">${label}</label><input id="${id}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${data[key]}" aria-describedby="${id}-help"${off}><small class="sub basis-full" id="${id}-help">From ${min} to ${max}.${min === 0 ? " At 0, splits are automatic as soon as splitting is on." : ""}</small></div>`,
   ).join("");
   const feedback = view.error
     ? `<p class="settings-message err" role="alert">${esc(view.error)}</p>`
@@ -48,7 +48,7 @@ export function renderSplitSettings(view: SplitView, admin: boolean): string {
   return `<section><form id="split-settings-form" class="col" novalidate>
     <label class="settings-inherit"><input type="checkbox" role="switch" name="enabled"${data.enabled ? " checked" : ""}${off}><span class="min-w-0 flex-1">Let agents split too-big issues</span></label>
     <p id="split-next"><strong>${nextSplit(data)}</strong> <span id="split-progress">${data.approvedSplits} approved split${data.approvedSplits === 1 ? "" : "s"} so far; splits are automatic after ${data.approvalsBeforeAuto}.</span></p>
-    <div class="settings-controls">${fields}</div>${feedback}${save}</form></section>`;
+    <div id="split-limits" class="grid min-w-0 max-w-3xl grid-cols-1 items-start gap-4 sm:grid-cols-2">${fields}</div>${feedback}${save}</form></section>`;
 }
 
 async function splitRequest(
