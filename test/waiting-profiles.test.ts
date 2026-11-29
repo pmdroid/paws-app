@@ -9,6 +9,7 @@ import {
   beginImplementRun,
   insertQueuedItem,
   listOutbox,
+  getRunProfileSteps,
   getWorkItem,
   type Db,
   type WorkItemRecord,
@@ -44,6 +45,25 @@ const setItem = (db: Db, id: string, values: ItemValues) =>
 
 const answerQuestion = (db: Db, id: string, input: Parameters<typeof answerQuestionSteps>[2]) =>
   db.transaction((q) => answerQuestionSteps(q, id, input));
+
+type StoredProfile = {
+  profiles: {
+    implementer: { agent: string; model?: string };
+    labelProblems?: unknown;
+    [role: string]: unknown;
+  };
+  profileLabels?: unknown;
+  settingsSwitch?: unknown;
+  candidate?: unknown;
+};
+
+/** The run's stored profile, or the legacy file a run saved before the database kept it. */
+const storedProfile = async (db: Db, root: string, runId: string) => {
+  const row = await db.run((q) => getRunProfileSteps(q, runId));
+  if (row) return row as StoredProfile;
+  const file = join(runDir(root, runId), "agent-profile.json");
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as StoredProfile) : null;
+};
 
 const setRun = (db: Db, id: string, status: string) =>
   seedRows(db, (q) => q.orm.update(q.t.run).set({ status }).where(eq(q.t.run.id, id)));
@@ -111,7 +131,7 @@ async function fixture() {
     mkdirSync(runDir(root, run.id), { recursive: true });
     const candidate = { session: "prior", model: "old", provider: "anthropic" };
     if (snapshot) writeFileSync(file, JSON.stringify({ profiles: oldProfiles, candidate }));
-    return { item, run, file, candidate };
+    return { item, run, file, candidate, stored: () => storedProfile(db, root, run.id) };
   };
   const save = (applyToWaiting?: boolean) =>
     handleAgentSettingsRequest(
@@ -135,10 +155,10 @@ async function fixture() {
 test("saving without the toggle leaves all snapshots byte-for-byte unchanged", async () => {
   const f = await fixture();
   const waiting = await f.seed("awaiting_input");
-  const before = readFileSync(waiting.file, "utf8");
+  const before = await waiting.stored();
   for (const apply of [undefined, false]) {
     expect((await f.save(apply))!.status).toBe(200);
-    expect(readFileSync(waiting.file, "utf8")).toBe(before);
+    expect(await waiting.stored()).toEqual(before);
   }
 });
 
@@ -159,20 +179,19 @@ test("only unfinished runs without live work leases change; queued items still r
     await leaseRun(f.db, entry.run.id, entry.run.id, lease, end);
   const untouched = [executing];
   for (const s of ["completed", "merged", "cancelled", "queued"]) untouched.push(await f.seed(s));
-  const original = untouched.map((entry) => readFileSync(entry.file, "utf8"));
+  const original = await Promise.all(untouched.map((entry) => entry.stored()));
   const queued = await insertQueuedItem(f.db, { id: "not-started" });
   const noSnapshot = await f.seed("recovering", false);
   const response = await f.save(true);
   expect(await response!.json()).toMatchObject({ waitingRuns: 7 });
   for (const entry of [...waiting, expired, ended])
-    expect(JSON.parse(readFileSync(entry.file, "utf8"))).toMatchObject({
+    expect(await entry.stored()).toMatchObject({
       profiles,
       candidate: entry.candidate,
     });
-  untouched.forEach((entry, index) =>
-    expect(readFileSync(entry.file, "utf8")).toBe(original[index]!),
-  );
-  expect(existsSync(noSnapshot.file)).toBe(false);
+  for (const [index, entry] of untouched.entries())
+    expect(await entry.stored()).toEqual(original[index]!);
+  expect(await noSnapshot.stored()).toBeNull();
   expect((await getWorkItem(f.db, queued.id))!.currentRunId).toBeNull();
   const internals = f.orchestrator as unknown as {
     ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
@@ -226,7 +245,8 @@ test("a retry resolves profiles from Settings, not the previous run's snapshot",
   expect(next.id).not.toBe(failed.run.id);
   expect((await getWorkItem(f.db, failed.item.id))!.currentRunId).toBe(next.id);
   expect(await internals.readProfileSnapshot(next.id)).toEqual({ profiles });
-  expect(JSON.parse(readFileSync(failed.file, "utf8"))).toEqual({
+  // Reading the failed run's legacy file stored it, so another instance reads the same profile.
+  expect(await f.db.run((q) => getRunProfileSteps(q, failed.run.id))).toEqual({
     profiles: oldProfiles,
     candidate: failed.candidate,
   });
@@ -265,7 +285,7 @@ test("model-only changes preserve candidate and do not announce an agent switch"
     defaults: { ...oldProfiles, implementer: { agent: "claude", model: "new" } },
   });
   expect(await f.orchestrator.applyAgentSettingsToWaiting()).toBe(1);
-  expect(JSON.parse(readFileSync(waiting.file, "utf8"))).toEqual({
+  expect(await waiting.stored()).toEqual({
     profiles: { ...oldProfiles, implementer: { agent: "claude", model: "new" } },
     candidate: waiting.candidate,
   });
@@ -329,7 +349,7 @@ test.each([false, true])(
       profile: oldProfiles.implementer,
     });
     expect(f.calls.map((call) => call.profile)).toEqual([profiles.implementer]);
-    expect(JSON.parse(readFileSync(waiting.file, "utf8"))).toMatchObject({
+    expect(await waiting.stored()).toMatchObject({
       profiles,
       candidate: waiting.candidate,
     });
@@ -346,7 +366,7 @@ test("automatic reconciliation waits for a live runner lease to end", async () =
     ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
   };
   await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
-  expect(JSON.parse(readFileSync(waiting.file, "utf8")).profiles).toEqual(oldProfiles);
+  expect((await waiting.stored())!.profiles).toEqual(oldProfiles);
   await seedRows(f.db, (q) =>
     q.orm
       .update(q.t.runnerWork)
@@ -354,7 +374,7 @@ test("automatic reconciliation waits for a live runner lease to end", async () =
       .where(eq(q.t.runnerWork.runId, waiting.run.id)),
   );
   await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
-  expect(JSON.parse(readFileSync(waiting.file, "utf8")).profiles).toEqual(profiles);
+  expect((await waiting.stored())!.profiles).toEqual(profiles);
 });
 
 test("a retired account order in saved settings changes no waiting run and reaches no runner", async () => {
@@ -362,14 +382,14 @@ test("a retired account order in saved settings changes no waiting run and reach
   const config = f.root;
   await writeAgentSettings(config, { defaults: oldProfiles });
   const waiting = await f.seed("paused");
-  const before = readFileSync(waiting.file, "utf8");
+  const before = await waiting.stored();
   const retired = useMemorySettings(
     config,
     `${readConfigText(config)}\n[agents.defaults.accounts]\nimplementer = ["01J0000000000000000000000A"]\nreviewer = ["01J0000000000000000000000X"]\n`,
   );
   cleanups.push(async () => retired.release());
   expect(await f.orchestrator.applyAgentSettingsToWaiting()).toBe(0);
-  expect(readFileSync(waiting.file, "utf8")).toBe(before);
+  expect(await waiting.stored()).toEqual(before);
   const internal = f.orchestrator as unknown as {
     remoteAgentForItem(id: string): (input: RunAgentOptions) => Promise<RunAgentResult>;
   };
@@ -412,25 +432,24 @@ test("Acme labels change only the next run and a failed Linear read retains its 
       projectLabels: [],
       profileLabels: { implementer },
     });
-  const snapshot = (id: string) =>
-    JSON.parse(readFileSync(join(runDir(f.root, id), "agent-profile.json"), "utf8"));
+  const snapshot = async (id: string) => (await storedProfile(f.db, f.root, id))!;
   await setRun(f.db, failed.run.id, "lost");
   await labels("Opus");
   const opus = await internals.ensureRun(await item());
-  expect(snapshot(opus.id).profiles.implementer.model).toBe("opus");
+  expect((await snapshot(opus.id)).profiles.implementer.model).toBe("opus");
   await labels("Codex");
   expect((await internals.ensureRun(await item())).id).toBe(opus.id);
-  expect(snapshot(opus.id).profiles.implementer.model).toBe("opus");
+  expect((await snapshot(opus.id)).profiles.implementer.model).toBe("opus");
   await setRun(f.db, opus.id, "lost");
   const codex = await internals.ensureRun(await item());
-  expect(snapshot(codex.id).profiles.implementer.model).toBe("acme-codex");
+  expect((await snapshot(codex.id)).profiles.implementer.model).toBe("acme-codex");
   f.tracker.issueRepositoryHints = async () => {
     throw new Error("Linear offline");
   };
   await setRun(f.db, codex.id, "lost");
   const fallback = await internals.ensureRun(await item());
-  expect(snapshot(fallback.id).profileLabels).toEqual({ implementer: "Codex" });
-  expect(snapshot(fallback.id).profiles.implementer.model).toBe("acme-codex");
+  expect((await snapshot(fallback.id)).profileLabels).toEqual({ implementer: "Codex" });
+  expect((await snapshot(fallback.id)).profiles.implementer.model).toBe("acme-codex");
   expect(f.journal.filter((line) => line.includes("readProfileLabels"))).toHaveLength(1);
 });
 
@@ -471,8 +490,7 @@ async function labelled() {
       projectLabels: [],
       profileLabels,
     });
-  const snapshot = (id: string) =>
-    JSON.parse(readFileSync(join(runDir(f.root, id), "agent-profile.json"), "utf8"));
+  const snapshot = async (id: string) => (await storedProfile(f.db, f.root, id))!;
   const bodies = async () =>
     (await listOutbox(f.db)).map((row) => (row.payload as { body?: string }).body ?? "");
   const lose = (id: string) => setRun(f.db, id, "lost");
@@ -483,8 +501,8 @@ test("an Implementer label starts the run with its preset and names the source o
   const f = await labelled();
   await f.label({ implementer: "Opus" });
   const run = await f.gate.ensureRun(await f.item());
-  expect(f.snapshot(run.id).profiles.implementer).toEqual(presets.Opus.implementer);
-  expect(f.snapshot(run.id).profiles.labelProblems).toBeUndefined();
+  expect((await f.snapshot(run.id)).profiles.implementer).toEqual(presets.Opus.implementer);
+  expect((await f.snapshot(run.id)).profiles.labelProblems).toBeUndefined();
   expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
   expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
   expect((await f.bodies()).filter((body) => body === "Implementer: Opus (label)")).toHaveLength(1);
@@ -507,7 +525,7 @@ test("a label that changes the agent is announced by the next run", async () => 
   await f.label({ implementer: "Codex" });
   await f.lose(opus.id);
   const codex = await f.gate.ensureRun(await f.item());
-  expect(f.snapshot(codex.id).settingsSwitch).toMatchObject({ previousAgent: "claude" });
+  expect((await f.snapshot(codex.id)).settingsSwitch).toMatchObject({ previousAgent: "claude" });
   await f.gate.remoteAgentForItem((await f.item()).id)({
     role: "implementer",
     runId: codex.id,
@@ -540,11 +558,11 @@ test("an unknown label asks, starts nothing, and Use the default holds for the i
   await answerQuestion(f.db, open.id, { answer: "Use the default", answeredBy: "acme-user" });
   await setItem(f.db, (await f.item()).id, { state: "running" });
   expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect(f.snapshot(run.id).profiles.implementer).toEqual(oldProfiles.implementer);
+  expect((await f.snapshot(run.id)).profiles.implementer).toEqual(oldProfiles.implementer);
   await f.lose(run.id);
   const next = await f.gate.ensureRun(await f.item());
   expect(await f.gate.checkProfileLabels(await f.item(), next.id)).toBe(true);
-  expect(f.snapshot(next.id).profiles.implementer).toEqual(oldProfiles.implementer);
+  expect((await f.snapshot(next.id)).profiles.implementer).toEqual(oldProfiles.implementer);
 });
 
 test("I fixed the label reads the corrected label before the run goes on", async () => {
@@ -559,7 +577,7 @@ test("I fixed the label reads the corrected label before the run goes on", async
   await f.label({ implementer: "Opus" });
   await setItem(f.db, (await f.item()).id, { state: "running" });
   expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect(f.snapshot(run.id).profiles.implementer).toEqual(presets.Opus.implementer);
+  expect((await f.snapshot(run.id)).profiles.implementer).toEqual(presets.Opus.implementer);
   expect(await f.bodies()).toContain("Implementer: Opus (label)");
 });
 
@@ -589,7 +607,7 @@ test("with no previous labels a failed Linear read uses none and journals once",
   };
   const run = await f.gate.ensureRun(await f.item());
   expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect(f.snapshot(run.id).profiles.implementer).toEqual(oldProfiles.implementer);
+  expect((await f.snapshot(run.id)).profiles.implementer).toEqual(oldProfiles.implementer);
   expect(f.journal.filter((line) => line.includes("readProfileLabels"))).toHaveLength(1);
 });
 
@@ -598,7 +616,7 @@ test("without labels a new run saves the Settings profiles and asks nothing", as
   await f.label({});
   const run = await f.gate.ensureRun(await f.item());
   expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
-  expect(f.snapshot(run.id).profiles).toEqual(oldProfiles);
+  expect((await f.snapshot(run.id)).profiles).toEqual(oldProfiles);
   expect(await findOpenQuestion(f.db, "acme-session")).toBeNull();
   expect((await f.bodies()).filter((body) => body.includes("(label)"))).toEqual([]);
 });

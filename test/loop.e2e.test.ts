@@ -2104,7 +2104,6 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       await tickWithRestarts(jobs, orchestrator, db);
       const item = (await listWorkItems(db))[0]!;
       const initialRun = item.currentRunId!;
-      await rm(path.join(layout.pawsRoot, "runs", initialRun, "agent-profile.json"));
       await write(db, (q) =>
         q.orm.delete(q.t.runProfile).where(eq(q.t.runProfile.runId, initialRun)),
       );
@@ -2205,9 +2204,6 @@ test("a verifying candidate with no commit and no session model restarts impleme
     const item = (await listWorkItems(db))[0]!;
     // The implementation run died before it committed: the candidate is main, with no session model.
     const emptyCandidate = async () => {
-      await rm(path.join(layout.pawsRoot, "runs", item.currentRunId!, "agent-profile.json"), {
-        force: true,
-      });
       await write(db, (q) =>
         q.orm.delete(q.t.runProfile).where(eq(q.t.runProfile.runId, item.currentRunId!)),
       );
