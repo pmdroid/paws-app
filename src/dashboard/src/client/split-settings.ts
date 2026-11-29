@@ -19,15 +19,21 @@ const FIELDS: ["maxSubIssues" | "approvalsBeforeAuto", string, number, number, s
   ["approvalsBeforeAuto", "Approved splits before splits are automatic", 0, 10, "split-approvals"],
 ];
 
+function nextSplit(data: SplitSettings): string {
+  if (!data.enabled) return "Splitting is off.";
+  return data.approvedSplits >= data.approvalsBeforeAuto
+    ? "The next split runs without approval."
+    : "The next split needs a person's approval.";
+}
+
 export function renderSplitSettings(view: SplitView, admin: boolean): string {
-  const intro = `<div class="settings-label"><h2>Splits</h2><p class="sub">When an issue is too big for one pull request, the agent may split it into sub-issues. A person approves each split until enough have been approved.</p></div>`;
   const data = view.data;
   if (!data)
-    return `<section class="settings-section">${intro}<div class="col"><div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading split settings…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-split-settings="reload">Try again</button></div>' : ""}</div></section>`;
+    return `<section><div class="col"><div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading split settings…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-split-settings="reload">Try again</button></div>' : ""}</div></section>`;
   const off = admin ? "" : " disabled";
   const fields = FIELDS.map(
     ([key, label, min, max, id]) =>
-      `<label for="${id}">${label}</label><input id="${id}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${data[key]}" aria-describedby="${id}-help"${off}><p class="sub" id="${id}-help">From ${min} to ${max}.</p>`,
+      `<div class="settings-field"><label for="${id}">${label}</label><input id="${id}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${data[key]}" aria-describedby="${id}-help"${off}><small class="sub" id="${id}-help">From ${min} to ${max}.${min === 0 ? " At 0, splits are automatic as soon as splitting is on." : ""}</small></div>`,
   ).join("");
   const feedback = view.error
     ? `<p class="settings-message err" role="alert">${esc(view.error)}</p>`
@@ -39,10 +45,10 @@ export function renderSplitSettings(view: SplitView, admin: boolean): string {
   const save = admin
     ? `<div class="row"><button class="btn" type="submit"${view.busy ? " disabled" : ""}>Save split settings</button></div>`
     : '<p class="sub">Only workspace admins can change splits.</p>';
-  return `<section class="settings-section">${intro}<form id="split-settings-form" class="col" novalidate>
+  return `<section><form id="split-settings-form" class="col" novalidate>
     <label class="settings-inherit"><input type="checkbox" role="switch" name="enabled"${data.enabled ? " checked" : ""}${off}><span class="min-w-0 flex-1">Let agents split too-big issues</span></label>
-    ${fields}<p class="sub" id="split-progress">${data.approvedSplits} approved split${data.approvedSplits === 1 ? "" : "s"} so far; splits are automatic after ${data.approvalsBeforeAuto}.</p>
-    ${feedback}${save}</form></section>`;
+    <p id="split-next"><strong>${nextSplit(data)}</strong> <span id="split-progress">${data.approvedSplits} approved split${data.approvedSplits === 1 ? "" : "s"} so far; splits are automatic after ${data.approvalsBeforeAuto}.</span></p>
+    <div class="settings-controls">${fields}</div>${feedback}${save}</form></section>`;
 }
 
 async function splitRequest(
