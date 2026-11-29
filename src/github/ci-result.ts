@@ -12,8 +12,8 @@ export const CI_TEST_SHARDS: readonly string[] = [
 
 export type CandidateCiResult =
   | { state: "pending" }
-  | { state: "passed" }
-  | { state: "failed"; jobs: string[] }
+  | { state: "passed"; run: number }
+  | { state: "failed"; run: number; jobs: string[] }
   | { state: "unusable"; reason: string };
 
 export type CandidateCiInput = Omit<CiRerunInput, "prNumber" | "alreadyRerun"> & { sha: string };
@@ -76,12 +76,13 @@ export async function candidateCiResult(input: CandidateCiInput): Promise<Candid
     return unusable(`the ci-result artifact belongs to another attempt of CI run ${run.id}`);
   const shards = CI_TEST_SHARDS.map((name) => result.jobs.filter((job) => job.name === name));
   const failed = shards.flat().filter((job) => FAILED.has(job.conclusion ?? ""));
-  if (failed.length > 0) return { state: "failed", jobs: failed.map((job) => job.name) };
+  if (failed.length > 0)
+    return { state: "failed", run: run.id, jobs: failed.map((job) => job.name) };
   const missing = CI_TEST_SHARDS.filter(
     (_, i) => shards[i]!.length !== 1 || shards[i]![0]!.conclusion !== "success",
   );
   if (missing.length > 0) return unusable(`CI did not pass ${missing.join(", ")}`);
-  return { state: "passed" };
+  return { state: "passed", run: run.id };
 }
 
 function zipJson(body: unknown, name: string): unknown {
