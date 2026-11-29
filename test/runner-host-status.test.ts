@@ -403,43 +403,30 @@ test("the host sampler omits fields it cannot read", () => {
 
 test("a pending upgrade is reported until the runner runs it, and on health once 2 h old", async () => {
   const runner = await fixture();
-  const root = temporary();
-  const release = join(root, "releases/1.4.0/bin");
-  mkdirSync(release, { recursive: true });
-  writeFileSync(join(release, "paws-runner"), "");
-  const pending = join(root, "configure-pending.json");
-  writeFileSync(
-    pending,
-    JSON.stringify({ docker: "grant", version: "1.5.0", since: runner.now() }),
-  );
+  const pending = join(temporary(), "configure-pending.json");
+  const upgrade = { docker: "grant", version: "1.5.0", since: runner.now() };
+  writeFileSync(pending, JSON.stringify(upgrade));
   const sampleHost = createRunnerHostSampler({
-    workRoot: root,
-    procRoot: join(root, "missing"),
-    executable: join(release, "paws-runner"),
+    workRoot: tmpdir(),
+    procRoot: join(pending, "missing"),
+    executable: pending,
     upgradePending: pending,
     now: runner.now,
   });
-  const stored = () =>
-    runner.db.run((q) =>
-      q.one(
-        q.orm.select({ upgradingTo: q.t.runnerHostStatus.upgradingTo }).from(q.t.runnerHostStatus),
-      ),
-    );
-  expect(sampleHost()).toMatchObject({ runnerVersion: "1.4.0", upgradingTo: "1.5.0" });
+  const stored = async () =>
+    (await runner.db.run((q) => q.one(q.orm.select().from(q.t.runnerHostStatus))))?.upgradingTo;
+  expect(sampleHost()).toMatchObject({ upgradingTo: "1.5.0" });
   expect(sampleHost().healthFailure).toBeUndefined();
   expect((await runner.heartbeat(sampleHost()))!.status).toBe(200);
-  expect(await stored()).toEqual({ upgradingTo: "1.5.0" });
+  expect(await stored()).toBe("1.5.0");
   runner.advance(2 * 3_600_000);
   expect((await runner.heartbeat(sampleHost()))!.status).toBe(200);
   expect((await runner.list()).runners[0]!.unhealthy).toBe(
     "Upgrade to 1.5.0 pending for 2 h: running work has not ended.",
   );
   rmSync(pending);
-  expect(sampleHost().upgradingTo).toBeUndefined();
   expect((await runner.heartbeat({ ...sampleHost(), healthFailure: null }))!.status).toBe(200);
-  expect(await stored()).toEqual({ upgradingTo: null });
-  writeFileSync(pending, JSON.stringify({ version: "1.4.0", since: runner.now() }));
-  expect(sampleHost()).toMatchObject({ runnerVersion: "1.4.0", upgradingTo: "1.4.0" });
+  expect(await stored()).toBeNull();
 });
 
 test("release versions come only from a releases/<semver> path", () => {

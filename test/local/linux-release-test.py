@@ -1995,54 +1995,46 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
 
     def pending(self):
-        marker = self.marker
         stack = contextlib.ExitStack()
-        for name, value in (("STATE", self.state), ("PENDING_CONFIGURE", marker), ("root_directory", lambda path, mode=0o755: None)):
-            stack.enter_context(mock.patch.object(self.installer, name, value))
-        stack.enter_context(mock.patch.object(self.installer.release, "command", self.systemctl))
-        return stack, marker
+        for target, name, value in ((self.installer, "STATE", self.state), (self.installer, "PENDING_CONFIGURE", self.marker), (self.installer, "root_directory", lambda path, mode=0o755: None), (self.installer.release, "command", self.systemctl)):
+            stack.enter_context(mock.patch.object(target, name, value))
+        return stack
 
-    def test_a_repeated_deferral_keeps_when_the_upgrade_started_and_a_newer_version_restarts_it(self):
-        stack, marker = self.pending()
-        with stack:
+    def test_a_repeated_deferral_keeps_its_start_and_an_interrupted_one_leaves_the_earlier_file_whole(self):
+        marker = self.marker
+        with self.pending():
             marker.write_text(json.dumps({"docker": "grant", "version": "1.2.3", "since": 1000}))
             self.assertEqual(self.installer.defer_configure("deny", "1.2.3"), {"installed": False, "pending": True})
-            self.assertEqual(json.loads(marker.read_text()), {"docker": "deny", "version": "1.2.3", "since": 1000})
-            self.installer.defer_configure("deny", "1.2.4")
-            self.assertGreater(json.loads(marker.read_text())["since"], 1000)
-
-    def test_an_interrupted_deferral_leaves_the_earlier_pending_configure_whole(self):
-        stack, marker = self.pending()
-        with stack:
-            earlier = {"docker": "grant", "version": "1.2.3", "since": 1000}
-            marker.write_text(json.dumps(earlier))
+            earlier = {"docker": "deny", "version": "1.2.3", "since": 1000}
+            self.assertEqual(json.loads(marker.read_text()), earlier)
             with mock.patch.object(self.installer.os, "replace", side_effect=OSError("interrupted")), self.assertRaises(OSError):
                 self.installer.defer_configure("deny", "1.2.4")
             self.assertEqual(json.loads(marker.read_text()), earlier)
             self.assertEqual([path.name for path in marker.parent.iterdir()], ["configure-pending.json"])
+            self.installer.defer_configure("deny", "1.2.4")
+            self.assertGreater(json.loads(marker.read_text())["since"], 1000)
         unit = (pathlib.Path(sys.argv[1]).parent / "paws-runner-agents.path").read_text()
         self.assertIn(f"\nPathExists={self.installer.PENDING_CONFIGURE}\n", unit)
 
     def test_clearing_waits_for_a_deferral_that_started_while_it_read(self):
-        stack, marker = self.pending()
-        with stack:
+        marker = self.marker
+        with self.pending():
             marker.write_text(json.dumps({"docker": "grant", "version": "1.2.3", "since": 0}))
-            read, deferral = self.installer.read_pending_configure, []
+            read, deferral = self.installer.read_pending_configure, threading.Thread(target=self.installer.defer_configure, args=("grant", "1.2.4"))
             def read_while_deferring():
-                if not deferral:
-                    deferral.append(threading.Thread(target=self.installer.defer_configure, args=("grant", "1.2.4")))
-                    deferral[0].start()
-                    deferral[0].join(0.5)
-                    self.assertTrue(deferral[0].is_alive())
+                if deferral.ident is None:
+                    deferral.start()
+                    deferral.join(0.5)
+                    self.assertTrue(deferral.is_alive())
                 return read()
             with mock.patch.object(self.installer, "read_pending_configure", read_while_deferring):
                 self.installer.clear_pending_configure("1.2.3")
-                deferral[0].join()
+                deferral.join()
             self.assertEqual(json.loads(marker.read_text())["version"], "1.2.4")
 
     def test_clearing_keeps_a_pending_configure_a_newer_package_wrote_meanwhile(self):
-        stack, marker = self.pending()
-        with stack:
+        marker = self.marker
+        with self.pending():
             legacy = self.state / "configure-pending.json"
             for stored, kept in (("1.2.4", True), ("1.2.3", False), ("1.2.2", False)):
                 marker.write_text(json.dumps({"docker": "grant", "version": stored, "since": 0}))

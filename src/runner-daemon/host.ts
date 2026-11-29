@@ -26,7 +26,6 @@ export type RunnerHostSamplerOptions = {
 };
 
 const RUNNER_UPGRADE_PENDING = "/var/lib/paws-runner-agents/configure-pending.json";
-const UPGRADE_OVERDUE_HOURS = 2;
 const PendingUpgradeSchema = z.object({
   version: RunnerHostStatusSchema.shape.runnerVersion.unwrap(),
   since: z.number().int().nonnegative(),
@@ -83,7 +82,7 @@ export function createRunnerHostSampler(options: RunnerHostSamplerOptions) {
     if (upgrade) {
       sample.upgradingTo = upgrade.version;
       const hours = Math.floor(((options.now ?? Date.now)() - upgrade.since) / 3_600_000);
-      if (hours >= UPGRADE_OVERDUE_HOURS)
+      if (hours >= 2)
         sample.healthFailure = `Upgrade to ${upgrade.version} pending for ${hours} h: running work has not ended.`;
     }
     const kept: Record<string, unknown> = {};

@@ -43,13 +43,14 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   );
   const runners: EligibleRunner[] = [];
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
+    const upgradingTo = yield* runnerUpgradingToSteps(q, runner.id);
     const reason = yield* reasonSteps();
-    const upgradingTo = reason === "upgrading" ? yield* runnerUpgradingToSteps(q, runner.id) : null;
+    const upgrading = reason === "upgrading" && upgradingTo !== null ? { upgradingTo } : {};
     runners.push({
       ...runner,
       eligible: reason === "own" || reason === "issue-vm",
       reason,
-      ...(upgradingTo === null ? {} : { upgradingTo }),
+      ...upgrading,
     });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
       if (revokedAt !== null || status === "revoked") return "revoked";
@@ -62,7 +63,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         return "owner-not-in-team";
       if ((lastSeenAt ?? 0) <= at - RUNNER_ONLINE_MS) return "offline";
       if (status !== "active") return "paused";
-      if ((yield* runnerUpgradingToSteps(q, runner.id)) !== null) return "upgrading";
+      if (upgradingTo !== null) return "upgrading";
       if (input.purpose !== "prepare") {
         if (
           !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)

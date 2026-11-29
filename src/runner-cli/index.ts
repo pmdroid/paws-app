@@ -384,7 +384,10 @@ export async function runRunnerCli(
         const host = sampleHost();
         return {
           ...host,
-          healthFailure: heartbeatHealthFailure(sandbox, host.healthFailure, healthFailure),
+          healthFailure: heartbeatHealthFailure(
+            heartbeatHealthFailure(sandbox, host.healthFailure),
+            healthFailure,
+          ),
         };
       },
       accountBindings: () =>
