@@ -157,6 +157,8 @@ export function usageLimitCause(resetsAt: number | null): string {
 }
 
 /** What a person reads about a paused run, on the item and in Linear. */
+export const USAGE_LIMIT_RETRY_MS = 15 * 60_000;
+
 export function usageLimitNotice(agent: string, resumeAt: number, now: number): string {
   const time = new Date(resumeAt).toISOString();
   const day =
