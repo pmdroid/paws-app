@@ -29,7 +29,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     section,
     '<div><h2>GitHub</h2><p class="sub">Connect GitHub. Paws picks the repository from Linear\'s suggestion among those the app can access. Add repositories to a Linear team to limit that team to them.</p></div><div class="settings-account w-full"><div data-badge class="row empty:hidden"></div><p data-status role="status">Checking GitHub…</p><div class="row" data-actions></div><p data-feedback role="alert" class="empty:hidden"></p><div data-repository-editor class="w-full min-w-0"></div></div>',
   );
-  root.append(section);
+  root.insertBefore(section, root.querySelector("#workspace-slack-integration"));
   const status = section.querySelector<HTMLElement>("[data-status]")!;
   const badge = section.querySelector<HTMLElement>("[data-badge]")!;
   const actions = section.querySelector<HTMLElement>("[data-actions]")!;

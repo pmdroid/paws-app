@@ -12,7 +12,7 @@ export async function initializeGitHubAppSetup(
   section.className = "settings-section";
   section.textContent = "Checking GitHub App…";
   section.dataset.settingsPage = "integrations";
-  root.append(section);
+  root.insertBefore(section, root.querySelector("#workspace-slack-integration"));
   async function load() {
     const response = await fetch("/api/workspaces/github-app", { cache: "no-store" });
     if (!response.ok) throw new Error("GitHub setup could not be checked. Try again.");

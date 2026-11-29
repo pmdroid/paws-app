@@ -1718,6 +1718,8 @@ try {
       "/dashboard/workspace/integrations",
       "Integrations",
     );
+    await slack.getByRole("button", { name: "Set up Slack" }).click();
+    await expect(slack.getByText("https://paws.example/webhooks/slack")).toBeVisible();
     await slack.getByLabel("Client ID").fill("123.456");
     await expect(slack.getByLabel("Client secret")).toHaveAttribute("type", "password");
     await slack.getByLabel("Client secret").fill("synthetic-client-secret");
