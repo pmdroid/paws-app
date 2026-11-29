@@ -17,6 +17,7 @@ import { type Q, type Steps } from "./db";
 import { jsonItemId } from "./jobs";
 import { jsonText } from "./json-text";
 import { activeRunnerIdsSteps, runnerOccupancySteps } from "./runner-capacity";
+import type { QueueWaitingFor } from "./runner-verdicts";
 
 export type AlertWindows = { jobs: number; testTimeouts: number; deadOutbox: number };
 
@@ -323,4 +324,55 @@ export function* deliveredAlertEventsSteps(q: Q, ids: readonly number[]) {
 export function* clearExportedAlertsSteps(q: Q) {
   yield* q.exec(q.orm.delete(q.t.exportedAlert));
   yield* q.exec(q.orm.delete(q.t.alertEvent));
+}
+
+export type QuotaExhaustionFacts = {
+  accounts: {
+    agent: string;
+    accountId: string;
+    label: string;
+    resetsAt: number | null;
+    since: number;
+  }[];
+  paused: { agent: string; identifier: string }[];
+  queued: { identifier: string; waitingFor: QueueWaitingFor | null }[];
+};
+
+export function* quotaExhaustionFactsSteps(q: Q): Steps<QuotaExhaustionFacts> {
+  const { agentAccount: a, agentAccountBinding: b, agentAccountHealth: h } = q.t;
+  const { queuePosition, usagePause, workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        agent: h.agent,
+        accountId: a.id,
+        label: a.label,
+        resetsAt: h.resetsAt,
+        since: h.observedAt,
+      })
+      .from(h)
+      .leftJoin(b, and(eq(h.scope, "binding"), eq(b.id, h.scopeId)))
+      .innerJoin(a, eq(a.id, sql`coalesce(${b.accountId}, ${h.scopeId})`))
+      .where(and(eq(h.kind, "quota"), eq(h.state, "exhausted")))
+      .orderBy(desc(h.resetsAt), asc(h.observedAt)),
+  );
+  const accounts = new Map<string, QuotaExhaustionFacts["accounts"][number]>();
+  for (const row of rows)
+    if (!accounts.has(`${row.agent}:${row.accountId}`))
+      accounts.set(`${row.agent}:${row.accountId}`, row);
+  if (accounts.size === 0) return { accounts: [], paused: [], queued: [] };
+  const paused = yield* q.all(
+    q.orm
+      .select({ agent: usagePause.agent, identifier: workItem.linearIdentifier })
+      .from(usagePause)
+      .innerJoin(workItem, eq(workItem.currentRunId, usagePause.runId)),
+  );
+  const queued = (yield* q.all(
+    q.orm
+      .select({ identifier: workItem.linearIdentifier, waitingFor: queuePosition.waitingFor })
+      .from(queuePosition)
+      .innerJoin(workItem, eq(workItem.id, queuePosition.itemId))
+      .where(eq(workItem.state, "queued")),
+  )) as QuotaExhaustionFacts["queued"];
+  return { accounts: [...accounts.values()], paused, queued };
 }

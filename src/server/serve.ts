@@ -27,7 +27,14 @@ import {
 } from "../slack";
 import type { PublicTls } from "../deployment";
 import { createGitHubInstallationCheck, createWorkspaceGitHubActivation } from "../auth";
-import { DEFAULT_HOST, DEFAULT_PORT, gitHubWebhookSecret, loadRuntime } from "../config";
+import {
+  DEFAULT_HOST,
+  DEFAULT_PORT,
+  gitHubWebhookSecret,
+  loadRuntime,
+  loadSettings,
+  resolveAgentProfiles,
+} from "../config";
 import { handleGitHubWebhook, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
@@ -964,7 +971,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    return Response.json(await readAlerts(secrets.store, Date.now(), secrets.deployLag));
+    const home = secrets.agentSettings?.home;
+    const agents = home === undefined ? undefined : resolveAgentProfiles(loadSettings(home));
+    return Response.json(await readAlerts(secrets.store, Date.now(), secrets.deployLag, agents));
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
     if (request.method !== "GET")

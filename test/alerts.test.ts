@@ -1,7 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { orphanedBlockers, readAlerts, sharedCheckFailures } from "../src/alerts";
+import {
+  agentQuotaExhausted,
+  orphanedBlockers,
+  readAlerts,
+  sharedCheckFailures,
+} from "../src/alerts";
 import { insertInboxEvent, insertMetricMinutesSteps, type Db, type Q } from "../src/db";
-import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const MINUTE = 60_000;
@@ -449,5 +454,65 @@ test("readAlerts raises shared_check_failure from stored steps until a newer bas
     state: "passed",
     stdout: `${BUDGET_TEST.file}:\n(pass) spends the budget`,
   });
+  expect(await ids(db)).toEqual([]);
+});
+
+const RESET = Date.UTC(2026, 11, 1, 20, 20);
+const WAIT = { kind: "quota" as const, text: "Waiting for quota: Team resets" };
+const quota = (resetsAt: number | null, paused: string[], queued: string[] = []) => ({
+  accounts: [{ agent: "codex", accountId: "acct-1", label: "Team", resetsAt, since: NOW }],
+  paused: paused.map((identifier) => ({ agent: "codex", identifier })),
+  queued: queued.map((identifier) => ({ identifier, waitingFor: WAIT })),
+});
+const FREE = "Paws continues on its own as soon as the quota is free again.";
+
+test("agent_quota_exhausted counts the paused items and turns critical a day before the reset", () => {
+  const [two] = agentQuotaExhausted(quota(NOW + 60 * MINUTE, ["PAS-2", "PAS-1"]), NOW);
+  expect([two?.id, two?.severity, two?.count, two?.title, two?.detail]).toEqual([
+    "agent_quota_exhausted:codex:acct-1",
+    "warning",
+    2,
+    "Codex usage limit reached until Thu 26 Nov 07:00 UTC, 2 issues waiting: PAS-1, PAS-2",
+    FREE,
+  ]);
+  const [seven] = agentQuotaExhausted(quota(RESET, ["A", "B", "C", "D"], ["E", "F", "G"]), NOW);
+  expect([seven?.severity, seven?.title]).toEqual([
+    "critical",
+    "Codex usage limit reached until Tue 1 Dec 20:20 UTC, 7 issues waiting: A, B, C, D, E and 2 more",
+  ]);
+  expect(agentQuotaExhausted({ ...quota(RESET, []), accounts: [] }, NOW)).toEqual([]);
+});
+
+test("agent_quota_exhausted asks for a reviewer fallback only when the reviewer has none", () => {
+  const detail = (agents: Parameters<typeof agentQuotaExhausted>[2]) =>
+    agentQuotaExhausted(quota(RESET, []), NOW, agents)[0]!.detail;
+  const codex = { agent: "codex" };
+  expect(detail({ reviewer: codex })).toEqual(
+    `${FREE} To keep reviews running meanwhile, set a reviewer fallback in Settings › Agents.`,
+  );
+  expect(detail({ reviewer: codex, reviewerFallback: { agent: "claude" } })).toEqual(FREE);
+  expect(detail({ reviewer: { agent: "claude" } })).toEqual(FREE);
+});
+
+test("readAlerts raises agent_quota_exhausted until the account's quota row clears", async () => {
+  const db = await store();
+  const scope = { workspaceId: "ws-1", agent: "codex", createdAt: 0, updatedAt: NOW };
+  const health = { kind: "quota", scope: "account", scopeId: "acct-1", source: "result" };
+  const pause = { runId: "run-1", itemId: "PAS-1", agent: "codex", resumeAt: 0, pausedAt: NOW };
+  await db.run((q) => insertWorkItemSteps(q, "PAS-1"));
+  await seed(
+    db,
+    (q) => q.orm.insert(q.t.agentAccount).values({ ...scope, id: "acct-1", label: "Team" }),
+    (q) =>
+      q.orm
+        .insert(q.t.agentAccountHealth)
+        .values({ ...scope, ...health, state: "exhausted", sourceId: "s", observedAt: NOW }),
+    (q) => q.orm.update(q.t.workItem).set({ currentRunId: "run-1" }),
+    (q) => q.orm.insert(q.t.usagePause).values(pause),
+  );
+  expect((await readAlerts(db, NOW)).map((alert) => [alert.id, alert.count])).toEqual([
+    ["agent_quota_exhausted:codex:acct-1", 1],
+  ]);
+  await seed(db, (q) => q.orm.update(q.t.agentAccountHealth).set({ state: "ok" }));
   expect(await ids(db)).toEqual([]);
 });
