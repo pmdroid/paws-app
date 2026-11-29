@@ -2020,6 +2020,25 @@ class RunnerUpgrade(unittest.TestCase):
                 self.installer.defer_configure("deny", "1.2.4")
             self.assertEqual(json.loads(marker.read_text()), earlier)
             self.assertEqual([path.name for path in marker.parent.iterdir()], ["configure-pending.json"])
+        unit = (pathlib.Path(sys.argv[1]).parent / "paws-runner-agents.path").read_text()
+        self.assertIn(f"\nPathExists={self.installer.PENDING_CONFIGURE}\n", unit)
+
+    def test_clearing_waits_for_a_deferral_that_started_while_it_read(self):
+        stack, marker = self.pending()
+        with stack:
+            marker.write_text(json.dumps({"docker": "grant", "version": "1.2.3", "since": 0}))
+            read, deferral = self.installer.read_pending_configure, []
+            def read_while_deferring():
+                if not deferral:
+                    deferral.append(threading.Thread(target=self.installer.defer_configure, args=("grant", "1.2.4")))
+                    deferral[0].start()
+                    deferral[0].join(0.5)
+                    self.assertTrue(deferral[0].is_alive())
+                return read()
+            with mock.patch.object(self.installer, "read_pending_configure", read_while_deferring):
+                self.installer.clear_pending_configure("1.2.3")
+                deferral[0].join()
+            self.assertEqual(json.loads(marker.read_text())["version"], "1.2.4")
 
     def test_clearing_keeps_a_pending_configure_a_newer_package_wrote_meanwhile(self):
         stack, marker = self.pending()

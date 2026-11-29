@@ -731,13 +731,22 @@ def read_pending_configure():
     return pending if isinstance(pending, dict) else {}
 
 
+def lock_pending():
+    root_directory(STATE, 0o700)
+    lock = os.open(STATE / "pending.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+
 def clear_pending_configure(version):
-    (STATE / "configure-pending.json").unlink(missing_ok=True)
-    pending = read_pending_configure()
-    stored = pending.get("version") if pending else None
-    if isinstance(stored, str) and release.SEMVER.fullmatch(stored) and tuple(map(int, stored.split("."))) > tuple(map(int, version.split("."))):
-        return
-    pending_configure().unlink(missing_ok=True)
+    lock = lock_pending()
+    try:
+        (STATE / "configure-pending.json").unlink(missing_ok=True)
+        stored = (read_pending_configure() or {}).get("version")
+        if not (isinstance(stored, str) and release.SEMVER.fullmatch(stored) and tuple(map(int, stored.split("."))) > tuple(map(int, version.split(".")))):
+            pending_configure().unlink(missing_ok=True)
+    finally:
+        os.close(lock)
 
 
 def run_package_configure(env):
@@ -754,9 +763,13 @@ def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
 
 
 def defer_configure(docker, version):
-    earlier = read_pending_configure() or {}
-    since = earlier["since"] if earlier.get("version") == version and isinstance(earlier.get("since"), int) else int(time.time() * 1000)
-    write_atomic(pending_configure(), json.dumps({"docker": docker, "version": version, "since": since}).encode(), 0o644)
+    lock = lock_pending()
+    try:
+        earlier = read_pending_configure() or {}
+        since = earlier["since"] if earlier.get("version") == version and isinstance(earlier.get("since"), int) else int(time.time() * 1000)
+        write_atomic(pending_configure(), json.dumps({"docker": docker, "version": version, "since": since}).encode(), 0o644)
+    finally:
+        os.close(lock)
     release.command(["/usr/bin/systemctl", "start", "--no-block", "--", "paws-runner-agents.service"])
     return {"installed": False, "pending": True}
 
