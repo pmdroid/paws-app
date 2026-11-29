@@ -82,12 +82,15 @@ export type RetroActivityCheck = {
   itemId: string;
   head: string;
   kind: string;
-  state: "failed" | "exhausted";
+  state: "passed" | "failed" | "exhausted";
   command: string;
   detail: string | null;
   exitCode: number | null;
   timedOut: boolean;
   finishedAt: number;
+  attempt: number;
+  durationMs: number | null;
+  testSelection: { mode: string; reasons: string[]; selected: number } | null;
 };
 
 export type RetroActivityFinding = {
@@ -361,13 +364,16 @@ export function* readRetroActivitySteps(
         exitCode: s.exitCode,
         timedOut: s.timedOut,
         finishedAt: s.finishedAt,
+        attempt: s.attempt,
+        durationMs: s.durationMs,
+        testSelection: s.testSelection,
       })
       .from(s)
       .innerJoin(p, eq(p.id, s.progressId))
       .where(
         and(
           inArray(p.itemId, ids),
-          inArray(s.state, ["failed", "exhausted"]),
+          inArray(s.state, ["passed", "failed", "exhausted"]),
           isNotNull(s.finishedAt),
           lt(s.finishedAt, before),
         ),
@@ -475,6 +481,7 @@ export function* readRetroActivitySteps(
       state: row.state as RetroActivityCheck["state"],
       finishedAt: row.finishedAt!,
       timedOut: row.timedOut === 1,
+      testSelection: (row.testSelection ?? null) as RetroActivityCheck["testSelection"],
     })),
     findings,
     findingGroups: groups

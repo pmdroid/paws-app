@@ -8,6 +8,7 @@ import {
   recordRetroEvidence,
   writeRetroArtifact,
   type Retro,
+  type RetroActivityCheck,
   type RetroActivityItem,
   type RetroActivitySnapshot,
   type RetroActivityTransition,
@@ -22,8 +23,12 @@ import {
   type RetroTranscriptSection,
 } from "./transcripts";
 
-export const RETRO_DIGEST_VERSION = 1;
+export const RETRO_DIGEST_VERSION = 2;
 export const RETRO_PROMPT_DIGEST_CHARS = 120_000;
+const RETRO_CLOSEOUT_BLOCK_CHARS = 6_000;
+const BROAD_TEST_SELECTED = 120;
+const BROAD_TEST_RUNS = 10;
+const SELECTION_REASONS = 3;
 const EXCERPT_CHARS = 1_500;
 const CONTEXT_RECORDS_PER_SESSION = 6;
 const SESSION_MIN_CHARS = 600;
@@ -57,7 +62,7 @@ export type RetroDigestRecord = {
   scope: "counted" | "context";
   basis: RetroRecordBasis;
   summary: string;
-  attributes: Record<string, string | number | boolean | null>;
+  attributes: Record<string, string | number | boolean | null | string[]>;
 };
 
 export type RetroCutoffStateBasis =
@@ -183,6 +188,7 @@ export type RetroDigest = {
   records: RetroDigestRecord[];
   outcomeContext: RetroOutcomeContext;
   coverage: RetroDigestCoverage;
+  closeout?: ReturnType<typeof closeoutBlock>;
   transcripts?: RetroTranscriptSection;
 };
 
@@ -340,6 +346,80 @@ function intervalTiming(
   };
 }
 
+const rank = (sorted: readonly number[], share: number) =>
+  sorted.length === 0 ? null : sorted[Math.ceil(share * sorted.length) - 1]!;
+
+const reasonsOf = (chosen: RetroActivityCheck["testSelection"], secrets: readonly string[]) =>
+  chosen?.reasons.slice(0, SELECTION_REASONS).map((reason) => excerpt(reason, secrets, 200)) ??
+  null;
+
+function closeoutBlock(
+  steps: readonly (RetroActivityCheck & { identifier: string; repository: string })[],
+  windows: readonly string[],
+  secrets: readonly string[],
+) {
+  const block = {
+    label: "stored_closeout_steps" as const,
+    omitted: 0,
+    windows: windows.map((repository) => {
+      const mine = steps.filter((step) => step.repository === repository);
+      const byStep = Map.groupBy(mine, (step) => step.stepId);
+      const checks = [...byStep.entries()].map(([step, runs]) => {
+        const times = runs.flatMap((run) => (run.durationMs === null ? [] : [run.durationMs]));
+        times.sort((a, b) => a - b);
+        return {
+          step,
+          runs: runs.length,
+          medianMs: rank(times, 0.5),
+          p90Ms: rank(times, 0.9),
+          totalMs: times.reduce((sum, ms) => sum + ms, 0),
+          timeouts: runs.filter((run) => run.timedOut).length,
+          failures: runs.filter((run) => run.state !== "passed").length,
+        };
+      });
+      checks.sort((a, b) => b.totalMs - a.totalMs || byText(a.step, b.step));
+      const broadTests = mine
+        .flatMap(({ testSelection: chosen, ...run }) =>
+          chosen !== null && (chosen.mode === "full" || chosen.selected > BROAD_TEST_SELECTED)
+            ? [
+                {
+                  identifier: run.identifier,
+                  step: run.stepId,
+                  durationMs: run.durationMs,
+                  selectionMode: chosen.mode,
+                  selectedCount: chosen.selected,
+                  reasons: reasonsOf(chosen, secrets)!,
+                },
+              ]
+            : [],
+        )
+        .sort(
+          (a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0) || byText(a.identifier, b.identifier),
+        )
+        .slice(0, BROAD_TEST_RUNS);
+      return { repository, checks, broadTests };
+    }),
+  };
+  const drops = block.windows
+    .flatMap((window) => [
+      ...window.checks.map((entry) => [window.checks, entry, entry.totalMs] as const),
+      ...window.broadTests.map(
+        (entry) => [window.broadTests, entry, entry.durationMs ?? 0] as const,
+      ),
+    ])
+    .sort((a, b) => a[2] - b[2]);
+  let size = JSON.stringify(block).length;
+  for (const [list, entry] of drops) {
+    if (size <= RETRO_CLOSEOUT_BLOCK_CHARS) break;
+    (list as object[]).splice((list as object[]).indexOf(entry), 1);
+    block.omitted += 1;
+    size -= JSON.stringify(entry).length + 1;
+    if (size <= RETRO_CLOSEOUT_BLOCK_CHARS) size = JSON.stringify(block).length;
+  }
+  if (size > RETRO_CLOSEOUT_BLOCK_CHARS) block.windows = [];
+  return block;
+}
+
 const restartClass = (reason: string | null) =>
   REQUESTED_RESTARTS.has(reason ?? "") ? "requested" : "verification_return";
 
@@ -480,7 +560,7 @@ export function buildRetroDigest(
       attributes: { untrusted: true },
     });
   }
-  for (const check of snapshot.checks)
+  for (const check of snapshot.checks.filter((step) => step.state !== "passed"))
     add(check.itemId, {
       evidenceId: `closeout_step:${progressKey(check.progressId)}/${check.stepId}`,
       sourceKind: "check",
@@ -498,6 +578,15 @@ export function buildRetroDigest(
         exitCode: check.exitCode,
         timedOut: check.timedOut,
         head: check.head,
+        durationMs: check.durationMs,
+        attempt: check.attempt,
+        ...(check.stepId === "test" || check.testSelection !== null
+          ? {
+              selectionMode: check.testSelection?.mode ?? null,
+              selectedCount: check.testSelection?.selected ?? null,
+              selectionReasons: reasonsOf(check.testSelection, secrets),
+            }
+          : {}),
       },
     });
   for (const finding of snapshot.findings)
@@ -878,6 +967,17 @@ export function buildRetroDigest(
     records,
     outcomeContext,
     coverage,
+    closeout: closeoutBlock(
+      snapshot.checks.flatMap((step) => {
+        const { identifier, repository } = items.get(step.itemId) ?? { repository: "" };
+        const occurredAt = normalizeTime(step.finishedAt);
+        return inWindow({ repository, occurredAt })
+          ? [{ ...step, identifier: identifier!, repository }]
+          : [];
+      }),
+      [...windows.keys()].sort(byText),
+      secrets,
+    ),
   };
 }
 
@@ -946,6 +1046,11 @@ export function boundRetroDigest(
       (improvement) =>
         `Existing improvement ${improvement.improvementId} (${improvement.repository}): issue ${improvement.issueIdentifier ?? "unknown"}, implementation ${improvement.implementationState}, verification ${improvement.verificationState}, evidence ${improvement.relatedEvidenceIds.join(", ") || "none in this window"}`,
     ),
+    ...(digest.closeout === undefined
+      ? []
+      : [
+          `Closeout steps in the windows (stored step rows; durationMs null when the row has none; broadTests are test runs with mode full or more than ${BROAD_TEST_SELECTED} selected files): ${JSON.stringify(digest.closeout)}`,
+        ]),
     "Counts above include every counted record, including any this view omits.",
   ].join("\n");
   const footer = "</session_digest>";
