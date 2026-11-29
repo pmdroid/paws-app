@@ -624,6 +624,16 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     if (!files) return;
     const running = new Set(live.map(({ runId, generation }) => `${runId}:${generation}`));
     const waiting = (id: string) => {
+      const retro = q
+        .select()
+        .from(pendingRetroCommand)
+        .where(eq(pendingRetroCommand.id, id))
+        .get();
+      if (retro)
+        return (
+          retro.delivered === 0 &&
+          RunnerRetroCommandSchema.parse(JSON.parse(retro.payload)).expiresAt > now()
+        );
       const row = q.select().from(pendingCommand).where(eq(pendingCommand.id, id)).get();
       if (!row) return false;
       if (row.acknowledged !== 2) return true;
@@ -883,7 +893,18 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   const retroPath = (id: string, action: string) =>
     `/v1/retro-commands/${encodeURIComponent(id)}/${action}`;
   async function forgetCommands() {
+    for (const row of q.select().from(agentCredential).all()) {
+      try {
+        options.agentCredentials?.remove(
+          { accountId: row.accountId, bindingId: row.bindingId },
+          row.agent as RunnerCodingAgent,
+        );
+      } catch (error) {
+        journalCaught(error, "daemon.forgetCommands", null);
+      }
+    }
     await store.transaction(function* (tx) {
+      yield* tx.exec(q.delete(agentCredential));
       yield* tx.exec(q.delete(pendingCommand));
       yield* tx.exec(q.delete(pendingRetroCommand));
       yield* tx.exec(q.delete(retroAttempt));

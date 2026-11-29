@@ -34,7 +34,9 @@ import {
   agentCredentialReturnContext,
   sealForRunner,
   signRunnerCommand,
+  signRunnerRetroCommand,
   type RunnerCommand,
+  type RunnerRetroCommand,
 } from "../src/runner-protocol";
 import { serverIdentity } from "./local/runner-daemon";
 
@@ -62,6 +64,9 @@ async function withRunner(
       failUploads: boolean;
       receipt: string;
       commands: () => RunnerCommand[];
+      retros: () => RunnerRetroCommand[];
+      runnerId: string;
+      revoke: () => void;
       version: number;
       sealed: boolean;
       files: typeof stored;
@@ -83,7 +88,6 @@ async function withRunner(
   const server = await serverIdentity(join(root, "server"));
   const signingKey = generateKeyPairSync("ed25519");
   const publicKeyPem = signingKey.publicKey.export({ type: "spki", format: "pem" }).toString();
-  const identity = { runnerId: "runner-local", workspaceId: "workspace-local" };
   const active = new Set<string>();
   let certificate = "";
   const uploads: unknown[] = [];
@@ -95,6 +99,9 @@ async function withRunner(
     failUploads: false,
     receipt: "written",
     commands: (): RunnerCommand[] => [],
+    retros: (): RunnerRetroCommand[] => [],
+    runnerId: "runner-local",
+    revoke: () => active.clear(),
     version: 3,
     sealed: true,
   };
@@ -107,7 +114,8 @@ async function withRunner(
     response.writeHead(200, { "content-type": "application/json" });
     response.end(
       JSON.stringify({
-        ...identity,
+        runnerId: plane.runnerId,
+        workspaceId: "workspace-local",
         status: "approved",
         certificate: issued.pem,
         authority: authority.certificate,
@@ -148,6 +156,24 @@ async function withRunner(
             },
           })),
         });
+      if (path === "/v1/retro-commands")
+        return Response.json({
+          commands: plane.retros().map((command) => ({
+            ...signRunnerRetroCommand({
+              keyId: "coordinator",
+              privateKey: signingKey.privateKey,
+              command,
+            }),
+            credential: {
+              version: plane.version,
+              sealed: sealForRunner(
+                certificate,
+                JSON.stringify(plane.files),
+                agentCredentialContext(command.id, account.accountId, plane.version),
+              ),
+            },
+          })),
+        });
       if (path.endsWith("/ack")) return Response.json({ ok: true });
       if (path === "/v1/agent-credentials/current") {
         plane.pulls++;
@@ -176,6 +202,7 @@ async function withRunner(
     runnerApiUrl: `https://localhost:${listener.port}`,
     serverCa: server.cert,
     agentCredentials: runnerAgentCredentials(home, undefined, issueVm),
+    accountBindings: () => [{ bindingId: account.bindingId, agent: "claude" }],
     ...(store ? { credentialStore: store, memorySignIns: () => onTmpfs(home) } : {}),
     now: () => Math.max(plane.now, Date.now()),
   });
@@ -286,6 +313,64 @@ test("a stored sign-in is written for the run, an agent-owned 0600 refresh reach
     expect(uploads).toHaveLength(2);
     expect(daemon.carriesCredential("check-1")).toBe(false);
     expect(JSON.parse(readFileSync(state, "utf8")).hasCompletedOnboarding).toBe(true);
+  });
+}, 30_000);
+
+const retro = (id: string): RunnerRetroCommand => {
+  const input = { workspaceId: "workspace-local", retroId: "retro-1", sizeBytes: 64 };
+  return {
+    id,
+    runnerId: "runner-local",
+    workspaceId: "workspace-local",
+    issuedAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+    type: "retro",
+    capability: 1,
+    retroId: "retro-1",
+    attempt: 1,
+    settingsRevision: 1,
+    profile: { agent: "claude", model: null },
+    account,
+    executionLimit: { activeMinutes: 15 },
+    output: { maxItems: 5, workedWell: 3, maxChars: 32_000 },
+    digest: { kind: "digest", sha256: "a".repeat(64), ...input },
+    prompt: { kind: "prompt", sha256: "b".repeat(64), ...input },
+  };
+};
+
+test("a retro's sign-in stays through heartbeats until its command expires", async () => {
+  await withRunner(async ({ daemon, home, plane }) => {
+    plane.retros = () => [retro("retro-command-1")];
+    const polled = await daemon.pollRetroCommands();
+    expect(polled.rejected).toEqual([]);
+    expect(polled.commands.map(({ id }) => id)).toEqual(["retro-command-1"]);
+    const credentials = join(home, ".paws-accounts/binding-1/.claude/.credentials.json");
+    await sync(daemon);
+    expect(daemon.carriesCredential("retro-command-1")).toBe(true);
+    expect(readFileSync(credentials, "utf8")).toBe('{"claudeAiOauth":{"refreshToken":"r1"}}');
+    plane.now = Date.now() + 120_000;
+    await sync(daemon);
+    expect(daemon.carriesCredential("retro-command-1")).toBe(false);
+    expect(existsSync(credentials)).toBe(false);
+  });
+}, 30_000);
+
+test("re-enrolling forgets the sign-ins sealed for the retired identity", async () => {
+  await withRunner(async ({ daemon, home, plane }) => {
+    plane.commands = () => [command("check-20", "login_check")];
+    await daemon.pollCommands();
+    const credentials = join(home, ".paws-accounts/binding-1/.claude/.credentials.json");
+    expect(existsSync(credentials)).toBe(true);
+    plane.revoke();
+    plane.runnerId = "runner-next";
+    await daemon.enroll("credential-proof", "t".repeat(43));
+    expect(daemon.carriesCredential("check-20")).toBe(false);
+    expect(existsSync(credentials)).toBe(false);
+    plane.commands = () => [{ ...command("check-21", "login_check"), runnerId: "runner-next" }];
+    const polled = await daemon.pollCommands();
+    expect(polled.rejected).toEqual([]);
+    expect(polled.commands.map(({ id }) => id)).toEqual(["check-21"]);
+    expect(readFileSync(credentials, "utf8")).toBe('{"claudeAiOauth":{"refreshToken":"r1"}}');
   });
 }, 30_000);
 
