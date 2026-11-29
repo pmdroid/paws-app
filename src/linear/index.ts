@@ -102,7 +102,13 @@ export {
   writeStoredToken,
   writeStoredTokenSteps,
 } from "./oauth";
-export type { FetchLike, LinearAuth, LinearEnv, StoredLinearToken } from "./oauth";
+export type {
+  FetchLike,
+  LinearAuth,
+  LinearClientRead,
+  LinearEnv,
+  StoredLinearToken,
+} from "./oauth";
 export {
   LOW_BUDGET_FRACTION,
   POLL_DUE_CURSOR,

@@ -95,11 +95,17 @@ export function readLinearEnv(source: EnvSource): LinearEnv {
   };
 }
 
+export type LinearClientRead = () => Promise<{
+  clientId: string | null;
+  clientSecret: string | null;
+}>;
+
 export async function createLinearAuth(options: {
   db: Db;
   secretsDir: string;
   clientId: string | null;
   clientSecret: string | null;
+  client?: LinearClientRead;
   bootstrapAccessToken?: string | null;
   bootstrapRefreshToken?: string | null;
   isAuthorized?: () => Promise<boolean>;
@@ -153,10 +159,11 @@ export async function createLinearAuth(options: {
       signal: AbortSignal,
     ): Promise<StoredLinearToken> => {
       await assertAuthorized();
+      const { clientId, clientSecret } = (await options.client?.()) ?? options;
       const saved = await refreshLinearToken({
         refreshToken: token.refreshToken!,
-        clientId: options.clientId,
-        clientSecret: options.clientSecret,
+        clientId,
+        clientSecret,
         fetch: (url, init) => fetchImpl(url, { ...init, signal }),
         now: now(),
       });

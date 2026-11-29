@@ -19,11 +19,13 @@ import {
 export function createWorkspaceLinearActions(options: {
   store: Db;
   organizationId: string;
-  clientId: string;
+  clientId: string | (() => Promise<string>);
   memberships: LinearMembershipReads;
   now: () => number;
 }) {
   const { store } = options;
+  const clientId = async () =>
+    typeof options.clientId === "string" ? options.clientId : options.clientId();
   const workspaceOf = () =>
     store.run((q) => workspaceForOrganizationSteps(q, options.organizationId));
   const memberOf = (workspaceId: string, actorId: string) =>
@@ -63,7 +65,7 @@ export function createWorkspaceLinearActions(options: {
       (workspace !== null &&
         event.sessionId !== null &&
         installation?.organizationId === options.organizationId &&
-        installation.oauthClientId === options.clientId &&
+        installation.oauthClientId === (await clientId()) &&
         installation.teamId !== null &&
         (await accessOf(event.sessionId)) === "allowed" &&
         canAct({ id: event.actorId ?? "", member, teamId: installation.teamId }, "prompt")
@@ -88,7 +90,7 @@ export function createWorkspaceLinearActions(options: {
     const before = await installationOf(event.sessionId);
     if (
       before?.organizationId !== options.organizationId ||
-      before.oauthClientId !== options.clientId ||
+      before.oauthClientId !== (await clientId()) ||
       before.teamId === null ||
       (await accessOf(event.sessionId)) !== "allowed"
     )

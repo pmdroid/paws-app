@@ -38,9 +38,10 @@ const TEAM = `query PawsTeamAccess($id: String!) { team(id: $id) { id } }`;
 
 export function createLinearAccessReads(
   client: LinearClient,
-  oauthClientId: string | null,
+  clientId: string | null | (() => Promise<string | null>),
 ): LinearAccessReads {
-  function installation(data: unknown): LinearInstallation {
+  async function installation(data: unknown): Promise<LinearInstallation> {
+    const oauthClientId = typeof clientId === "function" ? await clientId() : clientId;
     if (oauthClientId === null || oauthClientId.trim() === "")
       throw new Error("The Linear OAuth client must be configured before running agent sessions.");
     const viewer = child(data, "viewer");
@@ -61,7 +62,7 @@ export function createLinearAccessReads(
     async session(sessionId, options) {
       const data = await client.query(SESSION, { id: sessionId }, options);
       options?.signal?.throwIfAborted();
-      const scope = installation(data);
+      const scope = await installation(data);
       const session = child(data, "agentSession");
       const app = child(session, "appUser");
       const read = {
@@ -103,7 +104,7 @@ export function createLinearAccessReads(
           options,
         );
         options?.signal?.throwIfAborted();
-        if (JSON.stringify(installation(data)) !== JSON.stringify(scope))
+        if (JSON.stringify(await installation(data)) !== JSON.stringify(scope))
           throw new Error("Linear installation changed.");
         const teams = child(data, "teams");
         const info = child(teams, "pageInfo");

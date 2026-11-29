@@ -171,7 +171,7 @@ function creatorName(hold: Pick<Hold, "event" | "actorId">): string {
 export function createWorkspaceAssignments(options: {
   store: Db;
   origin: string;
-  clientId: string;
+  clientId: string | (() => Promise<string>);
   memberships: LinearMembershipReads;
   /**
    * Uncached membership reads for the one re-check before a held delegation resumes, so a
@@ -185,6 +185,8 @@ export function createWorkspaceAssignments(options: {
   now?: () => number;
 }) {
   const { store } = options;
+  const clientId = async () =>
+    typeof options.clientId === "string" ? options.clientId : options.clientId();
   const origin = new URL(options.origin);
   if (origin.protocol !== "https:" || origin.username || origin.password)
     throw new Error("Assignment sign-in requires verified HTTPS.");
@@ -247,7 +249,7 @@ export function createWorkspaceAssignments(options: {
         : UNRECORDED;
     const installation = await installationOf();
     if (!installation) return UNRECORDED;
-    if (installation.oauthClientId !== options.clientId || !installation.teamId)
+    if (installation.oauthClientId !== (await clientId()) || !installation.teamId)
       return refused(ELSEWHERE);
     const workspace = await store.run((q) =>
       workspaceForOrganizationSteps(q, installation.organizationId),
@@ -481,7 +483,7 @@ export function createWorkspaceAssignments(options: {
       getLinearSessionInstallationSteps(q, hold.sessionId),
     );
     if (!installation) return UNRECORDED;
-    if (installation.oauthClientId !== options.clientId) return refused(ELSEWHERE);
+    if (installation.oauthClientId !== (await clientId())) return refused(ELSEWHERE);
     const workspace = await store.run((q) =>
       workspaceForOrganizationSteps(q, installation.organizationId),
     );
