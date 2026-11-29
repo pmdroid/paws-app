@@ -82,6 +82,7 @@ function scriptedAgent(
   dir: string,
   pawsRoot: string,
   steps: (input: LaunchInput) => FakeStep[],
+  options?: (input: LaunchInput) => Partial<FakeScript>,
 ): { launch: AgentLaunch; launches: LaunchInput[] } {
   const launches: LaunchInput[] = [];
   const launch: AgentLaunch = (input) => {
@@ -92,6 +93,7 @@ function scriptedAgent(
     const script: FakeScript = {
       model,
       models: [...new Set([model, input.profile?.model ?? model])],
+      ...options?.(input),
       steps: [...steps(input), { type: "end", stopReason: "end_turn" }],
     };
     const scriptPath = join(dir, `agent-${sequence}.json`);
@@ -547,6 +549,8 @@ export type Proof = {
   /** An error message to throw instead of running this Paws git call, or null to run it. */
   gitFault?: (args: string[], itemState: string | null) => string | null;
   agent(input: LaunchInput): FakeStep[];
+  agentOptions?(input: LaunchInput): Partial<FakeScript>;
+  linearTaskModes?: boolean;
   run(context: ProofContext): Promise<void>;
 };
 
@@ -648,7 +652,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         },
       }),
     );
-  const { launch, launches } = scriptedAgent(dir, pawsRoot, proof.agent);
+  const { launch, launches } = scriptedAgent(dir, pawsRoot, proof.agent, proof.agentOptions);
   const [owner, repo] = ACME.repository.split("/") as [string, string];
   const attach = () => {
     const jobs = new JobLoop(db, systemClock);
@@ -687,6 +691,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         return defaultGitExec()(args, options);
       },
       githubMirrors: proof.forbidRepos ? false : undefined,
+      ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
       ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
     });
