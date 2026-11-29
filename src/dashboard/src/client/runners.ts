@@ -1220,8 +1220,30 @@ export function runnerAgentsMarkup(
     })),
     { catalog },
   );
-  const link = `<p class="muted">Sign-in and usage are in <a href="${esc(routeHref({ view: "settings", page: "agent-accounts" }))}">Settings › Agent accounts</a>.</p>`;
-  return `${rows ? `<ul class="runner-skill-list" role="list" aria-label="Agents on ${esc(runner.name)}">${rows}</ul>` : '<p class="muted">This runner does not report its coding agents. Update the runner package to list them here.</p>'}${link}`;
+  return rows
+    ? `<ul class="runner-skill-list" role="list" aria-label="Agents on ${esc(runner.name)}">${rows}</ul>`
+    : '<p class="muted">This runner does not report its coding agents. Update the runner package to list them here.</p>';
+}
+
+function ownerAccounts(runner: Pick<Runner, "ownerName">): string {
+  return runner.ownerName ? `${runner.ownerName}’s` : "its owner’s";
+}
+
+function accountsLink(text: string): string {
+  return `<a href="${esc(routeHref({ view: "settings", page: "agent-accounts" }))}" data-runner-accounts>${text}</a>`;
+}
+
+function agentAccountsAside(runner: Runner, owns: boolean): string {
+  return owns
+    ? accountsLink("Your agent accounts")
+    : `<span class="muted">Uses ${esc(ownerAccounts(runner))} agent accounts</span>`;
+}
+
+function activationMarkup(runner: Runner, owns: boolean): string {
+  if (!firstActivation(runner)) return "";
+  return owns
+    ? `<p>Add ${accountsLink("your agent accounts")}, then turn it on.</p>`
+    : `<p>Turn it on once ${esc(runner.ownerName ?? "its owner")} has added agent accounts.</p>`;
 }
 
 function statusLine(runner: Runner, view: RunnerListView): string {
@@ -1291,6 +1313,7 @@ export function runnerDetailMarkup(
     view.userId === view.policy.ownerUserId &&
     view.role !== null &&
     !revoked;
+  const accountOwner = view.userId !== null && runner.ownerUserId === view.userId;
   const slots = runner.slots;
   const capacity = slots
     ? `<span class="gauge-value${slots.total > 0 && slots.used >= slots.total ? " high" : ""}">${esc(runnerSlotsLabel(runner.running ?? [], slots))}</span>`
@@ -1329,7 +1352,7 @@ export function runnerDetailMarkup(
             : "",
           runnerRuntimesMarkup(runner.runtimes),
         );
-  const card = `<section class="flex min-w-0 flex-col gap-4" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${firstActivation(runner) ? "<p>Add agent accounts in Settings › Agent accounts, then turn it on.</p>" : ""}${
+  const card = `<section class="flex min-w-0 flex-col gap-4" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${activationMarkup(runner, accountOwner)}${
     revoked
       ? ""
       : block(
@@ -1344,7 +1367,16 @@ export function runnerDetailMarkup(
               manages ? { runnerId: runner.id, busy: view.busy } : undefined,
             ),
         )
-  }${revoked ? "" : block("agents", "Agents", "", runnerAgentsMarkup(runner, view.catalog ?? []))}${
+  }${
+    revoked
+      ? ""
+      : block(
+          "agents",
+          "Agents",
+          agentAccountsAside(runner, accountOwner),
+          runnerAgentsMarkup(runner, view.catalog ?? []),
+        )
+  }${
     skills && runtimes
       ? `<div class="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-2">${skills}${runtimes}</div>`
       : skills + runtimes
@@ -1742,7 +1774,7 @@ export function createRunners() {
       !loaded || (!listed && !vmHosts.length && empty)
         ? ""
         : `${yours}${vmHostsMarkup(vmHosts, { manages: manages(), busy, allowance })}${manages() ? membersRunnersMarkup(others, rows) : ""}`;
-    return `<h1 class="sr-only">Runners</h1><div class="between"><p class="sub">The Linux runners that execute work delegated in Linear. Select a runner for its details and execution history.</p>${actions}</div>${adding || showingAgents ? "" : alert + status}${vmSection}${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${showingAgents && agentCatalog.length ? agentCatalogMarkup(agentCatalog, runners, now, { manages: manages(), busy, behind, notice: alert + status }) : ""}${dialog}${deleteDialog()}`;
+    return `<div class="between"><h1>Runners</h1>${actions}</div><p class="sub">The Linux runners that execute work delegated in Linear.${listed ? " Select a runner for its details and execution history." : ""}</p>${adding || showingAgents ? "" : alert + status}${vmSection}${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${showingAgents && agentCatalog.length ? agentCatalogMarkup(agentCatalog, runners, now, { manages: manages(), busy, behind, notice: alert + status }) : ""}${dialog}${deleteDialog()}`;
   }
   function detailView(id: string, now: number, notices: string): string {
     const list = routeHref({ view: "runners", id: null });
@@ -1771,7 +1803,7 @@ export function createRunners() {
   }
   function markup(open: ReadonlySet<string>): string {
     if (setupRequired)
-      return `<h1 class="sr-only">Runners</h1><p class="sub">Connect a Linux runner to execute work delegated in Linear.</p><section class="runner-section" aria-labelledby="runner-setup-heading"><h2 id="runner-setup-heading">Set up remote runners</h2><ol>${workspaceReady ? "" : '<li>Configure workspace sign-in over HTTPS. <a href="https://github.com/pmdroid/paws-app/blob/main/docs/workspace-access.md" target="_blank" rel="noopener noreferrer">Open the workspace setup guide</a>.</li>'}<li>Set <code>PAWS_RUNNER_HOST</code> to the address runners connect to, and <code>PAWS_RUNNER_PORT</code> (usually 8788), in the Paws service environment, then restart Paws.</li></ol><p>Then select <b>Add a runner</b> and run its command on the Linux runner.</p><button class="btn" data-runners-setup data-focus="setup"${busy ? " disabled" : ""}>${busy ? "Checking setup…" : "Check setup"}</button>${error ? `<p role="alert" class="err">${esc(error)}</p>` : ""}</section>`;
+      return `<h1>Runners</h1><p class="sub">Connect a Linux runner to execute work delegated in Linear.</p><section class="runner-section" aria-labelledby="runner-setup-heading"><h2 id="runner-setup-heading">Set up remote runners</h2><div class="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-3"><ol class="m-0 min-w-0 flex-1 basis-72 list-decimal pl-5 text-sm [&>li]:py-0.5">${workspaceReady ? "" : '<li>Configure workspace sign-in over HTTPS. <a href="https://github.com/pmdroid/paws-app/blob/main/docs/workspace-access.md" target="_blank" rel="noopener noreferrer">Open the workspace setup guide</a>.</li>'}<li>Set <code>PAWS_RUNNER_HOST</code> to the address runners connect to, and <code>PAWS_RUNNER_PORT</code> (usually 8788), in the Paws service environment, then restart Paws.</li></ol><button class="btn" data-runners-setup data-focus="setup"${busy ? " disabled" : ""}>${busy ? "Checking setup…" : "Check setup"}</button></div>${error ? `<p role="alert" class="err">${esc(error)}</p>` : ""}<details data-details="runner-setup-details"><summary>Setup details</summary><p>After setup, select <b>Add a runner</b> and run its command on the Linux runner.</p></details></section>`;
     const disabled = busy ? " disabled" : "";
     const now = Date.now();
     const status = `${stale ? `<p class="muted">${esc(stale)}</p>` : ""}<p role="status">${busy && !loaded ? "Loading runners…" : esc(feedback)}</p>`;

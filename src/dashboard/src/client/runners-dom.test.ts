@@ -105,8 +105,9 @@ test("the Agents block lists agents and versions without sign-in or usage", asyn
   const list = block.querySelector("ul")!.textContent;
   for (const text of ["Sign-in", "Signed", "Usage", "Extra usage", "Sign in first"])
     expect(list).not.toContain(text);
-  expect(block.textContent).toContain("Sign-in and usage are in Settings › Agent accounts");
-  expect(block.querySelector("a")!.getAttribute("href")).toBe("/dashboard/settings/agent-accounts");
+  const accounts = block.querySelector("a[data-runner-accounts]")!;
+  expect(accounts.textContent).toBe("Your agent accounts");
+  expect(accounts.getAttribute("href")).toBe("/dashboard/settings/agent-accounts");
   expect(root.querySelector("input[data-runner-extra-usage]")).toBeNull();
   expect(requests.some((request) => request.url.endsWith("/extra-usage"))).toBe(false);
   expect(root.querySelector("input[data-runner-sharing]")).toBeNull();
@@ -209,8 +210,14 @@ test("the setup state asks only for the runner listener environment", async () =
   expect([...(setup?.querySelectorAll("ol > li") ?? [])].map((li) => li.textContent)).toEqual([
     "Set PAWS_RUNNER_HOST to the address runners connect to, and PAWS_RUNNER_PORT (usually 8788), in the Paws service environment, then restart Paws.",
   ]);
-  expect(setup?.textContent).toContain(
-    "Then select Add a runner and run its command on the Linux runner.",
+  expect(root.querySelector("h1")?.className).not.toContain("sr-only");
+  expect(root.querySelector("h1")?.textContent).toBe("Runners");
+  const check = setup?.querySelector("[data-runners-setup]");
+  expect(check?.parentElement).toBe(setup?.querySelector("ol")?.parentElement);
+  const details = setup?.querySelector("details");
+  expect(details?.querySelector("summary")?.textContent).toBe("Setup details");
+  expect(details?.textContent).toContain(
+    "After setup, select Add a runner and run its command on the Linux runner.",
   );
   expect(setup?.textContent).not.toContain("runner-authority init");
 });
