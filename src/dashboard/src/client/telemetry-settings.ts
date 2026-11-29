@@ -234,7 +234,7 @@ export function createTelemetrySettings() {
     const places = PLACES[destination].some(([url]) => url === d.endpoint)
       ? PLACES[destination]
       : [[d.endpoint, d.endpoint, PLACES[destination][0]![2]] as const, ...PLACES[destination]];
-    return `<div class="settings-field"><label for="telemetry-endpoint">${places[0]![2]}</label><select id="telemetry-endpoint" name="endpoint"${envVariable(view.sources, "endpoint") ? " disabled" : ""}>${places.map(([url, label]) => `<option value="${url}"${d.endpoint === url ? " selected" : ""}>${label}</option>`).join("")}</select></div>${secret("presetKey", PRESETS[destination][3], credentials.presetKey, view)}`;
+    return `<div class="settings-field"><label for="telemetry-endpoint">${places[0]![2]}</label><select id="telemetry-endpoint" name="endpoint"${envVariable(view.sources, "endpoint") ? " disabled" : ""}>${places.map(([url, label]) => `<option value="${esc(url)}"${d.endpoint === url ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></div>${secret("presetKey", PRESETS[destination][3], credentials.presetKey, view)}`;
   };
   const choose = (next: Destination) => {
     destination = next;

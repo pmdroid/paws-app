@@ -145,6 +145,14 @@ test("a saved grafana.net endpoint outside the gateway pattern still saves unrel
   });
 });
 
+test("a saved vendor endpoint with markup in its path is shown as text", async () => {
+  const endpoint = 'https://otlp.datadoghq.eu/"><img src=x id=injected>';
+  await withPage({ endpoint }, async (root) => {
+    expect(root.querySelector("#injected")).toBeNull();
+    expect(root.querySelector<HTMLSelectElement>("#telemetry-endpoint")!.value).toBe(endpoint);
+  });
+});
+
 test("an endpoint set by the environment locks the destination", async () => {
   const sources = { endpoint: { source: "environment", variable: "PAWS_OTLP_ENDPOINT" } };
   await withPage({ sources }, async (root) => {
