@@ -607,6 +607,7 @@ function issuePage(
       merged: item.state !== "completed",
     })}
     ${hostDiskFullNotice(item)}
+    ${usageWaitLine(item)}
     ${queueNotice(item, snapshot.generatedAt)}
     ${deadDeliveriesSection(snapshot, item.id)}
     ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : ""}
@@ -1041,6 +1042,16 @@ function usagePauseSection(item: StatusItem, run: StatusRun, pause: StatusUsageP
     <div class="between"><h2 id="usage-pause-heading">Paused</h2>${executionControls(item, run)}</div>
     <div class="closeout-result usage-pause-card"><span class="result-icon" aria-hidden="true">II</span><div class="min-w-0"><p><b>${esc(pause.agent)} usage limit reached; resumes at ${esc(pause.resumeAt.slice(0, 10))} ${esc(at)} UTC.</b></p><p>The work so far is kept: branch, worktree and the agent conversation. At ${esc(at)} Paws continues the item${run.runner ? ` on runner ${esc(run.runner)}` : ""}.</p></div></div>
   </section>`;
+}
+
+function usageWaitLine(item: StatusItem): string {
+  const wait = item.usageWait;
+  if (!wait) return "";
+  const until = wait.until
+    ? ` until ${new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(wait.until))} ${utcClock(wait.until)} UTC`
+    : "";
+  const checked = wait.checkedAt ? ` (checked ${utcClock(wait.checkedAt)})` : "";
+  return `<p class="sub" data-usage-wait>${esc(`Waiting for ${wait.agent}: usage limit reached${until}${checked}`)}</p>`;
 }
 
 function hostDiskFullNotice(item: StatusItem): string {

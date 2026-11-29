@@ -126,10 +126,12 @@ test("a quota-cooldown hold names the account and its reset time once, in the th
       ]);
       expect(posted.join("")).not.toContain("slot");
     }
-    expect((await createLiveStatusProvider(db).issue("PAS-1"))?.issue.queue?.waitingFor).toEqual({
-      kind: "quota",
-      text,
-      until,
+    const issue = (await createLiveStatusProvider(db).issue("PAS-1"))?.issue;
+    expect(issue?.queue?.waitingFor).toEqual({ kind: "quota", text, until });
+    expect(issue?.usageWait).toEqual({
+      agent: "Claude",
+      until: new Date(until).toISOString(),
+      checkedAt: new Date(NOW).toISOString(),
     });
   } finally {
     await paws.shutdown();

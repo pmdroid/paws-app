@@ -720,10 +720,10 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (has("acct-usage")) return styled("flex min-w-0 flex-col gap-2");
   if (has("meter-row"))
     return styled(
-      "grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)_2.75rem] items-center gap-x-3 gap-y-0.5 text-sm",
+      "grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)_minmax(2.75rem,max-content)] items-center gap-x-3 gap-y-0.5 text-sm",
     );
   if (has("meter-name")) return styled("font-medium");
-  if (has("meter-value")) return styled("text-right font-mono text-xs tabular-nums");
+  if (has("meter-value")) return styled("max-w-28 text-right font-mono text-xs tabular-nums");
   if (has("meter-reset")) return styled("col-start-2 col-span-2 text-xs text-muted-foreground");
   if (name === "progress")
     return styled(

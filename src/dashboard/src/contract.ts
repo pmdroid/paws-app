@@ -159,6 +159,13 @@ export interface StatusItem {
   activeMs?: number;
   stageTimes?: StatusStageTimes;
   hostDiskFull?: string;
+  usageWait?: StatusUsageWait;
+}
+
+export interface StatusUsageWait {
+  agent: string;
+  until: string | null;
+  checkedAt: string | null;
 }
 
 export const TIME_STAGES = ["implementation", "fixes", "closeout"] as const;
@@ -1833,6 +1840,9 @@ function readItem(input: unknown, index: number): StatusItem {
       ? {}
       : { riskCarryOver: readRiskCarryOver(body.riskCarryOver, `${path}.riskCarryOver`) }),
     ...(body.hostDiskFull === undefined ? {} : { hostDiskFull: text(body, "hostDiskFull", path) }),
+    ...(body.usageWait === undefined
+      ? {}
+      : { usageWait: readUsageWait(body.usageWait, `${path}.usageWait`) }),
     ...(body.session === undefined
       ? {}
       : { session: readItemSession(body.session, `${path}.session`) }),
@@ -2058,6 +2068,15 @@ function readRunSetup(input: unknown, path: string): StatusRunSetup {
         event: text(hook, "event", `${path}.hooks[${index}]`),
       };
     }),
+  };
+}
+
+function readUsageWait(input: unknown, path: string): StatusUsageWait {
+  const body = object(input, path);
+  return {
+    agent: text(body, "agent", path),
+    until: body.until === null ? null : dateString(body, "until", path),
+    checkedAt: body.checkedAt === null ? null : dateString(body, "checkedAt", path),
   };
 }
 

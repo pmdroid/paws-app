@@ -12,6 +12,7 @@ export type QueueWaitingFor = {
   kind: "slots" | "quota" | "runner";
   text: string;
   until?: number;
+  agent?: string;
 };
 
 export type ItemRunnerVerdicts = {

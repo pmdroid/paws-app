@@ -343,6 +343,23 @@ export function* resumeAccountHealthNowSteps(
   );
 }
 
+export function* quotaCheckedAtSteps(q: Q) {
+  const { agentAccountHealth: h } = q.t;
+  const checked = new Map<string, number>();
+  const rows = yield* q.all(
+    q.orm
+      .select({ agent: h.agent, observedAt: h.observedAt, limitsJson: h.limitsJson })
+      .from(h)
+      .where(eq(h.kind, "quota")),
+  );
+  for (const row of rows) {
+    const reading = Number(row.limitsJson ? JSON.parse(row.limitsJson).observedAt : 0) || 0;
+    const at = Math.max(row.observedAt, reading);
+    if (at > (checked.get(row.agent) ?? 0)) checked.set(row.agent, at);
+  }
+  return checked;
+}
+
 export async function resumeAccountHealthNow(
   store: Db,
   agent: string,

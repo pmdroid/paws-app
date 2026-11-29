@@ -20,6 +20,18 @@ function pausedSnapshot(): FullStatus {
         }
       : run,
   );
+  snapshot.items = snapshot.items.map((item) =>
+    item.id === "ENG-102"
+      ? {
+          ...item,
+          usageWait: {
+            agent: "Codex",
+            until: "2026-12-01T20:20:28.000Z",
+            checkedAt: "2026-11-28T23:58:00.000Z",
+          },
+        }
+      : item,
+  );
   return snapshot;
 }
 
@@ -47,10 +59,20 @@ describe("run page while the agent waits for its usage limit", () => {
     );
   });
 
+  test("shows one waiting line with the reset and check times", () => {
+    const html = runPage(pausedSnapshot());
+    expect(html.match(/data-usage-wait/g)).toHaveLength(1);
+    expect(html).toContain(
+      "Waiting for Codex: usage limit reached until Tue 1 Dec 20:20 UTC (checked 23:58)",
+    );
+  });
+
   test("a run without a pause renders as before", () => {
     const html = runPage(fullStatusFixture());
     expect(html).not.toContain("usage limit");
     expect(html).not.toContain("usage-pause");
+    expect(html).not.toContain("data-usage-wait");
+    expect(html).not.toContain("Waiting for");
     expect(html).toContain('id="execution-controls"');
   });
 
@@ -62,6 +84,7 @@ describe("run page while the agent waits for its usage limit", () => {
       agent: "Claude",
       resumeAt: "2026-10-21T18:00:00.000Z",
     });
+    expect(parsed.response.issue.usageWait?.checkedAt).toBe("2026-11-28T23:58:00.000Z");
     const broken = detail();
     broken.runs.find((run: { id: string }) => run.id === "r-102").usagePause.resumeAt = "soon";
     expect(parseIssueDetailResponse(broken).ok).toBe(false);

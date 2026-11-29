@@ -102,8 +102,14 @@ function accountUsage(account: CentralAccount): string {
     .map((limit) => {
       const used = Math.min(100, Math.max(0, Math.round(limit.usedPercent)));
       const level = used >= 100 ? "full" : used >= 80 ? "high" : "low";
-      const reset = limit.resetsAt === null ? "" : `resets ${soon(limit.resetsAt)}`;
-      return `<div class="meter-row"><span class="meter-name">${esc(limit.window)}</span><progress class="meter ${level}" max="100" value="${used}" aria-label="${esc(limit.window)} usage ${used}%"></progress><span class="meter-value">${used}%</span><span class="meter-reset">${esc(reset)}</span></div>`;
+      const full = used >= 100 && limit.resetsAt !== null;
+      const value = full ? `Limit reached until ${soon(limit.resetsAt!)}` : `${used}%`;
+      const reset = limit.resetsAt === null || full ? [] : [`resets ${soon(limit.resetsAt)}`];
+      const checked = Number.isFinite(usage.observedAt)
+        ? [`checked ${when(usage.observedAt, false)}`]
+        : [];
+      const note = [...reset, ...checked].join(" · ");
+      return `<div class="meter-row"><span class="meter-name">${esc(limit.window)}</span><progress class="meter ${level}" max="100" value="${used}" aria-label="${esc(limit.window)} usage ${used}%"></progress><span class="meter-value">${esc(value)}</span><span class="meter-reset">${esc(note)}</span></div>`;
     })
     .join("");
   const reached = limitReached(account);

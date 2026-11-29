@@ -439,6 +439,34 @@ for (const manage of [true, false]) {
   });
 }
 
+test("an exhausted window says until when its limit holds; a healthy one shows its percentage and check time", () => {
+  const observedAt = Date.now() - 120000;
+  const resetsAt = Date.now() + 3 * 86400000;
+  const checked = new Date(observedAt).toLocaleString([], { hour: "2-digit", minute: "2-digit" });
+  const until = new Date(resetsAt).toLocaleString([], {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const healthy = account("A1", "Work");
+  healthy.usage = { observedAt, limits: [{ window: "5-hour", usedPercent: 40, resetsAt: null }] };
+  const spent = { ...account("A2", "Spare"), agent: "codex" as const };
+  spent.usage = { observedAt, limits: [{ window: "Weekly", usedPercent: 100, resetsAt }] };
+  window.document.body.innerHTML = renderAgentAccountSettings({
+    canManage: true,
+    accounts: [healthy, spent],
+    runners: {},
+    busy: null,
+    error: null,
+    confirm: null,
+  });
+  const text = (id: string) =>
+    window.document.querySelector(`[data-account-id="${id}"] .meter-row`)?.textContent;
+  expect(text("A1")).toBe(`5-hour40%checked ${checked}`);
+  expect(text("A2")).toBe(`WeeklyLimit reached until ${until}checked ${checked}`);
+  expect(text("A2")).not.toContain("100%");
+});
+
 const submitKey = async (root: HTMLElement, key: string) => {
   const form = root.querySelector('[data-account-id="A1"] [data-account-api-key]')!;
   (form.querySelector("input") as unknown as HTMLInputElement).value = key;
