@@ -78,22 +78,6 @@ export async function useDatabaseSecrets(
       throw error;
     }
   };
-  const putAll = async (entries: { name: string; ciphertext: string }[]) => {
-    try {
-      const written = await store.transaction(function* (q) {
-        const next: number[] = [];
-        for (const { name, ciphertext } of entries)
-          next.push(yield* writeSecretSteps(q, name, ciphertext, versions.get(name) ?? null));
-        return next;
-      });
-      entries.forEach(({ name, ciphertext }, index) =>
-        remember(name, { value: ciphertext, version: written[index]! }),
-      );
-    } catch (error) {
-      if (error instanceof SecretConflictError) for (const { name } of entries) await reread(name);
-      throw error;
-    }
-  };
   let writes: Promise<unknown> = Promise.resolve();
   useSecretTable({
     dir,
@@ -101,11 +85,6 @@ export async function useDatabaseSecrets(
     files: kept,
     write(name, ciphertext, exclusive) {
       const written = writes.then(() => put(name, ciphertext, exclusive));
-      writes = written.catch(() => undefined);
-      return written;
-    },
-    writeAll(entries) {
-      const written = writes.then(() => putAll(entries));
       writes = written.catch(() => undefined);
       return written;
     },

@@ -12,19 +12,15 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const url = "http://127.0.0.1:8787/api/settings/linear-client";
-const MARKERS = /old-(id|secret|hook)-marker|new-(id|secret|hook)-marker/;
-const NEW = ["new-id-marker", "new-secret-marker", "new-hook-marker"];
+const MARKERS = /(old|new)-(id|secret|hook)-marker/;
 const OLD = ["old-id-marker", "old-secret-marker", "old-hook-marker"];
+const NEW = ["old-id-marker", "old-secret-marker", "new-hook-marker"];
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step();
 });
 
-async function instance(
-  env: Record<string, string> = {},
-  linearError = "invalid_grant",
-  auditFails = false,
-) {
+async function instance(env: Record<string, string> = {}, auditFails = false) {
   const handle = await tempStore();
   cleanup.push(() => handle.close());
   const home = tempHome();
@@ -37,29 +33,20 @@ async function instance(
     JSON.stringify({ clientId: "old-id-marker", clientSecret: "old-secret-marker" }),
   );
   await saveSecret(join(dir, "linear-webhook"), "old-hook-marker");
-  const checks: URLSearchParams[] = [];
   const audits: string[] = [];
-  const [clientId, clientSecret, webhookSecret] = NEW;
-  const body = JSON.stringify({ clientId, clientSecret, webhookSecret });
   const headers = { "content-type": "application/json", "x-paws-csrf": "csrf" };
-  const call = async (role = "admin") => {
-    const response = (await handleLinearClientSettingsRequest(
-      new Request(url, { method: "POST", headers, body }),
-      {
-        home,
-        csrfToken: "csrf",
-        env,
-        role,
-        audit: async (action, subject) => {
-          if (auditFails) throw new Error("audit write failed");
-          audits.push(`${action}: ${subject}`);
-        },
-        fetch: (async (_input: unknown, init?: RequestInit) => {
-          checks.push(new URLSearchParams(String(init?.body)));
-          return Response.json({ error: linearError }, { status: 400 });
-        }) as unknown as typeof fetch,
+  const call = async (values: Record<string, string>, role = "admin") => {
+    const request = new Request(url, { method: "POST", headers, body: JSON.stringify(values) });
+    const response = (await handleLinearClientSettingsRequest(request, {
+      home,
+      csrfToken: "csrf",
+      env,
+      role,
+      audit: async (action, subject) => {
+        if (auditFails) throw new Error("audit write failed");
+        audits.push(`${action}: ${subject}`);
       },
-    ))!;
+    }))!;
     const text = await response.text();
     expect(text).not.toMatch(MARKERS);
     return `${response.status} ${text}`;
@@ -68,11 +55,13 @@ async function instance(
     const now = await resolveLinearClient(handle.db, dir);
     return [now.clientId, now.clientSecret, now.webhookSecret];
   };
-  return { db: handle.db, home, checks, audits, call, stored };
+  return { db: handle.db, home, audits, call, stored };
 }
 
-test("an admin rotation checks the client with Linear and replaces all three values", async () => {
-  const { home, checks, audits, call, stored } = await instance();
+const hook = { webhookSecret: "new-hook-marker" };
+
+test("an admin rotation replaces the webhook secret the running server checks", async () => {
+  const { home, audits, call, stored } = await instance();
   const server = startServer({
     hostname: "127.0.0.1",
     port: 0,
@@ -88,44 +77,44 @@ test("an admin rotation checks the client with Linear and replaces all three val
     return (await fetch(at, { method: "POST", headers, body })).status;
   };
   expect(await deliver("new-hook-marker")).toBe(401);
-  expect(await call()).toBe('200 {"rotated":true,"restartRequired":true}');
+  expect(await call(hook)).toBe('200 {"rotated":true}');
   expect([await deliver("new-hook-marker"), await deliver("old-hook-marker")]).toEqual([500, 401]);
-  expect(checks.map((form) => [form.get("client_id"), form.get("client_secret")])).toEqual([
-    NEW.slice(0, 2),
-  ]);
   expect(await stored()).toEqual(NEW);
-  expect(audits).toEqual(["settings.linear_client: Rotated the Linear client and webhook secret"]);
+  expect(audits).toEqual(["settings.linear_client: Rotated the Linear webhook secret"]);
   await removeSecret(join(home, "secrets", "linear-webhook"));
   expect([await deliver("new-hook-marker"), await deliver("old-hook-marker")]).toEqual([401, 401]);
 });
 
-test("a failed webhook secret write leaves all three old values in place", async () => {
+test("a failed webhook secret write leaves the old value in place", async () => {
   const { db, call, stored } = await instance();
   await seed(db, (q) =>
     q.orm.execute(
       sql`ALTER TABLE secret ADD CONSTRAINT fail_webhook CHECK (name <> 'linear-webhook' OR version = 1)`,
     ),
   );
-  expect(await call()).toMatch(/^503 .*The previous Linear client stays in use/);
+  expect(await call(hook)).toMatch(/^503 .*The previous webhook secret stays in use/);
   expect(await stored()).toEqual(OLD);
 });
 
-test("a member, an environment-set value, or a client Linear refuses changes nothing", async () => {
+test("a member, an environment-set secret or new client values change nothing", async () => {
   const member = await instance();
-  expect(await member.call("member")).toStartWith("403 ");
-  expect(await member.stored()).toEqual(OLD);
+  expect(await member.call(hook, "member")).toStartWith("403 ");
   const environment = await instance({ LINEAR_WEBHOOK_SECRET: "env-hook-marker" });
-  expect(await environment.call()).toMatch(
+  expect(await environment.call(hook)).toMatch(
     /^409 .*Set by environment variable LINEAR_WEBHOOK_SECRET/,
   );
-  expect([environment.checks, await environment.stored()]).toEqual([[], OLD]);
-  const rejected = await instance({}, "invalid_client");
-  expect(await rejected.call()).toMatch(/^422 .*Linear did not accept the new client/);
-  expect([rejected.audits, await rejected.stored()]).toEqual([[], OLD]);
+  const client = await instance();
+  expect(await client.call({ ...hook, clientId: "new-id-marker" })).toMatch(
+    /^400 .*Client rotation follows in PAS-2898/,
+  );
+  expect(await client.call({ ...hook, clientSecret: "new-secret-marker" })).toMatch(/^400 /);
+  for (const run of [member, environment, client]) {
+    expect([run.audits, await run.stored()]).toEqual([[], OLD]);
+  }
 });
 
 test("an audit failure after the save still reports the committed rotation", async () => {
-  const { call, stored } = await instance({}, "invalid_grant", true);
-  expect(await call()).toBe('200 {"rotated":true,"restartRequired":true}');
+  const { call, stored } = await instance({}, true);
+  expect(await call(hook)).toBe('200 {"rotated":true}');
   expect(await stored()).toEqual(NEW);
 });
