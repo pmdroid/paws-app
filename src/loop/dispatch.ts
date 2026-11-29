@@ -63,11 +63,18 @@ export async function deliverLinearOutbox(
   uploads?: EvidenceUploads,
 ): Promise<void> {
   context?.signal.throwIfAborted();
-  if (context && !(await context.isCurrent()))
+  const fence = context?.isCurrentSteps;
+  const reconcile = store !== undefined && tracker.supportsActivityReconciliation === true;
+  if (context && !(fence && reconcile) && !(await context.isCurrent()))
     throw new Error("Linear delivery superseded by a session fence.");
-  if (store && tracker.supportsActivityReconciliation) {
+  if (store && reconcile) {
     const unprepared = message;
-    message = await store.run((q) => prepareLinearActivitySteps(q, unprepared));
+    const prepared = await store.run(function* (q) {
+      if (fence && !(yield* fence(q))) return null;
+      return yield* prepareLinearActivitySteps(q, unprepared);
+    });
+    if (prepared === null) throw new Error("Linear delivery superseded by a session fence.");
+    message = prepared;
   }
   const orderingKey = message.orderingKey;
   const payload = isRecord(message.payload) ? message.payload : {};

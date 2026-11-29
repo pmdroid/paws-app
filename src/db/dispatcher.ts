@@ -1,6 +1,6 @@
 import { journalCaught, journalItemId } from "../journal";
 import { sleep, type Clock } from "../core";
-import { type Db } from "./db";
+import { type Db, type Q, type Steps } from "./db";
 import { type QueueObserver } from "./loop";
 import {
   claimOutboxHeadsSteps,
@@ -15,7 +15,11 @@ import {
 
 export const OUTBOX_IDLE_CLAIM_MS = 5_000;
 
-export type OutboxDeliveryContext = { signal: AbortSignal; isCurrent(): Promise<boolean> };
+export type OutboxDeliveryContext = {
+  signal: AbortSignal;
+  isCurrent(): Promise<boolean>;
+  isCurrentSteps?(q: Q): Steps<boolean>;
+};
 export type OutboxHandler = (
   message: OutboxRow,
   context: OutboxDeliveryContext,
@@ -195,6 +199,7 @@ export class OutboxDispatcher {
       await handler(delivered, {
         signal: controller.signal,
         isCurrent: () => this.store.run((q) => isOutboxCurrentSteps(q, delivered)),
+        isCurrentSteps: (q) => isOutboxCurrentSteps(q, delivered),
       });
       const now = this.clock.now();
       await this.store.transaction((q) => completeOutboxSteps(q, delivered, now));
@@ -210,7 +215,7 @@ export class OutboxDispatcher {
       const labels = { kind: kindOf(message), outcome };
       this.options.observe?.("outbox.deliver", labels, this.clock.now() - startedAt);
       const released = message;
-      await this.store.run((q) => releaseOutboxLeaseSteps(q, released));
+      if (outcome !== "delivered") await this.store.run((q) => releaseOutboxLeaseSteps(q, released));
       this.active.delete(message.id);
       this.wake(0);
     }
