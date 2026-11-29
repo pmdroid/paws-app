@@ -1,7 +1,8 @@
 import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import { sql, type Logger, type SQL as Query } from "drizzle-orm";
+import { getTableName, sql, type Logger, type SQL as Query } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { SQL } from "bun";
@@ -25,6 +26,8 @@ import {
   postgresDb,
   type Db,
   type PgliteDb,
+  type Q,
+  type Steps,
 } from "../src/db";
 
 const PGLITE_PACKAGE = Bun.resolveSync("@electric-sql/pglite/package.json", import.meta.dir);
@@ -146,6 +149,61 @@ export async function tempStore(
     return { db: server.store, close: server.close };
   }
   const pg = await pgliteDb();
+  return { db: postgresDb(pg), close: () => pg.$client.close() };
+}
+
+export type FaultPlan = {
+  match: string | PgTable;
+  nth?: number;
+  fail?: Error | "connection";
+};
+
+export function droppedConnection(): Error {
+  return Object.assign(new Error("Connection closed"), { code: "ERR_POSTGRES_CONNECTION_CLOSED" });
+}
+
+function sqlText(query: unknown): string {
+  const toSQL = (query as { toSQL?: () => { sql: string } }).toSQL;
+  return typeof toSQL === "function" ? toSQL.call(query).sql : "";
+}
+
+export function faultyStore(store: Db, plan: FaultPlan): Db & { readonly matched: number } {
+  const fragment = typeof plan.match === "string" ? plan.match : `"${getTableName(plan.match)}"`;
+  const nth = plan.nth ?? 1;
+  let matched = 0;
+  const intercept = <R>(query: PromiseLike<R>): PromiseLike<R> => {
+    if (!sqlText(query).includes(fragment)) return query;
+    matched += 1;
+    if (matched !== nth) return query;
+    const error =
+      plan.fail === undefined || plan.fail === "connection" ? droppedConnection() : plan.fail;
+    return { then: (_resolve, reject) => Promise.reject(error).then(undefined, reject) };
+  };
+  const wrap =
+    <T>(body: (q: Q) => Steps<T>) =>
+    (q: Q): Steps<T> =>
+      body({
+        orm: q.orm,
+        t: q.t,
+        all: (query) => q.all(intercept(query)),
+        one: (query) => q.one(intercept(query)),
+        exec: (query) => q.exec(intercept(query)),
+        transaction: (inner) => q.transaction(wrap(inner)),
+      });
+  return {
+    orm: store.orm,
+    run: (body) => store.run(wrap(body)),
+    transaction: (body) => store.transaction(wrap(body)),
+    get matched() {
+      return matched;
+    },
+  };
+}
+
+export function secondConnection(url: string): { db: Db; close(): Promise<void> } {
+  if (!process.env.PAWS_TEST_DATABASE_URL)
+    throw new Error("secondConnection needs PAWS_TEST_DATABASE_URL");
+  const pg = openPostgres(url);
   return { db: postgresDb(pg), close: () => pg.$client.close() };
 }
 
