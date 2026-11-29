@@ -1290,7 +1290,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instanceId: runtime.publicUrl === null ? hostname() : new URL(runtime.publicUrl).hostname,
   });
   await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
-  onCommittedTransition(itemTransitionLogs(telemetry));
+  const stopTransitionLogs = onCommittedTransition(itemTransitionLogs(telemetry));
   const storageCleanup = createStorageCleanup({
     paths,
     store,
@@ -1653,6 +1653,54 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     });
     await runner?.stop();
   }
+  type StopGroups = Parameters<typeof stopPawsComponents>[0]["groups"];
+  const abortStage = {
+    name: "abort",
+    stop: () => {
+      runnerStopping = true;
+      abort.abort();
+    },
+  };
+  const stopStarted = (groups: StopGroups, timers: readonly Timer[] = []) =>
+    stopPawsComponents({
+      groups: [
+        ...groups,
+        [{ name: "workspace", stop: () => workspace?.stop() }],
+        [{ name: "runner", stop: stopRunner }],
+      ],
+      flush: () =>
+        prepareShutdown(
+          store,
+          Date.now(),
+          async (item) => {
+            const policy = await store.run((q) => getItemRunCommitPolicySteps(q, item.id));
+            if (policy)
+              commitCheckpointSync(
+                worktreePath(paths.home, itemPathId(item)),
+                "wip: shutdown",
+                undefined,
+                policy,
+              );
+          },
+          instance.id,
+        ),
+      close: async () => {
+        releaseSettings();
+        stopTransitionLogs();
+        for (const timer of timers) clearInterval(timer);
+        try {
+          await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
+        } finally {
+          await database.close();
+        }
+      },
+    });
+  const startFailed = async (error: unknown, started: StopGroups[number]): Promise<never> => {
+    await stopStarted([[abortStage], started]).catch((stopError: unknown) => {
+      journalCaught(stopError, "index.startPaws.startFailed", null);
+    });
+    throw error;
+  };
   const ready = Promise.all([
     workspace && Promise.race([workspace.access, reconnectNeeded.promise]),
     runnerReady,
@@ -1899,21 +1947,21 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   } catch (error) {
-    abort.abort();
-    releaseSettings();
-    await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
-    if (runnerConfig !== null)
-      void Promise.all([workspace?.stop(), stopRunner()]).then(() => database.close());
-    else if (workspace === undefined) await database.close();
-    else void workspace.stop().then(() => database.close());
-    throw error;
+    return startFailed(error, [{ name: "telemetry", stop: () => telemetry.shutdown() }]);
   }
 
   storageUsage.start();
   void storageCleanup
     .sweep()
     .catch((error: unknown) => journalCaught(error, "storage-cleanup.sweep", null));
-  let running: LinearRunning = linear ? await linear.start() : down();
+  const startedServer = [
+    { name: "server", stop: () => server.stop(true) },
+    { name: "storage usage", stop: () => storageUsage.stop() },
+    { name: "telemetry", stop: () => telemetry.shutdown() },
+  ];
+  let running: LinearRunning = linear
+    ? await linear.start().catch((error: unknown) => startFailed(error, startedServer))
+    : down();
   if (linear)
     periodic.push({
       queue: "linear.catch-up",
@@ -1994,6 +2042,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     });
   }
   let mergeParallel = { at: -Infinity, value: 1 };
+  const startedLinear = [
+    { name: "Linear", stop: () => running.stop() },
+    ...startedServer,
+    { name: "reconciler", stop: () => reconciler?.close() },
+    { name: "orchestrator", stop: () => orchestrator?.shutdown() },
+  ];
   const loops = await startLoops({
     db: store,
     store,
@@ -2455,10 +2509,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           },
         }),
         commitPolicyForItem,
-        pullRequestMember: async (item) =>
-          commentAccess
-            ? delegatorPullRequestToken(store, item.id, commentAccess.githubUserToken)
-            : null,
+        pullRequestMember: delegatorPullRequestMember(store, workspace?.access),
         files: linear?.files,
         secretsDir: paths.secretsDir,
         closeoutEvidenceObjects: evidenceObjects,
@@ -2840,7 +2891,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
     },
-  });
+  }).catch((error: unknown) => startFailed(error, startedLinear));
   jobLoop = loops.jobs;
 
   const hostMetrics = { recordDuration, setGauge };
@@ -2894,57 +2945,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await running.catchUp();
     },
     stop() {
-      stopping ??= stopPawsComponents({
-        groups: [
-          [
-            {
-              name: "abort",
-              stop: () => {
-                runnerStopping = true;
-                abort.abort();
-              },
-            },
-            { name: "host", stop: () => host.stop() },
-          ],
-          [
-            { name: "Linear", stop: () => running.stop() },
-            { name: "server", stop: () => server.stop(true) },
-            { name: "storage usage", stop: () => storageUsage.stop() },
-            { name: "telemetry", stop: () => telemetry.shutdown() },
-            { name: "reconciler", stop: () => reconciler?.close() },
-            { name: "orchestrator", stop: () => orchestrator?.shutdown() },
-          ],
+      stopping ??= stopStarted(
+        [
+          [abortStage, { name: "host", stop: () => host.stop() }],
+          startedLinear,
           [{ name: "job and outbox loops", stop: () => loops.stop() }],
-          [{ name: "workspace", stop: () => workspace?.stop() }],
-          [{ name: "runner", stop: stopRunner }],
         ],
-        flush: () =>
-          prepareShutdown(
-            store,
-            Date.now(),
-            async (item) => {
-              const policy = await store.run((q) => getItemRunCommitPolicySteps(q, item.id));
-              if (policy)
-                commitCheckpointSync(
-                  worktreePath(paths.home, itemPathId(item)),
-                  "wip: shutdown",
-                  undefined,
-                  policy,
-                );
-            },
-            instance.id,
-          ),
-        close: async () => {
-          releaseSettings();
-          clearInterval(instanceTimer);
-          clearInterval(commandTimer);
-          try {
-            await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
-          } finally {
-            await database.close();
-          }
-        },
-      });
+        [instanceTimer, commandTimer],
+      );
       return stopping;
     },
   };
@@ -2978,6 +2986,14 @@ function installedPawsVersion(): string | null {
     journalCaught(error, "index.installedPawsVersion", null);
     return null;
   }
+}
+
+export function delegatorPullRequestMember(
+  store: Db,
+  access: Promise<{ githubUserToken: Parameters<typeof delegatorPullRequestToken>[2] }> | undefined,
+): NonNullable<OrchestratorOptions["pullRequestMember"]> {
+  return async (item) =>
+    access ? delegatorPullRequestToken(store, item.id, (await access).githubUserToken) : null;
 }
 
 export function unavailableRemoteExecution(): NonNullable<OrchestratorOptions["remoteExecution"]> {
