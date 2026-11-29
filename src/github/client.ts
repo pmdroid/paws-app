@@ -69,13 +69,17 @@ export function createFetchGitHubClient(
   };
 }
 
-function retryAfterHeaderMs(header: string | null): number | undefined {
-  const seconds = header?.trim() ?? "";
-  return /^\d+$/.test(seconds) ? Number(seconds) * 1000 : undefined;
+function retryAfterHeaderMs(headers: Headers): number | undefined {
+  const seconds = headers.get("retry-after")?.trim() ?? "";
+  if (/^\d+$/.test(seconds)) return Number(seconds) * 1000;
+  const reset = headers.get("x-ratelimit-reset")?.trim() ?? "";
+  if (headers.get("x-ratelimit-remaining")?.trim() !== "0" || !/^\d+$/.test(reset))
+    return undefined;
+  return Math.max(0, Number(reset) * 1000 - Date.now());
 }
 
 function limitsOf(response: Response): Pick<GitHubResponse, "retryAfterMs" | "rateLimitResetAt"> {
-  const retryAfterMs = retryAfterHeaderMs(response.headers.get("retry-after"));
+  const retryAfterMs = retryAfterHeaderMs(response.headers);
   const reset = response.headers.get("x-ratelimit-reset")?.trim() ?? "";
   const spent =
     (response.status === 403 || response.status === 429) &&
