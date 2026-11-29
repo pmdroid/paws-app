@@ -42,12 +42,11 @@ export function createFetchGitHubClient(
           parsed = text;
         }
       }
-      const retryAfterMs = retryAfterHeaderMs(response.headers.get("retry-after"));
       const requestId = response.headers.get("x-github-request-id");
       return checkedResponse({
         status: response.status,
         body: parsed,
-        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+        ...limitsOf(response),
         ...(requestId ? { requestId } : {}),
       });
     },
@@ -73,6 +72,28 @@ export function createFetchGitHubClient(
 function retryAfterHeaderMs(header: string | null): number | undefined {
   const seconds = header?.trim() ?? "";
   return /^\d+$/.test(seconds) ? Number(seconds) * 1000 : undefined;
+}
+
+function limitsOf(response: Response): Pick<GitHubResponse, "retryAfterMs" | "rateLimitResetAt"> {
+  const retryAfterMs = retryAfterHeaderMs(response.headers.get("retry-after"));
+  const reset = response.headers.get("x-ratelimit-reset")?.trim() ?? "";
+  const spent =
+    (response.status === 403 || response.status === 429) &&
+    response.headers.get("x-ratelimit-remaining")?.trim() === "0" &&
+    /^\d+$/.test(reset);
+  return {
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    ...(spent ? { rateLimitResetAt: Number(reset) * 1000 } : {}),
+  };
+}
+
+export function githubRateLimitResetAt(error: unknown, now: number, depth = 0): number | null {
+  if (typeof error !== "object" || error === null || depth > 3) return null;
+  if (error instanceof GitHubHttpError && (error.status === 403 || error.status === 429)) {
+    if (error.rateLimitResetAt !== undefined) return error.rateLimitResetAt;
+    if (error.retryAfterMs !== undefined) return now + error.retryAfterMs;
+  }
+  return githubRateLimitResetAt((error as { cause?: unknown }).cause, now, depth + 1);
 }
 
 /**
@@ -106,13 +127,13 @@ async function requestText(
     return checkedResponse({
       status: target.status,
       body: await read(target),
-      retryAfterMs: retryAfterHeaderMs(target.headers.get("retry-after")),
+      ...limitsOf(target),
     });
   }
   return checkedResponse({
     status: response.status,
     body: await read(response),
-    retryAfterMs: retryAfterHeaderMs(response.headers.get("retry-after")),
+    ...limitsOf(response),
   });
 }
 
