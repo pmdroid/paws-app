@@ -429,6 +429,13 @@ describe("merge job retries", () => {
       });
     }
     expect(new Set(parked.map((job) => job.runAt)).size).toBe(3);
+    const payload = JSON.stringify({
+      action: "completed",
+      check_run: { head_sha: "h", conclusion: "success" },
+    });
+    const delivery = { deliveryId: "check-during-limit", event: "check_run", payload };
+    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
+    for (const job of parked) expect((await getJob(db, job.id))!.runAt).toBe(job.runAt);
     expect(await loop.tick()).toBeNull();
   });
 
