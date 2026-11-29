@@ -659,9 +659,13 @@ try {
     );
     await visit(admin, width, "storage-local", "/dashboard/workspace/storage", "Storage");
     await expect(admin.locator("#storage-kind")).toHaveValue("local");
+    await expect(admin.locator("#storage-summary")).toHaveText("Local · Keep forever");
+    await expect(admin.locator("#storage-days")).toBeHidden();
+    await admin.locator("#storage-edit > summary").click();
     await admin.locator("#storage-days").fill("14");
     await admin.getByRole("button", { name: "Save storage settings" }).click();
     await expect(admin.getByText("Storage settings saved.", { exact: true })).toBeVisible();
+    await expect(admin.locator("#storage-summary")).toHaveText("Local · 14 days");
     await expect(admin.getByText("Restart Paws to apply the storage settings.")).toBeVisible();
     await admin.reload();
     await expect(admin.locator("#storage-days")).toHaveValue("14");
@@ -682,6 +686,8 @@ try {
       "placeholder",
       "Saved, enter a new one to replace it",
     );
+    await expect(admin.locator("#storage-summary")).toHaveText("S3 · paws-evidence · 14 days");
+    await admin.locator("#storage-edit > summary").click();
     await admin.getByRole("button", { name: "Check connection" }).click();
     await expect(admin.getByText("Connection OK.", { exact: true })).toBeVisible();
     await admin.getByRole("button", { name: "Save storage settings" }).click();
@@ -692,6 +698,7 @@ try {
       sources: { bucket: { source: "environment", variable: "PAWS_S3_BUCKET" } },
     });
     await admin.reload();
+    await admin.locator("#storage-edit > summary").click();
     await expect(admin.getByText("Set by PAWS_S3_BUCKET in the service environment")).toBeVisible();
     await expect(admin.locator("#storage-bucket")).toHaveAttribute("readonly", "");
     await expect(admin.locator("#storage-kind")).toBeDisabled();
@@ -851,7 +858,12 @@ try {
     ).toBeVisible();
     await expect(admin.getByText("/tmp (memory)").first()).toBeVisible();
     await admin.getByRole("heading", { name: "Disk use" }).scrollIntoViewIfNeeded();
+    await expect(admin.locator("#cleanup-summary")).toHaveText(
+      "Daily at 03:00 UTC on Paws server · Deletes temporary files older than 24 hours and Closeout logs past retention",
+    );
+    await expect(admin.locator("#cleanup-form")).toBeHidden();
     await admin.screenshot({ path: join(out, `storage-disk-${width}.png`), fullPage: true });
+    await admin.locator("#cleanup-rules > summary").click();
     await admin.locator("#cleanup-hours").fill("48");
     await admin.getByRole("button", { name: "Save rules" }).click();
     await expect(admin.getByText("Cleanup rules saved.")).toBeVisible();
@@ -865,9 +877,10 @@ try {
     await admin.getByRole("button", { name: "Delete 3 items" }).click();
     await expect(admin.getByRole("dialog")).toHaveCount(0);
     expect(ranWith).toEqual({ previewId: "preview-1" });
-    await admin.getByRole("button", { name: "Show items" }).click();
+    await admin.locator("#cleanup-history > summary").click();
+    await admin.getByRole("button", { name: "Show items" }).first().click();
     await expect(admin.getByText("owner is running").first()).toBeVisible();
-    await admin.getByRole("heading", { name: "Cleanup history" }).scrollIntoViewIfNeeded();
+    await admin.locator("#cleanup-history").scrollIntoViewIfNeeded();
     await admin.screenshot({ path: join(out, `storage-history-${width}.png`) });
     for (const path of [
       "storage-usage",
