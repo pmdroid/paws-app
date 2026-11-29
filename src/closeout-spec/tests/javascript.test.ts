@@ -228,6 +228,7 @@ test("over_max direct runs the change's direct tests when the selection is over 
   });
   expect(direct.selection).toEqual({
     mode: "selected",
+    direct: true,
     targets: ["lib/math.test.ts", "test/always.test.ts", "test/lazy.test.ts"],
     reasons: [
       "4 test files are selected, more than max_selected 1",
@@ -275,6 +276,7 @@ test("over_max direct also runs the direct tests when the selection can't be pro
   const unprovable = await planned(lazy, { over_max: "direct", always: ["test/always.test.ts"] });
   expect(unprovable.selection).toEqual({
     mode: "selected",
+    direct: true,
     targets: [
       "lib/math.test.ts",
       "test/always.test.ts",

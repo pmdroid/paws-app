@@ -214,4 +214,9 @@ test("a remote command result carries a well-formed test selection and drops a m
     );
   expect(logged(testSelection).testSelection).toEqual(testSelection as never);
   expect(logged({ ...testSelection, mode: "some" })).not.toHaveProperty("testSelection");
+  const newer = { ...testSelection, head, selectedBy: "direct" };
+  expect(logged(newer).testSelection).toEqual(newer as never);
+  expect(logged({ ...testSelection, selectedBy: "guess" }).testSelection).toEqual(
+    testSelection as never,
+  );
 });
