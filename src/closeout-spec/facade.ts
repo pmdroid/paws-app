@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, statSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { attemptsLeft, evaluate, type EvaluateRequest } from "./evaluate/evaluate";
+import { attemptsLeft, evaluate, ruleRequirement, type EvaluateRequest } from "./evaluate/evaluate";
 import { PAWS_CLOSEOUT_NAME, PAWS_CLOSEOUT_VERSION, type EvaluateTrust } from "./evaluate/trust";
 import { createEvidenceStore } from "./evidence/store";
 import { evidenceAttemptKey } from "./retry";
@@ -649,7 +649,11 @@ export async function fixesLeft(
   );
   if (!loaded.ok || loaded.policy.source === "none") return null;
   const policy = loaded.policy;
-  const items = policy.items.filter((item) => item.kind !== "evidence" && failed.includes(item.id));
+  const items = [
+    ...policy.setup,
+    ...policy.items.filter((item) => item.kind !== "evidence"),
+    ...(policy.rules ?? []).map(ruleRequirement),
+  ].filter((item) => failed.includes(item.id));
   if (items.length === 0) return null;
   const resolved = await resolvePair(
     input.repo,

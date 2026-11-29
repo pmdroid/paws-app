@@ -14,6 +14,7 @@ import type {
   ResolvedPolicyPresent,
   ResolvedSetup,
   RetryPolicy,
+  TurnPass,
 } from "../src/closeout-spec";
 import {
   PAWS_CLOSEOUT_PRODUCER,
@@ -284,6 +285,47 @@ describe("closeout command runner", () => {
       expect(result.dispositions).toEqual([]);
       const listed = (await exec("git", ["-C", fx.repo, "worktree", "list", "--porcelain"])).stdout;
       expect(listed.split("\n").filter((line) => line.startsWith("worktree "))).toHaveLength(1);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  test("a worktree failure leaves a command that passed in the turn passed", async () => {
+    const fx = await fixture();
+    try {
+      fx.head = await commit(fx.repo, ".gitattributes", "README.md filter=broken\n");
+      await exec("git", ["-C", fx.repo, "config", "filter.broken.smudge", "false"]);
+      await exec("git", ["-C", fx.repo, "config", "filter.broken.required", "true"]);
+      const steps: CloseoutProgressStep[] = [];
+      const progress: CloseoutProgress = {
+        begin: async () => {},
+        step: async (_identity, step) => void steps.push(step),
+        output: async () => {},
+        finish: async () => {},
+      };
+      const turned = command("turned", [process.execPath, "-e", "process.exit(0)"]);
+      const fromTurn = [
+        {
+          id: "turned",
+          command: turned.exec.join(" "),
+          head: fx.head,
+          base: fx.base,
+          policyDigest: DIGEST,
+          at: Date.now(),
+          durationMs: 5,
+          stdout: "ok",
+          stderr: "",
+          truncated: false,
+        },
+      ];
+      const result = await run(
+        fx,
+        { items: [turned, command("check", [process.execPath, "-e", "process.exit(0)"])] },
+        { progress, fromTurn },
+      );
+      expect(result.blocked).toBe("could not populate a worktree at the candidate commit");
+      expect(steps.findLast((step) => step.id === "turned")?.state).toBe("passed");
+      expect(steps.findLast((step) => step.id === "check")?.state).toBe("blocked");
     } finally {
       await fx.cleanup();
     }
@@ -906,6 +948,7 @@ function run(
     env?: NodeJS.ProcessEnv;
     checkoutExclusions?: readonly string[];
     progress?: CloseoutProgress;
+    fromTurn?: readonly TurnPass[];
   },
 ): Promise<CloseoutRunResult> {
   return runCloseoutCommands({
@@ -920,6 +963,7 @@ function run(
     checkoutExclusions: extra?.checkoutExclusions,
     ...(extra?.env ? { env: extra.env } : {}),
     ...(extra?.progress ? { progress: extra.progress } : {}),
+    ...(extra?.fromTurn ? { fromTurn: extra.fromTurn } : {}),
   });
 }
 

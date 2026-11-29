@@ -423,7 +423,7 @@ export function retryBlock(
  * the evidence cannot be counted.
  */
 export function attemptsLeft(
-  item: ResolvedItem,
+  item: Judged,
   retry: RetryPolicy | undefined,
   digest: string,
   records: readonly EvidenceRecord[],
