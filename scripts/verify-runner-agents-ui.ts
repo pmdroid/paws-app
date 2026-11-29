@@ -114,7 +114,7 @@ try {
       await expect(list.locator('[data-coding-agent="grok"]')).toContainText("Up to date");
       await expect(block.locator("table, input[type=checkbox]")).toHaveCount(0);
       await expect(list).not.toContainText(/Sign|Usage|usage/);
-      await expect(block.getByRole("link", { name: "Settings › Agent accounts" })).toHaveAttribute(
+      await expect(block.getByRole("link", { name: "Your agent accounts" })).toHaveAttribute(
         "href",
         "/dashboard/settings/agent-accounts",
       );

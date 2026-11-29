@@ -944,8 +944,14 @@ describe("simpler runner card", () => {
     expect(block).toContain('<b>Codex</b><span class="mono">0.9.0</span>');
     expect(block).toContain('<span class="tag running">Installing</span>');
     expect(block).toContain(
-      'Sign-in and usage are in <a href="/settings/agent-accounts">Settings › Agent accounts</a>.',
+      '<a href="/settings/agent-accounts" data-runner-accounts>Your agent accounts</a>',
     );
+    const other = runnerDetailMarkup(
+      { ...runner, ownerName: "Ada Lovelace" },
+      { ...view, userId: "someone", role: "admin" },
+    );
+    expect(other).toContain("Uses Ada Lovelace’s agent accounts");
+    expect(other).not.toContain("data-runner-accounts");
     for (const text of ["Sign-in<", "Usage<", "Extra usage", "Sign in first", "<table"])
       expect(block).not.toContain(text);
     expect(html).not.toContain("data-runner-extra-usage");
@@ -1374,7 +1380,15 @@ describe("member VM", () => {
 test("a new paused runner tells its member owner to sign in and turn it on", () => {
   const fresh = { ...runner, status: "paused" as const, hasRunWork: false };
   const html = runnerDetailMarkup(fresh, { ...view, role: "member" });
-  expect(html).toContain("Add agent accounts in Settings › Agent accounts, then turn it on.");
+  expect(html).toContain(
+    'Add <a href="/settings/agent-accounts" data-runner-accounts>your agent accounts</a>, then turn it on.',
+  );
+  const admin = runnerDetailMarkup(
+    { ...fresh, ownerName: "Ada Lovelace" },
+    { ...view, userId: "someone", role: "admin" },
+  );
+  expect(admin).toContain("Turn it on once Ada Lovelace has added agent accounts.");
+  expect(admin).not.toContain("data-runner-accounts");
   expect(html).toContain('data-runner-status="active"');
   expect(html).toContain(">Turn on</button>");
   expect(html).not.toContain("data-runner-signin");
