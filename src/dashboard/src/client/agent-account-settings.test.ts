@@ -304,7 +304,7 @@ test("Add account sits closed above the lists and opens when there are none", ()
       error: null,
       confirm: null,
     });
-    return window.document.querySelector<HTMLDetailsElement>("#agent-account-add")!;
+    return window.document.querySelector("#agent-account-add") as unknown as HTMLDetailsElement;
   };
   const add = render([account("A1", "Work")]);
   expect(add.open).toBe(false);
