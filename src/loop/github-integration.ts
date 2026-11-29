@@ -1,6 +1,6 @@
 import { askSteps } from "./operations";
 import { journalCaught } from "../journal";
-import { isTransient, JOB_KIND, sleep } from "../core";
+import { isTerminalWorkItemState, isTransient, JOB_KIND, sleep } from "../core";
 import { LinearRateLimitError } from "../linear";
 import {
   applyWorkItemEventSteps,
@@ -151,13 +151,16 @@ export class GitHubInstallationCheck {
   async invalidate(scope: { sessionId?: string; issueId?: string } = {}): Promise<void> {
     for (const [itemId, ready] of this.lastReady) {
       const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+      if (item === null || isTerminalWorkItemState(item.state)) {
+        this.lastReady.delete(itemId);
+        continue;
+      }
       if (
-        item === null ||
-        ((scope.sessionId === undefined || item.sessionKey === scope.sessionId) &&
-          (scope.issueId === undefined ||
-            item.linearIssueId === scope.issueId ||
-            (item.sessionKey !== null &&
-              (await getLinearSession(this.store, item.sessionKey))?.issueId === scope.issueId)))
+        (scope.sessionId === undefined || item.sessionKey === scope.sessionId) &&
+        (scope.issueId === undefined ||
+          item.linearIssueId === scope.issueId ||
+          (item.sessionKey !== null &&
+            (await getLinearSession(this.store, item.sessionKey))?.issueId === scope.issueId))
       )
         ready.reusable = false;
     }
