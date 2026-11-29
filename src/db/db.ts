@@ -87,17 +87,24 @@ async function drivePg<T>(pg: PgOrm, body: Body<T>, hooks: (() => void)[]): Prom
   return next.value;
 }
 
-async function committed<T>(work: (hooks: (() => void)[]) => Promise<T>): Promise<T> {
+async function committed<T>(
+  work: (hooks: (() => void)[]) => Promise<T>,
+  autocommit = false,
+): Promise<T> {
   const hooks: (() => void)[] = [];
-  const value = await work(hooks);
-  for (const hook of hooks) hook();
-  return value;
+  try {
+    const value = await work(hooks);
+    if (!autocommit) for (const hook of hooks) hook();
+    return value;
+  } finally {
+    if (autocommit) for (const hook of hooks) hook();
+  }
 }
 
 export function postgresDb(pg: PgOrm): PgDb {
   return {
     orm: pg,
-    run: (body) => committed((hooks) => drivePg(pg, body, hooks)),
+    run: (body) => committed((hooks) => drivePg(pg, body, hooks), true),
     transaction: (body) => committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks))),
   };
 }
