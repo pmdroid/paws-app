@@ -940,6 +940,56 @@ try {
     await expect(telemetryMember.locator("#telemetry-settings")).toHaveCount(0);
     await telemetryMember.close();
 
+    const auditEntry = (id: number, actorName: string | null, action: string, subject: string) => ({
+      ...{ id, actorId: actorName ? `user-${id}` : null, actorName, action, subject },
+      createdAt: Date.now() - id * 3_600_000,
+    });
+    await admin.route("**/api/workspaces/audit*", (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("before")
+          ? {
+              entries: [auditEntry(6, null, "access.denied", "/api/settings/merge")],
+              nextBefore: null,
+            }
+          : {
+              entries: [
+                auditEntry(1, "Admin", "workspace.member.role_changed", "Person"),
+                auditEntry(2, "Admin", "repositories.updated", "workspace"),
+                auditEntry(3, null, "github.webhook_secret.rotated", "github-integration"),
+                auditEntry(4, "Pascal Matthiesen", "linear.action", "linear:session:activity"),
+                auditEntry(5, "Admin", "github.connect.started", "workspace"),
+              ],
+              nextBefore: 5,
+            },
+      }),
+    );
+    await visit(admin, width, "settings-audit", "/dashboard/workspace/audit", "Audit history");
+    const auditRows = admin.locator("[data-audit-table] tbody tr");
+    await expect(auditRows).toHaveCount(5);
+    await expect(auditRows.first().locator("td").first()).toHaveText(
+      "workspace member role changed",
+    );
+    await expect(auditRows.nth(2).locator("td").nth(1)).toHaveText("Paws");
+    const auditWords = await admin.locator("[data-audit-table] td").evaluateAll((cells) =>
+      cells
+        .filter((cell) => ["Admin", "Person", "workspace"].includes(cell.textContent ?? ""))
+        .map((cell) => {
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          return range.getClientRects().length;
+        }),
+    );
+    expect(auditWords.length).toBeGreaterThan(4);
+    expect(auditWords.every((lines) => lines === 1)).toBe(true);
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await admin.screenshot({ path: join(out, `settings-audit-${width}.png`), fullPage: true });
+    await admin.getByRole("button", { name: "Load older changes" }).click();
+    await expect(auditRows).toHaveCount(6);
+    await expect(admin.getByRole("button", { name: "Load older changes" })).toBeHidden();
+    await admin.unroute("**/api/workspaces/audit*");
+
     const metricCalls: string[] = [];
     const sample = (at: number, p95: number, gauge: number | null = null) => ({
       ...{ at, count: 60, sum: p95 * 30, max: p95 * 2, gauge, p50: p95 / 2, p95, p99: p95 },
