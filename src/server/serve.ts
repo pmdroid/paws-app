@@ -245,7 +245,7 @@ export type ServerOptions = {
   ) => Promise<Response | null>;
   hostname?: string;
   port?: number;
-  linearWebhookSecret?: string | null | (() => string | null);
+  linearWebhookSecret?: string | null | (() => Promise<string | null>);
   githubWebhookSecret?: string | null;
   githubWebhook?: GitHubWebhook;
   slackSigningSecret?: string | null | (() => string | null);
@@ -310,7 +310,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
   const port = options.port ?? DEFAULT_PORT;
   const linearSecret = options.linearWebhookSecret ?? null;
   const linearWebhookSecret =
-    typeof linearSecret === "function" ? linearSecret : () => linearSecret;
+    typeof linearSecret === "function" ? linearSecret : async () => linearSecret;
   const slackSigningSecret = options.slackSigningSecret ?? null;
   const installations = createInstallationRepositoryCache();
   const sweep = setInterval(() => void installations.sweep(), 60_000);
@@ -323,7 +323,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
   const store = serverStore(options);
   const health = createHealthReport({
     ...(store ? { store } : {}),
-    linearWebhook: webhooks && Boolean(linearWebhookSecret()),
+    linearWebhook: async () => webhooks && Boolean(await linearWebhookSecret()),
     githubWebhook:
       webhooks &&
       Boolean(
@@ -480,7 +480,7 @@ type Secrets = {
   questionAnswers?: ServerOptions["questionAnswers"];
   findingIssues?: ServerOptions["findingIssues"];
   slackSigningSecret: string | null | (() => string | null);
-  linearWebhookSecret: () => string | null;
+  linearWebhookSecret: () => Promise<string | null>;
   githubWebhookSecret: string | null;
   githubWebhook: GitHubWebhook | undefined;
   linearWebhook: LinearWebhookDeps | undefined;
@@ -988,11 +988,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
-    const env = secrets.statusEnv ?? process.env;
     return (await handleLinearWebhookSecretSettingsRequest(request, {
-      home: loadRuntime(env).env.home,
+      home: loadRuntime(secrets.statusEnv ?? process.env).env.home,
       csrfToken,
-      env,
+      env: secrets.statusEnv ?? process.env,
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
@@ -1311,7 +1310,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
-      return handleLinearWebhook(request, secrets.linearWebhookSecret(), secrets.linearWebhook);
+      const secret = await secrets.linearWebhookSecret();
+      return handleLinearWebhook(request, secret, secrets.linearWebhook);
     }
     return new Response("not found", { status: 404 });
   }

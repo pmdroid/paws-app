@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { envSetting, envSettingRefusal, type EnvSource } from "../config";
-import { readSecretFile, saveSecret } from "../credentials";
+import { openSecretAt, saveSecret } from "../credentials";
+import { readSecretSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
@@ -45,11 +46,13 @@ export async function handleLinearWebhookSecretSettingsRequest(
   return json({ rotated: true });
 }
 
-export function linearWebhookSecret(home: string, env: EnvSource): string | null {
+export async function linearWebhookSecret(store: Db, home: string, env: EnvSource) {
   const environment = envSetting(env, "linear", "webhookSecret");
   if (environment !== undefined) return environment;
   try {
-    return readSecretFile(join(home, "secrets", "linear-webhook"), false)?.trim() || null;
+    const row = await store.run((q) => readSecretSteps(q, "linear-webhook"));
+    if (!row?.value) return null;
+    return openSecretAt(join(home, "secrets", "linear-webhook"), row.value).trim() || null;
   } catch (error) {
     journalCaught(error, "settings.linearWebhookSecret.read", null);
     return null;

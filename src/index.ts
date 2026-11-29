@@ -1776,7 +1776,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 : Response.json({ error: "Runner control is starting." }, { status: 503 })),
           }),
       port: env.port,
-      linearWebhookSecret: () => linearWebhookSecret(paths.home, envSource),
+      linearWebhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
       githubWebhook: {
         accept: (delivery) => {
           if (delivery.event === "release")

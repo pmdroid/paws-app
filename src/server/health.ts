@@ -31,7 +31,7 @@ type Check = {
 
 export type HealthOptions = {
   store?: Db;
-  linearWebhook: boolean;
+  linearWebhook: boolean | (() => Promise<boolean>);
   githubWebhook: boolean;
   now?: () => number;
   /**
@@ -129,10 +129,10 @@ export function createHealthReport(options: HealthOptions) {
     });
     const webhook = async (
       name: string,
-      configured: boolean,
+      configured: boolean | (() => Promise<boolean>),
       steps: (q: Q) => Steps<number | null>,
     ) => {
-      if (!configured) {
+      if (!(typeof configured === "function" ? await configured() : configured)) {
         checks[name] = { status: "skipped", reason: "not_configured" };
         return;
       }
