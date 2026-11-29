@@ -1055,7 +1055,7 @@ export class Orchestrator {
   private readonly leasedJobs = new Map<string, Job>();
   private readonly jobContexts = new Map<string, JobContext>();
   private readonly mergeTurnNotes = new Map<string, number>();
-  private readonly mergeTurnWaiters = new Map<string, number>();
+  private readonly turnWaiters = new Map<string, Set<number>>();
   /** Why the current job dropped the item's Closeout result while the item stays in `verifying`. */
   private readonly verifyingStops = new Map<string, string>();
   private readonly reviewerFaults = new Map<string, string>();
@@ -2202,6 +2202,7 @@ export class Orchestrator {
       await this.settleVerifying(job, context);
     });
     jobs.register(JOB_KIND.resume, async (job, context) => {
+      if (await this.waitingForItemOwner(job, context)) return;
       if (await this.waitingForConversation(job, context)) return;
       if (await this.waitingForRunnerSlot(job)) return;
       if (await this.mergeInsteadOfTurn(job, context)) return;
@@ -2290,7 +2291,7 @@ export class Orchestrator {
           (await context.isCurrent()) &&
           (await waitForMergeTurn(this.store, job, this.now())) === "parked"
         )
-          this.mergeTurnWaiters.set(ownerId, job.id);
+          this.waitForTurn(ownerId, job.id);
         return;
       }
       let waiting: MergeWait | undefined;
@@ -8224,7 +8225,6 @@ export class Orchestrator {
     const journalTo = this.options.journal;
     const post = (item: WorkItemRecord, message: string) =>
       this.post(item, "error", message, `decision-rejected:${event.dedupeKey}`);
-    const askedRuns = this.askedRuns;
     const outcome = await this.store.transaction(function* (q) {
       const item = yield* getWorkItemSteps(q, open.itemId);
       if (item?.state !== "awaiting_input") return "rejected" as const;
@@ -8259,7 +8259,6 @@ export class Orchestrator {
           maxAwakeMs: caps?.maxAwakeMs,
           timeLimits: caps?.limits,
           now: now(),
-          asking: (runId) => askedRuns.has(runId),
           redirect,
         }),
       );
@@ -8743,7 +8742,7 @@ export class Orchestrator {
           for (const itemId of itemIds)
             if (this.jobContexts.get(itemId) === held) {
               this.jobContexts.delete(itemId);
-              await this.releaseMergeTurn(itemId);
+              await this.releaseTurnWaiters(itemId);
             }
         }
       },
@@ -9910,22 +9909,43 @@ export class Orchestrator {
       if (this.jobContexts.get(itemId) === context) {
         this.jobContexts.delete(itemId);
         this.leasedJobs.delete(itemId);
-        await this.releaseMergeTurn(itemId);
+        await this.releaseTurnWaiters(itemId);
       }
     }
   }
 
-  private async releaseMergeTurn(itemId: string): Promise<void> {
-    const jobId = this.mergeTurnWaiters.get(itemId);
-    if (jobId === undefined) return;
-    this.mergeTurnWaiters.delete(itemId);
+  private async waitingForItemOwner(job: Job, context: JobContext): Promise<boolean> {
+    const itemId = readString(job.payload, "itemId");
+    if (itemId === null || !this.jobContexts.has(itemId) || !(await context.isCurrent()))
+      return false;
+    if ((await waitForMergeTurn(this.store, job, this.now())) !== "parked") return false;
+    this.options.journal?.(
+      `resume job ${job.id} for item ${itemId} waits for the job that still owns the item`,
+    );
+    this.waitForTurn(itemId, job.id);
+    return true;
+  }
+
+  private waitForTurn(itemId: string, jobId: number): void {
+    const waiting = this.turnWaiters.get(itemId) ?? new Set<number>();
+    waiting.add(jobId);
+    this.turnWaiters.set(itemId, waiting);
+  }
+
+  private async releaseTurnWaiters(itemId: string): Promise<void> {
+    const waiting = this.turnWaiters.get(itemId);
+    if (waiting === undefined) return;
+    this.turnWaiters.delete(itemId);
+    const now = this.now();
     try {
-      await this.store.run((q) => nudgeJobRunAtSteps(q, jobId, this.now()));
+      await this.store.run(function* (q) {
+        for (const jobId of waiting) yield* nudgeJobRunAtSteps(q, jobId, now);
+      });
       emitJobReady(this.store);
     } catch (error) {
       journalCaught(
         error,
-        "orchestrator.releaseMergeTurn",
+        "orchestrator.releaseTurnWaiters",
         itemId,
         undefined,
         this.options.journal,
@@ -11436,7 +11456,6 @@ export class Orchestrator {
     const now = this.now();
     const effects = questionEffects(this.store, {
       now,
-      asking: (runId) => this.askedRuns.has(runId),
       ...(marks ? { marks } : {}),
     });
     const outcome = await this.store.transaction(function* (q) {
