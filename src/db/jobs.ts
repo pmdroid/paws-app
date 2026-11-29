@@ -27,7 +27,7 @@ import {
   retryAfterMs,
   retryBackoffMs,
 } from "../core";
-import { type Db, type Q, type Steps } from "./db";
+import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { journal } from "./journal";
 import { jsonField, jsonText } from "./json-text";
 
@@ -182,7 +182,13 @@ function executionSql(alias: string): string {
  * the same item cannot hold overlapping leases, and no more merge jobs of one merge lane than
  * `mergeParallel` can. Other items run independently.
  */
-function claimWhere(q: Q, now: number, queues?: readonly string[], mergeParallel = 1): SQL {
+function claimWhere(
+  q: Q,
+  now: number,
+  queues?: readonly string[],
+  mergeParallel = 1,
+  due = true,
+): SQL {
   const raw = drizzleSql.raw;
   const itemId = `COALESCE(${jsonTextSql("candidate.payload", "itemId")}, '')`;
   const heldItemId = `COALESCE(${jsonTextSql("held.payload", "itemId")},'')`;
@@ -209,7 +215,7 @@ function claimWhere(q: Q, now: number, queues?: readonly string[], mergeParallel
           queues.map((queue) => drizzleSql`${queue}`),
           drizzleSql`, `,
         )})`;
-  return drizzleSql`candidate.run_at <= ${now}${queueFilter}
+  return drizzleSql`${due ? drizzleSql`candidate.run_at <= ${now}` : drizzleSql`true`}${queueFilter}
     AND (candidate.status = 'pending' OR (candidate.status = 'running' AND (candidate.locked_until IS NULL OR candidate.locked_until <= ${now})))
     AND NOT (${raw(needsReservation)} AND NOT (${raw(reservation)}))
     AND NOT (${raw(mergeLaneSql("candidate"))} AND (SELECT count(*) FROM job held WHERE held.id != candidate.id AND held.status = 'running'
@@ -432,7 +438,7 @@ export function* nextClaimableRunAtSteps(
       .select({ runAt: drizzleSql<number | null>`MIN(${job.runAt})`.mapWith(Number) })
       .from(job)
       .where(
-        and(claimable(q, now), queues === undefined ? undefined : inArray(job.queue, [...queues])),
+        drizzleSql`${job.id} IN (SELECT candidate.id FROM job AS candidate WHERE ${claimWhere(q, now, queues, 1, false)})`,
       ),
   );
   return row?.runAt ?? null;
@@ -519,7 +525,7 @@ export function* completeJobSteps(q: Q, job: Job, now = Date.now()) {
     lockedUntil: null,
   });
   if (changed === 0) return false;
-  journalOutcome({ ...job, status: "done" });
+  afterCommit(q, () => journalOutcome({ ...job, status: "done" }));
   return true;
 }
 
@@ -575,7 +581,7 @@ export function* failJobSteps(
     lastError: message,
   });
   if (changed === 0) return null;
-  journalOutcome({ ...job, status: "dead", lastError: message });
+  afterCommit(q, () => journalOutcome({ ...job, status: "dead", lastError: message }));
   return yield* getJobSteps(q, job.id);
 }
 
@@ -808,7 +814,9 @@ export function* cancelOpenJobsSteps(q: Q, input: CancelOpenJobsInput) {
       )
       .returning(),
   );
-  for (const row of rows) journalOutcome(mapJob(q, row));
+  afterCommit(q, () => {
+    for (const row of rows) journalOutcome(mapJob(q, row));
+  });
   return rows.length;
 }
 
