@@ -19,7 +19,7 @@ import { cn } from "./ui/utils";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 
 const SETTINGS_SECTION_LAYOUT =
-  "grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)] [&>*]:min-w-0";
+  "grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[16rem_minmax(0,1fr)] [&>*]:min-w-0 [&>p]:col-span-full [&>button]:col-span-full [&>button]:justify-self-start [&_p]:max-w-prose [&_:is(input,textarea,[data-slot=native-select-wrapper])]:max-w-2xl [&_:is(.col,form,fieldset,.settings-label)>:is(button,a.btn)]:self-start";
 
 const roots = new WeakMap<globalThis.Element, Root>();
 let revision = 0;
@@ -229,7 +229,11 @@ function replace(node: DOMNode): ReactElement | undefined {
     return (
       <Input
         {...props}
-        className={cn(props.className as string | undefined, has("concurrency-input") && "w-16")}
+        className={cn(
+          props.className as string | undefined,
+          attribs.type === "number" && inSettingsField(node) && "w-28 shrink-0",
+          has("concurrency-input") && "w-16",
+        )}
       />
     );
   }
@@ -789,7 +793,12 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-1 items-end gap-4 sm:grid-cols-2 xl:grid-cols-3 [&>*]:min-w-0 [&>button]:justify-self-start",
     );
-  if (has("settings-field")) return styled("flex min-w-0 flex-col gap-2");
+  if (has("settings-field"))
+    return styled(
+      node.children.some(numberInput)
+        ? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
+        : "flex min-w-0 flex-col gap-2",
+    );
   if (name === "dialog")
     return styled(
       "m-auto w-full max-w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-base border border-border bg-background p-0 text-foreground outline-none backdrop:bg-overlay sm:max-w-lg",
@@ -919,6 +928,17 @@ function tableCell(has: (...names: string[]) => boolean): string | undefined {
       has("skill-state") && "skill-state w-px px-3 py-3 align-top [overflow-wrap:normal] sm:p-4",
       has("retro-state") && "retro-state w-px whitespace-nowrap [&_*]:[overflow-wrap:normal]",
     ) || undefined
+  );
+}
+
+function numberInput(node: DOMNode): boolean {
+  return node instanceof Element && node.name === "input" && node.attribs.type === "number";
+}
+
+function inSettingsField(node: Element): boolean {
+  return (
+    node.parent instanceof Element &&
+    (node.parent.attribs.class ?? "").split(/\s+/).includes("settings-field")
   );
 }
 
