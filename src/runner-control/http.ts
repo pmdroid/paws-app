@@ -61,6 +61,7 @@ export function createRunnerHttp(
     hostWarnings?: (runnerId: string) => readonly string[];
     /** What a new host's config needs: this Paws's endpoints and the repositories it may run. */
     hostConfig?: () => Promise<RunnerHostConfig | null>;
+    latestRunnerVersion?: () => Promise<string | null>;
   } = {},
 ) {
   let enrolling = 0;
@@ -109,6 +110,7 @@ export function createRunnerHttp(
                 : {}),
             })),
             serverVersion: control.serverVersion(),
+            latestRunnerVersion: (await options.latestRunnerVersion?.()) ?? null,
             minimumRunnerVersion: MINIMUM_RUNNER_VERSION.join("."),
             agentVersions: await control.agentVersions(),
           });

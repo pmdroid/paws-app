@@ -585,6 +585,7 @@ type AccountSummary = {
 type RunnerListView = {
   now: number;
   serverVersion: string | null;
+  latestRunnerVersion?: string | null;
   minimumRunnerVersion?: string | null;
   accounts?: AccountSummary[];
 };
@@ -670,6 +671,13 @@ function slotGaugeMarkup(runner: Runner): string {
   return `<span class="flex items-center gap-2 whitespace-nowrap" title="${esc(runnerSlotsLabel(runner.running ?? [], slots))}"><span class="flex gap-0.5" aria-hidden="true">${bar}</span><span class="mono">${slots.used}/${slots.total}</span></span>`;
 }
 
+function versionMarkup(runner: Runner, view: RunnerListView): string {
+  const latest = view.latestRunnerVersion ?? view.serverVersion;
+  if (!updateAvailable(runner, latest))
+    return `<span class="mono whitespace-nowrap">${esc(runner.version ?? "—")}</span>`;
+  return `<span class="mono font-semibold whitespace-nowrap text-state-awaiting" data-runner-version-behind title="${esc(`Older than the latest release, ${latest}`)}">${esc(runner.version!)}</span>`;
+}
+
 export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {
   const id = esc(runner.id);
   const { status, agents } = runnerRowTags(runner, view);
@@ -690,7 +698,7 @@ export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {
       : `<a class="flex flex-wrap gap-1.5" href="${esc(routeHref({ view: "settings", page: "agent-accounts" }))}">${tagsMarkup(agents) || '<span class="muted">No agents reported</span>'}</a>`;
   const cell = (body: string) =>
     `<td><div class="flex min-w-36 flex-wrap items-center gap-1.5 [overflow-wrap:normal]">${body}</div></td>`;
-  return `<tr data-runner-row="${id}"><td><div class="min-w-48 [overflow-wrap:normal]"><a class="font-mono text-sm whitespace-nowrap" href="${esc(routeHref({ view: "runners", id: runner.id }))}" data-focus="open:${id}">${esc(runner.name)}</a><div class="mt-1 text-xs text-muted-foreground">${meta}</div>${view.minimumRunnerVersion && runner.status === "active" && runnerOnline(runner, view.now) && (runner.version === null || (compareVersions(runner.version, view.minimumRunnerVersion) ?? -1) < 0) ? `<p class="mt-1 text-xs text-state-awaiting">Upgrade this runner to ${esc(view.minimumRunnerVersion)}</p>` : ""}</div></td>${cell(tagsMarkup(status))}<td>${slotGaugeMarkup(runner)}</td>${cell(agentCell)}<td><span class="mono">${esc(runner.version ?? "—")}</span></td></tr>`;
+  return `<tr data-runner-row="${id}"><td><div class="min-w-48 [overflow-wrap:normal]"><a class="font-mono text-sm whitespace-nowrap" href="${esc(routeHref({ view: "runners", id: runner.id }))}" data-focus="open:${id}">${esc(runner.name)}</a><div class="mt-1 text-xs text-muted-foreground">${meta}</div>${view.minimumRunnerVersion && runner.status === "active" && runnerOnline(runner, view.now) && (runner.version === null || (compareVersions(runner.version, view.minimumRunnerVersion) ?? -1) < 0) ? `<p class="mt-1 text-xs text-state-awaiting">Upgrade this runner to ${esc(view.minimumRunnerVersion)}</p>` : ""}</div></td>${cell(tagsMarkup(status))}<td>${slotGaugeMarkup(runner)}</td>${cell(agentCell)}<td>${versionMarkup(runner, view)}</td></tr>`;
 }
 
 /** Online, slots in use and runners that need attention, from the loaded list alone. */
@@ -1423,6 +1431,7 @@ export function createRunners() {
   let loaded = false;
   let runners: Runner[] = [];
   let serverVersion: string | null = null;
+  let latestRunnerVersion: string | null = null;
   let minimumRunnerVersion: string | null = null;
   let agentCatalog: AgentCatalogEntry[] = [];
   let accounts: AccountSummary[] | undefined;
@@ -1476,6 +1485,7 @@ export function createRunners() {
     runners = [];
     policies = new Map();
     serverVersion = null;
+    latestRunnerVersion = null;
     agentCatalog = [];
     workspaceRepositories = [];
     repositoryDrafts.clear();
@@ -1589,6 +1599,7 @@ export function createRunners() {
       const list = await api<{
         runners: Runner[];
         serverVersion?: string | null;
+        latestRunnerVersion?: string | null;
         minimumRunnerVersion?: string;
         agentVersions?: AgentCatalogEntry[];
         setupRequired?: boolean;
@@ -1677,6 +1688,7 @@ export function createRunners() {
       runners = listedRunners(list.runners);
       loaded = true;
       serverVersion = list.serverVersion ?? null;
+      latestRunnerVersion = list.latestRunnerVersion ?? null;
       minimumRunnerVersion = list.minimumRunnerVersion ?? null;
       agentCatalog = list.agentVersions ?? [];
       policies = new Map(hosts.filter((entry) => entry !== null));
@@ -1761,7 +1773,7 @@ export function createRunners() {
             )
             .join("")
         : "";
-    const rows = { now, serverVersion, minimumRunnerVersion, accounts };
+    const rows = { now, serverVersion, latestRunnerVersion, minimumRunnerVersion, accounts };
     const hostIds = new Set(vmHosts.map((host) => host.id));
     const own = runners.filter(
       (runner) => runner.ownerUserId === session?.userId && !hostIds.has(runner.id),

@@ -1298,12 +1298,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     runners: async () => runner?.work,
   });
   const runnerHostMetrics = createRunnerHostMetrics({ store });
+  let latestRunner = { at: 0, version: Promise.resolve<string | null>(null) };
+  const latestRunnerVersion = () => {
+    if (Date.now() - latestRunner.at > 15 * 60_000)
+      latestRunner = { at: Date.now(), version: latestRunnerRelease() };
+    return latestRunner.version;
+  };
   const runnerReady =
     runnerConfig === null
       ? Promise.resolve(undefined)
       : openRunnerCoordinator({
           db: store,
           hostWarnings: runnerHostRefusals.lines,
+          latestRunnerVersion,
           discoverModels: false,
           checkSignIn: false,
           root: runnerConfig.root,

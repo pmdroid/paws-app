@@ -123,7 +123,7 @@ describe("runner list rows", () => {
     expect(html).toContain('<span class="tag ok">Idle</span>');
     expect(html).toContain("Seen just now · ubuntu 24.04");
     expect(html).toContain('<span class="tag">Claude signed in</span>');
-    expect(html).toContain('<span class="mono">1.2.0</span>');
+    expect(html).toContain('<span class="mono whitespace-nowrap">1.2.0</span>');
     expect(html).not.toContain("Update available");
     expect(html).not.toContain("data-runner-seat");
     expect(html).not.toContain("<dl");
@@ -146,6 +146,20 @@ describe("runner list rows", () => {
     expect(html).toContain('<span class="tag bad">Codex needs sign-in</span>');
     expect(html).toContain("Update available");
     expect(html).toContain('href="/settings/agent-accounts"');
+    expect(html).toContain(
+      '<span class="mono font-semibold whitespace-nowrap text-state-awaiting" data-runner-version-behind title="Older than the latest release, 1.2.0">1.1.0</span>',
+    );
+  });
+
+  test("a runner on the installed version is highlighted when a newer release exists", () => {
+    const latest = { ...row, latestRunnerVersion: "1.3.0" };
+    expect(runnerRowMarkup(runner, latest)).toContain(
+      'data-runner-version-behind title="Older than the latest release, 1.3.0">1.2.0</span>',
+    );
+    expect(runnerRowMarkup({ ...runner, version: "1.3.0" }, latest)).not.toContain(
+      "data-runner-version-behind",
+    );
+    expect(runnerRowMarkup(runner, row)).not.toContain("data-runner-version-behind");
   });
 
   test("three runners render three table rows and tiles from the loaded list", () => {
