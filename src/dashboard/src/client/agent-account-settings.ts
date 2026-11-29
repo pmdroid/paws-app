@@ -105,7 +105,10 @@ function accountUsage(account: CentralAccount): string {
       const full = used >= 100 && limit.resetsAt !== null;
       const value = full ? `Limit reached until ${soon(limit.resetsAt!)}` : `${used}%`;
       const reset = limit.resetsAt === null || full ? [] : [`resets ${soon(limit.resetsAt)}`];
-      const note = [...reset, `checked ${when(usage.observedAt, false)}`].join(" · ");
+      const checked = Number.isFinite(usage.observedAt)
+        ? [`checked ${when(usage.observedAt, false)}`]
+        : [];
+      const note = [...reset, ...checked].join(" · ");
       return `<div class="meter-row"><span class="meter-name">${esc(limit.window)}</span><progress class="meter ${level}" max="100" value="${used}" aria-label="${esc(limit.window)} usage ${used}%"></progress><span class="meter-value">${esc(value)}</span><span class="meter-reset">${esc(note)}</span></div>`;
     })
     .join("");
