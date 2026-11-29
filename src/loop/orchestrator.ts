@@ -12031,7 +12031,7 @@ export class Orchestrator {
       if (!result.agentExited) await this.blockConversation(item.id);
       if (!result.identity || result.errorMessage)
         throw new Error(
-          `${role} preparation failed: ${result.errorMessage ?? "it did not report a concrete session model"}`,
+          `${role} preparation failed: ${result.errorMessage ?? `${profile.agent} (${profile.model ?? "default model"}) did not report a concrete session model`}`,
         );
       identities.push(result.identity);
     }

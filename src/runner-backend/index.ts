@@ -787,7 +787,7 @@ export function createRemoteAgentRunner(options: {
         excluded: readonly string[],
         limit: UsageLimit | undefined,
         move: HandoverMove,
-        interruption: { retried: boolean },
+        interruption: { retried: boolean; unidentified: string[] },
       ): Promise<RunAgentResult> => {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
@@ -925,7 +925,10 @@ export function createRemoteAgentRunner(options: {
                 input.onEvent,
                 input.runId,
               )
-            : await select(itemId, placementRequest, limit);
+            : await select(itemId, placementRequest, limit).catch((error: unknown) => {
+                if (!input.prepareOnly || !interruption.unidentified.length) throw error;
+                throw new Error(interruption.unidentified.join("; "), { cause: error });
+              });
         const selected = attached?.selected ?? chosen!;
         const phase = attached || input.prepareOnly ? () => {} : clock;
         phase("placement");
@@ -1085,6 +1088,20 @@ export function createRemoteAgentRunner(options: {
                     false,
                     failedBinding(selected.account, result),
                   );
+                if (
+                  !result.identity &&
+                  !result.errorMessage &&
+                  result.agentExited &&
+                  !result.cancelled &&
+                  !result.timedOut
+                ) {
+                  interruption.unidentified.push(
+                    `${await runnerName(selected.id)} (${profile.agent}, ${profile.model ?? "default model"}) reported no session model: ${result.stopReason}`,
+                  );
+                  const missed = interruption.unidentified.join("; ");
+                  if (interruption.unidentified.length > 1) throw new Error(missed);
+                  throw new RetryableRunnerError(selected.id, missed);
+                }
                 return { ...result, role: input.role, transcriptPath: transcript };
               }
               await delay(interval, undefined, { signal });
@@ -2944,7 +2961,7 @@ export function createRemoteAgentRunner(options: {
         if (runId) readers.add(runId);
         try {
           const move: HandoverMove = {};
-          const interruption = { retried: false };
+          const interruption = { retried: false, unidentified: [] as string[] };
           const moving: FailoverAttempt = (next, excluded, limit) =>
             attempt(next, excluded, limit, move, interruption);
           const callId = failoverCallId(input);
