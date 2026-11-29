@@ -62,7 +62,12 @@ import {
   type QuestionAnswer,
 } from "../questions";
 import type { GitHubSnapshotReader } from "../github";
-import { isWorkspaceAdmin, requestWorkspaceSessionSteps, workspaceTokenHash } from "../workspace";
+import {
+  isWorkspaceAdmin,
+  requestWorkspaceSessionSteps,
+  validWorkspaceCsrf,
+  workspaceTokenHash,
+} from "../workspace";
 import {
   SlackApiError,
   SlackNotSentError,
@@ -2488,12 +2493,19 @@ function stopActions() {
   return { type: "actions", elements: [stop] };
 }
 
-export function createSlackLinkPage(options: { store: Db; home: string; now?: () => number }) {
+export function createSlackLinkPage(options: {
+  store: Db;
+  home: string;
+  origin: string;
+  now?: () => number;
+}) {
   const now = options.now ?? Date.now;
+  const origin = new URL(options.origin).origin;
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
     if (url.pathname !== SLACK_LINK_PATH) return null;
-    if (request.method !== "GET") return page("Method not allowed.", 405);
+    if (request.method !== "GET" && request.method !== "POST")
+      return page("Method not allowed.", 405);
     const [teamId, channelId, slackUserId] = ["team", "channel", "user"].map(
       (name) => url.searchParams.get(name) ?? "",
     ) as [string, string, string];
@@ -2510,6 +2522,18 @@ export function createSlackLinkPage(options: { store: Db; home: string; now?: ()
     const install = await options.store.run((q) => installationSteps(q, options.home, teamId));
     if (install?.workspaceId !== workspaceId)
       return page("That Slack workspace isn't connected to your Paws workspace.", 403);
+    if (request.method === "GET")
+      return page(
+        `<form method="post" action="${SLACK_LINK_PATH}?team=${teamId}&amp;channel=${channelId}&amp;user=${slackUserId}"><input type="hidden" name="csrf" value="${access.session.csrfToken}"><p>Get a code to link Slack user <code>${slackUserId}</code> to your Paws account for channel <code>${channelId}</code>.</p><button type="submit">Get a link code</button></form>`,
+        200,
+      );
+    const form = await request.formData().catch(() => null);
+    const csrf = form?.get("csrf");
+    const posted = new Request(request.url, {
+      headers: { "x-paws-csrf": typeof csrf === "string" ? csrf : "" },
+    });
+    if (request.headers.get("origin") !== origin || !validWorkspaceCsrf(posted, access.session))
+      return page("Open this page from the link Paws posted in Slack, then try again.", 403);
     const chars = [...randomBytes(8)].map((byte) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[byte % 32]);
     const code = `${chars.slice(0, 4).join("")}-${chars.slice(4).join("")}`;
     const issued: Code = {
@@ -2545,7 +2569,7 @@ function page(body: string, status: number): Response {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      "referrer-policy": "no-referrer",
+      "referrer-policy": "same-origin",
       "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
     },

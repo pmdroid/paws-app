@@ -380,7 +380,7 @@ async function fixture(
   jobs.register(SLACK_THREAD_JOB, (job, context) => threads.handle(job, context));
   const outbox = new OutboxDispatcher(db, clock, { backoffBaseMs: 10 });
   outbox.setTargetHandler("slack", (row, context) => threads.deliver(row, context));
-  const linkPage = createSlackLinkPage({ store: db, home, now: () => now });
+  const linkPage = createSlackLinkPage({ store: db, home, origin: ORIGIN, now: () => now });
   const cookies: Record<string, string> = {};
   const csrf: Record<string, string> = {};
 
@@ -522,15 +522,31 @@ async function fixture(
       await outbox.idle();
     }
   }
-  async function code(user: string | null, slackUser: string) {
+  async function linkRequest(
+    user: string | null,
+    slackUser: string,
+    init: { method?: string; headers?: Record<string, string>; body?: URLSearchParams } = {},
+  ) {
     const query = new URLSearchParams({ team: "T0ONE", channel: "C0ONE", user: slackUser });
     const headers: Record<string, string> = user ? { cookie: cookies[user]! } : {};
-    const response = (await linkPage(
-      new Request(`${ORIGIN}/oauth/slack/link?${query}`, { headers }),
-    ))!;
+    const request = new Request(`${ORIGIN}/oauth/slack/link?${query}`, {
+      ...init,
+      headers: { ...headers, ...init.headers },
+    });
+    const response = (await linkPage(request))!;
     const html = await response.text();
     const found = /link ([A-Z2-7]{4}-[A-Z2-7]{4})/.exec(html)?.[1];
     return { status: response.status, code: found, html };
+  }
+  async function code(user: string | null, slackUser: string) {
+    const form = await linkRequest(user, slackUser);
+    const token = /name="csrf" value="([^"]+)"/.exec(form.html)?.[1];
+    if (form.status !== 200 || token === undefined) return form;
+    return linkRequest(user, slackUser, {
+      method: "POST",
+      headers: { origin: ORIGIN },
+      body: new URLSearchParams({ csrf: token }),
+    });
   }
   const dm = (user: string, text: string, extra: Record<string, unknown> = {}) => ({
     type: "message",
@@ -645,6 +661,7 @@ async function fixture(
     runJobs,
     settle,
     code,
+    linkRequest,
     say,
     dm,
     pair,
@@ -720,6 +737,48 @@ test("setup from Slack: only the admin's own Slack user can redeem a fresh code 
   expect(f.prompts).toEqual([]);
   expect(f.posts("chat.postMessage")).toEqual([]);
   expect(await f.sideEffects()).toEqual(NONE);
+});
+
+test("only a same-origin POST with the session's CSRF token issues a link code", async () => {
+  const f = await fixture();
+  const stored = async () =>
+    (
+      await sqlRows<{ value: string }>(f.db, "SELECT value FROM setting WHERE key = ?", [
+        "slack.link:W1:ua",
+      ])
+    ).map((row) => row.value);
+  const form = await f.linkRequest("ua", "SADMIN");
+  expect(form).toMatchObject({ status: 200, code: undefined });
+  expect(form.html).toContain(`name="csrf" value="${f.csrf.ua}"`);
+  expect(await stored()).toEqual([]);
+  const body = new URLSearchParams({ csrf: f.csrf.ua! });
+  const refused = [
+    await f.linkRequest("ua", "SADMIN", { method: "POST", body }),
+    await f.linkRequest("ua", "SADMIN", {
+      method: "POST",
+      headers: { origin: "https://evil.example" },
+      body,
+    }),
+    await f.linkRequest("ua", "SADMIN", {
+      method: "POST",
+      headers: { origin: ORIGIN },
+      body: new URLSearchParams({ csrf: "x".repeat(f.csrf.ua!.length) }),
+    }),
+    await f.linkRequest("ua", "SADMIN", { method: "POST", headers: { origin: ORIGIN } }),
+    await f.linkRequest("ua", "SADMIN", { method: "PUT", headers: { origin: ORIGIN }, body }),
+  ];
+  expect(refused.map((page) => [page.status, page.code])).toEqual([
+    [403, undefined],
+    [403, undefined],
+    [403, undefined],
+    [403, undefined],
+    [405, undefined],
+  ]);
+  expect(await stored()).toEqual([]);
+  const issued = await f.code("ua", "SADMIN");
+  expect(issued.status).toBe(200);
+  expect(issued.code).toMatch(/^[A-Z2-7]{4}-[A-Z2-7]{4}$/);
+  expect(await stored()).toHaveLength(1);
 });
 
 test("the sign-in link and the pairing happen in a direct message, and the held question is answered in its thread", async () => {
