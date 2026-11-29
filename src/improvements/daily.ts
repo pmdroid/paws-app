@@ -4,10 +4,8 @@ import {
   getImprovementSteps,
   improvementBySourceSteps,
   listFindingGroupsSteps,
-  listImprovementProposals,
   listImprovementProposalsSteps,
   recordImprovementProposalSteps,
-  reviewFindingsByIds,
   reviewFindingsByIdsSteps,
   type Db,
   type FindingGroup,
@@ -73,14 +71,6 @@ function ownFindings(keys: ReadonlySet<string>, findings: ReviewFindingRecord[])
   return findings
     .filter((finding) => keys.has(dailyFindingKey(finding)))
     .sort((a, b) => a.id - b.id);
-}
-
-export async function improvementFindings(
-  store: Db,
-  improvementId: string,
-): Promise<ReviewFindingRecord[]> {
-  const { keys, ids } = findingKeys(await listImprovementProposals(store, improvementId));
-  return ownFindings(keys, await reviewFindingsByIds(store, ids));
 }
 
 export function* improvementFindingsSteps(

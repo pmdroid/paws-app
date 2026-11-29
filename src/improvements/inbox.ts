@@ -1,22 +1,14 @@
 import {
-  findingGroupingEnabledSteps,
-  lastFindingGroupRunSteps,
   listImprovementProposalsSteps,
   listImprovementsSteps,
-  listRetroCoverageGapsSteps,
   listRetroEvidenceSteps,
-  listRetrosSteps,
-  retroScheduleRuntimeSteps,
   reviewFindingItemsSteps,
-  type FindingGroupRun,
   type Improvement,
   type ImprovementProposal,
   type ImprovementSourceKind,
   type ImprovementVerificationState,
   type Q,
-  type RetroState,
   type Steps,
-  type Db,
 } from "../db";
 import { improvementFindingsSteps } from "./daily";
 import { parseRetroEvidenceRef } from "./evidence-ref";
@@ -182,48 +174,4 @@ export function inboxCounts(items: readonly InboxItem[]): InboxCounts {
     linked: items.filter((i) => i.lifecycle === "linked").length,
     missingCriterion: items.filter((i) => i.lifecycle === "needs_review" && !i.criterion).length,
   };
-}
-
-export type ImprovementSourceStatus = {
-  daily: { enabled: boolean; lastRun: FindingGroupRun | null };
-  weekly: {
-    lastRetro: {
-      id: string;
-      state: RetroState;
-      windowStart: number;
-      windowEnd: number;
-      publishedAt: number | null;
-      error: string | null;
-      coverageGaps: number;
-    } | null;
-    nextDueAt: number | null;
-  };
-};
-
-export function improvementSourceStatus(
-  store: Db,
-  workspaceId: string,
-): Promise<ImprovementSourceStatus> {
-  return store.run(function* (q) {
-    const retro = (yield* listRetrosSteps(q, workspaceId))[0] ?? null;
-    const enabled = yield* findingGroupingEnabledSteps(q, workspaceId);
-    const lastRun = yield* lastFindingGroupRunSteps(q, workspaceId);
-    const coverageGaps = retro && (yield* listRetroCoverageGapsSteps(q, retro.id)).length;
-    const runtime = yield* retroScheduleRuntimeSteps(q, workspaceId);
-    return {
-      daily: { enabled, lastRun },
-      weekly: {
-        lastRetro: retro && {
-          id: retro.id,
-          state: retro.state,
-          windowStart: retro.windowStart,
-          windowEnd: retro.windowEnd,
-          publishedAt: retro.publishedAt,
-          error: retro.error,
-          coverageGaps: coverageGaps!,
-        },
-        nextDueAt: runtime?.nextDueAt ?? null,
-      },
-    };
-  });
 }

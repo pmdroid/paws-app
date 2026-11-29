@@ -25,8 +25,6 @@ import {
 } from "../src/db";
 import {
   dailyFindingKey,
-  improvementFindings,
-  improvementSourceStatus,
   inboxCounts,
   ingestDailyFindings,
   createFakeIssueLookup,
@@ -178,10 +176,7 @@ describe("daily finding sources", () => {
     expect(result.split).toBeGreaterThan(0);
     expect(await owner(db, f[0]!)).toBe(id);
     expect(await owner(db, f[1]!)).toBe(id);
-    const sources: number[] = [];
-    for (const i of await listImprovements(db, "ws"))
-      sources.push(...(await improvementFindings(db, i.id)).map((m) => m.id));
-    expect(sources.sort()).toEqual(f.map((x) => x.id).sort());
+    expect(await Promise.all(f.map((x) => owner(db, x)))).not.toContain(undefined);
     expect(await ingestDailyFindings(db, "ws", { now: 3 })).toMatchObject({
       created: 0,
       changed: 0,
@@ -403,20 +398,5 @@ describe("daily findings and retros share one inbox", () => {
       [],
     );
     expect(inboxCounts(items)).toMatchObject({ daily: 4, weekly: 1, missingCriterion: 3 });
-    expect(await improvementSourceStatus(db, "ws")).toEqual({
-      daily: { enabled: true, lastRun: expect.objectContaining({ status: "completed" }) },
-      weekly: {
-        lastRetro: {
-          id: "r1",
-          state: "collecting",
-          windowStart: 0,
-          windowEnd: 10,
-          publishedAt: null,
-          error: null,
-          coverageGaps: 0,
-        },
-        nextDueAt: null,
-      },
-    });
   });
 });
