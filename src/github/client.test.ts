@@ -50,6 +50,9 @@ test("a spent GitHub rate limit carries its reset time, and a GitHub 502 carries
     1_800_000_000_000,
   );
   expect(githubRateLimitResetAt(await reply(429, { "retry-after": "45" }), 1_000)).toBe(46_000);
+  const both = await reply(403, { ...spent, "retry-after": "60" });
+  expect(githubRateLimitResetAt(both, 1_799_999_990_000)).toBe(1_800_000_050_000);
+  expect(githubRateLimitResetAt(both, 0)).toBe(1_800_000_000_000);
   const left = await reply(403, { ...spent, "x-ratelimit-remaining": "12" });
   expect(githubRateLimitResetAt(left, 0)).toBeNull();
   expect(githubRateLimitResetAt(await reply(502, spent), 0)).toBeNull();
