@@ -69,6 +69,7 @@ import {
   runnerWorkActiveForRunsSteps,
   runRunnerNamesSteps,
   usagePausesSteps,
+  quotaCheckedAtSteps,
   describeLinearWebhookWarning,
   getCandidateRiskSteps,
   getCloseoutRecoverySteps,
@@ -1374,6 +1375,31 @@ function* itemReadsSteps(
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
     active: yield* runnerWorkActiveForRunsSteps(q, running),
+    pauses: yield* usagePausesSteps(q, running),
+    quotaChecks: yield* quotaCheckedAtSteps(q),
+  };
+}
+
+function usageWaitOf(
+  reads: ItemReads,
+  record: WorkItemRecord,
+  queue: ReadonlyMap<string, QueuePosition>,
+): Pick<StatusItem, "usageWait"> {
+  const pause = record.currentRunId === null ? undefined : reads.pauses.get(record.currentRunId);
+  const held = record.state === "queued" ? queue.get(record.id)?.waitingFor : null;
+  const wait = pause
+    ? { agent: pause.agent, until: pause.resetsAt ?? pause.resumeAt }
+    : held?.kind === "quota" && held.agent
+      ? { agent: held.agent, until: held.until ?? null }
+      : null;
+  if (!wait) return {};
+  const checked = reads.quotaChecks.get(wait.agent);
+  return {
+    usageWait: {
+      agent: agentName(wait.agent),
+      until: wait.until === null ? null : new Date(wait.until).toISOString(),
+      checkedAt: checked === undefined ? null : new Date(checked).toISOString(),
+    },
   };
 }
 
@@ -1426,6 +1452,7 @@ function toItem(
     ...riskCarryOver,
 
     ...hostDiskFullOf(record, jobs),
+    ...usageWaitOf(reads, record, queue),
   };
 }
 
@@ -1452,7 +1479,17 @@ export function queueOf(
       busySlots: waiting.busySlots,
       totalSlots: waiting.totalSlots,
       ...(waiting.ownerCap === null ? {} : { ownerCap: waiting.ownerCap }),
-      ...(waiting.waitingFor === null ? {} : { waitingFor: waiting.waitingFor }),
+      ...(waiting.waitingFor === null
+        ? {}
+        : {
+            waitingFor: {
+              kind: waiting.waitingFor.kind,
+              text: waiting.waitingFor.text,
+              ...(waiting.waitingFor.until === undefined
+                ? {}
+                : { until: waiting.waitingFor.until }),
+            },
+          }),
     },
   };
 }

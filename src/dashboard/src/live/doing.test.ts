@@ -196,6 +196,16 @@ describe("what an item does now", () => {
   test("an item with a usage pause shows Paused with the reset time", async () => {
     const db = await database();
     const runId = await running(db, "paused");
+    expect((await item(db, "paused", START + MINUTE)).usageWait).toBeUndefined();
+    await seed(db, (q) =>
+      q.orm.insert(q.t.agentAccountHealth).values({
+        ...{ kind: "quota", scope: "account", scopeId: "acct", workspaceId: "ws", agent: "claude" },
+        ...{ state: "exhausted", source: "login_check", sourceId: "provider-usage" },
+        observedAt: START,
+        updatedAt: START,
+        limitsJson: JSON.stringify({ limits: [], observedAt: START + 90_000 }),
+      }),
+    );
     await startUsagePause(db, {
       runId,
       itemId: "paused",
@@ -207,6 +217,11 @@ describe("what an item does now", () => {
     });
     const shown = await item(db, "paused", START + 2 * MINUTE);
     expect(shown.doing).toMatchObject({ kind: "paused", until: "2026-11-01T15:00:00.000Z" });
+    expect(shown.usageWait).toEqual({
+      agent: "Claude",
+      until: "2026-11-01T15:00:00.000Z",
+      checkedAt: "2026-11-01T14:01:30.000Z",
+    });
     expect(itemPill(shown)).toContain(">Usage limit<");
     expect(itemTime(shown, START + 2 * MINUTE)).toContain(
       "Paused: claude usage limit until 15:00 UTC",

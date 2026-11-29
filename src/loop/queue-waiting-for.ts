@@ -30,6 +30,7 @@ export function queueWaitingFor(
   if (cooling)
     return {
       kind: "quota",
+      agent: verdicts.agent,
       text: `Waiting for an agent account's quota: ${cooling.account} ${
         cooling.until === null
           ? "reset time unknown"
