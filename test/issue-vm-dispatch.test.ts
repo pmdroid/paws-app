@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  issueVmsInUseSteps,
   listItemHolds,
   saveIssueVmSpendSettingsSteps,
   schedulerRunnerSlotsSteps,
@@ -18,6 +19,7 @@ import {
   recordIssueVmSteps,
   type IssueVmDrivers,
 } from "../src/issue-vm";
+import { setJournalSink } from "../src/journal";
 import { createFakeBoat, createFakeBootstrap, createFakeInstaBox } from "../src/provisioning";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
@@ -147,6 +149,27 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
 });
 
+const member = (db: Db) =>
+  seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.workspaceUser).values({
+        id: "owner",
+        linearUserId: "owner",
+        name: "Owner",
+        email: "o@example.invalid",
+      }),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values({
+        workspaceId: "ws",
+        userId: "owner",
+        role: "member",
+        source: "linear",
+        active: 1,
+        checkedAt: 0,
+      }),
+  );
+
 const spendSettings = (db: Db, changes: Partial<IssueVmSpendSettings>) =>
   db.run((q) =>
     saveIssueVmSpendSettingsSteps(q, {
@@ -177,25 +200,7 @@ test.each([
   "with a boat key, hourly price %s, an item creates a boat issue VM and runs on it",
   async (_, boatSnapshot) => {
     const db = await world();
-    await seed(
-      db,
-      (q) =>
-        q.orm.insert(q.t.workspaceUser).values({
-          id: "owner",
-          linearUserId: "owner",
-          name: "Owner",
-          email: "o@example.invalid",
-        }),
-      (q) =>
-        q.orm.insert(q.t.workspaceMember).values({
-          workspaceId: "ws",
-          userId: "owner",
-          role: "member",
-          source: "linear",
-          active: 1,
-          checkedAt: 0,
-        }),
-    );
+    await member(db);
     await spendSettings(db, {
       boatHourlyUsd: 1,
       instaboxHourlyUsd: 1,
@@ -223,6 +228,37 @@ test.each([
     expect(placed.map((row) => row.runnerId)).toEqual([`runner-${name}`]);
   },
 );
+
+test("a boat issue VM whose install fails is failed and deleted, frees its quota, and the item gets another VM", async () => {
+  const db = await world();
+  await member(db);
+  await spendSettings(db, { boatHourlyUsd: 1, boatSnapshot: "paws-base" });
+  const bootstrap = createFakeBootstrap();
+  bootstrap.fail("startInstall", "the runner package could not be downloaded");
+  const options = cloud(bootstrap);
+  const drivers = createIssueVmDrivers(db, undefined, options);
+  const sweep = createIssueVmSweep(db, { drivers });
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  closers.push(async () => restore());
+  expect(await tick(db, drivers)).toEqual([]);
+  await sweep();
+  const [failed, replacement, ...others] = await vms(db);
+  expect(others).toEqual([]);
+  expect(failed).toMatchObject({ state: "failed", runnerId: null, operation: null });
+  expect(failed!.failure).toContain("the runner package could not be downloaded");
+  expect(failed!.deletedAt).not.toBeNull();
+  expect(options.boat.sandboxes.has(`paws-${failed!.id.toLowerCase()}`)).toBe(false);
+  expect(lines.some((line) => line.startsWith(`issue_vm_failed vm=${failed!.id}`))).toBe(true);
+  expect(replacement).toMatchObject({ state: "creating", itemId: "PAS-1" });
+  const inUse = await db.run((q) =>
+    issueVmsInUseSteps(q, { workspaceId: "ws", memberUserId: "owner" }),
+  );
+  expect(inUse).toBe(1);
+  await sweep();
+  expect((await vms(db))[1]).toMatchObject({ state: "awake", runnerId: expect.any(String) });
+  expect(await tick(db, drivers)).toEqual(["PAS-1"]);
+});
 
 test("an item whose owner is over their issue VM budget waits with the reason", async () => {
   const db = await world();
