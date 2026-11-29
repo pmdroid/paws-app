@@ -6,13 +6,13 @@ const scope = globalThis as Record<PropertyKey, unknown>;
 const LEAKED = Symbol.for("paws.dashboard.leakedReactUpdate");
 const TORN_DOWN = { event: undefined };
 
-function reportLeakedReactUpdate(): void {
+const leak = (name: string) =>
+  new Error(`"${name}" left a pending React update after its DOM environment was torn down`);
+
+function reportLeakedReactUpdate(next?: false): void {
   const name = scope[LEAKED];
-  scope[LEAKED] = undefined;
-  if (typeof name === "string")
-    throw new Error(
-      `"${name}" left a pending React update after its DOM environment was torn down`,
-    );
+  scope[LEAKED] = next;
+  if (typeof name === "string") throw leak(name);
 }
 
 export function openDomEnvironment(url: string, globals: readonly string[]) {
@@ -26,6 +26,10 @@ export function openDomEnvironment(url: string, globals: readonly string[]) {
     async close(testName: string): Promise<void> {
       Object.defineProperty(window.document, "defaultView", {
         get: () => {
+          if (scope[LEAKED] === false) {
+            scope[LEAKED] = true;
+            queueMicrotask(() => reportError(leak(testName)));
+          }
           scope[LEAKED] ??= testName;
           return window;
         },
@@ -43,21 +47,15 @@ export function domEnvironment(url: string, globals: readonly string[]) {
   let environment: ReturnType<typeof openDomEnvironment> | undefined;
   let current = "";
   beforeEach(() => {
+    environment = undefined;
     environment = openDomEnvironment(url, globals);
   });
-  afterEach(async () => {
-    const open = environment;
-    environment = undefined;
-    await open?.close(current);
-  });
+  afterEach(() => environment?.close(current));
   afterAll(async () => {
     await settleReactWork();
-    reportLeakedReactUpdate();
+    reportLeakedReactUpdate(false);
   });
   return {
-    get window(): Window {
-      return environment!.window;
-    },
     test(name: string, body: () => Promise<void>): void {
       test(name, async () => {
         current = name;

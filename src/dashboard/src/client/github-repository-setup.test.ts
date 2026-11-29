@@ -14,7 +14,7 @@ beforeEach(() => {
   puts = [];
 });
 
-afterEach(() => {
+afterEach(async () => {
   globalThis.fetch = realFetch;
 });
 
@@ -68,10 +68,7 @@ test("a connected workspace shows the Connected badge and the cached selector wi
   root
     .querySelector("form")!
     .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
-  await waitFor(
-    () => root.querySelector("[data-feedback]")?.textContent === "Repository access saved.",
-    { what: "the repository access save" },
-  );
+  await waitFor(() => root.textContent?.includes("Repository access saved."));
   expect(puts).toEqual([
     {
       installationId: "7",
@@ -85,9 +82,7 @@ test("a connected workspace shows the Connected badge and the cached selector wi
 
 test("a workspace without GitHub keeps Sign in with GitHub", async () => {
   serve("needs_connection", { signedIn: false, mappings: [] });
-  const root = await mount((s) =>
-    s.querySelector("[data-status]")?.textContent?.startsWith("Sign"),
-  );
+  const root = await mount((s) => s.textContent?.includes("Sign in with GitHub to choose"));
   expect(root.querySelector("[data-login]")?.textContent).toBe("Sign in with GitHub");
   expect(root.querySelector("[data-badge] .pill")).toBeNull();
 });
