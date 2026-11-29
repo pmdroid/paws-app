@@ -323,6 +323,7 @@ import {
   recordMissingProjectTeams,
   createRepositoryGit,
   convertLinearUploadManifests,
+  backfillRunProfiles,
 } from "./loop";
 import {
   PROBE_COLLECT_JOB,
@@ -752,6 +753,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         })
       : null,
   );
+  // Before this instance's runs can move to another one, store the profiles only its home has.
+  await backfillRunProfiles(store, paths.home);
   const recoveryWake = { armed: false };
   const recoveredAt = Date.now();
   await store.transaction((q) =>

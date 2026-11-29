@@ -34,6 +34,7 @@ import {
   saveRiskFix,
   type Db,
   type Q,
+  saveRunProfileSteps,
 } from "../../../db";
 import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
@@ -416,6 +417,35 @@ describe("live status provider", () => {
     } finally {
       void server.stop(true);
     }
+  });
+
+  test("a run's stored profile names its reviewer over a stale or missing local file", async () => {
+    const db = await database();
+    const home = mkdtempSync(join(tmpdir(), "paws-status-reviewer-"));
+    homes.push(home);
+    const profile = (reviewer: string) => ({
+      profiles: {
+        implementer: { agent: "codex", model: "model-a" },
+        reviewer: { agent: reviewer, model: "model-b" },
+      },
+    });
+    for (const [index, reviewer] of ["grok", "claude"].entries()) {
+      const item = await insertQueuedItem(db, { id: `ENG-${index + 1}`, title: "Review", now: 1 });
+      const { run } = await beginImplementRun(db, item.id, 2);
+      await db.run((q) => saveRunProfileSteps(q, run.id, profile(reviewer), 3));
+      // This instance cached ENG-1's profile before another instance changed its reviewer.
+      if (index === 0) {
+        mkdirSync(join(home, "runs", run.id), { recursive: true });
+        writeFileSync(
+          join(home, "runs", run.id, "agent-profile.json"),
+          JSON.stringify(profile("codex")),
+        );
+      }
+    }
+    const reviewer = async (id: string) =>
+      (await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue(id))?.runs[0]
+        ?.reviewer;
+    expect([await reviewer("ENG-1"), await reviewer("ENG-2")]).toEqual(["Grok", "Claude"]);
   });
 
   test("missing or invalid saved reviewers do not invent a Codex reviewer or break status", async () => {

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { cp, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync, writeFileSync } from "node:fs";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -240,8 +240,8 @@ test.each(["missing", "stale"])(
         await git("--git-dir", mirrorB, "update-ref", ref, main);
       }
 
-      // Run files stay on local disk for now; only the mirror differs between the instances.
-      await cp(path.join(a.pawsRoot, "runs"), path.join(b.pawsRoot, "runs"), { recursive: true });
+      // B has none of A's run files: the run's agent profile and candidate come from the database.
+      expect(existsSync(path.join(b.pawsRoot, "runs", item.currentRunId!))).toBe(false);
       const question = (await findOpenQuestion(b.db, "ses_1"))!;
       expect(
         await b.orchestrator.decideLinkAsk({
