@@ -32,9 +32,15 @@ import {
   type Db,
   type PgliteDb,
 } from "../src/db";
-import { createFakeGitHub } from "../src/github";
+import {
+  createFakeGitHub,
+  defaultGitExec,
+  GitCommandError,
+  pushBranch,
+  type GitExec,
+} from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { attachOrchestrator, itemPathId, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -63,6 +69,9 @@ function instance(input: {
   bare: string;
   shared: PgliteDb;
   checksRuns: string[];
+  ciAtCheck?: string[];
+  journal?: (line: string) => void;
+  publicationGitExec?: GitExec;
 }) {
   const pawsRoot = path.join(input.root, input.name);
   const home = path.join(input.root, `${input.name}-home`);
@@ -83,6 +92,15 @@ function instance(input: {
     if (options.checkpoint !== false) return runAgent(options);
     input.checksRuns.push(
       `${input.name}:${await git("-C", options.worktreePath, "rev-parse", "HEAD")}`,
+    );
+    input.ciAtCheck?.push(
+      await git(
+        "--git-dir",
+        input.bare,
+        "for-each-ref",
+        "--format=%(objectname)",
+        "refs/heads/paws-ci/",
+      ),
     );
     const session = createCloseoutSession(options.worktreePath, {
       policy: async () => workspacePolicyFiles(options.worktreePath),
@@ -161,6 +179,8 @@ function instance(input: {
     }),
     launch,
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    ...(input.journal ? { journal: input.journal } : {}),
+    ...(input.publicationGitExec ? { publicationGitExec: input.publicationGitExec } : {}),
   });
   const flush = async () => {
     for (let round = 0; round < 20; round++) {
@@ -289,6 +309,82 @@ test.each(["missing", "stale"])(
   120_000,
 );
 
+test.each(["imported", "refused"])(
+  "a candidate only the runner made is %s before its paws-ci push and Closeout's first check",
+  async (outcome) => {
+    const root = await mkdtemp(path.join(tmpdir(), "paws-candidate-ci-"));
+    const bare = await originWithPolicy(root, path.join(root, "check-ran"), true);
+    const shared = await pgliteDb();
+    const checksRuns: string[] = [];
+    const ciAtCheck: string[] = [];
+    const journal: string[] = [];
+    const bundles: string[][] = [];
+    const real = defaultGitExec();
+    const publicationGitExec: GitExec = async (args, options) => {
+      if (args[0] === "bundle" && args[1] === "create") {
+        bundles.push(args);
+        if (outcome === "refused") throw new GitCommandError(args, "fatal: bundle refused");
+      }
+      return real(args, options);
+    };
+    const a = instance({
+      root,
+      name: "a",
+      bare,
+      shared,
+      checksRuns,
+      ciAtCheck,
+      journal: (line) => journal.push(line),
+      publicationGitExec,
+    });
+    try {
+      await a.orchestrator.onLinearEvent(created());
+      await seedRows(a.db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
+      const turn = a.jobs.tick();
+      await attachRunnerLease(a.db);
+      await turn;
+      await a.flush();
+
+      const item = (await listWorkItems(a.db))[0]!;
+      const recorded = (await getItemCandidate(a.db, item.id))!;
+      const ref = candidateRef(itemPathId(item));
+      const detail = JSON.stringify({ journal, bundles });
+      const failed = journal.filter((line) => line.includes("ci_candidate_push_failed"));
+      expect(checksRuns, detail).toEqual([`a:${recorded.sha}`]);
+      expect(
+        bundles.map((args) => args.includes(ref)),
+        detail,
+      ).toEqual([true]);
+      if (outcome === "refused") {
+        expect(failed, detail).toHaveLength(1);
+        expect(ciAtCheck, detail).toEqual([""]);
+        return;
+      }
+      expect(failed, detail).toEqual([]);
+      expect(ciAtCheck, detail).toEqual([recorded.sha]);
+      await pushBranch({
+        worktree: mirrorPath(a.pawsRoot, repository.owner, repository.repo),
+        ref,
+        expected: recorded.sha,
+        ci: true,
+        issue: item.linearIdentifier,
+        branchKey: itemPathId(item).toLowerCase(),
+        owner: repository.owner,
+        repo: repository.repo,
+        remoteUrl: bare,
+        gitExec: publicationGitExec,
+        tokenProvider: { mode: "token", tokenFor: async () => "token" },
+      });
+      expect(bundles, detail).toHaveLength(1);
+    } finally {
+      await a.orchestrator.shutdown();
+      await shared.$client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
 test("a recorded candidate SHA that GitHub lacks is an error that names it", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paws-candidate-missing-"));
   try {
@@ -384,7 +480,7 @@ test("a rolled-back candidate restores the recorded SHA over the cached descenda
   }
 });
 
-async function originWithPolicy(root: string, checkMark: string): Promise<string> {
+async function originWithPolicy(root: string, checkMark: string, ci = false): Promise<string> {
   const bare = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
   await exec("git", ["init", "--bare", "-b", "main", bare]);
@@ -409,6 +505,7 @@ async function originWithPolicy(root: string, checkMark: string): Promise<string
       "    gate: beforePR",
       `    exec: ${JSON.stringify(check)}`,
       "    timeoutSeconds: 30",
+      ...(ci ? ['    ci: "test (*)"'] : []),
       "rules:",
       "  - id: api-contract",
       "    summary: No removed field or route.",
