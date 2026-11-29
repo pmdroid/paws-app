@@ -128,7 +128,7 @@ describe("issue resource routes", () => {
     expect(response.status).toBe(500);
   });
 
-  test("OPTIONS answers CORS for each route and writes are refused", async () => {
+  test("OPTIONS and GET grant no cross-origin read, and writes are refused", async () => {
     const { provider, calls } = recording();
     for (const path of [
       "/api/issues",
@@ -137,10 +137,13 @@ describe("issue resource routes", () => {
     ]) {
       const options = (await handleStatusRequest(get(path, {}, "OPTIONS"), { provider }))!;
       expect(options.status).toBe(204);
-      expect(options.headers.get("Access-Control-Allow-Methods")).toBe("GET, HEAD, OPTIONS");
+      expect(options.headers.get("Access-Control-Allow-Origin")).toBeNull();
       expect((await handleStatusRequest(get(path, {}, "POST"), { provider }))!.status).toBe(405);
     }
     expect(calls).toEqual([]);
+    const read = (await handleStatusRequest(get("/api/issues"), { provider }))!;
+    expect(read.status).toBe(200);
+    expect(read.headers.get("Access-Control-Allow-Origin")).toBeNull();
   });
 
   test("a check log is the last 64 KiB of each stream, with full=1", async () => {

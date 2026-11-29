@@ -27,7 +27,7 @@ describe("server", () => {
       const api = await fetch(`${base}/api/issues`);
       expect(api.status).toBe(200);
       expect(api.headers.get("content-type")).toContain("application/json");
-      expect(api.headers.get("access-control-allow-origin")).toBe("*");
+      expect(api.headers.get("access-control-allow-origin")).toBeNull();
       expect(await api.json()).toMatchObject({ source: "live", issues: [] });
       // The status snapshot API is gone; its routes answer like any unknown path.
       for (const path of ["/api/status", "/api/status?slices=items", "/api/status/items/PAS-1"])
