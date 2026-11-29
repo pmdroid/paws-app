@@ -7372,10 +7372,14 @@ export class Orchestrator {
     try {
       const ci = await this.ciRepository(item, worktree);
       if (!ci) return;
+      const at = await this.itemHead(item);
+      const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
+      if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
+        throw new Error(`push failed: ${at.ref} no longer names ${head.slice(0, 7)}`);
       const push = (expected: string | null) =>
         pushBranch({
           worktree,
-          ...(this.storedCandidates() ? { candidate: head } : { ref: head }),
+          ...(this.storedCandidates() ? { candidate: head } : { ref: named ? at.ref : head }),
           expected,
           ci: true,
           issue: item.linearIdentifier,
