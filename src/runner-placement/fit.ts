@@ -304,6 +304,7 @@ export function* itemRunnerVerdictsSteps(
   let order: string[];
   const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
   const pinned = new Set<string>();
+  const reasons = new Map<string, string>();
   try {
     // A new instance is safe here: session grace is kept per database, so this does not restart it.
     order = (yield* createRunnerPlacement({ store, now: () => input.now, ...checks }).previewSteps!(
@@ -316,6 +317,7 @@ export function* itemRunnerVerdictsSteps(
         ...placement,
         onRejected: (runnerId, reason) => {
           if (reason === PINNED_ELSEWHERE) pinned.add(runnerId);
+          else if (!reasons.has(runnerId)) reasons.set(runnerId, reason);
         },
       },
     )).map((r) => r.id);
@@ -329,7 +331,9 @@ export function* itemRunnerVerdictsSteps(
   for (const runner of runners)
     if (runner.rejection === null && !order.includes(runner.id))
       runner.rejection =
-        pin && pinned.has(runner.id) ? `run pinned to ${pin}` : "not available for this placement";
+        pin && pinned.has(runner.id)
+          ? `run pinned to ${pin}`
+          : (reasons.get(runner.id) ?? "not available for this placement");
   runners.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   return {
     repository,

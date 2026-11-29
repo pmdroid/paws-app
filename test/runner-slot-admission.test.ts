@@ -768,9 +768,7 @@ test("an item pinned to a full runner names the pin, not an unavailable runner",
   expect((await listItemHolds(db)).find((hold) => hold.itemId === "pinned")).toEqual({
     itemId: "pinned",
     reason: "slot",
-    blockers: [
-      `No runner can take ${REPOSITORY}: goldbox: run pinned to agentbox; agentbox: no free capacity`,
-    ],
+    blockers: ["waiting for a free slot on agentbox, where its session runs (1 of 1 busy)"],
   });
 
   await seed(
@@ -871,6 +869,77 @@ test("unpinned work takes a freed slot when no pinned item waits for it", async 
   expect(
     (await schedulerRunnerSlots(db, NOW)).find((row) => row.itemId === "early")?.runnerId,
   ).toBe(agentbox);
+});
+
+test("a freed slot on a full runner goes to its pinned item, and newer unpinned work goes elsewhere", async () => {
+  const db = await database();
+  const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
+  const hetzner = await pair("hetzner-01", 5, [REPOSITORY]);
+  const agentbox = await pair("agentbox", 2, [REPOSITORY]);
+  const occupy = async (itemId: string, runnerId: string) => {
+    await queue(itemId);
+    await applyWorkItemEvent(db, itemId, "dispatched");
+    const run = await insertRun(db, { itemId, now: NOW, status: "active" });
+    await insertRunnerWork(db, {
+      runId: run.id,
+      runnerId,
+      workspaceId: workspace.id,
+      commandId: itemId,
+      leaseUntil: NOW + 60 * 60_000,
+    });
+    return run.id;
+  };
+  const free = (runId: string, itemId: string) =>
+    seed(
+      db,
+      (q) =>
+        q.orm
+          .update(q.t.runnerWork)
+          .set({ endedAt: NOW, leaseUntil: NOW - 1, teardownConfirmedAt: NOW })
+          .where(eq(q.t.runnerWork.runId, runId)),
+      (q) => q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, runId)),
+      (q) => q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, itemId)),
+    );
+  const busy: string[] = [];
+  for (const id of ["h1", "h2", "h3", "h4", "h5"]) busy.push(await occupy(id, hetzner));
+  for (const id of ["a1", "a2"]) busy.push(await occupy(id, agentbox));
+  await queue("pinned");
+  const earlier = await insertRun(db, { itemId: "pinned", now: NOW, status: "ended" });
+  await setCurrentRun(db, "pinned", earlier.id);
+  await insertRunnerWork(db, {
+    runId: earlier.id,
+    runnerId: hetzner,
+    workspaceId: workspace.id,
+    commandId: "earlier",
+    leaseUntil: NOW - 1,
+    endedAt: NOW - 1,
+    teardownConfirmedAt: NOW - 1,
+  });
+  await queue("fresh");
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ createdAt: NOW + 1 })
+        .where(eq(q.t.workItem.id, "fresh")),
+    (q) =>
+      q.orm
+        .insert(q.t.workItemScheduling)
+        .values({ itemId: "fresh", projectKnown: 0, priority: 1 }),
+  );
+
+  expect(await pass()).toEqual([]);
+  expect((await listItemHolds(db)).find((hold) => hold.itemId === "pinned")?.blockers).toEqual([
+    "waiting for a free slot on hetzner-01, where its session runs (5 of 5 busy)",
+  ]);
+
+  await free(busy[0]!, "h1");
+  await free(busy[5]!, "a1");
+  expect((await pass()).sort()).toEqual(["fresh", "pinned"]);
+  const slots = await schedulerRunnerSlots(db, NOW);
+  expect(slots.find((row) => row.itemId === "pinned")?.runnerId).toBe(hetzner);
+  expect(slots.find((row) => row.itemId === "fresh")?.runnerId).toBe(agentbox);
 });
 
 test("resumable candidates add no runner occupancy reads to an admission pass", async () => {

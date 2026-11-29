@@ -310,6 +310,7 @@ type TaskSlots = {
   total: number;
   busy: number;
   open: Map<string, number>;
+  capacity: Map<string, number>;
   fix: Map<string, number>;
   openExcluding: (runId: string) => Map<string, number>;
 };
@@ -341,6 +342,7 @@ function* taskSlots(q: Q, now: number): Steps<TaskSlots | null> {
     total,
     busy: total - [...open.values()].reduce((sum, free) => sum + free, 0),
     open,
+    capacity: new Map(runners.map(({ id }) => [id, fleet.get(id)!.capacity])),
     fix: new Map(runners.map((runner) => [runner.id, runner.fixSlots])),
     openExcluding,
   };
@@ -991,6 +993,12 @@ async function admit(
       if (!verdicts) return "Waiting for placement scope to become available";
       if (!verdicts.runners.length)
         return `No runner can take ${verdicts.repository ?? "this item"}: no paired runners available to its owner`;
+      const pin = verdicts.runners.find(
+        (runner) => runner.id === verdicts.pinnedRunnerId && runner.rejection === null,
+      );
+      const capacity = pin && slots?.capacity.get(pin.id);
+      if (pin && capacity)
+        return `waiting for a free slot on ${pin.name}, where its session runs (${capacity - Math.max(slots!.open.get(pin.id) ?? 0, 0)} of ${capacity} busy)`;
       const quota = quotaCooldownLine(verdicts);
       if (quota) return quota;
       const unoffered = noRunnerOffersLine(verdicts);
