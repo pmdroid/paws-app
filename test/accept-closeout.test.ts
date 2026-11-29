@@ -88,6 +88,19 @@ test("initial verification commits acceptance, checkpoint, a fresh queue place a
   ]);
 });
 
+test("acceptance preserves the runner checkpoint main and turn", async () => {
+  const db = await openStore();
+  const expected = await verifying(db);
+  const checkpointMain = { sha: head, main: base };
+  await setItem(db, { checkpoint: { phase: "verifying", checkpointMain, turn: 2 } });
+  await accept(db, expected);
+  expect((await getWorkItem(db, "item"))?.checkpoint).toMatchObject({
+    phase: "merge_queue",
+    checkpointMain,
+    turn: 2,
+  });
+});
+
 test("re-verification from the merge queue keeps its place and keys the job to the reverify job", async () => {
   const db = await openStore();
   const expected = await verifying(db, "merge_queue");
