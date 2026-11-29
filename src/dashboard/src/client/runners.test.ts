@@ -162,6 +162,17 @@ describe("runner list rows", () => {
     expect(runnerRowMarkup(runner, row)).not.toContain("data-runner-version-behind");
   });
 
+  test("a row says how many queued items are pinned to the runner", () => {
+    expect(runnerRowMarkup({ ...runner, pinned: 3 }, row)).toContain(
+      '<p class="mt-1 text-xs text-state-awaiting" data-runner-pinned>3 items pinned here</p>',
+    );
+    expect(runnerRowMarkup({ ...runner, pinned: 1 }, row)).toContain(
+      "data-runner-pinned>1 item pinned here</p>",
+    );
+    expect(runnerRowMarkup({ ...runner, pinned: 0 }, row)).not.toContain("data-runner-pinned");
+    expect(runnerRowMarkup(runner, row)).not.toContain("data-runner-pinned");
+  });
+
   test("three runners render three table rows and tiles from the loaded list", () => {
     const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     const slots = { used: 2, total: 4 };
