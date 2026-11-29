@@ -1365,7 +1365,6 @@ export async function runnerAgentQuota(
   return store.run((q) => runnerAgentQuotaSteps(q, runnerId, agent));
 }
 
-/** Charge one placement to a runner's agent, creating its policy row on first use. */
 export function* ensureRunnerAgentPolicySteps(q: Q, input: { runnerId: string; agent: string }) {
   yield* q.exec(
     q.orm
@@ -1375,6 +1374,7 @@ export function* ensureRunnerAgentPolicySteps(q: Q, input: { runnerId: string; a
   );
 }
 
+/** Charge one placement to a runner's agent, creating its policy row on first use. */
 export function* chargeRunnerAgentSteps(
   q: Q,
   input: { runnerId: string; agent: string; at: number },
