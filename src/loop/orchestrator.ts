@@ -218,6 +218,7 @@ import {
   mainFixBudget,
   mainNarrowAfterLines,
   mainRerun,
+  mainTestCheckIds,
   DEFAULT_NARROW_AFTER_LINES,
   approvalsAtHead,
   awaitsVisualReview,
@@ -397,6 +398,8 @@ import {
   getPullRequestDraft,
   drainInstanceCommands,
   runRunnerAvailability,
+  releaseTestPermit,
+  takeTestPermit,
   saveVisualReviewMarksSteps,
   type VisualReviewMark,
   listRunsSteps,
@@ -800,6 +803,7 @@ import {
   waitForRunner,
   type RunnerWaitQuestion,
 } from "./runner-wait";
+import { waitForTestLane } from "./test-lane";
 import { createRepositoryGit } from "./repository-git";
 import { readFixDiff, settleReviewEscapes } from "./review-escapes";
 import { recordAcceptedFindings } from "./review-findings";
@@ -926,6 +930,7 @@ export type OrchestratorOptions = {
   remoteCloseoutRetry?: { attempts: number; delayMs: number };
   /** How often Closeout rechecks an unavailable runner, and when it asks the team. */
   runnerWait?: { pollMs: number; askAfterMs: number; sleep?: (ms: number) => Promise<void> };
+  testLaneWait?: { pollMs: number; askAfterMs: number; sleep?: (ms: number) => Promise<void> };
   publicationReady?: (
     itemId: string,
     phase: "publish" | "merge",
@@ -5403,6 +5408,7 @@ export class Orchestrator {
         input.report(
           `Running the Closeout checks for ${item.linearIdentifier} on its runner at ${short}.`,
         );
+      const lane = this.testLane(item, input, skipped, deps.signal);
       const draft = await this.savedDraft(item.id);
       const checksRunId = `checks-${itemPathId(item)}-${short}-${attempt}`;
       try {
@@ -5417,6 +5423,7 @@ export class Orchestrator {
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,
           closeoutProgress: this.runnerCloseoutHook(item, head),
+          testLane: lane.wait,
           onEvent: () => {
             const activity = this.checksActivity.get(item.id);
             if (activity) activity.since = this.now();
@@ -5446,7 +5453,9 @@ export class Orchestrator {
           result = await runner!({ ...options, ...trusted });
         } finally {
           this.checksActivity.delete(item.id);
+          await lane.release();
         }
+        if (lane.failed !== undefined) throw lane.failed;
         await assertCurrent();
         const { ref } = await this.itemHead(item);
         const stored = this.storedCandidates();
@@ -5493,6 +5502,8 @@ export class Orchestrator {
           return;
         }
       } catch (error) {
+        await lane.release();
+        if (lane.failed !== undefined) throw lane.failed;
         await assertCurrent();
         if (deps.signal?.aborted || error instanceof RunnerCapacityWait) throw error;
         journalCaught(
@@ -5523,6 +5534,95 @@ export class Orchestrator {
     throw new Error(
       `The Closeout checks could not run on the runner for commit ${short}: ${reason}. No check failed; they have no result for this commit. Reply once the runner is back to try again.`,
     );
+  }
+
+  private testLane(
+    item: WorkItemRecord,
+    input: {
+      head: string;
+      stepId: string | undefined;
+      assertCurrent: () => Promise<void>;
+      report: (body: string) => void;
+    },
+    skipped: readonly string[],
+    signal: AbortSignal | undefined,
+  ): {
+    wait: NonNullable<RunAgentOptions["testLane"]>;
+    release(): Promise<void>;
+    failed: unknown;
+  } {
+    const runs = new Set<string>();
+    const lane = {
+      failed: undefined as unknown,
+      release: async () => {
+        if (!(signal?.reason instanceof PawsShutdown))
+          for (const runId of runs) await releaseTestPermit(this.store, runId, this.now());
+        runs.clear();
+      },
+      wait: async ({
+        runId,
+        runnerId,
+        runner,
+        attached,
+        hold,
+      }: Parameters<NonNullable<RunAgentOptions["testLane"]>>[0]) => {
+        if (lane.failed !== undefined) throw lane.failed;
+        runs.add(runId);
+        if (attached) {
+          await takeTestPermit(this.store, { runId, runnerId, now: this.now() });
+          return;
+        }
+        try {
+          await waitForTestLane({
+            runner,
+            needed: async () => {
+              await input.assertCurrent();
+              const ids = mainTestCheckIds(
+                (await this.itemHead(item)).repo,
+                (await this.closeoutHome(item)).policyRoot,
+              );
+              return (ids ?? []).some((id) => !skipped.includes(id));
+            },
+            take: () => takeTestPermit(this.store, { runId, runnerId, now: this.now() }),
+            release: () => releaseTestPermit(this.store, runId, this.now()),
+            hold,
+            holder: async (holder) => {
+              const run = await this.store.run((q) => getRunSteps(q, holder));
+              const owner = run && (await this.store.run((q) => getWorkItemSteps(q, run.itemId)));
+              return owner?.linearIdentifier ?? holder;
+            },
+            waiting: async (reason) => {
+              if (reason) input.report(reason);
+              if (input.stepId)
+                await this.store.transaction((q) =>
+                  setRunningCloseoutStepDetailSteps(
+                    q,
+                    item.id,
+                    input.head,
+                    input.stepId!,
+                    reason,
+                    this.now(),
+                  ),
+                );
+            },
+            now: () => this.now(),
+            sleep: (ms) =>
+              this.waitWithoutAwake(
+                item.id,
+                "runner",
+                ms,
+                signal,
+                this.options.testLaneWait?.sleep,
+              ),
+            ...this.options.testLaneWait,
+          });
+        } catch (error) {
+          lane.failed = error;
+          throw error;
+        }
+      },
+    };
+    return lane;
   }
 
   /**

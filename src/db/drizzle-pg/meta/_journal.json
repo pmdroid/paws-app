@@ -435,6 +435,13 @@
       "when": 1795916297086,
       "tag": "0061_runner_enrollment_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1795928532642,
+      "tag": "0062_runner_test_permit",
+      "breakpoints": true
     }
   ]
 }
