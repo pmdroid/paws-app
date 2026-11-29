@@ -961,7 +961,15 @@ export function createRunnerWork(options: {
         if (input.sequence !== work.lastSequence + 1) throw new Error("Event sequence has a gap.");
         const sealed = sealRunnerEvent(eventKey, input, event);
         yield* insertRunnerEventSteps(q, key, sealed, at);
-        yield* setRunnerWorkLastSequenceSteps(q, input.runId, input.sequence);
+        if (
+          (yield* setRunnerWorkLastSequenceSteps(
+            q,
+            input.runId,
+            input.generation,
+            input.sequence,
+          )) !== 1
+        )
+          throw new RunnerWorkFencedError("Runner work is fenced or its lease expired.");
         return { duplicate: false };
       });
     },

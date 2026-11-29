@@ -228,7 +228,7 @@ describePglite((connect) => {
       leaseUntil: 10,
     };
     await db.run((q) => assignRunnerWorkSteps(q, assignment));
-    await db.run((q) => setRunnerWorkLastSequenceSteps(q, "run", 4));
+    await db.run((q) => setRunnerWorkLastSequenceSteps(q, "run", 1, 4));
     await db.run((q) => loseRunnerWorkSteps(q, "run", 1, 8));
     await db.run((q) => confirmRunnerWorkSteps(q, { runId: "run", generation: 1, at: 8 }));
     await db.run((q) =>
@@ -270,6 +270,28 @@ describePglite((connect) => {
       lostAt: null,
       teardownConfirmedAt: null,
     });
+  });
+
+  test("a late sequence from a previous generation leaves the reassigned work alone", async () => {
+    const db = await connected(connect);
+    await seedRun(db, "run", "item");
+    const assignment = {
+      runId: "run",
+      runnerId: "box",
+      workspaceId: "acme",
+      generation: 1,
+      runnerFence: 1,
+      commandId: "first",
+      leaseUntil: 10,
+    };
+    await db.run((q) => assignRunnerWorkSteps(q, assignment));
+    await db.run((q) =>
+      assignRunnerWorkSteps(q, { ...assignment, generation: 2, commandId: "second" }),
+    );
+    expect(await db.run((q) => setRunnerWorkLastSequenceSteps(q, "run", 1, 4))).toBe(0);
+    expect((await work(db)).lastSequence).toBe(0);
+    expect(await db.run((q) => setRunnerWorkLastSequenceSteps(q, "run", 2, 1))).toBe(1);
+    expect((await work(db)).lastSequence).toBe(1);
   });
 
   test("a lease only moves forward", async () => {
