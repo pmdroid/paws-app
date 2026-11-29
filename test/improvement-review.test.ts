@@ -597,7 +597,7 @@ describe("daily finding decisions", () => {
       }),
       {
         store: w.db,
-        principal: w.people["bea"]!,
+        principal: w.people["admin"]!,
         sessionIds: ONLY_A,
         services: {
           issues: {
@@ -631,7 +631,7 @@ describe("legacy dismissal after an inbox accept", () => {
         method: "POST",
         body: JSON.stringify({ action: "dismiss", id: groupId, reason: "Noise" }),
       }),
-      { store: w.db, principal: w.people["bea"]!, sessionIds: ONLY_A },
+      { store: w.db, principal: w.people["admin"]!, sessionIds: ONLY_A },
     );
     expect(group!.status).toBe(409);
     const single = await handleFindingsRequest(

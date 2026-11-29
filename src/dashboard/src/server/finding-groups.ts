@@ -94,14 +94,14 @@ export async function handleFindingGroupsRequest(
   const member = principal
     ? await store.run((q) => workspaceMemberSteps(q, principal.workspaceId, principal.userId))
     : null;
+  const isAdmin = workspaceMemberUsable(member) && member.role === "admin";
   if (request.method === "GET") {
     const enabled = !workspaceId || (await findingGroupingEnabled(store, workspaceId));
     const data: FindingGroupsResponse = {
       groups: [],
       lastRun: null,
-      canRun: enabled && workspaceMemberUsable(member) && ["admin", "owner"].includes(member.role),
-      canChange:
-        !principal || (workspaceMemberUsable(member) && ["admin", "owner"].includes(member.role)),
+      canRun: enabled && isAdmin,
+      canChange: !principal || isAdmin,
       enabled,
     };
     if (workspaceId && (!principal || workspaceMemberUsable(member))) {
@@ -145,7 +145,7 @@ export async function handleFindingGroupsRequest(
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
   if (!principal) return Response.json({ error: "Sign in to Paws." }, { status: 401 });
-  if (!workspaceMemberUsable(member) || !["admin", "member"].includes(member.role))
+  if (!workspaceMemberUsable(member) || !isAdmin)
     return Response.json({ error: "You cannot change finding groups." }, { status: 403 });
   let body: unknown;
   try {
@@ -163,8 +163,6 @@ export async function handleFindingGroupsRequest(
   const action = parsed.data;
   const now = (options.now ?? Date.now)();
   if (action.action === "run") {
-    if (!["admin", "owner"].includes(member.role))
-      return Response.json({ error: "Only admins can run grouping." }, { status: 403 });
     if (!options.services)
       return Response.json({ error: "Finding grouping is unavailable." }, { status: 503 });
     if (!(await findingGroupingEnabled(store, principal.workspaceId)))
