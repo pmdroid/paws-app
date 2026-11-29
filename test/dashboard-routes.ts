@@ -340,6 +340,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET PUT DELETE", "/api/settings/runner-vm-keys", "preserved", "src/settings", {
     sample: "/api/settings/runner-vm-keys",
   }),
+  api("POST", "/api/settings/linear-client/webhook-secret", "canonical", "src/settings"),
   api("GET PUT", "/api/settings/vm-providers", "preserved", "src/settings", {
     sample: "/api/settings/vm-providers",
   }),
