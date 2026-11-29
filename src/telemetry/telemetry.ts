@@ -96,7 +96,7 @@ const exportMessage = (error: unknown, headerValue: string | null) => {
   const secrets = headerValue ? [headerValue, ...headerValue.split(/\s+/)] : [];
   const body = secrets
     .map((secret) => secret.replace(/\s+/g, " ").trim())
-    .filter((secret) => secret.length >= 8)
+    .filter((secret) => secret.length > 0)
     .sort((a, b) => b.length - a.length)
     .reduce((text, secret) => text.replaceAll(secret, "[redacted]"), data.replace(/\s+/g, " "))
     .trim()

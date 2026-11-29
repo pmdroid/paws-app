@@ -159,6 +159,11 @@ test("a collector's response never shows the header value", async () => {
   expect(await handle.check(on(), "Bearer glc_s3cret_token")).toMatchObject({
     error: "Unauthorized: bad header Authorization: [redacted]; token [redacted]",
   });
+  const short = Object.assign(new Error("Unauthorized"), { code: 401, data: "key k3y! rejected" });
+  const result = await telemetry(
+    fakes({ code: ExportResultCode.FAILED, error: short }).loaders,
+  ).handle.check(on(), "k3y!");
+  expect(result).toMatchObject({ error: "Unauthorized: key [redacted] rejected" });
 });
 
 test("a failing transport counts the failure and never throws to the caller", async () => {
