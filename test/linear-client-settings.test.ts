@@ -116,4 +116,7 @@ test("a member, a missing CSRF token, a bad body or an environment-set client ch
     );
     expect(environment.audits).toEqual([]);
   }
+  const pinned = await instance({ LINEAR_APP_USER_ID: "app-user" });
+  expect(await pinned.call(body)).toMatch(/^409 .*LINEAR_APP_USER_ID; a new client ID/);
+  expect(await pinned.call({ clientSecret: "new-secret-marker" })).toMatch(/^200 /);
 });

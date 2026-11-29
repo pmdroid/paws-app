@@ -90,6 +90,12 @@ export async function handleLinearClientSettingsRequest(
       { error: "Enter the new client secret, and the new client ID if it changed." },
       400,
     );
+  const pinned = ["LINEAR_APP_USER_ID", "LINEAR_VIEWER_ID"].find((name) => options.env[name]);
+  if (clientId !== null && pinned)
+    return json(
+      { error: `Set by environment variable ${pinned}; a new client ID is a new app user` },
+      409,
+    );
   const dir = join(options.home, "secrets");
   let saved: { moved: boolean; reconnect: boolean } | null;
   try {
