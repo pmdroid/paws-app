@@ -28,6 +28,7 @@ import {
   postgresDb,
   putWorkspaceUser,
   recordItemCandidate,
+  saveCheckpoint,
   syncWorkspaceMember,
   type Db,
   type PgliteDb,
@@ -58,6 +59,7 @@ const { privateKey } = generateKeyPairSync("rsa", {
 });
 
 const repository = { owner: "acme", repo: "app" };
+const CHECKPOINT_MAIN = "f".repeat(40);
 
 async function git(...args: string[]): Promise<string> {
   return (await exec("git", args)).stdout.trim();
@@ -70,6 +72,7 @@ function instance(input: {
   shared: PgliteDb;
   checksRuns: string[];
   ciAtCheck?: string[];
+  checkpointAtCheck?: unknown[];
   journal?: (line: string) => void;
   publicationGitExec?: GitExec;
 }) {
@@ -90,6 +93,7 @@ function instance(input: {
   ]);
   const clone = cloneRunner(repository, async (options): Promise<RunAgentResult> => {
     if (options.checkpoint !== false) return runAgent(options);
+    input.checkpointAtCheck?.push((await listWorkItems(db))[0]?.checkpoint);
     input.checksRuns.push(
       `${input.name}:${await git("-C", options.worktreePath, "rev-parse", "HEAD")}`,
     );
@@ -140,6 +144,11 @@ function instance(input: {
       branch: item.branchName,
       recordedAt: Date.now(),
     });
+    if (input.checkpointAtCheck)
+      await saveCheckpoint(db, item.id, {
+        ...(await getWorkItem(db, item.id))?.checkpoint,
+        checkpointMain: { sha, main: CHECKPOINT_MAIN },
+      });
     return result;
   };
   const launch: AgentLaunch = (launched) => {
@@ -308,6 +317,32 @@ test.each(["missing", "stale"])(
   },
   120_000,
 );
+
+test("verification keeps the runner checkpoint's main", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "paws-candidate-checkpoint-"));
+  const bare = await originWithPolicy(root, path.join(root, "check-ran"));
+  const shared = await pgliteDb();
+  const checkpointAtCheck: unknown[] = [];
+  const a = instance({ root, name: "a", bare, shared, checksRuns: [], checkpointAtCheck });
+  try {
+    await a.orchestrator.onLinearEvent(created());
+    const turn = a.jobs.tick();
+    await attachRunnerLease(a.db);
+    await turn;
+    const sha = (await getItemCandidate(a.db, (await listWorkItems(a.db))[0]!.id))!.sha;
+    expect(checkpointAtCheck).toEqual([
+      expect.objectContaining({
+        phase: "verifying",
+        wipCommit: sha,
+        checkpointMain: { sha, main: CHECKPOINT_MAIN },
+      }),
+    ]);
+  } finally {
+    await a.orchestrator.shutdown();
+    await shared.$client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 120_000);
 
 test.each(["imported", "refused"])(
   "a candidate only the runner made is %s before its paws-ci push and Closeout's first check",

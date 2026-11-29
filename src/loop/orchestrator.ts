@@ -4710,7 +4710,12 @@ export class Orchestrator {
     const verifying = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (verifying === null) return;
     await this.store.run((q) =>
-      saveCheckpointSteps(q, item.id, { phase: "verifying", baseSha: base, wipCommit: head }),
+      saveCheckpointSteps(q, item.id, {
+        ...verifying.checkpoint,
+        phase: "verifying",
+        baseSha: base,
+        wipCommit: head,
+      }),
     );
     await this.pushCiCandidate(verifying, worktree, head);
     await this.evaluateHead(verifying, worktree, base, head, candidate, {
