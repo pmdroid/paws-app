@@ -284,7 +284,9 @@ export async function acceptCloseout(
   const accepted = await store.transaction(function* (q) {
     if (!(yield* applyCloseoutAcceptanceSteps(q, input.itemId, input.expected))) return null;
     yield* markCloseoutAcceptedSteps(q, input.itemId, input.head);
+    const item = yield* getWorkItemSteps(q, input.itemId);
     yield* saveCheckpointSteps(q, input.itemId, {
+      ...item?.checkpoint,
       phase: "merge_queue",
       baseSha: input.base,
       wipCommit: input.head,
