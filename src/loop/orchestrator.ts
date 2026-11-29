@@ -12973,17 +12973,6 @@ export class Orchestrator {
       });
       await this.flush();
       return false;
-    } catch (error) {
-      if (
-        !controller.signal.aborted &&
-        (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "running"
-      )
-        await restart(this.store, (await this.store.run((q) => getWorkItemSteps(q, item.id)))!, {
-          reason: "follow_up",
-          body: "Retry repository selection.",
-          now: this.now(),
-        });
-      throw error;
     } finally {
       this.endLive(liveKey, live);
     }
