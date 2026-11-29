@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { claimNextJob, enqueueJob, enqueueJobSteps, pgSchema } from "../src/db";
+import {
+  claimNextJob,
+  enqueueJob,
+  enqueueJobSteps,
+  enqueueOutboxSteps,
+  onOutboxReady,
+  pgSchema,
+} from "../src/db";
 import { faultyStore, secondConnection, serverPostgres, sqlRows, tempStore } from "./pglite";
 
 const closers: (() => Promise<void>)[] = [];
@@ -37,6 +44,34 @@ describe("faultyStore", () => {
         (row) => row.queue,
       ),
     ).toEqual(["kept", "after"]);
+  });
+  test("afterCommit hooks wait for the commit and are dropped on rollback", async () => {
+    const store = await tempStore();
+    closers.push(store.close);
+    const faulty = faultyStore(store.db, { match: "never matches" });
+    const ready: number[] = [];
+    const stop = onOutboxReady((at) => ready.push(at));
+    closers.push(async () => stop());
+    const row = (key: string) => ({
+      target: "linear" as const,
+      op: "activity",
+      idempotencyKey: key,
+      now: 7,
+    });
+
+    const rolledBack = faulty.transaction(function* (q) {
+      yield* enqueueOutboxSteps(q, row("lost"));
+      expect(ready).toEqual([]);
+      throw new Error("roll back");
+    });
+    await expect(rolledBack).rejects.toThrow("roll back");
+    expect(ready).toEqual([]);
+
+    await faulty.transaction(function* (q) {
+      yield* enqueueOutboxSteps(q, row("kept"));
+      expect(ready).toEqual([]);
+    });
+    expect(ready.length).toBeGreaterThan(0);
   });
 });
 

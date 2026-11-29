@@ -181,15 +181,17 @@ export function faultyStore(store: Db, plan: FaultPlan): Db & { readonly matched
   };
   const wrap =
     <T>(body: (q: Q) => Steps<T>) =>
-    (q: Q): Steps<T> =>
-      body({
-        orm: q.orm,
-        t: q.t,
-        all: (query) => q.all(intercept(query)),
-        one: (query) => q.one(intercept(query)),
-        exec: (query) => q.exec(intercept(query)),
-        transaction: (inner) => q.transaction(wrap(inner)),
-      });
+    (q: Q): Steps<T> => {
+      const { all, one, exec, transaction } = q;
+      return body(
+        Object.assign(q, {
+          all: <R>(query: PromiseLike<R[]>) => all.call(q, intercept(query)),
+          one: <R>(query: PromiseLike<R[]>) => one.call(q, intercept(query)),
+          exec: (query: PromiseLike<unknown>) => exec.call(q, intercept(query)),
+          transaction: <I>(inner: (q: Q) => Steps<I>) => transaction.call(q, wrap(inner)),
+        }),
+      );
+    };
   return {
     orm: store.orm,
     run: (body) => store.run(wrap(body)),
