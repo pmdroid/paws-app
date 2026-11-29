@@ -26,6 +26,25 @@ export type CompatibilityReport = {
   credentialDelivered: boolean;
   issueVmError: string | null;
   issueVmBodies: string[][];
+  eventRefusals: string[];
+  unsampledEvents: string[];
+};
+
+type Schema = {
+  def: {
+    type: string;
+    innerType: Schema;
+    getter(): Schema;
+    in: Schema;
+    out: Schema;
+    values: unknown[];
+    entries: Record<string, unknown>;
+    options: Schema[];
+    element: Schema;
+    valueType: Schema;
+    shape: Record<string, Schema>;
+  };
+  safeParse(value: unknown): { success: boolean };
 };
 
 const REPOSITORY = resolve(import.meta.dir, "..");
@@ -122,6 +141,83 @@ function everyHostField(runner: Runner, sampled: Record<string, unknown>) {
     if (value !== undefined) host[name] = value;
   }
   return host;
+}
+
+const LEAVES: unknown[] = [
+  "a".repeat(40),
+  "a".repeat(64),
+  "fixture/repository",
+  "01JVM00000000000000000000A",
+  "00000000-0000-4000-8000-000000000000",
+  "text/plain",
+  "paws-preview-a-1",
+  "https://paws-preview-a-1.example.invalid/",
+  "/a",
+  "a",
+  1,
+  1024,
+  true,
+  null,
+];
+
+function largestValid(schema: Schema, value: Record<string, unknown>, optional: string[]) {
+  if (schema.safeParse(value).success) return [value];
+  if (optional.length > 10) return [];
+  const subsets = Array.from({ length: 1 << optional.length }, (_, mask) =>
+    optional.filter((_key, index) => mask & (1 << index)),
+  ).sort((a, b) => a.length - b.length);
+  for (const drop of subsets) {
+    const kept = Object.fromEntries(Object.entries(value).filter(([key]) => !drop.includes(key)));
+    if (schema.safeParse(kept).success) return [kept];
+  }
+  return [];
+}
+
+export function eventSamples(schema: Schema, depth = 0): unknown[] {
+  const def = schema.def;
+  if (depth > 12) return [];
+  switch (def.type) {
+    case "optional":
+    case "nullable":
+    case "default":
+    case "readonly":
+      return eventSamples(def.innerType, depth);
+    case "lazy":
+      return eventSamples(def.getter(), depth + 1);
+    case "pipe":
+      return eventSamples(def.in.def.type === "transform" ? def.out : def.in, depth);
+    case "literal":
+      return def.values;
+    case "enum":
+      return Object.values(def.entries);
+    case "union":
+      return def.options.flatMap((option) => eventSamples(option, depth + 1));
+    case "array":
+      return eventSamples(def.element, depth + 1)
+        .slice(0, 1)
+        .map((value) => [value]);
+    case "record":
+      return eventSamples(def.valueType, depth + 1)
+        .slice(0, 1)
+        .map((value) => ({ a: value }));
+    case "object": {
+      const shape = def.shape;
+      const fields = Object.entries(shape).map(
+        ([key, field]) => [key, eventSamples(field, depth + 1)] as const,
+      );
+      if (fields.some(([, values]) => !values.length)) return [];
+      const base = Object.fromEntries(fields.map(([key, values]) => [key, values[0]]));
+      const optional = Object.keys(shape).filter((key) => shape[key]!.safeParse(undefined).success);
+      return [
+        base,
+        ...fields.flatMap(([key, values]) =>
+          values.slice(1).map((value) => ({ ...base, [key]: value })),
+        ),
+      ].flatMap((value) => largestValid(schema, value, optional));
+    }
+    default:
+      return LEAVES.filter((value) => schema.safeParse(value).success).slice(0, 1);
+  }
 }
 
 export async function checkRunnerCompatibility(options: {
@@ -260,6 +356,8 @@ export async function checkRunnerCompatibility(options: {
         credentialDelivered: false,
         issueVmError: null,
         issueVmBodies,
+        eventRefusals: [],
+        unsampledEvents: [],
       };
     const command = await coordinator.health.request(principal, paired.runnerId, {
       type: "login_check",
@@ -270,7 +368,32 @@ export async function checkRunnerCompatibility(options: {
       () => null,
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
+    const eventSchema = runner.protocol.RunnerEventSchema as unknown as Schema;
+    const events = eventSamples(eventSchema) as { type: string }[];
+    const eventTypes = eventSchema.def.options.flatMap(
+      (option) => option.def.shape.type!.def.values as string[],
+    );
+    const eventRefusals: string[] = [];
+    for (const [index, event] of events.entries()) {
+      const before = logged.length;
+      await daemon
+        .sendEvent(
+          {
+            runId: "01JVM00000000000000000000B",
+            generation: 1,
+            sequence: index + 1,
+            event,
+          } as never,
+          "a".repeat(43),
+        )
+        .catch(() => null);
+      for (const line of logged.slice(before))
+        if (line.includes("/v1/events answered") && line.includes("rejected fields:"))
+          eventRefusals.push(`${event.type} event:${line.split("rejected fields:")[1]}`);
+    }
     return {
+      eventRefusals: [...new Set(eventRefusals)],
+      unsampledEvents: eventTypes.filter((type) => !events.some((event) => event.type === type)),
       refusals,
       heartbeatError,
       delivered: polled.commands.some((entry) => entry.id === command.commandId),
@@ -287,8 +410,16 @@ export async function checkRunnerCompatibility(options: {
   }
 }
 
-export function compatibilityFailures(report: CompatibilityReport): string[] {
+export function compatibilityFailures(
+  report: CompatibilityReport,
+  revisions = { paws: "candidate", runner: "candidate" },
+): string[] {
   return [
+    ...report.eventRefusals.map(
+      (refusal) =>
+        `Paws ${revisions.paws} rejected fields of runner ${revisions.runner}'s ${refusal}`,
+    ),
+    ...report.unsampledEvents.map((type) => `The check could not build a ${type} event.`),
     ...report.refusals,
     ...(report.heartbeatError ? [`Heartbeat failed: ${report.heartbeatError}`] : []),
     ...(report.delivered ? [] : ["The login_check command was not delivered."]),
@@ -298,22 +429,37 @@ export function compatibilityFailures(report: CompatibilityReport): string[] {
   ];
 }
 
+async function revision(ref: string) {
+  const commit = (
+    await run(["git", "rev-parse", "--verify", `${ref === "." ? "HEAD" : ref}^{commit}`])
+  ).trim();
+  return `${ref === "." ? "candidate" : ref} (${commit.slice(0, 12)})`;
+}
+
 async function main(args: string[]) {
-  const deployed = args[0] === "--deployed" ? args[1] : undefined;
-  if (!deployed || args.length !== 2) {
-    console.error("Usage: bun scripts/runner-compat.ts --deployed <paws-ref>");
+  const options = new Map<string, string>();
+  for (let index = 0; index < args.length; index += 2) options.set(args[index]!, args[index + 1]!);
+  const pawsRef = options.get("--paws-ref");
+  const runnerRef = options.get("--runner-ref") ?? ".";
+  if (
+    !pawsRef ||
+    args.length % 2 ||
+    [...options.keys()].some((key) => !["--paws-ref", "--runner-ref"].includes(key))
+  ) {
+    console.error("Usage: bun scripts/runner-compat.ts --paws-ref <sha> [--runner-ref <ref>]");
     return 2;
   }
   const minimum = `v${MINIMUM_RUNNER_VERSION.join(".")}`;
   const pairs = [
-    { paws: deployed, runner: "." },
+    { paws: pawsRef, runner: runnerRef },
     { paws: ".", runner: minimum },
   ];
   const root = mkdtempSync(join(tmpdir(), "paws-runner-compat-"));
   let failed = false;
   try {
     for (const [index, pair] of pairs.entries()) {
-      const label = `runner ${pair.runner === "." ? "candidate" : pair.runner} against Paws ${pair.paws === "." ? "candidate" : pair.paws}`;
+      const revisions = { paws: await revision(pair.paws), runner: await revision(pair.runner) };
+      const label = `runner ${revisions.runner} against Paws ${revisions.paws}`;
       const dir = join(root, String(index));
       mkdirSync(dir);
       const failures = compatibilityFailures(
@@ -322,6 +468,7 @@ async function main(args: string[]) {
           runnerTree: await checkout(pair.runner, dir, "runner"),
           root: dir,
         }),
+        revisions,
       );
       failed ||= failures.length > 0;
       console.log(failures.length ? `FAIL ${label}\n  ${failures.join("\n  ")}` : `PASS ${label}`);

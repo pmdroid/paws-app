@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       paws_ref:
-        description: Deployed Paws ref the runner must work with; defaults to the newest main pull request the release notes name
+        description: Paws revision (sha) deployed, or about to be deployed, that the runner must work with; defaults to the newest main pull request the release notes name
         type: string
         default: ""
 
@@ -110,7 +110,7 @@ jobs:
           test -n "$ref"
           echo "Deployed Paws: $ref"
           echo "DEPLOYED_PAWS=$ref" >> "$GITHUB_ENV"
-      - run: bun scripts/runner-compat.ts --deployed "$DEPLOYED_PAWS"
+      - run: bun scripts/runner-compat.ts --paws-ref "$DEPLOYED_PAWS"
 
   build:
     needs: [prepare, compatibility]

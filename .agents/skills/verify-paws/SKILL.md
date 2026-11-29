@@ -55,6 +55,16 @@ Require each of these:
 
 If a change removes or reroutes one of these signals, add a proof step for the new path. Confirm the step fails without the change, then keep it.
 
+## Runner releases
+
+Promote a runner release only after the compatibility check passes against the Paws revision that is deployed, or about to be deployed, on every instance its runners talk to:
+
+```sh
+bun --no-env-file scripts/runner-compat.ts --paws-ref <deployed-sha> --runner-ref v<release>
+```
+
+It pairs the runner with a Paws built at `--paws-ref`, sends every runner event type with every field the runner's schema allows, including Closeout test-selection progress, and fails on any field Paws rejects, naming the field and both revisions. If it fails, deploy a Paws that accepts the fields first. Don't loosen `/v1/events` validation.
+
 ## Local integration audit
 
 ```sh
