@@ -103,6 +103,7 @@ export function createAgentAuth(options: {
           version: state.version!,
           blob: JSON.stringify(provider.credentialFiles(tokens)),
           now: now(),
+          replaced: deviceSession,
         });
         if (result !== "written") throw new Error("Agent credential write conflicted");
         yield* bindToOwnerRunnersSteps(q, id, now());
