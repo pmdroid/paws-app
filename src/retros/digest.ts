@@ -505,6 +505,7 @@ export function buildRetroDigest(
         ...(check.stepId === "test"
           ? {
               selectionMode: check.testSelection?.mode ?? null,
+              selectionFiles: null,
               selectedCount: check.testSelection?.selected ?? null,
               selectionReasons:
                 check.testSelection?.reasons
@@ -981,6 +982,17 @@ function closeoutBlock(
         }),
       });
     }
+  }
+  for (const entry of entries) {
+    if (entry.text.length <= 7977) continue;
+    const value = JSON.parse(entry.text);
+    const evidenceIds = value.evidenceIds as string[];
+    value.evidenceIdsOmitted = 0;
+    while (evidenceIds.length > 1 && JSON.stringify(value).length > 7977) {
+      evidenceIds.pop();
+      value.evidenceIdsOmitted += 1;
+    }
+    entry.text = JSON.stringify(value);
   }
   entries.sort((a, b) => b.total - a.total || byText(a.text, b.text));
   while (entries.length && entries.map((e) => e.text).join("\n").length + 23 > 8000) entries.pop();

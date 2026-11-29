@@ -1095,3 +1095,19 @@ test("Closeout totals, broad runs and recurring failures cite both items and sta
   );
   expect(build().closeout!.length).toBeLessThanOrEqual(8000);
 });
+
+test("a large evidence list keeps the highest-total aggregate", async () => {
+  const { db } = await world();
+  await item(db, "PAS-1", { createdAt: at(0) });
+  const snapshot = await readRetroActivity(db, { workspaceId: "ws", repositories: [REPO], before: at(2) });
+  snapshot.checks = Array.from({ length: 400 }, (_, i) => ({
+    progressId: `progress-${i}`, stepId: "test", itemId: "item-PAS-1", head: "head",
+    kind: "command", state: "passed", command: "bun test", detail: null,
+    exitCode: 0, timedOut: false, finishedAt: at(1), durationMs: 100, attempt: 1,
+  }));
+  const digest = buildRetroDigest(snapshot, { retroId: "r", windows: [{ repository: REPO, start: at(0), end: at(2) }], cut: at(2), collectedAt: at(2) });
+  expect(digest.closeout!.length).toBeLessThanOrEqual(8000);
+  expect(digest.closeout).toContain('"totalMs":40000');
+  expect(digest.closeout).toContain('"evidenceIdsOmitted"');
+  expect(digest.records.find(r => r.sourceKind === "check")!.attributes.selectionFiles).toBeNull();
+});
