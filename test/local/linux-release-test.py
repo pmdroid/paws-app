@@ -1874,6 +1874,8 @@ class RunnerUpgrade(unittest.TestCase):
         return [
             mock.patch.object(installer, "BASE", self.base),
             mock.patch.object(installer, "STATE", self.state),
+            mock.patch.object(installer, "UPGRADE_PENDING", self.state / "upgrade-pending.json"),
+            mock.patch.object(self.deb, "package_version", lambda: "1.2.3"),
             mock.patch.object(self.deb, "RESTART", self.state / "debian-services.json"),
             mock.patch.object(self.deb, "active_services", lambda: ["paws-runner.service"]),
             mock.patch.object(self.deb, "enabled_services", lambda: ["paws-runner.service"]),
@@ -1974,6 +1976,8 @@ class RunnerUpgrade(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
             self.assertEqual(self.configure(lambda artifact: {"agents": {}}), {"installed": False, "pending": True})
         self.assertEqual(json.loads(marker.read_text()), {"docker": "grant"})
+        upgrade = self.state / "upgrade-pending.json"
+        self.assertEqual((json.loads(upgrade.read_text())["version"], upgrade.stat().st_mode & 0o777), ("1.2.3", 0o644))
         self.assertEqual(self.systemctl.calls[1:], [("start", "--no-block", "--", "paws-runner-agents.service")])
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         environments = []
@@ -1987,7 +1991,20 @@ class RunnerUpgrade(unittest.TestCase):
             self.installer.apply_pending_configure(run, sleep)
         self.assertEqual(environments, ["grant"])
         self.assertFalse(marker.exists())
+        self.assertFalse(upgrade.exists())
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
+
+    def test_a_repeated_deferral_keeps_when_the_upgrade_started_and_a_newer_version_restarts_it(self):
+        upgrade = self.state / "upgrade-pending.json"
+        upgrade.write_text(json.dumps({"version": "1.2.3", "since": 1000}))
+        with contextlib.ExitStack() as stack:
+            for name, value in (("STATE", self.state), ("UPGRADE_PENDING", upgrade), ("root_directory", lambda path, mode=0o755: None)):
+                stack.enter_context(mock.patch.object(self.installer, name, value))
+            stack.enter_context(mock.patch.object(self.installer.release, "command", self.systemctl))
+            self.assertEqual(self.installer.defer_configure("grant", "1.2.3"), {"installed": False, "pending": True})
+            self.assertEqual(json.loads(upgrade.read_text()), {"version": "1.2.3", "since": 1000})
+            self.installer.defer_configure("grant", "1.2.4")
+            self.assertGreater(json.loads(upgrade.read_text())["since"], 1000)
 
     def test_an_execution_that_starts_before_the_stop_defers_configure_and_leaves_the_runner_running(self):
         def prepare_agents(artifact):

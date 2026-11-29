@@ -43,6 +43,10 @@ def enabled_services():
     return enabled
 
 
+def package_version():
+    return installer.release.parse_manifest(installer.release.read_regular(ROOT / "manifest.json", 65536))["version"]
+
+
 def stop(next_version):
     current = installer.release.parse_manifest(installer.release.read_regular(ROOT / "manifest.json", 65536))
     if next_version is not None:
@@ -147,7 +151,7 @@ def configure():
     except (OSError, ValueError) as error:
         print(json.dumps({"event": "node_exporter_skipped", "reason": " ".join(str(error).split())[:300]}), file=sys.stderr)
     if installer.active_executions():
-        print(json.dumps(installer.defer_configure(docker)))
+        print(json.dumps(installer.defer_configure(docker, package_version())))
         return
     journal = installer.Journal()
     arguments = SimpleNamespace(**{name: str(ROOT / filename) for name, filename in (("manifest", "manifest.json"), ("artifact", "artifact.tar"))})
@@ -159,7 +163,7 @@ def configure():
         # The release goes in place and the agents install beside the current ones while the runner keeps
         # running; a failure stops here, naming the agent, with the runner, its release and agents unchanged.
         # install() stops the runner only to switch `current`.
-        installed, agents = installer.install(manifest, artifact, fingerprint, reinstall=True, prepare=lambda: installer.prepare_agents(artifact), journal=journal, defer=lambda: installer.defer_configure(docker))
+        installed, agents = installer.install(manifest, artifact, fingerprint, reinstall=True, prepare=lambda: installer.prepare_agents(artifact), journal=journal, defer=lambda: installer.defer_configure(docker, manifest["version"]))
         if installed.get("pending"):
             print(json.dumps(installed))
             return
@@ -170,6 +174,7 @@ def configure():
         configure_user_namespaces()
     restore()
     installer.pending_configure().unlink(missing_ok=True)
+    installer.UPGRADE_PENDING.unlink(missing_ok=True)
     journal.end("stop-to-start")
     # Agent versions sent from the Runners page install through this path unit (install.py agent-requests).
     installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-agents.path"])

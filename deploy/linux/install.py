@@ -31,6 +31,7 @@ DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 # daemon reads and reports in its heartbeat.
 AGENT_REQUESTS = pathlib.Path("/var/lib/paws-runner/agent-requests.json")
 AGENT_STATUS = pathlib.Path("/var/lib/paws-runner-agents/status.json")
+UPGRADE_PENDING = pathlib.Path("/var/lib/paws-runner-agents/upgrade-pending.json")
 AGENT_REQUEST_LIMIT = 65_536
 # Inside each version folder: the packages its lockfile installed, with their sha512.
 AGENT_PACKAGE_RECORD = ".paws-packages.json"
@@ -733,8 +734,14 @@ def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
         run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending.get("docker") or ""})
 
 
-def defer_configure(docker):
+def defer_configure(docker, version):
     write_atomic(pending_configure(), json.dumps({"docker": docker}).encode(), 0o600)
+    try:
+        earlier = json.loads(release.read_regular(UPGRADE_PENDING, 4096))
+    except (OSError, ValueError):
+        earlier = None
+    since = earlier["since"] if isinstance(earlier, dict) and earlier.get("version") == version and isinstance(earlier.get("since"), int) else int(time.time() * 1000)
+    write_atomic(UPGRADE_PENDING, json.dumps({"version": version, "since": since}).encode(), 0o644)
     release.command(["/usr/bin/systemctl", "start", "--no-block", "--", "paws-runner-agents.service"])
     return {"installed": False, "pending": True}
 
