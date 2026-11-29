@@ -22,5 +22,5 @@ test("Add a runner starts the runner with All repositories", async () => {
   );
 
   expect(response?.status).toBe(200);
-  expect(inputs).toEqual([{ name: "laptop" }]);
+  expect(inputs).toEqual([{ name: "laptop", addedByAdmin: true }]);
 });

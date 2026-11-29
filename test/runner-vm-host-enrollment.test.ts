@@ -179,7 +179,11 @@ test("a token minted without a kind enrolls a personal runner with its bindings"
   const { vmHost, bindings } = await runnerRows(db, runnerId);
   expect(vmHost).toBeUndefined();
   expect(bindings.map((binding) => binding.accountId)).toEqual(["account"]);
-  expect((await rows(db)).enrollments[0]).toMatchObject({ kind: "personal", vmHostSettings: null });
+  expect((await rows(db)).enrollments[0]).toMatchObject({
+    kind: "personal",
+    userId: adminId,
+    vmHostSettings: null,
+  });
 });
 
 test("a member asking for a vm_host token gets 403 and an audit row, and nothing is stored", async () => {
@@ -187,7 +191,7 @@ test("a member asking for a vm_host token gets 403 and an audit row, and nothing
   const response = await mint(memberId, { name: "rack-1", kind: "vm_host" });
   expect(response?.status).toBe(403);
   expect(await response!.json()).toEqual({
-    error: "Only workspace admins can add a workspace VM host",
+    error: "Only workspace admins add runners",
   });
   const { enrollments, audits } = await rows(db);
   expect(enrollments).toEqual([]);
@@ -204,4 +208,14 @@ test("an invalid vmHost size is refused with the parser's message", async () => 
   expect(response?.status).toBe(400);
   expect(await response!.json()).toEqual({ error: "vmVcpus must be a whole number from 1 to 32." });
   expect((await rows(db)).enrollments).toEqual([]);
+});
+
+test("personal enrollment requires a usable owner and audits member denial", async () => {
+  const { db, adminId, memberId, mint } = await fixture();
+  for (const ownerUserId of ["", "unknown"]) {
+    expect((await mint(adminId, { name: "laptop", ownerUserId }))?.status).toBe(400);
+  }
+  expect((await rows(db)).enrollments).toEqual([]);
+  expect((await mint(memberId, { name: "laptop", ownerUserId: memberId }))?.status).toBe(403);
+  expect((await rows(db)).audits).toMatchObject([{ userId: memberId, subject: "personal" }]);
 });

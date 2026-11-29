@@ -1,3 +1,4 @@
+import { deflateRawSync } from "node:zlib";
 import type {
   GitHubApp,
   InstallationToken,
@@ -485,6 +486,68 @@ export function createFakeCheckRuns(runs: Record<string, FakeCheckRun[]> = {}): 
     },
   };
   return fake;
+}
+
+export type FakeCiRun = {
+  id: number;
+  head_sha: string;
+  head_branch: string;
+  status?: string;
+  conclusion?: string | null;
+  receipt?: unknown;
+};
+
+export function createFakeCiRuns(runs: FakeCiRun[] = []) {
+  return {
+    runs,
+    respond(request: { method: string; path: string }): GitHubResponse | null {
+      if (request.method !== "GET") return null;
+      const listed = /\/actions\/workflows\/ci\.yml\/runs\?head_sha=(\w+)/.exec(request.path);
+      if (listed) {
+        const workflow_runs = runs
+          .filter((run) => run.head_sha === listed[1])
+          .map((run) => ({
+            run_attempt: 1,
+            status: "completed",
+            conclusion: "success",
+            ...run,
+          }));
+        return { status: 200, body: { workflow_runs } };
+      }
+      const artifacts = /\/actions\/runs\/(\d+)\/artifacts/.exec(request.path);
+      const zip = /\/actions\/artifacts\/(\d+)\/zip$/.exec(request.path);
+      const run = runs.find((each) => each.id === Number((artifacts ?? zip)?.[1]));
+      if (!run || run.receipt === undefined)
+        return artifacts ? { status: 200, body: { artifacts: [] } } : null;
+      if (artifacts)
+        return { status: 200, body: { artifacts: [{ id: run.id, name: "ci-result" }] } };
+      return zip
+        ? { status: 200, body: zipOf("ci-result.json", JSON.stringify(run.receipt)) }
+        : null;
+    },
+  };
+}
+
+function zipOf(name: string, text: string): Uint8Array {
+  const file = new TextEncoder().encode(name);
+  const data = deflateRawSync(new TextEncoder().encode(text));
+  const central = 30 + file.length + data.length;
+  const end = central + 46 + file.length;
+  const bytes = new Uint8Array(end + 22);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x04034b50, true);
+  view.setUint16(26, file.length, true);
+  bytes.set(file, 30);
+  bytes.set(data, 30 + file.length);
+  view.setUint32(central, 0x02014b50, true);
+  view.setUint16(central + 10, 8, true);
+  view.setUint32(central + 20, data.length, true);
+  view.setUint16(central + 28, file.length, true);
+  bytes.set(file, central + 46);
+  view.setUint32(end, 0x06054b50, true);
+  view.setUint16(end + 10, 1, true);
+  view.setUint32(end + 16, central, true);
+  return bytes;
 }
 
 export type FakeGitData = {
