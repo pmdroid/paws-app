@@ -57,6 +57,18 @@ describe("health alerts banner", () => {
     expect(html).toContain("since 1h 30m ago · count 3");
   });
 
+  test("keeps alerts without a count visible and omits the count display", () => {
+    const alert = { ...ALERTS[0]! };
+    delete alert.count;
+    const parsed = parseHealthAlerts([alert]);
+    expect(parsed).toEqual([alert]);
+    const html = renderHealthAlerts(parsed, NOW);
+    expect(html).toContain(alert.title);
+    expect(html).toContain("since 9m ago");
+    expect(html).not.toContain("count");
+    expect(parseHealthAlerts([{ ...alert, count: "0" }])).toEqual([]);
+  });
+
   test("renders nothing without alerts", () => {
     expect(renderHealthAlerts([], NOW)).toBe("");
     expect(renderHealthAlerts(undefined, NOW)).toBe("");
