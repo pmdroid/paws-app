@@ -121,9 +121,15 @@ async function mount() {
   return root;
 }
 const click = async (root: HTMLElement, id: string, action: string) => {
-  root
-    .querySelector<HTMLElement>(`[data-account-id="${id}"] [data-account-action="${action}"]`)!
-    .click();
+  const control = () =>
+    root.querySelector<HTMLElement>(`[data-account-id="${id}"] [data-account-action="${action}"]`);
+  if (!control()) {
+    root
+      .querySelector<HTMLElement>(`[data-account-id="${id}"] [data-account-action="open"]`)!
+      .click();
+    await settle();
+  }
+  control()!.click();
   await settle();
 };
 
@@ -135,6 +141,8 @@ test("an admin adds, reorders, toggles extra usage, signs out and signs in", asy
     "Work",
     "Home",
   ]);
+  expect(root.querySelector("[data-account-status]")).toBeNull();
+  await click(root, "A1", "open");
   expect(root.querySelector("[data-account-status]")?.textContent).toContain("by agentbox");
   const form = root.querySelector("[data-account-add]")!;
   (form.querySelector("select") as unknown as HTMLSelectElement).value = "codex";
@@ -177,9 +185,6 @@ test("accounts show their priority, and an admin disables, enables and removes o
   expect([...root.querySelectorAll("[data-account-role]")].map((node) => node.textContent)).toEqual(
     ["Used first", "Used when the account above can't run"],
   );
-  expect(root.querySelector(".acct-group .sub")?.textContent).toContain(
-    "Paws uses account 1 first",
-  );
   await click(root, "A2", "disable");
   await click(root, "A2", "remove");
   expect(root.querySelector('[role="alert"]')?.textContent).toContain("Remove Home?");
@@ -201,8 +206,9 @@ test("a disabled account says runs skip it and offers Enable", () => {
     busy: null,
     error: null,
     confirm: null,
+    open: "A1",
   });
-  expect(html).toContain("Disabled · runs skip this account");
+  expect(html).toContain("Runs skip this account");
   expect(html).toContain('data-account-action="enable"');
   expect(html).not.toContain("data-account-rank");
 });
@@ -210,6 +216,7 @@ test("a disabled account says runs skip it and offers Enable", () => {
 test("a Claude account takes a pasted setup token and clears the field", async () => {
   setSettingsAdmin(true);
   const root = await mount();
+  await click(root, "A1", "open");
   const card = root.querySelector('[data-account-id="A1"]')!;
   const form = card.querySelector("[data-account-token]")!;
   const input = form.querySelector("input") as unknown as HTMLInputElement;
@@ -233,18 +240,77 @@ test("a Claude account takes a pasted setup token and clears the field", async (
   ).toBe("");
 });
 
-test("only Claude accounts render a setup token field", () => {
-  const html = renderAgentAccountSettings({
-    canManage: true,
-    accounts: [account("A1", "Work"), { ...account("A2", "Codex"), agent: "codex" }],
-    runners: { R1: "agentbox" },
-    busy: null,
-    error: null,
-    confirm: null,
+test("only Claude accounts render a setup token field, on the opened row", () => {
+  const html = (open: string | null) =>
+    renderAgentAccountSettings({
+      canManage: true,
+      accounts: [account("A1", "Work"), { ...account("A2", "Codex"), agent: "codex" }],
+      runners: { R1: "agentbox" },
+      busy: null,
+      error: null,
+      confirm: null,
+      open,
+    });
+  expect(html(null)).not.toMatch(/data-account-token|data-account-action="sign-in"/);
+  expect(html("A1").match(/data-account-token/g)).toHaveLength(1);
+  expect(html("A1")).not.toContain('data-account-action="sign-in"');
+  expect(html("A2")).not.toContain("data-account-token");
+  expect(html("A2")).toMatch(/data-account-id="A2"[^]*data-account-action="sign-in"/);
+});
+
+test("a signed-out row shows its next action with its editors closed", () => {
+  const out = (id: string, kind: CentralAccount["agent"]) => ({
+    ...account(id, id),
+    agent: kind,
+    credential: null,
+    usage: null,
   });
-  expect(html.match(/data-account-token/g)).toHaveLength(1);
-  expect(html.match(/data-account-action="sign-in"/g)).toHaveLength(1);
-  expect(html).toMatch(/data-account-id="A2"[^]*data-account-action="sign-in"/);
+  const render = (owned: Record<string, string>) => {
+    window.document.body.innerHTML = renderAgentAccountSettings({
+      canManage: true,
+      accounts: [out("A1", "claude"), out("A2", "codex"), out("A3", "grok")],
+      runners: owned,
+      busy: null,
+      error: null,
+      confirm: null,
+    });
+    const row = (id: string) => window.document.querySelector(`[data-account-id="${id}"]`)!;
+    return { row, panels: window.document.querySelectorAll(".acct-panel").length };
+  };
+  const owned = render({ R1: "agentbox" });
+  expect(owned.panels).toBe(0);
+  expect(owned.row("A1").querySelector('[data-account-action="open"].primary')?.textContent).toBe(
+    "Add setup token",
+  );
+  expect(owned.row("A2").querySelector('[data-account-action="sign-in"]')?.textContent).toBe(
+    "Sign in",
+  );
+  const none = render({});
+  expect(none.row("A2").querySelector("[data-account-runnerless] a")?.textContent).toBe(
+    "Add a runner first",
+  );
+  expect(none.row("A2").querySelector('[data-account-action="sign-in"]')).toBeNull();
+  expect(none.row("A3").querySelector('[data-account-action="sign-in"]')).not.toBeNull();
+  expect(window.document.querySelectorAll("[data-account-runnerless]")).toHaveLength(1);
+});
+
+test("Add account sits closed above the lists and opens when there are none", () => {
+  const render = (accounts: CentralAccount[]) => {
+    window.document.body.innerHTML = renderAgentAccountSettings({
+      canManage: true,
+      accounts,
+      runners: {},
+      busy: null,
+      error: null,
+      confirm: null,
+    });
+    return window.document.querySelector<HTMLDetailsElement>("#agent-account-add")!;
+  };
+  const add = render([account("A1", "Work")]);
+  expect(add.open).toBe(false);
+  expect(add.querySelector("summary")?.textContent).toBe("Add account");
+  expect(add.nextElementSibling?.matches(".acct-group")).toBe(true);
+  expect(render([]).open).toBe(true);
 });
 
 test("an admin sees the API's error message", async () => {
@@ -263,6 +329,7 @@ test("when runners cannot be loaded, the page says so and keeps sign-in", async 
     "Your runners could not be loaded. Reload to try again.",
   );
   expect(root.querySelector("[data-account-runnerless]")).toBeNull();
+  await click(root, "A1", "open");
   expect(root.querySelector('[data-account-action="sign-in"]')).not.toBeNull();
 });
 
@@ -270,10 +337,13 @@ test("with no own runner, Add a runner first replaces the sign-in controls", asy
   agent = "codex";
   runners = [{ id: "R2", name: "otherbox", ownerUserId: "U2" }];
   const root = await mount();
+  await click(root, "A1", "open");
   const link = root.querySelector("[data-account-runnerless] a") as unknown as HTMLAnchorElement;
   expect(link.textContent).toBe("Add a runner first");
   expect(link.getAttribute("href")).toBe("/runners");
   expect(root.querySelectorAll('[data-account-action="sign-in"]')).toHaveLength(0);
+  await click(root, "A2", "open");
+  expect(root.querySelectorAll("[data-account-runnerless]")).toHaveLength(0);
   expect(root.querySelectorAll('[data-account-id="A2"] [data-account-token]')).toHaveLength(1);
   expect(root.querySelector("[data-account-add]")).not.toBeNull();
 });
@@ -513,6 +583,7 @@ test("a rejected API key shows the server's message and keeps the field", async 
   const card = root.querySelector('[data-account-id="A1"]')!;
   expect(card.querySelector("[data-account-error]")?.textContent).toBe(failure);
   expect(card.querySelector("[data-account-api-key] input")).not.toBeNull();
+  expect(root.querySelectorAll(".acct-panel")).toHaveLength(1);
   expect(root.innerHTML).not.toContain("xai-bad");
   await click(root, "A1", "api-key-cancel");
   expect(root.querySelector("[data-account-api-key]")).toBeNull();
@@ -540,6 +611,7 @@ test("the API key placeholder names each agent's provider", () => {
 
 test("adding an account with API key opens its key field; Subscription is the default", async () => {
   const root = await mount();
+  root.querySelector<HTMLDetailsElement>("#agent-account-add")!.open = true;
   const form = root.querySelector("[data-account-add]")!;
   const auth = form.querySelector('select[name="auth"]') as unknown as HTMLSelectElement;
   expect(auth.value).toBe("subscription");
@@ -556,4 +628,5 @@ test("adding an account with API key opens its key field; Subscription is the de
   ]);
   expect(root.querySelector('[data-account-id="A1"] [data-account-api-key]')).not.toBeNull();
   expect(root.querySelector('[data-account-id="A2"] [data-account-api-key]')).toBeNull();
+  expect(root.querySelector<HTMLDetailsElement>("#agent-account-add")!.open).toBe(false);
 });

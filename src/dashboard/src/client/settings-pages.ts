@@ -14,7 +14,7 @@ export const USER_SETTINGS_PAGES = [
     description: "The workspace's agent sign-ins, in the order runs try them.",
 
     sections: [
-      "Add an account",
+      "Add account",
       "Account name",
       "API key",
       "Setup token",

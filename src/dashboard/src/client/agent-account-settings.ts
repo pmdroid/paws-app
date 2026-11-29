@@ -38,6 +38,7 @@ export type AccountsView = {
   confirm: string | null;
   removing?: string | null;
   apiKey?: string | null;
+  open?: string | null;
 };
 
 const DAY = 86_400_000;
@@ -84,10 +85,6 @@ function accountStatus(account: CentralAccount, runners: Record<string, string> 
     parts.push(
       `Refreshed ${when(account.credential.refreshedAt, true)}${account.credential.runner ? ` by ${runner(account.credential.runner)}` : ""}`,
     );
-  else if (!account.signingIn)
-    parts.push(
-      account.agent === "claude" ? "Paste a setup token to sign in" : "Sign in to use this account",
-    );
   if (account.health === "expiring") parts.push("paste a new token to renew it");
   return parts.join(" · ");
 }
@@ -133,10 +130,71 @@ function apiKeyForm(account: CentralAccount, busy: string): string {
   return `<div class="acct-token"><form class="acct-token-form" data-account-api-key="${esc(account.id)}"><label class="field"><span>API key</span><input type="password" name="key" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="${KEY_PROVIDERS[account.agent]} API key"></label><button class="btn primary" type="submit"${busy}>Save key</button></form></div>`;
 }
 
-function accountCard(account: CentralAccount, index: number, count: number, view: AccountsView) {
+const runnerlessHint = () =>
+  `<p class="sub" data-account-runnerless><a href="${routeHref({ view: "runners", id: null })}">Add a runner first</a> to sign in</p>`;
+const runnerless = (view: AccountsView, account: CentralAccount) =>
+  account.agent === "codex" && view.runners !== null && !Object.keys(view.runners).length;
+
+function nextAction(account: CentralAccount, view: AccountsView, busy: string): string {
+  if (!view.canManage || account.signingIn || account.enabled === false) return "";
+  if (account.agent === "claude")
+    return (!account.credential || account.health === "expiring") && view.open !== account.id
+      ? `<button class="btn primary" type="button" data-account-action="open">${account.credential ? "Renew setup token" : "Add setup token"}</button>`
+      : "";
+  if (account.credential) return "";
+  return runnerless(view, account)
+    ? runnerlessHint()
+    : `<button class="btn primary" type="button" data-account-action="sign-in"${busy}>Sign in</button>`;
+}
+
+function confirmation(account: CentralAccount, view: AccountsView, busy: string): string {
+  const label = esc(account.label);
+  const [question, action, yes, no] =
+    view.confirm === account.id
+      ? [
+          `Sign ${label} out on every runner? Runs using it stop at their next request.`,
+          "sign-out-confirm",
+          "Sign out everywhere",
+          "Keep signed in",
+        ]
+      : [
+          `Remove ${label}? Paws stops using it and forgets its sign-in. Runs using it stop at their next request.`,
+          "remove-confirm",
+          "Remove account",
+          "Keep account",
+        ];
+  return `<div class="acct-confirm" role="alert"><p>${question}</p><div class="row"><button class="btn danger" type="button" data-account-action="${action}"${busy}>${yes}</button><button class="btn" type="button" data-account-action="keep">${no}</button></div></div>`;
+}
+
+function accountPanel(account: CentralAccount, view: AccountsView, busy: string): string {
+  if (view.confirm === account.id || view.removing === account.id)
+    return `<div class="acct-panel">${confirmation(account, view, busy)}</div>`;
+  const status = account.credential ? accountStatus(account, view.runners) : "";
+  const signIn =
+    account.agent === "claude" || !account.credential
+      ? ""
+      : runnerless(view, account)
+        ? runnerlessHint()
+        : `<button class="btn" type="button" data-account-action="sign-in"${busy}>Sign in again</button>`;
+  const signOut = account.credential
+    ? `<button class="btn" type="button" data-account-action="sign-out"${busy}>Sign out</button>`
+    : "";
+  const toggle = `<button class="btn" type="button" data-account-action="${account.enabled === false ? "enable" : "disable"}"${busy}>${account.enabled === false ? "Enable" : "Disable"}</button>`;
+  const remove = `<button class="btn danger" type="button" data-account-action="remove"${busy}>Remove</button>`;
+  const keyOpen = view.apiKey === account.id;
+  const useKey = `<button class="btn" type="button" data-account-action="${keyOpen ? "api-key-cancel" : "api-key"}"${keyOpen ? "" : busy}>${keyOpen ? "Cancel" : "Use an API key"}</button>`;
+  const actions = `<div class="acct-actions">${signIn}${useKey}${signOut}${toggle}${remove}<label class="acct-extra"><input type="checkbox" data-account-action="extra-usage"${account.extraUsage ? " checked" : ""}${busy}><span>Keep running on extra usage</span></label></div>`;
+  const token = keyOpen
+    ? apiKeyForm(account, busy)
+    : account.agent === "claude"
+      ? tokenForm(account, busy)
+      : "";
+  return `<div class="acct-panel">${status ? `<p class="sub" data-account-status>${esc(status)}</p>` : ""}${token}${actions}</div>`;
+}
+
+function accountRow(account: CentralAccount, index: number, count: number, view: AccountsView) {
   const label = esc(account.label);
   const busy = view.busy ? " disabled" : "";
-  const status = accountStatus(account, view.runners);
   const rank =
     count > 1
       ? `<span class="cnt" data-account-rank aria-label="Priority ${index + 1} of ${count}">${index + 1}</span>`
@@ -148,40 +206,31 @@ function accountCard(account: CentralAccount, index: number, count: number, view
         ? "Used first"
         : `Used when ${index === 1 ? "the account above can't" : "the accounts above can't"} run`;
   const roleLine = role ? `<p class="sub" data-account-role>${esc(role)}</p>` : "";
+  const status = view.canManage ? "" : accountStatus(account, view.runners);
+  const statusLine = status ? `<p class="sub" data-account-status>${esc(status)}</p>` : "";
   const error =
     view.rowError?.id === account.id
       ? `<p class="settings-message err" role="alert" data-account-error>${esc(view.rowError.message)}</p>`
       : "";
-  const runnerless = view.runners !== null && !Object.keys(view.runners).length;
-  const head = `<div class="acct-head"><div class="acct-name">${rank}<div class="acct-title"><strong>${label}</strong>${roleLine}<p class="sub" data-account-status>${esc(status)}</p></div></div>${accountBadge(account)}</div>${accountUsage(account)}${error}`;
-  const open = `<li class="acct-item" data-account-id="${esc(account.id)}"`;
-  if (!view.canManage) return `${open}><div class="card acct-card">${head}</div></li>`;
-  if (view.confirm === account.id)
-    return `${open}><div class="card acct-card">${head}<div class="acct-confirm" role="alert"><p>Sign ${label} out on every runner? Runs using it stop at their next request.</p><div class="row"><button class="btn danger" type="button" data-account-action="sign-out-confirm"${busy}>Sign out everywhere</button><button class="btn" type="button" data-account-action="keep">Keep signed in</button></div></div></div></li>`;
-  if (view.removing === account.id)
-    return `${open}><div class="card acct-card">${head}<div class="acct-confirm" role="alert"><p>Remove ${label}? Paws stops using it and forgets its sign-in. Runs using it stop at their next request.</p><div class="row"><button class="btn danger" type="button" data-account-action="remove-confirm"${busy}>Remove account</button><button class="btn" type="button" data-account-action="keep">Keep account</button></div></div></div></li>`;
-  const signIn =
-    account.agent === "claude" || (runnerless && account.agent === "codex")
-      ? ""
-      : `<button class="btn${account.credential ? "" : " primary"}" type="button" data-account-action="sign-in"${busy}>${account.credential ? "Sign in again" : "Sign in"}</button>`;
-  const signOut = account.credential
-    ? `<button class="btn" type="button" data-account-action="sign-out"${busy}>Sign out</button>`
+  const expiry =
+    account.health === "expiring" && account.credential?.expiresAt
+      ? `<p class="sub">Token valid until ${new Date(account.credential.expiresAt).toLocaleDateString()}</p>`
+      : "";
+  const detail =
+    account.enabled === false
+      ? '<p class="sub">Runs skip this account</p>'
+      : `${expiry}${nextAction(account, view, busy)}${accountUsage(account)}`;
+  const open = view.canManage && view.open === account.id;
+  const manage = view.canManage
+    ? `<button class="btn" type="button" data-account-action="${open ? "close" : "open"}" aria-expanded="${open}" aria-label="${open ? "Close" : "Manage"} ${label}">${open ? "Close" : "Manage"}</button>`
     : "";
   const move =
-    count > 1
-      ? `<div class="acct-move"><button class="btn sm" type="button" data-account-action="up" aria-label="Move ${label} up"${index === 0 ? " disabled" : busy}>${UP}</button><button class="btn sm" type="button" data-account-action="down" aria-label="Move ${label} down"${index === count - 1 ? " disabled" : busy}>${DOWN}</button></div>`
+    view.canManage && count > 1
+      ? `<button class="btn sm" type="button" data-account-action="up" aria-label="Move ${label} up"${index === 0 ? " disabled" : busy}>${UP}</button><button class="btn sm" type="button" data-account-action="down" aria-label="Move ${label} down"${index === count - 1 ? " disabled" : busy}>${DOWN}</button>`
       : "";
-  const toggle = `<button class="btn" type="button" data-account-action="${account.enabled === false ? "enable" : "disable"}"${busy}>${account.enabled === false ? "Enable" : "Disable"}</button>`;
-  const remove = `<button class="btn danger" type="button" data-account-action="remove"${busy}>Remove</button>`;
-  const keyOpen = view.apiKey === account.id;
-  const useKey = `<button class="btn" type="button" data-account-action="${keyOpen ? "api-key-cancel" : "api-key"}"${keyOpen ? "" : busy}>${keyOpen ? "Cancel" : "Use an API key"}</button>`;
-  const actions = `<div class="acct-actions">${signIn}${useKey}${signOut}${toggle}${remove}<label class="acct-extra"><input type="checkbox" data-account-action="extra-usage"${account.extraUsage ? " checked" : ""}${busy}><span>Keep running on extra usage</span></label>${move}</div>`;
-  const token = keyOpen
-    ? apiKeyForm(account, busy)
-    : account.agent === "claude"
-      ? tokenForm(account, busy)
-      : "";
-  return `${open}${count > 1 ? ' draggable="true"' : ""}><div class="card acct-card">${head}${token}${actions}</div></li>`;
+  const row = `<div class="acct-row"><span class="acct-rank">${rank}</span><div class="acct-title"><strong>${label}</strong>${roleLine}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-move">${manage}${move}</div></div>`;
+  const panel = open || [view.confirm, view.removing, view.apiKey].includes(account.id);
+  return `<li class="acct-item" data-account-id="${esc(account.id)}"${view.canManage && count > 1 ? ' draggable="true"' : ""}>${row}${error}${view.canManage && panel ? accountPanel(account, view, busy) : ""}</li>`;
 }
 
 export function renderAgentAccountSettings(view: AccountsView): string {
@@ -195,24 +244,16 @@ export function renderAgentAccountSettings(view: AccountsView): string {
     .map((agent) => {
       const rows = view.accounts!.filter((account) => account.agent === agent);
       if (!rows.length) return "";
-      const order =
-        rows.length > 1
-          ? '<p class="sub">Paws uses account 1 first. When it is busy, at its limit, signed out or disabled, the next one takes over. Drag a card or use the arrows to change the order.</p>'
-          : "";
-      return `<section class="acct-group"><div class="acct-group-head"><h2>${AGENTS[agent]}</h2><span class="cnt">${rows.length}</span></div>${order}<ol class="acct-list" data-agent-group="${agent}">${rows.map((row, index) => accountCard(row, index, rows.length, view)).join("")}</ol></section>`;
+      return `<section class="acct-group"><h2>${AGENTS[agent]}</h2><ol class="acct-list" data-agent-group="${agent}">${rows.map((row, index) => accountRow(row, index, rows.length, view)).join("")}</ol></section>`;
     })
     .join("");
   const options = Object.entries(AGENTS).map(
     ([id, name]) => `<option value="${id}">${name}</option>`,
   );
   const add = view.canManage
-    ? `<div class="card acct-add"><h2>Add an account</h2><form data-account-add class="acct-add-form"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><button class="btn primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button></form></div>`
+    ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn">Add account</summary><form data-account-add class="acct-add-form"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="row"><button class="btn primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
     : "";
-  const runnerless =
-    view.canManage && view.runners !== null && !Object.keys(view.runners).length
-      ? `<p class="sub" data-account-runnerless><a href="${routeHref({ view: "runners", id: null })}">Add a runner first</a> to sign in to your agent accounts.</p>`
-      : "";
-  return `<section class="acct-page">${message}${runnerless}${groups || '<p class="empty">No agent accounts yet. Add one below.</p>'}${add}</section>`;
+  return `<section class="acct-page">${message}${add}${groups || '<p class="empty">No agent accounts yet.</p>'}</section>`;
 }
 
 export function createAgentAccountSettings(): {
@@ -319,6 +360,13 @@ export function createAgentAccountSettings(): {
     );
   };
   const click = (event: Event) => {
+    if ((event.target as Element).closest("[data-account-add-cancel]")) {
+      const add = root?.querySelector("#agent-account-add");
+      add?.querySelector("form")?.reset();
+      add?.removeAttribute("open");
+      add?.querySelector<HTMLElement>("summary")?.focus();
+      return;
+    }
     const control = (event.target as Element).closest<HTMLElement>("[data-account-action]");
     const id = control?.closest<HTMLElement>("[data-account-id]")?.dataset.accountId;
     if (!control || !id) return;
@@ -334,7 +382,21 @@ export function createAgentAccountSettings(): {
           }),
         id,
       );
-    else if (action === "api-key" || action === "api-key-cancel") {
+    else if (action === "open" || action === "close") {
+      view.open = action === "open" ? id : null;
+      if (view.apiKey === id) view.apiKey = null;
+      view.rowError = null;
+      paint();
+      const row = [...(root?.querySelectorAll<HTMLElement>("[data-account-id]") ?? [])].find(
+        (entry) => entry.dataset.accountId === id,
+      );
+      (
+        row?.querySelector<HTMLElement>("div.acct-token input") ??
+        row?.querySelector<HTMLElement>(
+          `[data-account-action="${action === "open" ? "close" : "open"}"]`,
+        )
+      )?.focus();
+    } else if (action === "api-key" || action === "api-key-cancel") {
       view.apiKey = action === "api-key" ? id : null;
       view.rowError = null;
       paint();
@@ -419,6 +481,8 @@ export function createAgentAccountSettings(): {
           agent,
           label,
         });
+        root?.querySelector("#agent-account-add")?.removeAttribute("open");
+        view.open = created.id;
         if (auth === "api_key") view.apiKey = created.id;
       });
   };
@@ -445,7 +509,8 @@ export function createAgentAccountSettings(): {
       if (root === next && engine === nextEngine) return;
       for (const [name, listener] of Object.entries(listeners))
         root?.removeEventListener(name, listener);
-      if (engine !== nextEngine) view = { ...view, accounts: null, error: null, confirm: null };
+      if (engine !== nextEngine)
+        view = { ...view, accounts: null, error: null, confirm: null, open: null };
       root = next;
       engine = nextEngine;
       for (const [name, listener] of Object.entries(listeners))
