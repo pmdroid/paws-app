@@ -90,6 +90,11 @@ function tracked<T extends object>(
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const exportMessage = (error: unknown) => {
+  const data = (error as { data?: unknown } | null)?.data;
+  const body = typeof data === "string" ? data.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  return body ? `${message(error)}: ${body}` : message(error);
+};
 
 type Active = {
   settings: TelemetrySettings;
@@ -151,7 +156,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     countFailure(signal);
     if (now() - journaledAt[signal] < JOURNAL_EVERY_MS) return;
     journaledAt[signal] = now();
-    journal(`OTLP ${signal} export failed: ${message(result.error ?? "unknown error")}`);
+    journal(`OTLP ${signal} export failed: ${exportMessage(result.error ?? "unknown error")}`);
   };
 
   const resource = (settings: TelemetrySettings) =>
@@ -347,7 +352,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       return {
         ok: false,
         status: typeof code === "number" ? code : null,
-        error: message(result?.error ?? "No metric was exported."),
+        error: exportMessage(result?.error ?? "No metric was exported."),
       };
     },
     status() {

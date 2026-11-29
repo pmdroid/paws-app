@@ -132,6 +132,24 @@ test("each protocol picks its own exporter and the check reports success", async
   }
 });
 
+test("a refused export shows the collector's response body", async () => {
+  const error = Object.assign(new Error("Bad Request"), {
+    code: 400,
+    data: "invalid\n  temporality",
+  });
+  const { handle } = telemetry(fakes({ code: ExportResultCode.FAILED, error }).loaders);
+  expect(await handle.check(on(), "Bearer secret")).toEqual({
+    ok: false,
+    status: 400,
+    error: "Bad Request: invalid temporality",
+  });
+  const long = Object.assign(new Error("Bad Request"), { code: 400, data: "x".repeat(400) });
+  const result = await telemetry(
+    fakes({ code: ExportResultCode.FAILED, error: long }).loaders,
+  ).handle.check(on(), null);
+  expect(result).toMatchObject({ error: `Bad Request: ${"x".repeat(300)}` });
+});
+
 test("a failing transport counts the failure and never throws to the caller", async () => {
   const error = Object.assign(new Error("Unauthorized"), { code: 401 });
   const { loaders } = fakes({ code: ExportResultCode.FAILED, error });

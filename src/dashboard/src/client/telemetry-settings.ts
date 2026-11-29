@@ -129,6 +129,16 @@ const SIGNALS: [
 
 const TEXT = ["endpoint", "headerName", "environment"] as const;
 
+function grafanaDelta(settings: Settings): boolean {
+  if (settings.metrics.temporality !== "delta") return false;
+  try {
+    const host = new URL(settings.endpoint).hostname;
+    return host === "grafana.net" || host.endsWith(".grafana.net");
+  } catch {
+    return false;
+  }
+}
+
 function statusLine(view: View): string {
   if (!view.enabled) return "Off";
   const kinds = [view.status.metrics, view.status.logs, view.status.traces];
@@ -163,7 +173,7 @@ export function createTelemetrySettings() {
             ? `<div class="settings-controls">${choices
                 .map(
                   ([key, name, values]) =>
-                    `<div class="settings-field"><label for="telemetry-${signal}-${key}">${name}</label><select id="telemetry-${signal}-${key}" name="${signal}.${key}">${values.map(([value, text]) => `<option value="${value}"${block[key] === value ? " selected" : ""}>${text}</option>`).join("")}</select></div>`,
+                    `<div class="settings-field"><label for="telemetry-${signal}-${key}">${name}</label><select id="telemetry-${signal}-${key}" name="${signal}.${key}">${values.map(([value, text]) => `<option value="${value}"${block[key] === value ? " selected" : ""}>${text}</option>`).join("")}</select>${key === "temporality" && grafanaDelta(d) ? '<small class="sub" data-telemetry-hint>Grafana Cloud accepts only cumulative metrics; choose Cumulative.</small>' : ""}</div>`,
                 )
                 .join(
                   "",
@@ -289,7 +299,12 @@ export function createTelemetrySettings() {
   const change = (event: Event) => {
     read();
     const target = event.target as HTMLInputElement;
-    if (target.tagName === "SELECT" || target.type === "radio" || target.name === "environment")
+    if (
+      target.tagName === "SELECT" ||
+      target.type === "radio" ||
+      target.name === "environment" ||
+      target.name === "endpoint"
+    )
       paint();
   };
   const click = (event: Event) => {
