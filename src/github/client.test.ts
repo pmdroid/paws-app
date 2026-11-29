@@ -110,3 +110,35 @@ test("successful log text mentioning rate limits stays readable", async () => {
   const client = createFetchGitHubClient(async () => new Response(body));
   expect(await client.request({ ...request, accept: "text" })).toMatchObject({ status: 200, body });
 });
+
+test("a primary rate limit without retry-after waits until GitHub's reset time", async () => {
+  const before = Date.now();
+  const resetSeconds = Math.ceil(before / 1000) + 1800;
+  const client = createFetchGitHubClient(
+    async () =>
+      new Response(JSON.stringify({ message: "API rate limit exceeded for installation" }), {
+        status: 403,
+        headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(resetSeconds) },
+      }),
+  );
+  const error = await client.request(request).catch((failure: unknown) => failure);
+  expect(error).toBeInstanceOf(GitHubHttpError);
+  expect(isTransient(error)).toBe(true);
+  const waited = (error as GitHubHttpError).retryAfterMs ?? 0;
+  expect(waited).toBeGreaterThan(1_790_000);
+  expect(waited).toBeLessThanOrEqual(resetSeconds * 1000 - before);
+  expect(transientRetryDelayMs(1, error)).toBe(waited);
+});
+
+test("a reset header with requests left does not delay a retry", async () => {
+  const client = createFetchGitHubClient(
+    async () =>
+      new Response("Service unavailable", {
+        status: 503,
+        headers: { "x-ratelimit-remaining": "4999", "x-ratelimit-reset": "9999999999" },
+      }),
+  );
+  const error = await client.request(request).catch((failure: unknown) => failure);
+  expect(error).toBeInstanceOf(GitHubHttpError);
+  expect((error as GitHubHttpError).retryAfterMs).toBeUndefined();
+});
