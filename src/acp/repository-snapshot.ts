@@ -1,8 +1,6 @@
 import { journalCaught } from "../journal";
-import { execFile } from "node:child_process";
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { promisify } from "node:util";
 import { exclusionPathspecs } from "../worktree-checkout";
 import { git } from "./git";
 import { resolveStartRef } from "./worktree";
@@ -78,32 +76,44 @@ export async function prepareRepositorySnapshot(options: {
     ).trim();
     if (options.commit !== undefined && commit !== options.commit)
       throw new Error("Snapshot commit is unavailable");
-    const archive = join(staging, "source.tar");
+    const pathspecs = ["--", ".", ...excludePathspecs];
+    if (options.maxArchiveBytes !== undefined) {
+      const archive = join(staging, "source.tar");
+      await git(
+        [
+          "--git-dir",
+          mirror,
+          "archive",
+          "--format=tar",
+          `--output=${archive}`,
+          commit,
+          ...pathspecs,
+        ],
+        gitOptions,
+      );
+      if ((await stat(archive)).size > options.maxArchiveBytes)
+        throw new Error("Snapshot archive exceeds size limit");
+      await rm(archive, { force: true });
+    }
+    const tree = join(staging, "tree");
+    await mkdir(tree, { mode: 0o700 });
     await git(
       [
         "--git-dir",
         mirror,
-        "archive",
-        "--format=tar",
-        `--output=${archive}`,
+        "--work-tree",
+        tree,
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.symlinks=true",
+        "checkout",
+        "--quiet",
         commit,
-        "--",
-        ".",
-        ...excludePathspecs,
+        ...pathspecs,
       ],
       gitOptions,
     );
-    if (
-      options.maxArchiveBytes !== undefined &&
-      (await stat(archive)).size > options.maxArchiveBytes
-    )
-      throw new Error("Snapshot archive exceeds size limit");
-    const tree = join(staging, "tree");
-    await mkdir(tree, { mode: 0o700 });
-    await promisify(execFile)("tar", ["-xf", archive, "-C", tree], {
-      signal: options.signal,
-      env: options.env,
-    });
     options.signal.throwIfAborted();
     const metadata = join(staging, "metadata.json");
     await writeFile(

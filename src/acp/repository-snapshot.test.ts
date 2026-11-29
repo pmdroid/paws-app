@@ -2,7 +2,7 @@ import { journalCaught } from "../journal";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "./git";
 import { decidePermission } from "./permissions";
@@ -296,3 +296,73 @@ test("remote task snapshots pin a historical commit under a clean Git environmen
     await rm(root, { recursive: true, force: true });
   }
 });
+
+const RUNNER_FILTERS = new Set(["NoNewPrivileges", "RestrictSUIDSGID", "LockPersonality"]);
+const runnerFilters = readFileSync(
+  join(import.meta.dir, "../../deploy/linux/paws-runner.service"),
+  "utf8",
+)
+  .split("\n")
+  .filter((line) => RUNNER_FILTERS.has(line.split("=")[0]!));
+
+function underRunnerFilters(command: string[], env: Record<string, string> = {}) {
+  return Bun.spawnSync(
+    [
+      "/usr/bin/systemd-run",
+      ...["--user", "--quiet", "--pipe", "--wait", "--collect", "--service-type=exec"],
+      ...runnerFilters.flatMap((property) => ["-p", property]),
+      ...Object.entries(env).map(([key, value]) => `--setenv=${key}=${value}`),
+      "--",
+      ...command,
+    ],
+    { env: { PATH: "/usr/bin:/bin", XDG_RUNTIME_DIR: `/run/user/${process.getuid?.()}` } },
+  );
+}
+
+const userUnitsStart =
+  process.platform === "linux" &&
+  existsSync("/usr/bin/systemd-run") &&
+  underRunnerFilters(["/bin/true"]).exitCode === 0;
+
+test.skipIf(!userUnitsStart)(
+  "snapshots extract nested source under the runner service's system call filters",
+  async () => {
+    expect(runnerFilters).toContain("RestrictSUIDSGID=yes");
+    const root = await mkdtemp(join(homedir(), ".paws-snapshot-filter-"));
+    try {
+      const source = join(root, "source");
+      mkdirSync(join(source, ".github", "deep"), { recursive: true });
+      writeFileSync(join(source, ".github", "CODEOWNERS"), "* @owner");
+      writeFileSync(join(source, ".github", "deep", "file"), "nested");
+      await git(["init", "-q", "-b", "main", source]);
+      await git(["-C", source, "add", "."]);
+      const identity = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
+      await git(["-C", source, ...identity, "commit", "-qm", "Seed"]);
+      const archive = join(root, "source.tar");
+      await git(["-C", source, "archive", "--format=tar", `--output=${archive}`, "HEAD"]);
+      mkdirSync(join(root, "tar"));
+      const tar = underRunnerFilters(["/usr/bin/tar", "-xf", archive, "-C", join(root, "tar")]);
+      if (tar.exitCode !== 0)
+        expect(tar.stderr.toString()).toContain("Cannot open: Function not implemented");
+      const script = join(root, "snapshot.ts");
+      writeFileSync(
+        script,
+        `import { prepareRepositorySnapshot } from ${JSON.stringify(join(import.meta.dir, "repository-snapshot.ts"))};
+const [remoteUrl, workspace, home] = process.argv.slice(2);
+const env = { PATH: "/usr/bin:/bin", HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+const snapshot = await prepareRepositorySnapshot({ owner: "acme", repo: "app", remoteUrl, workspace, env, maxArchiveBytes: 1_000_000, signal: new AbortController().signal });
+console.log(snapshot.path);`,
+      );
+      const run = underRunnerFilters(
+        [process.execPath, "--no-env-file", script, source, join(root, "task"), root],
+        { HOME: root },
+      );
+      expect(run.exitCode === 0 ? "" : run.stderr.toString()).toBe("");
+      const path = run.stdout.toString().trim();
+      expect(readFileSync(join(path, ".github", "CODEOWNERS"), "utf8")).toBe("* @owner");
+      expect(readFileSync(join(path, ".github", "deep", "file"), "utf8")).toBe("nested");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
