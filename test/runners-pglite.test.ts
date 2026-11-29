@@ -219,34 +219,26 @@ describePglite((connect) => {
     });
   });
 
-  test("a runner counts the queued items whose current run it holds or whose hold names it", async () => {
+  test("a runner counts the queued items whose slot hold is pinned to it", async () => {
     const db = await open();
     await db.run(function* (q) {
       yield* insertRunnerSteps(q, "box");
       yield* insertRunnerSteps(q, "other");
-      for (const runId of ["run-1", "run-2"]) {
-        yield* insertWorkSteps(q, runId);
-        yield* q.exec(
-          q.orm
-            .update(q.t.workItem)
-            .set({ currentRunId: runId })
-            .where(eq(q.t.workItem.id, `item-${runId}`)),
-        );
-      }
-      yield* insertWorkItemSteps(q, "PAS-3");
+      for (const id of ["PAS-1", "PAS-2", "PAS-3", "PAS-4"]) yield* insertWorkItemSteps(q, id);
       yield* saveItemHoldsSteps(
         q,
         [
-          { itemId: "item-run-1", reason: "slot", blockers: [] },
-          { itemId: "item-run-2", reason: "slot", blockers: ["x: other: run pinned to other"] },
-          { itemId: "PAS-3", reason: "slot", blockers: [] },
+          { itemId: "PAS-1", reason: "slot", blockers: [], pinnedRunnerId: "box" },
+          { itemId: "PAS-2", reason: "slot", blockers: [], pinnedRunnerId: "box" },
+          { itemId: "PAS-3", reason: "slot", blockers: [], pinnedRunnerId: "other" },
+          { itemId: "PAS-4", reason: "slot", blockers: ["x: box: run pinned to other"] },
         ],
         NOW,
       );
     });
     const listed = await db.run((q) => listRunnerOverviewSteps(q, "acme", NOW));
     expect(listed.map((runner) => [runner.id, runner.pinned])).toEqual([
-      ["box", 1],
+      ["box", 2],
       ["other", 1],
     ]);
   });

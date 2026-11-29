@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonText, jsonValue, parsedJson } from "./json-text";
 import { ulid } from "./ulid";
@@ -22,6 +22,7 @@ export type ItemHold = {
   blockers: string[];
   files?: string[];
   start?: true;
+  pinnedRunnerId?: string;
 };
 
 const FINISHED = new Set(["completed", "merged", "cancelled"]);
@@ -36,6 +37,7 @@ export function* listItemHoldsSteps(q: Q) {
         reason: itemHold.reason,
         blockers: jsonText(q, itemHold.blockers),
         files: jsonText(q, itemHold.files),
+        pinnedRunnerId: itemHold.pinnedRunnerId,
       })
       .from(itemHold)
       .where(isNotNull(itemHold.reason))
@@ -48,6 +50,7 @@ export function* listItemHoldsSteps(q: Q) {
       reason: row.reason as ItemHoldReason,
       blockers: JSON.parse(row.blockers) as string[],
       ...(paths.length ? { files: paths } : {}),
+      ...(row.pinnedRunnerId ? { pinnedRunnerId: row.pinnedRunnerId } : {}),
     };
   });
 }
@@ -105,7 +108,13 @@ export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date
       yield* q.exec(
         q.orm
           .update(itemHold)
-          .set({ reason: null, blockers: jsonValue(q, []), files: jsonValue(q, []) })
+          .set({
+            reason: null,
+            blockers: jsonValue(q, []),
+            files: jsonValue(q, []),
+            pinnedRunnerId: null,
+            pinnedSince: null,
+          })
           .where(eq(itemHold.itemId, itemId)),
       );
     } else yield* q.exec(q.orm.delete(itemHold).where(eq(itemHold.itemId, itemId)));
@@ -121,12 +130,15 @@ export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date
       old?.reason !== hold.reason || JSON.stringify(old.blockers) !== JSON.stringify(hold.blockers);
     const same = !moved && JSON.stringify(old!.files ?? []) === JSON.stringify(files);
     if (moved) yield* openHoldIntervalSteps(q, hold, now);
-    if (same && (since === null || ages.has(hold.itemId))) continue;
+    const pin = hold.pinnedRunnerId ?? null;
+    const pinMoved = (old?.pinnedRunnerId ?? null) !== pin;
+    if (same && !pinMoved && (since === null || ages.has(hold.itemId))) continue;
     const values = {
       reason: hold.reason,
       blockers: jsonValue(q, hold.blockers),
       files: jsonValue(q, files),
       ...(since === null ? {} : { overlapSince: since }),
+      ...(pinMoved ? { pinnedRunnerId: pin, pinnedSince: pin === null ? null : now } : {}),
     };
     yield* q.exec(
       q.orm
@@ -236,20 +248,20 @@ export type PinnedHold = {
 };
 
 export function* pinnedHoldsSteps(q: Q): Steps<PinnedHold[]> {
-  const { itemHold, itemHoldInterval: i, runner, runnerWork, workItem } = q.t;
+  const { itemHold, itemHoldInterval: i, runner, workItem } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
-        itemId: workItem.id,
         identifier: workItem.linearIdentifier,
-        reason: itemHold.reason,
         blockers: jsonText(q, itemHold.blockers),
         since: i.startedAt,
-        runnerId: runnerWork.runnerId,
+        runnerId: itemHold.pinnedRunnerId,
+        runner: runner.name,
+        pinnedSince: itemHold.pinnedSince,
       })
       .from(itemHold)
       .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
-      .leftJoin(runnerWork, eq(runnerWork.runId, workItem.currentRunId))
+      .leftJoin(runner, eq(runner.id, itemHold.pinnedRunnerId))
       .leftJoin(i, and(eq(i.itemId, itemHold.itemId), isNull(i.endedAt)))
       .where(and(isNotNull(itemHold.reason), eq(workItem.state, "queued"))),
   );
@@ -258,35 +270,19 @@ export function* pinnedHoldsSteps(q: Q): Steps<PinnedHold[]> {
     since: Number(row.since ?? 0),
     blockers: JSON.parse(row.blockers) as string[],
   }));
-  const slots = holds.filter((hold) => hold.reason === "slot");
-  if (slots.length === 0) return [];
-  const runners = yield* q.all(q.orm.select({ id: runner.id, name: runner.name }).from(runner));
-  const intervals = yield* q.all(
-    q.orm
-      .select({ itemId: i.itemId, reason: i.reason, startedAt: i.startedAt, endedAt: i.endedAt })
-      .from(i)
-      .where(
-        inArray(
-          i.itemId,
-          slots.map((hold) => hold.itemId),
-        ),
-      )
-      .orderBy(desc(i.startedAt)),
+  return holds.flatMap((hold) =>
+    hold.runnerId === null || hold.runner === null
+      ? []
+      : [
+          {
+            runnerId: hold.runnerId,
+            runner: hold.runner,
+            identifier: hold.identifier,
+            since: Number(hold.pinnedSince ?? 0),
+            blocked: holds
+              .filter((other) => other !== hold && other.blockers.includes(hold.identifier))
+              .map((other) => ({ identifier: other.identifier, since: other.since })),
+          },
+        ],
   );
-  return slots.flatMap((hold) => {
-    const named = /run pinned to (.+?)(?:;|$)/.exec(hold.blockers[0] ?? "")?.[1];
-    const pinned = runners.find((r) => (named ? r.name === named : r.id === hold.runnerId));
-    if (!pinned) return [];
-    let since = hold.since;
-    for (const interval of intervals.filter((row) => row.itemId === hold.itemId))
-      if (interval.reason === "slot" && (interval.endedAt ?? since) >= since)
-        since = Math.min(since, Number(interval.startedAt));
-      else if (Number(interval.startedAt) < since) break;
-    const blocked = holds
-      .filter((other) => other !== hold && other.blockers.includes(hold.identifier))
-      .map((other) => ({ identifier: other.identifier, since: other.since }));
-    return [
-      { runnerId: pinned.id, runner: pinned.name, identifier: hold.identifier, since, blocked },
-    ];
-  });
 }

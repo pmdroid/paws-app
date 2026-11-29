@@ -771,6 +771,7 @@ test("an item pinned to a full runner names the pin, not an unavailable runner",
     blockers: [
       `No runner can take ${REPOSITORY}: goldbox: run pinned to agentbox; agentbox: no free capacity`,
     ],
+    pinnedRunnerId: agentbox,
   });
 
   await seed(

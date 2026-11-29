@@ -535,8 +535,11 @@ async function pinnedBacklog(blocked: number, heldMinutes: number, pinnedMinutes
       q.orm.update(q.t.runner).set({ name: "hetzner-01" }).where(eq(q.t.runner.id, "runner-h")),
     );
   });
-  const pin = "No runner can take acme/app: hetzner-01: run pinned to hetzner-01; box: full";
-  const front = { itemId: "PAS-1", reason: "slot" as const, blockers: [pin] };
+  const front = {
+    itemId: "PAS-1",
+    reason: "slot" as const,
+    blockers: ["No runner can take acme/app: hetzner-01: no free capacity"],
+  };
   const followers = items.slice(1).map((itemId) => ({
     itemId,
     reason: "overlap" as const,
@@ -553,7 +556,7 @@ async function pinnedBacklog(blocked: number, heldMinutes: number, pinnedMinutes
     else held = true;
     await saveItemHolds(
       db,
-      [pinned ? front : { ...front, reason: "cap" }, ...(held ? followers : [])],
+      [pinned ? { ...front, pinnedRunnerId: "runner-h" } : front, ...(held ? followers : [])],
       NOW - Number(minutes) * MINUTE,
     );
   }
