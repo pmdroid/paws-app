@@ -3,6 +3,7 @@ import { isTransientGitError } from "../core";
 import { GitCommandError, type GitExec } from "./types";
 
 export const GIT_TRANSPORT_RETRY_MS = [5_000, 20_000] as const;
+export const PUSH_REFUSAL_RETRY_MS = [10_000, 30_000, 90_000] as const;
 
 export class GitTransportError extends GitCommandError {
   constructor(args: string[], stderr: string) {
@@ -28,6 +29,16 @@ export function isPermanentGitFailure(output: string): boolean {
   const lines = output.split("\n").filter((line) => !FETCH_REF_LINE.test(line));
   const reportedByGit = lines.some((line) => /^(?:fatal|error): /.test(line));
   return reportedByGit && !isTransientGitError(lines.join("\n"));
+}
+
+export function isBarePushRefusal(stderr: string): boolean {
+  const refusals = stderr.split("\n").filter((line) => line.includes("[remote rejected]"));
+  return (
+    refusals.length > 0 &&
+    refusals.every((line) => /\(failed\)\s*$/.test(line)) &&
+    !PUSH_REFUSAL_REASON.test(stderr) &&
+    !PUSH_OUTAGE.test(stderr)
+  );
 }
 
 export function isPushOutage(stderr: string): boolean {
@@ -78,17 +89,26 @@ export function hasGitTransportCause(error: unknown): boolean {
 export function retryGitTransport(
   gitExec: GitExec,
   sleep: (ms: number) => Promise<void> = wait,
+  scrub: (text: string) => string = (text) => text,
 ): GitExec {
   return async (args, options) => {
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0, refused = 0; ;) {
       try {
         return await gitExec(args, options);
       } catch (error) {
-        if (!(error instanceof GitCommandError) || !isTransientGitError(error.stderr)) throw error;
-
-        const delay = GIT_TRANSPORT_RETRY_MS[attempt];
-        if (delay === undefined) throw new GitTransportError(error.args, error.stderr);
-        journalCaught(error, "transport.retryGitTransport.gitExec", null);
+        if (!(error instanceof GitCommandError)) throw error;
+        const push = args.includes("push") && error.stderr.includes("[remote rejected]");
+        if (push) journalCaught(scrub(error.stderr), "transport.retryGitTransport.push", null);
+        let delay: number | undefined;
+        if (push && isBarePushRefusal(error.stderr)) {
+          delay = PUSH_REFUSAL_RETRY_MS[refused++];
+          if (delay === undefined) throw error;
+        } else {
+          if (!isTransientGitError(error.stderr)) throw error;
+          delay = GIT_TRANSPORT_RETRY_MS[attempt++];
+          if (delay === undefined) throw new GitTransportError(error.args, error.stderr);
+          journalCaught(error, "transport.retryGitTransport.gitExec", null);
+        }
         options.signal?.throwIfAborted();
         await sleep(delay);
         options.signal?.throwIfAborted();
