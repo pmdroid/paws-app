@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -154,6 +155,17 @@ describe("an accepted visual review across a rebase", () => {
     const changed = commit("task: change the image");
     expect(await approvalsAtHead(repo, changed, approvals, ITEMS, scrubCommandEnv(), base)).toEqual(
       [],
+    );
+  });
+
+  test("an image larger than 256 KiB keeps the accepted review across a rebase", async () => {
+    taskApproved();
+    writeFileSync(path.join(repo, "web/shot.png"), randomBytes(400 * 1024));
+    const approved = commit("task: add a large image");
+    const { head, base } = mainMovesAndTaskRebases();
+    const approvals = [approval(approved)];
+    expect(await approvalsAtHead(repo, head, approvals, ITEMS, scrubCommandEnv(), base)).toEqual(
+      approvals,
     );
   });
 });

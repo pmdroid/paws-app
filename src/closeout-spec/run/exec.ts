@@ -20,6 +20,7 @@ import { createStreamScrubber, scrubText } from "./scrub";
 /** Combined stdout and stderr are capped per stream. Past this, `truncated` is set. */
 const OUTPUT_CAP_BYTES = 256 * 1024;
 const OUTPUT_DRAIN_MS = 1_000;
+export const DIFF_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 const GIT_TIMEOUT_SECONDS = 30;
 
@@ -162,12 +163,15 @@ export async function git(
   cwd: string,
   args: string[],
   env: Record<string, string>,
+  stdoutCap = OUTPUT_CAP_BYTES,
 ): Promise<GitResult> {
   const spawned = await spawnArgv(
     ["git", ...args],
     cwd,
     { ...env, GIT_TERMINAL_PROMPT: "0" },
     GIT_TIMEOUT_SECONDS,
+    undefined,
+    stdoutCap,
   );
   return {
     ok: spawned.started && !spawned.timedOut && spawned.exitCode === 0 && !spawned.truncated,
@@ -241,7 +245,7 @@ export async function changedLineRanges(
   head: string,
   env: Record<string, string>,
 ): Promise<ChangedLines | undefined> {
-  const result = await git(cwd, changedLinesDiffArgs(base, head), env);
+  const result = await git(cwd, changedLinesDiffArgs(base, head), env, DIFF_OUTPUT_BYTES);
   if (!result.ok) return undefined;
   return parseChangedLines(result.stdout.toString("utf8"));
 }
