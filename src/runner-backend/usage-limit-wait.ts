@@ -13,6 +13,7 @@ export function usageLimitWait(
   input: RunAgentOptions,
 ): UsageLimitWait {
   const { store, now, mono, interval } = options;
+  let shown: string | null = null;
   return {
     now,
     async pause(limit, profilesChanged) {
@@ -34,27 +35,35 @@ export function usageLimitWait(
         mono(),
       );
       let changed = false;
+      let free = false;
       try {
-        await input.onEvent?.({
-          type: "progress",
-          text: `Paused: ${usageLimitNotice(limit.agent, limit.resumeAt, now())}`,
-        });
         for (;;) {
-          const wait = ((await store.run((q) => usagePauseSteps(q, runId)))?.resumeAt ?? 0) - now();
+          const pause = await store.run((q) => usagePauseSteps(q, runId));
+          const wait = (pause?.resumeAt ?? 0) - now();
+          free = !pause || now() >= (pause.resetsAt ?? pause.resumeAt);
           changed = (await profilesChanged?.()) ?? false;
-          if (wait <= 0 || changed) break;
-          if ((await limit.readyRunners?.())?.length) break;
+          if (!pause || wait <= 0 || changed) break;
+          const notice = usageLimitNotice(limit.agent, pause.resetsAt ?? pause.resumeAt);
+          if (notice !== shown) {
+            shown = notice;
+            await input.onEvent?.({ type: "progress", text: notice, visible: true });
+          }
+          free = Boolean((await limit.readyRunners?.())?.length);
+          if (free) break;
           await delay(Math.min(wait, interval * 20), undefined, { signal: input.signal });
         }
       } finally {
         await endUsagePause(store, runId, mono(), now());
       }
       input.signal?.throwIfAborted();
+      if (!changed && (shown === null || !free)) return;
+      shown = null;
       await input.onEvent?.({
         type: "progress",
         text: changed
           ? "Continuing: Paws is trying the updated agent settings."
-          : `Continuing: Paws is trying ${agent} again after its usage limit.`,
+          : `Continuing: ${agent} is available again.`,
+        visible: true,
       });
     },
   };

@@ -245,7 +245,7 @@ test("a usage limit is waited out inside failover and the task reaches Closeout 
   expect(result.faultedAttempts, result.detail).toBe(1);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
   expect(
-    result.thoughts.some((body) => body.includes("usage limit reached")),
+    result.actions.some((body) => body.includes("usage limit is reached")),
     result.detail,
   ).toBe(true);
 }, 60_000);
@@ -258,17 +258,21 @@ test("a temporary agent API error is retried and the task reaches Closeout", asy
   expect(result.retries, result.detail).toEqual([1]);
 }, 60_000);
 
-test("a usage limit while the implementer is prepared posts one thought naming the agent and the reset time", async () => {
+test("a usage limit while the implementer is prepared posts one action naming the agent and the reset time", async () => {
   const result = await runRemoteFault("preparation-usage-limit");
   expect(result.state, result.detail).toBe("merge_queue");
   expect(result.errors, result.detail).toEqual([]);
   expect(result.faultedAttempts, result.detail).toBe(1);
   expect(
-    result.thoughts.filter((body) => body.includes("usage limit reached")),
+    result.thoughts.filter((body) => body.includes("usage limit")),
+    result.detail,
+  ).toEqual([]);
+  expect(
+    result.actions.filter((body) => body.includes("usage limit is reached")),
     result.detail,
   ).toEqual([
     expect.stringMatching(
-      /^Paused: Claude usage limit reached; resumes at (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2} UTC\.$/,
+      /^Waiting for Claude: its usage limit is reached until \w{3} \d{1,2} \w{3} \d{2}:\d{2} UTC\. Paws continues on its own when the quota is free again\.$/,
     ),
   ]);
 }, 60_000);
@@ -988,6 +992,7 @@ async function runRemoteFault(fault: Fault) {
     return {
       state: (await getWorkItem(db, item.id))?.state ?? null,
       thoughts: progress("thought"),
+      actions: progress("action"),
       errors: progress("error"),
       retries: (await listJobs(db))
         .filter((job) => job.queue === JOB_KIND.resume)

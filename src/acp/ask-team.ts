@@ -108,7 +108,7 @@ export interface PostUpdateHook {
    * Posts the text as a Linear thought, or reports how long until the next update is allowed.
    * An update read from a runner event carries its origin, so a replay posts nothing new.
    */
-  post(text: string, origin?: AcpEventOrigin): Promise<PostUpdateResult>;
+  post(text: string, origin?: AcpEventOrigin, visible?: boolean): Promise<PostUpdateResult>;
 }
 
 /** At most one update per key per interval. */

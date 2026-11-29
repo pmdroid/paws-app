@@ -255,10 +255,12 @@ export function createAcpCodexReviewer(deps: AcpAgentDeps): CodexReviewer {
             onEvent(event, origin) {
               if (event.type === "permission" && event.decision === "deny") refusals.push(event);
               if (event.type === "progress" && !event.messageChunk)
-                void deps.postUpdate?.post(event.text, origin).catch((caughtError1) => {
-                  journalCaught(caughtError1, "agents.onEvent.post", request.itemId);
-                  return undefined;
-                });
+                void deps.postUpdate
+                  ?.post(event.text, origin, event.visible)
+                  .catch((caughtError1) => {
+                    journalCaught(caughtError1, "agents.onEvent.post", request.itemId);
+                    return undefined;
+                  });
               if (event.type !== "session_update") return;
               if (event.update.sessionUpdate !== "agent_message_chunk") return;
               if (event.update.content.type === "text") text += event.update.content.text ?? "";
@@ -367,7 +369,7 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): CodexReviewer {
         ...spawnOf(launch),
         onEvent(event, origin) {
           if (event.type === "progress" && !event.messageChunk)
-            void deps.postUpdate?.post(event.text, origin).catch((caughtError) => {
+            void deps.postUpdate?.post(event.text, origin, event.visible).catch((caughtError) => {
               journalCaught(caughtError, "agents.reviewCommand.post", request.itemId);
               return undefined;
             });

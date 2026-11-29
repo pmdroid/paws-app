@@ -77,9 +77,7 @@ test("a run ending on Codex's usage-limit text pauses the account until the stat
   expect(result.policyAtPause?.cooldownUntil, result.detail).toBe(reset);
   expect(result.limitedReceipt, result.detail).toMatchObject({ outcome: "quota_exhausted" });
   expect(result.attemptsAtPause, result.detail).toBe(1);
-  expect(result.pauseNotices, result.detail).toEqual([
-    `Paused: ${usageLimitNotice("claude", reset + 60_000, result.limitedAt)}`,
-  ]);
+  expect(result.pauseNotices, result.detail).toEqual([usageLimitNotice("claude", reset)]);
   expect(result.finished, result.detail).toMatchObject({ stopReason: "end_turn" });
 }, 60_000);
 
@@ -485,7 +483,7 @@ async function usageLimitScenario(
     profile: { agent: "claude" as const, model: null },
     resolveProfiles: async () => ({ profile: { agent: selectedAgent, model: null } }),
     onEvent: (event: { type: string; text?: string }) => {
-      if (event.type === "progress" && event.text?.startsWith("Paused:")) {
+      if (event.type === "progress" && event.text?.startsWith("Waiting for ")) {
         pauseEvents++;
         pauseNotices.push(event.text);
       }
