@@ -55,6 +55,38 @@ export async function waitForMergeTurn(
   return parked ? "parked" : "lost";
 }
 
+const GITHUB_RATE_LIMIT_MARGIN_MS = 30_000;
+const GITHUB_RATE_LIMIT_SPREAD_MS = 60_000;
+
+function githubRateLimitRunAt(resetAt: number, now: number, jobId: number): number {
+  return (
+    Math.max(resetAt, now) +
+    GITHUB_RATE_LIMIT_MARGIN_MS +
+    ((jobId * 1_000) % GITHUB_RATE_LIMIT_SPREAD_MS)
+  );
+}
+
+export async function waitForGitHubRateLimit(
+  store: Db,
+  job: Job,
+  resetAt: number,
+  now: number,
+): Promise<"parked" | "lost"> {
+  const clock = new Date(Math.max(resetAt, now)).toISOString().slice(11, 16);
+  const message = `Waiting for GitHub's API rate limit to reset at ${clock} UTC`;
+  const runAt = githubRateLimitRunAt(resetAt, now, job.id);
+  const { pushOutage: _, ...payload } = payloadRecord(job.payload);
+  const parked = await store.run((q) =>
+    parkLeasedJobSteps(q, job, {
+      runAt,
+      payload: { ...payload, mergeWait: { reason: "rate_limit", message, at: now, until: runAt } },
+      attempts: job.attempts - 1,
+      now,
+    }),
+  );
+  return parked ? "parked" : "lost";
+}
+
 export async function waitForRunnerSlot(
   store: Db,
   job: Job,
@@ -150,7 +182,7 @@ export async function acceptGitHubDelivery(
               (sha) => typeof sha === "string" && facts.shas.has(sha),
             ) ||
             (item !== null && facts.branches.has(worktreeBranch(item)));
-      if (matches) yield* nudgeJobRunAtSteps(q, job.id, now);
+      if (matches && !waitsForRateLimit(payload, now)) yield* nudgeJobRunAtSteps(q, job.id, now);
     }
     return {
       ready: review.enqueued || comment?.enqueued === true || swept || resumed.length > 0,
@@ -221,6 +253,11 @@ function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branc
   const strings = (values: unknown[]) =>
     new Set(values.filter((value): value is string => typeof value === "string"));
   return { shas: strings(shas), branches: strings(branches) };
+}
+
+function waitsForRateLimit(payload: Record<string, unknown>, now: number): boolean {
+  const wait = payloadRecord(payload.mergeWait);
+  return wait.reason === "rate_limit" && typeof wait.until === "number" && now < wait.until;
 }
 
 function payloadRecord(payload: unknown): Record<string, unknown> {

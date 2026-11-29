@@ -35,6 +35,7 @@ import {
   acceptGitHubDelivery,
   askAboutSlowCi,
   retryMergeLater,
+  waitForGitHubRateLimit,
   waitForMergeTurn,
 } from "./merge-jobs";
 import { questionEffects } from "./question-effects";
@@ -392,6 +393,50 @@ describe("merge job retries", () => {
       attempts: 0,
       payload: { itemId: "eng-1", head: "head-sha" },
     });
+  });
+
+  test("GitHub's rate limit parks every merge until its reset, spread over a minute, without spending attempts", async () => {
+    const { db, clock } = await queue();
+    clock.advance(Date.UTC(2026, 10, 29, 7, 45, 0) - clock.now());
+    const resetAt = clock.now() + 20 * 60_000;
+    const ids: number[] = [];
+    for (const itemId of ["eng-1", "eng-2", "eng-3"]) {
+      await insertQueuedItem(db, { id: itemId, now: clock.now() });
+      ids.push(
+        await enqueueJob(db, {
+          queue: JOB_KIND.merge,
+          payload: { itemId, head: "h" },
+          maxAttempts: 1,
+          now: clock.now(),
+        }),
+      );
+    }
+    const loop = new JobLoop(db, clock, { leaseMs: 60_000 });
+    loop.register(JOB_KIND.merge, async (job) => {
+      expect(await waitForGitHubRateLimit(db, job, resetAt, clock.now())).toBe("parked");
+    });
+    for (const _ of ids) await loop.tick();
+    const parked = await Promise.all(ids.map(async (id) => (await getJob(db, id))!));
+    for (const job of parked) {
+      expect(job).toMatchObject({ status: "pending", attempts: 0 });
+      expect(job.runAt).toBeGreaterThanOrEqual(resetAt + 30_000);
+      expect(job.runAt).toBeLessThan(resetAt + 90_000);
+      expect(job.payload).toMatchObject({
+        mergeWait: {
+          reason: "rate_limit",
+          message: "Waiting for GitHub's API rate limit to reset at 08:05 UTC",
+        },
+      });
+    }
+    expect(new Set(parked.map((job) => job.runAt)).size).toBe(3);
+    const payload = JSON.stringify({
+      action: "completed",
+      check_run: { head_sha: "h", conclusion: "success" },
+    });
+    const delivery = { deliveryId: "check-during-limit", event: "check_run", payload };
+    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
+    for (const job of parked) expect((await getJob(db, job.id))!.runAt).toBe(job.runAt);
+    expect(await loop.tick()).toBeNull();
   });
 
   test("a failed attempt waits for its backoff and keeps the attempt spent", async () => {

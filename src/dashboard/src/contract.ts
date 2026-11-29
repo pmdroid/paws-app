@@ -673,7 +673,14 @@ export interface StatusMergeStep {
 }
 
 /** What a task in the merge queue waits for. */
-export const MERGE_WAIT_REASONS = ["ahead", "ci", "review", "branch_update", "closeout"] as const;
+export const MERGE_WAIT_REASONS = [
+  "ahead",
+  "ci",
+  "review",
+  "branch_update",
+  "closeout",
+  "rate_limit",
+] as const;
 export type MergeWaitReason = (typeof MERGE_WAIT_REASONS)[number];
 /** Settings → Merging. `queue` merges one at a time per repository. */
 export const MERGE_ORDERS = ["queue", "ci-green", "github-queue"] as const;

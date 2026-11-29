@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { isTransient, transientRetryDelayMs } from "../core";
-import { createFetchGitHubClient } from "./client";
+import { createFetchGitHubClient, githubRateLimitResetAt } from "./client";
 import { GitHubHttpError } from "./types";
 
 const request = { method: "GET" as const, path: "/test", token: "fake-token" };
@@ -29,6 +29,42 @@ test.each([
   expect(error).toMatchObject({ status, body, retryAfterMs: 45_000 });
   expect(isTransient(error)).toBe(true);
   expect(transientRetryDelayMs(1, error)).toBe(45_000);
+});
+
+test("a spent GitHub rate limit carries its reset time, and a GitHub 502 carries none", async () => {
+  const reply = (status: number, headers: Record<string, string>) =>
+    createFetchGitHubClient(
+      async () =>
+        new Response(JSON.stringify({ message: "API rate limit exceeded for installation" }), {
+          status,
+          headers,
+        }),
+    )
+      .request(request)
+      .catch((failure: unknown) => failure);
+  const spent = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800000000" };
+  const limited = await reply(403, spent);
+  expect(limited).toMatchObject({ status: 403, rateLimitResetAt: 1_800_000_000_000 });
+  expect(githubRateLimitResetAt(limited, 0)).toBe(1_800_000_000_000);
+  expect(githubRateLimitResetAt(new Error("merge failed", { cause: limited }), 0)).toBe(
+    1_800_000_000_000,
+  );
+  expect(githubRateLimitResetAt(await reply(429, { "retry-after": "45" }), 1_000)).toBe(46_000);
+  const both = await reply(403, { ...spent, "retry-after": "60" });
+  expect(githubRateLimitResetAt(both, 1_799_999_990_000)).toBe(1_800_000_050_000);
+  expect(githubRateLimitResetAt(both, 0)).toBe(1_800_000_000_000);
+  const left = await reply(403, { ...spent, "x-ratelimit-remaining": "12" });
+  expect(githubRateLimitResetAt(left, 0)).toBeNull();
+  expect(githubRateLimitResetAt(await reply(502, spent), 0)).toBeNull();
+  const forbidden = (headers: Record<string, string>) =>
+    createFetchGitHubClient(
+      async () => new Response(JSON.stringify({ message: "Forbidden" }), { status: 403, headers }),
+    )
+      .request(request)
+      .catch((failure: unknown) => failure);
+  expect(githubRateLimitResetAt(await forbidden(spent), 0)).toBe(1_800_000_000_000);
+  expect(githubRateLimitResetAt(await forbidden({ "retry-after": "60" }), 0)).toBe(60_000);
+  expect(await forbidden({})).toEqual({ status: 403, body: { message: "Forbidden" } });
 });
 
 test.each([400, 401, 403, 404, 409, 422])(
