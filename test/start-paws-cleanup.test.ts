@@ -96,7 +96,7 @@ test("a Linear start failure stops the server and closes the database before rej
 test("a server start failure closes the database before rejecting", async () => {
   let store: Db | undefined;
   const spy = spyOn(server, "startServer").mockImplementation((options) => {
-    store = options.store;
+    store = options?.store;
     throw new Error("fake server start failure");
   });
   cleanup.push(() => spy.mockRestore());
