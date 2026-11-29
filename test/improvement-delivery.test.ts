@@ -1,21 +1,24 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import {
+  beginRetroCollection,
   cancelImprovementEvidenceComment,
   claimImprovementDelivery,
+  createRetro,
   decideImprovement,
   getImprovement,
   insertQueuedItem,
   listImprovementDeliveries,
   listImprovementDeliveryAttempts,
-  listImprovementProposals,
   listReviewFindings,
   putWorkspaceUser,
   recordImprovementProposal,
+  recordRetroEvidence,
   recordReviewFindings,
   repairImprovementDestination,
   requeueImprovementDelivery,
   reserveImprovementDeliveryRemote,
+  saveRetroSettingsRevision,
   syncWorkspaceMember,
   type ImprovementActionStep,
 } from "../src/db";
@@ -25,7 +28,7 @@ import {
   improvementCommentUuid,
   improvementIssueMarker,
   improvementIssueUuid,
-  improvementView,
+  listImprovementPage,
 } from "../src/improvements";
 import { createFakeImprovementLinear } from "../src/linear";
 import { json, seed } from "./pglite-fixtures";
@@ -69,6 +72,41 @@ async function world() {
     teamIds: ["team-a", "team-b"],
     now: 1,
   });
+  const { revision } = await saveRetroSettingsRevision(db, {
+    workspaceId: "ws",
+    prompt: "Review {{digest}}",
+    agentProfile: {},
+    repositories: [REPO],
+    outputLimits: {},
+    executionLimits: {},
+    schedule: {},
+    createdBy: userId,
+    now: 1,
+  });
+  await createRetro(db, {
+    id: "r1",
+    workspaceId: "ws",
+    windowStart: 0,
+    windowEnd: 1,
+    origin: "manual",
+    settingsRevision: revision,
+    now: 1,
+  });
+  await beginRetroCollection(db, { retroId: "r1", now: 1 });
+  await recordRetroEvidence(
+    db,
+    "r1",
+    ["automatic", "rule", "convention", "decision", "issue"].flatMap((step) =>
+      [1, 2].map((n) => ({
+        evidenceId: `${step}-${n}`,
+        repository: REPO,
+        sourceKind: "linear_question",
+        sourceRef: `${step}-${n}`,
+        occurredAt: 1,
+        excerpt: `The same ${step} question`,
+      })),
+    ),
+  );
   const linear = createFakeImprovementLinear({
     issues: [
       {
@@ -181,17 +219,9 @@ async function acceptRetro(
 }
 
 const view = async (w: World, id: string) =>
-  improvementView(w.db, {
-    improvement: (await getImprovement(w.db, id))!,
-    sourceKind: "retro_item",
-    sourceKeys: [],
-    proposal: (await listImprovementProposals(w.db, id)).at(-1)!,
-    criterion: null,
-    lifecycle: "pending",
-    issue: null,
-    verification: "unknown",
-    members: [],
-  });
+  (await listImprovementPage(w.db, { workspaceId: "ws" }, { limit: 100 })).items.find(
+    (item) => item.id === id,
+  )!;
 
 const delivery = async (w: World, improvementId: string, operation = "create_issue") =>
   (await listImprovementDeliveries(w.db, improvementId)).find((d) => d.operation === operation)!;

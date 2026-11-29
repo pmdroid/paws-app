@@ -167,10 +167,6 @@ function deliveryRecovery(
   return null;
 }
 
-export function improvementView(store: Db, item: InboxItem): Promise<ImprovementView> {
-  return store.run((q) => improvementViewSteps(q, item));
-}
-
 function* improvementViewSteps(q: Q, item: InboxItem): Steps<ImprovementView> {
   const { improvement, proposal } = item;
   const { improvementId: _id, contentSha256: _sha, ...shown } = proposal;
