@@ -591,6 +591,25 @@ export function* accrueAwakeSteps(
   liveJob?: boolean,
   forcedHold?: "slot" | "ci",
 ): Steps<AwakeAccrual> {
+  const stage = yield* accrueAwakeTimeSteps(q, id, mono, now, sinceMono, liveJob, forcedHold);
+  if (stage === null) {
+    return {
+      outcome: { capped: false, item: yield* requireWorkItemSteps(q, id) },
+      jobReady: false,
+    };
+  }
+  return yield* enforceCapsSteps(q, id, stage, now);
+}
+
+function* accrueAwakeTimeSteps(
+  q: Q,
+  id: string,
+  mono: number,
+  now: number,
+  sinceMono?: number,
+  liveJob?: boolean,
+  forcedHold?: "slot" | "ci",
+): Steps<TimeStage | null> {
   const current = yield* requireWorkItemSteps(q, id);
   const baseline = sinceMono ?? current.lastMonoMs;
   const delta = baseline === null ? 0 : Math.max(0, mono - baseline);
@@ -627,13 +646,11 @@ export function* accrueAwakeSteps(
       ...(awake ? addedToFloored(q, ["awakeMs"], delta) : {}),
     });
   }
-  if (!awake) {
-    return {
-      outcome: { capped: false, item: yield* requireWorkItemSteps(q, id) },
-      jobReady: false,
-    };
-  }
-  return yield* enforceCapsSteps(q, id, stage!, now);
+  return awake ? stage : null;
+}
+
+function* enforceAccruedCapsSteps(q: Q, id: string, stage: TimeStage | null, now: number) {
+  return stage === null ? false : (yield* enforceCapsSteps(q, id, stage, now)).jobReady;
 }
 
 export async function accrueAwake(
@@ -665,13 +682,13 @@ function* refundLostTurnSteps(
   now: number,
   lostMs: number,
 ): Steps<{ refundedMs: number; jobReady: boolean }> {
-  const { jobReady } = yield* accrueAwakeSteps(q, id, mono, now);
+  const accrued = yield* accrueAwakeTimeSteps(q, id, mono, now);
   const stage = STAGE_COLUMN[yield* agentTurnStageSteps(q, id)];
   const item = yield* requireWorkItemSteps(q, id);
   const refundedMs = Math.max(0, Math.min(lostMs, item[stage], item.agentMs));
   if (refundedMs > 0)
     yield* setItemSteps(q, id, addedToFloored(q, ["awakeMs", "agentMs", stage], -refundedMs));
-  return { refundedMs, jobReady };
+  return { refundedMs, jobReady: yield* enforceAccruedCapsSteps(q, id, accrued, now) };
 }
 
 export async function refundLostTurnAsync(
@@ -858,23 +875,24 @@ export function* endAgentWaitSteps(
       .where(and(eq(agentWait.runId, run.runId), eq(agentWait.generation, run.generation))),
   );
   if (open === undefined || (yield* getWorkItemSteps(q, run.itemId)) === null) return false;
-  const { outcome, jobReady } = yield* accrueAwakeSteps(q, run.itemId, mono, now);
-  const item = outcome.item;
+  const accrued = yield* accrueAwakeTimeSteps(q, run.itemId, mono, now);
   yield* q.exec(q.orm.delete(agentWait).where(eq(agentWait.runId, run.runId)));
-  if (waitedMs === undefined) return jobReady;
-  const counted = Math.max(0, item.waitingMs - open.waitingMs);
-  const stage = yield* agentTurnStageSteps(q, run.itemId);
-  const moved = Math.min(
-    Math.max(0, waitedMs - counted),
-    item.agentMs,
-    stage === "implementation" ? item.implementMs : item.fixMs,
-  );
-  if (moved > 0)
-    yield* setItemSteps(q, run.itemId, {
-      ...addedTo(q, ["awakeMs", "agentMs", STAGE_COLUMN[stage]], -moved),
-      ...addedTo(q, ["waitingMs"], moved),
-    });
-  return jobReady;
+  if (waitedMs !== undefined) {
+    const item = yield* requireWorkItemSteps(q, run.itemId);
+    const counted = Math.max(0, item.waitingMs - open.waitingMs);
+    const stage = yield* agentTurnStageSteps(q, run.itemId);
+    const moved = Math.min(
+      Math.max(0, waitedMs - counted),
+      item.agentMs,
+      stage === "implementation" ? item.implementMs : item.fixMs,
+    );
+    if (moved > 0)
+      yield* setItemSteps(q, run.itemId, {
+        ...addedTo(q, ["awakeMs", "agentMs", STAGE_COLUMN[stage]], -moved),
+        ...addedTo(q, ["waitingMs"], moved),
+      });
+  }
+  return yield* enforceAccruedCapsSteps(q, run.itemId, accrued, now);
 }
 
 export async function endAgentWait(
@@ -1627,7 +1645,11 @@ function* commitFailureSteps(
   const version = yield* moveToFailedSteps(q, item, stoppedByAnswer, { now, reason });
   journal(`item ${item.linearIdentifier} failed: ${reason}`);
   yield* setItemSteps(q, item.id, { cancelRequested: 1 });
-  if (item.currentRunId !== null) yield* markRunSteps(q, item.currentRunId, "lost", now);
+  if (item.currentRunId !== null) {
+    const run = yield* getRunSteps(q, item.currentRunId);
+    if (run && (run.status === "active" || run.status === "provisioning"))
+      yield* markRunSteps(q, run.id, "lost", now);
+  }
   yield* cancelOpenJobsSteps(q, { itemId: item.id, reason, now });
   const sessionId = item.sessionKey ?? item.id;
   const generation = yield* getLinearSessionGenerationSteps(q, sessionId);

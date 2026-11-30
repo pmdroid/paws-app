@@ -22,6 +22,7 @@ import {
   markCloseoutAccepted,
   markJobAwakeWait,
   recoverOnStartup,
+  refundLostTurnAsync,
   saveCheckpoint,
   setCurrentRun,
   startAgentWait,
@@ -568,6 +569,57 @@ describe("awake-time cap after Closeout accepted the work", () => {
       implementMs: 2 * MINUTE,
       waitingMs: 28 * MINUTE,
     });
+    await close();
+  });
+
+  test("a wait the runner lease missed is moved out before the limit is checked", async () => {
+    const { clock, db, close, wait, accrue } = await remoteTurn();
+    clock.advance(50 * MINUTE);
+    await accrue();
+    await startAgentWait(db, wait, clock.mono(), clock.now());
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.runnerWork)
+        .set({ leaseUntil: 0 })
+        .where(eq(q.t.runnerWork.runId, wait.runId)),
+    );
+    clock.advance(12 * MINUTE);
+    await endAgentWait(db, wait, clock.mono(), clock.now(), 12 * MINUTE);
+    expect(await getWorkItem(db, wait.itemId)).toMatchObject({
+      state: "running",
+      awakeMs: 50 * MINUTE,
+      agentMs: 50 * MINUTE,
+      waitingMs: 12 * MINUTE,
+    });
+    expect((await listJobs(db)).some((job) => job.queue === "item.ask")).toBe(false);
+    await close();
+  });
+
+  test("a lost turn is refunded before the limit is checked", async () => {
+    const { clock, db, close, item, accrue } = await remoteTurn();
+    clock.advance(58 * MINUTE);
+    await accrue();
+    clock.advance(4 * MINUTE);
+    expect(await refundLostTurnAsync(db, item.id, clock.mono(), clock.now(), 40 * MINUTE)).toBe(
+      40 * MINUTE,
+    );
+    expect(await getWorkItem(db, item.id)).toMatchObject({
+      state: "running",
+      awakeMs: 22 * MINUTE,
+      implementMs: 22 * MINUTE,
+    });
+    expect((await listJobs(db)).some((job) => job.queue === "item.ask")).toBe(false);
+    await close();
+  });
+
+  test("a lost turn still over the limit after its refund asks", async () => {
+    const { clock, db, close, item, accrue } = await remoteTurn();
+    clock.advance(58 * MINUTE);
+    await accrue();
+    clock.advance(4 * MINUTE);
+    await refundLostTurnAsync(db, item.id, clock.mono(), clock.now(), MINUTE);
+    expect((await getWorkItem(db, item.id))!.awakeMs).toBe(61 * MINUTE);
+    expect((await listJobs(db)).some((job) => job.queue === "item.ask")).toBe(true);
     await close();
   });
 
