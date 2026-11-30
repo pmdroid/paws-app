@@ -1,7 +1,5 @@
 export { answerer, canAnswer, type AnswerableQuestion, type Answerer } from "./answerers";
-export type { AskTeamInput, QuestionChannel, QuestionOption, TeamAnswer } from "./channel";
-export { createFakeQuestionChannel } from "./fake";
-export type { FakeQuestionChannel } from "./fake";
+export type { QuestionOption } from "./channel";
 export { elicitationBody, handoffNote } from "./note";
 export {
   LINK_ASK_ACTIONS,
@@ -67,7 +65,6 @@ export {
   recordCarriedVisualReviewSteps,
   visualReviewCarriedNote,
   lastVisualReviewFeedbackSteps,
-  markVisualReviewStale,
   markVisualReviewStaleSteps,
   insertVisualReviewSteps,
   openVisualReviewSteps,

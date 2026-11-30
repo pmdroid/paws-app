@@ -4,7 +4,6 @@ import {
   insertVisualReviewRowSteps,
   itemVisualReviewRowsSteps,
   lastVisualReviewFeedbackRowSteps,
-  markVisualReviewRowStale,
   markVisualReviewRowStaleSteps,
   recordVisualReviewAnswerRowSteps,
   visualReviewRoundCountsSteps,
@@ -326,10 +325,6 @@ export function* recordVisualReviewAnswerSteps(q: Q, questionId: string, input: 
 
 export function* markVisualReviewStaleSteps(q: Q, questionId: string) {
   yield* markVisualReviewRowStaleSteps(q, questionId);
-}
-
-export async function markVisualReviewStale(store: Db, questionId: string): Promise<void> {
-  await markVisualReviewRowStale(store, questionId);
 }
 
 export function* acceptedVisualReviewsSteps(q: Q, itemId: string) {

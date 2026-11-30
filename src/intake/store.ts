@@ -95,10 +95,6 @@ export function* readAdoptedParentSteps(
       };
 }
 
-export function listWorkItems(store: Db, delegationId: string): Promise<StoredWorkItem[]> {
-  return store.run((q) => listDelegationItemsSteps(q, delegationId));
-}
-
 export function* insertRunningQueueSteps(
   q: Q,
   input: {
