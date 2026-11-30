@@ -1,5 +1,6 @@
 import { journalCaught } from "../journal";
 import { TIME_STAGES, type TimeStage } from "../contract";
+import { valueRow } from "./agent-settings";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
@@ -14,6 +15,7 @@ type StageDraft = Record<TimeStage, { mode: Mode; minutes: string }>;
 export type TimeLimitDraft = { default: StageDraft };
 export type TimeLimitView = {
   draft: TimeLimitDraft | null;
+  settings?: TimeLimitSettings;
   busy: string | null;
   error: string | null;
   saved: boolean;
@@ -71,6 +73,12 @@ export function timeLimitBody(
   return Object.keys(errors).length ? { errors } : { body };
 }
 
+function stageValue(minutes: number | undefined, configured: boolean): string {
+  if (minutes === undefined) return "";
+  const text = minutes === 0 ? "Not counted" : `${minutes} min`;
+  return configured ? text : `<span class="text-muted-foreground">${text} · default</span>`;
+}
+
 function stageField(scope: string, stage: TimeStage, draft: StageDraft, view: TimeLimitView) {
   const id = `time-${scope}-${stage}`;
   const { mode, minutes } = draft[stage];
@@ -84,11 +92,12 @@ function stageField(scope: string, stage: TimeStage, draft: StageDraft, view: Ti
     mode === "limit"
       ? `<input id="${id}" name="${id}" type="number" min="1" max="${MAX_MINUTES}" step="1" inputmode="numeric" value="${esc(minutes)}" aria-label="${label} minutes"${error ? ` aria-invalid="true" aria-describedby="${id}-error"` : ""}>`
       : "";
-  return `<div class="settings-field"><label for="${id}-mode">${label}</label><div class="row"><select id="${id}-mode" name="${id}-mode">${modes.map(([value, text]) => `<option value="${value}" ${value === mode ? "selected" : ""}>${text}</option>`).join("")}</select>${input}</div><small class="sub">${help}</small>${error ? `<p class="time-limit-error" id="${id}-error" role="alert">${esc(error)}</p>` : ""}</div>`;
+  const shown = stageValue(view.settings?.default[KEY[stage]], view.settings?.configured ?? true);
+  const body = `<div class="row"><select id="${id}-mode" name="${id}-mode" aria-label="${label}">${modes.map(([value, text]) => `<option value="${value}" ${value === mode ? "selected" : ""}>${text}</option>`).join("")}</select>${input}</div><p class="sub">${help}</p>${error ? `<p class="time-limit-error" id="${id}-error" role="alert">${esc(error)}</p>` : ""}`;
+  return valueRow(`${id}-edit`, label, shown, body, Boolean(error));
 }
 
-const intro =
-  '<div class="settings-label"><h2>Time limits</h2><p class="sub">Paws asks whether to continue when a stage passes its limit. A stage that is not counted has no limit.</p></div>';
+const intro = '<div class="settings-label"><h2>Time limits</h2></div>';
 
 export function renderTimeLimitSettings(view: TimeLimitView): string {
   if (view.denied) return "";
@@ -105,9 +114,9 @@ export function renderTimeLimitSettings(view: TimeLimitView): string {
   const fields = TIME_STAGES.map((stage) => stageField("default", stage, draft.default, view)).join(
     "",
   );
-  return `<section class="settings-section">${intro}<form id="time-limit-form" class="col" novalidate>
+  return `<section class="settings-section">${intro}<form id="time-limit-form" class="col" novalidate data-time-limit-values>
     ${fields}
-    ${feedback}<div class="row"><button class="btn" type="submit" ${view.busy ? "disabled" : ""}>Save time limits</button></div></form></section>`;
+    <p class="sub">When a stage passes its limit, Paws asks a person whether to continue.</p>${feedback}<div class="row"><button class="btn" type="submit" ${view.busy ? "disabled" : ""}>Save time limits</button></div></form></section>`;
 }
 
 async function timeLimitRequest(engine: string, body?: unknown): Promise<TimeLimitSettings> {
@@ -161,6 +170,7 @@ export function createTimeLimitSettings(): {
       if (started !== generation) return;
       Object.assign(view, {
         draft: timeLimitDraft(data),
+        settings: data,
         denied: false,
         saved: body !== undefined,
       });
