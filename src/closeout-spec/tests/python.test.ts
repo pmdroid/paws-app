@@ -241,7 +241,9 @@ test("package_roots needs the pytest runner and stays inside the root", () => {
     },
   );
   const inDir = (entries: string) =>
-    parse(`${policy('["pytest"]', `{ runner: pytest, package_roots: ${entries} }`)}    dir: appA\n`);
+    parse(
+      `${policy('["pytest"]', `{ runner: pytest, package_roots: ${entries} }`)}    dir: appA\n`,
+    );
   expect(inDir('["appA", "appA/src/"]')).toMatchObject({ ok: true });
   expect(inDir('["appA/src", "appAB"]')).toEqual({
     ok: false,
