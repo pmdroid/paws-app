@@ -1,17 +1,8 @@
 import { createHash } from "node:crypto";
 import {
-  findingGroupSourcesSteps,
-  getImprovementSteps,
-  improvementBySourceSteps,
-  listFindingGroupsSteps,
   listImprovementProposalsSteps,
-  recordImprovementProposalSteps,
   reviewFindingsByIdsSteps,
-  type Db,
-  type FindingGroup,
-  type Improvement,
   type ImprovementProposal,
-  type ImprovementProposalInput,
   type Q,
   type ReviewFindingRecord,
   type Steps,
@@ -22,42 +13,6 @@ export function dailyFindingKey(
 ): string {
   const digest = createHash("sha256").update(finding.key).digest("hex");
   return `${finding.repository.toLowerCase()}#${finding.id}:${digest}`;
-}
-
-function source(finding: ReviewFindingRecord) {
-  return { kind: "daily_finding", key: dailyFindingKey(finding) } as const;
-}
-
-function findingLine(f: ReviewFindingRecord): string {
-  return `- ${f.repository} ${f.path}${f.lines ? `:${f.lines}` : ""} (${f.severity}, ${f.review}): ${f.text}`;
-}
-
-function dailyProposal(
-  group: Pick<FindingGroup, "title" | "summary" | "scope"> | null,
-  members: readonly ReviewFindingRecord[],
-): ImprovementProposalInput {
-  const lines = members.map(findingLine).join("\n");
-  const first = members[0]!;
-  return {
-    title:
-      (group?.title ?? `${first.path}: ${first.text.split("\n")[0]}`).slice(0, 300) || "Finding",
-    problem: group ? `${group.summary}\n\n## Review findings\n\n${lines}` : lines,
-    proposedChange: group ? `Scope: ${group.scope}` : "",
-    actionStep: "issue",
-    verificationCriterion: "",
-    evidence: members.map((f) => `review_finding:${f.key}`),
-  };
-}
-
-function sameProposal(a: ImprovementProposalInput, b: ImprovementProposalInput): boolean {
-  return (
-    a.title === b.title &&
-    a.problem === b.problem &&
-    a.proposedChange === b.proposedChange &&
-    a.actionStep === b.actionStep &&
-    a.verificationCriterion === b.verificationCriterion &&
-    JSON.stringify(a.evidence) === JSON.stringify(b.evidence)
-  );
 }
 
 function findingKeys(proposals: readonly ImprovementProposal[]) {
@@ -79,142 +34,4 @@ export function* improvementFindingsSteps(
 ): Steps<ReviewFindingRecord[]> {
   const { keys, ids } = findingKeys(yield* listImprovementProposalsSteps(q, improvementId));
   return ownFindings(keys, yield* reviewFindingsByIdsSteps(q, ids));
-}
-
-export type DailyIngestResult = {
-  units: number;
-  created: number;
-  changed: number;
-  attached: number;
-  split: number;
-  remaining: number;
-};
-
-type Unit = { group: FindingGroup | null; members: ReviewFindingRecord[]; acted: boolean };
-
-export async function ingestDailyFindings(
-  store: Db,
-  workspaceId: string,
-  options: { now: number; limit?: number },
-): Promise<DailyIngestResult> {
-  const limit = options.limit ?? 500;
-  const { findings, groups } = await store.run(function* (q) {
-    const inWorkspace = new Set((yield* findingGroupSourcesSteps(q, workspaceId)).map((s) => s.id));
-    const records = yield* reviewFindingsByIdsSteps(q, [...inWorkspace]);
-    return {
-      findings: new Map(records.map((f) => [f.id, f])),
-      groups: yield* listFindingGroupsSteps(q, workspaceId),
-    };
-  });
-  const units: Unit[] = [];
-  const grouped = new Set<number>();
-  for (const group of groups) {
-    const acted = group.status !== "open" || group.action !== null;
-    const members = group.memberIds.flatMap((id) => {
-      const f = findings.get(id);
-      return f && (acted || f.status === "open") ? [f] : [];
-    });
-    if (!members.length) continue;
-    for (const f of members) grouped.add(f.id);
-    units.push({ group, members: members.sort((a, b) => a.id - b.id), acted });
-  }
-  for (const f of findings.values())
-    if (!grouped.has(f.id) && f.status !== "gone")
-      units.push({ group: null, members: [f], acted: f.status !== "open" });
-  const first = (u: Unit) => u.members[0]!.id;
-  units.sort(
-    (a, b) =>
-      Number(b.acted) - Number(a.acted) ||
-      Number(b.group !== null) - Number(a.group !== null) ||
-      first(a) - first(b),
-  );
-  const result: DailyIngestResult = {
-    units: 0,
-    created: 0,
-    changed: 0,
-    attached: 0,
-    split: 0,
-    remaining: 0,
-  };
-  const used = new Set<string>();
-  let written = 0;
-  for (const [index, unit] of units.entries()) {
-    if (written >= limit) {
-      result.remaining = units.length - index;
-      break;
-    }
-    result.units++;
-    if (await ingestUnit(store, workspaceId, unit, used, options.now, result)) written++;
-  }
-  return result;
-}
-
-async function ingestUnit(
-  store: Db,
-  workspaceId: string,
-  unit: Unit,
-  used: Set<string>,
-  now: number,
-  result: DailyIngestResult,
-): Promise<boolean> {
-  const { owners, existing, owned } = await store.run(function* (q) {
-    const found: (Improvement | null)[] = [];
-    for (const f of unit.members)
-      found.push(yield* improvementBySourceSteps(q, workspaceId, source(f)));
-    let open: Improvement | null = null;
-    for (const i of found)
-      if (i !== null && i.reviewState === "needs_review" && !used.has(i.id)) {
-        open = i;
-        break;
-      }
-    return {
-      owners: found,
-      existing: open,
-      owned: open ? yield* improvementFindingsSteps(q, open.id) : [],
-    };
-  });
-  if (owners.some((i) => i !== null && i.id !== existing?.id)) result.split++;
-  const unmapped = unit.members.filter((_, index) => owners[index] === null);
-  if (!existing && !unmapped.length) return false;
-  const members = [...new Map([...owned, ...unmapped].map((f) => [f.id, f])).values()].sort(
-    (a, b) => a.id - b.id,
-  );
-  const proposal = dailyProposal(unit.group, members);
-  let target = existing;
-  let wrote = false;
-  for (const [index, f] of unit.members.entries()) {
-    if (owners[index] !== null) continue;
-    const attachTo = target?.id;
-    const recorded = await store.transaction((q) =>
-      recordImprovementProposalSteps(q, {
-        workspaceId,
-        repository: f.repository,
-        source: source(f),
-        proposal,
-        ...(attachTo ? { attachTo } : {}),
-        now,
-      }),
-    );
-    if (recorded.created) result.created++;
-    else result.attached++;
-    wrote = true;
-    target ??= await store.run((q) => getImprovementSteps(q, recorded.improvementId));
-  }
-  if (!target) return wrote;
-  used.add(target.id);
-  const { id, repository } = target;
-  const latest = (await store.run((q) => listImprovementProposalsSteps(q, id))).at(-1);
-  if (latest && sameProposal(latest, proposal)) return wrote;
-  const recorded = await store.transaction((q) =>
-    recordImprovementProposalSteps(q, {
-      workspaceId,
-      repository,
-      source: latest!.source,
-      proposal,
-      now,
-    }),
-  );
-  if (!recorded.changed) return wrote;
-  result.changed++;
-  return true;
 }

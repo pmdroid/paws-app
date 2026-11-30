@@ -471,10 +471,3 @@ export function* reviewFindingsByIdsSteps(
   );
   return rows.map(mapRow);
 }
-
-export async function reviewFindingsByIds(
-  store: Db,
-  ids: readonly number[],
-): Promise<ReviewFindingRecord[]> {
-  return store.run((q) => reviewFindingsByIdsSteps(q, ids));
-}

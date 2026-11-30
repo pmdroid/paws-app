@@ -243,10 +243,6 @@ export function* improvementsForIssueSteps(q: Q, workspaceId: string, issueId: s
   return rows.map(improvementFromRow);
 }
 
-export async function listImprovements(store: Db, workspaceId: string): Promise<Improvement[]> {
-  return store.run((q) => listImprovementsSteps(q, workspaceId));
-}
-
 export function* listImprovementsSteps(q: Q, workspaceId: string) {
   const { improvement } = q.t;
   const rows = yield* q.all(
