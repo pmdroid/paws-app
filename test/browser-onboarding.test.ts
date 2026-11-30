@@ -3,7 +3,6 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHmac } from "node:crypto";
 import { setupLinkMain, startPaws, type PawsProcess } from "../src/index";
 import { openSecretAt } from "../src/credentials";
 
@@ -180,7 +179,7 @@ const foreignWorkspace = (db: Db) =>
       createdAt: 0,
     }),
   );
-import { checkLinearSignature, readStoredToken, writeStoredToken } from "../src/linear";
+import { readStoredToken, writeStoredToken } from "../src/linear";
 import { createWorkspaceAccess } from "../src/workspace";
 
 async function fixture(setup = false, token = setup) {
@@ -972,17 +971,9 @@ test("the Linear client pair and webhook secret come from the environment or Set
       "LINEAR_CLIENT_ID is set in the environment, but the client secret comes from Settings",
     );
     expect(mismatched.error).not.toContain("marker");
-    const rawBody = Buffer.from("{}");
-    const signature = createHmac("sha256", "env-webhook-marker").update(rawBody).digest("hex");
     const resolved = await resolveLinearClient(scene.db, dir, {});
-    expect(
-      checkLinearSignature({
-        signature,
-        secret: resolved.webhookSecret,
-        rawBody,
-        timestampMs: Date.now(),
-      }),
-    ).toEqual({ ok: false, reason: "bad_signature" });
+    expect(resolved.webhookSecret).toBeTruthy();
+    expect(resolved.webhookSecret).not.toBe("env-webhook-marker");
   } finally {
     await scene.close();
   }

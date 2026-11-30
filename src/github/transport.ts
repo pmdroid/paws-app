@@ -78,14 +78,6 @@ export function pushOutageCause(error: unknown): PushOutageError | null {
   return null;
 }
 
-export function hasGitTransportCause(error: unknown): boolean {
-  for (let current = error, depth = 0; current instanceof Error && depth < 4; depth++) {
-    if (current instanceof GitTransportError) return true;
-    current = current.cause;
-  }
-  return false;
-}
-
 export function retryGitTransport(
   gitExec: GitExec,
   sleep: (ms: number) => Promise<void> = wait,

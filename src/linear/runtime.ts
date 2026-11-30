@@ -4,7 +4,6 @@ import {
   createLinearImprovementIssueLookup,
   type ImprovementLinear,
 } from "./improvement-issues";
-import { join } from "node:path";
 import { IN_FLIGHT_ITEM_STATES, type LinearCommand } from "../core";
 import { sessionHasItemInStates, type Db } from "../db";
 import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
@@ -69,10 +68,6 @@ export type OpenLinear = {
   usage(): Promise<LinearUsage>;
   start(): Promise<LinearRunning>;
 };
-
-export function linearTokenPath(secretsDir: string): string {
-  return join(secretsDir, "linear-oauth.json");
-}
 
 /**
  * Build the inbox and tracker. Call `start` to poll Linear.
