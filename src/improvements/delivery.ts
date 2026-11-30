@@ -8,6 +8,7 @@ import {
   listRetroEvidenceSteps,
   listRetroItemsSteps,
   listWorkspaceRepositoriesSteps,
+  markReviewFindingFiledSteps,
   reserveImprovementDeliveryRemoteSteps,
   settleImprovementDeliverySteps,
   workspaceMemberSteps,
@@ -19,6 +20,7 @@ import {
   type Steps,
 } from "../db";
 import { journalCaught } from "../journal";
+import { improvementFindingsSteps } from "./daily";
 import { parseRetroEvidenceRef } from "./evidence-ref";
 
 export type DeliveryFailure = {
@@ -63,6 +65,7 @@ export const IMPROVEMENT_DELIVERY_LIMITS = {
 } as const;
 
 export const IMPROVEMENT_ISSUE_LABELS = {
+  daily_finding: "review finding",
   retro_item: "paws retro",
 } as const;
 
@@ -85,7 +88,7 @@ export const improvementIssueMarker = (improvement: Improvement) =>
 type FrozenContent = {
   proposalVersion: number;
   repository: string;
-  sourceKind: "retro_item";
+  sourceKind: "daily_finding" | "retro_item";
   sourceKeys: string[];
   title: string;
   problem: string;
@@ -114,6 +117,18 @@ function codeSpan(text: string): string {
 }
 
 function* evidenceLines(q: Q, improvement: Improvement, content: FrozenContent): Steps<string[]> {
+  if (content.sourceKind === "daily_finding") {
+    const frozen = new Set(content.evidence);
+    const findings = (yield* improvementFindingsSteps(q, improvement.id)).filter((f) =>
+      frozen.has(`review_finding:${f.key}`),
+    );
+    return [
+      `${content.evidence.length} review finding${content.evidence.length === 1 ? "" : "s"}:`,
+      ...findings
+        .slice(0, 20)
+        .map((f) => `- ${codeSpan(`${f.path}${f.lines ? `:${f.lines}` : ""}`)} (${f.severity})`),
+    ];
+  }
   const counts = new Map<string, number>();
   const byRetro = new Map<string, Map<string, string>>();
   for (const ref of content.evidence) {
@@ -213,6 +228,17 @@ async function mapped(store: Db, improvement: Improvement, teamId: string | null
   );
 }
 
+function* markSourcesFiledSteps(q: Q, improvement: Improvement, identifier: string, now: number) {
+  for (const finding of yield* improvementFindingsSteps(q, improvement.id))
+    if (finding.status === "open")
+      yield* markReviewFindingFiledSteps(q, {
+        key: finding.key,
+        issue: identifier,
+        by: improvement.reviewedBy,
+        now,
+      });
+}
+
 async function deliverOne(
   ctx: Context,
   linear: ImprovementDeliveryLinear | null,
@@ -244,7 +270,7 @@ async function deliverOne(
   const succeed = async (remote: { id: string; identifier?: string; url?: string | null }) => {
     const now = ctx.now();
     await store.transaction(function* (q) {
-      yield* q.transaction((tx) =>
+      const settled = yield* q.transaction((tx) =>
         settleImprovementDeliverySteps(tx, {
           ...base,
           outcome: "succeeded",
@@ -256,6 +282,8 @@ async function deliverOne(
           now,
         }),
       );
+      if (settled && remote.identifier && claimed.operation !== "evidence_comment")
+        yield* markSourcesFiledSteps(q, improvement, remote.identifier, now);
     });
   };
   const settle = (settlement: Parameters<typeof settleImprovementDeliverySteps>[1]) =>
@@ -292,8 +320,6 @@ async function deliverOne(
 
   if (improvement.reviewState !== "accepted")
     return block("conflict", "The improvement is no longer accepted.");
-  if (content.sourceKind !== undefined && content.sourceKind !== "retro_item")
-    return block("conflict", "Paws no longer files daily findings from Improvements.");
   if (!linear)
     return block("workspace", "Linear is not connected for this improvement's workspace.");
 

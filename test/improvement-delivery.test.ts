@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   beginRetroCollection,
   cancelImprovementEvidenceComment,
@@ -7,11 +7,14 @@ import {
   createRetro,
   decideImprovement,
   getImprovement,
+  insertQueuedItem,
   listImprovementDeliveries,
   listImprovementDeliveryAttempts,
+  listReviewFindings,
   putWorkspaceUser,
   recordImprovementProposal,
   recordRetroEvidence,
+  recordReviewFindings,
   repairImprovementDestination,
   requeueImprovementDelivery,
   reserveImprovementDeliveryRemote,
@@ -20,6 +23,7 @@ import {
   type ImprovementActionStep,
 } from "../src/db";
 import {
+  dailyFindingKey,
   deliverImprovements,
   improvementCommentUuid,
   improvementIssueMarker,
@@ -271,43 +275,99 @@ describe("improvement delivery", () => {
     expect([...w.linear.issues.values()].every((issue) => !issue.delegated)).toBe(true);
   });
 
-  test("a daily finding delivery queued before the removal is refused and files nothing", async () => {
+  test("a daily finding files as a review finding and its source findings carry the issue", async () => {
     const w = await world();
-    const source = { kind: "daily_finding", key: "acme/app#1:abc" } as const;
-    const { improvementId } = await recordImprovementProposal(w.db, {
-      workspaceId: "ws",
+    await insertQueuedItem(w.db, { id: "item-a", sessionKey: "s", now: 1 });
+    await recordReviewFindings(w.db, {
+      itemId: "item-a",
       repository: REPO,
-      source,
-      proposal: { ...proposal("issue"), evidence: ["review_finding:src/a.ts:1"] },
-      now: w.now(),
+      head: "a".repeat(40),
+      seenAt: 2,
+      reviewed: [],
+      findings: ["src/a.ts:1", "src/b.ts:2"].map((location) => ({
+        review: "independent",
+        severity: "P2" as const,
+        location,
+        text: `Problem at ${location}`,
+        bugClass: "timing",
+        why: "pre-existing" as const,
+      })),
     });
-    const decided = await decideImprovement(w.db, {
+    const findings = (await listReviewFindings(w.db)).sort((x, y) => x.id - y.id);
+    let improvementId = "";
+    for (const finding of findings)
+      improvementId = (
+        await recordImprovementProposal(w.db, {
+          workspaceId: "ws",
+          repository: REPO,
+          source: { kind: "daily_finding", key: dailyFindingKey(finding) },
+          proposal: {
+            title: "Shared fix",
+            problem: "Two findings",
+            proposedChange: "Scope: src",
+            actionStep: "issue",
+            verificationCriterion: "",
+            evidence: findings.map((f) => `review_finding:${f.key}`),
+          },
+          ...(improvementId ? { attachTo: improvementId } : {}),
+          now: 3,
+        })
+      ).improvementId;
+    await decideImprovement(w.db, {
       improvementId,
       expectedVersion: 1,
-      review: { kind: "accept", proposalVersion: 1, intent: { kind: "create", teamId: "team-a" } },
+      review: {
+        kind: "accept",
+        proposalVersion: findings.length,
+        intent: { kind: "create", teamId: "team-a" },
+      },
       actor: "user-ada",
-      now: w.now(),
+      now: 4,
       content: {
-        proposalVersion: 1,
+        proposalVersion: findings.length,
         repository: REPO,
         sourceKind: "daily_finding",
-        sourceKeys: [source.key],
-        title: "Daily finding",
-        problem: "Problem at src/a.ts:1",
-        proposedChange: "",
+        sourceKeys: findings.map(dailyFindingKey),
+        title: "Shared fix",
+        problem: "Two findings",
+        proposedChange: "Scope: src",
         actionStep: "issue",
-        verificationCriterion: "Gone.",
-        evidence: ["review_finding:src/a.ts:1"],
+        verificationCriterion: "Both findings are gone from the next review.",
+        evidence: findings.map((f) => `review_finding:${f.key}`),
       },
     });
-    expect(decided.ok).toBe(true);
+    // Marking the source findings fails once: the delivery's success rolls back with it,
+    // and the next claim reconciles the same issue and files both findings together.
+    await seed(
+      w.db,
+      (q) =>
+        q.orm.execute(
+          sql`CREATE FUNCTION fail_filing() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'disk full'; END $$ LANGUAGE plpgsql`,
+        ),
+      (q) =>
+        q.orm.execute(
+          sql`CREATE TRIGGER fail_filing BEFORE UPDATE ON review_finding FOR EACH ROW EXECUTE FUNCTION fail_filing()`,
+        ),
+    );
     await w.run();
-    expect(await delivery(w, improvementId)).toMatchObject({
-      blocked: "conflict",
-      error: "Paws no longer files daily findings from Improvements.",
-    });
-    expect(w.linear.calls.filter((c) => c.method === "createIssue")).toEqual([]);
+    expect((await delivery(w, improvementId)).state).toBe("claimed");
     expect((await getImprovement(w.db, improvementId))!.issue).toBeNull();
+    expect((await listReviewFindings(w.db)).map((f) => f.status)).toEqual(["open", "open"]);
+    await seed(w.db, (q) => q.orm.execute(sql`DROP TRIGGER fail_filing ON review_finding`));
+    w.advance(10 * MINUTE);
+    await w.run();
+    expect((await delivery(w, improvementId)).state).toBe("succeeded");
+    expect(w.linear.created).toHaveLength(1);
+    const created = w.linear.created[0]!;
+    expect(created.label).toBe("review finding");
+    expect(created.description).toContain("**Source:** Daily review findings");
+    expect(created.description).not.toContain("Weekly retro");
+    expect(created.description).toContain("2 review findings");
+    const identifier = (await getImprovement(w.db, improvementId))!.issue!.identifier;
+    expect((await listReviewFindings(w.db)).map((f) => [f.status, f.filedIssue])).toEqual([
+      ["filed", identifier],
+      ["filed", identifier],
+    ]);
   });
 
   test("the issue UUID is reserved before the request and a lost response reconciles it", async () => {
