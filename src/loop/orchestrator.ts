@@ -43,7 +43,7 @@ import {
   insertRunProfileIfMissingSteps,
   saveAdmissionLabelsSteps,
   saveRunProfileSteps,
-  pinRunCheckoutSteps,
+  getRunCheckoutSteps,
   getLinearSessionGenerationSteps,
   getPullRequestDraftSteps,
   getTaskClassificationSteps,
@@ -12473,17 +12473,14 @@ export class Orchestrator {
 
   /**
    * What the item's current run leaves out of its checkouts: `agent` for the agent's worktree and
-   * snapshot, `checks` for Closeout and review. A new run leaves nothing out; a run that pinned
-   * exclusions before keeps them.
+   * snapshot, `checks` for Closeout and review. A run leaves nothing out unless it stored
+   * exclusions before.
    */
   private runCheckout(item: WorkItemRecord): Promise<RunCheckout> {
-    return this.store.transaction((q) => this.runCheckoutSteps(q, item));
-  }
-
-  private *runCheckoutSteps(q: Q, item: WorkItemRecord): Steps<RunCheckout> {
-    const resolve = (): RunCheckout => ({ agent: [], checks: [] });
-    const runId = (yield* getWorkItemSteps(q, item.id))?.currentRunId ?? null;
-    return runId === null ? resolve() : yield* pinRunCheckoutSteps(q, runId, resolve);
+    return this.store.run(function* (q) {
+      const runId = (yield* getWorkItemSteps(q, item.id))?.currentRunId ?? null;
+      return runId === null ? { agent: [], checks: [] } : yield* getRunCheckoutSteps(q, runId);
+    });
   }
 
   private closeoutHome(item: WorkItemRecord) {

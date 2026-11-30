@@ -4,12 +4,12 @@ import type { GitCommitPolicy } from "../src/core";
 import {
   claimRunSteps,
   getItemRunCommitPolicySteps,
+  getRunCheckoutSteps,
   getRunSteps,
   insertRunSteps,
   listRunsSteps,
   listWaitingProfileRunsSteps,
   markRunSteps,
-  pinRunCheckoutSteps,
   releaseRunCapacitySteps,
   runOwnerSteps,
   saveRunCommitPolicySteps,
@@ -82,7 +82,7 @@ describePglite((open) => {
     }
   });
 
-  test("a run pins its commit policy and checkout once", async () => {
+  test("a run pins its commit policy once", async () => {
     const { db, close } = await open();
     try {
       await insertWorkItem(db, "item");
@@ -93,21 +93,38 @@ describePglite((open) => {
       await expect(
         db.run((q) => saveRunCommitPolicySteps(q, run.id, { ...POLICY, credit: {} } as never)),
       ).rejects.toThrow("Run attribution snapshot cannot change");
-
-      let resolved = 0;
-      const resolve = () => ({ agent: [`a${(resolved += 1)}`], checks: [] });
-      const pinned = await db.run((q) => pinRunCheckoutSteps(q, run.id, resolve));
-      expect(await db.run((q) => pinRunCheckoutSteps(q, run.id, resolve))).toEqual(pinned);
-      expect(pinned).toEqual({ agent: ["a1"], checks: [] });
       expect((await db.run((q) => getRunSteps(q, run.id)))!.checkpoint).toEqual({
         phase: "running",
         commitPolicy: POLICY,
-        checkout: pinned,
       });
-      expect(await db.run((q) => pinRunCheckoutSteps(q, "missing", resolve))).toEqual({
-        agent: ["a2"],
+    } finally {
+      await close();
+    }
+  });
+
+  test("a run's checkout is what a legacy run stored, else nothing, and reading it writes nothing", async () => {
+    const { db, close } = await open();
+    try {
+      await insertWorkItem(db, "item");
+      const stored = { agent: ["secrets/"], checks: ["fixtures/large/"] };
+      const legacy = await db.run((q) =>
+        insertRunSteps(q, {
+          itemId: "item",
+          now: 1,
+          checkpoint: { phase: "running", checkout: stored },
+        }),
+      );
+      const fresh = await db.run((q) => insertRunSteps(q, { itemId: "item", now: 2 }));
+      expect(await db.run((q) => getRunCheckoutSteps(q, legacy.id))).toEqual(stored);
+      expect(await db.run((q) => getRunCheckoutSteps(q, fresh.id))).toEqual({
+        agent: [],
         checks: [],
       });
+      expect(await db.run((q) => getRunCheckoutSteps(q, "missing"))).toEqual({
+        agent: [],
+        checks: [],
+      });
+      expect((await db.run((q) => getRunSteps(q, fresh.id)))!.checkpoint).toBeNull();
     } finally {
       await close();
     }

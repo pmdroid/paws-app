@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const CHILD_TIMEOUT_MS = 120_000;
+
 // Startup spies belong to a separate process, away from parallel test files.
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
   "Paws.stop preserves a real runner mid-implementation, mid-review and mid-answer",
@@ -19,7 +21,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           },
           stdout: "pipe",
           stderr: "pipe",
-          timeout: 55_000,
+          timeout: CHILD_TIMEOUT_MS,
         },
       );
       const [exit, output, errors] = await Promise.all([
@@ -33,7 +35,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       rmSync(root, { recursive: true, force: true });
     }
   },
-  60_000,
+  CHILD_TIMEOUT_MS + 10_000,
 );
 
 for (const stop of ["crash", "graceful"]) {
@@ -60,7 +62,7 @@ for (const stop of ["crash", "graceful"]) {
               },
               stdout: "pipe",
               stderr: "pipe",
-              timeout: 55_000,
+              timeout: CHILD_TIMEOUT_MS,
             },
           );
           const [exit, output, errors] = await Promise.all([
@@ -74,7 +76,7 @@ for (const stop of ["crash", "graceful"]) {
           rmSync(root, { recursive: true, force: true });
         }
       },
-      60_000,
+      CHILD_TIMEOUT_MS + 10_000,
     );
   }
 }

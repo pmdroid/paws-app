@@ -166,7 +166,7 @@ export async function acceptGitHubDelivery(
   const accepted = await store.transaction(function* (q) {
     if (!(yield* recordGitHubDeliverySteps(q, delivery, now))) return null;
     const review = yield* recordReviewDeliverySteps(q, delivery.event, body, now, wait);
-    const comment = recordComment ? yield* q.transaction(recordComment) : null;
+    const comment = recordComment ? yield* recordComment(q) : null;
     const moved = mainMove(delivery.event, body);
     const swept = moved ? yield* mainMovedSteps(q, { ...moved, now }) : false;
     const outside = pushed ? yield* outsidePushSteps(q, pushed, appLogin, now) : null;
@@ -334,9 +334,7 @@ function* enqueueVerifiedMergeSteps(q: Q, input: VerifiedMerge) {
   const suffix = input.reverifyJobId === undefined ? "" : `:reverify:${input.reverifyJobId}`;
   const jobKey = `merge:${input.itemId}:${input.head}${suffix}`;
   const payload = { itemId: input.itemId, summary: input.summary, head: input.head };
-  return yield* q.transaction((tx) =>
-    reenqueueJobSteps(tx, { queue: JOB_KIND.merge, jobKey, payload, now: input.now }),
-  );
+  return yield* reenqueueJobSteps(q, { queue: JOB_KIND.merge, jobKey, payload, now: input.now });
 }
 
 export async function enqueueVerifiedMerge(store: Db, input: VerifiedMerge): Promise<number> {
@@ -359,7 +357,7 @@ function* applyCloseoutAcceptanceSteps(q: Q, itemId: string, expected: Verificat
   )
     return false;
   if (current.state === "verifying")
-    yield* q.transaction((tx) => applyWorkItemEventSteps(tx, current.id, "closeout_accepted"));
+    yield* applyWorkItemEventSteps(q, current.id, "closeout_accepted");
   return true;
 }
 
