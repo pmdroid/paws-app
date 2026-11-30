@@ -13,11 +13,10 @@ import {
   recordRunnerHostStatus,
   syncSteps,
   type Db,
-  type PgDb,
 } from "../src/db";
 import { tempStore } from "./pglite";
 
-const exec = (db: Db, query: SQL) => (db as PgDb).orm.execute(query);
+const exec = (db: Db, query: SQL) => db.orm.execute(query);
 type Rows = Record<string, unknown>[];
 const one = async (db: Db, query: SQL) => {
   const result = (await exec(db, query)) as Rows | { rows: Rows };

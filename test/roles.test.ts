@@ -101,7 +101,7 @@ describe("roles", () => {
     const controller = new AbortController();
     const start = (db: typeof first, id: string, role: InstanceRole) =>
       startLoops({
-        db,
+        store: db,
         instanceId: id,
         role,
         signal: controller.signal,
@@ -149,7 +149,7 @@ describe("roles", () => {
     const run = async (role: InstanceRole) => {
       const controller = new AbortController();
       const loops = await startLoops({
-        db: first,
+        store: first,
         instanceId: self.id,
         role,
         signal: controller.signal,
@@ -328,7 +328,7 @@ describe("roles", () => {
     const run = async (role: InstanceRole) => {
       const controller = new AbortController();
       const loops = await startLoops({
-        db,
+        store: db,
         instanceId: `01JACME${role.toUpperCase()}`,
         role,
         signal: controller.signal,

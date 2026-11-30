@@ -17,7 +17,6 @@ import {
   putWorkspaceUser,
   syncSteps,
   type Db,
-  type PgDb,
 } from "../src/db";
 import { createFakeGitHub } from "../src/github";
 import {
@@ -274,7 +273,7 @@ function signed(body: Record<string, unknown>, delivery: string): Request {
 /** One online runner owned by `ownerId`, with both agents signed in. */
 type Rows = Record<string, unknown>[];
 const rows = async (db: Db, query: SQL) => {
-  const result = (await (db as PgDb).orm.execute(query)) as Rows | { rows: Rows };
+  const result = (await db.orm.execute(query)) as Rows | { rows: Rows };
   return Array.isArray(result) ? result : result.rows;
 };
 

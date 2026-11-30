@@ -26,7 +26,6 @@ import {
   syncSteps,
   openPawsStore,
   type Db,
-  type PgDb,
   type Q,
 } from "../src/db";
 import { tempHome } from "./helpers";
@@ -69,7 +68,7 @@ async function runningTask(db: Db) {
 }
 
 async function breakOutbox(db: Db): Promise<void> {
-  const { orm } = db as PgDb;
+  const { orm } = db;
   await orm.execute(
     sql`CREATE FUNCTION injected_fault() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected fault'; END $$ LANGUAGE plpgsql`,
   );

@@ -8,7 +8,6 @@ import {
   type WorkspaceMember,
   putWorkspaceUser,
   workspaceMember,
-  type PgDb,
 } from "../../src/db";
 import type { HealthReport } from "../../src/server";
 import { startPaws } from "../../src/index";
@@ -312,7 +311,7 @@ try {
       },
     );
     let failedRoute;
-    const alter = (statement: string) => (paws.store as PgDb).orm.execute(sql.raw(statement));
+    const alter = (statement: string) => paws.store.orm.execute(sql.raw(statement));
     await alter("ALTER TABLE work_item RENAME TO runtime_fault_item");
     try {
       failedRoute = await read("/api/issues", undefined, undefined, callback.cookie!.split(";")[0]);

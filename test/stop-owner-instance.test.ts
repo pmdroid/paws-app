@@ -54,7 +54,7 @@ async function paws(url: string, root: string, name: string, poll = true) {
     store: db,
     jobs: new JobLoop(db, clock),
     clock,
-    outbox: new OutboxDispatcher(raw, clock, { store: db }),
+    outbox: new OutboxDispatcher(db, clock),
     pawsRoot: join(root, name),
     home: join(root, name),
     instanceId: self.id,
@@ -214,12 +214,12 @@ test("a queued stop forwards to the run's owner through the store the orchestrat
     now: Date.now(),
   });
   bindInstance(db, self.id);
-  const jobs = new JobLoop(raw, clock, { store: db });
+  const jobs = new JobLoop(db, clock);
   const orchestrator = new Orchestrator({
     store: db,
     jobs,
     clock,
-    outbox: new OutboxDispatcher(raw, clock, { store: db }),
+    outbox: new OutboxDispatcher(db, clock),
     pawsRoot: join(root, "store"),
     home: join(root, "store"),
     instanceId: self.id,

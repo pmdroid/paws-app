@@ -21,7 +21,6 @@ import {
   recordReviewFindings,
   saveCheckpoint,
   type Db,
-  type PgDb,
 } from "../src/db";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -31,7 +30,7 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-const execute = (db: Db, query: SQL) => (db as PgDb).orm.execute(query);
+const execute = (db: Db, query: SQL) => db.orm.execute(query);
 
 const contextRows = async (db: Db) =>
   (

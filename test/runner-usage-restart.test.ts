@@ -23,7 +23,6 @@ import {
   recordLinearInstallation,
   resumeUsagePauseNow,
   syncWorkspaceMember,
-  type PgDb,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
@@ -187,7 +186,7 @@ async function usageLimitScenario(
   const { db, close } = await tempStore();
   type Rows = Record<string, unknown>[];
   const rows = async (query: SQL) => {
-    const result = (await (db as PgDb).orm.execute(query)) as Rows | { rows: Rows };
+    const result = (await db.orm.execute(query)) as Rows | { rows: Rows };
     return Array.isArray(result) ? result : result.rows;
   };
   const exec = rows;

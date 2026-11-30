@@ -7,7 +7,6 @@ import {
   enqueueOutbox,
   getJob,
   getOutboxSteps,
-  type PgDb,
 } from "../src/db";
 import { tempStore } from "./pglite";
 
@@ -42,7 +41,7 @@ describe("job and outbox", () => {
     });
     expect((await claimNextJob(db, { workerId: "test" }))?.id).toBe(id);
     const invalid = sql`INSERT INTO job (queue, payload, run_at, created_at) VALUES ('q', '{', 0, 0)`;
-    await expect(Promise.resolve((db as PgDb).orm.execute(invalid))).rejects.toThrow();
+    await expect(Promise.resolve(db.orm.execute(invalid))).rejects.toThrow();
   });
 
   test("enqueueOutbox round-trips, rejects a duplicate key, and dispatch marks it sent", async () => {

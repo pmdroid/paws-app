@@ -20,7 +20,6 @@ import {
   recordLinearInstallation,
   syncSteps,
   type Db,
-  type PgDb,
   type Q,
 } from "../../src/db";
 import { JOB_KIND, type WorkItemState } from "../../src/core";
@@ -150,7 +149,7 @@ const insertWorkspace = (db: Db) =>
       }),
     ),
   );
-const execute = (db: Db, query: SQL) => (db as PgDb).orm.execute(query);
+const execute = (db: Db, query: SQL) => db.orm.execute(query);
 const failedWith = (pattern: RegExp) => (error: unknown) => {
   assert.match(`${String(error)} ${String((error as Error).cause)}`, pattern);
   return true;

@@ -1,5 +1,5 @@
 import { and, eq, lte, sql } from "drizzle-orm";
-import type { Db, PgDb } from "./db";
+import type { Db } from "./db";
 import * as pg from "./schema-pg";
 import { ulid } from "./ulid";
 
@@ -29,17 +29,16 @@ function admits(row: LinearBudgetRow | undefined, inFlight: number, spend: Spend
 }
 
 export function linearBudgetStore(db: Db, workspace: string) {
-  const pgDb = db as PgDb;
   return {
     read(): Promise<LinearBudgetRow | null> {
-      return pgDb.orm
+      return db.orm
         .select(pgColumns)
         .from(pg.linearRequestBudget)
         .where(eq(pg.linearRequestBudget.workspace, workspace))
         .then((rows) => rows[0] ?? null);
     },
     spend(spend: Spend): Promise<string | null> {
-      return pgDb.orm.transaction(async (tx) => {
+      return db.orm.transaction(async (tx) => {
         const t = pg.linearRequestBudget;
         const r = pg.linearRequestReservation;
         await tx
@@ -69,7 +68,7 @@ export function linearBudgetStore(db: Db, workspace: string) {
       });
     },
     release(id: string, now: number, windowMs: number, counted: boolean): Promise<void> {
-      return pgDb.orm.transaction(async (tx) => {
+      return db.orm.transaction(async (tx) => {
         const t = pg.linearRequestBudget;
         await tx.delete(pg.linearRequestReservation).where(eq(pg.linearRequestReservation.id, id));
         if (!counted)
@@ -97,7 +96,7 @@ export function linearBudgetStore(db: Db, workspace: string) {
         current === null
           ? null
           : sql`(${t.windowStart} + ${windowMs} <= ${now} OR ${t.windowStart} < ${current.startMs})`;
-      return pgDb.orm
+      return db.orm
         .insert(t)
         .values(values)
         .onConflictDoUpdate({
@@ -116,7 +115,7 @@ export function linearBudgetStore(db: Db, workspace: string) {
     hold(now: number, untilMs: number): Promise<void> {
       const values = { workspace, windowStart: now, spent: 0, holdUntil: untilMs };
       const t = pg.linearRequestBudget;
-      return pgDb.orm
+      return db.orm
         .insert(t)
         .values(values)
         .onConflictDoUpdate({
