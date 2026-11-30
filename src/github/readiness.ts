@@ -5,6 +5,7 @@ import {
   type GitHubCredentialInput,
   type GitHubTokenProvider,
 } from "./auth";
+import { githubCaller } from "./call-metrics";
 import { repoApiPath } from "./client";
 import type { CiCheck, CiCheckState, GitHubClient } from "./types";
 
@@ -243,7 +244,11 @@ export async function waitForMergeReadiness(input: ReadinessInput): Promise<Read
  * (required on the base branch, or reported on the base branch's head) has
  * reported on `head`, and every reported check finished with SUCCESS.
  */
-export async function readMergeReadiness(input: ReadinessInput): Promise<Readiness> {
+export function readMergeReadiness(input: ReadinessInput): Promise<Readiness> {
+  return githubCaller("checks", () => readReadiness(input));
+}
+
+async function readReadiness(input: ReadinessInput): Promise<Readiness> {
   try {
     const token = await input.token();
     const allChecks: Check[] = [];

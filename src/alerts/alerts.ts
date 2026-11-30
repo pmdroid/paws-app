@@ -17,6 +17,7 @@ import {
   type MergeStallFacts,
   type FailureOccurrence,
   type MergedPaths,
+  type MetricMinuteRow,
   type OrphanedBlockerRow,
   type PinnedRunnerBacklog,
   type QuotaExhaustionFacts,
@@ -47,6 +48,7 @@ export const MERGE_STALL_CRITICAL_MS = 2 * 60 * MINUTE_MS;
 export const SHARED_CAUSE_WINDOW_MS = 10 * MINUTE_MS;
 export const SHARED_CAUSE_QUIET_MS = 30 * MINUTE_MS;
 const QUOTA_CRITICAL_MS = 24 * 60 * MINUTE_MS;
+export const GITHUB_BUDGET_LOW_FRACTION = 0.1;
 
 export type AlertSeverity = "critical" | "warning" | "info";
 
@@ -260,6 +262,46 @@ function utcWhen(at: number): string {
   return `${day!.slice(0, 3)} ${Number(date)} ${month} ${time!.slice(0, 5)} UTC`;
 }
 
+export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): Alert[] {
+  const budgets = new Map<string, Record<string, number> & { labels: Record<string, string> }>();
+  const callers = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.labels.installation ?? "app", row.labels.resource ?? "core"]);
+    if (row.name === "github.call") {
+      const counts = callers.get(key) ?? new Map<string, number>();
+      const caller = row.labels.caller ?? "other";
+      callers.set(key, counts.set(caller, (counts.get(caller) ?? 0) + row.count));
+    } else if (row.gauge !== null) {
+      const budget = { ...budgets.get(key), [row.name]: row.gauge };
+      budgets.set(key, Object.assign(budget, { minute: row.minute, labels: row.labels }));
+    }
+  }
+  return [...budgets.values()].flatMap((budget) => {
+    const remaining = budget["github.rate_remaining"];
+    const limit = budget["github.rate_limit"];
+    const reset = budget["github.rate_reset"];
+    if (remaining === undefined || !limit || remaining >= limit * GITHUB_BUDGET_LOW_FRACTION)
+      return [];
+    if (reset !== undefined && reset <= now) return [];
+    const installation = budget.labels.installation ?? "app";
+    const resource = budget.labels.resource ?? "core";
+    const top = [...(callers.get(JSON.stringify([installation, resource])) ?? [])]
+      .sort(([a, left], [b, right]) => right - left || a.localeCompare(b))
+      .slice(0, 3)
+      .map(([caller, count]) => `${caller} (${count})`);
+    return [
+      {
+        id: `github_budget_low:${installation}:${resource}`,
+        severity: remaining === 0 ? "critical" : "warning",
+        title: `GitHub ${resource} budget for installation ${installation} is at ${remaining} of ${limit}${reset === undefined ? "" : ` until ${utcWhen(reset)}`}`,
+        detail: `Top GitHub callers in the last hour: ${top.length > 0 ? top.join(", ") : "none recorded"}.`,
+        since: budget.minute ?? now,
+        count: remaining,
+      },
+    ];
+  });
+}
+
 type AgentRoles = { reviewer: { agent: string }; reviewerFallback?: unknown };
 
 export function agentQuotaExhausted(
@@ -442,6 +484,13 @@ export async function readAlerts(
   const metrics = await db.run((q) =>
     metricMinutesSteps(q, { names: ["http.request"], from, to: now + MINUTE_MS }),
   );
+  const github = await db.run((q) =>
+    metricMinutesSteps(q, {
+      names: ["github.call", "github.rate_remaining", "github.rate_limit", "github.rate_reset"],
+      from: Math.floor((now - 60 * MINUTE_MS) / MINUTE_MS) * MINUTE_MS,
+      to: now + MINUTE_MS,
+    }),
+  );
   const facts = await db.run((q) =>
     alertFactsSteps(q, now, {
       jobs: now - REPEATED_FAILURE_WINDOW_MS,
@@ -471,6 +520,7 @@ export async function readAlerts(
     : [];
   return [
     ...runnerHttp4xx(metrics),
+    ...githubBudgetLow(github, now),
     ...repeatedFailures(facts.jobs),
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),

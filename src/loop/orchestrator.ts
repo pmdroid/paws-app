@@ -522,6 +522,7 @@ import {
   type GitHubTokenProvider,
   type PullMergeable,
   type PullCi,
+  githubCaller,
 } from "../github";
 import {
   asksForFreshStart,
@@ -2738,7 +2739,7 @@ export class Orchestrator {
     await this.runLeasedJob(job, context, async () => {
       try {
         await this.runOwnedJob(job.payload, async () => {
-          const step = await this.merge(job.payload, job.id);
+          const step = await githubCaller("merge", () => this.merge(job.payload, job.id));
           if (step.kind === "wait") onWait(step);
           else await this.settleMerge(job.payload, step);
         });
@@ -4847,7 +4848,9 @@ export class Orchestrator {
       await this.flush();
     if (!options.decide && (await this.openVisualReviewCheck(item, worktree, base, head)))
       await this.flush();
-    const ci = options.decide ? null : await this.recheckCi(item, worktree, head);
+    const ci = options.decide
+      ? null
+      : await githubCaller("ci-recheck", () => this.recheckCi(item, worktree, head));
     if (ci?.kind === "ci-failed" && (await this.sendBackForCi(item, head, ci.checks))) {
       await this.flush();
       return;

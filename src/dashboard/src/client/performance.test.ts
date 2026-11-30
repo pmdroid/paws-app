@@ -85,8 +85,8 @@ test("renders every section from fixture data, refetches on a new range and show
     for (const name of ["work", "responsiveness", "queues", "services"])
       expect(root.querySelector(`[data-perf-section="${name}"]`)).not.toBeNull();
     expect(root.querySelectorAll("[data-perf-tile]").length).toBe(4);
-    expect(root.querySelectorAll("[data-perf-chart]").length).toBe(3);
-    expect(root.querySelectorAll("[data-perf-chart] details").length).toBe(3);
+    expect(root.querySelectorAll("[data-perf-chart]").length).toBe(4);
+    expect(root.querySelectorAll("[data-perf-chart] details").length).toBe(4);
     const stageRows = [...root.querySelectorAll('[data-perf-section="work"] tr')];
     expect(stageRows.find((row) => row.textContent?.startsWith("Waiting"))?.textContent).toBe(
       "Waiting for a person0 ms",

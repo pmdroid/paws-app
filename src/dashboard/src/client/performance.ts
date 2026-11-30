@@ -138,11 +138,11 @@ function groups(series: Series[], label: string): Map<string, Series[]> {
   return Map.groupBy(series, (entry) => entry.labels[label] ?? "other");
 }
 
-function timeline(series: Series[], value: (point: Point) => number | null) {
+function timeline(series: Series[], value: (point: Point) => number | null, pick = Math.max) {
   const byTime = new Map<number, number>();
   for (const point of series.flatMap((entry) => entry.points)) {
     const next = value(point);
-    if (next !== null) byTime.set(point.at, Math.max(byTime.get(point.at) ?? 0, next));
+    if (next !== null) byTime.set(point.at, pick(byTime.get(point.at) ?? next, next));
   }
   return [...byTime].sort(([a], [b]) => a - b).map(([at, v]) => ({ at, v }));
 }
@@ -483,18 +483,23 @@ export function renderPerformance(view: {
     ),
   );
 
+  const lowest = (name: string) => timeline(named(data, name), (point) => point.gauge, Math.min);
   const remaining = (name: string) => {
-    const points = timeline(named(data, name), (point) => point.gauge);
+    const points = lowest(name);
     return points.length ? String(Math.round(points.at(-1)!.v)) : null;
   };
   const callHead = ["Caller", "Calls", "p95", "", "Errors"];
   const service = (title: string, metric: string) => {
     const rows = callRows(named(data, `${metric}.call`), "caller");
     const left = remaining(`${metric}.rate_remaining`);
+    const budget = metric === "github" ? lowest("github.rate_remaining") : [];
     const parts =
       (left === null
         ? ""
         : `<p class="sub">Rate limit left: <span class="mono">${left}</span></p>`) +
+      (budget.length
+        ? lineChart("Lowest GitHub budget left", budget, data, (v) => String(Math.round(v)))
+        : "") +
       when(rows.length > 0, `${title} calls`, () => table(callHead, rows));
     if (left === null) missing.add(`${title} rate limit`);
     return parts ? `<h3>${title}</h3>${parts}` : "";
