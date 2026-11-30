@@ -4,6 +4,7 @@ import { JOB_KIND } from "../core";
 import {
   applyWorkItemEventSteps,
   beginImplementRun,
+  countRebaseReturnsSteps,
   enqueueJob,
   enterMergeQueue,
   getWorkItem,
@@ -17,10 +18,17 @@ import {
   syncSteps,
   saveHumanRetryWindow,
   humanRetryBaseline,
+  latestHumanTurnSteps,
+  type Db,
 } from "../db";
 import { askSteps, findOpenQuestion, getQuestion } from "../questions";
-import { askMergeHelp, rebaseReturns, returnToAgent } from "./returns";
+import { askMergeHelp, returnToAgent } from "./returns";
 import { tempStore } from "../../test/pglite";
+
+const rebaseReturns = (db: Db, itemId: string) =>
+  db.run(function* (q) {
+    return yield* countRebaseReturnsSteps(q, itemId, yield* latestHumanTurnSteps(q, itemId));
+  });
 
 async function queued() {
   const db = (await tempStore()).db;
