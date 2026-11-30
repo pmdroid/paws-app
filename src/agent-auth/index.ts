@@ -246,7 +246,7 @@ export function createAgentAuth(options: {
           await forget(id);
           return { state: "failed", message: error.message };
         }
-        throw new Error("Device sign-in is unavailable");
+        throw new Error("Device sign-in is unavailable", { cause: error });
       }
     },
     async refresh(id: string) {

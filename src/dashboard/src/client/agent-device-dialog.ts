@@ -2,7 +2,9 @@ import { esc } from "./format";
 import { renderMarkup } from "./theme";
 
 type Device = { userCode: string; verificationUri: string; interval: number; expiresAt: number };
-type Status = { state: "pending" | "signed-in" | "denied" | "expired" };
+type Status =
+  | { state: "pending" | "signed-in" | "denied" | "expired" }
+  | { state: "failed"; message: string };
 
 export function openAgentDeviceDialog(
   name: string,
@@ -54,7 +56,11 @@ export function openAgentDeviceDialog(
         timer = setTimeout(() => void poll(), device!.interval * 1000);
       } else
         fail(
-          result.state === "denied" ? "Sign-in denied. Try again." : "Sign-in expired. Try again.",
+          result.state === "failed"
+            ? result.message
+            : result.state === "denied"
+              ? "Sign-in denied. Try again."
+              : "Sign-in expired. Try again.",
         );
     } catch (error) {
       if (!closed) fail(error instanceof Error ? error.message : "Sign-in failed. Try again.");
@@ -70,7 +76,9 @@ export function openAgentDeviceDialog(
       if (closed) return;
       const url = new URL(device.verificationUri);
       if (url.protocol !== "https:") throw new Error("Sign-in URL must use HTTPS. Try again.");
-      host.querySelector<HTMLElement>("[data-device-code]")!.textContent = device.userCode;
+      const code = host.querySelector<HTMLElement>("[data-device-code]")!;
+      code.textContent = device.userCode;
+      code.hidden = copy.hidden = !device.userCode;
       host.querySelector<HTMLAnchorElement>("[data-device-link]")!.href = url.href;
       copy.textContent = "Copy code";
       challenge.hidden = false;

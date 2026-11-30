@@ -442,7 +442,11 @@ for (const [provider, name, link] of [
     const root = await mount();
     await click(root, "A1", "sign-in");
     expect(requests).toEqual([
-      { method: "POST", path: "/api/runners/agent-accounts/A1/device", body: undefined },
+      {
+        method: "POST",
+        path: "/api/runners/agent-accounts/A1/device",
+        body: provider === "grok" ? { login: "xai" } : undefined,
+      },
     ]);
     const dialog = window.document.querySelector("dialog")!;
     expect(dialog.querySelector("h2")?.textContent).toBe(`Sign in to ${name} for Work`);
@@ -455,6 +459,70 @@ for (const [provider, name, link] of [
     (dialog.querySelector("[data-device-close]") as unknown as HTMLButtonElement).click();
   });
 }
+
+test("Sign in with Cursor shows the link with no code and ends on Cursor's failure", async () => {
+  agent = "grok";
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
+    if (!String(url).endsWith("/device")) return answer(url, init);
+    await answer(url, init);
+    if (init.method === "POST")
+      return Response.json({
+        userCode: "",
+        verificationUri: "https://cursor.com/loginDeepControl?uuid=u",
+        interval: 0.03,
+        expiresAt: Date.now() + 300000,
+      });
+    return Response.json({ state: "failed", message: "Cursor sign-in failed (HTTP 403)" });
+  }) as typeof fetch;
+  const root = await mount();
+  root.querySelector<HTMLElement>('[data-account-id="A1"] [data-account-action="open"]')!.click();
+  await settle();
+  const row = root.querySelector('[data-account-id="A1"]')!;
+  expect(
+    [...row.querySelectorAll('[data-account-action="sign-in"]')].map((node) => node.textContent),
+  ).toEqual(["Sign in with Grok", "Sign in with Cursor"]);
+  row.querySelector<HTMLElement>('[data-login="cursor"]')!.click();
+  await settle();
+  expect(requests).toEqual([
+    { method: "POST", path: "/api/runners/agent-accounts/A1/device", body: { login: "cursor" } },
+  ]);
+  const dialog = window.document.querySelector("dialog")!;
+  expect(dialog.querySelector("a")?.textContent).toBe("Open Cursor sign-in");
+  expect(dialog.querySelector("a")?.href).toBe("https://cursor.com/loginDeepControl?uuid=u");
+  expect((dialog.querySelector("[data-device-code]") as unknown as HTMLElement).hidden).toBe(true);
+  expect((dialog.querySelector("[data-device-copy]") as unknown as HTMLElement).hidden).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  expect(dialog.textContent).toContain("Cursor sign-in failed (HTTP 403)");
+  expect((dialog.querySelector("[data-device-retry]") as unknown as HTMLElement).hidden).toBe(
+    false,
+  );
+  (dialog.querySelector("[data-device-close]") as unknown as HTMLButtonElement).click();
+});
+
+test("a signed-in Grok account shows which login it uses", () => {
+  const html = (login?: "xai" | "cursor") =>
+    renderAgentAccountSettings({
+      canManage: true,
+      accounts: [{ ...account("A1", "Work"), agent: "grok", ...(login ? { login } : {}) }],
+      runners: {},
+      busy: null,
+      error: null,
+      confirm: null,
+    });
+  expect(html("cursor")).toContain('<p class="sub" data-account-login>Cursor login</p>');
+  expect(html()).toContain('<p class="sub" data-account-login>Grok login</p>');
+  expect(
+    renderAgentAccountSettings({
+      canManage: true,
+      accounts: [account("A1", "Work")],
+      runners: {},
+      busy: null,
+      error: null,
+      confirm: null,
+    }),
+  ).not.toContain("data-account-login");
+});
 
 for (const manage of [true, false]) {
   test(`usage windows and account states render with management ${manage}`, () => {

@@ -15,7 +15,7 @@ import {
   createAgentAccountSteps,
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
-import { createAgentAuth, createCursorProvider, createGrokProvider } from "./index";
+import { createAgentAuth, createCursorProvider, createGrokProvider, type Device } from "./index";
 import { fakeCursorAuth, fakeXaiOAuth } from "./fake";
 
 const cleanup: (() => unknown)[] = [];
@@ -109,7 +109,7 @@ async function setup() {
 
 test("Sign in with Cursor opens the link with no code, polls until approved and stores the account as cursor", async () => {
   const s = await setup();
-  const started = await s.auth.device("workspace", s.id, true, "cursor");
+  const started = (await s.auth.device("workspace", s.id, true, "cursor")) as Device;
   expect(started).toMatchObject({ userCode: "", interval: 2, expiresAt: s.now() + 600_000 });
   const link = new URL(started.verificationUri);
   expect(link.origin + link.pathname).toBe("https://cursor.com/loginDeepControl");

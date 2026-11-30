@@ -24,6 +24,7 @@ export type CentralAccount = {
   enabled?: boolean;
   signingIn: boolean;
   auth?: "api_key";
+  login?: "xai" | "cursor";
   health?: "healthy" | "expiring";
   credential: { refreshedAt: number; runner: string | null; expiresAt?: number } | null;
   usage: AgentAccountUsage | null;
@@ -130,6 +131,19 @@ function apiKeyForm(account: CentralAccount, busy: string): string {
   return `<div class="acct-token"><form class="acct-token-form" data-account-api-key="${esc(account.id)}"><label class="field"><span>API key</span><input type="password" name="key" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="${KEY_PROVIDERS[account.agent]} API key"></label><button class="btn primary" type="submit"${busy}>Save key</button></form></div>`;
 }
 
+const LOGINS = { xai: "Grok", cursor: "Cursor" } as const;
+
+function signInButtons(account: CentralAccount, busy: string, kind: string, text: string) {
+  if (account.agent !== "grok")
+    return `<button class="${kind}" type="button" data-account-action="sign-in"${busy}>${text}</button>`;
+  return (Object.keys(LOGINS) as (keyof typeof LOGINS)[])
+    .map(
+      (login) =>
+        `<button class="${kind}" type="button" data-account-action="sign-in" data-login="${login}"${busy}>Sign in with ${LOGINS[login]}</button>`,
+    )
+    .join("");
+}
+
 const runnerlessHint = () =>
   `<p class="sub" data-account-runnerless><a href="${routeHref({ view: "runners", id: null })}">Add a runner first</a> to sign in</p>`;
 const runnerless = (view: AccountsView, account: CentralAccount) =>
@@ -145,7 +159,7 @@ function nextAction(account: CentralAccount, view: AccountsView, busy: string): 
   if (account.credential) return "";
   return runnerless(view, account)
     ? runnerlessHint()
-    : `<button class="btn primary" type="button" data-account-action="sign-in"${busy}>Sign in</button>`;
+    : signInButtons(account, busy, "btn primary", "Sign in");
 }
 
 function confirmation(account: CentralAccount, view: AccountsView, busy: string): string {
@@ -178,7 +192,7 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
         ? account.auth === "api_key"
           ? ""
           : runnerlessHint()
-        : `<button class="btn" type="button" data-account-action="sign-in"${busy}>Sign in again</button>`;
+        : signInButtons(account, busy, "btn", "Sign in again");
   const signOut = account.credential
     ? `<button class="btn" type="button" data-account-action="sign-out"${busy}>Sign out</button>`
     : "";
@@ -209,6 +223,10 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
         ? "Used first"
         : `Used when ${index === 1 ? "the account above can't" : "the accounts above can't"} run`;
   const roleLine = role ? `<p class="sub" data-account-role>${esc(role)}</p>` : "";
+  const loginLine =
+    account.agent === "grok" && account.credential
+      ? `<p class="sub" data-account-login>${LOGINS[account.login ?? "xai"]} login</p>`
+      : "";
   const status = view.canManage ? "" : accountStatus(account, view.runners);
   const statusLine = status ? `<p class="sub" data-account-status>${esc(status)}</p>` : "";
   const error =
@@ -231,7 +249,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
     view.canManage && count > 1
       ? `<button class="btn sm" type="button" data-account-action="up" aria-label="Move ${label} up"${index === 0 ? " disabled" : busy}>${UP}</button><button class="btn sm" type="button" data-account-action="down" aria-label="Move ${label} down"${index === count - 1 ? " disabled" : busy}>${DOWN}</button>`
       : "";
-  const row = `<div class="acct-row"><span class="acct-rank">${rank}</span><div class="acct-title"><strong>${label}</strong>${roleLine}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-move">${manage}${move}</div></div>`;
+  const row = `<div class="acct-row"><span class="acct-rank">${rank}</span><div class="acct-title"><strong>${label}</strong>${roleLine}${loginLine}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-move">${manage}${move}</div></div>`;
   const panel = open || [view.confirm, view.removing, view.apiKey].includes(account.id);
   return `<li class="acct-item" data-account-id="${esc(account.id)}"${view.canManage && count > 1 ? ' draggable="true"' : ""}>${row}${error}${view.canManage && panel ? accountPanel(account, view, busy) : ""}</li>`;
 }
@@ -350,15 +368,22 @@ export function createAgentAccountSettings(): {
       id,
     );
   };
-  const signIn = async (id: string) => {
+  const signIn = async (id: string, login?: string) => {
     const account = view.accounts?.find((entry) => entry.id === id);
     if (!account || account.agent === "claude") return;
+    const cursor = account.agent === "grok" && login === "cursor";
     openAgentDeviceDialog(
       AGENTS[account.agent],
-      PROVIDERS[account.agent],
+      cursor ? "Cursor" : PROVIDERS[account.agent],
       account.label,
       <T>(method: string) =>
-        request<T>(`/api/runners/agent-accounts/${encodeURIComponent(id)}/device`, method),
+        request<T>(
+          `/api/runners/agent-accounts/${encodeURIComponent(id)}/device`,
+          method,
+          method === "POST" && account.agent === "grok"
+            ? { login: cursor ? "cursor" : "xai" }
+            : undefined,
+        ),
       () => void run("Loading agent accounts…"),
     );
   };
@@ -409,7 +434,8 @@ export function createAgentAccountSettings(): {
       view.rowError = null;
       paint();
       root?.querySelector<HTMLInputElement>("[data-account-api-key] input")?.focus();
-    } else if (action === "sign-in") void run("Starting sign-in…", () => signIn(id), id);
+    } else if (action === "sign-in")
+      void run("Starting sign-in…", () => signIn(id, control.dataset.login), id);
     else if (action === "sign-out" || action === "keep") {
       view.confirm = action === "keep" ? null : id;
       view.removing = null;
