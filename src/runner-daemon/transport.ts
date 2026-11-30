@@ -1,8 +1,14 @@
 import { journalCaught } from "../journal";
+import type { ClientRequest } from "node:http";
 import { Agent, request } from "node:https";
 import { RUNNER_IDENTITY_REJECTED, RUNNER_REVOKED_FENCED } from "../runner-identity";
 
 const connections = new Agent({ keepAlive: true });
+
+function staleConnection(error: unknown, req: ClientRequest, responded: boolean): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return req.reusedSocket && !responded && (code === "ECONNRESET" || code === "EPIPE");
+}
 
 export class RunnerRequestError extends Error {
   constructor(
@@ -120,17 +126,29 @@ export function requestStream(
   onData: (chunk: Buffer) => void,
   timeoutMs: number,
 ): Promise<Record<string, string | string[] | undefined>> {
+  return sendStream(input, accept, limit, onData, timeoutMs, connections);
+}
+
+function sendStream(
+  input: RunnerRequest,
+  accept: string,
+  limit: number,
+  onData: (chunk: Buffer) => void,
+  timeoutMs: number,
+  agent: Agent | false,
+): Promise<Record<string, string | string[] | undefined>> {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   return new Promise((resolve, reject) => {
     const body = input.body === undefined ? undefined : Buffer.from(JSON.stringify(input.body));
     const url = new URL(input.path, input.origin);
     let timedOut = false;
+    let responded = false;
     const req = request(
       url,
       {
         method: input.method,
-        agent: connections,
+        agent,
         rejectUnauthorized: true,
         minVersion: "TLSv1.3",
         ...(input.serverCa ? { ca: input.serverCa } : {}),
@@ -142,6 +160,7 @@ export function requestStream(
         },
       },
       (response) => {
+        responded = true;
         const ok = Boolean(
           response.statusCode && response.statusCode >= 200 && response.statusCode < 300,
         );
@@ -177,9 +196,11 @@ export function requestStream(
       req.destroy(new Error("Runner request timed out."));
     }, timeoutMs);
     req.on("close", () => clearTimeout(timer));
-    req.on("error", (error) =>
-      reject(transportFailure(error, url, input.method, input.path, elapsed(), timedOut)),
-    );
+    req.on("error", (error) => {
+      if (agent && !timedOut && staleConnection(error, req, responded))
+        return resolve(sendStream(input, accept, limit, onData, timeoutMs, false));
+      reject(transportFailure(error, url, input.method, input.path, elapsed(), timedOut));
+    });
     req.end(body);
   });
 }
@@ -191,17 +212,28 @@ export function requestBytes(
   limit: number,
   timeoutMs = 30_000,
 ): Promise<Buffer> {
+  return sendBytes(input, accept, limit, timeoutMs, connections);
+}
+
+function sendBytes(
+  input: RunnerRequest,
+  accept: string,
+  limit: number,
+  timeoutMs: number,
+  agent: Agent | false,
+): Promise<Buffer> {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   return new Promise((resolve, reject) => {
     const body = input.body === undefined ? undefined : Buffer.from(JSON.stringify(input.body));
     const url = new URL(input.path, input.origin);
     let timedOut = false;
+    let responded = false;
     const req = request(
       url,
       {
         method: input.method,
-        agent: connections,
+        agent,
         rejectUnauthorized: true,
         minVersion: "TLSv1.3",
         ...(input.serverCa ? { ca: input.serverCa } : {}),
@@ -213,6 +245,7 @@ export function requestBytes(
         },
       },
       (response) => {
+        responded = true;
         const chunks: Buffer[] = [];
         let length = 0;
         response.on("data", (chunk: Buffer) => {
@@ -246,9 +279,11 @@ export function requestBytes(
       req.destroy(new Error("Runner request timed out."));
     }, timeoutMs);
     req.on("close", () => clearTimeout(timer));
-    req.on("error", (error) =>
-      reject(transportFailure(error, url, input.method, input.path, elapsed(), timedOut)),
-    );
+    req.on("error", (error) => {
+      if (agent && !timedOut && staleConnection(error, req, responded))
+        return resolve(sendBytes(input, accept, limit, timeoutMs, false));
+      reject(transportFailure(error, url, input.method, input.path, elapsed(), timedOut));
+    });
     req.end(body);
   });
 }

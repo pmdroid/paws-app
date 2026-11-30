@@ -161,3 +161,32 @@ test("runner daemon requests reuse one mTLS connection per identity", async () =
     await closed;
   }
 });
+
+test("a daemon request after the listener drops its pooled connection opens a fresh one", async () => {
+  let served = 0;
+  const listener = await startRunnerListener({
+    tls: { ...server, ca },
+    log: () => {},
+    authorize: () => true,
+    async fetch() {
+      served++;
+      return Response.json({ served });
+    },
+  });
+  const call = {
+    origin: `https://localhost:${listener.port}`,
+    path: "/v1/health",
+    method: "POST" as const,
+    body: {},
+    serverCa: server.cert,
+    identity: { key, certificate: certificates[0]!.pem },
+  };
+  try {
+    expect(await requestJson(call)).toEqual({ served: 1 });
+    await listener.reload({ ...server, ca });
+    expect(await requestJson(call)).toEqual({ served: 2 });
+    expect(await requestBytes(call, "application/json", 1024)).toBeInstanceOf(Buffer);
+  } finally {
+    await listener.stop();
+  }
+});
