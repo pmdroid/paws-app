@@ -30,7 +30,7 @@ import {
   undeliveredHelperStreakSteps,
   wakeRunnerSlotWaitsSteps,
 } from "./runner-capacity";
-import type { RunnerAgentUser } from "../runner-protocol";
+import type { RunnerAgentUser, RunnerFilesystem } from "../runner-protocol";
 import type { RunnerSessionMove } from "./runner-session-moves";
 import type { VmHostSettings } from "./vm-hosts";
 import { listSkillsSteps, runnerSkillStatesSteps, type RunnerSkillView } from "./skills";
@@ -103,6 +103,7 @@ export type RunnerHostSample = {
   miseVersion?: string;
   /** Absent when the runner does not report them. */
   strayProcesses?: RunnerStrayProcess[];
+  filesystems?: RunnerFilesystem[];
   agentUser?: RunnerAgentUser;
   healthFailure?: string | null;
 };
@@ -262,6 +263,7 @@ export function* recordRunnerHostStatusSteps(
     upgradingTo: sample.upgradingTo ?? null,
     miseVersion: sample.miseVersion ?? null,
     strayProcesses: sample.strayProcesses ? JSON.stringify(sample.strayProcesses) : null,
+    filesystems: sample.filesystems ? JSON.stringify(sample.filesystems) : null,
     agentUser: sample.agentUser ?? null,
     healthFailure: sample.healthFailure,
   };
@@ -1041,6 +1043,17 @@ export function* runnerUpgradingToSteps(q: Q, runnerId: string) {
       .where(eq(runnerHostStatus.runnerId, runnerId)),
   );
   return row?.upgradingTo ?? null;
+}
+
+export function* runnerFilesystemsSteps(q: Q, runnerId: string) {
+  const { runnerHostStatus } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ filesystems: runnerHostStatus.filesystems })
+      .from(runnerHostStatus)
+      .where(eq(runnerHostStatus.runnerId, runnerId)),
+  );
+  return row?.filesystems ? (JSON.parse(row.filesystems) as RunnerFilesystem[]) : [];
 }
 
 export function* runnerCpuPercentSteps(q: Q, runnerId: string, since: number) {

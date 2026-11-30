@@ -3,6 +3,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statfsSync, statSy
 import { dirname, join } from "node:path";
 import {
   RunnerHostStatusSchema,
+  RunnerFilesystemSchema,
+  type RunnerFilesystem,
   miseVersionFromOutput,
   pendingUpgradeVersion,
   releaseVersionFromPath,
@@ -74,6 +76,39 @@ export function createRunnerHostSampler(options: RunnerHostSamplerOptions) {
     }
     return kept as RunnerHostStatus;
   };
+}
+
+export function sampleRunnerFilesystems(
+  paths: readonly string[],
+  procRoot = "/proc",
+): RunnerFilesystem[] {
+  const mounts = (attempt(() => readFileSync(join(procRoot, "self", "mountinfo"), "utf8")) ?? "")
+    .split("\n")
+    .flatMap((line) => line.split(" ")[4] ?? [])
+    .map((mount) =>
+      mount.replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8))),
+    );
+  const found = new Map<string, RunnerFilesystem>();
+  for (const path of paths) {
+    const real = existsSync(path) ? attempt(() => realpathSync(path)) : undefined;
+    if (!real) continue;
+    const mount =
+      mounts
+        .filter((m) => real === m || real.startsWith(m.endsWith("/") ? m : `${m}/`))
+        .reduce((a, b) => (b.length > a.length ? b : a), "") || real;
+    const disk = found.has(mount) ? undefined : attempt(() => statfsSync(real));
+    const filesystem = RunnerFilesystemSchema.safeParse(
+      disk && {
+        mount,
+        totalBytes: Number(disk.blocks) * Number(disk.bsize),
+        freeBytes: Number(disk.bavail) * Number(disk.bsize),
+        totalInodes: Number(disk.files),
+        freeInodes: Number(disk.ffree),
+      },
+    );
+    if (filesystem.success) found.set(mount, filesystem.data);
+  }
+  return [...found.values()];
 }
 
 /**

@@ -22,6 +22,7 @@ export type EligibleRunnerReason =
   | "vm-host"
   | "outdated"
   | "upgrading"
+  | "disk-full"
   | "offline"
   | "paused"
   | "revoked"
@@ -54,6 +55,7 @@ export type EligibleRunner = {
   eligible: boolean;
   reason: EligibleRunnerReason;
   upgradingTo?: string;
+  diskFull?: string;
 };
 export type RepositoryRefusal = {
   runnerId: string;

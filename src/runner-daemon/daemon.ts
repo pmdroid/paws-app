@@ -69,6 +69,7 @@ import {
   type RunnerStorageReport,
   type RunnerAgentUser,
   type RunnerHostStatus,
+  type RunnerFilesystem,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
   type RunnerRetroCommand,
@@ -192,6 +193,7 @@ export type RunnerDaemonOptions = {
   now?: () => number;
   /** Host metrics sent with every heartbeat. */
   sampleHost?: () => RunnerHostStatus;
+  sampleFilesystems?: () => RunnerFilesystem[];
   accountBindings?: () => RunnerAccountCapability["bindings"];
   agentCredentials?: RunnerAgentCredentialStore;
   credentialStore?: string;
@@ -948,6 +950,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     capacity: () => applied,
     belowMinimum: () => belowMinimum,
+    filesystems: () => options.sampleFilesystems?.() ?? [],
     ceiling: () => ceiling,
     conversationCapacity: () => conversations ?? 0,
     pendingCommands,
@@ -1075,6 +1078,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           ? pendingPackageUpgrade(body.runnerVersion, options.packageManifest)
           : undefined;
       if (upgradingTo) attempts.unshift({ ...(attempts[0] as object), upgradingTo });
+      const filesystems = options.sampleFilesystems?.();
+      if (filesystems?.length) attempts.unshift({ ...(attempts[0] as object), filesystems });
       if (refusedFields.length && now() - refusedAt >= HEARTBEAT_SHAPE_RETRY_MS) refusedFields = [];
       const shapes = attempts.filter(
         (attempt, index) =>

@@ -5,6 +5,7 @@ import {
   RunnerAccountCapabilitySchema,
   RunnerAgentCredentialUploadSchema,
   RunnerHostStatusSchema,
+  RunnerFilesystemsSchema,
   RunnerReleaseVersionSchema,
   RunnerTerminationSchema,
   RunnerInstalledAgentsSchema,
@@ -22,6 +23,7 @@ const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const empty = z.strictObject({});
 const heartbeat = RunnerHostStatusSchema.extend({
   upgradingTo: RunnerReleaseVersionSchema.optional(),
+  filesystems: RunnerFilesystemsSchema.optional(),
   terminated: z.array(RunnerTerminationSchema).max(64).optional(),
   capacity: z.number().int().min(1).max(16).optional(),
   ceiling: z.number().int().min(1).max(16).optional(),

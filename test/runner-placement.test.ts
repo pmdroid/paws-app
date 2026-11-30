@@ -401,6 +401,44 @@ test("work skips a runner that reports a pending upgrade, and returns once it st
   }
 });
 
+test("work skips a runner whose /tmp is almost full and names the mount", async () => {
+  const placed = await placeItem();
+  try {
+    const gib = 1024 ** 3;
+    const disk = (mount: string, totalBytes: number, freeBytes: number) => ({
+      mount,
+      totalBytes,
+      freeBytes,
+      totalInodes: 1_000_000,
+      freeInodes: 900_000,
+    });
+    const report = (tmpFree?: number) =>
+      recordRunnerHostStatus(
+        placed.db,
+        "own",
+        {
+          runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+          ...(tmpFree === undefined
+            ? {}
+            : { filesystems: [disk("/", 157 * gib, 91 * gib), disk("/tmp", 8 * gib, tmpFree)] }),
+        },
+        placed.now(),
+      );
+    await report(512 * 1024 ** 2);
+    const rejected: string[] = [];
+    expect(
+      await placed.ids({ onRejected: (id, reason) => rejected.push(`${id}: ${reason}`) }),
+    ).toEqual(["second"]);
+    expect(rejected).toContain("own: /tmp almost full (512 MB free)");
+    await report(6 * gib);
+    expect(await placed.ids()).toEqual(["own", "second"]);
+    await report();
+    expect(await placed.ids()).toEqual(["own", "second"]);
+  } finally {
+    await placed.close();
+  }
+});
+
 test("runner placement resolves its item through session_key alone", async () => {
   const placed = await placeItem(false);
   try {

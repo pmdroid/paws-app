@@ -17,9 +17,10 @@ import {
   type Q,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
-import { createRunnerHostSampler } from "../src/runner-daemon";
+import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-daemon";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { miseVersionFromOutput, releaseVersionFromPath } from "../src/runner-protocol";
+import { filesystemAlmostFull } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
   issueWorkspaceBootstrap,
@@ -432,6 +433,33 @@ test("the host sampler omits fields it cannot read", () => {
     executable: join(root, "missing"),
   });
   expect(sampleHost()).toEqual({});
+});
+
+test("each filesystem the agent writes to is reported once, named by its mount", () => {
+  const root = temporary();
+  const proc = join(root, "proc");
+  const work = join(root, "work");
+  mkdirSync(join(proc, "self"), { recursive: true });
+  mkdirSync(join(work, "tree"), { recursive: true });
+  writeFileSync(
+    join(proc, "self", "mountinfo"),
+    `22 1 8:1 / / rw - ext4 /dev/sda1 rw\n30 22 0:25 / ${work.replace(/ /g, "\\040")} rw - tmpfs tmpfs rw\n`,
+  );
+  const filesystems = sampleRunnerFilesystems(
+    [work, join(work, "tree"), join(root, "missing"), root],
+    proc,
+  );
+  expect(filesystems.map((filesystem) => filesystem.mount)).toEqual([work, "/"]);
+  expect(filesystems[0]!.totalBytes).toBeGreaterThan(0);
+});
+
+test("a filesystem is almost full below 5% free bytes or inodes", () => {
+  const disk = { mount: "/work", totalBytes: 100 * 1024 ** 3, totalInodes: 1000 };
+  const full = (freeGib: number, freeInodes: number) =>
+    filesystemAlmostFull({ ...disk, freeBytes: freeGib * 1024 ** 3, freeInodes });
+  expect(full(10, 500)).toBeNull();
+  expect(full(4.5, 500)).toBe("/work almost full (4.5 GB free)");
+  expect(full(10, 40)).toBe("/work almost full (40 inodes free)");
 });
 
 test("release versions come only from a releases/<semver> path", () => {

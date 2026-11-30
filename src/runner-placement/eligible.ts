@@ -10,6 +10,7 @@ import {
   listRepositoryCandidatesSteps,
   itemOwnerScopeRowSteps,
   lastItemRunnerSteps,
+  runnerFilesystemsSteps,
   runnerHostVersionSteps,
   runnerIsVmHostSteps,
   runnerNameSteps,
@@ -21,7 +22,11 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
+import {
+  filesystemAlmostFull,
+  MINIMUM_RUNNER_VERSION,
+  runnerReleaseAtLeast,
+} from "../runner-protocol";
 import type {
   EligibleRunner,
   EligibleRunnerReason,
@@ -44,12 +49,14 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   const runners: EligibleRunner[] = [];
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
     let upgradingTo: string | null = null;
+    let diskFull: string | undefined;
     const reason = yield* reasonSteps();
     runners.push({
       ...runner,
       eligible: reason === "own" || reason === "issue-vm",
       reason,
       ...(upgradingTo === null ? {} : { upgradingTo }),
+      ...(diskFull && { diskFull }),
     });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
       if (revokedAt !== null || status === "revoked") return "revoked";
@@ -69,6 +76,9 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
           !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
         )
           return "outdated";
+        for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
+          diskFull ??= filesystemAlmostFull(filesystem) ?? undefined;
+        if (diskFull) return "disk-full";
         let expired = false;
         let healthy = false;
         for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId)) {
@@ -96,8 +106,10 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
 export function eligibleReasonText({
   reason,
   upgradingTo,
-}: Pick<EligibleRunner, "reason" | "upgradingTo">): string {
+  diskFull,
+}: Pick<EligibleRunner, "reason" | "upgradingTo" | "diskFull">): string {
   if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
+  if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
   return reason === "vm-host" ? "hosts issue VMs only" : reason;
 }
@@ -135,7 +147,8 @@ export function* runnerSetupNeedSteps(
   if (
     runners.some(
       (runner) =>
-        usable(runner) && ["offline", "paused", "outdated", "upgrading"].includes(runner.reason),
+        usable(runner) &&
+        ["offline", "paused", "outdated", "upgrading", "disk-full"].includes(runner.reason),
     )
   )
     return null;
