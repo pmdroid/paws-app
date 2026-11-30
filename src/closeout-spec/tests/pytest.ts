@@ -45,7 +45,7 @@ function invocation(context: TestContext, selection: TestPlan["selection"]): Tes
     selection,
     invocations: [
       {
-        cwd: context.cwd,
+        cwd: context.dir,
         argv: [
           ...context.item.exec,
           "-o",

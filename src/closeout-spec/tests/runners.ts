@@ -24,7 +24,7 @@ const bunRunner: JavaScriptRunner = {
     return {
       invocations: [
         {
-          cwd: context.cwd,
+          cwd: context.dir,
           argv: [
             ...context.item.exec,
             "--reporter=junit",
@@ -53,7 +53,7 @@ const vitestRunner: JavaScriptRunner = {
     return {
       invocations: [
         {
-          cwd: context.cwd,
+          cwd: context.dir,
           argv: [
             ...context.item.exec,
             "--reporter=default",
@@ -91,13 +91,13 @@ const jestRunner: JavaScriptRunner = {
   commands: [["jest"], ["npx", "jest"], ["bunx", "jest"]],
   config: /^(jest|babel)\.config\.[^/]+$/,
   invocation(context, files) {
-    if (!installed(context.cwd)) {
+    if (!installed(context.dir)) {
       return { invocations: [], report: { kind: "none" }, problem: "jest-junit is not installed" };
     }
     return {
       invocations: [
         {
-          cwd: context.cwd,
+          cwd: context.dir,
           argv: [
             "env",
             `JEST_JUNIT_OUTPUT_DIR=${context.reportDir}`,

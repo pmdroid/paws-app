@@ -90,6 +90,7 @@ async function plans(edits: Record<string, string | null>): Promise<TestPlan[]> 
           },
         },
         cwd: root,
+        dir: root,
         base,
         head,
         reportDir: "/r",

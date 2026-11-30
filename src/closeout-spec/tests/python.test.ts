@@ -74,6 +74,7 @@ async function planned(
       select: { runner: "pytest", ...select },
     },
     cwd: root,
+    dir: root,
     base,
     head,
     reportDir: root,

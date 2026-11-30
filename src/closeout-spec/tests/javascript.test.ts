@@ -165,6 +165,7 @@ async function planned(
       ...(paths ? { paths } : {}),
     },
     cwd: root,
+    dir: root,
     base,
     head,
     reportDir: "/r",
@@ -483,7 +484,7 @@ test("jest fails the check when jest-junit can't be resolved from the root", asy
   const change = { "lib/math.ts": "export const add = 2;\n" };
   const plan = await planned(change, {}, undefined, jestTestAdapter, ["jest"]);
   expect([plan.invocations, plan.problem]).toEqual([[], "jest-junit is not installed"]);
-  const context = { cwd: "/nowhere", reportDir: "/r", item: { exec: ["jest"] } };
+  const context = { cwd: "/nowhere", dir: "/nowhere", reportDir: "/r", item: { exec: ["jest"] } };
   expect(jestTestAdapter.full(context as unknown as TestContext).problem).toBe(
     "jest-junit is not installed",
   );

@@ -115,7 +115,7 @@ function planFor(
   if (runner === "cargo") {
     return {
       selection,
-      invocations: [{ cwd: context.cwd, argv: [...flags, ...packages, ...rest] }],
+      invocations: [{ cwd: context.dir, argv: [...flags, ...packages, ...rest] }],
       report: { kind: "none" },
       note: `${ran} (${reasons.join("; ")}). cargo test writes no test report; this result is its exit status.`,
     };
@@ -126,7 +126,7 @@ function planFor(
   const report = [`--tool-config-file=paws:${config}`, `--profile=${PROFILE_NAME}`];
   return {
     selection,
-    invocations: [{ cwd: context.cwd, argv: [...flags, ...packages, ...report, ...rest] }],
+    invocations: [{ cwd: context.dir, argv: [...flags, ...packages, ...report, ...rest] }],
     report: {
       kind: "junit",
       paths: [junit],

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { workspacePolicyFiles } from "./facade";
@@ -362,6 +362,27 @@ test("a test plan problem fails the check without running the unselected command
   };
   const { result } = report.required[0]!;
   expect(result).toMatchObject({ stdout: "", stderr: "", timedOut: false, exitCode: 1 });
+});
+
+test("a check with dir runs in that directory, and a missing dir fails without running", async () => {
+  const root = repo();
+  const inDir = (id: string, dir: string) =>
+    check(id).replace('["true"]', '["sh", "-c", "test -f main.ts && touch ran"]') +
+    `\n    dir: ${dir}`;
+  write(
+    root,
+    ".agents/closeout.yaml",
+    ['specVersion: "0.1"', "items:", inDir("a", "services/a"), inDir("c", "services/c")].join(
+      "\n",
+    ) + "\n",
+  );
+  const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
+  expect(await session.run("a")).toBe("a passed.");
+  expect(existsSync(join(root, "services/a/ran"))).toBe(true);
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+  const answer = await session.run("c");
+  expect(answer).toContain(`dir services/c does not exist at ${head.stdout.trim()}`);
+  expect(existsSync(join(root, "ran"))).toBe(false);
 });
 
 test("trimming a long report keeps the recorded output for the next report", async () => {

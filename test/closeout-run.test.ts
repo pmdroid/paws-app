@@ -236,6 +236,37 @@ describe("closeout command runner", () => {
     }
   });
 
+  test("a command with dir runs there, and a missing dir fails without running", async () => {
+    const fx = await fixture();
+    try {
+      fx.head = await commit(fx.repo, "apps/x/keep.txt", "x\n");
+      const marker = join(fx.side, "ran");
+      const where = `require("fs").writeFileSync(${JSON.stringify(marker)}, process.cwd())`;
+      const steps: CloseoutProgressStep[] = [];
+      const progress: CloseoutProgress = {
+        begin: async () => {},
+        step: async (_identity, step) => void steps.push(step),
+        output: async () => {},
+        finish: async () => {},
+      };
+      const inDir = { ...command("x", [process.execPath, "-e", where]), dir: "apps/x" };
+      await run(fx, { items: [inDir] }, { progress });
+      expect(readFileSync(marker, "utf8")).toEndWith("/apps/x");
+      await rm(marker);
+      const missing = { ...inDir, id: "y", dir: "apps/y" };
+      const result = await run(fx, { items: [missing] }, { progress });
+      expect(existsSync(marker)).toBe(false);
+      expect(result.dispositions).toEqual([
+        { id: "y", kind: "command", state: "ran", message: "command could not start" },
+      ]);
+      const step = steps.findLast((entry) => entry.id === "y")!;
+      expect(step.state).toBe("failed");
+      expect(step.detail).toContain(`dir apps/y does not exist at ${fx.head}`);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   test("detached commands use configured exclusions despite source pattern tampering", async () => {
     const fx = await fixture();
     try {

@@ -65,6 +65,7 @@ import type {
 import { scrubText } from "./scrub";
 import {
   failedTestsText,
+  missingDir,
   runTestCheck,
   scrubFailures,
   storedFailedTests,
@@ -637,9 +638,11 @@ async function runOne(
   });
   const outputs = outputWriter(input.progress, identity, item.id);
   let exec: Awaited<ReturnType<typeof runner.runLogged>>;
+  const dir = item.kind === "command" ? item.dir : undefined;
+  const missing = input.commandRunner ? undefined : missingDir(cwd, dir, head);
   const run = (argv: string[], timeoutSeconds: number) =>
     runner.runLogged({
-      cwd,
+      cwd: dir === undefined ? cwd : join(cwd, dir),
       itemId: item.id,
       argv,
       timeoutSeconds,
@@ -650,8 +653,9 @@ async function runOne(
       ...(input.pullRequest ? { pullRequest: input.pullRequest } : {}),
     });
   try {
-    exec =
-      item.kind === "command" && item.select && !input.commandRunner
+    exec = missing
+      ? { ...NOT_RUN, timedOut: false, failedTests: [{ message: missing, kind: "error" }] }
+      : item.kind === "command" && item.select && !input.commandRunner
         ? await runSelected({ ...item, select: item.select }, cwd, base, head, input, run)
         : await run(item.exec, item.timeoutSeconds);
   } finally {

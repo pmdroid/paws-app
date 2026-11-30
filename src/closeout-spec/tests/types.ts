@@ -29,6 +29,7 @@ export type Snapshot = { paths: ReadonlySet<string>; read(path: string): string 
 export type TestContext = {
   item: SelectedCommand;
   cwd: string;
+  dir: string;
   base: string;
   head: string;
   reportDir: string;
