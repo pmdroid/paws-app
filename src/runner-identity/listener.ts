@@ -159,7 +159,14 @@ export async function startRunnerListener(options: {
       logDetail = options.takeLogDetail?.(result) ?? "";
       response.writeHead(result.status, Object.fromEntries(result.headers));
       if (reader) {
-        let next: ReturnType<typeof reader.read> | null = reader.read();
+        const readNext = () => {
+          const read = reader.read();
+          void read.catch((caughtError) =>
+            journalCaught(caughtError, "listener.handle.read", null),
+          );
+          return read;
+        };
+        let next: ReturnType<typeof reader.read> | null = readNext();
         let batch: Uint8Array[] = [];
         while (true) {
           abort.signal.throwIfAborted();
@@ -168,11 +175,11 @@ export async function startRunnerListener(options: {
             const chunk = await next;
             if (chunk.done) break;
             batch.push(chunk.value);
-            next = reader.read();
+            next = readNext();
           }
           const checked = authorize(request.socket as TLSSocket).then(() => null);
           const ahead: Uint8Array[] = [];
-          let aheadBytes = 0;
+          let aheadBytes = batch.reduce((bytes, value) => bytes + value.byteLength, 0);
           while (next && aheadBytes < STREAM_READ_AHEAD_BYTES) {
             const chunk = await Promise.race([next, checked]);
             if (chunk === null) break;
@@ -180,14 +187,18 @@ export async function startRunnerListener(options: {
             else {
               ahead.push(chunk.value);
               aheadBytes += chunk.value.byteLength;
-              next = reader.read();
+              next = readNext();
             }
           }
           await checked;
           abort.signal.throwIfAborted();
-          for (const value of batch)
-            if (!response.write(value)) await once(response, "drain", { signal: abort.signal });
-          batch = ahead;
+          let written = 0;
+          while (written < batch.length)
+            if (!response.write(batch[written++]!)) {
+              await once(response, "drain", { signal: abort.signal });
+              break;
+            }
+          batch = [...batch.slice(written), ...ahead];
         }
         reader.releaseLock();
         cancelBody = null;
