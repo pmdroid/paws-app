@@ -184,13 +184,6 @@ export function* getVisualReviewMarkSteps(q: Q, id: string) {
   return row ?? null;
 }
 
-export async function getVisualReviewMark(
-  store: Db,
-  id: string,
-): Promise<(VisualReviewMark & { itemId: string }) | null> {
-  return store.run((q) => getVisualReviewMarkSteps(q, id));
-}
-
 export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
   const { question, visualReview } = q.t;
   const row = yield* q.one(

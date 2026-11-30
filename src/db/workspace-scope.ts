@@ -142,14 +142,3 @@ export function* workspaceSessionRepositoryAllowedSteps(
   );
   return row !== undefined;
 }
-
-export async function workspaceSessionRepositoryAllowed(
-  store: Db,
-  workspaceId: string,
-  sessionId: string,
-  repository: string,
-): Promise<boolean> {
-  return store.run((q) =>
-    workspaceSessionRepositoryAllowedSteps(q, workspaceId, sessionId, repository),
-  );
-}
