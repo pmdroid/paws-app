@@ -1,9 +1,23 @@
 export const RUNNER_FULL = "no free capacity";
 
+export type PlacementRefusalCode =
+  | "no_free_capacity"
+  | "account_concurrency_limit"
+  | "quota_cooldown"
+  | "model_not_offered"
+  | "not_yours"
+  | "not_signed_in"
+  | "auth_expired"
+  | "offline"
+  | "paused"
+  | "pinned_elsewhere"
+  | "other";
+
 export type ItemRunnerVerdict = {
   id: string;
   name: string;
   rejection: string | null;
+  code?: PlacementRefusalCode;
   hostConfig: "repository" | "sign-in" | null;
   cooldown?: { account: string; until: number | null };
 };
@@ -39,8 +53,8 @@ export function modelUnofferedReason(agent: string, model: string): string {
 export function noRunnerOffersLine(verdicts: ItemRunnerVerdicts): string | null {
   const { agent, model, runners } = verdicts;
   return model &&
-    runners.some((runner) => runner.rejection === modelUnofferedReason(agent, model)) &&
-    !runners.some((runner) => runner.rejection === null || runner.rejection === RUNNER_FULL)
+    runners.some((runner) => runner.code === "model_not_offered") &&
+    !runners.some((runner) => runner.rejection === null || runner.code === "no_free_capacity")
     ? `No runner offers ${agent} ${model}`
     : null;
 }

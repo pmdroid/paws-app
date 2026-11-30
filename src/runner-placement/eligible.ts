@@ -19,6 +19,7 @@ import {
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserIdForLinearUserSteps,
+  type PlacementRefusalCode,
   type Q,
   type Steps,
 } from "../db";
@@ -112,6 +113,18 @@ export function eligibleReasonText({
   if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
   return reason === "vm-host" ? "hosts issue VMs only" : reason;
+}
+
+const ELIGIBLE_REFUSAL_CODES: Partial<Record<EligibleRunnerReason, PlacementRefusalCode>> = {
+  "not-yours": "not_yours",
+  "agent-not-signed-in": "not_signed_in",
+  "auth-expired": "auth_expired",
+  offline: "offline",
+  paused: "paused",
+};
+
+export function eligibleRefusalCode(reason: EligibleRunnerReason): PlacementRefusalCode {
+  return ELIGIBLE_REFUSAL_CODES[reason] ?? "other";
 }
 
 function* runnerNameOrIdSteps(q: Q, runnerId: string) {

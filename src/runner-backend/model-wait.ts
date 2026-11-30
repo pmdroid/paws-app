@@ -1,23 +1,21 @@
 import { RunnerCapacityWait } from "../core";
+import type { PlacementRefusal } from "../runner-placement";
 
-export const NO_FREE_CAPACITY = ": no free capacity";
-const ACCOUNT_CONCURRENCY_LIMIT = ": account at its concurrency limit";
+const BUSY_CODES = new Set<PlacementRefusal["code"]>([
+  "no_free_capacity",
+  "account_concurrency_limit",
+]);
 
-export function busyRunners(rejected: readonly string[]): string[] {
-  return [
-    ...new Set(
-      rejected
-        .filter(
-          (reason) =>
-            reason.includes(NO_FREE_CAPACITY) || reason.endsWith(ACCOUNT_CONCURRENCY_LIMIT),
-        )
-        .map((reason) => reason.slice(0, reason.indexOf(":"))),
-    ),
-  ];
+export function isBusyRefusal(refusal: Pick<PlacementRefusal, "code">): boolean {
+  return BUSY_CODES.has(refusal.code);
+}
+
+export function busyRunners(rejected: readonly PlacementRefusal[]): string[] {
+  return [...new Set(rejected.filter(isBusyRefusal).map((refusal) => refusal.runnerId))];
 }
 
 export function modelMissWait(
-  rejected: readonly string[],
+  rejected: readonly PlacementRefusal[],
   offered: readonly string[],
   detail: string,
 ): RunnerCapacityWait {

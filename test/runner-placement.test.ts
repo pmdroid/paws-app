@@ -28,6 +28,7 @@ import {
   createRunnerPlacementBrowser,
   LOAD_HISTORY_MS,
   SESSION_GRACE_MS,
+  type PlacementRefusal,
   type PlacementRequest,
 } from "../src/runner-placement";
 import { recordIssueVmSteps } from "../src/issue-vm";
@@ -337,9 +338,9 @@ test("work goes only to runners whose reported repositories include the item's r
     const now = placed.now();
     await recordRunnerRepositories(placed.db, "own", ["acme/paws-app"], now);
     const rejected: [string, string][] = [];
-    expect(await placed.ids({ onRejected: (id, reason) => rejected.push([id, reason]) })).toEqual([
-      "second",
-    ]);
+    expect(
+      await placed.ids({ onRejected: ({ runnerId, detail }) => rejected.push([runnerId, detail]) }),
+    ).toEqual(["second"]);
     expect(rejected).toContainEqual(["own", "repository not allowed in the runner's host config"]);
     await recordRunnerRepositories(placed.db, "own", ["ACME/looky"], now);
     await recordRunnerRepositories(placed.db, "second", null, now);
@@ -367,7 +368,9 @@ test("an item never runs on its owner's runner that hosts issue VMs, and does on
     );
     const rejected: string[] = [];
     expect(
-      await placed.ids({ onRejected: (id, reason) => rejected.push(`${id}: ${reason}`) }),
+      await placed.ids({
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+      }),
     ).toEqual(["second"]);
     expect(rejected).toContain("own: hosts issue VMs only");
     await seed(placed.db, (q) => q.orm.delete(q.t.vmHost).where(eq(q.t.vmHost.runnerId, "own")));
@@ -391,7 +394,9 @@ test("work skips a runner that reports a pending upgrade, and returns once it st
     await report("99.0.0");
     const rejected: string[] = [];
     expect(
-      await placed.ids({ onRejected: (id, reason) => rejected.push(`${id}: ${reason}`) }),
+      await placed.ids({
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+      }),
     ).toEqual(["second"]);
     expect(rejected).toContain("own: upgrading to 99.0.0");
     await report();
@@ -427,7 +432,9 @@ test("work skips a runner whose /tmp is almost full and names the mount", async 
     await report(512 * 1024 ** 2);
     const rejected: string[] = [];
     expect(
-      await placed.ids({ onRejected: (id, reason) => rejected.push(`${id}: ${reason}`) }),
+      await placed.ids({
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+      }),
     ).toEqual(["second"]);
     expect(rejected).toContain("own: /tmp almost full (512 MB free)");
     await report(6 * gib);
@@ -460,7 +467,9 @@ test("an item never runs on its project lead's runner without isolation", async 
     );
     const rejected: string[] = [];
     expect(
-      await placed.ids({ onRejected: (id, reason) => rejected.push(`${id}: ${reason}`) }),
+      await placed.ids({
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+      }),
     ).toEqual(["own", "second"]);
     expect(rejected).toContain("lead: not-yours");
   } finally {
@@ -503,7 +512,8 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
       });
     await vm("other", placed.pool, "pool");
     const rejected: string[] = [];
-    const onRejected = (id: string, reason: string) => rejected.push(`${id}: ${reason}`);
+    const onRejected = ({ runnerId, detail }: PlacementRefusal) =>
+      rejected.push(`${runnerId}: ${detail}`);
     expect(await placed.ids({ onRejected })).toEqual(["own", "second", "pool-two"]);
     expect(rejected).toContain("pool: the issue VM of another item");
     await vm("item", placed.owner, "pool-two");
@@ -1181,7 +1191,7 @@ test("placement reports every rejected runner and capacity waits include their r
       await placed.ids({
         role: "reviewer",
         purpose: "prepare",
-        onRejected: (id, reason) => rejected.push(`${id}: ${reason}`),
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
       }),
     ).toEqual([]);
     expect(rejected.toSorted()).toEqual([
