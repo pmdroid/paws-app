@@ -186,7 +186,12 @@ function lineChart(
   points: { at: number; v: number }[],
   data: Data,
   shown: (v: number) => string,
-  { warnAt, top: shared, heading = "h3" }: { warnAt?: number; top?: number; heading?: string } = {},
+  {
+    warnAt,
+    top: shared,
+    heading = "h3",
+    height = 160,
+  }: { warnAt?: number; top?: number; heading?: string; height?: number } = {},
 ): string {
   const top = shared || Math.max(...points.map((point) => point.v), warnAt ? warnAt * 1.2 : 0) || 1;
   const x = (at: number) => ((at - data.from) / (data.to - data.from)) * 600;
@@ -210,7 +215,7 @@ function lineChart(
         `<tr><td class="mono">${clockLabel(point.at, data.to - data.from)}</td><td class="mono">${shown(point.v)}</td></tr>`,
     )
     .join("");
-  return `<figure class="col m-0" data-perf-chart><${heading}>${title}</${heading}><div class="between"><span class="sub mono">${shown(top)}</span>${warnAt === undefined ? "" : `<span class="sub">Dashed: warning at ${shown(warnAt)}</span>`}</div><svg viewBox="0 0 600 160" width="100%" height="160" preserveAspectRatio="none" class="overflow-visible"><line x1="0" x2="600" y1="150" y2="150" class="stroke-border" stroke-width="1" vector-effect="non-scaling-stroke"></line>${warn}<polyline points="${path}" fill="none" class="stroke-foreground" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline>${marks}</svg><div class="between"><span class="sub mono">${clockLabel(data.from, data.to - data.from)}</span><span class="sub mono">${clockLabel(data.to, data.to - data.from)} UTC</span></div><details><summary>Table view</summary><div class="overflow-x-auto [&_td]:[overflow-wrap:normal]"><table class="run-table"><thead><tr><th>Time (UTC)</th><th>${title}</th></tr></thead><tbody>${rows}</tbody></table></div></details></figure>`;
+  return `<figure class="col m-0" data-perf-chart><${heading}>${title}</${heading}><div class="between"><span class="sub mono">${shown(top)}</span>${warnAt === undefined ? "" : `<span class="sub">Dashed: warning at ${shown(warnAt)}</span>`}</div><svg viewBox="0 0 600 160" width="100%" height="${height}" preserveAspectRatio="none" class="overflow-visible"><line x1="0" x2="600" y1="150" y2="150" class="stroke-border" stroke-width="1" vector-effect="non-scaling-stroke"></line>${warn}<polyline points="${path}" fill="none" class="stroke-foreground" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline>${marks}</svg><div class="between"><span class="sub mono">${clockLabel(data.from, data.to - data.from)}</span><span class="sub mono">${clockLabel(data.to, data.to - data.from)} UTC</span></div><details><summary>Table view</summary><div class="overflow-x-auto [&_td]:[overflow-wrap:normal]"><table class="run-table"><thead><tr><th>Time (UTC)</th><th>${title}</th></tr></thead><tbody>${rows}</tbody></table></div></details></figure>`;
 }
 
 function callerCounts(series: Series[], data: Data, stepMs: number, top = 5) {
@@ -526,11 +531,12 @@ export function renderPerformance(view: {
     const peak = Math.max(0, ...callers.flatMap((entry) => entry.points.map((point) => point.v)));
     const per = stepMs === 60_000 ? "minute" : "hour";
     const perCaller = callers.length
-      ? `<h3>GitHub requests per ${per}, by caller</h3><div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" data-perf-callers>${callers
+      ? `<h3>GitHub requests per ${per}, by caller</h3><div class="grid grid-cols-2 gap-3 xl:grid-cols-3" data-perf-callers>${callers
           .map((entry) =>
             lineChart(esc(entry.caller), entry.points, data, (v) => String(Math.round(v)), {
               top: peak,
               heading: "h4",
+              height: 96,
             }),
           )
           .join("")}</div>`
