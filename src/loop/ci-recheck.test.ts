@@ -3,11 +3,20 @@ import {
   fakeMergeReadiness,
   fakeRequiredChecks,
   readPullCi,
+  type CandidateCiResult,
   type FakeCheckContext,
   type GitHubClient,
   type PullMergeable,
 } from "../github";
-import { ciForRecheck, ciPattern, conflictsAt, fromGreenCi, type CiMapping } from "./ci-recheck";
+import {
+  CI_RECHECK_WAIT_MS,
+  ciForRecheck,
+  ciPattern,
+  conflictsAt,
+  fromGreenCi,
+  testFromCandidateCi,
+  type CiMapping,
+} from "./ci-recheck";
 
 const HEAD = "a".repeat(40);
 const RUNS = "https://github.com/pmdroid/paws-app/actions/runs";
@@ -213,4 +222,32 @@ test("a ci pattern matches the whole name, with * as any text", () => {
   expect(ciPattern("test (*)").test("e2e test (2/4)")).toBe(false);
   expect(ciPattern(CHECK_JOB).test(CHECK_JOB)).toBe(true);
   expect(ciPattern("lint").test("lint, format")).toBe(false);
+});
+
+test("candidate CI passes or fails test, or leaves it to run locally when unusable or late", async () => {
+  const sleeps: number[] = [];
+  const wait = (...results: CandidateCiResult[]) =>
+    testFromCandidateCi({
+      id: "test",
+      read: async () => results.shift() ?? { state: "pending" },
+      runUrl: (id) => `${RUNS}/${id}`,
+      sleep: async (ms) => void sleeps.push(ms),
+      now: () => sleeps.reduce((sum, ms) => sum + ms, 0),
+    });
+  const passed = await wait({ state: "pending" }, { state: "passed", run: 9 });
+  expect(passed).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9` } });
+  expect(passed.kind === "ci" && passed.ci.checks.length).toBe(9);
+  expect(await wait({ state: "failed", run: 9, jobs: ["test (1/6)"] })).toEqual({
+    kind: "ci",
+    ci: {
+      id: "test",
+      run: `${RUNS}/9`,
+      checks: [{ name: "test (1/6)", conclusion: "failure", url: `${RUNS}/9` }],
+    },
+  });
+  const unusable = { state: "unusable" as const, reason: "CI run 9 was cancelled" };
+  expect(await wait(unusable)).toEqual({ kind: "local", reason: unusable.reason });
+  sleeps.length = 0;
+  expect(await wait()).toEqual({ kind: "local", reason: "CI did not finish in time" });
+  expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
 });

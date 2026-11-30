@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import type {
   CandidateIdentity,
   CiResult,
+  CiSource,
   CommandExec,
   CommandRecord,
   CommandRunResult,
@@ -123,10 +124,11 @@ export type CloseoutRunInput = {
   changedLineRanges?: EvaluateRequest["changedLineRanges"];
   retryBaseline?: readonly string[];
   /**
-   * Command checks whose result comes from green CI at `head`. Each is recorded as passed with
-   * its CI run instead of running. Setup steps, rules and other commands run as usual.
+   * Command checks whose result comes from CI at `head`. Each is recorded with its CI run instead
+   * of running, failed when a check did not succeed. Setup steps, rules and other commands run.
+   * A `later` result is awaited after every other command ran; `null` runs the check here.
    */
-  fromCi?: readonly CiResult[];
+  fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   carried?: readonly CarriedPass[];
   pullRequest?: PullRequestDraft;
@@ -293,6 +295,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     const dispositions: CommandDisposition[] = [...taken];
     const unjudged: string[] = [];
     let stop = false;
+    let failed = false;
     try {
       try {
         await checkoutPatterns(tree, exclusionPatterns(input.checkoutExclusions ?? []), env);
@@ -302,7 +305,11 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
         await blockPending(input.progress, identity, actions, blocked);
         return { blocked, dispositions: [] };
       }
-      for (const action of actions) {
+      const ordered = [
+        ...actions.filter((entry) => entry.kind !== "later"),
+        ...actions.filter((entry) => entry.kind === "later"),
+      ];
+      for (const action of ordered) {
         if (action.kind === "ci" || action.kind === "turn" || action.kind === "carried") continue;
         if (action.kind === "skip") {
           dispositions.push(action.disposition);
@@ -329,18 +336,26 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           });
           continue;
         }
-        if (stop) {
+        if (stop || (action.kind === "later" && failed)) {
           const skipped = {
             id: action.item.id,
             kind: action.item.kind,
             state: "skipped" as const,
-            message: "setup failed",
+            message: stop ? "setup failed" : "another check failed",
           };
           dispositions.push(skipped);
           await input.progress?.step(
             identity,
             stepUpdate(action.item, skipped, ordinalOf(actions, action.item.id), null),
           );
+          continue;
+        }
+        const ci = action.kind === "later" ? await action.later : null;
+        if (ci) {
+          const ordinal = ordinalOf(actions, action.item.id);
+          await recordFromCi(input, action.item, ci, base, head, records, identity, ordinal);
+          const { id, kind } = action.item;
+          dispositions.push({ id, kind, state: "ran", message: ciMessage(ci) });
           continue;
         }
         const ran = await runOne(
@@ -403,6 +418,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           message: execMessage(exec, action.item.kind === "setup"),
         });
         if (action.item.kind === "setup" && executionFailed(exec, true)) stop = true;
+        if (executionFailed(exec, action.item.kind === "setup")) failed = true;
       }
     } finally {
       await git(input.repo, ["worktree", "remove", "--force", tree], env);
@@ -417,6 +433,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
 type Action =
   | { kind: "run"; item: Runnable }
   | { kind: "ci"; item: Runnable; ci: CiResult }
+  | { kind: "later"; item: Runnable; later: Promise<CiResult | null> }
   | { kind: "turn"; item: Runnable; pass: TurnPass }
   | { kind: "carried"; item: Runnable; pass: CarriedPass }
   | { kind: "rule"; item: Runnable; rule: ResolvedRule }
@@ -472,12 +489,18 @@ function classifyAll(
       item.kind === "command" && item.ci !== undefined
         ? input.fromCi?.find((entry) => entry.id === item.id)
         : undefined;
-    if (decision.kind === "run" && ci !== undefined) actions.push({ kind: "ci", item, ci });
+    if (decision.kind === "run" && ci !== undefined && "run" in ci)
+      actions.push({ kind: "ci", item, ci });
     else if (decision.kind === "run") actions.push({ kind: "run", item });
     else actions.push({ kind: "skip", item, disposition: decision.disposition });
     if (decision.stop) stop = true;
   }
-  return fromCarried(fromTurn(actions, input, base, head), input);
+  return fromCarried(fromTurn(actions, input, base, head), input).map((action): Action => {
+    const ci = input.fromCi?.find((entry) => entry.id === action.item.id);
+    return action.kind === "run" && action.item.kind === "command" && ci && "later" in ci
+      ? { kind: "later", item: action.item, later: ci.later }
+      : action;
+  });
 }
 
 function fromCarried(actions: Action[], input: CloseoutRunInput): Action[] {
@@ -730,8 +753,8 @@ async function runSelected(
 }
 
 /**
- * Store a passing command record for `item` taken from green CI at `head`: its argv is the
- * policy's, nothing ran, and `ci` names the run and the checks it came from.
+ * Store a command record for `item` taken from CI at `head`: its argv is the policy's, nothing
+ * ran, and `ci` names the run and the checks it came from. It passes when every check succeeded.
  */
 async function recordFromCi(
   input: CloseoutRunInput,
@@ -746,6 +769,7 @@ async function recordFromCi(
   const digest = input.policy.digest ?? "";
   const attempt = nextAttempt(records, item.id, head, digest);
   const task = input.candidate.task;
+  const exitCode = ci.checks.every((check) => check.conclusion === "success") ? 0 : 1;
   const record: CommandRecord = {
     specVersion: SPEC_VERSION,
     recordType: "command",
@@ -759,7 +783,7 @@ async function recordFromCi(
     producer: { name: PAWS_CLOSEOUT_PRODUCER.name, version: PAWS_CLOSEOUT_PRODUCER.version },
     exec: {
       argv: item.exec,
-      exitCode: 0,
+      exitCode,
       timedOut: false,
       dirty: false,
       headMoved: false,
@@ -774,12 +798,12 @@ async function recordFromCi(
   const now = Date.now();
   await input.progress?.step(identity, {
     ...blankStep(item, ordinal),
-    state: "passed",
+    state: exitCode === 0 ? "passed" : "failed",
     detail: ciMessage(ci),
     attempt,
     startedAt: now,
     finishedAt: now,
-    exitCode: 0,
+    exitCode,
     evidencePath: evidenceRelative(digest, head, item.id, attempt),
   });
 }

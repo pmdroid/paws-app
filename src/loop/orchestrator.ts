@@ -262,8 +262,10 @@ import {
   type ResolvedEvidence,
   type CandidateIdentity,
   type CiResult,
+  type CiSource,
   type CarriedPass,
   type TurnPass,
+  broadTestCheck,
   candidatePolicyDigests,
   ciMappings,
   trustedMergeResultPolicyError,
@@ -484,6 +486,8 @@ import {
   readHeadCheckRuns,
   readReviewThreads,
   readPullCi,
+  candidateCiResult,
+  CI_TEST_SHARDS,
   commentOnPullRequest,
   editPullRequestComment,
   listPullRequestComments,
@@ -677,7 +681,13 @@ import {
   waitingSuggestions,
   withDecisions,
 } from "./suggested-findings";
-import { ciForRecheck, conflictsAt, type CiRecheck } from "./ci-recheck";
+import {
+  ciForRecheck,
+  ciPattern,
+  conflictsAt,
+  testFromCandidateCi,
+  type CiRecheck,
+} from "./ci-recheck";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
 import { incompleteReport, listsNoChecks } from "./incomplete-report";
@@ -4751,9 +4761,10 @@ export class Orchestrator {
         wipCommit: head,
       }),
     );
-    await this.pushCiCandidate(verifying, worktree, head);
+    const ciCandidate = await this.pushCiCandidate(verifying, worktree, head);
     await this.evaluateHead(verifying, worktree, base, head, candidate, {
       fromTurn,
+      ciCandidate,
       ...(conflict ? { conflict } : {}),
       ...(ci ? { ci } : {}),
     });
@@ -4778,6 +4789,7 @@ export class Orchestrator {
       fromTurn?: readonly TurnPass[];
       conflict?: ConflictChecks;
       ci?: CiChecks;
+      ciCandidate?: boolean;
     } = {},
   ): Promise<void> {
     const startRound =
@@ -4816,6 +4828,7 @@ export class Orchestrator {
       fromTurn?: readonly TurnPass[];
       conflict?: ConflictChecks;
       ci?: CiChecks;
+      ciCandidate?: boolean;
     },
     assertCurrent: () => Promise<void>,
     assertOwned: () => Promise<void>,
@@ -4844,6 +4857,10 @@ export class Orchestrator {
       return;
     }
     const fromCi = ci?.kind === "check" ? ci.fromCi : [];
+    const test =
+      ci === null && options.ciCandidate
+        ? await this.candidateTest(item, worktree, base, head, options.fromTurn ?? [])
+        : null;
     const fromCiFix = options.ci
       ? await this.ciFixCarried(item, worktree, head, options.ci, options.fromTurn ?? [])
       : undefined;
@@ -4861,7 +4878,7 @@ export class Orchestrator {
         candidate,
         assertCurrent,
         decide,
-        fromCi,
+        test ? [...fromCi, test] : fromCi,
         options.fromTurn,
         carried,
         fromCiFix?.since,
@@ -5127,7 +5144,7 @@ export class Orchestrator {
     candidate: CandidateIdentity,
     assertCurrent: () => Promise<void> = async () => {},
     decide = false,
-    fromCi: readonly CiResult[] = [],
+    fromCi: readonly CiSource[] = [],
     fromTurn: readonly TurnPass[] = [],
     carried: readonly CarriedPass[] = [],
     since?: CiSince,
@@ -5213,7 +5230,9 @@ export class Orchestrator {
     let stoppedOnRule: string | undefined;
     const runnerChecks = new Map<string, Promise<void>>();
     const runnerResults = (commit: string, stepId: string | undefined) => {
-      let checks = runnerChecks.get(commit);
+      const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
+      const key = later ? `${commit}:${stepId}` : commit;
+      let checks = runnerChecks.get(key);
       if (!checks) {
         checks = this.runRunnerCloseout(item, deps, {
           worktree,
@@ -5226,11 +5245,14 @@ export class Orchestrator {
           report: (body) => report(body),
           rulesFirst,
           // CI's results are for the head it ran on; a fixed head runs every check.
-          fromCi: commit === head ? fromCi.map((entry) => entry.id) : [],
+          fromCi:
+            commit === head
+              ? fromCi.filter((entry) => !later || !("later" in entry)).map((entry) => entry.id)
+              : [],
           carried: commit === head ? carried.map((entry) => entry.id) : [],
           ...(commit === head && since ? { since } : {}),
         });
-        runnerChecks.set(commit, checks);
+        runnerChecks.set(key, checks);
       }
       return checks;
     };
@@ -7420,7 +7442,7 @@ export class Orchestrator {
   private async pushCiCandidate(item: WorkItemRecord, worktree: string, head: string) {
     try {
       const ci = await this.ciRepository(item, worktree);
-      if (!ci) return;
+      if (!ci) return false;
       const at = await this.itemHead(item);
       const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
@@ -7444,13 +7466,61 @@ export class Orchestrator {
         if (error instanceof BranchMovedError) return push(error.tip);
         throw error;
       });
+      return true;
     } catch (error) {
       this.options.journal?.(
         `item ${item.linearIdentifier} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+      return false;
     }
+  }
+
+  private async candidateTest(
+    item: WorkItemRecord,
+    worktree: string,
+    base: string,
+    head: string,
+    fromTurn: readonly TurnPass[],
+  ): Promise<CiSource | null> {
+    const ci = await this.ciRepository(item, worktree);
+    if (!ci || fromTurn.some((pass) => pass.id === TEST_CHECK && pass.head === head)) return null;
+    const { owner, repo } = ci.repository;
+    const covers = (pattern: string) =>
+      CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
+    const home = await this.closeoutHome(item);
+    if (!(await broadTestCheck({ id: TEST_CHECK, repo: worktree, base, head, covers, ...home })))
+      return null;
+    const short = head.slice(0, 7);
+    const signal = await this.signalForItem(item.id);
+    this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run test at ${short}`);
+    const later = testFromCandidateCi({
+      id: TEST_CHECK,
+      read: async () => {
+        await this.assertJobCurrent(item.id);
+        return candidateCiResult({
+          client: ci.github.client,
+          owner,
+          repo,
+          sha: head,
+          ...this.gitHubCredentials(ci.github),
+        }).catch((error: unknown) => ({
+          state: "unusable" as const,
+          reason: error instanceof Error ? error.message : String(error),
+        }));
+      },
+      runUrl: (run) => `https://github.com/${owner}/${repo}/actions/runs/${run}`,
+      sleep: (ms) => delay(ms, undefined, signal ? { signal } : {}),
+      now: () => this.now(),
+    }).then((test) => {
+      this.options.journal?.(
+        `item ${item.linearIdentifier} test at ${short} from CI: ${test.kind === "local" ? `runs locally, ${test.reason}` : `read ${test.ci.run}`}`,
+      );
+      return test.kind === "ci" ? test.ci : null;
+    });
+    later.catch((error: unknown) => journalCaught(error, "orchestrator.candidateTest", item.id));
+    return { id: TEST_CHECK, later };
   }
 
   private async deleteCiBranch(itemId: string): Promise<void> {
@@ -13094,6 +13164,7 @@ const PUSH_CONFLICT_RESTARTED =
 const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
+const TEST_CHECK = "test";
 const RATE_LIMIT_RETRY_MS = 5_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;

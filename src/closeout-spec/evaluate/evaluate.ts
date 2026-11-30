@@ -609,6 +609,8 @@ function judgeCommand(
     return row(item, "invalid", "command evidence does not match the policy argv", attempt);
   }
   const judged = applyExec(item, record.exec, allowDirty, attempt);
+  if (judged.state !== "passed" && record.ci)
+    return row(item, judged.state, ciMessage(record.ci), attempt);
   if (judged.state !== "passed") return judged;
   if (record.ci) return row(item, "passed", ciMessage(record.ci), attempt);
   if (record.turn) return row(item, "passed", turnMessage(record.turn.at), attempt);

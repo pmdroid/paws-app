@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { CiResult } from "../closeout-spec";
 import { evidencePath, runCloseoutGate } from "./run";
 
 const exec = promisify(execFile);
@@ -111,21 +112,50 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
       ci: { run: RUN, checks: [{ name: "test (0/2)" }, { name: "test (1/2)" }] },
     });
     expect(records.find((record) => record.itemId === "links")?.ci).toBeUndefined();
+
+    await writeFile(path.join(repo.dir, "again.txt"), "again\n");
+    await commit(repo.dir, "again");
+    const red = { name: "test (1/2)", conclusion: "failure", url: null };
+    const failed = await runCloseoutGate({
+      ...input,
+      fromCi: [{ id: "test", run: RUN, checks: [red] }],
+    });
+    expect(failed.outcome).not.toBe("accepted");
+    expect(failed.decision?.items.find((item) => item.id === "test")).toMatchObject({
+      state: "failed",
+      message: `from CI run ${RUN}: \`test (1/2)\` failure`,
+    });
+
+    const links = '    exec: ["bun", "-e", "process.exit(0)"]\n    timeoutSeconds: 30\n';
+    const mapped = `${links.replace("exit(0)", "exit(1)")}    ci: "test (*)"\n`;
+    const later = await seed(path.join(root, "later"), POLICY.replace(links, mapped));
+    const ci = Promise.withResolvers<CiResult | null>();
+    const lint = await runCloseoutGate({
+      ...input,
+      worktree: later.dir,
+      base: later.base,
+      fromCi: [{ id: "test", later: ci.promise }],
+    });
+    expect(lint.decision?.items.find((item) => item.id === "links")?.message).toBe(
+      "command exited 1",
+    );
+    expect(lint.outcome).not.toBe("accepted");
+    expect(lint.decision?.items.find((item) => item.id === "test")?.state).not.toBe("passed");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
 
-async function seed(root: string) {
+async function seed(root: string, policy = POLICY) {
   const dir = path.join(root, "repo");
   const home = path.join(root, "home");
   const pawsHome = path.join(root, "paws");
-  await mkdir(home);
+  await mkdir(home, { recursive: true });
   await mkdir(pawsHome);
   await exec("git", ["init", "--bare", "-b", "main", path.join(root, "origin.git")]);
   await exec("git", ["clone", path.join(root, "origin.git"), dir]);
   await mkdir(path.join(dir, ".agents/skills/review"), { recursive: true });
-  await writeFile(path.join(dir, ".agents/closeout.yaml"), POLICY);
+  await writeFile(path.join(dir, ".agents/closeout.yaml"), policy);
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
   const base = await commit(dir, "init");
   await exec("git", ["-C", dir, "push", "origin", "HEAD:main"]);

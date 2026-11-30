@@ -29,7 +29,7 @@ function read(...runs: Partial<FakeCiRun>[]): Promise<CandidateCiResult> {
 }
 
 test("a full green artifact for the SHA passes", async () => {
-  expect(await read({ receipt: receipt() })).toEqual({ state: "passed" });
+  expect(await read({ receipt: receipt() })).toEqual({ state: "passed", run: 7 });
 });
 
 test("no run, a run on another branch or an unfinished run is pending", async () => {
@@ -42,6 +42,7 @@ test("a failed shard fails with its name", async () => {
   const body = receipt({ "test (postgres 2/3)": "failure", check: "failure" });
   expect(await read({ conclusion: "failure", receipt: body })).toEqual({
     state: "failed",
+    run: 7,
     jobs: ["test (postgres 2/3)"],
   });
 });

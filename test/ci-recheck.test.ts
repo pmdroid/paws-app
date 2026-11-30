@@ -12,10 +12,13 @@ import * as closeoutCommands from "../src/closeout-spec/run/exec";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, listJobs, listWorkItems } from "../src/db";
 import {
+  CI_TEST_SHARDS,
+  createFakeCiRuns,
   createFakeGitHub,
   defaultGitExec,
   fakeMergeReadiness,
   type FakeCheckContext,
+  type FakeCiRun,
   type GitHubResponse,
 } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
@@ -48,6 +51,11 @@ const RUNS = "https://github.com/pmdroid/paws-demo/actions/runs";
 const POLICY = CLOSEOUT_POLICY.replace(
   "    timeoutSeconds: 60\n",
   '    timeoutSeconds: 60\n    ci: "test (*)"\n',
+);
+
+const BROAD = POLICY.replace('["bun", "test", "check.test.ts"]', '["bun", "test"]').replace(
+  '    ci: "test (*)"\n',
+  '    ci: "test (*)"\n    select:\n      runner: bun\n      full_on: ["ok.txt"]\n',
 );
 
 const shard = (index: number, conclusion: string | null, run: number): FakeCheckContext => ({
@@ -253,9 +261,21 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   }
 }, 180_000);
 
-test("a refused paws-ci push is journaled and Closeout still runs its checks locally", async () => {
+test(
+  "a refused paws-ci push is journaled and Closeout still runs a full-suite test locally",
+  () => pushedCandidate(true),
+  180_000,
+);
+
+test(
+  "a full-suite candidate takes test from its passed paws-ci run instead of running it",
+  () => pushedCandidate(false),
+  180_000,
+);
+
+async function pushedCandidate(refused: boolean): Promise<void> {
   const layout = await repoLayout("paws-ci-refused-");
-  await commitPolicy(layout.bare);
+  await commitPolicy(layout.bare, BROAD);
   const tracker = createFakeTracker([
     {
       linearIssueId: "recheck",
@@ -282,6 +302,9 @@ test("a refused paws-ci push is journaled and Closeout still runs its checks loc
   });
   const journal: string[] = [];
   const gitExec = defaultGitExec();
+  const client = githubClient(layout.bare, createFakeGitHub());
+  const runs: FakeCiRun[] = [];
+  const ciRuns = createFakeCiRuns(runs);
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
@@ -294,7 +317,7 @@ test("a refused paws-ci push is journaled and Closeout still runs its checks loc
     retryBaseMs: 10,
     journal: (line) => journal.push(line),
     publicationGitExec: async (args, options) => {
-      if (args.includes("push") && args.some((arg) => arg.includes("refs/heads/paws-ci/")))
+      if (refused && args.some((arg) => arg.includes("refs/heads/paws-ci/")))
         throw new Error("push refused");
       return gitExec(args, options);
     },
@@ -302,7 +325,17 @@ test("a refused paws-ci push is journaled and Closeout still runs its checks loc
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
-      client: githubClient(layout.bare, createFakeGitHub()),
+      client: {
+        async request(req) {
+          const sha = /head_sha=(\w+)/.exec(req.path)?.[1];
+          if (sha && !runs.some((run) => run.head_sha === sha)) {
+            const shards = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
+            const receipt = { sha, run_id: 41, run_attempt: 1, jobs: shards };
+            runs.push({ id: 41, head_sha: sha, head_branch: "paws-ci/ENG-8", receipt });
+          }
+          return ciRuns.respond(req) ?? client.request(req);
+        },
+      },
     }),
     launch(input) {
       const steps =
@@ -334,26 +367,28 @@ test("a refused paws-ci push is journaled and Closeout still runs its checks loc
     const detail = JSON.stringify({ ran, journal });
     expect(await stateOfPg(db, "ENG-8"), detail).toBe("merged");
     const failed = journal.filter((line) => line.includes("ci_candidate_push_failed"));
-    expect(failed, detail).toHaveLength(1);
+    expect(failed, detail).toHaveLength(refused ? 1 : 0);
     expect(
       ran.some((entry) => entry.startsWith("test@")),
       detail,
-    ).toBe(true);
-    expect(await ciTip(layout.bare), detail).toBe("");
+    ).toBe(refused);
+    expect(await ciTip(layout.bare), detail).toBe(refused ? "" : runs[0]!.head_sha);
+    const message = await git(layout.bare, ["log", "-1", "--format=%B", "main"]);
+    if (!refused) expect(message, detail).toContain(`passed attempt 1 — from CI run ${RUNS}/41:`);
   } finally {
     commands.mockRestore();
     await orchestrator.shutdown().catch(() => undefined);
     await close();
     await layout.cleanup();
   }
-}, 180_000);
+}
 
-async function commitPolicy(bare: string): Promise<void> {
+async function commitPolicy(bare: string, policy = POLICY): Promise<void> {
   const tmp = await mkdtemp(path.join(tmpdir(), "paws-ci-policy-"));
   try {
     await exec("git", ["clone", bare, tmp]);
     await gitIdentity(tmp);
-    await writeFile(path.join(tmp, ".agents", "closeout.yaml"), POLICY);
+    await writeFile(path.join(tmp, ".agents", "closeout.yaml"), policy);
     await exec("git", ["-C", tmp, "commit", "-am", "map test to CI"]);
     await exec("git", ["-C", tmp, "push", "origin", "HEAD:main"]);
   } finally {

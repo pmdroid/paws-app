@@ -14,6 +14,7 @@ export type {
   CiCheckConclusion,
   CiProvenance,
   CiResult,
+  CiSource,
   TurnPass,
   CarriedPass,
   CommandExec,
@@ -95,6 +96,7 @@ export { scrubText } from "./run/scrub";
 export {
   addReview,
   approvalRules,
+  broadTestCheck,
   ciMappings,
   decision,
   digest,

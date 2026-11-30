@@ -57,10 +57,11 @@ import { withRetryLock } from "./run/lock";
 import type { CloseoutProgress } from "./run/progress";
 import { runCloseoutCommands, type CloseoutCommandPort } from "./run/run";
 import { withSince, type SinceRun } from "./since";
+import { planTestSelection } from "./tests";
 import {
   SPEC_VERSION,
   type CandidateIdentity,
-  type CiResult,
+  type CiSource,
   type TurnPass,
   type CarriedPass,
   type DecisionDocument,
@@ -158,7 +159,7 @@ export type RunRequest = {
   published?: readonly PublishedEvidence[];
   approvals?: readonly EvidenceApproval[];
   /** Command checks whose result comes from green CI at `head`. See {@link ciMappings}. */
-  fromCi?: readonly CiResult[];
+  fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   carried?: readonly CarriedPass[];
   since?: SinceRun;
@@ -480,6 +481,34 @@ export async function ciMappings(
       ? [{ id: item.id, ci: item.ci }]
       : [],
   );
+}
+
+const BROAD_TEST_FILES = 120;
+
+export async function broadTestCheck(input: {
+  id: string;
+  repo: string;
+  base: string;
+  head: string;
+  covers: (ci: string) => boolean;
+  home?: string;
+  policyRoot?: string;
+}): Promise<boolean> {
+  const loaded = await loadOrigin(input.repo, input.home, input.policyRoot);
+  if (!loaded.ok) return false;
+  const item = loaded.policy.items.find((entry) => entry.id === input.id);
+  if (item?.kind !== "command" || "supported" in item || item.gate !== "beforePR") return false;
+  if (item.ci === undefined || item.select === undefined || !input.covers(item.ci)) return false;
+  const selection = await planTestSelection({
+    item: { ...item, select: item.select },
+    cwd: input.repo,
+    base: input.base,
+    head: input.head,
+    env: scrubCommandEnv(),
+  });
+  if (!selection) return false;
+  if (selection.mode === "full") return true;
+  return Math.max(selection.targets.length, selection.affected ?? 0) > BROAD_TEST_FILES;
 }
 
 /**

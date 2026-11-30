@@ -21,6 +21,7 @@ export {
 export type {
   FakeCheckContext,
   FakeCheckRun,
+  FakeCiRun,
   FakeGitData,
   FakeGitHub,
   FakeMergeQueue,

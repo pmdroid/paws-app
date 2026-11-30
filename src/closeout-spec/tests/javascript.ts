@@ -78,8 +78,9 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
   }
   if (reasons.length > 0 && (sharesEverything || item.select.over_max !== "direct"))
     return fullPlan(runner, context, reasons);
+  const affected = max !== undefined && targets.length > max ? targets.length : undefined;
   if (reasons.length > 0)
-    return directPlan(runner, context, { changed, head, always, opaque, reasons });
+    return directPlan(runner, context, { changed, head, always, opaque, reasons, affected });
   return {
     selection: {
       mode: "selected",
@@ -105,6 +106,7 @@ function directPlan(
     always: readonly string[];
     opaque: readonly string[];
     reasons: readonly string[];
+    affected: number | undefined;
   },
 ): TestPlan {
   const { changed, head, always, opaque, reasons } = input;
@@ -125,6 +127,7 @@ function directPlan(
       mode: "selected",
       direct: true,
       targets,
+      ...(input.affected !== undefined ? { affected: input.affected } : {}),
       reasons: [
         ...reasons,
         "running the change's direct tests and leaving the rest to CI",
