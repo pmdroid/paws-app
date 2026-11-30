@@ -1,4 +1,5 @@
 import { LinearHttpError } from "./graphql";
+import { isTransient } from "../core";
 import {
   clearCredentialRefreshSteps,
   importCredentialFile,
@@ -154,6 +155,7 @@ export async function createLinearAuth(options: {
     if ((await readToken())?.refreshToken == null) {
       throw new LinearReconnectError("Linear access token expired and no refresh token is stored");
     }
+    let transient: unknown = null;
     const rotate = async (
       token: StoredLinearToken,
       signal: AbortSignal,
@@ -166,6 +168,9 @@ export async function createLinearAuth(options: {
         clientSecret,
         fetch: (url, init) => fetchImpl(url, { ...init, signal }),
         now: now(),
+      }).catch((error: unknown) => {
+        if (isTransient(error)) transient = error;
+        throw error;
       });
       await assertAuthorized();
       if (saved.refreshToken === null)
@@ -179,9 +184,9 @@ export async function createLinearAuth(options: {
       write: (q, token) => writeStoredTokenSteps(q, secretsDir, token),
       refresh: rotate,
     }).catch((error: unknown) => {
-      throw new LinearReconnectError(error instanceof Error ? error.message : String(error), {
-        cause: error,
-      });
+      const message = error instanceof Error ? error.message : String(error);
+      if (transient !== null) throw new Error(message, { cause: transient });
+      throw new LinearReconnectError(message, { cause: error });
     });
     await assertAuthorized();
     held = saved;
