@@ -98,7 +98,6 @@ async function fixture(options: { size?: ExeDevVmSize } = {}) {
   const control = createRunnerControl({
     store: db,
     authority,
-    certificateRoot: authorityRoot,
     disconnect: () => {},
     now: () => clock.now(),
   });

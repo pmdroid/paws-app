@@ -102,7 +102,6 @@ export async function probeRunnerHttp(
   const control = createRunnerControl({
     store: db,
     authority,
-    certificateRoot: authorityRoot,
     disconnect: (fingerprint) => listener?.revoke(fingerprint),
   });
   const routes = createRunnerHttp(control);

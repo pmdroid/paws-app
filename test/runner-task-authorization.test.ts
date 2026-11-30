@@ -139,7 +139,6 @@ test("GET /api/runners lists only tasks in the caller's authorized sessions", as
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(join(root, "issuer")),
-    certificateRoot: join(root, "issuer"),
     disconnect() {},
     serverVersion: "2.3.4",
   });

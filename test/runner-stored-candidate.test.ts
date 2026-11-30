@@ -114,7 +114,6 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const owner = {

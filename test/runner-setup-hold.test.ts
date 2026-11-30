@@ -143,7 +143,6 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const pair = async (name: string, userId: string, ready: number) => {

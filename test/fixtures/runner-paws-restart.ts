@@ -231,7 +231,6 @@ const issuer = join(root, "issuer");
 const control = createRunnerControl({
   store: paws.store,
   authority: await initializeRunnerAuthority(issuer),
-  certificateRoot: issuer,
   disconnect() {},
 });
 const enrollment = { name: "fixture", csr: (await createRunnerKey(join(root, "client"))).csr };

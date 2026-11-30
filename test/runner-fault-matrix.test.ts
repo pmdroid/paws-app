@@ -395,7 +395,6 @@ async function runRemoteFault(fault: Fault) {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const enrollment = {

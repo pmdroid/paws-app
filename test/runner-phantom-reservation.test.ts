@@ -74,7 +74,6 @@ async function fixture() {
   const control = createRunnerControl({
     store,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const enroll = async (name: string, ready: number) => {

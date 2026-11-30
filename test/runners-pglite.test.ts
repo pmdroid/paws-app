@@ -1,9 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createRunnerControl } from "../src/runner-control";
 import { eq } from "drizzle-orm";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { workspaceTokenHash } from "../src/workspace";
 import {
   createRunnerEnrollmentSteps,
@@ -547,7 +544,6 @@ describePglite((connect) => {
     let requests = 0;
     const control = createRunnerControl({
       store: db,
-      certificateRoot: "unused",
       disconnect() {},
       now: () => NOW,
       authority: {
@@ -580,33 +576,27 @@ describePglite((connect) => {
     await db.transaction((q) =>
       insertEnrollmentStepsWith(q, "pending", workspaceTokenHash("pending-token")),
     );
-    const certificateRoot = mkdtempSync(join(tmpdir(), "paws-enroll-"));
     const requests: string[] = [];
-    try {
-      const control = createRunnerControl({
-        store: db,
-        certificateRoot,
-        disconnect() {},
-        now: () => NOW,
-        authority: {
-          certificate: "authority",
-          fingerprint: "authority",
-          async issue(csr) {
-            requests.push(csr);
-            return certificate("pending-certificate");
-          },
+    const control = createRunnerControl({
+      store: db,
+      disconnect() {},
+      now: () => NOW,
+      authority: {
+        certificate: "authority",
+        fingerprint: "authority",
+        async issue(csr) {
+          requests.push(csr);
+          return certificate("pending-certificate");
         },
-      });
-      const enrolled = await control.enroll({
-        token: "pending-token",
-        name: "laptop",
-        csr: "checked by the authority",
-      });
-      expect(enrolled.status).toBe("approved");
-      expect(requests).toEqual(["checked by the authority"]);
-    } finally {
-      rmSync(certificateRoot, { recursive: true, force: true });
-    }
+      },
+    });
+    const enrolled = await control.enroll({
+      token: "pending-token",
+      name: "laptop",
+      csr: "checked by the authority",
+    });
+    expect(enrolled.status).toBe("approved");
+    expect(requests).toEqual(["checked by the authority"]);
   });
 
   test("a certificate identifies its runner until it is renewed, expired or its owner leaves", async () => {
