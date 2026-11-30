@@ -196,8 +196,12 @@ export type GitHubOutboxWrites = {
   editComment(commentId: number, body: string): Promise<void>;
 };
 
+function outboxMarker(id: number): string {
+  return `<!-- paws-outbox:${id} -->`;
+}
+
 export async function deliverGitHubOutbox(
-  message: Pick<OutboxRow, "op" | "payload">,
+  message: Pick<OutboxRow, "id" | "attempts" | "op" | "payload">,
   github: GitHubOutboxWrites,
 ): Promise<void> {
   const payload = message.payload as {
@@ -207,10 +211,21 @@ export async function deliverGitHubOutbox(
     on?: "review" | "conversation";
     stage?: NoticeStage;
   };
-  if (message.op === GITHUB_OUTBOX_OP.notice && payload.body !== undefined && payload.stage)
-    return deliverNotice(github, payload.pullNumber, payload.stage, payload.body);
-  if (message.op === GITHUB_OUTBOX_OP.comment && payload.body !== undefined)
-    return github.commentOnPullRequest(payload.pullNumber, payload.body);
+  const marker = outboxMarker(message.id);
+  const posted = async () =>
+    message.attempts > 1 &&
+    (await github.pullRequestComments(payload.pullNumber)).some((comment) =>
+      comment.body.includes(marker),
+    );
+  if (message.op === GITHUB_OUTBOX_OP.notice && payload.body !== undefined && payload.stage) {
+    if (payload.stage !== "finished" && (await posted())) return;
+    const body = payload.stage === "finished" ? payload.body : `${payload.body}\n${marker}`;
+    return deliverNotice(github, payload.pullNumber, payload.stage, body);
+  }
+  if (message.op === GITHUB_OUTBOX_OP.comment && payload.body !== undefined) {
+    if (await posted()) return;
+    return github.commentOnPullRequest(payload.pullNumber, `${payload.body}\n${marker}`);
+  }
   if (message.op === GITHUB_OUTBOX_OP.reaction && payload.commentId !== undefined && payload.on)
     return github.reactToComment(payload.commentId, payload.on);
   throw new Error(`Unknown GitHub outbox op: ${message.op}`);

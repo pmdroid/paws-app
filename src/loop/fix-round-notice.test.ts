@@ -8,6 +8,7 @@ import {
   getWorkItem,
   insertQueuedItem,
   listJobs,
+  listOutbox,
   pendingPullComments,
   saveQueuePositions,
   settlePullComments,
@@ -70,6 +71,12 @@ async function setup() {
   };
   const outbox = new OutboxDispatcher(db, clock);
   const tracker = createFakeTracker();
+  const lost = { records: 0 };
+  const lose = () => {
+    if (lost.records === 0) return;
+    lost.records -= 1;
+    throw new Error("the database went away before the send was recorded");
+  };
   outbox.setHandler((row) =>
     row.target === "linear"
       ? deliverLinearOutbox(row, tracker, async () => {}, undefined, db)
@@ -79,7 +86,7 @@ async function setup() {
           reactToComment: (commentId, on) => reactToComment({ ...access, commentId, on }),
           pullRequestComments: (prNumber) => listPullRequestComments({ ...access, prNumber }),
           editComment: (commentId, body) => editPullRequestComment({ ...access, commentId, body }),
-        }),
+        }).then(lose),
   );
   const startRestart = async (reason: RestartReason, body: string, jobKey: string) => {
     await restart(db, (await getWorkItem(db, "eng-1"))!, {
@@ -97,7 +104,7 @@ async function setup() {
   const drain = async () => {
     while ((await outbox.tick()).length > 0) await outbox.idle();
   };
-  return { db, github, tracker, clock, startRestart, turnStarts, drain };
+  return { db, github, tracker, clock, startRestart, turnStarts, drain, lost };
 }
 
 const target = (number: number, kind: "thread" | "conversation", commentId: number) => ({
@@ -135,6 +142,50 @@ test("a review restart posts one working-on-it comment and 👀 on each comment,
       { on: "conversation", commentId: 5001, content: "eyes" },
     ]),
   );
+});
+
+test("a working-on-it comment sent once whose record is lost is not posted again on retry", async () => {
+  const { db, github, clock, startRestart, turnStarts, drain, lost } = await setup();
+  await startRestart("conflict", REBASE_CONFLICT_INSTRUCTION, "conflict:eng-1:recheck:h");
+  lost.records = 1;
+  await turnStarts();
+  expect(github.comments).toHaveLength(1);
+  const [row] = await listOutbox(db, "pull-notice:eng-1");
+  expect(row).toMatchObject({ status: "pending", attempts: 1 });
+  expect(github.comments[0]!.body).toContain(`<!-- paws-outbox:${row!.id} -->`);
+
+  clock.advance(60 * 60_000);
+  await drain();
+
+  expect((await listOutbox(db, "pull-notice:eng-1"))[0]).toMatchObject({
+    status: "sent",
+    attempts: 2,
+  });
+  expect(firstLines(github)).toEqual(["🐾 Paws is working on this: a merge conflict with main."]);
+});
+
+test("a first send posts without reading comments; a retry posts only without its marker", async () => {
+  const posted: string[] = [];
+  const reads: number[] = [];
+  const writes = {
+    commentOnPullRequest: async (_: number, body: string) => {
+      posted.push(body);
+    },
+    reactToComment: async () => {},
+    pullRequestComments: async (prNumber: number) => {
+      reads.push(prNumber);
+      return posted.map((body, index) => ({ id: index + 1, body }));
+    },
+    editComment: async () => {},
+  };
+  const row = { id: 41, op: "pull.comment", payload: { pullNumber: 7, body: "Hi." } };
+
+  await deliverGitHubOutbox({ ...row, attempts: 1 }, writes);
+  await deliverGitHubOutbox({ ...row, attempts: 2 }, writes);
+  await deliverGitHubOutbox({ ...row, id: 42, attempts: 2 }, writes);
+
+  expect(reads).toEqual([7, 7]);
+  expect(posted).toEqual(["Hi.\n<!-- paws-outbox:41 -->", "Hi.\n<!-- paws-outbox:42 -->"]);
 });
 
 test("a conflict restart names the merge conflict and reacts to nothing", async () => {
