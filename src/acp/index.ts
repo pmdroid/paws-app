@@ -8,7 +8,6 @@ export {
   GROK_AGENT_ARGS,
   GROK_LOGIN_MESSAGE,
   OPENCODE_AGENT_ARGS,
-  OPENCODE_LOGIN_MESSAGE,
   OPENCODE_ACP_BIN,
   pawsPackageRoot,
   pinnedAdapters,
@@ -26,11 +25,7 @@ export {
   type OpencodeCommand,
 } from "./adapters";
 export {
-  ASK_TEAM_TOOL_NAME,
-  UPDATE_PLAN_TOOL_NAME,
-  OPEN_PULL_REQUEST_TOOL_NAME,
   POST_UPDATE_INTERVAL_MS,
-  POST_UPDATE_TOOL_NAME,
   createUpdateLimiter,
   parsePostUpdate,
   parsePullRequest,
@@ -61,7 +56,6 @@ export {
   ArtifactRejectedError,
   DEFAULT_MAX_ARTIFACT_BYTES,
   EVIDENCE_ARTIFACT_LIMITS,
-  PUBLISH_ARTIFACT_TOOL_NAME,
   snapshotArtifactFile,
   type ArtifactEvidence,
   type ArtifactLimits,
@@ -105,7 +99,6 @@ export {
   branchName,
   candidateRef,
   mirrorPath,
-  pawsRootFrom,
   runDir,
   worktreePath,
 } from "./paths";
@@ -153,7 +146,6 @@ export {
   removeWorktree,
   resolveStartRef,
   restoreCandidateRef,
-  ensureMirrorCommit,
   worktreeMergedInto,
   type CandidateHead,
   type Mirror,

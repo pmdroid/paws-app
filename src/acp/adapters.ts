@@ -32,8 +32,6 @@ export const GROK_LOGIN_MESSAGE = "Run `grok login`";
 
 export const OPENCODE_AGENT_ARGS = ["acp"] as const;
 
-export const OPENCODE_LOGIN_MESSAGE = "Run `opencode auth login`";
-
 const AUTO_APPROVE = new Set(["--always-approve", "--yolo"]);
 
 const PINS: Record<AgentRole, { bin: string; packageName: string }> = {

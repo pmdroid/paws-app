@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { AgentRole } from "./adapters";
 
-export const PUBLISH_ARTIFACT_TOOL_NAME = "publish_artifact";
 export const DEFAULT_MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
 /** Caps for Closeout evidence. Mirrors `EVIDENCE_LIMITS` in `src/evidence`. */
 export const EVIDENCE_ARTIFACT_LIMITS = {
