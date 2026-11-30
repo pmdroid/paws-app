@@ -8,7 +8,7 @@ import {
   POLICY_SCHEMA_SUMMARY,
   workspacePolicyFiles,
 } from "../src/closeout-spec";
-import { closeoutPrompt, fixPrompt, implementPrompt } from "../src/loop/agents";
+import { closeoutPrompt, implementPrompt } from "../src/loop/agents";
 
 const roots: string[] = [];
 
@@ -18,7 +18,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test("implement and fix prompts tell the agent to call get_closeout", () => {
+test("implement prompts tell the agent to call get_closeout", () => {
   const text = closeoutPrompt();
   expect(text).toContain("get_closeout");
   expect(text).toContain("run_closeout");
@@ -27,19 +27,6 @@ test("implement and fix prompts tell the agent to call get_closeout", () => {
     "When get_closeout shows a broken rule, fix it unless the break is intended. If it is intended, say so and why in the final response.",
   );
   expect(implementPrompt({ identifier: "ENG-1", title: "Add the tool" })).toContain(text);
-  expect(
-    fixPrompt({
-      taskId: "t",
-      worktree: "/tmp",
-      fixAttempt: 1,
-      maxFixAttempts: 3,
-      base: "abc",
-      head: "def",
-      items: [],
-      reviewFindings: [],
-      summary: "no",
-    }),
-  ).toContain(text);
 });
 
 test("get_closeout reports path matches and run_closeout runs the pending id", async () => {

@@ -11,7 +11,6 @@ import {
   type Db,
 } from "../db";
 import { executeItem, FOLLOW_UP_INTERRUPTION } from "../acp";
-import { createAcpFixRunner } from "./agents";
 import { durableConversation } from "./conversation";
 import { tempStore } from "../../test/pglite";
 
@@ -68,7 +67,7 @@ test("recovery consumes only new public transcript observations once after an in
   }
 });
 
-test("executor and Closeout fixer share the durable ACP conversation through real prompts", async () => {
+test("executor and a later turn share the durable ACP conversation through real prompts", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-conversation-callers-"));
   const source = join(root, "source");
   const evidence = join(root, "prompts.jsonl");
@@ -111,24 +110,18 @@ test("executor and Closeout fixer share the durable ACP conversation through rea
     });
     expect(implemented.run.stopReason).toBe("end_turn");
     const head = git("-C", implemented.worktreePath, "rev-parse", "HEAD");
-    const fixed = await createAcpFixRunner({
+    const fixed = await runner({
+      role: "implementer",
+      itemId: "ENG-1",
+      runId: "fix",
+      prompt: "Append the fixed suffix.",
+      worktreePath: implemented.worktreePath,
       pawsRoot: root,
       home: root,
-      brief: "Required output: `ALPHA`",
-      promptRunner: runner,
-      launch: () => launch("fix"),
-    }).applyFix({
-      worktree: implemented.worktreePath,
-      taskId: "ENG-1",
-      fixAttempt: 1,
-      maxFixAttempts: 1,
-      base: head,
-      head,
-      items: [],
-      reviewFindings: [],
-      summary: "Append the fixed suffix.",
+      ...launch("fix"),
     });
-    expect(fixed.ok).toBe(true);
+    expect(fixed.stopReason).toBe("end_turn");
+    expect(git("-C", implemented.worktreePath, "rev-parse", "HEAD")).not.toBe(head);
     expect(readFileSync(join(implemented.worktreePath, "result.txt"), "utf8")).toBe("ALPHA-fixed");
     const prompts = readFileSync(evidence, "utf8")
       .trim()

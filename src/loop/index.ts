@@ -32,7 +32,6 @@ export {
 } from "./repository-access";
 export {
   createAcpCodexReviewer,
-  createAcpFixRunner,
   createReviewCommandReviewer,
   hiddenPathsPrompt,
   implementPrompt,
