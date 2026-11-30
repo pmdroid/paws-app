@@ -6,12 +6,16 @@ import {
   enqueueJobOnce,
   failJobSteps,
   getJobSteps,
+  rearmDeadJobSteps,
   type Db,
   type Q,
   type Steps,
 } from "../db";
 
 type RotatingCredential = { accessToken: string; refreshToken: string | null };
+
+/** The stored credential cannot be refreshed: it is gone or has no refresh token. */
+export class CredentialUnusableError extends Error {}
 
 export async function refreshCredential<T extends RotatingCredential>(input: {
   db: Db;
@@ -25,19 +29,24 @@ export async function refreshCredential<T extends RotatingCredential>(input: {
   const read = () => store.run((q) => input.read(q));
   const original = await read();
   if (original?.refreshToken == null)
-    throw new Error("No refresh token is stored. Reconnect the integration.");
+    throw new CredentialUnusableError("No refresh token is stored. Reconnect the integration.");
   const queue = `oauth.refresh.${digest(input.identity)}.${digest(original.refreshToken)}`;
   const id = await enqueueJobOnce(store, { queue, jobKey: queue, maxAttempts: 10 });
   const workerId = `oauth:${process.pid}:${randomUUID()}`;
   const leaseMs = input.leaseMs ?? 30_000;
   for (;;) {
     const current = await read();
-    if (current === null) throw new Error("Integration credentials were removed.");
+    if (current === null)
+      throw new CredentialUnusableError("Integration credentials were removed.");
     if (changed(original, current)) return current;
     const state = await store.run((q) => getJobSteps(q, id));
     if (state?.status === "dead" || state?.status === "done" || state?.status === "cancelled") {
       const latest = await read();
       if (latest !== null && changed(original, latest)) return latest;
+      if (state.status === "dead" && latest !== null) {
+        await store.run((q) => rearmDeadJobSteps(q, id));
+        continue;
+      }
       throw new Error("Integration refresh could not complete. Reconnect the integration.");
     }
     const job = await store.run((q) =>
@@ -53,7 +62,8 @@ export async function refreshCredential<T extends RotatingCredential>(input: {
         const held = yield* getJobSteps(q, id);
         if (held?.lockedBy !== job.lockedBy || (held.lockedUntil ?? 0) <= Date.now()) return null;
         const latest = yield* input.read(q);
-        if (latest === null) throw new Error("Integration credentials were removed.");
+        if (latest === null)
+          throw new CredentialUnusableError("Integration credentials were removed.");
         const now = Date.now();
         const latestClaim = yield* getJobSteps(q, id);
         if (latestClaim?.lockedBy !== job.lockedBy || (latestClaim.lockedUntil ?? 0) <= now)
@@ -67,11 +77,13 @@ export async function refreshCredential<T extends RotatingCredential>(input: {
         return next;
       });
       if (published !== null) return published;
-    } catch {
+    } catch (error) {
       await store.run((q) =>
         failJobSteps(q, job, new Error("Integration token refresh failed."), { baseMs: 100 }),
       );
-      throw new Error("Integration token refresh failed. Retry or reconnect the integration.");
+      throw new Error("Integration token refresh failed. Retry or reconnect the integration.", {
+        cause: error,
+      });
     }
   }
 }

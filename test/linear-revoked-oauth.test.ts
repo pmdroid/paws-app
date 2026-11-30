@@ -71,7 +71,7 @@ test("known revocation blocks fresh credentials and refresh without a network re
 });
 
 test.each([false, true])(
-  "revocation fences a pending refresh and preserves operator replacement=%s",
+  "revocation fences a pending refresh, keeps Linear's rotation stored, and preserves operator replacement=%s",
   async (replace) => {
     const f = await fixture();
     await writeStoredToken(f.db, f.secretsDir, { ...f.token, expiresAtMs: 0 });
@@ -95,7 +95,13 @@ test.each([false, true])(
     await f.revoke();
     const expected = replace
       ? { ...f.token, accessToken: "fake-operator-access", refreshToken: "fake-operator-refresh" }
-      : { ...f.token, expiresAtMs: 0 };
+      : {
+          ...f.token,
+          accessToken: "fake-stale-access",
+          refreshToken: "fake-stale-refresh",
+          expiresAtMs: expect.any(Number),
+          scope: null,
+        };
     if (replace) await writeStoredToken(f.db, f.secretsDir, expected);
     released.resolve(
       Response.json({
