@@ -17,8 +17,11 @@ async function paws(args: string[]) {
   return { code, stdout, stderr };
 }
 
+let helpRun: ReturnType<typeof paws> | undefined;
+const pawsHelp = () => (helpRun ??= paws(["--help"]));
+
 test("--help lists the commands and no GitHub login or logout", async () => {
-  const help = await paws(["--help"]);
+  const help = await pawsHelp();
   expect(help.code).toBe(0);
   expect(help.stdout).toContain("paws install secrets");
   expect(help.stdout).toContain("docs/github-app.md");
@@ -50,7 +53,7 @@ test.each([
   ["probes collect acme/widgets"],
   ["doctor"],
 ])("paws %s exits with general usage", async (command) => {
-  const help = await paws(["--help"]);
+  const help = await pawsHelp();
   const rejected = await paws(command.split(" "));
   expect(rejected.code).toBe(1);
   expect(rejected.stderr).toContain(help.stdout.trim());
@@ -58,7 +61,7 @@ test.each([
 });
 
 test.each(["install", "install --yes"])("paws %s exits with general usage", async (command) => {
-  const help = await paws(["--help"]);
+  const help = await pawsHelp();
   const rejected = await paws(command.split(" "));
   expect(rejected.code).toBe(1);
   expect(rejected.stderr).toContain(help.stdout.trim());
