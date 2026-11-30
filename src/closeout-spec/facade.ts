@@ -32,6 +32,7 @@ import {
 } from "./policy/load";
 import type { GitBlob, GitReader } from "./policy/git";
 import { recheckDigest } from "./policy/canonical";
+import { anyPathMatches } from "./policy/paths";
 import { PUBLIC_POLICY_PATH } from "./policy/resolve";
 import { changesPolicyInput } from "./policy/inputs";
 import { isPreExisting, type ChangedLines } from "./review/changed";
@@ -550,6 +551,26 @@ export async function mainRerun(
         : [],
     ),
   };
+}
+
+export async function mainTestCheckIds(
+  repo: string,
+  policyRoot?: string,
+  changed?: readonly string[],
+): Promise<string[] | null> {
+  const policy = await mainPolicy(repo, policyRoot);
+  if (policy === null) return null;
+  return (policy?.items ?? []).flatMap((item) =>
+    item.kind === "command" &&
+    !("supported" in item) &&
+    item.select !== undefined &&
+    item.gate === "beforePR" &&
+    (changed === undefined ||
+      !item.paths?.length ||
+      anyPathMatches(item.paths, changed, item.except))
+      ? [item.id]
+      : [],
+  );
 }
 
 async function mainPolicy(

@@ -505,6 +505,13 @@
       "when": 1796055223184,
       "tag": "0071_runner_host_filesystems",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796073231187,
+      "tag": "0072_runner_test_permit",
+      "breakpoints": true
     }
   ]
 }

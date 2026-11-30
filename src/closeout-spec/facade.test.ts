@@ -18,6 +18,7 @@ import {
   diskMirrorMain,
   mainFixBudget,
   mainNarrowAfterLines,
+  mainTestCheckIds,
   mergeResultPolicyError,
 } from "./facade";
 
@@ -262,4 +263,30 @@ test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size 
   expect(await mainNarrowAfterLines("unused", policy)).toBe(0);
   write("");
   expect(await mainNarrowAfterLines("unused", policy)).toBe(800);
+});
+
+test("mainTestCheckIds leaves out a test check that the changed paths do not trigger", async () => {
+  const policy = join(mkdtempSync(join(tmpdir(), "paws-test-ids-")), "policy");
+  temps.push(policy);
+  mkdirSync(join(policy, ".agents"), { recursive: true });
+  writeFileSync(
+    join(policy, ".agents", "closeout.yaml"),
+    [
+      'specVersion: "0.1"',
+      "items:",
+      "  - id: test",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["bun", "test"]',
+      "    timeoutSeconds: 60",
+      '    paths: ["**"]',
+      '    except: ["**/*.md"]',
+      "    select:",
+      "      runner: bun",
+      "",
+    ].join("\n"),
+  );
+  expect(await mainTestCheckIds("unused", policy)).toEqual(["test"]);
+  expect(await mainTestCheckIds("unused", policy, ["src/a.ts", "README.md"])).toEqual(["test"]);
+  expect(await mainTestCheckIds("unused", policy, ["README.md"])).toEqual([]);
 });
