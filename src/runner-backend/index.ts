@@ -125,7 +125,11 @@ import { conversationTurns } from "./conversation";
 import { ZodError } from "zod";
 import { commandRejected, HELPER_LANE_BUSY } from "./helpers";
 import type { RunnerHelpers } from "../runner-helpers";
-import { createRemoteCheckpoint, recordRunnerCheckpoint } from "./checkpoint";
+import {
+  createRemoteCheckpoint,
+  recordRunnerCheckpoint,
+  STOP_CHECKPOINT_WINDOW_MS,
+} from "./checkpoint";
 import {
   CheckpointLookupFailed,
   ensureStartOnRemote,
@@ -774,7 +778,7 @@ export function createRemoteAgentRunner(options: {
       // A response task without a repository has no commit.
       baseSha: command.repository?.baseSha,
       mainSha: command.type === "task" ? undefined : command.repository.mainSha,
-      deadline: command.expiresAt,
+      deadline: command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
       cursor: row.cursor,
     };
   }
@@ -953,6 +957,7 @@ export function createRemoteAgentRunner(options: {
         let questionText: string | undefined;
         let questionAnswer: string | undefined;
         let questionError: unknown;
+        let timedOut = false;
         let publishedEffects = false;
         let asked = false;
         let transcriptBytes = 0;
@@ -1634,7 +1639,7 @@ export function createRemoteAgentRunner(options: {
                 runnerId: selected.id,
                 workspaceId: selected.workspaceId,
                 issuedAt,
-                expiresAt: deadline,
+                expiresAt: deadline + STOP_CHECKPOINT_WINDOW_MS,
                 runId: selected.runId,
                 itemId,
                 generation,
@@ -2574,7 +2579,12 @@ export function createRemoteAgentRunner(options: {
             }
             await watch.wait(Math.min(runCheckMs, Math.max(0, deadline - now())), signal);
           }
-          if (!complete) throw (await releasedBelowMinimum()) ?? new RemoteRunTimedOut();
+          if (!complete) {
+            const released = await releasedBelowMinimum();
+            if (released) throw released;
+            timedOut = true;
+            throw new RemoteRunTimedOut();
+          }
           // A handover can stop the agent while Paws still posts its question, whether the
           // handover then succeeds or fails after the interrupt; the question stays either way.
           if (question && (complete.handedOver || complete.handoverFailure)) await question;
@@ -2916,6 +2926,7 @@ export function createRemoteAgentRunner(options: {
                 command.checkpoint !== false &&
                 !detached &&
                 (questionError !== undefined ||
+                  timedOut ||
                   (signal.aborted &&
                     (!(signal.reason instanceof PawsShutdown) ||
                       (asked && (await waitsOnQuestion(store, command.runId))))))

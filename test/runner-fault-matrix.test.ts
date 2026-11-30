@@ -327,6 +327,7 @@ test("a run that passes its deadline asks the time-limit question instead of fai
     result.detail,
   ).toEqual([{ kind: "time-limit", reason: "time_limit" }]);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
+  expect(result.stopCheckpoint, result.detail).toBe(true);
 }, 60_000);
 
 async function runRemoteFault(fault: Fault) {
@@ -465,6 +466,7 @@ async function runRemoteFault(fault: Fault) {
     outdated: null as boolean | null,
     hungStopped: null as boolean | null,
     checkpointSha: null as string | null,
+    stopCheckpoint: null as boolean | null,
     recovered: null as { restore: string | undefined; prompt: string } | null,
   };
   // The work this fake runner names in its heartbeat, for faults where the runner reports it.
@@ -874,6 +876,26 @@ async function runRemoteFault(fault: Fault) {
             ...receipt(command),
             models: [{ id: "fixture-implement-model", name: "Fixture" }],
           });
+        if (command.type === "checkpoint" && fault === "deadline") {
+          const running = [...live.values()].find((entry) => entry.command.runId === command.runId);
+          runner.stopCheckpoint = running !== undefined;
+          if (running)
+            await work.event({
+              runnerId,
+              runId: command.runId,
+              generation: command.generation,
+              sequence: 1,
+              token: (
+                await work.issueGrant({
+                  runnerId,
+                  runId: command.runId,
+                  commandId: running.command.id,
+                  generation: command.generation,
+                })
+              ).token,
+              event: { type: "checkpoint", reason: "stop" },
+            });
+        }
         if (command.type !== "run") continue;
         if (fault === "fenced" && runner.faulty) {
           runner.faultedAttempts++;
@@ -1047,6 +1069,7 @@ async function runRemoteFault(fault: Fault) {
       outdated: runner.outdated,
       hungStopped: runner.hungStopped,
       checkpointSha: runner.checkpointSha,
+      stopCheckpoint: runner.stopCheckpoint,
       recovered: runner.recovered,
       questions: await db.run((q) =>
         q.all(
