@@ -36,7 +36,7 @@ export type AlertJobRow = {
 
 export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
   const { job, outbox, closeoutStep, workItem, workItemEvent } = q.t;
-  const itemId = jsonItemId(q, sql`${job.payload}`);
+  const itemId = jsonItemId(sql`${job.payload}`);
   const jobs = yield* q.all(
     q.orm
       .select({
@@ -119,9 +119,9 @@ export function* closeoutTestFailuresSteps(q: Q, since: number): Steps<CloseoutT
         identifier: workItem.linearIdentifier,
         base: closeoutProgress.base,
         at: closeoutStep.finishedAt,
-        failedTests: jsonText(q, closeoutStep.failedTests),
+        failedTests: jsonText(closeoutStep.failedTests),
         output: sql<string>`case when ${closeoutStep.failedTests} is null then ${closeoutStep.stderr} else '' end`,
-        changedPaths: jsonText(q, candidateRisk.changedPaths),
+        changedPaths: jsonText(candidateRisk.changedPaths),
       })
       .from(closeoutStep)
       .innerJoin(closeoutProgress, eq(closeoutProgress.id, closeoutStep.progressId))
@@ -196,7 +196,7 @@ export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
         issueId: workItem.linearIssueId,
         identifier: workItem.linearIdentifier,
         createdAt: workItem.createdAt,
-        blockers: jsonText(q, itemHold.blockers),
+        blockers: jsonText(itemHold.blockers),
       })
       .from(itemHold)
       .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
@@ -419,14 +419,14 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
       ),
   );
   if (items.length === 0) return { waiting: [], lastMergeAt, mainFailedChecks: null };
-  const itemId = jsonItemId(q, sql`${job.payload}`);
+  const itemId = jsonItemId(sql`${job.payload}`);
   const holds = new Map<string, string | null>();
   for (const row of yield* q.all(
     q.orm
       .select({
         itemId: sql<string>`${itemId}`,
         lastError: job.lastError,
-        payload: jsonText(q, job.payload),
+        payload: jsonText(job.payload),
       })
       .from(job)
       .where(
@@ -459,7 +459,7 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
   }
   const failures = yield* q.all(
     q.orm
-      .select({ checks: jsonText(q, f.failedChecks) })
+      .select({ checks: jsonText(f.failedChecks) })
       .from(f)
       .where(gte(f.observedAt, lastMergeAt ?? 0)),
   );

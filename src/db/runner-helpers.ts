@@ -19,9 +19,9 @@ export function* runnerHelperRowSteps(q: Q, id: string): Steps<RunnerHelperRow |
         runnerId: helper.runnerId,
         workspaceId: helper.workspaceId,
         runnerFence: helper.runnerFence,
-        envelope: jsonText(q, helper.envelope),
+        envelope: jsonText(helper.envelope),
         endedAt: helper.endedAt,
-        result: jsonText(q, helper.result) as SQL<string | null>,
+        result: jsonText(helper.result) as SQL<string | null>,
       })
       .from(helper)
       .where(eq(helper.id, id)),
@@ -47,7 +47,7 @@ type NewRunnerHelper = {
 
 export function* insertRunnerHelperSteps(q: Q, row: NewRunnerHelper) {
   yield* q.exec(
-    q.orm.insert(q.t.runnerHelper).values({ ...row, envelope: jsonFromText(q, row.envelope) }),
+    q.orm.insert(q.t.runnerHelper).values({ ...row, envelope: jsonFromText(row.envelope) }),
   );
 }
 
@@ -106,7 +106,7 @@ export function* runnerHelperResultMatchesSteps(q: Q, id: string, payload: strin
     q.orm
       .select({ id: helper.id })
       .from(helper)
-      .where(and(eq(helper.id, id), eq(helper.result, jsonFromText(q, payload)))),
+      .where(and(eq(helper.id, id), eq(helper.result, jsonFromText(payload)))),
   );
   return row !== undefined;
 }
@@ -124,7 +124,7 @@ export function* storeRunnerHelperResultSteps(q: Q, id: string, payload: string)
   yield* q.exec(
     q.orm
       .update(helper)
-      .set({ result: jsonFromText(q, payload) })
+      .set({ result: jsonFromText(payload) })
       .where(eq(helper.id, id)),
   );
 }

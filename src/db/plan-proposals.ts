@@ -55,9 +55,9 @@ export function* getPlanProposalSteps(q: Q, questionId: string): Steps<PlanPropo
         itemId: planProposal.itemId,
         parentIssueId: planProposal.parentIssueId,
         repository: planProposal.repository,
-        drafts: jsonText(q, planProposal.drafts),
+        drafts: jsonText(planProposal.drafts),
         createdAt: planProposal.createdAt,
-        filed: jsonText(q, planProposal.filed),
+        filed: jsonText(planProposal.filed),
         filedAt: planProposal.filedAt,
       })
       .from(planProposal)

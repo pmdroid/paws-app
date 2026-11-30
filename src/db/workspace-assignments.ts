@@ -30,7 +30,7 @@ function holdColumns(q: Q) {
     linkId: hold.linkId,
     linkExpiresAt: hold.linkExpiresAt,
     fingerprint: hold.fingerprint,
-    event: jsonText(q, hold.event),
+    event: jsonText(hold.event),
     expiresAt: hold.expiresAt,
     status: sql<WorkspaceAssignmentStatus>`${hold.status}`,
   };
@@ -132,7 +132,7 @@ export function* insertWorkspaceAssignmentSteps(q: Q, row: NewWorkspaceAssignmen
   const inserted = yield* q.all(
     q.orm
       .insert(hold)
-      .values({ ...row, event: jsonFromText(q, row.event), status: "pending" })
+      .values({ ...row, event: jsonFromText(row.event), status: "pending" })
       .onConflictDoNothing({ target: [hold.sessionId, hold.generation] })
       .returning({ tokenHash: hold.tokenHash }),
   );

@@ -32,7 +32,7 @@ function questionColumns(q: Q) {
     reason: question.reason,
     body: question.body,
     context: question.context,
-    options: jsonText(q, question.options) as SQL<string | null>,
+    options: jsonText(question.options) as SQL<string | null>,
     status: question.status,
     answer: question.answer,
     answeredBy: question.answeredBy,
@@ -156,7 +156,7 @@ export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string)
   const answered = and(eq(x.itemId, itemId), eq(x.reason, reason), eq(x.status, "answered"));
   const row = yield* q.one(
     q.orm
-      .select({ answer: x.answer, options: jsonText(q, x.options) })
+      .select({ answer: x.answer, options: jsonText(x.options) })
       .from(x)
       .where(answered)
       .orderBy(desc(x.answeredAt))

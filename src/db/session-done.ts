@@ -66,7 +66,7 @@ export function* openedSessionsSteps(q: Q) {
         openedAt: outbox.createdAt,
       })
       .from(outbox)
-      .innerJoin(workItem, eq(workItem.id, jsonField(q, outbox.payload, "itemId")))
+      .innerJoin(workItem, eq(workItem.id, jsonField(outbox.payload, "itemId")))
       .where(
         and(
           eq(outbox.target, "linear"),

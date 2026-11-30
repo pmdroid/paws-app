@@ -20,7 +20,7 @@ function eventColumns(q: Q) {
     runId: runnerEvent.runId,
     generation: runnerEvent.generation,
     sequence: runnerEvent.sequence,
-    payload: jsonText(q, runnerEvent.payload),
+    payload: jsonText(runnerEvent.payload),
     keyId: runnerEvent.keyId,
     payloadSha256: runnerEvent.payloadSha256,
   };
@@ -35,7 +35,7 @@ export function* runnerResultMatchesSteps(
   const row = yield* q.one(
     q.orm
       .select({
-        same: sql<number>`CASE WHEN ${runnerResult.payload} = ${jsonFromText(q, payload)} THEN 1 ELSE 0 END`.mapWith(
+        same: sql<number>`CASE WHEN ${runnerResult.payload} = ${jsonFromText(payload)} THEN 1 ELSE 0 END`.mapWith(
           Number,
         ),
       })
@@ -57,7 +57,7 @@ type NewRunnerResult = RunKey & { commandId: string; payload: string; receivedAt
 
 export function* insertRunnerResultSteps(q: Q, row: NewRunnerResult): Steps<boolean> {
   yield* q.exec(
-    q.orm.insert(q.t.runnerResult).values({ ...row, payload: jsonFromText(q, row.payload) }),
+    q.orm.insert(q.t.runnerResult).values({ ...row, payload: jsonFromText(row.payload) }),
   );
   return yield* wakeVerificationWaitsSteps(q, row.runId, row.receivedAt);
 }
@@ -68,7 +68,7 @@ export function* wakeVerificationWaitsSteps(q: Q, runId: string, now: number): S
   const parked = and(
     eq(job.status, "pending"),
     eq(job.queue, JOB_KIND.reverify),
-    eq(jsonField(q, job.payload, "verificationWaitRunId"), runId),
+    eq(jsonField(job.payload, "verificationWaitRunId"), runId),
     gt(job.runAt, now),
   );
   const rows = yield* q.all(q.orm.select({ id: job.id }).from(job).where(parked));
@@ -89,7 +89,7 @@ export function* runnerResultForCommandSteps(
   const { runnerResult } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ payload: jsonText(q, runnerResult.payload) })
+      .select({ payload: jsonText(runnerResult.payload) })
       .from(runnerResult)
       .where(
         and(
@@ -416,7 +416,7 @@ export function* sealRunnerEventSteps(
   yield* q.exec(
     q.orm
       .update(e)
-      .set({ ...sealed, payload: jsonFromText(q, sealed.payload) })
+      .set({ ...sealed, payload: jsonFromText(sealed.payload) })
       .where(
         and(
           eq(e.runId, key.runId),

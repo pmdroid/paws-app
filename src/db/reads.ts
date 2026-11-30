@@ -60,7 +60,7 @@ export function* listOpenQuestionsSteps(q: Q) {
         runId: question.runId,
         sessionId: question.sessionId,
         body: question.body,
-        options: jsonText(q, question.options),
+        options: jsonText(question.options),
         createdAt: question.createdAt,
       })
       .from(question)

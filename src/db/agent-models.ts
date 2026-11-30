@@ -70,7 +70,7 @@ export function* cachedAgentModelsSteps(q: Q, owner: ProbeOwner) {
     q.orm
       .select({
         model: m.model,
-        resultJson: jsonText(q, m.resultJson),
+        resultJson: jsonText(m.resultJson),
         updatedAt: m.updatedAt,
       })
       .from(m)
@@ -129,7 +129,7 @@ export function* saveAgentModelCatalogSteps(q: Q, entry: AgentModelEntry) {
   yield* q.exec(
     q.orm
       .insert(m)
-      .values({ ...entry, resultJson: jsonFromText(q, entry.resultJson) })
+      .values({ ...entry, resultJson: jsonFromText(entry.resultJson) })
       .onConflictDoUpdate({
         target: [m.runnerId, m.userId, m.agent, m.model],
         set: {
@@ -224,7 +224,7 @@ export function* dropCatalogModelSteps(
   const { agentModelCatalog: m } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ userId: m.userId, resultJson: jsonText(q, m.resultJson) })
+      .select({ userId: m.userId, resultJson: jsonText(m.resultJson) })
       .from(m)
       .where(and(eq(m.runnerId, entry.runnerId), eq(m.agent, entry.agent), eq(m.model, ""))),
   );
@@ -235,7 +235,7 @@ export function* dropCatalogModelSteps(
     yield* q.exec(
       q.orm
         .update(m)
-        .set({ resultJson: jsonFromText(q, JSON.stringify(result)), updatedAt: 0 })
+        .set({ resultJson: jsonFromText(JSON.stringify(result)), updatedAt: 0 })
         .where(
           and(
             eq(m.runnerId, entry.runnerId),

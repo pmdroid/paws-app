@@ -174,7 +174,7 @@ export function* openRunnerWorkCommandSteps(q: Q, runId: string) {
         runnerId: runnerWork.runnerId,
         workspaceId: runnerWork.workspaceId,
         generation: runnerWork.generation,
-        envelope: jsonText(q, runnerCommand.envelope),
+        envelope: jsonText(runnerCommand.envelope),
         lastSeen: runner.lastSeenAt,
         version: runnerHostStatus.runnerVersion,
       })
@@ -285,7 +285,7 @@ export function* runnerEventsAfterSteps(q: Q, input: EventsAfter) {
         runId: runnerEvent.runId,
         generation: runnerEvent.generation,
         sequence: runnerEvent.sequence,
-        payload: jsonText(q, runnerEvent.payload),
+        payload: jsonText(runnerEvent.payload),
         keyId: runnerEvent.keyId,
         payloadSha256: runnerEvent.payloadSha256,
       })
@@ -325,7 +325,7 @@ export function* runnerResultPayloadSteps(q: Q, runId: string, generation: numbe
   const { runnerResult } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ payload: jsonText(q, runnerResult.payload) })
+      .select({ payload: jsonText(runnerResult.payload) })
       .from(runnerResult)
       .where(and(eq(runnerResult.runId, runId), eq(runnerResult.generation, generation))),
   );
@@ -659,7 +659,7 @@ export function* runnerCommandEnvelopeSteps(q: Q, commandId: string) {
   const { runnerCommand: c } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ envelope: jsonText(q, c.envelope) })
+      .select({ envelope: jsonText(c.envelope) })
       .from(c)
       .where(eq(c.id, commandId)),
   );
@@ -712,7 +712,7 @@ export function* deliverableRunnerCommandsSteps(
     q.orm
       .select({
         ordinal: c.ordinal,
-        envelope: jsonText(q, c.envelope),
+        envelope: jsonText(c.envelope),
         runId: c.runId,
         generation: c.generation,
       })
@@ -1069,7 +1069,7 @@ export function* insertRunnerEventSteps(
     q.orm.insert(q.t.runnerEvent).values({
       ...key,
       ...sealed,
-      payload: jsonFromText(q, sealed.payload),
+      payload: jsonFromText(sealed.payload),
       receivedAt,
     }),
   );
@@ -1179,8 +1179,8 @@ export function* itemSessionResultsSteps(q: Q, itemId: string) {
   return yield* q.all(
     q.orm
       .select({
-        envelope: jsonText(q, command.envelope),
-        payload: jsonText(q, result.payload),
+        envelope: jsonText(command.envelope),
+        payload: jsonText(result.payload),
         receivedAt: result.receivedAt,
       })
       .from(result)
@@ -1201,7 +1201,7 @@ export function* runPlacementCommandSteps(q: Q, runId: string) {
       .select({
         runnerId: work.runnerId,
         kind: command.kind,
-        envelope: jsonText(q, command.envelope),
+        envelope: jsonText(command.envelope),
       })
       .from(work)
       .leftJoin(command, eq(command.id, work.commandId))

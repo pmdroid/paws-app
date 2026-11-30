@@ -76,7 +76,7 @@ export function* latestModelCatalogRowSteps(q: Q, runnerId: string, agent: strin
   const { agentModelCatalog: c } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ resultJson: jsonText(q, c.resultJson), updatedAt: c.updatedAt })
+      .select({ resultJson: jsonText(c.resultJson), updatedAt: c.updatedAt })
       .from(c)
       .where(and(eq(c.runnerId, runnerId), eq(c.agent, agent), eq(c.model, "")))
       .orderBy(desc(c.updatedAt))

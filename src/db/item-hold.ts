@@ -35,8 +35,8 @@ export function* listItemHoldsSteps(q: Q) {
       .select({
         itemId: itemHold.itemId,
         reason: itemHold.reason,
-        blockers: jsonText(q, itemHold.blockers),
-        files: jsonText(q, itemHold.files),
+        blockers: jsonText(itemHold.blockers),
+        files: jsonText(itemHold.files),
       })
       .from(itemHold)
       .where(isNotNull(itemHold.reason))

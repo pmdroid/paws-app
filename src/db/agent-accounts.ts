@@ -612,7 +612,7 @@ export function* recordRunnerAccountCapabilitySteps(
   const parsed = RunnerAccountCapabilitySchema.parse(capability);
   const stored = yield* q.one(
     q.orm
-      .select({ protocol: c.protocol, bindings: jsonText(q, c.bindings) })
+      .select({ protocol: c.protocol, bindings: jsonText(c.bindings) })
       .from(c)
       .where(eq(c.runnerId, runnerId)),
   );
@@ -689,7 +689,7 @@ export function* runnerAccountUnsupportedSteps(
   const { runnerAccountCapability: c } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ protocol: c.protocol, bindings: jsonText(q, c.bindings) })
+      .select({ protocol: c.protocol, bindings: jsonText(c.bindings) })
       .from(c)
       .where(eq(c.runnerId, runnerId)),
   );

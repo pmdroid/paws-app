@@ -202,7 +202,7 @@ function* hasParkedCapacityWaitSteps(q: Q, item: WorkItemRecord) {
     eq(job.status, "pending"),
     inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify]),
     payloadIs(q, "itemId", item.id),
-    isNotNull(jsonField(q, job.payload, "capacityWait")),
+    isNotNull(jsonField(job.payload, "capacityWait")),
     or(isNull(job.itemVersion), eq(job.itemVersion, item.version)),
   );
 }
@@ -218,7 +218,7 @@ function* jobExistsSteps(q: Q, ...conditions: (SQL | undefined)[]) {
 }
 
 function payloadIs(q: Q, key: "itemId" | "reason", value: string): SQL {
-  return sql`${jsonField(q, q.t.job.payload, key)} = ${value}`;
+  return sql`${jsonField(q.t.job.payload, key)} = ${value}`;
 }
 
 function* hasOpenReverifySteps(q: Q, itemId: string) {

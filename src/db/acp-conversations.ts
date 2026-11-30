@@ -44,7 +44,7 @@ function* storedEntries(q: Q, itemId: string) {
   const { linearConversationEntry } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ entry: jsonText(q, linearConversationEntry.entry) })
+      .select({ entry: jsonText(linearConversationEntry.entry) })
       .from(linearConversationEntry)
       .where(eq(linearConversationEntry.itemId, itemId))
       .orderBy(asc(linearConversationEntry.position)),
@@ -92,7 +92,7 @@ function* appendEntries(q: Q, itemId: string, entries: string) {
       added.map((entry, index) => ({
         itemId,
         position: kept + index,
-        entry: jsonFromText(q, JSON.stringify(entry)),
+        entry: jsonFromText(JSON.stringify(entry)),
         createdAt,
       })),
     ),

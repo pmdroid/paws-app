@@ -49,7 +49,7 @@ export function* insertRunSteps(q: Q, input: RunInput): Steps<StoredRun> {
       kind: input.kind ?? "implement",
       agent: input.agent ?? "cursor",
       status: input.status ?? "active",
-      checkpoint: checkpoint === null ? null : storedCheckpoint(q, checkpoint),
+      checkpoint,
       freshSession: input.freshSession === true ? 1 : 0,
       createdAt: input.now,
       updatedAt: input.now,
@@ -166,10 +166,7 @@ export function* saveRunResultSteps(
   if (stored === null) throw new Error(`run ${id} not found`);
   const checkpoint = { ...(stored.checkpoint ?? { phase: "running" }), resultBody };
   yield* q.exec(
-    q.orm
-      .update(q.t.run)
-      .set({ checkpoint: storedCheckpoint(q, checkpoint), updatedAt: now })
-      .where(eq(q.t.run.id, id)),
+    q.orm.update(q.t.run).set({ checkpoint, updatedAt: now }).where(eq(q.t.run.id, id)),
   );
 }
 
@@ -180,10 +177,6 @@ export async function saveRunResult(
   now: number,
 ): Promise<void> {
   await store.run((q) => saveRunResultSteps(q, id, resultBody, now));
-}
-
-function storedCheckpoint(q: Q, checkpoint: Checkpoint): unknown {
-  return checkpoint;
 }
 
 function mapRun(q: Q, row: typeof q.t.run.$inferSelect): StoredRun {
@@ -220,12 +213,7 @@ export async function saveRunCommitPolicy(
 }
 
 function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint): Steps<void> {
-  yield* q.exec(
-    q.orm
-      .update(q.t.run)
-      .set({ checkpoint: storedCheckpoint(q, checkpoint) })
-      .where(eq(q.t.run.id, id)),
-  );
+  yield* q.exec(q.orm.update(q.t.run).set({ checkpoint }).where(eq(q.t.run.id, id)));
 }
 
 export function* pinRunCheckoutSteps(
@@ -317,7 +305,7 @@ export function* latestRunningAnswerSteps(q: Q, runId: string): Steps<AnsweredRu
         id: question.id,
         itemId: question.itemId,
         body: question.body,
-        options: jsonText(q, question.options),
+        options: jsonText(question.options),
         answer: question.answer,
       })
       .from(question)

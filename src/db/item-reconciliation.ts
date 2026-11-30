@@ -131,7 +131,7 @@ export function* listReconciliationItemsSteps(
       .select({
         id: i.id,
         issueId: i.linearIssueId,
-        brief: jsonText(q, i.brief),
+        brief: jsonText(i.brief),
         hash: p.hash,
         revision: p.revision,
         present: p.present,
@@ -225,7 +225,7 @@ export function* updateReconciledWorkItemSteps(
   yield* q.exec(
     q.orm
       .update(workItem)
-      .set({ ...fields, brief: jsonFromText(q, fields.brief) })
+      .set({ ...fields, brief: jsonFromText(fields.brief) })
       .where(eq(workItem.id, itemId)),
   );
 }

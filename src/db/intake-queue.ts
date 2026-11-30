@@ -21,12 +21,12 @@ export function* listIntakeQueueSteps(q: Q) {
     q.orm
       .select({
         sessionId: e.sessionId,
-        issue: sql<string>`COALESCE(${jsonField(q, e.payload, "agentSession", "issue", "identifier")},
-          ${jsonField(q, e.payload, "identifier")},
+        issue: sql<string>`COALESCE(${jsonField(e.payload, "agentSession", "issue", "identifier")},
+          ${jsonField(e.payload, "identifier")},
           ${w.linearIdentifier}, ${e.issueId}, ${e.sessionId}, ${e.dedupeKey})`,
         title: sql<
           string | null
-        >`COALESCE(${jsonField(q, e.payload, "agentSession", "issue", "title")}, ${w.title})`,
+        >`COALESCE(${jsonField(e.payload, "agentSession", "issue", "title")}, ${w.title})`,
         receivedAt: e.receivedAt,
         attempts: e.attempts,
         nextAttemptAt: e.nextAttemptAt,

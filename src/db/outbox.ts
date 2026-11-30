@@ -176,7 +176,7 @@ export function* lastOutboxSequenceSteps(q: Q, prefix: string) {
 export function* getOutboxSteps(q: Q, id: number) {
   const { outbox } = q.t;
   const row = yield* q.one(q.orm.select().from(outbox).where(eq(outbox.id, id)));
-  return row === undefined ? null : mapOutbox(q, row);
+  return row === undefined ? null : mapOutbox(row);
 }
 
 export async function listOutbox(store: Db, orderingKey?: string): Promise<OutboxRow[]> {
@@ -192,7 +192,7 @@ export function* listOutboxSteps(q: Q, orderingKey?: string) {
       .where(orderingKey === undefined ? undefined : eq(outbox.orderingKey, orderingKey))
       .orderBy(asc(outbox.id)),
   );
-  return rows.map((row) => mapOutbox(q, row));
+  return rows.map((row) => mapOutbox(row));
 }
 
 export function* listOutboxForKeysSteps(q: Q, orderingKeys: readonly string[]) {
@@ -205,7 +205,7 @@ export function* listOutboxForKeysSteps(q: Q, orderingKeys: readonly string[]) {
       .where(inArray(outbox.orderingKey, [...orderingKeys]))
       .orderBy(asc(outbox.id)),
   );
-  return rows.map((row) => mapOutbox(q, row));
+  return rows.map((row) => mapOutbox(row));
 }
 
 /**
@@ -306,9 +306,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
       )
       .returning(),
   );
-  return rows
-    .sort((a, b) => a.priority - b.priority || a.id - b.id)
-    .map((row) => mapOutbox(q, row));
+  return rows.sort((a, b) => a.priority - b.priority || a.id - b.id).map((row) => mapOutbox(row));
 }
 
 export async function isOutboxCurrent(store: Db, row: OutboxRow): Promise<boolean> {
@@ -697,7 +695,7 @@ export function* coalesceOutboxSteps(
         ),
       )
       .orderBy(asc(outbox.id)),
-  )).map((other) => mapOutbox(q, other));
+  )).map((other) => mapOutbox(other));
   const merged = session
     ? others.filter((other) => other.op.startsWith("linear.session.") && mergeableSession(other))
     : followingThoughts(row, others);
@@ -773,7 +771,7 @@ export function* attachSessionUpdatesSteps(q: Q, id: number, now: number) {
       .orderBy(asc(outbox.id))
       .for("update"),
   ))
-    .map((session) => mapOutbox(q, session))
+    .map((session) => mapOutbox(session))
     .filter(mergeableSession);
   if (sessions.length === 0) return;
   const merged = JSON.stringify(mergeSessionPayloads(sessions));
@@ -930,12 +928,12 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
     // One re-ask per question lineage: a question a re-ask produced counts as its origin.
     const reasked = yield* q.one(
       q.orm
-        .select({ origin: jsonField(q, job.payload, "questionId") })
+        .select({ origin: jsonField(job.payload, "questionId") })
         .from(job)
         .where(
           and(
             eq(job.queue, JOB_KIND.reaskQuestion),
-            eq(jsonField(q, job.payload, "reaskedAs"), questionId as string),
+            eq(jsonField(job.payload, "reaskedAs"), questionId as string),
           ),
         )
         .limit(1),
@@ -1230,7 +1228,7 @@ function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
   return { generation: row?.generation ?? 0, stopped: row?.stopped === 1 };
 }
 
-function mapOutbox(q: Q, row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
+function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
   return {
     delivery: row.deliveryKind as OutboxDelivery,
     generation: row.deliveryGeneration,
@@ -1320,7 +1318,7 @@ export function* dropUnsentSessionActivitySteps(q: Q, input: SessionActivityDrop
           eq(outbox.status, "pending"),
           eq(outbox.attempts, 0),
           unlockedAt(q, input.now),
-          eq(jsonField(q, outbox.payload, "body"), input.body),
+          eq(jsonField(outbox.payload, "body"), input.body),
         ),
       ),
   );
@@ -1458,7 +1456,7 @@ export function* dropQuestionElicitationsSteps(q: Q, questionId: string, error: 
           eq(outbox.target, "linear"),
           eq(outbox.op, "elicitation"),
           inArray(outbox.status, ["pending", "dead"]),
-          eq(jsonField(q, outbox.payload, "questionId"), questionId),
+          eq(jsonField(outbox.payload, "questionId"), questionId),
         ),
       ),
   );

@@ -404,7 +404,7 @@ export function* readRetroActivitySteps(
         repository: sql<string>`lower(${g.repository})`,
         status: g.status,
         filedIssue: g.filedIssue,
-        memberIds: jsonText(q, g.memberIds),
+        memberIds: jsonText(g.memberIds),
         createdAt: g.createdAt,
       })
       .from(g)
@@ -451,7 +451,7 @@ export function* readRetroActivitySteps(
         next: c.next,
         fix: c.fix,
         fixLimit: c.fixLimit,
-        checks: jsonText(q, c.checks),
+        checks: jsonText(c.checks),
         recordedAt: c.recordedAt,
       })
       .from(c)

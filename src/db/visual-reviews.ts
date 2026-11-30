@@ -43,14 +43,14 @@ export function* listVisualReviewsForItemsSteps(
         itemId: visualReview.itemId,
         questionId: visualReview.questionId,
         checkId: visualReview.checkId,
-        evidenceIds: jsonText(q, visualReview.evidenceIds),
+        evidenceIds: jsonText(visualReview.evidenceIds),
         createdAt: visualReview.createdAt,
         outcome: visualReview.outcome,
         answeredBy: sql<string | null>`COALESCE(${workspaceUser.name}, ${visualReview.answeredBy})`,
         answeredAt: visualReview.answeredAt,
         feedback: visualReview.feedback,
         headCommit: visualReview.headCommit,
-        carried: jsonText(q, visualReview.carried),
+        carried: jsonText(visualReview.carried),
       })
       .from(visualReview)
       .leftJoin(workspaceUser, eq(workspaceUser.linearUserId, visualReview.answeredBy))
@@ -197,8 +197,8 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
     q.orm
       .select({
         itemId: visualReview.itemId,
-        evidenceIds: jsonText(q, visualReview.evidenceIds),
-        carried: jsonText(q, visualReview.carried),
+        evidenceIds: jsonText(visualReview.evidenceIds),
+        carried: jsonText(visualReview.carried),
       })
       .from(visualReview)
       .innerJoin(question, eq(question.id, visualReview.questionId))

@@ -80,7 +80,7 @@ export function* listRebaseReturnsSteps(
         jobId: rebaseReturn.jobId,
         reason: rebaseReturn.reason,
         base: rebaseReturn.base,
-        files: jsonText(q, rebaseReturn.files),
+        files: jsonText(rebaseReturn.files),
         recordedAt: rebaseReturn.recordedAt,
       })
       .from(rebaseReturn)

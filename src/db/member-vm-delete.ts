@@ -106,7 +106,7 @@ export function* itemStopRequestedSteps(q: Q, itemId: string): Steps<boolean> {
 
 function memberVmJob(q: Q, queue: string, id: string): SQL {
   const { job } = q.t;
-  return and(eq(job.queue, queue), sql`${jsonField(q, job.payload, "memberVmId")} = ${id}`)!;
+  return and(eq(job.queue, queue), sql`${jsonField(job.payload, "memberVmId")} = ${id}`)!;
 }
 
 export function* memberVmJobRunningSteps(
@@ -228,7 +228,7 @@ export function* advanceMemberVmDeleteSteps(
   const { memberVm: vm } = q.t;
   const current = yield* q.one(
     q.orm
-      .select({ deleteAt: jsonText(q, vm.deleteAt) })
+      .select({ deleteAt: jsonText(vm.deleteAt) })
       .from(vm)
       .where(and(eq(vm.id, id), eq(vm.deleteStep, from), isNull(vm.deleteFailure))),
   );

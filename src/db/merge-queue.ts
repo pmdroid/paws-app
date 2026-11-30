@@ -280,7 +280,7 @@ export function* wakeMergesBehindSteps(q: Q, now: number) {
         and(
           eq(job.queue, JOB_KIND.merge),
           eq(job.status, "pending"),
-          inArray(jsonField(q, job.payload, "mergeWait", "reason"), ["ahead", "dependencies"]),
+          inArray(jsonField(job.payload, "mergeWait", "reason"), ["ahead", "dependencies"]),
         ),
       ),
   );

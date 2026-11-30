@@ -47,7 +47,7 @@ function selectSplits(q: Q) {
       parentIssueId: table.parentIssueId,
       parentIdentifier: table.parentIdentifier,
       repository: table.repository,
-      drafts: jsonText(q, table.drafts),
+      drafts: jsonText(table.drafts),
       questionId: table.questionId,
       status: table.status,
       decidedBy: table.decidedBy,

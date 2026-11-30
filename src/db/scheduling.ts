@@ -93,8 +93,8 @@ export function* itemPathHintsSteps(q: Q, itemId: string) {
   const row = yield* q.one(
     q.orm
       .select({
-        paths: jsonText(q, workItemScheduling.paths) as SQL<string | null>,
-        brief: jsonText(q, workItem.brief) as SQL<string | null>,
+        paths: jsonText(workItemScheduling.paths) as SQL<string | null>,
+        brief: jsonText(workItem.brief) as SQL<string | null>,
       })
       .from(workItem)
       .leftJoin(workItemScheduling, eq(workItemScheduling.itemId, workItem.id))
@@ -118,7 +118,7 @@ export function* listSchedulerAdmissionsSteps(q: Q) {
         sessionId: schedulerAdmission.sessionId,
         status: job.status,
         lockedUntil: job.lockedUntil,
-        runnerId: jsonField(q, job.payload, "admissionRunnerId"),
+        runnerId: jsonField(job.payload, "admissionRunnerId"),
       })
       .from(schedulerAdmission)
       .innerJoin(job, eq(job.id, schedulerAdmission.jobId)),
@@ -169,7 +169,7 @@ export function* saveSchedulerAdmissionSteps(q: Q, row: SchedulerAdmission) {
     const job = q.t.job;
     const saved = yield* q.one(
       q.orm
-        .select({ payload: jsonText(q, job.payload) })
+        .select({ payload: jsonText(job.payload) })
         .from(job)
         .where(eq(job.id, row.jobId)),
     );
@@ -199,8 +199,8 @@ export function* schedulerItemsSteps(q: Q, now: number) {
   const w = alias(q.t.workspace, "w");
   const c = alias(q.t.workItemScheduling, "c");
   const r = alias(q.t.workItemRepository, "r");
-  const heldItem = jsonItemId(q, sql.raw("held.payload"));
-  const startItem = jsonItemId(q, sql.raw("start.payload"));
+  const heldItem = jsonItemId(sql.raw("held.payload"));
+  const startItem = jsonItemId(sql.raw("start.payload"));
   const rows = yield* q.all(
     q.orm
       .select({
@@ -308,14 +308,14 @@ export function* pendingRunnerWaitsSteps(q: Q, seenAfter: number) {
         online: num(sql`r.id IS NOT NULL`),
         merging: num(sql`EXISTS(SELECT 1 FROM merge_queue_entry e WHERE e.item_id=i.id)`),
         verifying: num(sql`i.state='verifying'`),
-        payload: jsonText(q, j.payload),
+        payload: jsonText(j.payload),
       })
       .from(i)
       .innerJoin(
         j,
         sql`j.id=(SELECT q.id FROM job q WHERE q.status='pending'
           AND q.queue IN (${sql.raw(`'${JOB_KIND.resume}','${JOB_KIND.reverify}'`)})
-          AND ${jsonItemId(q, sql.raw("q.payload"))}=i.id ORDER BY q.id DESC LIMIT 1)`,
+          AND ${jsonItemId(sql.raw("q.payload"))}=i.id ORDER BY q.id DESC LIMIT 1)`,
       )
       .leftJoin(w, eq(w.runId, i.currentRunId))
       .leftJoin(
@@ -339,7 +339,7 @@ export async function pendingRunnerWaits(store: Db, seenAfter: number) {
 
 export function* schedulerRunnerSlotsSteps(q: Q, now: number) {
   const { job, schedulerAdmission: admission, workItem: item } = q.t;
-  const runnerId = jsonField(q, job.payload, "admissionRunnerId");
+  const runnerId = jsonField(job.payload, "admissionRunnerId");
   return yield* q.all(
     q.orm
       .select({ itemId: item.id, runnerId, jobId: job.id })
@@ -371,7 +371,7 @@ export function* setSchedulerRunnerSlotSteps(q: Q, itemId: string, runnerId: str
   const { job, schedulerAdmission: admission } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ id: job.id, payload: jsonText(q, job.payload) })
+      .select({ id: job.id, payload: jsonText(job.payload) })
       .from(admission)
       .innerJoin(job, eq(job.id, admission.jobId))
       .where(eq(admission.itemId, itemId)),

@@ -65,8 +65,8 @@ function columns(q: Q) {
   const { memberVm: m } = q.t;
   return {
     ...getTableColumns(m),
-    deleteAt: jsonText(q, m.deleteAt) as SQL<string | null>,
-    deleteBlocked: jsonText(q, m.deleteBlocked) as SQL<string | null>,
+    deleteAt: jsonText(m.deleteAt) as SQL<string | null>,
+    deleteBlocked: jsonText(m.deleteBlocked) as SQL<string | null>,
   };
 }
 

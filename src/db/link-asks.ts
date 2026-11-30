@@ -126,8 +126,8 @@ function selectLinkAsks(q: Q) {
   return q.orm
     .select({
       ...getTableColumns(linkAsk),
-      answerers: jsonText(q, linkAsk.answerers),
-      rounds: sql<string | null>`${jsonText(q, linkAsk.rounds)}`,
+      answerers: jsonText(linkAsk.answerers),
+      rounds: sql<string | null>`${jsonText(linkAsk.rounds)}`,
     })
     .from(linkAsk);
 }

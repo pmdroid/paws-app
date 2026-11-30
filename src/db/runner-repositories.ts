@@ -18,7 +18,7 @@ export function* recordRunnerRepositoriesSteps(
   const reported = repositories === null ? null : JSON.stringify(repositories);
   const before = yield* q.one(
     q.orm
-      .select({ host: jsonText(q, lists.repositories) })
+      .select({ host: jsonText(lists.repositories) })
       .from(lists)
       .where(eq(lists.runnerId, runnerId)),
   );
@@ -121,8 +121,8 @@ export function* runnerRepositoryListsSteps(q: Q, runnerId: string) {
   const row = yield* q.one(
     q.orm
       .select({
-        host: jsonText(q, lists.repositories),
-        admin: jsonText(q, lists.adminRepositories),
+        host: jsonText(lists.repositories),
+        admin: jsonText(lists.adminRepositories),
       })
       .from(lists)
       .where(eq(lists.runnerId, runnerId)),
@@ -204,8 +204,8 @@ function* enqueueRepositoryCheckSteps(
         and(
           eq(job.queue, JOB_KIND.runnerRepositoryCheck),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "runnerId"), runnerId),
-          eq(jsonField(q, job.payload, "answeredBy"), answeredBy),
+          eq(jsonField(job.payload, "runnerId"), runnerId),
+          eq(jsonField(job.payload, "answeredBy"), answeredBy),
         ),
       )
       .limit(1),
