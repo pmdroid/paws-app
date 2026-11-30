@@ -27,6 +27,7 @@ import {
   resetOtherLaneCiFailuresSteps,
   settlePullCiFailuresSteps,
   syncSteps,
+  wakeMergesBehindSteps,
   wakePullReviewsSteps,
   type CiRound,
   type CiRoundCheck,
@@ -472,7 +473,11 @@ async function reviewWait(
 ): Promise<MergeWait | Extract<MergeStep, { kind: "returned" | "asked" }> | undefined> {
   const { store, item, caps } = merge;
   const prNumber = pull.number;
-  await store.run((q) => leaveMergeQueueSteps(q, item.id));
+  await store.run(function* (q) {
+    const held = (yield* mergeQueuePositionSteps(q, item.id)) !== null;
+    yield* leaveMergeQueueSteps(q, item.id);
+    if (held) yield* wakeMergesBehindSteps(q, caps.now());
+  });
   // Reviewers do not approve a conflicting pull request, so the rebase does not wait for them.
   const conflict = await waitConflict(merge, pull.number, {
     for: "a review",
