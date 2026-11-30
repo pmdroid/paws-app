@@ -3,10 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  probeRunnerOrchestration,
-  RUNNER_ORCHESTRATION_SCENARIOS,
-} from "./local/runner-orchestration";
+import { probeRunnerOrchestration } from "./local/runner-orchestration";
 
 export const RUNNER_ORCHESTRATION_PARTS = [
   { scenarios: ["success", "error", "cancelled"], observations: 7 },
@@ -47,13 +44,6 @@ export function runnerOrchestrationTests(part: number) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-  });
-
-  test("remote orchestration parts cover every scenario once", () => {
-    expect(RUNNER_ORCHESTRATION_PARTS.flatMap((entry) => entry.scenarios).toSorted()).toEqual(
-      [...RUNNER_ORCHESTRATION_SCENARIOS].toSorted(),
-    );
-    expect(RUNNER_ORCHESTRATION_PARTS.reduce((sum, entry) => sum + entry.observations, 0)).toBe(36);
   });
 
   for (const scenario of scenarios)

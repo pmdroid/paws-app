@@ -168,7 +168,6 @@ export async function probeRunnerOrchestration(
       mainSha?: string;
     }[] = [];
     const checkedHeads: string[] = [];
-    const witnessCalls = 0;
     const appChecks: { currentRunId: string | null; checkpoint: unknown }[] = [];
     let implementationCount = 0;
     let reverifying = false;
@@ -895,7 +894,6 @@ export async function probeRunnerOrchestration(
         assert.equal((await getRun(db, replacementRunId))?.status, "active");
         assert.equal((await getJob(db, reclaimedJobId))?.status, "running");
         assert(leaseAborted);
-        assert.equal(witnessCalls, 0);
         observe(
           "selected initial transport aborts on lease loss without ending current run: " + scenario,
           true,
@@ -911,7 +909,6 @@ export async function probeRunnerOrchestration(
       if (unavailable) {
         assert.equal(item.state, "awaiting_input", JSON.stringify(item));
         assert.equal(calls.length, 1);
-        assert.equal(witnessCalls, 0);
       } else {
         assert.equal(
           item.state,
@@ -930,7 +927,6 @@ export async function probeRunnerOrchestration(
         assert.equal(calls.filter((call) => call.checks).length, 1);
         assert(fix.prompt.includes(`RUNNER_CHECK_FAILED on ${checkedHeads[0]}`), fix.prompt);
         assert.equal(fix.networkGit, implementation.networkGit);
-        assert.equal(witnessCalls, 0);
       }
       assert.equal((await getRun(db, item.currentRunId!))?.status, "ended");
       assert.equal(existsSync(join(home, "local-agent")), false);
@@ -1197,7 +1193,6 @@ export async function probeRunnerOrchestration(
           assert.equal((await getRun(db, reviewRunId))?.status, "ended");
           assert.equal((await getRun(db, reviewRunId))?.kind, "recheck");
           assert.deepEqual(await storedProfile(reviewRunId), originalProfile);
-          assert.equal(witnessCalls, 0);
           assert.equal((await listRuns(db, item.id)).length, scenario === "crashed-review" ? 3 : 2);
           assert.equal((await listJobs(db)).find((job) => job.id === reverifyId)?.status, "done");
           observe(
@@ -1222,7 +1217,6 @@ export async function probeRunnerOrchestration(
             );
             assert.equal(verified.state, "merge_queue");
             assert(laterDispatches > 0);
-            assert.equal(witnessCalls, 0);
             assert.deepEqual(await storedProfile(reviewRunId), originalProfile);
           } else if (scenario === "error") assert.equal(verified.state, "awaiting_input");
           else if (scenario === "cancelled") assert.equal(verified.state, "cancelled");
@@ -1255,7 +1249,6 @@ export async function probeRunnerOrchestration(
               state: verified.state,
               jobStatus: (await listJobs(db)).find((job) => job.id === reverifyId)?.status,
               laterDispatches,
-              witnessCalls,
             },
           );
         }
@@ -1268,7 +1261,6 @@ export async function probeRunnerOrchestration(
         {
           state: item.state,
           agentCalls: calls.map(({ role, prepare }) => ({ role, prepare })),
-          witnessCalls,
           transport: "recording port with real scripted ACP, Git and PGlite",
         },
       );
