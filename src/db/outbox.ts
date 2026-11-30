@@ -745,10 +745,6 @@ function unlockedAt(q: Q, now: number) {
   return sql`(${outbox.lockedUntil} IS NULL OR ${outbox.lockedUntil} <= ${now})`;
 }
 
-export async function attachSessionUpdates(store: Db, id: number, now = Date.now()): Promise<void> {
-  await store.transaction((q) => attachSessionUpdatesSteps(q, id, now));
-}
-
 export function* attachSessionUpdatesSteps(q: Q, id: number, now: number) {
   const { outbox } = q.t;
   const row = yield* getOutboxSteps(q, id);
@@ -1251,14 +1247,6 @@ function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
   };
 }
 
-export async function linearSessionClosed(
-  store: Db,
-  sessionId: string,
-  generation: number,
-): Promise<boolean> {
-  return store.run((q) => linearSessionClosedSteps(q, sessionId, generation));
-}
-
 export function* linearSessionClosedSteps(q: Q, sessionId: string, generation: number) {
   const { outbox } = q.t;
   const row = yield* q.one(
@@ -1324,13 +1312,6 @@ export function* dropUnsentSessionActivitySteps(q: Q, input: SessionActivityDrop
   );
 }
 
-export async function dropUnsentSessionActivity(
-  store: Db,
-  input: SessionActivityDrop,
-): Promise<void> {
-  await store.run((q) => dropUnsentSessionActivitySteps(q, input));
-}
-
 export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
   const { outbox } = q.t;
   const row = yield* q.one(
@@ -1349,17 +1330,9 @@ export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
   return row !== undefined;
 }
 
-export async function linearOutboxKeyed(store: Db, prefix: string): Promise<boolean> {
-  return store.run((q) => linearOutboxKeyedSteps(q, prefix));
-}
-
 /** The current delivery generation of a Linear session, 0 before its first fence. */
 export function* linearSessionGenerationSteps(q: Q, sessionId: string) {
   return (yield* getFenceSteps(q, "linear", sessionId)).generation;
-}
-
-export async function linearSessionGeneration(store: Db, sessionId: string): Promise<number> {
-  return store.run((q) => linearSessionGenerationSteps(q, sessionId));
 }
 
 /**
@@ -1441,10 +1414,6 @@ export function* outboxKeyExistsSteps(q: Q, idempotencyKey: string) {
   return row !== undefined;
 }
 
-export async function outboxKeyExists(store: Db, idempotencyKey: string): Promise<boolean> {
-  return store.run((q) => outboxKeyExistsSteps(q, idempotencyKey));
-}
-
 export function* dropQuestionElicitationsSteps(q: Q, questionId: string, error: string) {
   const { outbox } = q.t;
   yield* q.exec(
@@ -1460,14 +1429,6 @@ export function* dropQuestionElicitationsSteps(q: Q, questionId: string, error: 
         ),
       ),
   );
-}
-
-export async function dropQuestionElicitations(
-  store: Db,
-  questionId: string,
-  error: string,
-): Promise<void> {
-  await store.run((q) => dropQuestionElicitationsSteps(q, questionId, error));
 }
 
 const KEPT_SENT_OUTBOX_KEYS = [

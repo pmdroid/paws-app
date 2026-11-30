@@ -185,10 +185,6 @@ export async function listWorkItemsByStates(
   return store.run((q) => listWorkItemsByStatesSteps(q, states));
 }
 
-export async function listInFlightItems(store: Db): Promise<WorkItemRecord[]> {
-  return store.run((q) => listInFlightItemsSteps(q));
-}
-
 export function* listInFlightItemsSteps(q: Q): Steps<WorkItemRecord[]> {
   return yield* listWorkItemsByStatesSteps(q, IN_FLIGHT_ITEM_STATES);
 }
@@ -378,10 +374,6 @@ export function* listLastWorkItemEventTimesSteps(q: Q, itemIds?: readonly string
   return new Map(rows.map((row) => [row.itemId, row.at!]));
 }
 
-export async function listLastWorkItemEventTimes(store: Db): Promise<Map<string, number>> {
-  return store.run((q) => listLastWorkItemEventTimesSteps(q));
-}
-
 /** An item's history, oldest first. `limit` keeps the newest rows. */
 export function* listWorkItemEventRowsSteps(q: Q, itemId: string, limit = 200) {
   const { workItemEvent } = q.t;
@@ -485,10 +477,6 @@ export function* agentTurnStageSteps(q: Q, id: string) {
   return agentStage(row?.reason ?? null);
 }
 
-export async function agentTurnStage(store: Db, id: string): Promise<"implementation" | "fixes"> {
-  return store.run((q) => agentTurnStageSteps(q, id));
-}
-
 function* setItemSteps(q: Q, id: string, values: Partial<PgWorkItem>) {
   const { workItem } = q.t;
   yield* q.exec(q.orm.update(workItem).set(values).where(eq(workItem.id, id)));
@@ -521,16 +509,8 @@ export function* setRecoveryAttemptsSteps(q: Q, id: string, attempts: number) {
   yield* setItemSteps(q, id, { recoveryAttempts: attempts });
 }
 
-export async function setRecoveryAttempts(store: Db, id: string, attempts: number): Promise<void> {
-  await store.run((q) => setRecoveryAttemptsSteps(q, id, attempts));
-}
-
 export function* markResumedSteps(q: Q, id: string, now: number) {
   yield* setItemSteps(q, id, { recoveryAttempts: 1, resumedAt: now });
-}
-
-export async function markResumed(store: Db, id: string, now: number): Promise<void> {
-  await store.run((q) => markResumedSteps(q, id, now));
 }
 
 export function* setCurrentRunSteps(q: Q, id: string, runId: string | null) {
@@ -1130,16 +1110,8 @@ export function* resetAwakeTimeSteps(q: Q, id: string) {
   });
 }
 
-export async function resetAwakeTime(store: Db, id: string): Promise<void> {
-  await store.run((q) => resetAwakeTimeSteps(q, id));
-}
-
 export function* resetStageTimeSteps(q: Q, id: string, stage: TimeStage) {
   yield* setItemSteps(q, id, { [STAGE_COLUMN[stage]]: 0 });
-}
-
-export async function resetStageTime(store: Db, id: string, stage: TimeStage): Promise<void> {
-  await store.run((q) => resetStageTimeSteps(q, id, stage));
 }
 
 /**
@@ -1201,10 +1173,6 @@ export function* heldHandoffsSteps(q: Q, itemId: string) {
   );
 }
 
-export async function heldHandoffs(store: Db, itemId: string): Promise<HeldHandoff[]> {
-  return store.run((q) => heldHandoffsSteps(q, itemId));
-}
-
 /** Marks held handoffs as carried by a later restart, so none reaches the agent twice. */
 export function* markHandoffsCarriedSteps(q: Q, held: readonly HeldHandoff[]) {
   const { job } = q.t;
@@ -1213,10 +1181,6 @@ export function* markHandoffsCarriedSteps(q: Q, held: readonly HeldHandoff[]) {
   yield* q.exec(
     q.orm.update(job).set({ lastError: "time_limit_carried" }).where(inArray(job.id, ids)),
   );
-}
-
-export async function markHandoffsCarried(store: Db, held: readonly HeldHandoff[]): Promise<void> {
-  await store.run((q) => markHandoffsCarriedSteps(q, held));
 }
 
 /**
@@ -1449,15 +1413,6 @@ export function* cancelAdvancingJobsSteps(q: Q, itemId: string, reason: string, 
   );
 }
 
-export async function cancelAdvancingJobs(
-  store: Db,
-  itemId: string,
-  reason: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => cancelAdvancingJobsSteps(q, itemId, reason, now));
-}
-
 function advancingQueue(q: Q) {
   const { job } = q.t;
   return or(
@@ -1625,14 +1580,6 @@ export function* reviewerAlertedSinceSteps(q: Q, reviewer: string, since: number
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function reviewerAlertedSince(
-  store: Db,
-  reviewer: string,
-  since: number,
-): Promise<boolean> {
-  return store.run((q) => reviewerAlertedSinceSteps(q, reviewer, since));
 }
 
 export function* releaseReviewerFaultHoldsSteps(q: Q, itemId: string, now: number) {
@@ -1828,10 +1775,6 @@ export function* itemDelegationIdSteps(q: Q, itemId: string) {
   return row?.id ?? null;
 }
 
-export async function itemDelegationId(store: Db, itemId: string): Promise<string | null> {
-  return store.run((q) => itemDelegationIdSteps(q, itemId));
-}
-
 export function* itemLinearIdentifierSteps(q: Q, itemId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
@@ -1852,10 +1795,6 @@ export function* itemIdsWithLinearIdentifierSteps(q: Q, identifier: string) {
   return rows.map((row) => row.id);
 }
 
-export async function itemLinearIdentifier(store: Db, itemId: string): Promise<string | null> {
-  return store.run((q) => itemLinearIdentifierSteps(q, itemId));
-}
-
 export function* lastItemEventSteps(q: Q, itemId: string) {
   const { workItemEvent } = q.t;
   const row = yield* q.one(
@@ -1867,13 +1806,6 @@ export function* lastItemEventSteps(q: Q, itemId: string) {
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function lastItemEvent(
-  store: Db,
-  itemId: string,
-): Promise<{ kind: string; reason: string | null } | null> {
-  return store.run((q) => lastItemEventSteps(q, itemId));
 }
 
 /** The Linear session key of each of these work items that exists. */
@@ -1924,8 +1856,4 @@ export function* recordWakeSteps(q: Q, input: WakeRecord) {
       .returning({ fromWall: wake.fromWall }),
   );
   return inserted.length > 0;
-}
-
-export async function recordWake(store: Db, input: WakeRecord): Promise<boolean> {
-  return store.run((q) => recordWakeSteps(q, input));
 }
