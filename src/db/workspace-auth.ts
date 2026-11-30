@@ -38,13 +38,6 @@ export function* saveWorkspaceOAuthRequestSteps(
   return true;
 }
 
-export async function saveWorkspaceOAuthRequest(
-  store: Db,
-  input: WorkspaceOAuthRequest,
-): Promise<boolean> {
-  return store.transaction((q) => saveWorkspaceOAuthRequestSteps(q, input));
-}
-
 export function* consumeWorkspaceOAuthRequestSteps(
   q: Q,
   stateHash: string,
@@ -71,15 +64,6 @@ export function* consumeWorkspaceOAuthRequestSteps(
       }),
   );
   return row ?? null;
-}
-
-export async function consumeWorkspaceOAuthRequest(
-  store: Db,
-  stateHash: string,
-  browserHash: string,
-  now: number,
-): Promise<WorkspaceOAuthRequest | null> {
-  return store.run((q) => consumeWorkspaceOAuthRequestSteps(q, stateHash, browserHash, now));
 }
 
 export function* listUserWorkspacesSteps(q: Q, userId: string) {
@@ -320,8 +304,4 @@ export function* distinctWorkspaceRepositoriesSteps(q: Q) {
       .orderBy(asc(repository.repository)),
   );
   return rows.map((row) => row.repository);
-}
-
-export async function distinctWorkspaceRepositories(store: Db): Promise<string[]> {
-  return store.run((q) => distinctWorkspaceRepositoriesSteps(q));
 }

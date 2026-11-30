@@ -121,13 +121,9 @@ export async function resumeUsagePauseNow(store: Db, runId: string, now: number)
   return store.transaction((q) => resumeUsagePauseNowSteps(q, runId, now));
 }
 
+/** A pause lives in the process that waits for it; a restart starts from no waits. */
 export function* clearUsagePausesSteps(q: Q): Steps<void> {
   yield* q.exec(q.orm.delete(q.t.usagePause));
-}
-
-/** A pause lives in the process that waits for it; a restart starts from no waits. */
-export async function clearUsagePauses(store: Db): Promise<void> {
-  await store.run((q) => clearUsagePausesSteps(q));
 }
 
 type CooldownQuery = { agent: string; now: number; runnerIds: readonly string[] };
@@ -152,11 +148,4 @@ export function* earliestRunnerCooldownSteps(
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function earliestRunnerCooldown(
-  store: Db,
-  input: CooldownQuery,
-): Promise<{ runnerId: string; until: number } | null> {
-  return store.run((q) => earliestRunnerCooldownSteps(q, input));
 }

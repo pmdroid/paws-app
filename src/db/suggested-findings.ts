@@ -59,15 +59,6 @@ export function* recordSuggestedFindingsSteps(
     );
 }
 
-export async function recordSuggestedFindings(
-  store: Db,
-  itemId: string,
-  findings: readonly HandedFinding[],
-  now: number,
-): Promise<void> {
-  await store.run((q) => recordSuggestedFindingsSteps(q, itemId, findings, now));
-}
-
 export function* suggestedFindingsSteps(q: Q, itemId: string): Steps<SuggestedFindingRecord[]> {
   const { suggestedFinding } = q.t;
   return (yield* q.all(
@@ -114,16 +105,6 @@ export function* decideSuggestedFindingsSteps(
   return stored;
 }
 
-export async function decideSuggestedFindings(
-  store: Db,
-  itemId: string,
-  decisions: FindingDecisions,
-  head: string | null,
-  now: number,
-): Promise<number> {
-  return store.run((q) => decideSuggestedFindingsSteps(q, itemId, decisions, head, now));
-}
-
 export function* recordSuggestionTurnSteps(q: Q, record: SuggestionTurnRecord): Steps<boolean> {
   const { suggestionTurn } = q.t;
   const inserted = yield* q.all(
@@ -134,13 +115,6 @@ export function* recordSuggestionTurnSteps(q: Q, record: SuggestionTurnRecord): 
       .returning({ itemId: suggestionTurn.itemId }),
   );
   return inserted.length > 0;
-}
-
-export async function recordSuggestionTurn(
-  store: Db,
-  record: SuggestionTurnRecord,
-): Promise<boolean> {
-  return store.run((q) => recordSuggestionTurnSteps(q, record));
 }
 
 export function* getSuggestionTurnSteps(q: Q, itemId: string): Steps<SuggestionTurnRecord | null> {
