@@ -32,7 +32,7 @@ import { type Q, type Db } from "./db";
 import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type AgentAccount = {
   id: string;

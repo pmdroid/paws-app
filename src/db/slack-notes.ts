@@ -1,7 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { lockSlackStatusSteps } from "./slack-threads";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type SlackNoteKind = "observation" | "guess" | "decision";
 

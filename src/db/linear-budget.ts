@@ -1,7 +1,7 @@
 import { and, eq, lte, sql } from "drizzle-orm";
 import type { Db } from "./db";
 import * as pg from "./schema-pg";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type LinearBudgetRow = {
   windowStartMs: number;

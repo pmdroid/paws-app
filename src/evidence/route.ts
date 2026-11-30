@@ -6,7 +6,7 @@ import {
   type Db,
 } from "../db";
 import { openEvidenceFile, type EvidenceObjects } from "./objects";
-import { ULID_PATTERN } from "./ulid";
+import { ULID_PATTERN } from "../core";
 
 const EVIDENCE_API_PATH = "/api/evidence/";
 

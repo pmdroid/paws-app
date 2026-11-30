@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, isNull, max } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export const INSTANCE_HEARTBEAT_MS = 10_000;
 export const INSTANCE_DEAD_MS = 60_000;

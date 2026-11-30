@@ -1,3 +1,4 @@
+import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   acknowledgeRunnerHelperSteps,
   endRunnerHelperSteps,
@@ -506,11 +507,9 @@ export function createRunnerHelpers(options: {
     },
     async fetch(request: Request, runnerId: string): Promise<Response | null> {
       const path = new URL(request.url).pathname;
-      const json = (value: unknown, status = 200) =>
-        Response.json(value, { status, headers: { "cache-control": "no-store" } });
       try {
         if (path === "/v1/helper-commands" && request.method === "GET")
-          return json({
+          return jsonResponse({
             commands: await (options.credentials ?? ((_, sent) => Promise.resolve(sent)))(
               runnerId,
               await api.commands(runnerId),
@@ -525,14 +524,16 @@ export function createRunnerHelpers(options: {
           .string()
           .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
           .parse(decodeURIComponent(match[1]!));
-        const input = await body(
+        const input = await readBoundedJson(
           request,
           match[2] === "request" ? HELPER_TOOL_BODY_LIMIT : RUNNER_RESULT_BODY_LIMIT,
         );
         if (match[2] === "request")
-          return json(await api.request(runnerId, id, HelperToolRequestSchema.parse(input)));
+          return jsonResponse(
+            await api.request(runnerId, id, HelperToolRequestSchema.parse(input)),
+          );
         if (match[2] === "repository-credential")
-          return json(
+          return jsonResponse(
             await repositoryCredential(
               runnerId,
               id,
@@ -542,23 +543,26 @@ export function createRunnerHelpers(options: {
         if (match[2] === "result") {
           const result = RunnerHelperResultSchema.parse(input);
           if (result.commandId !== id) throw new Error("Runner helper result command changed");
-          return json(await api.submit(runnerId, result));
+          return jsonResponse(await api.submit(runnerId, result));
         }
         z.strictObject({}).parse(input);
         if (match[2] === "ack") {
           await api.acknowledge(runnerId, id);
-          return json({ ok: true });
+          return jsonResponse({ ok: true });
         }
-        return json({ expiresAt: (await api.current(id, runnerId)).command.expiresAt });
+        return jsonResponse({ expiresAt: (await api.current(id, runnerId)).command.expiresAt });
       } catch (error) {
         journalCaught(error, "runner-helpers.fetch.json", null);
         if (error instanceof HelperFencedError)
-          return json({ error: "Runner helper is fenced.", code: "fenced" }, 409);
+          return jsonResponse({ error: "Runner helper is fenced.", code: "fenced" }, 409);
         if (error instanceof HelperForbiddenError)
-          return json({ error: "Runner helper repository is denied.", code: "forbidden" }, 403);
+          return jsonResponse(
+            { error: "Runner helper repository is denied.", code: "forbidden" },
+            403,
+          );
         if (runnerRequestUnavailable(error))
-          return json({ error: "Paws is busy. Retry the request." }, 503);
-        const denied = json({ error: "Runner helper request is denied or invalid." }, 403);
+          return jsonResponse({ error: "Paws is busy. Retry the request." }, 503);
+        const denied = jsonResponse({ error: "Runner helper request is denied or invalid." }, 403);
         return withRejectedFields(denied, error);
       }
     },
@@ -604,45 +608,6 @@ function cutBytes(text: string, limit: number): string {
     end += character.length;
   }
   return text.slice(0, end);
-}
-
-async function body(request: Request, limit: number) {
-  if (request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json")
-    throw new Error("JSON is required");
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("JSON is required");
-  const timeout = AbortSignal.timeout(10_000);
-  const cancel = () =>
-    void reader.cancel().catch((caughtError1) => {
-      journalCaught(caughtError1, "runner-helpers.body.cancel", null);
-      return undefined;
-    });
-  timeout.addEventListener("abort", cancel, { once: true });
-  request.signal.addEventListener("abort", cancel, { once: true });
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      timeout.throwIfAborted();
-      request.signal.throwIfAborted();
-      const part = await reader.read();
-      if (part.done) break;
-      bytes += part.value.byteLength;
-      if (bytes > limit) throw new Error("Runner helper input is too large");
-      chunks.push(part.value);
-    }
-    timeout.throwIfAborted();
-    request.signal.throwIfAborted();
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } finally {
-    timeout.removeEventListener("abort", cancel);
-    request.signal.removeEventListener("abort", cancel);
-    await reader.cancel().catch((caughtError2) => {
-      journalCaught(caughtError2, "runner-helpers.body.cancel", null);
-      return undefined;
-    });
-    reader.releaseLock();
-  }
 }
 
 export type RunnerHelpers = ReturnType<typeof createRunnerHelpers>;

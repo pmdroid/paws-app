@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { readBoundedJson } from "../webhook-body";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -464,7 +465,7 @@ export function createRunnerInputStore(options: {
           request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json"
         )
           throw new Error("Runner input grant and JSON are required");
-        const input = await body(request);
+        const input = await readBoundedJson(request, 4096);
         const access = {
           runnerId,
           runId: decodeURIComponent(match[1]!),
@@ -491,39 +492,3 @@ export function createRunnerInputStore(options: {
   return api;
 }
 export type RunnerInputStore = ReturnType<typeof createRunnerInputStore>;
-async function body(request: Request) {
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("JSON is required");
-  const timeout = AbortSignal.timeout(10_000);
-  const cancel = () =>
-    void reader.cancel().catch((caughtError1) => {
-      journalCaught(caughtError1, "runner-inputs.body.cancel", null);
-      return undefined;
-    });
-  timeout.addEventListener("abort", cancel, { once: true });
-  request.signal.addEventListener("abort", cancel, { once: true });
-  try {
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (true) {
-      timeout.throwIfAborted();
-      request.signal.throwIfAborted();
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.byteLength;
-      if (size > 4096) throw new Error("Runner input request exceeds limit");
-      chunks.push(part.value);
-    }
-    timeout.throwIfAborted();
-    request.signal.throwIfAborted();
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-  } finally {
-    timeout.removeEventListener("abort", cancel);
-    request.signal.removeEventListener("abort", cancel);
-    await reader.cancel().catch((caughtError2) => {
-      journalCaught(caughtError2, "runner-inputs.body.cancel", null);
-      return undefined;
-    });
-    reader.releaseLock();
-  }
-}

@@ -13,9 +13,8 @@ import {
   notInArray,
   or,
 } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q } from "./db";
-import { ulid } from "./ulid";
 
 export const ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "instabox", "host"] as const;
 export type IssueVmProvider = (typeof ISSUE_VM_PROVIDERS)[number];

@@ -44,3 +44,62 @@ export async function readWebhookBody(
     reader.releaseLock();
   }
 }
+
+export class JsonBodyError extends Error {
+  constructor(
+    readonly reason: "type" | "length" | "size" | "missing",
+    message: string,
+  ) {
+    super(message);
+    this.name = "JsonBodyError";
+  }
+}
+
+export async function readBoundedJson(
+  request: Request,
+  limit: number,
+  timeoutMs = 10_000,
+): Promise<unknown> {
+  const refuse = (reason: JsonBodyError["reason"], message: string) => {
+    void request.body?.cancel().catch(() => undefined);
+    return new JsonBodyError(reason, message);
+  };
+  if (request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json")
+    throw refuse("type", "JSON is required.");
+  const declared = request.headers.get("content-length");
+  if (declared !== null && !/^\d+$/.test(declared))
+    throw refuse("length", "Request body length is invalid.");
+  if (declared !== null && Number(declared) > limit)
+    throw refuse("size", "Request body is too large.");
+  const reader = request.body?.getReader();
+  if (!reader) throw new JsonBodyError("missing", "JSON is required.");
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const cancel = () => void reader.cancel().catch(() => undefined);
+  timeout.addEventListener("abort", cancel, { once: true });
+  request.signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      timeout.throwIfAborted();
+      request.signal.throwIfAborted();
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > limit) throw new JsonBodyError("size", "Request body is too large.");
+      chunks.push(next.value);
+    }
+    timeout.throwIfAborted();
+    request.signal.throwIfAborted();
+    return JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
+  } finally {
+    timeout.removeEventListener("abort", cancel);
+    request.signal.removeEventListener("abort", cancel);
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+export function jsonResponse(value: unknown, status = 200): Response {
+  return Response.json(value, { status, headers: { "cache-control": "no-store" } });
+}

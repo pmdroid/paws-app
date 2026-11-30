@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import type { WorkItemRecord } from "./items";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type FixReason = "ci" | "review" | "conflict" | "findings" | "suggested" | "follow_up";
 

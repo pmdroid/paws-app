@@ -1,3 +1,4 @@
+import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   emitJobReady,
   wakeRunnerSlotWaitsSteps,
@@ -430,78 +431,41 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       );
       if (!match) return null;
       try {
-        if (request.method === "GET") return json(await api.list(principal, match[1]!));
-        if (request.method !== "POST") return json({ error: "Use GET or POST." }, 405);
-        return json(
-          await api.request(principal, match[1]!, requestSchema.parse(await body(request))),
+        if (request.method === "GET") return jsonResponse(await api.list(principal, match[1]!));
+        if (request.method !== "POST") return jsonResponse({ error: "Use GET or POST." }, 405);
+        return jsonResponse(
+          await api.request(
+            principal,
+            match[1]!,
+            requestSchema.parse(await readBoundedJson(request, 131_072)),
+          ),
         );
       } catch (caughtError1) {
         if (caughtError1 instanceof NoSignedInAccountError)
-          return json({ error: caughtError1.message }, 409);
+          return jsonResponse({ error: caughtError1.message }, 409);
         journalCaught(caughtError1, "runner-health.browser.json", null);
-        return json({ error: "Runner health request is unavailable." }, 403);
+        return jsonResponse({ error: "Runner health request is unavailable." }, 403);
       }
     },
     async fetch(request: Request, runnerId: string): Promise<Response | null> {
       if (new URL(request.url).pathname !== "/v1/health") return null;
-      if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (request.method !== "POST") return jsonResponse({ error: "Use POST." }, 405);
       try {
-        return json(
+        return jsonResponse(
           await api.submit(
             runnerId,
-            RunnerHealthResultSchema.parse(await body(request, RUNNER_RESULT_BODY_LIMIT)),
+            RunnerHealthResultSchema.parse(
+              await readBoundedJson(request, RUNNER_RESULT_BODY_LIMIT),
+            ),
           ),
         );
       } catch (caughtError2) {
         journalCaught(caughtError2, "runner-health.fetch.json", null);
-        return json({ error: "Runner health result was rejected." }, 403);
+        return jsonResponse({ error: "Runner health result was rejected." }, 403);
       }
     },
   };
   return api;
-}
-
-async function body(request: Request, limit = 131_072) {
-  if (request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json")
-    throw new Error("JSON is required");
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("JSON is required");
-  const timeout = AbortSignal.timeout(10_000);
-  const cancel = () =>
-    void reader.cancel().catch((caughtError3) => {
-      journalCaught(caughtError3, "runner-health.body.cancel", null);
-      return undefined;
-    });
-  timeout.addEventListener("abort", cancel, { once: true });
-  request.signal.addEventListener("abort", cancel, { once: true });
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      timeout.throwIfAborted();
-      request.signal.throwIfAborted();
-      const part = await reader.read();
-      if (part.done) break;
-      bytes += part.value.byteLength;
-      if (bytes > limit) throw new Error("Runner health payload exceeds limit");
-      chunks.push(part.value);
-    }
-    timeout.throwIfAborted();
-    request.signal.throwIfAborted();
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } finally {
-    timeout.removeEventListener("abort", cancel);
-    request.signal.removeEventListener("abort", cancel);
-    await reader.cancel().catch((caughtError4) => {
-      journalCaught(caughtError4, "runner-health.body.cancel", null);
-      return undefined;
-    });
-    reader.releaseLock();
-  }
-}
-
-function json(value: unknown, status = 200) {
-  return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
 
 export type RunnerHealth = ReturnType<typeof createRunnerHealth>;

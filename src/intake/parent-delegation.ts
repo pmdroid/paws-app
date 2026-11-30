@@ -39,7 +39,7 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
-import { isBlockerSatisfied } from "../core";
+import { isBlockerSatisfied, ulid } from "../core";
 import type {
   AcceptedLinearEvent,
   DependencyEdge,
@@ -51,7 +51,6 @@ import type {
 } from "../linear";
 import type { IntakeResult } from "./intake";
 import { orderByBlocks } from "./order";
-import { ulid } from "./ulid";
 import { parentSummaryMessage, type SummaryIssue, type SummarySubIssue } from "./parent-summary";
 import { dashboardUrl } from "../dashboard-links";
 

@@ -12,7 +12,7 @@ import {
   retireEmptyFailedAttemptSteps,
 } from "./store";
 import type { EarlierAttempt, StoredDelegation, StoredWorkItem } from "./store";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 import { snapshotProject } from "./project";
 
 export type IntakeResult =

@@ -18,7 +18,7 @@ import {
   type EvidenceStorage,
 } from "./objects";
 import { EVIDENCE_LIMITS } from "./store";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export const VISUAL_REVIEW_CHANGES_PATH = "/api/visual-review-changes";
 

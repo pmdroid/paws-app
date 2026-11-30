@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { z } from "zod";
 import {
   emitJobReady,
@@ -255,8 +256,6 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
         new URL(request.url).pathname,
       );
       if (!match || request.method !== "POST") return null;
-      const json = (value: unknown, status = 200) =>
-        Response.json(value, { status, headers: { "cache-control": "no-store" } });
       try {
         const authorization = request.headers.get("authorization");
         if (!authorization || !/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization))
@@ -266,18 +265,23 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
           runId: id.parse(decodeURIComponent(match[1]!)),
           token: authorization.slice(7),
         };
-        const body = await readBody(request);
+        const body = await readBoundedJson(request, RUNNER_RESULT_BODY_LIMIT);
         if (match[2] === "result")
-          return json(await api.submit({ ...input, ...resultInput.parse(body) }));
+          return jsonResponse(await api.submit({ ...input, ...resultInput.parse(body) }));
         if (match[2] === "follow-ups")
-          return json({ followUps: await api.followUps({ ...input, ...answerInput.parse(body) }) });
-        return json({ answers: await api.answers({ ...input, ...answerInput.parse(body) }) });
+          return jsonResponse({
+            followUps: await api.followUps({ ...input, ...answerInput.parse(body) }),
+          });
+        return jsonResponse({
+          answers: await api.answers({ ...input, ...answerInput.parse(body) }),
+        });
       } catch (error) {
         journalCaught(error, "runner-results.fetch.get", null);
         const status = runnerFailureStatus(error);
-        if (status === 409) return json({ error: "Runner work is fenced.", code: "fenced" }, 409);
-        if (status === 503) return json({ error: "Paws is busy. Retry the request." }, 503);
-        const denied = json({ error: "Runner result request is denied or invalid." }, 403);
+        if (status === 409)
+          return jsonResponse({ error: "Runner work is fenced.", code: "fenced" }, 409);
+        if (status === 503) return jsonResponse({ error: "Paws is busy. Retry the request." }, 503);
+        const denied = jsonResponse({ error: "Runner result request is denied or invalid." }, 403);
         return withRejectedFields(denied, error);
       }
     },
@@ -286,42 +290,3 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
 }
 
 export type RunnerResults = ReturnType<typeof createRunnerResults>;
-
-async function readBody(request: Request) {
-  if (request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json")
-    throw new Error("JSON is required.");
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("JSON is required");
-  const timeout = AbortSignal.timeout(10_000);
-  const cancel = () =>
-    void reader.cancel().catch((caughtError2) => {
-      journalCaught(caughtError2, "runner-results.readBody.cancel", null);
-      return undefined;
-    });
-  timeout.addEventListener("abort", cancel, { once: true });
-  request.signal.addEventListener("abort", cancel, { once: true });
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      timeout.throwIfAborted();
-      request.signal.throwIfAborted();
-      const part = await reader.read();
-      if (part.done) break;
-      bytes += part.value.byteLength;
-      if (bytes > RUNNER_RESULT_BODY_LIMIT) throw new Error("Runner result input is too large");
-      chunks.push(part.value);
-    }
-    timeout.throwIfAborted();
-    request.signal.throwIfAborted();
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } finally {
-    timeout.removeEventListener("abort", cancel);
-    request.signal.removeEventListener("abort", cancel);
-    await reader.cancel().catch((caughtError3) => {
-      journalCaught(caughtError3, "runner-results.readBody.cancel", null);
-      return undefined;
-    });
-    reader.releaseLock();
-  }
-}

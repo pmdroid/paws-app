@@ -13,7 +13,7 @@ import {
   type RunnerReleases,
   type RunningDeploy,
 } from "./dependencies";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 import { snapshotProject } from "./project";
 import {
   clearDelegationDependencyScopesSteps,
