@@ -38,6 +38,7 @@ import type {
   TestSelect,
 } from "./types";
 import {
+  broadTestSelection,
   failedTestsText,
   fittedTests,
   runTestCheck,
@@ -222,6 +223,7 @@ type Prepared =
       rules: ListedRule[];
       published: PublishedEvidence[];
       deferred: Deferred;
+      toCi: ReadonlyMap<string, string>;
       policyChanged: boolean;
     };
 
@@ -261,6 +263,7 @@ export function createCloseoutSession(
   };
   const inFlight = new Set<Promise<string>>();
   const failedOn: FailedOn = new Map();
+  let toCi: { key: string; ids: ReadonlyMap<string, string> } | undefined;
 
   const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
     const run = chain.then(work, work);
@@ -325,6 +328,8 @@ export function createCloseoutSession(
         )
       : [];
     const required = select(policy, paths);
+    if (toCi?.key !== next)
+      toCi = { key: next, ids: await toCiOf(workspace, policy, required, head, memory, options) };
     return {
       kind: "ready",
       policy,
@@ -332,6 +337,7 @@ export function createCloseoutSession(
       rules: selectRules(policy.rules, paths),
       published,
       deferred: await deferredOf(workspace, policy, required, options.focus),
+      toCi: toCi.ids,
       policyChanged: changesPolicyInput(policy, paths),
     };
   };
@@ -643,6 +649,7 @@ function reportOf(prepared: Prepared, memory: Map<string, ItemMemory>): Record<s
   const scope = prepared.policy.retry?.scope ?? null;
   const { deferred } = prepared;
   const deferredNow = (item: Listed) => {
+    if (ciNow(prepared, memory, item)) return true;
     if (!deferred?.ids.has(item.id)) return false;
     const now = statusOf(memory.get(item.id), item.kind === "setup" ? 2 : max);
     return now === "missing" || now === "stale";
@@ -695,9 +702,13 @@ function reportOf(prepared: Prepared, memory: Map<string, ItemMemory>): Record<s
         : {}),
       retry_scope: scope,
       different_model: item.differentModel,
-      ...(deferred && deferredNow(item)
-        ? { note: `passed on ${deferred.head.slice(0, 12)}; Closeout reruns it at the end` }
-        : {}),
+      ...(ciNow(prepared, memory, item)
+        ? {
+            note: `selection ${prepared.toCi.get(item.id)}: not run in this turn; Paws takes it from the candidate's CI run, or runs it after the turn`,
+          }
+        : deferred && deferredNow(item)
+          ? { note: `passed on ${deferred.head.slice(0, 12)}; Closeout reruns it at the end` }
+          : {}),
       ...(waiting(item) ? { detail: `not run: fix ${blocker} first` } : {}),
       ...(state?.result && !state.stale ? { result: state.result } : {}),
     };
@@ -925,6 +936,7 @@ function isDeferred(
   memory: Map<string, ItemMemory>,
   item: Listed,
 ): boolean {
+  if (ciNow(prepared, memory, item)) return true;
   if (!prepared.deferred?.ids.has(item.id)) return false;
   const now = statusOf(memory.get(item.id), maxAttempts(prepared.policy));
   return now === "missing" || now === "stale";
@@ -977,6 +989,8 @@ async function runId(
   if (statusOf(memory.get(item.id), item.kind === "setup" ? 2 : max) === "exhausted") {
     return `Check ${id} is exhausted. Stop retrying and report the blocker.`;
   }
+  if (ciNow(prepared, memory, item))
+    return `${id} does not run in this turn: its selection is ${prepared.toCi.get(id)}. Paws takes it from the candidate's CI run, or runs it after the turn. You may finish.`;
   const digest = policy.digest;
   const tracked = (step: Listed, limit: number | null, stop?: Halt) =>
     once(step.id, async () => {
@@ -1223,6 +1237,43 @@ async function execute(
   const problem = result.code !== 0 ? (tests?.problem ?? "") : "";
   const parts = [failed, tests?.note, problem, failedTestsText(failedTests), result.output.trim()];
   return { ok: false, failed: true, text: parts.filter(Boolean).join("\n") };
+}
+
+function ciNow(
+  prepared: Extract<Prepared, { kind: "ready" }>,
+  memory: Map<string, ItemMemory>,
+  item: Listed,
+): boolean {
+  return prepared.toCi.has(item.id) && runnable(memory.get(item.id), maxAttempts(prepared.policy));
+}
+
+async function toCiOf(
+  workspace: string,
+  policy: TreePolicy,
+  required: readonly Listed[],
+  head: string,
+  memory: Map<string, ItemMemory>,
+  options: CloseoutSessionOptions,
+): Promise<ReadonlyMap<string, string>> {
+  const found = new Map<string, string>();
+  const since = options.focus?.since !== undefined && options.focus.policyDigest === policy.digest;
+  const base = since ? options.focus?.head : await comparisonBase(workspace);
+  if (base === undefined) return found;
+  for (const { id } of required) {
+    const item = policy.items.find((entry) => entry.id === id);
+    if (item?.kind !== "command" || "supported" in item) continue;
+    if (item.ci === undefined || item.select === undefined) continue;
+    if (!runnable(memory.get(id), maxAttempts(policy))) continue;
+    const test = await broadTestSelection({
+      item: { ...item, select: item.select },
+      cwd: workspace,
+      base,
+      head,
+      env: commandEnv({ runtimeBinPaths: options.runtimeBinPaths, basePath: options.basePath }),
+    });
+    if (test?.broad) found.set(id, test.selection);
+  }
+  return found;
 }
 
 async function deferredOf(
