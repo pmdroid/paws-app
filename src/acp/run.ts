@@ -708,11 +708,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       !result.cancelled &&
       !options.signal?.aborted
     ) {
-      const reason = result.timedOut
-        ? "timeout"
-        : result.stopReason === "error"
-          ? "error"
-          : "prompt_complete";
+      const reason = result.stopReason === "error" ? "error" : "prompt_complete";
       try {
         const checkpoint = await commitCheckpoint(
           options.worktreePath,
@@ -1040,9 +1036,8 @@ function baseResult(
 
 export type { AskTeamHook };
 
-function leftoverMessage(reason: "timeout" | "error" | "prompt_complete"): string {
+function leftoverMessage(reason: "error" | "prompt_complete"): string {
   const why = {
-    timeout: "the run timed out",
     error: "the run ended with an error",
     prompt_complete: "the agent finished",
   }[reason];

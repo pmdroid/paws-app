@@ -47,9 +47,6 @@ import { decidePermission, type GuardContext } from "./permissions";
 
 export type AskTeamOption = string | { label?: string; value: string };
 
-export const ASK_TEAM_TOOL_NAME = "ask_team";
-export const UPDATE_PLAN_TOOL_NAME = "update_plan";
-
 export type PlanStepStatus = "pending" | "inProgress" | "completed" | "canceled";
 
 export interface PlanStep {
@@ -60,8 +57,6 @@ export interface PlanStep {
 export interface UpdatePlanHook {
   update(steps: readonly PlanStep[]): Promise<void>;
 }
-
-export const OPEN_PULL_REQUEST_TOOL_NAME = "open_pull_request";
 
 const OPEN_PULL_REQUEST_FIRST = JSON.stringify({
   decision: "block",
@@ -83,7 +78,6 @@ export interface CloseoutProgressHook {
   record(event: CloseoutSessionEvent): void | Promise<void>;
 }
 
-export const POST_UPDATE_TOOL_NAME = "post_update";
 export const REPLY_MAX_LENGTH = 4000;
 export const REPLIES_PER_TURN = 5;
 
