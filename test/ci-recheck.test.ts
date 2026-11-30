@@ -244,8 +244,8 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
       `item ENG-8 re-check at ${second.slice(0, 7)}: CI: \`test (0/2)\` failed. Sent back to the agent, fix 2 of 3.`,
     );
     expect(ciAtCheck.length, detail).toBeGreaterThan(0);
-    expect(ciAtCheck, detail).toEqual(ciAtCheck.map(() => `${first}@${first}`));
-    expect(ciAtRead, detail).toEqual(ciAtRead.map(([, head]) => [head, head]));
+    expect(ciAtCheck, detail).toEqual(ciAtCheck.map(() => `@${first}`));
+    expect(ciAtRead, detail).toEqual(ciAtRead.map(([, head]) => ["", head]));
     expect(new Set(ciAtRead.map(([, head]) => head)).size, detail).toBe(3);
     expect(deleted.length, detail).toBeGreaterThan(0);
     expect(await ciTip(layout.bare), detail).toBe("");
@@ -261,21 +261,25 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   }
 }, 180_000);
 
-test(
-  "a refused paws-ci push is journaled and Closeout still runs a full-suite test locally",
-  () => pushedCandidate(true),
+test.each(["refused", "full", "over", "narrow"] as const)(
+  "a %s candidate goes to paws-ci only when its test check is broad and takes test from CI there",
+  pushedCandidate,
   180_000,
 );
 
-test(
-  "a full-suite candidate takes test from its passed paws-ci run instead of running it",
-  () => pushedCandidate(false),
-  180_000,
-);
-
-async function pushedCandidate(refused: boolean): Promise<void> {
+async function pushedCandidate(selection: "refused" | "full" | "over" | "narrow"): Promise<void> {
+  const refused = selection === "refused";
+  const files = { full: 0, refused: 0, over: 121, narrow: 30 }[selection];
+  const pushed = selection !== "refused" && selection !== "narrow";
   const layout = await repoLayout("paws-ci-refused-");
-  await commitPolicy(layout.bare, BROAD);
+  const tests = Object.fromEntries(
+    Array.from({ length: files }, (_, i) => [
+      `a${i}.test.ts`,
+      `import { test } from "bun:test";\nimport "./a";\ntest("a", () => {});\n`,
+    ]),
+  );
+  const policy = files ? BROAD.replace('["ok.txt"]', '["scripts/**"]') : BROAD;
+  await commitPolicy(layout.bare, policy, { "a.ts": "export {};\n", ...tests });
   const tracker = createFakeTracker([
     {
       linearIssueId: "recheck",
@@ -340,7 +344,12 @@ async function pushedCandidate(refused: boolean): Promise<void> {
     launch(input) {
       const steps =
         input.purpose === "implement"
-          ? [writeOk(input.worktree), { type: "end" as const }]
+          ? [
+              files
+                ? { ...writeOk(input.worktree, ""), path: path.join(input.worktree, "a.ts") }
+                : writeOk(input.worktree),
+              { type: "end" as const },
+            ]
           : emptyReview().steps;
       const scriptPath = path.join(layout.root, `refused-${input.purpose}-${Date.now()}.json`);
       writeFileSync(
@@ -371,10 +380,14 @@ async function pushedCandidate(refused: boolean): Promise<void> {
     expect(
       ran.some((entry) => entry.startsWith("test@")),
       detail,
-    ).toBe(refused);
-    expect(await ciTip(layout.bare), detail).toBe(refused ? "" : runs[0]!.head_sha);
+    ).toBe(!pushed);
+    expect(await ciTip(layout.bare), detail).toBe(pushed ? runs[0]!.head_sha : "");
+    const skipped = journal.filter((line) => line.includes("paws-ci skipped"));
+    expect(skipped, detail).toEqual(
+      selection === "narrow" ? ["item ENG-8 paws-ci skipped: selection selected/30"] : [],
+    );
     const message = await git(layout.bare, ["log", "-1", "--format=%B", "main"]);
-    if (!refused) expect(message, detail).toContain(`passed attempt 1 — from CI run ${RUNS}/41:`);
+    if (pushed) expect(message, detail).toContain(`passed attempt 1 — from CI run ${RUNS}/41:`);
   } finally {
     commands.mockRestore();
     await orchestrator.shutdown().catch(() => undefined);
@@ -383,13 +396,19 @@ async function pushedCandidate(refused: boolean): Promise<void> {
   }
 }
 
-async function commitPolicy(bare: string, policy = POLICY): Promise<void> {
+async function commitPolicy(
+  bare: string,
+  policy = POLICY,
+  files: Record<string, string> = {},
+): Promise<void> {
   const tmp = await mkdtemp(path.join(tmpdir(), "paws-ci-policy-"));
   try {
     await exec("git", ["clone", bare, tmp]);
     await gitIdentity(tmp);
     await writeFile(path.join(tmp, ".agents", "closeout.yaml"), policy);
-    await exec("git", ["-C", tmp, "commit", "-am", "map test to CI"]);
+    for (const [name, text] of Object.entries(files)) await writeFile(path.join(tmp, name), text);
+    await exec("git", ["-C", tmp, "add", "."]);
+    await exec("git", ["-C", tmp, "commit", "-m", "map test to CI"]);
     await exec("git", ["-C", tmp, "push", "origin", "HEAD:main"]);
   } finally {
     await rm(tmp, { recursive: true, force: true });
