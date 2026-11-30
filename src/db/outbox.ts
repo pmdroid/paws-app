@@ -351,6 +351,7 @@ export function* advanceOutboxSessionSteps(
 ) {
   const { outbox, outboxSessionFence: fence } = q.t;
   const now = options.now ?? Date.now();
+  yield* lockFenceSteps(q, target, orderingKey);
   const generation = (yield* getFenceSteps(q, target, orderingKey)).generation + 1;
   const stopped = options.stop ? 1 : 0;
   yield* q.exec(
@@ -397,6 +398,7 @@ export function* stopOutboxSessionSteps(
   orderingKey: string,
   now: number,
 ) {
+  yield* lockFenceSteps(q, target, orderingKey);
   const fence = yield* getFenceSteps(q, target, orderingKey);
   return fence.stopped
     ? fence.generation
@@ -739,7 +741,8 @@ export function* attachSessionUpdatesSteps(q: Q, id: number, now: number) {
           unlockedAt(q, now),
         ),
       )
-      .orderBy(asc(outbox.id)),
+      .orderBy(asc(outbox.id))
+      .for("update"),
   ))
     .map((session) => mapOutbox(q, session))
     .filter(mergeableSession);
@@ -1175,6 +1178,16 @@ export function* outboxFenceOpenSteps(
 ): Steps<boolean> {
   const current = yield* getFenceSteps(q, fence.target, fence.orderingKey);
   return current.generation === fence.generation && (!current.stopped || fence.stop);
+}
+
+function* lockFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
+  yield* q.exec(
+    q.orm
+      .select({
+        lock: sql`pg_advisory_xact_lock(hashtextextended(${`outbox-fence:${target}:${orderingKey}`}, 0))`,
+      })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
 }
 
 function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
