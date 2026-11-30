@@ -1,14 +1,12 @@
 export { wakeMergesBehind } from "../db";
-import { latestGitHubDeliverySteps, parkLeasedJobSteps, type Db, type Job } from "../db";
+import { parkLeasedJobSteps, type Db, type Job } from "../db";
 
-export const MERGE_CI_POLL_MS = 10_000;
-export const MERGE_BACKSTOP_POLL_MS = 5 * 60_000;
-export const GITHUB_DELIVERY_QUIET_MS = 60 * 60_000;
-export const MERGE_CI_WAIT_MS = 269 * MERGE_CI_POLL_MS;
+const MERGE_OUTCOME_POLL_MS = 10_000;
+const MERGE_OUTCOME_MAX_POLL_MS = 5 * 60_000;
+export const MERGE_BACKSTOP_POLL_MS = 15 * 60_000;
+export const MERGE_CI_WAIT_MS = 2_690_000;
 export const MERGE_CI_ASK_AFTER_MS = 6 * 60 * 60_000;
-export const MERGE_QUEUE_POLL_MS = 30_000;
 export const GITHUB_QUEUE_WAIT_MS = 24 * 60 * 60 * 1000;
-export const GITHUB_QUEUE_POLL_MS = 30_000;
 export const GITHUB_REVIEW_POLL_MS = 15 * 60_000;
 export const GITHUB_REVIEW_ASK_AFTER_MS = 24 * 60 * 60_000;
 export type GitHubQueueWatch = {
@@ -63,7 +61,7 @@ export async function parkMerge(
       typeof previous === "number" && Number.isFinite(previous)
         ? Math.min(Math.max(previous, 0), 5)
         : 0;
-    const delayMs = Math.min(MERGE_CI_POLL_MS * 2 ** retries, MERGE_BACKSTOP_POLL_MS);
+    const delayMs = Math.min(MERGE_OUTCOME_POLL_MS * 2 ** retries, MERGE_OUTCOME_MAX_POLL_MS);
     payload.mergeOutcomeRetries = retries + 1;
     return park(store, job, now + delayMs, payload, now);
   }
@@ -82,7 +80,7 @@ export async function parkMerge(
   if (wait.queued) {
     delete payload.ciWaitDeadline;
     if (wait.githubQueue !== undefined) payload.githubQueue = wait.githubQueue;
-    return park(store, job, now + (await pollMs(store, now, MERGE_QUEUE_POLL_MS)), payload, now);
+    return park(store, job, now + MERGE_BACKSTOP_POLL_MS, payload, now);
   }
   const head = wait.head;
   const saved = payload.ciWaitDeadline;
@@ -91,11 +89,6 @@ export async function parkMerge(
   const deadline = resumed
     ? saved
     : now + (wait.githubQueue ? GITHUB_QUEUE_WAIT_MS : MERGE_CI_WAIT_MS);
-  let delayMs = await pollMs(
-    store,
-    now,
-    wait.githubQueue ? GITHUB_QUEUE_POLL_MS : MERGE_CI_POLL_MS,
-  );
   let started: number | undefined;
   if (wait.githubQueue) {
     if (sameHead && now >= deadline) return "expired";
@@ -108,12 +101,11 @@ export async function parkMerge(
           ? deadline - MERGE_CI_WAIT_MS
           : now;
     if (now >= started + MERGE_CI_ASK_AFTER_MS) return "ask";
-    if (now >= deadline) delayMs = MERGE_BACKSTOP_POLL_MS;
   }
   return park(
     store,
     job,
-    now + delayMs,
+    now + MERGE_BACKSTOP_POLL_MS,
     {
       ...payload,
       ciWaitDeadline: deadline,
@@ -125,13 +117,6 @@ export async function parkMerge(
     },
     now,
   );
-}
-
-async function pollMs(store: Db, now: number, fastMs: number): Promise<number> {
-  const last = await store.run(latestGitHubDeliverySteps);
-  return last !== null && now - last.receivedAt < GITHUB_DELIVERY_QUIET_MS
-    ? Math.max(fastMs, MERGE_BACKSTOP_POLL_MS)
-    : fastMs;
 }
 
 async function park(
