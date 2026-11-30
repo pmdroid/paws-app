@@ -9,12 +9,14 @@ import pathlib
 import pwd
 import grp
 import hashlib
+import http.client
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 
 spec = importlib.util.spec_from_file_location("paws_release", pathlib.Path(__file__).with_name("release.py"))
@@ -1276,10 +1278,68 @@ def install_agent_version(agent, entry, bun, base=BASE, registry=DEFAULT_REGISTR
         shutil.rmtree(home, ignore_errors=True)
 
 
+open_feed = urllib.request.urlopen
+
+
+def download_grok_unified(version, platform_name, target):
+    name = release.grok_unified_object(version, platform_name)
+    failures = []
+    for feed in release.GROK_UNIFIED_FEEDS:
+        digest = hashlib.sha256()
+        total = 0
+        try:
+            with open_feed(f"{feed}/{name}", timeout=300) as response, target.open("wb") as stream:
+                while chunk := response.read(1_048_576):
+                    total += len(chunk)
+                    if total > release.GROK_UNIFIED_LIMIT:
+                        raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, f"{name} exceeds the size limit")
+                    digest.update(chunk)
+                    stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except (OSError, http.client.HTTPException) as error:
+            failures.append(f"{feed}: {' '.join(str(error).split())[:200]}")
+            continue
+        return digest.hexdigest()
+    raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, f"could not download {name}: {'; '.join(failures)}")
+
+
+def install_grok_unified(entry, base=BASE, platform_name=None):
+    version = entry["version"]
+    platform_name = platform_name or f"linux-{release.ARCHITECTURE[1]}"
+    if platform_name not in entry["platforms"]:
+        raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, f"there is no build for {platform_name}")
+    folder = base / "agents" / release.GROK_UNIFIED_FOLDER
+    root_directory(folder)
+    destination = folder / version
+    if destination.is_symlink() or destination.exists() and not destination.is_dir():
+        raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, "the version folder is not a directory")
+    if destination.is_dir():
+        return destination
+    for stale in folder.glob(".install-*"):
+        if stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale)
+    staging = pathlib.Path(tempfile.mkdtemp(prefix=f".install-{version}-", dir=folder))
+    try:
+        binary = staging / release.GROK_UNIFIED_BINARY
+        actual = download_grok_unified(version, platform_name, binary)
+        expected = entry["platforms"][platform_name]["sha256"]
+        if actual != expected:
+            raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, f"{release.grok_unified_object(version, platform_name)} has sha256 {actual}, not the pinned {expected}")
+        os.chmod(binary, 0o755)
+        normalize_modes(staging)
+        os.rename(staging, destination)
+        sync_directory(folder)
+        return destination
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def install_agents(manifest, bun, base=BASE, registry=DEFAULT_REGISTRY):
     """Install every pinned agent version beside the ones already there. Nothing switches until all succeed."""
     for agent in sorted(manifest["agents"]):
         install_agent_version(agent, manifest["agents"][agent], bun, base, registry)
+    install_grok_unified(manifest["grokUnified"], base)
     return manifest
 
 
