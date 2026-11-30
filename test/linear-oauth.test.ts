@@ -143,9 +143,10 @@ describe("linear oauth", () => {
     expect(graphql).toEqual(["Bearer access-1", "Bearer access-2"]);
   });
 
-  test("a failed authorization recheck after a rotation keeps the new refresh token stored", async () => {
+  test("an authorization check that fails after the rotated token is saved leaves that token stored", async () => {
     const store = await tempStore();
     const secretsDir = join(tempHome(), "secrets");
+    const seen: (string | null | undefined)[] = [];
     try {
       const auth = await createLinearAuth({
         db: store.db,
@@ -154,13 +155,18 @@ describe("linear oauth", () => {
         clientSecret: "secret-1",
         bootstrapAccessToken: "access-1",
         bootstrapRefreshToken: "refresh-1",
-        isAuthorized: async () =>
-          (await readStoredToken(store.db, secretsDir))?.refreshToken !== "refresh-2",
+        isAuthorized: async () => {
+          const stored = (await readStoredToken(store.db, secretsDir))?.refreshToken;
+          seen.push(stored);
+          return stored !== "refresh-2";
+        },
         fetch: async () =>
           Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 }),
         now: () => 1_000,
       });
       await expect(auth.ensureFresh()).rejects.toThrow("Linear app access was revoked");
+      expect(seen.at(-1)).toBe("refresh-2");
+      expect(seen.slice(0, -1).every((token) => token === "refresh-1")).toBe(true);
       expect((await readStoredToken(store.db, secretsDir))?.refreshToken).toBe("refresh-2");
     } finally {
       await store.close();
