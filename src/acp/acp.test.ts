@@ -8,7 +8,7 @@ import * as gitCommands from "./git";
 import { minimalAgentEnv } from "./env";
 import { executeItem } from "./executor";
 import { probeAgentProfile } from "./probe";
-import { checkOwnLogin, runAgent } from "./run";
+import { checkOwnLogin, runAgent, withTimeout } from "./run";
 import { createUpdateLimiter } from "./ask-team";
 import { useMemorySettings } from "../config";
 import { setJournalSink } from "../journal";
@@ -2677,6 +2677,64 @@ test("a killed agent reports its signal and how long the turn ran", async () => 
   expect(result.exitCode).toBeUndefined();
   expect(result.durationMs).toBeGreaterThan(0);
   expect(result.timeLimitMs).toBeUndefined();
+}, 20_000);
+
+test("an agent killed while its stdout stays open names the signal", async () => {
+  const layout = await layoutRepo();
+  const result = await runAgent({
+    role: "implementer",
+    itemId: "ENG-1",
+    runId: "run-killed-open",
+    prompt: "die",
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
+    home: layout.home,
+    command: "sh",
+    args: ["-c", "sleep 30 & kill -9 $$"],
+    env: agentEnv(),
+    timeoutMs: 10_000,
+    cancelGraceMs: 100,
+    checkpoint: false,
+  });
+  expect(result.exitSignal).toBe("SIGKILL");
+  expect(result.errorMessage).toStartWith("Agent exited (SIGKILL) before completing the session");
+}, 20_000);
+
+test("a timeout names the step it waited for", async () => {
+  await expect(withTimeout(new Promise<never>(() => undefined), 0, "session/new")).rejects.toThrow(
+    "timed out waiting for session/new",
+  );
+});
+
+test("a failed event delivery returns the turn's error result and delivers later events", async () => {
+  const layout = await layoutRepo();
+  const files = await writeScript(layout.root, { steps: [] });
+  const events: AcpEvent[] = [];
+  const result = await runAgent({
+    role: "implementer",
+    itemId: "ENG-1",
+    runId: "run-emit-failure",
+    prompt: "hello",
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
+    home: layout.home,
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    env: agentEnv(),
+    checkpoint: false,
+    onEvent: (event) => {
+      if (event.type === "auth_checked") throw new Error("event delivery failed");
+      events.push(event);
+    },
+  });
+  expect(result.stopReason).toBe("error");
+  expect(result.errorMessage).toContain("event delivery failed");
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: "error",
+      message: expect.stringContaining("event delivery failed"),
+    }),
+  );
 }, 20_000);
 
 test("a timed-out turn reports the time limit it reached", async () => {
