@@ -47,7 +47,7 @@ import {
   parseQuestionListResponse,
   statusIntegrity,
 } from "../contract";
-import { handleStatusRequest, startStatusServer } from "../engine";
+import { handleStatusRequest } from "../server/handler";
 import { createLiveStatusProvider, STATUS_RECENT_LIMIT, STATUS_RECENT_MS } from "./provider";
 import { issueRecords } from "../../test/issue-records";
 import { waitReason } from "../client/format";
@@ -392,31 +392,23 @@ describe("live status provider", () => {
         }),
       );
     }
-    const server = startStatusServer({
-      port: 0,
-      store: db,
-      closeoutHome: home,
-      env: { PAWS_HOME: join(home, "wrong") },
-    });
-    try {
-      const response = await fetch(`http://127.0.0.1:${server.port}/api/issues`);
-      expect(response.status).toBe(200);
-      const detail = async (id: string) => {
-        const read = await fetch(`http://127.0.0.1:${server.port}/api/issues/${id}`);
-        const parsed = parseIssueDetailResponse(await read.json());
-        if (!parsed.ok) throw new Error(parsed.error);
-        return parsed.response.runs[0]!;
-      };
-      const runs = [await detail("ENG-1"), await detail("ENG-2"), await detail("ENG-3")];
-      expect(runs.map((run) => run.reviewer)).toEqual(["Grok", "Claude", "Codex"]);
-      expect(runs.every((run) => run.agent === "Codex")).toBe(true);
-      const fromEnv = await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue(
-        "ENG-1",
+    const options = { store: db, closeoutHome: home, env: { PAWS_HOME: join(home, "wrong") } };
+    const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues"), options);
+    expect(response?.status).toBe(200);
+    const detail = async (id: string) => {
+      const read = await handleStatusRequest(
+        new Request(`http://127.0.0.1/api/issues/${id}`),
+        options,
       );
-      expect(fromEnv?.runs[0]?.reviewer).toBe("Grok");
-    } finally {
-      void server.stop(true);
-    }
+      const parsed = parseIssueDetailResponse(await read!.json());
+      if (!parsed.ok) throw new Error(parsed.error);
+      return parsed.response.runs[0]!;
+    };
+    const runs = [await detail("ENG-1"), await detail("ENG-2"), await detail("ENG-3")];
+    expect(runs.map((run) => run.reviewer)).toEqual(["Grok", "Claude", "Codex"]);
+    expect(runs.every((run) => run.agent === "Codex")).toBe(true);
+    const fromEnv = await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue("ENG-1");
+    expect(fromEnv?.runs[0]?.reviewer).toBe("Grok");
   });
 
   test("a run's stored profile names its reviewer over a stale or missing local file", async () => {

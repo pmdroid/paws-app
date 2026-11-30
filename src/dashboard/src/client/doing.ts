@@ -102,22 +102,3 @@ export function itemTime(
   const detail = label === null ? line : `${label} · ${line}`;
   return `<span class="muted item-age" data-item-time>${esc(detail)}</span>`;
 }
-
-export function itemNowLine(item: StatusItem, now: number): string {
-  const time = doingTimeLine(item, now);
-  if (time === null) return "";
-  const label = item.doing?.stalled
-    ? `Stalled: ${doingLabel(item) ?? "no live work and no change for 30 min"}`
-    : doingLabel(item);
-  return `<p class="muted" data-item-now>${esc([label, time].filter(Boolean).join(" · "))}</p>`;
-}
-
-export function isRunningNow(item: StatusItem): boolean {
-  return item.doing === undefined || (item.doing.kind === "running" && !item.doing.stalled);
-}
-
-export function isWaitingNow(item: StatusItem): boolean {
-  return (
-    item.doing?.stalled === true || item.doing?.kind === "slot" || item.doing?.kind === "paused"
-  );
-}

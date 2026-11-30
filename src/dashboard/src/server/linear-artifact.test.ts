@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { handleStatusRequest } from "../engine";
+import { handleStatusRequest } from "./handler";
 
 const ID = "bac3f259-220f-4671-a193-42c764c92f23";
 const URL = `http://127.0.0.1:8787/api/linear/artifacts/${ID}`;

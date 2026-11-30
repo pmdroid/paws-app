@@ -17,7 +17,7 @@ import {
   type Db,
 } from "../../../db";
 import { parseIssueDetailResponse } from "../contract";
-import { handleStatusRequest } from "../engine";
+import { handleStatusRequest } from "../server/handler";
 import { createLiveStatusProvider } from "./provider";
 import { seed as insertRows } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
