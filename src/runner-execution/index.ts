@@ -23,7 +23,7 @@ export {
   runnerDockerEnv,
   workerSpawn,
 } from "./supervisor";
-export { RUNNER_AGENT_USER_ENV, type RunnerSystemctl } from "./agent-unit";
+export { RUNNER_AGENT_ENV_ROOT, RUNNER_AGENT_USER_ENV, type RunnerSystemctl } from "./agent-unit";
 export { RUNNER_AGENT_USERS, type RunnerAgentUser } from "../runner-protocol";
 export {
   createRunnerResultDirectory,

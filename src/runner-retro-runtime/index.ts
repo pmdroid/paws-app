@@ -127,6 +127,7 @@ export async function openRunnerRetroRuntime(options: {
 
   async function settleTurn(row: Row, command: RunnerRetroCommand) {
     await broker.stop(row.id);
+    broker.discard?.(row.id);
     if (carries(command))
       options.daemon.returnCredentials?.(
         command.id,

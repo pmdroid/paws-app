@@ -535,6 +535,7 @@ export async function openRunnerHealthRuntime(options: {
         }
         returnCredentials(entry);
         await broker.stop(entry.id);
+        broker.discard?.(entry.id);
         check(entry);
         const payload = JSON.parse(
           readRunnerResultFile(options.results, entry.id, "result.json").toString("utf8"),
