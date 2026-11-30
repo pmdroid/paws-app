@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 import { jsonField } from "./json-text";
 
 export type IntakeQueueEntry = {
@@ -55,8 +55,4 @@ export function* listIntakeQueueSteps(q: Q) {
       .orderBy(asc(e.receivedAt), asc(e.dedupeKey)),
   );
   return rows as IntakeQueueEntry[];
-}
-
-export async function listIntakeQueue(store: Db): Promise<IntakeQueueEntry[]> {
-  return store.run((q) => listIntakeQueueSteps(q));
 }

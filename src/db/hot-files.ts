@@ -74,14 +74,6 @@ export function* latestCandidatePathsSteps(q: Q): Steps<Map<string, string[]>> {
 }
 
 /**
- * The paths of each item's latest candidate, by item id. An item Paws has not published a
- * candidate for has no entry: its files are unknown.
- */
-export async function latestCandidatePaths(store: Db): Promise<Map<string, string[]>> {
-  return store.run((q) => latestCandidatePathsSteps(q));
-}
-
-/**
  * The paths of the item's candidate `head`, or else of the latest candidate it published by `at`.
  * Later publications never change it, so a past conflict or merge keeps the files it had.
  */

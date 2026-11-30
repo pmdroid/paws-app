@@ -20,7 +20,7 @@ import {
   parentTaskKeySql,
   type WorkItemState,
 } from "../core";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 import { jsonField, jsonText } from "./json-text";
 
 const FINISHED = ["completed", "merged", "cancelled"];
@@ -64,14 +64,6 @@ export function* readDelegatedIntakeSteps(
   );
 }
 
-export async function readDelegatedIntake(
-  store: Db,
-  linearIssueId: string,
-  taskKey: string,
-): Promise<{ delegationId: string; linearIdentifier: string; title: string } | null> {
-  return store.run((q) => readDelegatedIntakeSteps(q, linearIssueId, taskKey));
-}
-
 export function* listDelegationItemsSteps(q: Q, delegationId: string): Steps<IntakeItemRow[]> {
   const { workItem } = q.t;
   return yield* q.all(
@@ -93,13 +85,6 @@ export function* listDelegationItemsSteps(q: Q, delegationId: string): Steps<Int
   );
 }
 
-export async function listDelegationItems(
-  store: Db,
-  delegationId: string,
-): Promise<IntakeItemRow[]> {
-  return store.run((q) => listDelegationItemsSteps(q, delegationId));
-}
-
 type IntakeItem = Omit<IntakeItemRow, "state" | "version"> & {
   createdAt: number;
   brief: string | undefined;
@@ -112,10 +97,6 @@ export function* insertIntakeItemSteps(q: Q, item: IntakeItem): Steps<void> {
   yield* q.exec(q.orm.insert(q.t.workItem).values({ ...item, brief, state: "queued", version: 0 }));
 }
 
-export async function insertIntakeItem(store: Db, item: IntakeItem): Promise<void> {
-  await store.run((q) => insertIntakeItemSteps(q, item));
-}
-
 export function* insertItemContinuationSteps(
   q: Q,
   itemId: string,
@@ -123,15 +104,6 @@ export function* insertItemContinuationSteps(
   branch: string,
 ): Steps<void> {
   yield* q.exec(q.orm.insert(q.t.itemContinuation).values({ itemId, previousItemId, branch }));
-}
-
-export async function insertItemContinuation(
-  store: Db,
-  itemId: string,
-  previousItemId: string,
-  branch: string,
-): Promise<void> {
-  await store.run((q) => insertItemContinuationSteps(q, itemId, previousItemId, branch));
 }
 
 export function* stopSessionParentDelegationSteps(
@@ -201,13 +173,6 @@ export function* readActiveParentDelegationSteps(
   );
 }
 
-export async function readActiveParentDelegation(
-  store: Db,
-  parentIssueId: string,
-): Promise<ActiveParentDelegation | null> {
-  return store.run((q) => readActiveParentDelegationSteps(q, parentIssueId));
-}
-
 type UnlandedAttempt = { id: string; linearIdentifier: string; branchName: string };
 
 export function* readUnlandedAttemptSteps(
@@ -241,13 +206,6 @@ export function* readUnlandedAttemptSteps(
         .limit(1),
     )) ?? null
   );
-}
-
-export async function readUnlandedAttempt(
-  store: Db,
-  linearIssueId: string,
-): Promise<UnlandedAttempt | null> {
-  return store.run((q) => readUnlandedAttemptSteps(q, linearIssueId));
 }
 
 export function* emptyFailedAttemptsSteps(
@@ -336,14 +294,6 @@ export function* emptyFailedAttemptsSteps(
   return rows.map((row) => row.id);
 }
 
-export async function emptyFailedAttempts(
-  store: Db,
-  issueId: string,
-  sessionId: string,
-): Promise<string[]> {
-  return store.run((q) => emptyFailedAttemptsSteps(q, issueId, sessionId));
-}
-
 export function* issueHasUnfinishedItemSteps(q: Q, linearIssueId: string): Steps<boolean> {
   const { workItem } = q.t;
   const row = yield* q.one(
@@ -354,10 +304,6 @@ export function* issueHasUnfinishedItemSteps(q: Q, linearIssueId: string): Steps
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function issueHasUnfinishedItem(store: Db, linearIssueId: string): Promise<boolean> {
-  return store.run((q) => issueHasUnfinishedItemSteps(q, linearIssueId));
 }
 
 type ItemDelegation = { delegationId: string; issueId: string; cancelRequested: number };
@@ -378,13 +324,6 @@ export function* readItemDelegationSteps(q: Q, itemId: string): Steps<ItemDelega
   );
 }
 
-export async function readItemDelegation(
-  store: Db,
-  itemId: string,
-): Promise<ItemDelegation | null> {
-  return store.run((q) => readItemDelegationSteps(q, itemId));
-}
-
 export function* delegationWorkspaceIdSteps(q: Q, delegationId: string): Steps<string | undefined> {
   const { linearSession, workItem, workspace } = q.t;
   const row = yield* q.one(
@@ -397,13 +336,6 @@ export function* delegationWorkspaceIdSteps(q: Q, delegationId: string): Steps<s
       .limit(1),
   );
   return row?.id;
-}
-
-export async function delegationWorkspaceId(
-  store: Db,
-  delegationId: string,
-): Promise<string | undefined> {
-  return store.run((q) => delegationWorkspaceIdSteps(q, delegationId));
 }
 
 export type PublicationIdentity = {
@@ -480,11 +412,4 @@ export function* readPublicationIdentitySteps(
       ),
   );
   return (row as PublicationIdentity | undefined) ?? null;
-}
-
-export async function readPublicationIdentity(
-  store: Db,
-  itemId: string,
-): Promise<PublicationIdentity | null> {
-  return store.run((q) => readPublicationIdentitySteps(q, itemId));
 }
