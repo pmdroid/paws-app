@@ -182,9 +182,13 @@ export async function initializeWorkspaceAccess(page: () => SettingsPage | null)
   root.dataset.loaded = "true";
   root.dataset.workspace = "true";
   root.className = "flex min-w-0 flex-col gap-8";
+  const workspaceName =
+    session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ??
+    "Workspace";
+  const role = session.role.charAt(0).toUpperCase() + session.role.slice(1);
   renderMarkup(
     root,
-    `<section data-settings-page="account" class="settings-section"><div><h2>Linear account</h2><p class="sub">You are signed in to ${escapeHtml(session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? "your workspace")}.</p></div><div class="settings-account"><strong>${escapeHtml(session.user?.name ?? "Linear account")}</strong>${session.user?.email ? `<span>${escapeHtml(session.user.email)}</span>` : ""}<span class="muted">Workspace role: ${escapeHtml(session.role)}</span><button class="btn" id="workspace-signout">Sign out</button></div></section><p id="workspace-feedback" class="empty:hidden" data-settings-page="account" role="status"></p>${linearConnectionMarkup(session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? "Workspace")}`,
+    `<section data-settings-page="account" class="settings-section"><h2>Linear account</h2><div class="settings-account"><div class="flex min-w-0 flex-col gap-1"><strong>${escapeHtml(session.user?.name ?? "Linear account")}</strong>${session.user?.email ? `<span>${escapeHtml(session.user.email)}</span>` : ""}<span class="muted">${escapeHtml(role)} in ${escapeHtml(workspaceName)}</span></div><button class="btn" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="empty:hidden" role="status"></p></div></section>${linearConnectionMarkup(workspaceName)}`,
   );
   async function report(action: () => Promise<void>) {
     const feedback = root!.querySelector("#workspace-feedback");
