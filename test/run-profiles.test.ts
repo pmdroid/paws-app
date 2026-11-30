@@ -71,10 +71,11 @@ type Internals = {
   saveCandidate(runId: string, candidate: unknown): Promise<void>;
   profileSnapshot(runId: string): Promise<unknown>;
   candidateFor(runId: string): Promise<unknown>;
+  reconcileWaitingProfiles(): Promise<number>;
 };
 
-function worker(db: Db, root: string): Internals {
-  const clock = new FakeClock(1000);
+function worker(db: Db, root: string, now = 1000): Internals {
+  const clock = new FakeClock(now);
   return new Orchestrator({
     store: db,
     pawsRoot: root,
@@ -106,6 +107,24 @@ test("a second worker with a fresh home recovers the saved identity after the de
   await b.ensureRun((await getWorkItem(db, queued.id))!);
   expect(await b.profileSnapshot(run.id)).toEqual(edited);
   expect(await b.candidateFor(run.id)).toEqual(candidate);
+});
+
+test("after a local settings change, later reconciliations keep runs another worker chose", async () => {
+  const db = await store();
+  const [one, two] = [home(), home()];
+  await writeAgentSettings(one, { defaults: first });
+  await writeAgentSettings(two, { defaults: changed });
+  const a = worker(db, one);
+  const edited = { ...first, implementer: { agent: "claude", model: "edited" } } as const;
+  await writeAgentSettings(one, { defaults: edited });
+  await a.reconcileWaitingProfiles();
+  const queued = await insertQueuedItem(db, { id: "item-1", now: 1000 });
+  const run = await worker(db, two, 2000).ensureRun((await getWorkItem(db, queued.id))!);
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, queued.id)),
+  );
+  expect(await a.reconcileWaitingProfiles()).toBe(0);
+  expect(await a.profileSnapshot(run.id)).toEqual(changed);
 });
 
 test("a legacy snapshot is stored as written and keeps its settings change on resume", async () => {

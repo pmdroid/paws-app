@@ -1129,7 +1129,8 @@ export class Orchestrator {
     this.riskDisplayReader.refreshSettings();
   }
 
-  private readonly settingsBaseline: string | null;
+  private settingsBaseline: string | null;
+  private settingsChangedAt: number | undefined;
 
   constructor(private readonly options: OrchestratorOptions) {
     this.store = options.store;
@@ -9418,6 +9419,7 @@ export class Orchestrator {
       defaultRoles,
       settingsSwitch,
       basis: this.agentSettingsKey(),
+      chosenAt: this.now(),
     });
     await this.store.run((q) => setCurrentRunSteps(q, item.id, run.id));
     return run;
@@ -12086,12 +12088,21 @@ export class Orchestrator {
 
   private async reconcileWaitingProfiles(): Promise<number> {
     const key = this.agentSettingsKey();
+    if (key === null) return this.applyAgentSettingsToWaiting();
+    if (key !== this.settingsBaseline) {
+      this.settingsBaseline = key;
+      this.settingsChangedAt = this.now();
+    }
+    const changedAt = this.settingsChangedAt;
     return this.applyAgentSettingsToWaiting(
-      key !== null && key === this.settingsBaseline ? key : undefined,
+      (saved) =>
+        saved.basis === key || (changedAt !== undefined && (saved.chosenAt ?? 0) <= changedAt),
     );
   }
 
-  async applyAgentSettingsToWaiting(onlyBasis?: string): Promise<number> {
+  async applyAgentSettingsToWaiting(
+    applies?: (saved: ProfileSnapshot) => boolean,
+  ): Promise<number> {
     const config = loadSettings(this.options.pawsRoot);
     const basis = this.agentSettingsKey();
     let changedRuns = 0;
@@ -12099,7 +12110,7 @@ export class Orchestrator {
     for (const run of await this.store.run((q) => listWaitingProfileRunsSteps(q, now))) {
       const saved = await this.readProfileSnapshot(run.id);
       if (!saved) continue;
-      if (onlyBasis !== undefined && saved.basis !== onlyBasis) continue;
+      if (applies && !applies(saved)) continue;
       const profiles = withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels));
       if (Bun.deepEquals(saved.profiles, profiles)) continue;
       // Keep the original agent through repeated saves before the next turn.
@@ -12160,8 +12171,8 @@ export class Orchestrator {
     const saved = await this.readProfileSnapshot(runId);
     if (saved) return saved.profiles;
     const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
-    const snapshot: ProfileSnapshot = { profiles, basis: this.agentSettingsKey() };
     const now = this.now();
+    const snapshot: ProfileSnapshot = { profiles, basis: this.agentSettingsKey(), chosenAt: now };
     const kept = await this.store.run(function* (q) {
       yield* insertRunProfileIfMissingSteps(q, runId, snapshot, now);
       return (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
@@ -13452,6 +13463,7 @@ type ProfileSnapshot = {
   candidate?: AgentIdentity;
   settingsSwitch?: { id: string; previousAgent: AgentProfile["agent"] };
   basis?: string | null;
+  chosenAt?: number;
 };
 
 const USE_THE_DEFAULT = "Use the default";
