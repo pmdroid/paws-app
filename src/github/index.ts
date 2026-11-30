@@ -124,6 +124,7 @@ export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./
 export type { CiRerunInput } from "./ci-rerun";
 export { candidateCiResult, CI_TEST_SHARDS } from "./ci-result";
 export type { CandidateCiInput, CandidateCiResult } from "./ci-result";
+export { cancelSupersededCiRuns } from "./ci-cancel";
 export type {
   FailedCheck,
   HeadChecks,

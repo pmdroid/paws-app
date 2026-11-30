@@ -261,16 +261,19 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   }
 }, 180_000);
 
-test.each(["refused", "full", "over", "narrow"] as const)(
+test.each(["refused", "full", "over", "narrow", "unwritable"] as const)(
   "a %s candidate goes to paws-ci only when its test check is broad and takes test from CI there",
   pushedCandidate,
   180_000,
 );
 
-async function pushedCandidate(selection: "refused" | "full" | "over" | "narrow"): Promise<void> {
+async function pushedCandidate(
+  selection: "refused" | "full" | "over" | "narrow" | "unwritable",
+): Promise<void> {
   const refused = selection === "refused";
-  const files = { full: 0, refused: 0, over: 121, narrow: 30 }[selection];
-  const pushed = selection !== "refused" && selection !== "narrow";
+  const unwritable = selection === "unwritable";
+  const files = { full: 0, refused: 0, over: 121, narrow: 30, unwritable: 0 }[selection];
+  const pushed = selection === "full" || selection === "over";
   const layout = await repoLayout("paws-ci-refused-");
   const tests = Object.fromEntries(
     Array.from({ length: files }, (_, i) => [
@@ -331,6 +334,14 @@ async function pushedCandidate(selection: "refused" | "full" | "over" | "narrow"
       privateKeyPem: privateKey as string,
       client: {
         async request(req) {
+          const branch = /\/actions\/workflows\/ci\.yml\/runs\?branch=([^&]+)/.exec(req.path);
+          if (unwritable && branch) {
+            const head_branch = decodeURIComponent(branch[1]!);
+            const live = { id: 9, head_sha: "0".repeat(40), head_branch, status: "queued" };
+            return { status: 200, body: { workflow_runs: [live] } };
+          }
+          if (unwritable && JSON.stringify(req.body ?? null).includes('"actions":"write"'))
+            return { status: 422, body: { message: "permissions not granted" } };
           const sha = /head_sha=(\w+)/.exec(req.path)?.[1];
           if (sha && !runs.some((run) => run.head_sha === sha)) {
             const shards = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
@@ -386,6 +397,8 @@ async function pushedCandidate(selection: "refused" | "full" | "over" | "narrow"
     expect(skipped, detail).toEqual(
       selection === "narrow" ? ["item ENG-8 paws-ci skipped: selection selected/30"] : [],
     );
+    const held = journal.filter((line) => line.includes("not pushed: run 9 of an older candidate"));
+    expect(held, detail).toHaveLength(unwritable ? 1 : 0);
     const message = await git(layout.bare, ["log", "-1", "--format=%B", "main"]);
     if (pushed) expect(message, detail).toContain(`passed attempt 1 — from CI run ${RUNS}/41:`);
   } finally {
