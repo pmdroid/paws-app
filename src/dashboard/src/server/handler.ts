@@ -339,25 +339,30 @@ export function createResourceCache(
 ): ResourceCache {
   const now = options.now ?? Date.now;
   const reuseMs = options.reuseMs ?? RESOURCE_REUSE_MS;
-  const sources = new WeakMap<
-    object,
-    Map<string, { at: number; built: Promise<Built<unknown>> }>
-  >();
+  type Entry = { at: number | null; built: Promise<Built<unknown>> };
+  const sources = new WeakMap<object, { sweptAt: number; readers: Map<string, Entry> }>();
+  const expired = (entry: Entry, at: number) => entry.at !== null && at - entry.at >= reuseMs;
   return {
     get<T>(source: object, reader: string, build: () => Promise<Built<T>>): Promise<Built<T>> {
       const at = now();
-      let readers = sources.get(source);
-      if (readers === undefined) sources.set(source, (readers = new Map()));
-      for (const [key, entry] of readers) if (at - entry.at >= reuseMs) readers.delete(key);
+      let cache = sources.get(source);
+      if (cache === undefined) sources.set(source, (cache = { sweptAt: at, readers: new Map() }));
+      const { readers } = cache;
+      if (at - cache.sweptAt >= reuseMs) {
+        cache.sweptAt = at;
+        for (const [key, entry] of readers) if (expired(entry, at)) readers.delete(key);
+      }
       const cached = readers.get(reader);
-      if (cached !== undefined) return cached.built as Promise<Built<T>>;
+      if (cached !== undefined && !expired(cached, at)) return cached.built as Promise<Built<T>>;
       const built = build();
-      const entry = { at, built };
+      const entry: Entry = { at: null, built };
       readers.set(reader, entry);
       // A failed build is not reused: the next poll tries again.
       void built.then(
         (result) => {
-          if ("error" in result && readers.get(reader) === entry) readers.delete(reader);
+          if (readers.get(reader) !== entry) return;
+          if ("error" in result) readers.delete(reader);
+          else entry.at = now();
         },
         () => {
           if (readers.get(reader) === entry) readers.delete(reader);
