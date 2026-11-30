@@ -162,16 +162,8 @@ export type {
   PolicySummaryCheck,
 } from "./facade";
 
-export {
-  earlierFindings,
-  isPreExisting,
-  loadReviewMaterial,
-  parseChangedLines,
-  parseLocation,
-  renderEarlierFindings,
-  renderReviewPrompt,
-} from "./review/index";
-export type { ChangedLines, FindingLocation, ReviewMaterial } from "./review/index";
+export { earlierFindings, isPreExisting, parseChangedLines, parseLocation } from "./review/index";
+export type { ChangedLines, FindingLocation } from "./review/index";
 export {
   createFakeReviewCommandRunner,
   createReviewCommandRunner,

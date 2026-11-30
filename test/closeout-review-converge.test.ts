@@ -11,14 +11,12 @@ import {
   parseChangedLines,
   parseLocation,
   preExistingFindings,
-  renderReviewPrompt,
   reviewInstructions,
   REVIEW_COMMAND_RULE,
   REVIEW_INSTRUCTIONS_BYTES,
   reviewRoundFindings,
   type Finding,
   type ResolvedPolicyPresent,
-  type ReviewMaterial,
   type ReviewRecord,
 } from "../src/closeout-spec";
 import { evaluate } from "../src/closeout-spec/evaluate";
@@ -271,22 +269,12 @@ describe("second review round", () => {
 
   test("the first round has no earlier findings", () => {
     expect(earlierFindings([], scope, order)).toEqual([]);
-    expect(renderReviewPrompt(material(), BASE, HEAD)).not.toContain("# Earlier findings");
+    expect(reviewInstructions({ earlier: [] })).not.toContain("# Earlier findings");
   });
 
-  test("the prompt lists earlier findings and tells the reviewer not to repeat them", () => {
-    const prompt = renderReviewPrompt(
-      material(),
-      BASE,
-      HEAD,
-      "candidate",
-      earlierFindings(records, scope, order),
-    );
-    const section = prompt.slice(
-      prompt.indexOf("# Earlier findings"),
-      prompt.indexOf("# Finding format"),
-    );
-    expect(section).toBe(
+  test("the instructions list earlier findings and tell the reviewer not to repeat them", () => {
+    const instructions = reviewInstructions({ earlier: earlierFindings(records, scope, order) });
+    expect(instructions.slice(instructions.indexOf("# Earlier findings"))).toBe(
       [
         "# Earlier findings",
         "Earlier review rounds of this item reported these findings. An open finding was reported in the last round and the fixer has changed the code since. A fixed finding was not reported again in a later round.",
@@ -294,35 +282,22 @@ describe("second review round", () => {
         `- open, P0 at src/b.ts:8 (head ${EARLIER_HEAD.slice(0, 12)}): unchecked null at src/b.ts:8`,
         `- open, P2 at src/c.ts:5 (head ${EARLIER_HEAD.slice(0, 12)}): unchecked null at src/c.ts:5`,
         `- fixed, P1 at src/a.ts:3 (head ${OLDEST_HEAD.slice(0, 12)}): unchecked null at src/a.ts:3`,
-        "",
-        "",
       ].join("\n"),
     );
-    expect(prompt.indexOf("# Diff ")).toBeLessThan(prompt.indexOf("# Earlier findings"));
   });
 
-  test("the prompt includes the issue brief and shared review instructions within their byte budget", () => {
+  test("the instructions include the issue brief within their byte budget", () => {
     const brief = "decided: Remove retired config keys.";
     const earlier = earlierFindings(records, scope, order);
     for (const text of [brief, "ü".repeat(10_000)]) {
-      const prompt = renderReviewPrompt(material(), BASE, HEAD, "candidate", earlier, text);
       const instructions = reviewInstructions({ brief: text, earlier });
-      expect(prompt).toContain(instructions);
-      expect(prompt).toContain("# Issue brief");
-      expect(prompt).toContain(REVIEW_COMMAND_RULE);
+      expect(instructions).toContain("# Issue brief");
+      expect(instructions).toContain(REVIEW_COMMAND_RULE);
       expect(Buffer.byteLength(instructions, "utf8")).toBeLessThanOrEqual(
         REVIEW_INSTRUCTIONS_BYTES,
       );
-      if (text === brief) expect(prompt).toContain(brief);
+      if (text === brief) expect(instructions).toContain(brief);
     }
-  });
-
-  test("an absent or blank brief preserves the original prompt", () => {
-    const earlier = earlierFindings(records, scope, order);
-    const original = renderReviewPrompt(material(), BASE, HEAD, "candidate", earlier);
-    expect(renderReviewPrompt(material(), BASE, HEAD, "candidate", earlier, "  ")).toBe(original);
-    expect(original).not.toContain("# Issue brief");
-    expect(original).not.toContain("# Review rule");
   });
 
   test("the finding format asks for path:line, every place, and defines severities", () => {
@@ -334,7 +309,6 @@ describe("second review round", () => {
     expect(FINDING_FORMAT).toContain(
       "P3: style, duplication, efficiency, naming and documentation.",
     );
-    expect(renderReviewPrompt(material(), BASE, HEAD)).toContain(FINDING_FORMAT);
   });
 });
 
@@ -407,15 +381,5 @@ function record(
     producer: { session: "reviewer", model: "model-b", provider: "other" },
     findings,
     artifacts: [],
-  };
-}
-
-function material(): ReviewMaterial {
-  return {
-    skillPath: ".agents/skills/adversarial-review/SKILL.md",
-    skill: "Review skill.",
-    references: [],
-    files: ["src/b.ts"],
-    diff: "diff --git a/src/b.ts b/src/b.ts",
   };
 }

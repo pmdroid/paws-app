@@ -23,7 +23,8 @@ import {
   type ReviewCommandRunner,
 } from "./command";
 import { findingsJsonSchema, parseFindings, reaskPrompt } from "./findings";
-import { assertCommit } from "./prompt";
+
+const SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 
 const DEFAULT_EVALUATOR: ProducerIdentity = { name: "paws", version: "0.1" };
 
@@ -332,4 +333,8 @@ function lastLine(text: string): string | undefined {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function assertCommit(value: string, label: string): void {
+  if (!SHA.test(value)) throw new Error(`${label} is not a commit id`);
 }
