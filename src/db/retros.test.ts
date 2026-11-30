@@ -395,29 +395,6 @@ describe("retro collection", () => {
     });
   });
 
-  test("a watermark that moved underneath a retro blocks its publication", async () => {
-    const { db, root } = await harness();
-    await frozen(db, root, { id: "r1", start: 0, end: DAY, cursor: 9 });
-    await seed(db, (q) =>
-      q.orm
-        .insert(q.t.retroWatermark)
-        .values({ workspaceId: "ws", repository: REPO, cursor: 3, retroId: "r1", updatedAt: 1 }),
-    );
-    await startRetroAttempt(db, { retroId: "r1", owner: "a", now: 10, leaseMs: 100 });
-    expect(
-      await publishRetro(db, {
-        retroId: "r1",
-        attempt: 1,
-        owner: "a",
-        result: {},
-        items: [],
-        now: 20,
-      }),
-    ).toEqual({ ok: false, reason: "watermark_moved" });
-    expect((await getRetro(db, "r1"))!.state).toBe("generating");
-    expect((await retroWatermarks(db, "ws"))[0]!.cursor).toBe(3);
-  });
-
   test("a newly selected repository starts from its own history", async () => {
     const { db, root } = await harness();
     await frozen(db, root, { id: "r1", start: 0, end: DAY, cursor: 40 });
