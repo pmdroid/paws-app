@@ -14,6 +14,7 @@ import {
   markSkillRemoved,
   putWorkspaceUser,
   saveSkill,
+  type Q,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerHostSampler } from "../src/runner-daemon";
@@ -26,7 +27,7 @@ import {
   workspaceTokenHash,
   type WorkspacePrincipal,
 } from "../src/workspace";
-import { json, seed } from "./pglite-fixtures";
+import { insertWorkItem, json, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const roots: string[] = [];
@@ -125,6 +126,7 @@ async function fixture() {
           agentUser?: string | null;
           unhealthy?: string | null;
           idle: boolean;
+          pinned: number;
         }[];
         serverVersion: string | null;
         latestRunnerVersion: string | null;
@@ -199,6 +201,28 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: "2026.10.18" }]);
   expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: null }]);
+});
+
+test("the runner list counts the queued items pinned to each runner", async () => {
+  const runner = await fixture();
+  expect((await runner.heartbeat(sample))!.status).toBe(200);
+  expect((await runner.list()).runners[0]!.pinned).toBe(0);
+  for (const id of ["PAS-1", "PAS-2", "PAS-3"]) await insertWorkItem(runner.db, id);
+  const hold = (itemId: string, pinnedRunnerId: string | null) => (q: Q) =>
+    q.orm.insert(q.t.itemHold).values({
+      itemId,
+      reason: "slot",
+      blockers: json(runner.db, []),
+      pinnedRunnerId,
+      pinnedSince: pinnedRunnerId === null ? null : runner.now(),
+    });
+  await seed(
+    runner.db,
+    hold("PAS-1", runner.runnerId),
+    hold("PAS-2", runner.runnerId),
+    hold("PAS-3", null),
+  );
+  expect((await runner.list()).runners[0]!.pinned).toBe(2);
 });
 
 test("the runner list says who a runner starts agents as", async () => {

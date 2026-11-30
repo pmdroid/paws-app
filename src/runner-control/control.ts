@@ -13,6 +13,7 @@ import {
   getRunnerSteps,
   getWorkItemSteps,
   listRunnerOverviewSteps,
+  pinnedRunnerBacklogsSteps,
   renewRunnerCertificateSteps,
   requestAllRunnerAgentUpdatesSteps,
   requestRunnerAgentUpdateSteps,
@@ -200,12 +201,18 @@ export function createRunnerControl(options: {
       const runners = await store.run((q) =>
         listRunnerOverviewSteps(q, principal.workspaceId, now()),
       );
+      const pinned = new Map(
+        (await store.run(pinnedRunnerBacklogsSteps)).map((backlog) => [
+          backlog.runnerId,
+          backlog.pinned,
+        ]),
+      );
       const listed = [];
       for (const runner of runners) {
         const running = [];
         for (const session of runner.running)
           if (await visible(session.runId)) running.push(session);
-        listed.push({ ...runner, running });
+        listed.push({ ...runner, running, pinned: pinned.get(runner.id) ?? 0 });
       }
       return listed;
     },
