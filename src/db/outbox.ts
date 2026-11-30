@@ -477,6 +477,23 @@ export function* releaseOutboxLeaseSteps(q: Q, row: OutboxRow) {
   );
 }
 
+export function* renewOutboxLeaseSteps(q: Q, row: OutboxRow, until: number) {
+  const { outbox } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(outbox)
+      .set({ lockedUntil: until })
+      .where(
+        and(
+          eq(outbox.id, row.id),
+          inArray(outbox.status, ["pending", "dropped"]),
+          heldBy(q, row.lockedBy),
+          eq(outbox.attempts, row.attempts),
+        ),
+      ),
+  );
+}
+
 type RetryOptions = { now?: number; baseMs?: number; capMs?: number };
 
 export async function retryOutbox(
