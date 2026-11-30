@@ -27,7 +27,7 @@ function selected(report: string | undefined, extra: Partial<TestPlan> = {}): Pl
   };
 }
 
-async function check(plan: Planner, code = 0, dir?: string, full = CLEAN) {
+async function check(plan: Planner, code = 0, dir?: string, full = CLEAN, plansInDir = false) {
   const reportRoot = mkdtempSync(join(tmpdir(), "paws-tests-core-"));
   roots.push(reportRoot);
   const ran: string[][] = [];
@@ -54,6 +54,7 @@ async function check(plan: Planner, code = 0, dir?: string, full = CLEAN) {
         ...selected(full)(context.reportDir),
         invocations: [{ cwd: context.dir, argv: ["full"] }],
       }),
+      ...(plansInDir ? { plansInDir: true as const } : {}),
     },
     execute: async (invocation) => (
       ran.push(invocation.argv),
@@ -105,6 +106,9 @@ test("select with dir runs the full suite in dir and names failed files from the
   expect(result.failures).toMatchObject([{ file: "apps/x/pkg/a_test.go", name: "adds" }]);
   const root = (await check(selected(failing), 1)).result.failures;
   expect(root).toMatchObject([{ file: "pkg/a_test.go" }]);
+  const own = await check(selected(failing), 1, "apps/x", CLEAN, true);
+  expect([own.ran, own.result.selection.mode]).toEqual([[["only", "these"]], "selected"]);
+  expect(own.result.failures).toMatchObject([{ file: "apps/x/pkg/a_test.go" }]);
 });
 
 test("JUnit parsing refuses DTDs, counts suite errors and caps the list for the agent", () => {

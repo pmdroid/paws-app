@@ -44,6 +44,7 @@ export type TestContext = {
 export type TestAdapter = {
   plan(context: TestContext): TestPlan | Promise<TestPlan>;
   full(context: TestContext): TestPlan;
+  plansInDir?: true;
 };
 
 export type FailedTest = {
