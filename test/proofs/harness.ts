@@ -36,6 +36,7 @@ import {
   type GitHubClient,
 } from "../../src/github";
 import {
+  acceptGitHubDelivery,
   attachOrchestrator,
   closeClosedIssueTasks,
   repositoryAtPath,
@@ -730,6 +731,30 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       payload: "{}",
       ...extra,
     });
+  const ciState = () =>
+    JSON.stringify([
+      github.ci,
+      github.branchUpdates.length,
+      github.git.calls.filter((args) => args.includes("push")).length,
+    ]);
+  let deliveredCi = ciState();
+  let ciDeliveries = 0;
+  const deliverCiChange = async () => {
+    const ci = ciState();
+    if (ci === deliveredCi) return;
+    deliveredCi = ci;
+    ciDeliveries += 1;
+    for (const [index, pull] of github.opened.entries())
+      await acceptGitHubDelivery(
+        db,
+        {
+          deliveryId: `proof-ci-${ciDeliveries}-${index}`,
+          event: "check_suite",
+          payload: JSON.stringify({ action: "completed", check_suite: { head_branch: pull.head } }),
+        },
+        Date.now(),
+      );
+  };
   const act = (action: string) => {
     actions.push({ at: new Date().toISOString(), action });
     console.log(`ACT ${action}`);
@@ -860,6 +885,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         if (await done()) return true;
+        await deliverCiChange();
         // The process's recurring scheduler tick, without its 30 second wait.
         await orchestrator.reconcileExecution();
         await jobs.tick();
