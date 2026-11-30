@@ -215,6 +215,48 @@ describe("linear oauth", () => {
     }
   });
 
+  test("a transient database failure while saving a rotated token stays retryable", async () => {
+    const store = await tempStore();
+    let rotatedTokens = 0;
+    let failNextTransaction = false;
+    const db = new Proxy(store.db, {
+      get(target, key) {
+        if (key === "transaction" && failNextTransaction)
+          return async () => {
+            failNextTransaction = false;
+            throw Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
+          };
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    try {
+      const auth = await createLinearAuth({
+        db,
+        secretsDir: join(tempHome(), "secrets"),
+        clientId: "client-1",
+        clientSecret: "secret-1",
+        bootstrapAccessToken: "access-1",
+        bootstrapRefreshToken: "refresh-1",
+        fetch: async () => {
+          rotatedTokens += 1;
+          failNextTransaction = rotatedTokens === 1;
+          return Response.json({
+            access_token: `access-${rotatedTokens + 1}`,
+            refresh_token: `refresh-${rotatedTokens + 1}`,
+            expires_in: 3600,
+          });
+        },
+        now: () => 1_000,
+      });
+      const failure = await auth.ensureFresh().catch((error: unknown) => error);
+      expect([linearNeedsReconnect(failure), isTransient(failure)]).toEqual([false, true]);
+      expect(await auth.ensureFresh()).toBe("access-3");
+    } finally {
+      await store.close();
+    }
+  });
+
   test("a refresh job exhausted by an outage retries once Linear answers again", async () => {
     const store = await tempStore();
     const answers: (() => Response)[] = [
@@ -233,11 +275,17 @@ describe("linear oauth", () => {
         fetch: async () => answers.shift()!(),
         now: () => 1_000,
       });
+      const jobs = () =>
+        store.db.run((q) =>
+          q.all(q.orm.select({ id: q.t.job.id, status: q.t.job.status }).from(q.t.job)),
+        );
       const outage = await auth.ensureFresh().catch((error: unknown) => error);
       expect(linearNeedsReconnect(outage)).toBe(false);
       await store.db.run((q) => q.exec(q.orm.update(q.t.job).set({ status: "dead" })));
+      const [exhausted] = await jobs();
       expect(await auth.ensureFresh()).toBe("access-2");
       expect(answers).toHaveLength(0);
+      expect(await jobs()).toEqual([{ id: exhausted!.id, status: "done" }]);
     } finally {
       await store.close();
     }

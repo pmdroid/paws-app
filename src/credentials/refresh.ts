@@ -6,6 +6,7 @@ import {
   enqueueJobOnce,
   failJobSteps,
   getJobSteps,
+  reenqueueJobSteps,
   type Db,
   type Q,
   type Steps,
@@ -26,7 +27,7 @@ export async function refreshCredential<T extends RotatingCredential>(input: {
   const original = await read();
   if (original?.refreshToken == null)
     throw new Error("No refresh token is stored. Reconnect the integration.");
-  const queue = `oauth.refresh.${digest(input.identity)}.${digest(original.refreshToken)}`;
+  const queue = refreshQueue(input.identity, original.refreshToken);
   const id = await enqueueJobOnce(store, { queue, jobKey: queue, maxAttempts: 10 });
   const workerId = `oauth:${process.pid}:${randomUUID()}`;
   const leaseMs = input.leaseMs ?? 30_000;
@@ -78,6 +79,19 @@ export async function refreshCredential<T extends RotatingCredential>(input: {
 
 export function* clearCredentialRefreshSteps(q: Q, identity: string): Steps<void> {
   yield* deleteIdleQueueJobsSteps(q, `oauth.refresh.${digest(identity)}.`);
+}
+
+export function* rearmCredentialRefreshSteps(
+  q: Q,
+  identity: string,
+  refreshToken: string,
+): Steps<void> {
+  const queue = refreshQueue(identity, refreshToken);
+  yield* reenqueueJobSteps(q, { queue, jobKey: queue, maxAttempts: 10 });
+}
+
+function refreshQueue(identity: string, refreshToken: string): string {
+  return `oauth.refresh.${digest(identity)}.${digest(refreshToken)}`;
 }
 
 function digest(value: string): string {

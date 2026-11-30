@@ -4,6 +4,7 @@ import {
   clearCredentialRefreshSteps,
   importCredentialFile,
   readCredentialSteps,
+  rearmCredentialRefreshSteps,
   refreshCredential,
   writeCredentialSteps,
 } from "../credentials";
@@ -183,26 +184,43 @@ export async function createLinearAuth(options: {
         throw error;
       }
     };
+    let failed: unknown = null;
+    const noted = <T>(work: Promise<T>) =>
+      work.catch((error: unknown) => {
+        failed ??= error;
+        throw error;
+      });
+    const tracked: Db = {
+      orm: db.orm,
+      run: (body) => noted(db.run(body)),
+      transaction: (body) => noted(db.transaction(body)),
+    };
     const attempt = () =>
       refreshCredential({
-        db,
+        db: tracked,
         identity: "linear",
         read: (q) => readStoredTokenSteps(q, secretsDir),
         write: (q, token) => writeStoredTokenSteps(q, secretsDir, token),
         refresh: rotate,
       });
-    const unrefreshable = async () => (await readToken())?.refreshToken == null;
+    const unrefreshable = () =>
+      readToken().then(
+        (token) => token?.refreshToken == null,
+        (error: unknown) => !isTransient(error),
+      );
     const saved = await attempt()
       .catch(async (error: unknown) => {
-        if (rotated || (await unrefreshable())) throw error;
-        await db.run(clearLinearRefreshSteps);
+        const current = await readToken();
+        if (rotated || current?.refreshToken == null) throw error;
+        const refreshToken = current.refreshToken;
+        await db.run((q) => rearmCredentialRefreshSteps(q, "linear", refreshToken));
         return attempt();
       })
       .catch(async (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         if (refused !== null || (await unrefreshable()))
           throw new LinearReconnectError(message, { cause: error });
-        throw new Error(message, { cause: transient ?? error });
+        throw new Error(message, { cause: transient ?? failed ?? error });
       });
     await assertAuthorized();
     held = saved;
