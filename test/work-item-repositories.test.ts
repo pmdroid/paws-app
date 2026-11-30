@@ -12,9 +12,8 @@ import {
   insertQueuedItem,
   openPawsStore,
 } from "../src/db";
-import { openQuestion } from "../src/questions";
 import { copyMigratedPglite } from "./pglite";
-import { answerQuestionPg } from "./questions";
+import { answerQuestionPg, openQuestionPg } from "./questions";
 
 async function openStore(pgliteDir: string) {
   const opened = await openPawsStore({ url: null, pgliteDir });
@@ -65,7 +64,7 @@ test("an interpreted offered repository survives restart without changing the an
   let { db, close } = await openStore(pgliteDir);
   try {
     const item = await insertQueuedItem(db);
-    const question = await openQuestion(db, {
+    const question = await openQuestionPg(db, {
       itemId: item.id,
       sessionId: "session",
       body: "Which repository?",
@@ -94,7 +93,7 @@ test("an interpreted offered repository survives restart without changing the an
     expect((await getWorkItemRepositoryAnswer(db, item.id))?.answer).toBe(
       "Use the second repository for this change.",
     );
-    const replacement = await openQuestion(db, {
+    const replacement = await openQuestionPg(db, {
       itemId: item.id,
       sessionId: "session",
       body: "Choose an accessible repository.",

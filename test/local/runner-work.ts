@@ -36,7 +36,8 @@ import { createRunnerHelpers } from "../../src/runner-helpers";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerResults } from "../../src/runner-results";
-import { answerQuestionSteps, openQuestion } from "../../src/questions";
+import { answerQuestionSteps } from "../../src/questions";
+import { openQuestionPg } from "../questions";
 import { seed } from "../pglite-fixtures";
 import { pgliteServer } from "../pglite";
 import {
@@ -437,7 +438,7 @@ export async function probeRunnerWork(
     await applyWorkItemEvent(db, item.id, "blocking_question");
     await assert.rejects(work.authorizeAsync(event), /matching open question/);
     assert.equal((await work.heartbeat(firstRunner)).leases.length, 1);
-    const question = await openQuestion(db, {
+    const question = await openQuestionPg(db, {
       itemId: item.id,
       runId: run.id,
       sessionId: "fixture-session",

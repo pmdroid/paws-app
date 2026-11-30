@@ -17,9 +17,9 @@ import {
   listDecisions,
   suggestDecisionsSteps,
 } from "../src/decisions";
-import { getQuestion, openQuestion } from "../src/questions";
+import { getQuestion } from "../src/questions";
 import { jsonValue, seed } from "./pglite-fixtures";
-import { answerQuestionPg } from "./questions";
+import { answerQuestionPg, openQuestionPg } from "./questions";
 import { createExecutionControlsFixturePg } from "./local/execution-controls";
 import { pgliteServer } from "./pglite";
 
@@ -47,7 +47,7 @@ export async function decisionFixture(root: string) {
     repo: "allowed",
     remoteUrl: "https://example.invalid/fixture/allowed",
   });
-  const question = await openQuestion(fixture.db, {
+  const question = await openQuestionPg(fixture.db, {
     itemId: "controlled",
     sessionId: "session-controlled",
     body: "Which pagination format?",
@@ -91,7 +91,7 @@ export async function probeDecisionMemory(root: string) {
       [],
     );
     assert.equal((await listDecisions(f.db, actor, "pagination"))[0]?.id, id);
-    const pending = await openQuestion(f.db, {
+    const pending = await openQuestionPg(f.db, {
       itemId: "controlled",
       sessionId: "session-controlled",
       body: "Which pagination format?",
@@ -157,7 +157,7 @@ export async function probeDecisionMemory(root: string) {
       answer: "Use cursor pagination.",
       answeredBy: "member",
     });
-    const next = await openQuestion(f.db, {
+    const next = await openQuestionPg(f.db, {
       itemId: "controlled",
       sessionId: "session-controlled",
       body: "Which pagination format?",
@@ -214,7 +214,7 @@ export async function probeDecisionMemory(root: string) {
       "Persisted choices survive reopening the database and one human confirmation schedules exactly one resume",
     );
     await changeDecision(f.db, actor, { id, revision: 2, retire: true }, Date.now());
-    const retired = await openQuestion(f.db, {
+    const retired = await openQuestionPg(f.db, {
       itemId: "controlled",
       sessionId: "session-controlled",
       body: "pagination",

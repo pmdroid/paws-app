@@ -19,7 +19,8 @@ import {
   type AcceptedLinearEvent,
 } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
-import { getQuestion, openQuestion } from "../src/questions";
+import { getQuestion } from "../src/questions";
+import { openQuestionPg } from "./questions";
 import { tempStore } from "./pglite";
 
 const NOW = 1_700_000_000_000;
@@ -95,7 +96,7 @@ async function askedSession() {
   });
   await beginImplementRun(db, item.id, NOW - 10);
   await applyWorkItemEvent(db, item.id, "blocking_question");
-  const question = await openQuestion(db, {
+  const question = await openQuestionPg(db, {
     itemId: item.id,
     sessionId: "ses_1",
     body: "Include archived rows?",
