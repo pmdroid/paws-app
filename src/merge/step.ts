@@ -182,6 +182,7 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         kind: "wait",
         reason: "ci",
         message: "Main moved before the merge. Reading it again.",
+        reread: true,
         ...candidate,
       };
     case "head_moved":
@@ -189,6 +190,7 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         kind: "wait",
         reason: "ci",
         message: "The pull request head changed before the merge. Reading it again.",
+        reread: true,
         ...candidate,
       };
     case "policy_unreadable":

@@ -740,8 +740,8 @@ describe("merge poll backstop", () => {
       reads.push(clock.now() - 1_000);
       outcomes.push(await parkMerge(db, job, clock.now(), wait));
     });
-    const tickFor = async (ms: number, until = "") => {
-      for (let at = 0; at <= ms && !outcomes.includes(until); at += 60_000) {
+    const tickFor = async (ms: number) => {
+      for (let at = 0; at <= ms; at += 60_000) {
         await loop.tick();
         clock.advance(60_000);
       }
@@ -767,16 +767,17 @@ describe("merge poll backstop", () => {
     expect(reads).toEqual([0, 4, 19, 34].map((m) => m * 60_000));
   });
 
-  test("Paws and GitHub queue waits park for 15 minutes while deliveries flow", async () => {
-    for (const wait of [
-      { queued: true, reason: "ahead" },
-      { head: "h", githubQueue: { queued: true } },
+  test("queue waits park for 15 minutes while deliveries flow, and a re-read for 10 seconds", async () => {
+    for (const [wait, delay] of [
+      [{ queued: true, reason: "ahead" }, MERGE_BACKSTOP_POLL_MS],
+      [{ head: "h", githubQueue: { queued: true } }, MERGE_BACKSTOP_POLL_MS],
+      [{ head: "h", reread: true }, 10_000],
     ] as const) {
       const { db, clock, id, loop } = await ciWait(wait);
       const ping = { deliveryId: "ping", event: "ping", payload: "{}" };
       await acceptGitHubDelivery(db, ping, clock.now());
       await loop.tick();
-      expect((await getJob(db, id))?.runAt).toBe(clock.now() + MERGE_BACKSTOP_POLL_MS);
+      expect((await getJob(db, id))?.runAt).toBe(clock.now() + delay);
     }
   });
 
@@ -799,14 +800,19 @@ describe("merge poll backstop", () => {
     expect((await getJob(db, id))?.runAt).toBe(clock.now() + 1);
   });
 
-  test("the slow CI ask and the GitHub queue deadline fire on time", async () => {
+  test("the slow CI ask and the GitHub queue deadline fire on time, even after a wake just before", async () => {
     for (const [wait, outcome, at] of [
       [{ head: "h" }, "ask", MERGE_CI_ASK_AFTER_MS],
       [{ head: "h", githubQueue: { queued: true } }, "expired", GITHUB_QUEUE_WAIT_MS],
     ] as const) {
-      const { reads, outcomes, tickFor } = await ciWait(wait);
-      await tickFor(at, outcome);
-      expect([outcomes.indexOf(outcome), reads.at(-1)]).toEqual([outcomes.length - 1, at]);
+      const { db, clock, id, loop, outcomes } = await ciWait(wait);
+      await loop.tick();
+      clock.advance(at - 60_000);
+      await loop.tick();
+      expect((await getJob(db, id))?.runAt).toBe(1_000 + at);
+      clock.advance(60_000);
+      await loop.tick();
+      expect(outcomes).toEqual(["parked", "parked", outcome]);
     }
   });
 });

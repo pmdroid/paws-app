@@ -1,7 +1,7 @@
 export { wakeMergesBehind } from "../db";
 import { parkLeasedJobSteps, type Db, type Job } from "../db";
 
-const MERGE_OUTCOME_POLL_MS = 10_000;
+const MERGE_RETRY_POLL_MS = 10_000;
 const MERGE_OUTCOME_MAX_POLL_MS = 5 * 60_000;
 export const MERGE_BACKSTOP_POLL_MS = 15 * 60_000;
 export const MERGE_CI_WAIT_MS = 2_690_000;
@@ -39,6 +39,7 @@ export type MergeWait = {
   queued?: boolean;
   reason: MergeWaitReason;
   githubQueue?: GitHubQueueWatch;
+  reread?: boolean;
 };
 
 export async function parkMerge(
@@ -61,7 +62,7 @@ export async function parkMerge(
       typeof previous === "number" && Number.isFinite(previous)
         ? Math.min(Math.max(previous, 0), 5)
         : 0;
-    const delayMs = Math.min(MERGE_OUTCOME_POLL_MS * 2 ** retries, MERGE_OUTCOME_MAX_POLL_MS);
+    const delayMs = Math.min(MERGE_RETRY_POLL_MS * 2 ** retries, MERGE_OUTCOME_MAX_POLL_MS);
     payload.mergeOutcomeRetries = retries + 1;
     return park(store, job, now + delayMs, payload, now);
   }
@@ -90,6 +91,7 @@ export async function parkMerge(
     ? saved
     : now + (wait.githubQueue ? GITHUB_QUEUE_WAIT_MS : MERGE_CI_WAIT_MS);
   let started: number | undefined;
+  let dueAt = deadline;
   if (wait.githubQueue) {
     if (sameHead && now >= deadline) return "expired";
   } else {
@@ -100,12 +102,13 @@ export async function parkMerge(
         : resumed
           ? deadline - MERGE_CI_WAIT_MS
           : now;
-    if (now >= started + MERGE_CI_ASK_AFTER_MS) return "ask";
+    dueAt = started + MERGE_CI_ASK_AFTER_MS;
+    if (now >= dueAt) return "ask";
   }
   return park(
     store,
     job,
-    now + MERGE_BACKSTOP_POLL_MS,
+    Math.min(now + (wait.reread ? MERGE_RETRY_POLL_MS : MERGE_BACKSTOP_POLL_MS), dueAt),
     {
       ...payload,
       ciWaitDeadline: deadline,

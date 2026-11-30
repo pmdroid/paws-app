@@ -69,6 +69,7 @@ import { createEvidenceStore } from "../src/evidence";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
 import {
+  acceptGitHubDelivery,
   attachOrchestrator,
   itemPathId,
   createAcpCodexReviewer,
@@ -102,6 +103,21 @@ const PRIVATE_KEY = privateKey as string;
 const unownedGit = defaultGitExec();
 const publicationGitExec: GitExec = (args, { signal: _signal, ...options }) =>
   unownedGit(args, options);
+let pushes = 0;
+const checksOnPush =
+  (db: Db): GitExec =>
+  async (args, options) => {
+    const result = await publicationGitExec(args, options);
+    const branch = args.find((arg) => arg.startsWith("HEAD:refs/heads/"))?.slice(16);
+    const payload = JSON.stringify({ action: "completed", check_suite: { head_branch: branch } });
+    if (branch)
+      await acceptGitHubDelivery(
+        db,
+        { deliveryId: `checks-${(pushes += 1)}`, event: "check_suite", payload },
+        Date.now(),
+      );
+    return result;
+  };
 
 test.each([false, true, "cap"] as const)(
   "Closeout repairs publish live progress to Linear and the dashboard, stopped: %s",
@@ -4062,7 +4078,7 @@ async function runRebaseConflict(
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    publicationGitExec,
+    publicationGitExec: checksOnPush(db),
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
