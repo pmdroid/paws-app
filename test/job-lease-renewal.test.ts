@@ -35,7 +35,7 @@ test("filling the workers renews held leases in one query per claim", async () =
   for (let index = 0; index < workers; index++)
     await enqueueJob(db, { queue: "work", payload: { n: index }, now: clock.now() });
   const counted = countingRuns(db);
-  const loop = new JobLoop(db, clock, { store: counted.store, concurrency: workers });
+  const loop = new JobLoop(counted.store, clock, { concurrency: workers });
   let release!: () => void;
   const released = new Promise<void>((resolve) => (release = resolve));
   let held = 0;

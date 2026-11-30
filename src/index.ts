@@ -2056,7 +2056,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     { name: "orchestrator", stop: () => orchestrator?.shutdown() },
   ];
   const loops = await startLoops({
-    db: store,
     store,
     instanceId: instance.id,
     role: runtime.role,

@@ -129,14 +129,10 @@ export class JobLoop {
   private lastClaimAt: number | null = null;
   /** Set when a claim throws, so the claimer waits out the lock instead of spinning or dying. */
   private claimFailed = false;
-  /** The async `Db` for converted code: `sqliteDb(db)` unless startup passes one. */
-  readonly store: Db;
-
   constructor(
-    readonly db: Db,
+    readonly store: Db,
     readonly clock: Clock,
     readonly options: {
-      store?: Db;
       workerId?: string;
       instanceId?: string;
       leaseMs?: number;
@@ -146,9 +142,7 @@ export class JobLoop {
       mergeParallel?: () => number;
       observe?: QueueObserver;
     } = {},
-  ) {
-    this.store = options.store ?? db;
-  }
+  ) {}
 
   get pollMs(): number {
     return this.options.pollMs ?? JOB_IDLE_CLAIM_MS;
@@ -207,7 +201,7 @@ export class JobLoop {
     this.polling = true;
     // One claimer fills free slots. The control slot still runs when every general slot is busy.
     const stopWake = onJobReady((db) => {
-      if (db === this.db || db === this.store) this.wake();
+      if (db.orm === this.store.orm) this.wake();
     });
     const stopListening = listenForNotify(
       this.store,

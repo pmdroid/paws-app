@@ -12,7 +12,7 @@ test("a running job survives a 45-second pause of the process", async () => {
   let release = () => {};
   const claimed = new Promise<void>((resolve) => (started = resolve));
   const loops = await startLoops({
-    db,
+    store: db,
     instanceId: "01JINSTANCEACME0000000000",
     signal: controller.signal,
     clock,
