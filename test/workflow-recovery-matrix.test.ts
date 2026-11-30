@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import { eq } from "drizzle-orm";
-import { listJobs, pgSchema, type Job, type Db } from "../src/db";
+import { listJobs, pgSchema, type Job } from "../src/db";
 import {
   AGENT_QUEUES,
   FIXTURES,

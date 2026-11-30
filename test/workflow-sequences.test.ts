@@ -1,14 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { JOB_KIND, isTerminalWorkItemState } from "../src/core";
 import { and, eq, isNull } from "drizzle-orm";
-import {
-  applyLinearCommand,
-  claimNextJob,
-  completeJob,
-  getWorkItem,
-  pgSchema,
-  type Db,
-} from "../src/db";
+import { applyLinearCommand, claimNextJob, completeJob, getWorkItem, pgSchema } from "../src/db";
 import { questionEffects } from "../src/loop";
 import { answerPg } from "./questions";
 import {

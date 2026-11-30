@@ -9,7 +9,6 @@ import {
   pgSchema,
   recordLinearInstallation,
   saveTaskMode,
-  type Db,
   type Q,
 } from "../../src/db";
 import {

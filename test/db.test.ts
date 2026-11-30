@@ -7,7 +7,6 @@ import {
   enqueueOutbox,
   getJob,
   getOutboxSteps,
-  type Db,
 } from "../src/db";
 import { tempStore } from "./pglite";
 

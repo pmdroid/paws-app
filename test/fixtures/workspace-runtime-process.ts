@@ -8,7 +8,6 @@ import {
   type WorkspaceMember,
   putWorkspaceUser,
   workspaceMember,
-  type Db,
 } from "../../src/db";
 import type { HealthReport } from "../../src/server";
 import { startPaws } from "../../src/index";

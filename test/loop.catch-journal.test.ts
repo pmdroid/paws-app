@@ -17,7 +17,6 @@ import {
   OutboxDispatcher,
   recordConfirmedRemoteMerge,
   type WorkItemRecord,
-  type Db,
 } from "../src/db";
 import { sectionSettings } from "./saved-settings";
 import { createFakeTracker } from "../src/linear";

@@ -23,7 +23,6 @@ import {
   recordLinearInstallation,
   resumeUsagePauseNow,
   syncWorkspaceMember,
-  type Db,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";

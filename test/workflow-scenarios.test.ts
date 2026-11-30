@@ -30,7 +30,6 @@ import {
   bindWorkItemRepository,
   pgSchema,
   type Job,
-  type Db,
 } from "../src/db";
 import { acceptGitHubDelivery, worktreeBranch } from "../src/loop";
 import { mergeAcceptedWork } from "../src/loop/accepted-work";
