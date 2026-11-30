@@ -118,6 +118,7 @@ import {
   type PairedState,
 } from "./state";
 import { downloadRunnerInputs } from "./inputs";
+import { pendingPackageUpgrade } from "./host";
 import {
   httpsOrigin,
   isIdentityRejected,
@@ -178,6 +179,7 @@ export type RunnerDaemonOptions = {
   concurrency?: number;
   conversationConcurrency?: number;
   agentUser?: RunnerAgentUser;
+  packageManifest?: string;
   now?: () => number;
   /** Host metrics sent with every heartbeat. */
   sampleHost?: () => RunnerHostStatus;
@@ -1057,6 +1059,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             return rest;
           }),
         );
+      const upgradingTo =
+        options.packageManifest && body.runnerVersion
+          ? pendingPackageUpgrade(body.runnerVersion, options.packageManifest)
+          : undefined;
+      if (upgradingTo) attempts.unshift({ ...(attempts[0] as object), upgradingTo });
       let reply: unknown;
       for (const [index, attempt] of attempts.entries()) {
         try {

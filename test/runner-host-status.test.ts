@@ -201,6 +201,15 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: "2026.10.18" }]);
   expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: null }]);
+  const upgradingTo = () =>
+    runner.db.run((q) =>
+      q.one(q.orm.select({ to: q.t.runnerHostStatus.upgradingTo }).from(q.t.runnerHostStatus)),
+    );
+  const upgrade = { runnerVersion: "1.4.0", upgradingTo: "1.4.1" };
+  expect((await runner.heartbeat(upgrade))!.status).toBe(200);
+  expect(await upgradingTo()).toEqual({ to: "1.4.1" });
+  expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
+  expect(await upgradingTo()).toEqual({ to: null });
 });
 
 test("the runner list counts the queued items pinned to each runner", async () => {
