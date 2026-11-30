@@ -71,7 +71,7 @@ import {
   readAgentCredentialSteps,
 } from "./credentials";
 import { ArtifactRejectedError, git, mirrorFiles } from "./acp";
-import { useGitReader } from "./closeout";
+import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
   closeoutRecordObjects,

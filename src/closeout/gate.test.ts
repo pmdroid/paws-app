@@ -14,8 +14,7 @@ import {
   snapshotRetryBaseline,
 } from "./run";
 import type { CodexReviewer, ReviewRequest } from "./reviewer";
-import { reviewRequirements } from "./index";
-import { addReview, type CloseoutProgressStep } from "../closeout-spec";
+import { addReview, reviewRequirements, type CloseoutProgressStep } from "../closeout-spec";
 
 const exec = promisify(execFile);
 const TASK = "ENG-123";
@@ -89,7 +88,6 @@ describe("closeout gate", () => {
         worktree: repo.dir,
         baseSha: repo.base,
         headSha: repo.head,
-        attempt: 1,
       };
       const first = await gate.run(input);
       expect(first.decision).toBe("accepted");
@@ -196,7 +194,6 @@ describe("closeout gate", () => {
         worktree: repo.dir,
         baseSha: repo.head,
         headSha: repo.head,
-        attempt: 1,
       });
       expect(verdict.decision).toBe("accepted");
       expect(verdict.summary.split("\n")).toContain("Task: PAS-367");
@@ -1101,28 +1098,10 @@ describe("closeout gate", () => {
       worktree: repo.dir,
       baseSha: repo.head,
       headSha: repo.head,
-      attempt: 1,
     });
     expect(verdict.decision).toBe("accepted");
     expect(verdict.exhausted).toBe(false);
-    expect(verdict.summary).toContain("Caller attempt: 1");
     await repo.cleanup();
-  });
-
-  test("createCloseoutGate rejects a non-positive attempt before running", async () => {
-    const gate = createCloseoutGate({
-      candidate: candidate(),
-      reviewer: throwingReviewer(),
-    });
-    const verdict = await gate.run({
-      taskId: TASK,
-      worktree: "/tmp/none",
-      baseSha: "a".repeat(40),
-      headSha: "b".repeat(40),
-      attempt: 0,
-    });
-    expect(verdict.decision).toBe("invalid");
-    expect(verdict.summary).toContain("attempt");
   });
 
   test("does not pass github or ssh credentials to a closeout command", async () => {

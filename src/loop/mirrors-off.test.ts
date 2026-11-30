@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mirrorPath } from "../acp";
-import { useGitReader } from "../closeout";
+import { useGitReader } from "../closeout-spec";
 import { systemClock } from "../core";
 import {
   JobLoop,

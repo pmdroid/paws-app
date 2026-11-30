@@ -5,7 +5,7 @@ import {
   type RerunPolicy,
   type SinceRun,
   type TurnPass,
-} from "../closeout";
+} from "../closeout-spec";
 import {
   getCloseoutProgressSteps,
   getPullCiFailureSteps,

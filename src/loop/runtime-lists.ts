@@ -1,4 +1,4 @@
-import type { RootFilesLoad } from "../closeout";
+import type { RootFilesLoad } from "../closeout-spec";
 import { parseRuntimeFiles, RUNTIME_FILES, type RuntimeList } from "../runtimes";
 
 type OriginMain = { ok: true; commit: string } | { ok: false; message: string; absent?: true };

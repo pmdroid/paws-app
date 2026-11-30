@@ -1,4 +1,4 @@
-import type { CloseoutFocus } from "../closeout";
+import type { CloseoutFocus } from "../closeout-spec";
 import { getCloseoutProgressSteps, latestCloseoutIdentitySteps, type Db } from "../db";
 import type { CiChecks } from "./ci-checks";
 import type { ConflictChecks } from "./conflict-checks";

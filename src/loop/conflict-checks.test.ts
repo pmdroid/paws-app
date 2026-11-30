@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import type { CiResult, RerunPolicy, TurnPass } from "../closeout";
+import type { CiResult, RerunPolicy, TurnPass } from "../closeout-spec";
 import { JOB_KIND } from "../core";
 import {
   enqueueJob,

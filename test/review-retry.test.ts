@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AcpEvent, RunAgentOptions, RunAgentResult } from "../src/acp";
-import { FINDING_FORMAT, reviewInstructions } from "../src/closeout";
+import { FINDING_FORMAT, reviewInstructions } from "../src/closeout-spec";
 import type { AgentProfiles } from "../src/config";
 import { createAcpCodexReviewer } from "../src/loop";
 

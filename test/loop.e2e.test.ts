@@ -12,7 +12,7 @@ import * as acp from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { GROK_AGENT_ARGS, worktreePath } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
-import type { Finding } from "../src/closeout";
+import type { Finding } from "../src/closeout-spec";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
   JobLoop,

@@ -2,7 +2,7 @@ import { askSteps, restartSteps } from "./operations";
 import { askWithLinkSteps, linkAskAvailable } from "./link-ask";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
-import type { EvidenceApproval, ResolvedEvidence } from "../closeout";
+import type { EvidenceApproval, ResolvedEvidence } from "../closeout-spec";
 import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
 import { JOB_KIND } from "../core";
 import {

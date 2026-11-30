@@ -26,11 +26,8 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import {
-  createFakeCloseoutGate,
-  type CloseoutVerdict,
-  type CandidateIdentity,
-} from "../src/closeout";
+import { createFakeCloseoutGate, type CloseoutVerdict } from "../src/closeout";
+import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";

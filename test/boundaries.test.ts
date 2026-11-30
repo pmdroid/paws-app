@@ -245,6 +245,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "scheduler",
     "acp",
     "closeout",
+    "closeout-spec",
     "github",
     "merge",
     "questions",

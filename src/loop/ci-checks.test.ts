@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { RerunCommand, RerunPolicy, TurnPass } from "../closeout";
+import type { RerunCommand, RerunPolicy, TurnPass } from "../closeout-spec";
 import { fixRecordSteps, getWorkItem, recordPullCiFailureSteps, type Db } from "../db";
 import { insertWorkItem } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";

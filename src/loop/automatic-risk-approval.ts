@@ -1,4 +1,4 @@
-import { CARRIED_PREFIX } from "../closeout";
+import { CARRIED_PREFIX } from "../closeout-spec";
 import { HIGH_RISK_PATHS_FILE } from "../core";
 import {
   getCloseoutProgressSteps,

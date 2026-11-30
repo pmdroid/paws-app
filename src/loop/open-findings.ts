@@ -3,9 +3,9 @@ import {
   omittedFindings,
   reviewFindingLines,
   reviewRecordsAt,
-  type Finding,
   type ReviewFindings,
 } from "../closeout";
+import { type Finding } from "../closeout-spec";
 import { riskLine, type RiskClassification } from "../core";
 import {
   acceptedCloseoutReviewsSteps,

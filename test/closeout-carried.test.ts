@@ -5,13 +5,8 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import {
-  carriedMessage,
-  createCloseoutGate,
-  evidencePath,
-  runCloseoutGate,
-  type CarriedPass,
-} from "../src/closeout";
+import { createCloseoutGate, evidencePath, runCloseoutGate } from "../src/closeout";
+import { carriedMessage, type CarriedPass } from "../src/closeout-spec";
 
 const exec = promisify(execFile);
 const roots: string[] = [];
@@ -155,7 +150,6 @@ test("carried checks are recorded at the new head; the rest, the rule and the re
     worktree: repo.dir,
     baseSha: repo.input.base,
     headSha: repo.head,
-    attempt: 1,
   });
   expect(decided.decision).toBe("accepted");
   expect(decided.result && commands(decided.result).test).toBe(CARRIED);

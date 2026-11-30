@@ -29,7 +29,7 @@ import {
 import type { StoredEvidence, WorkItemRecord } from "../db";
 import type { LinearFileTransfer, PreparedLinearUpload } from "../linear";
 import { readSecretFile, removeSecret, saveSecret, secretFileExists } from "../credentials";
-import type { PublishedEvidence } from "../closeout";
+import type { PublishedEvidence } from "../closeout-spec";
 import { pawsIssueUrl } from "./open-findings";
 import { rejectedEvidenceIdsSteps } from "../questions";
 

@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { FakeStep } from "../src/acp/testing/script";
-import { createCloseoutGate, type CarriedPass } from "../src/closeout";
+import { createCloseoutGate } from "../src/closeout";
+import { type CarriedPass } from "../src/closeout-spec";
 import { throwawayEnvironment } from "../scripts/throwaway-environment";
 import { runProof, type Proof, type ProofContext } from "./proofs/harness";
 

@@ -1,5 +1,4 @@
 import { journalCaught } from "../journal";
-import { reviewInstructions } from "../closeout";
 import type {
   AcpEvent,
   AgentRole,
@@ -13,9 +12,14 @@ import type {
 } from "../acp";
 import type { AgentProfile, AgentProfiles } from "../config";
 import { runAgent } from "../acp";
-import type { CloseoutFocus, Finding, ReviewResult } from "../closeout";
-import type { CodexReviewer } from "../closeout";
-import { FINDING_FORMAT, parseFindings as parseReviewFindings } from "../closeout";
+import type { CodexReviewer, ReviewResult } from "../closeout";
+import {
+  FINDING_FORMAT,
+  parseFindings as parseReviewFindings,
+  reviewInstructions,
+  type CloseoutFocus,
+  type Finding,
+} from "../closeout-spec";
 
 export type AgentPurpose =
   | "implement"

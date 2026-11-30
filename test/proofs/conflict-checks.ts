@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { FakeStep } from "../../src/acp/testing/script";
-import { CARRIED_PREFIX } from "../../src/closeout";
+import { CARRIED_PREFIX } from "../../src/closeout-spec";
 import { getCloseoutProgress, listWorkItemsByStates } from "../../src/db";
 import { WORK_ITEM_STATES } from "../../src/core";
 import { type Proof } from "./harness";
