@@ -3,7 +3,7 @@ import { journalCaught } from "../journal";
  * In-process Closeout draft 0.1 operations.
  *
  * `validate`, `decision`, `run`, and `addReview` read the policy from
- * `origin/main` (then `~/.agents/closeout.yaml`) through {@link loadPolicy}.
+ * `origin/main` through {@link loadPolicy}.
  * `digest` hashes the policy files in the repository directory. The
  * conformance digest fixture appends a newline to a referenced file and
  * requires that hash to change without another commit.
@@ -126,8 +126,6 @@ export type DecisionInput = {
   candidate?: CandidateIdentity;
   /** Defaults to `<repo>/.closeout`. */
   evidenceDir?: string;
-  /** Home directory for `~/.agents/closeout.yaml` when origin has no entry. */
-  home?: string;
   policyRoot?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
@@ -147,7 +145,6 @@ export type RunRequest = {
   task?: string;
   candidate: CandidateIdentity;
   evidenceDir?: string;
-  home?: string;
   policyRoot?: string;
   /** `~/.paws` override for the detached worktree. */
   pawsHome?: string;
@@ -184,7 +181,6 @@ export type AddReviewInput = {
   candidate: CandidateIdentity;
   reviewer: ReviewIntake;
   evidenceDir?: string;
-  home?: string;
   policyRoot?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
@@ -293,13 +289,11 @@ export async function trustedChangedPaths(
 
 export async function trustedPolicyFiles(
   repo: string,
-  home?: string,
   policyRoot?: string,
 ): Promise<PolicyFilesLoad> {
   return loadPolicyFiles({
     repo,
     git: gitReader,
-    ...(home !== undefined ? { home } : {}),
     ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
 }
@@ -365,13 +359,9 @@ export function workspacePolicyFiles(root: string): PolicyFilesLoad {
   return treeFiles(root);
 }
 
-/** Load `.agents/closeout.yaml` from `origin/main`, or the home file when that commit has none. */
-export async function validate(
-  repo: string,
-  home?: string,
-  policyRoot?: string,
-): Promise<ValidateResult> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
+/** Load `.agents/closeout.yaml` from `origin/main`. */
+export async function validate(repo: string, policyRoot?: string): Promise<ValidateResult> {
+  const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return presentValidate(loaded.policy, loaded.warnings);
 }
@@ -389,11 +379,7 @@ export type PolicySummary =
 
 export const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
 
-export async function policySummary(
-  repo: string,
-  home?: string,
-  policyRoot?: string,
-): Promise<PolicySummary> {
+export async function policySummary(repo: string, policyRoot?: string): Promise<PolicySummary> {
   const main = await diskMirrorMain(repo);
   if (!main.ok) return { ok: false, message: NOT_FETCHED_MESSAGE };
   const { commit } = main;
@@ -404,7 +390,6 @@ export async function policySummary(
       fetchOriginMain: async () => ({ ok: true, commit }),
       lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
     },
-    ...(home !== undefined ? { home } : {}),
     ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
   if (!loaded.ok) return { ok: false, commit, message: loaded.message };
@@ -430,7 +415,6 @@ export async function policySummary(
 
 export async function reviewRequirements(
   repo: string,
-  home?: string,
   policyRoot?: string,
   reader: GitReader = gitReader,
 ): Promise<
@@ -451,7 +435,6 @@ export async function reviewRequirements(
   const loaded = await loadPolicy({
     repo,
     git: reader,
-    ...(home !== undefined ? { home } : {}),
     ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
   if (!loaded.ok) return { ok: false, message: loaded.message };
@@ -477,10 +460,9 @@ export async function reviewRequirements(
  */
 export async function ciMappings(
   repo: string,
-  home?: string,
   policyRoot?: string,
 ): Promise<Array<{ id: string; ci: string }>> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
+  const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok) return [];
   return loaded.policy.items.flatMap((item) =>
     item.kind === "command" && !("supported" in item) && item.ci !== undefined
@@ -497,11 +479,10 @@ export async function broadTestCheck(input: {
   base: string;
   head: string;
   covers: (ci: string) => boolean;
-  home?: string;
   policyRoot?: string;
 }): Promise<{ broad: boolean; selection: string }> {
   const none = { broad: false, selection: "none/0" };
-  const loaded = await loadOrigin(input.repo, input.home, input.policyRoot);
+  const loaded = await loadOrigin(input.repo, input.policyRoot);
   if (!loaded.ok) return none;
   const item = loaded.policy.items.find((entry) => entry.id === input.id);
   if (item?.kind !== "command" || "supported" in item || item.gate !== "beforePR") return none;
@@ -563,10 +544,9 @@ function repositoryArgument(arg: string): boolean {
 /** Evidence requirements with `approval: human`, from the same trusted policy as Closeout. */
 export async function visualReviewRequirements(
   repo: string,
-  home?: string,
   policyRoot?: string,
 ): Promise<{ ok: true; items: ResolvedEvidence[] } | { ok: false; message: string }> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
+  const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return {
     ok: true,
@@ -581,22 +561,14 @@ export async function visualReviewRequirements(
  * Rules with `onFail: approve`, from the same trusted policy as Closeout. Their findings wait for
  * a person instead of going back to the agent.
  */
-export async function approvalRules(
-  repo: string,
-  home?: string,
-  policyRoot?: string,
-): Promise<ResolvedRule[]> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
+export async function approvalRules(repo: string, policyRoot?: string): Promise<ResolvedRule[]> {
+  const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok || loaded.policy.source === "none") return [];
   return (loaded.policy.rules ?? []).filter((rule) => rule.onFail === "approve");
 }
 
-export async function policyFixBudget(
-  repo: string,
-  home?: string,
-  policyRoot?: string,
-): Promise<number | null> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
+export async function policyFixBudget(repo: string, policyRoot?: string): Promise<number | null> {
+  const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok) return null;
   return loaded.policy.source === "none" ? 3 : (loaded.policy.retry?.fix_rounds_per_item ?? 3);
 }
@@ -687,12 +659,7 @@ export async function fixesLeft(
   input: DecisionInput,
   failed: readonly string[],
 ): Promise<number | null> {
-  const loaded = await loadOrigin(
-    input.repo,
-    input.home,
-    input.policyRoot,
-    input.checkoutExclusions,
-  );
+  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
   if (!loaded.ok || loaded.policy.source === "none") return null;
   const policy = loaded.policy;
   const items = [
@@ -834,11 +801,10 @@ export function digest(repo: string): DigestResult {
  */
 export async function candidatePolicyDigest(
   repo: string,
-  home?: string,
   policyRoot?: string,
   checkoutExclusions: readonly string[] = [],
 ): Promise<string | null> {
-  const loaded = await loadOrigin(repo, home, policyRoot, checkoutExclusions);
+  const loaded = await loadOrigin(repo, policyRoot, checkoutExclusions);
   return loaded.ok ? (loaded.policy.digest ?? "") : null;
 }
 
@@ -849,11 +815,10 @@ export async function candidatePolicyDigest(
  */
 export async function candidatePolicyDigests(
   repo: string,
-  home?: string,
   policyRoot?: string,
   checkoutExclusions: readonly string[] = [],
 ): Promise<PolicyDigests | PolicyUnreadable | null> {
-  const loaded = await loadOrigin(repo, home, policyRoot, checkoutExclusions);
+  const loaded = await loadOrigin(repo, policyRoot, checkoutExclusions);
   if (!loaded.ok) {
     if (loaded.main === undefined) return null;
     return {
@@ -896,12 +861,7 @@ async function lastPolicyChange(repo: string, main: string): Promise<string | nu
 
 /** Judge the evidence already stored for this candidate. Does not run commands. */
 export async function decision(input: DecisionInput): Promise<DecisionDocument> {
-  const loaded = await loadOrigin(
-    input.repo,
-    input.home,
-    input.policyRoot,
-    input.checkoutExclusions,
-  );
+  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
   const candidate = input.candidate ?? blankCandidate();
   if (!loaded.ok) {
     return evaluate(
@@ -919,12 +879,7 @@ export async function decision(input: DecisionInput): Promise<DecisionDocument> 
  * Review requirements stay missing until {@link addReview}.
  */
 export async function run(input: RunRequest): Promise<DecisionDocument> {
-  const loaded = await loadOrigin(
-    input.repo,
-    input.home,
-    input.policyRoot,
-    input.checkoutExclusions,
-  );
+  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
   if (loaded.ok && input.since) loaded.policy = withSince(loaded.policy, input.since);
   const candidate = withTask(input.candidate, input.task);
   if (!loaded.ok) {
@@ -1011,12 +966,7 @@ export async function preExistingFindings<T extends Finding>(
 
 /** Run the reviewer and store the next review record. Does not decide acceptance. */
 export async function addReview(input: AddReviewInput): Promise<AddReviewResult> {
-  const loaded = await loadOrigin(
-    input.repo,
-    input.home,
-    input.policyRoot,
-    input.checkoutExclusions,
-  );
+  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   if (loaded.policy.source === "none" || loaded.policy.digest === null) {
     return { ok: false, message: "no closeout policy" };
@@ -1473,14 +1423,12 @@ async function resolvePair(
 
 async function loadOrigin(
   repo: string,
-  home: string | undefined,
   policyRoot?: string,
   checkoutExclusions: readonly string[] = [],
 ): ReturnType<typeof loadPolicy> {
   const loaded = await loadPolicy({
     repo,
     git: gitReader,
-    ...(home !== undefined ? { home } : {}),
     ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
   if (loaded.ok && loaded.policy.source !== "none" && checkoutExclusions.length) {

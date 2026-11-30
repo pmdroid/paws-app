@@ -66,8 +66,6 @@ export type EvaluateInput = {
   head: string;
   candidate: CandidateIdentity;
   reviewer: CodexReviewer;
-  /** Home for `~/.agents/closeout.yaml` when origin/main has no entry. */
-  home?: string;
   policyRoot?: string;
   /** `~/.paws` for the detached command worktree. */
   pawsHome?: string;
@@ -114,7 +112,6 @@ export type GateInput = {
   fixer: FixRunner;
   recorder?: VerdictRecorder;
   reportDir?: string;
-  home?: string;
   policyRoot?: string;
   pawsHome?: string;
   maxFixAttempts?: number;
@@ -252,7 +249,6 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       task: input.taskId,
       candidate: input.candidate,
       evidenceDir,
-      ...(input.home !== undefined ? { home: input.home } : {}),
       ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
@@ -322,7 +318,6 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       task: input.taskId,
       candidate: input.candidate,
       evidenceDir,
-      ...(input.home !== undefined ? { home: input.home } : {}),
       ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
@@ -428,8 +423,7 @@ export async function runCloseoutGate(input: GateInput): Promise<GateResult> {
     }
 
     maxFixAttempts ??=
-      (await policyFixBudget(decisionRepo(input), input.home, input.policyRoot)) ??
-      MAX_FIX_ATTEMPTS;
+      (await policyFixBudget(decisionRepo(input), input.policyRoot)) ?? MAX_FIX_ATTEMPTS;
     if (fixAttempts >= maxFixAttempts) {
       return finalResult(input, "exhausted", fixAttempts, evaluations, head, evaluation);
     }
@@ -538,7 +532,6 @@ async function decideRecorded(input: EvaluateInput): Promise<Evaluation> {
       task: input.taskId,
       candidate: input.candidate,
       evidenceDir: evidencePath(input.taskId, input.pawsHome),
-      ...(input.home !== undefined ? { home: input.home } : {}),
       ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
@@ -574,7 +567,7 @@ async function loadReviewFindings(
     records = await reviewRecordsSince(evidenceDir, []);
   } catch (error) {
     journalCaught(error, "run.reviewOutputUnreadable", input.taskId);
-    const required = await reviewRequirements(decisionRepo(input), input.home, input.policyRoot);
+    const required = await reviewRequirements(decisionRepo(input), input.policyRoot);
     const setAside = required.ok
       ? await setAsideUnreadableReviews(
           evidenceDir,
@@ -767,7 +760,7 @@ async function heldRules(input: GateInput, evaluation: Evaluation): Promise<Map<
   if (failed.length === 0) return new Map();
   let rules;
   try {
-    rules = await approvalRules(decisionRepo(input), input.home, input.policyRoot);
+    rules = await approvalRules(decisionRepo(input), input.policyRoot);
   } catch (error) {
     journalCaught(error, "run.heldRules.approvalRules", input.taskId);
     return new Map();
@@ -855,7 +848,7 @@ async function startParallelReviews(
   reviewAttempts: Map<string, number>,
   metrics: ReviewMetrics,
 ): Promise<{ gaps: CloseoutItem[]; done: Promise<Evaluation | null> } | undefined> {
-  const required = await reviewRequirements(decisionRepo(input), input.home, input.policyRoot);
+  const required = await reviewRequirements(decisionRepo(input), input.policyRoot);
   if (!required.ok) return undefined;
   const parallel = new Set(required.items.filter((item) => item.parallel).map((item) => item.id));
   if (parallel.size === 0) return undefined;
@@ -871,7 +864,6 @@ async function startParallelReviews(
         task: input.taskId,
         candidate: input.candidate,
         evidenceDir,
-        ...(input.home !== undefined ? { home: input.home } : {}),
         ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
         ...(await publishedOf(input)),
@@ -977,7 +969,6 @@ async function addReviewEvidence(
         itemId: item.id,
         candidate: input.candidate,
         evidenceDir,
-        ...(input.home !== undefined ? { home: input.home } : {}),
         ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
         reviewer: {
@@ -1053,7 +1044,6 @@ async function addReviewEvidence(
           task: input.taskId,
           candidate: input.candidate,
           evidenceDir,
-          ...(input.home !== undefined ? { home: input.home } : {}),
           ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
           ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
           ...(await publishedOf(input)),
@@ -1150,7 +1140,7 @@ async function publishReviews(
   metrics: ReviewMetrics,
 ): Promise<void> {
   const identity = progressIdentity(input.taskId, decision);
-  const required = await reviewRequirements(decisionRepo(input), input.home, input.policyRoot);
+  const required = await reviewRequirements(decisionRepo(input), input.policyRoot);
   const failOn = new Map(required.ok ? required.items.map((item) => [item.id, item.failOn]) : []);
   for (const item of decision.items) {
     if (item.kind !== "review") continue;
@@ -1360,7 +1350,6 @@ async function fixesLeft(
         task: input.taskId,
         candidate: input.candidate,
         evidenceDir: evidencePath(input.taskId, input.pawsHome),
-        ...(input.home !== undefined ? { home: input.home } : {}),
         ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       },

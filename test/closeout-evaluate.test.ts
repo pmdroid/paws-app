@@ -975,17 +975,13 @@ function repo(
     items?: ResolvedRequirement[];
     setup?: ResolvedSetup[];
     retry?: ResolvedPolicyPresent["retry"];
-    source?: "repo" | "global";
     entryPath?: string;
   } = {},
 ): ResolvedPolicyPresent {
-  const source = input.source ?? "repo";
   const policy: ResolvedPolicyPresent = {
-    source,
+    source: "repo",
     digest: DIGEST,
-    entryPath:
-      input.entryPath ??
-      (source === "global" ? "~/.agents/closeout.yaml" : ".agents/closeout.yaml"),
+    entryPath: input.entryPath ?? ".agents/closeout.yaml",
     setup: input.setup ?? [],
     items: input.items ?? [],
     files: [{ path: ".agents/closeout.yaml", sha256: "ef".repeat(32) }],

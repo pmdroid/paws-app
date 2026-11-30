@@ -20,7 +20,7 @@ import {
   unknownKeysWarning,
 } from "./resolve";
 
-/** Decision message when both the remote entry and the global file are absent. */
+/** Decision message when the remote entry is absent. */
 export const NO_CLOSEOUT_POLICY = "no closeout policy";
 
 export type PolicyLoadOutcome =
@@ -32,13 +32,6 @@ export type LoadPolicyInput = {
   /** Candidate repository. Passed to {@link GitReader}. The work tree is not a policy source. */
   repo: string;
   git: GitReader;
-  /**
-   * Home directory for `~/.agents/closeout.yaml`.
-   * When omitted, `env.HOME` is used. An empty string is unset.
-   */
-  home?: string;
-  /** Environment used when `home` is omitted. Defaults to `process.env`. */
-  env?: { HOME?: string | undefined };
 };
 
 /**
@@ -180,7 +173,7 @@ export async function loadRootFilesAt(
 
 /**
  * The policy committed at `commit` in `repo`, read from local objects only: no fetch, no
- * `ls-remote` and no home fallback. `null` policy means the commit has no entry.
+ * `ls-remote`. `null` policy means the commit has no entry.
  */
 export async function loadCommitPolicy(
   input: Pick<LoadPolicyInput, "repo" | "git">,
@@ -244,7 +237,7 @@ const ABSENT_POLICY: ResolvedPolicy = {
 };
 
 function present(
-  source: "repo" | "global" | "local",
+  source: "repo" | "local",
   policy: TreePolicy,
   entryPath = policy.entryPath,
 ): ResolvedPolicyPresent {
@@ -303,7 +296,7 @@ function isSha(value: string): boolean {
 
 const UNREAD_POLICY = "could not read the policy file";
 
-function blocked(source: "repo" | "global" | "local", message: string): PolicyLoadOutcome {
+function blocked(source: "repo" | "local", message: string): PolicyLoadOutcome {
   return { ok: false, source, message };
 }
 

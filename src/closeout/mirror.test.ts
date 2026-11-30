@@ -80,7 +80,6 @@ describe("closeout decides from the bare mirror", () => {
           base: repo.base,
           head,
           candidate: candidate(),
-          home: repo.home,
           pawsHome: repo.pawsHome,
           reviewer: reviewer(),
           fixer: {
@@ -192,8 +191,6 @@ async function mirroredRepo(files: Record<string, string>) {
   const seed = path.join(root, "seed");
   const mirrorPath = path.join(root, "repos", "owner", "repo.git");
   const worktree = path.join(root, "worktrees", TASK);
-  const home = path.join(root, "home");
-  await mkdir(home);
   const git = async (cwd: string, args: string[]) =>
     (await exec("git", ["-C", cwd, ...args])).stdout.trim();
   const identity = async (dir: string) => {
@@ -236,7 +233,6 @@ async function mirroredRepo(files: Record<string, string>) {
       base,
       head,
       candidate: candidate(),
-      home,
       pawsHome: path.join(root, `paws-${runs}`),
       reviewer: reviewer(finding),
     });
@@ -245,7 +241,6 @@ async function mirroredRepo(files: Record<string, string>) {
     base,
     worktree,
     mirror,
-    home,
     pawsHome: path.join(root, "paws"),
     evaluate,
     commit: (entries: Record<string, string>) => write(worktree, entries),

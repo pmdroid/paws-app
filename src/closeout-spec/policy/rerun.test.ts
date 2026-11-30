@@ -80,7 +80,7 @@ describe("rerun and since", () => {
         [SKILL, "#\n"],
       ]),
     );
-    const resolved = await loadPolicy({ repo: "/nonexistent", git, env: {} });
+    const resolved = await loadPolicy({ repo: "/nonexistent", git });
     if (!resolved.ok || resolved.policy.source === "none") throw new Error("expected a policy");
     expect(resolved.policy.rerun).toEqual(loaded.policy.rerun);
     expect(resolved.warnings).toEqual([]);

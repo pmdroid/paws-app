@@ -144,7 +144,7 @@ async function runPreflight(fault: {
     execFileSync("git", ["-C", seed, "add", "."]);
     execFileSync("git", ["-C", seed, "commit", "-m", "scope review"]);
     execFileSync("git", ["-C", seed, "push", "origin", "HEAD:main"], { stdio: "pipe" });
-    const requirements = await reviewRequirements(seed, layout.home);
+    const requirements = await reviewRequirements(seed);
     expect(requirements.ok).toBe(true);
     if (requirements.ok)
       expect(requirements.items[0]).toMatchObject(

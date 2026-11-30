@@ -654,7 +654,6 @@ describe("closeout progress backend", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -877,7 +876,7 @@ function watching(inner: CloseoutProgress, onOutput: () => Promise<void>): Close
 }
 
 function evalInput(
-  repo: { dir: string; base: string; head: string; home: string; pawsHome: string },
+  repo: { dir: string; base: string; head: string; pawsHome: string },
   progress: CloseoutProgress,
 ) {
   return {
@@ -886,7 +885,6 @@ function evalInput(
     base: repo.base,
     head: repo.head,
     candidate: candidate(),
-    home: repo.home,
     pawsHome: repo.pawsHome,
     reviewer: {
       async review() {
@@ -967,16 +965,13 @@ async function originRepo(files: Record<string, string>): Promise<{
   dir: string;
   base: string;
   head: string;
-  home: string;
   pawsHome: string;
   cleanup: () => Promise<void>;
 }> {
   const root = await mkdtemp(path.join(tmpdir(), "paws-closeout-progress-"));
   const bare = path.join(root, "origin.git");
   const dir = path.join(root, "repo");
-  const home = path.join(root, "home");
   const pawsHome = path.join(root, "paws");
-  await mkdir(home);
   await mkdir(pawsHome);
   await exec("git", ["init", "--bare", "-b", "main", bare]);
   await exec("git", ["clone", bare, dir]);
@@ -1000,7 +995,6 @@ async function originRepo(files: Record<string, string>): Promise<{
     dir,
     base,
     head: stdout.trim(),
-    home,
     pawsHome,
     cleanup: () => rm(root, { recursive: true, force: true }),
   };

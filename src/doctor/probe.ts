@@ -280,7 +280,7 @@ async function closeoutPolicyFact(
     return root === undefined ? [] : [{ repo, root }];
   });
   for (const { repo, root } of local) {
-    const loaded = await validate(root, home, root);
+    const loaded = await validate(root, root);
     if (!loaded.ok)
       return {
         ok: false,
