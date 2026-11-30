@@ -205,10 +205,10 @@ export function createGitReader(
         options.env,
       );
       if (!fetched.ok) return fetched;
-      const head = gitSync(
+      const head = await git(
         repo,
         ["rev-parse", "--verify", "--end-of-options", `${CLOSEOUT_ORIGIN_MAIN}^{commit}`],
-        GIT_TIMEOUT_MS,
+        definedEnv(process.env),
       );
       if (!head.ok) return { ok: false, stderr: head.stderr };
       const commit = head.stdout.toString("utf8").trim().toLowerCase();
@@ -846,7 +846,7 @@ export async function candidatePolicyDigests(
       message: loaded.message,
       path: PUBLIC_POLICY_PATH,
       main: loaded.main,
-      commit: lastPolicyChange(repo, loaded.main),
+      commit: await lastPolicyChange(repo, loaded.main),
     };
   }
   if (loaded.policy.source === "none") return { digest: "", recheck: "", paths: [] };
@@ -868,11 +868,11 @@ export type PolicyUnreadable = {
   commit: string | null;
 };
 
-function lastPolicyChange(repo: string, main: string): string | null {
-  const logged = gitSync(
+async function lastPolicyChange(repo: string, main: string): Promise<string | null> {
+  const logged = await git(
     repo,
     ["log", "-1", "--format=%H", main, "--", PUBLIC_POLICY_PATH],
-    GIT_TIMEOUT_MS,
+    definedEnv(process.env),
   );
   if (!logged.ok) return null;
   const commit = logged.stdout.toString("utf8").trim();
