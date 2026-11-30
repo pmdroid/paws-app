@@ -732,10 +732,10 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       ...extra,
     });
   let deliveries = 0;
-  const deliver = (event: string, body: unknown) =>
+  const deliver = (kind: string, body: unknown) =>
     acceptGitHubDelivery(
       db,
-      { deliveryId: `proof-${(deliveries += 1)}`, event, payload: JSON.stringify(body) },
+      { deliveryId: `proof-${(deliveries += 1)}`, event: kind, payload: JSON.stringify(body) },
       Date.now(),
     );
   const ciState = () =>
