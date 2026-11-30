@@ -271,6 +271,45 @@ describe("improvement delivery", () => {
     expect([...w.linear.issues.values()].every((issue) => !issue.delegated)).toBe(true);
   });
 
+  test("a daily finding delivery queued before the removal is refused and files nothing", async () => {
+    const w = await world();
+    const source = { kind: "daily_finding", key: "acme/app#1:abc" } as const;
+    const { improvementId } = await recordImprovementProposal(w.db, {
+      workspaceId: "ws",
+      repository: REPO,
+      source,
+      proposal: { ...proposal("issue"), evidence: ["review_finding:src/a.ts:1"] },
+      now: w.now(),
+    });
+    const decided = await decideImprovement(w.db, {
+      improvementId,
+      expectedVersion: 1,
+      review: { kind: "accept", proposalVersion: 1, intent: { kind: "create", teamId: "team-a" } },
+      actor: "user-ada",
+      now: w.now(),
+      content: {
+        proposalVersion: 1,
+        repository: REPO,
+        sourceKind: "daily_finding",
+        sourceKeys: [source.key],
+        title: "Daily finding",
+        problem: "Problem at src/a.ts:1",
+        proposedChange: "",
+        actionStep: "issue",
+        verificationCriterion: "Gone.",
+        evidence: ["review_finding:src/a.ts:1"],
+      },
+    });
+    expect(decided.ok).toBe(true);
+    await w.run();
+    expect(await delivery(w, improvementId)).toMatchObject({
+      blocked: "conflict",
+      error: "Paws no longer files daily findings from Improvements.",
+    });
+    expect(w.linear.calls.filter((c) => c.method === "createIssue")).toEqual([]);
+    expect((await getImprovement(w.db, improvementId))!.issue).toBeNull();
+  });
+
   test("the issue UUID is reserved before the request and a lost response reconciles it", async () => {
     const w = await world();
     const id = await acceptRetro(w);

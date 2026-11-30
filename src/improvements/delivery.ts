@@ -292,6 +292,8 @@ async function deliverOne(
 
   if (improvement.reviewState !== "accepted")
     return block("conflict", "The improvement is no longer accepted.");
+  if (content.sourceKind !== undefined && content.sourceKind !== "retro_item")
+    return block("conflict", "Paws no longer files daily findings from Improvements.");
   if (!linear)
     return block("workspace", "Linear is not connected for this improvement's workspace.");
 
