@@ -5941,8 +5941,8 @@ export class Orchestrator {
             ...this.gitHubCredentials(github),
           });
         },
-        // GitHub runs no CI on a conflicting pull request (PAS-990). One read per poll; only a
-        // conflict on this head counts, so unknown or unreadable keeps waiting.
+        // GitHub runs no CI on a conflicting pull request (PAS-990). Only a conflict on this
+        // head counts, so unknown or unreadable keeps waiting.
         conflicts: async () => {
           await this.assertJobCurrent(item.id);
           const read = await readPullMergeable({
@@ -5950,7 +5950,6 @@ export class Orchestrator {
             owner: repository.owner,
             repo: repository.repo,
             prNumber: pull.pullNumber,
-            reads: 1,
             ...this.gitHubCredentials(github),
             ...(signal ? { signal } : {}),
           });
