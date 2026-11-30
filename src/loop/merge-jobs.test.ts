@@ -32,9 +32,12 @@ import {
   parkMerge,
 } from "../merge";
 import {
+  CI_WAKE_CHECK_MS,
   acceptGitHubDelivery,
+  armCiWake,
   askAboutSlowCi,
   retryMergeLater,
+  waitForCiWake,
   waitForGitHubRateLimit,
   waitForMergeTurn,
 } from "./merge-jobs";
@@ -533,6 +536,62 @@ describe("GitHub deliveries", () => {
       }),
     ).toBe(true);
     expect((await getJob(db, id))?.runAt).toBe(clock.now());
+  });
+
+  async function recheckWaitingForCi() {
+    const { db, clock } = await queue();
+    await insertQueuedItem(db, { id: "eng-1", now: clock.now() });
+    await enqueueJob(db, { queue: JOB_KIND.reverify, payload: { itemId: "eng-1" }, now: 0 });
+    const job = await claimNextJob(db, { now: clock.now(), queues: [JOB_KIND.reverify] });
+    if (job === null) throw new Error("missing claim");
+    await armCiWake(db, job.id, head);
+    const branch = worktreeBranch((await getWorkItem(db, "eng-1"))!);
+    const sleeps: number[] = [];
+    const checkRun = (sha: string, headBranch?: string) =>
+      deliver(db, clock.now(), "check_run", {
+        action: "completed",
+        check_run: {
+          head_sha: sha,
+          ...(headBranch ? { check_suite: { head_branch: headBranch } } : {}),
+        },
+      });
+    const wait = (sleep: (ms: number, wake: AbortSignal) => Promise<void>) =>
+      waitForCiWake(db, job.id, head, 15 * 60_000, async (ms, wake) => {
+        sleeps.push(ms);
+        await sleep(ms, wake);
+      });
+    return { branch, sleeps, checkRun, wait };
+  }
+
+  test("a check_run delivery for its head wakes a waiting re-check at once", async () => {
+    const { sleeps, checkRun, wait } = await recheckWaitingForCi();
+    let asleep: () => void = () => {};
+    const sleeping = new Promise<void>((resolve) => (asleep = resolve));
+    const waited = wait(
+      (_ms, wake) =>
+        new Promise((resolve) => {
+          wake.addEventListener("abort", () => resolve());
+          asleep();
+        }),
+    );
+    await sleeping;
+    await checkRun(head);
+    await waited;
+    expect(sleeps).toEqual([CI_WAKE_CHECK_MS]);
+  });
+
+  test("a delivery for its branch during the CI read ends the next wait without sleeping", async () => {
+    const { branch, sleeps, checkRun, wait } = await recheckWaitingForCi();
+    await checkRun("c".repeat(40), branch);
+    await wait(async () => {});
+    expect(sleeps).toEqual([]);
+  });
+
+  test("a delivery for another head and branch leaves a re-check waiting until the backstop", async () => {
+    const { sleeps, checkRun, wait } = await recheckWaitingForCi();
+    await checkRun("c".repeat(40), "elsewhere");
+    await wait(async () => {});
+    expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(15 * 60_000);
   });
 
   test("a check that only started, or a pending status, does not wake the merge job", async () => {

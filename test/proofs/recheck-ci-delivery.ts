@@ -1,0 +1,85 @@
+import { listJobs } from "../../src/db";
+import { acceptGitHubDelivery } from "../../src/loop";
+import mainMoved from "./main-moved";
+import type { Proof } from "./harness";
+
+export default {
+  covers: ["src/loop/ci-recheck.ts", "src/loop/merge-jobs.ts", "src/github/readiness.ts"],
+  summary:
+    "After a CI fix the merge-queue re-check finds CI still running: it reads CI once and waits, and a check_run delivery for the pull request's branch wakes it, so the item merges long before the 15-minute backstop read.",
+  ciPending: true,
+  policy: `specVersion: "0.1"\nitems:\n  - id: test\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 10\n    ci: "ci"\n`,
+  agent: mainMoved.agent,
+  async run(proof) {
+    const { ci } = proof.github;
+    const readinessReads = () => proof.github.calls.filter((c) => c.path === "/graphql").length;
+    const seen = { waitingReads: -1, deliveredReads: -1, woke: false };
+    const ciWaitMarked = async () =>
+      (await listJobs(proof.store)).some(
+        (job) =>
+          job.status === "running" &&
+          (job.payload as { awakeWait?: { kind?: string } }).awakeWait?.kind === "ci",
+      );
+    const deliverOnceWaiting = async () => {
+      while (!(await ciWaitMarked())) await new Promise((resolve) => setTimeout(resolve, 50));
+      seen.deliveredReads = readinessReads();
+      ci.pending = false;
+      seen.woke = await acceptGitHubDelivery(
+        proof.store,
+        {
+          deliveryId: "check-run-completed",
+          event: "check_run",
+          payload: JSON.stringify({
+            action: "completed",
+            check_run: { head_sha: "", check_suite: { head_branch: proof.github.opened[0]!.head } },
+          }),
+        },
+        Date.now(),
+      );
+    };
+    const fake = proof.github.client.request.bind(proof.github.client);
+    proof.github.client.request = async (request) => {
+      const readiness =
+        request.path === "/graphql" &&
+        !(request.body as { query: string }).query.startsWith("query PullReview");
+      const recheck = readiness && proof.launches.length >= 2 && seen.waitingReads < 0;
+      if (recheck) {
+        ci.failed = false;
+        ci.pending = true;
+      }
+      const response = await fake(request);
+      if (recheck) {
+        seen.waitingReads = readinessReads();
+        void deliverOnceWaiting();
+      }
+      return response;
+    };
+    ci.failed = true;
+    await proof.delegate();
+    await proof.waitFor(
+      "the lane reads failed and running CI",
+      async () => (await proof.itemState()) === "merge_queue" && readinessReads() >= 2,
+    );
+    ci.pending = false;
+    const merged = await proof.waitFor(
+      "the CI fix's re-check waits for CI, a check_run delivery wakes it and the item merges",
+      async () => (await proof.itemState()) === "merged",
+      120_000,
+    );
+    proof.expect(
+      "one CI fix turn ran",
+      proof.launches.length === 2,
+      proof.launches.map((l) => l.purpose),
+    );
+    proof.expect(
+      "the re-check read CI once, then waited for a delivery without reading GitHub again",
+      seen.waitingReads > 0 && seen.deliveredReads === seen.waitingReads && seen.woke,
+      seen,
+    );
+    proof.expect(
+      "the woken re-check reads green CI and the item merges",
+      merged && proof.github.merged.size === 1,
+      await proof.itemState(),
+    );
+  },
+} satisfies Proof;

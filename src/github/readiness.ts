@@ -6,7 +6,7 @@ import {
   type GitHubTokenProvider,
 } from "./auth";
 import { githubCaller } from "./call-metrics";
-import { repoApiPath } from "./client";
+import { githubRateLimitResetAt, repoApiPath } from "./client";
 import type { CiCheck, CiCheckState, GitHubClient } from "./types";
 
 const pageInfoSchema = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
@@ -150,6 +150,7 @@ export type Readiness = {
   /** Every check on the head with its conclusion, set when CI is green. */
   passed?: PassedCheck[];
   main?: MainCi;
+  rateLimitResetAt?: number;
 };
 
 export type MainCi = "green" | "pending" | "failed";
@@ -385,8 +386,8 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
         outcome: "pending",
         message: "Waiting for Linear's rate limit to reset before reading GitHub.",
       };
-
-    return unreadable();
+    const rateLimitResetAt = githubRateLimitResetAt(error, Date.now());
+    return rateLimitResetAt === null ? unreadable() : { ...unreadable(), rateLimitResetAt };
   }
 }
 
@@ -758,7 +759,7 @@ export type PullCi =
       message?: string;
     }
   /** The head is not the pull request's, the pull request is closed, or GitHub was unreadable. */
-  | { state: "unknown"; message: string; moved?: true };
+  | { state: "unknown"; message: string; moved?: true; rateLimitResetAt?: number };
 
 export async function readPullCi(input: {
   client: GitHubClient;
@@ -790,7 +791,11 @@ export async function readPullCi(input: {
     };
   if (read.outcome === "pending") return { state: "pending", message: read.message };
   if (read.outcome === "sha_moved") return { state: "unknown", message: read.message, moved: true };
-  return { state: "unknown", message: read.message };
+  return {
+    state: "unknown",
+    message: read.message,
+    ...(read.rateLimitResetAt === undefined ? {} : { rateLimitResetAt: read.rateLimitResetAt }),
+  };
 }
 
 export type HeadCheckRun = { name: string; app: string | null; status: string };
