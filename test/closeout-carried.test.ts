@@ -93,16 +93,10 @@ async function seed(edit: (yaml: string) => string = (yaml) => yaml) {
     candidate: { session: "impl", model: "claude", provider: "anthropic" },
     home,
     pawsHome,
-    maxFixAttempts: 0,
     reviewer: {
       async review() {
         reviews += 1;
         return { session: "codex", model: "codex", provider: "openai", findings: [] };
-      },
-    },
-    fixer: {
-      async applyFix(): Promise<never> {
-        throw new Error("no fixes");
       },
     },
   };
@@ -196,32 +190,6 @@ test("a setup step, a rule or an unknown id named in carried runs as today", asy
   });
   expect(result.outcome).toBe("accepted");
   expect(repo.ran().sort()).toEqual(["contract", "install", "lint", "proof", "test", "typecheck"]);
-  expect(Object.values(commands(result))).not.toContain(CARRIED);
-}, 60_000);
-
-test("after the fix loop moves the head, the second head runs every check", async () => {
-  const repo = await seed();
-  await exec("git", ["-C", repo.dir, "rm", "-q", "ok"]);
-  await writeFile(path.join(repo.dir, "other"), "acme\n");
-  const head = await commit(repo.dir, "drop ok");
-  repo.ran();
-  const result = await runCloseoutGate({
-    ...repo.input,
-    head,
-    maxFixAttempts: 1,
-    carried: carry("test", "proof"),
-    fixer: {
-      async applyFix() {
-        await writeFile(path.join(repo.dir, "ok"), "fixed\n");
-        return { ok: true as const, head: await commit(repo.dir, "fix") };
-      },
-    },
-  });
-  expect(result.outcome).toBe("accepted");
-  expect(result.fixAttempts).toBe(1);
-  const ran = repo.ran();
-  expect(ran.filter((id) => id === "test")).toEqual(["test"]);
-  expect(ran.filter((id) => id === "proof")).toEqual(["proof"]);
   expect(Object.values(commands(result))).not.toContain(CARRIED);
 }, 60_000);
 

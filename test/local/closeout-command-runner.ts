@@ -78,12 +78,6 @@ export async function probeCloseoutCommandRunner(
           throw new Error("Unexpected review");
         },
       },
-      fixer: {
-        async applyFix() {
-          throw new Error("Unexpected fix");
-        },
-      },
-      maxFixAttempts: 0,
       pawsHome: join(root, variant),
       commandRunner: {
         async runLogged(request) {

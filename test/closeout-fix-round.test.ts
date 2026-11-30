@@ -101,17 +101,11 @@ async function seed() {
       candidate: { session: "impl", model: "claude", provider: "anthropic" },
       home,
       pawsHome,
-      maxFixAttempts: 0,
       progress: createDbCloseoutProgress(db, "acme-1"),
       reviewer: {
         async review() {
           reviews += 1;
           return { session: "codex", model: "codex", provider: "openai", findings: [] };
-        },
-      },
-      fixer: {
-        async applyFix(): Promise<never> {
-          throw new Error("no fixes");
         },
       },
     }) as const;

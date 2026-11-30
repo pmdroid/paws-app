@@ -82,11 +82,6 @@ describe("closeout decides from the bare mirror", () => {
           candidate: candidate(),
           pawsHome: repo.pawsHome,
           reviewer: reviewer(),
-          fixer: {
-            async applyFix() {
-              throw new Error("unexpected fix");
-            },
-          },
         });
       const local = await decide();
       const mirror = await decide(repo.mirror);

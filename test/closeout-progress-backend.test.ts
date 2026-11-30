@@ -10,7 +10,6 @@ import type {
   CloseoutProgressStep,
 } from "../src/closeout";
 import { evaluateCandidate, runCloseoutGate } from "../src/closeout";
-import type { FixRunner } from "../src/closeout/fixer";
 import { credentialSecrets } from "../src/closeout-spec";
 import { scrubCommandEnv } from "../src/closeout-spec/run";
 import { isTransient } from "../src/core";
@@ -612,7 +611,7 @@ describe("closeout progress backend", () => {
     }
   });
 
-  test("a fix commit advances the checkpoint to the current candidate and survives reopen", async () => {
+  test("a gate run on a new commit advances the checkpoint to it and survives reopen", async () => {
     const repo = await originRepo({
       ".agents/closeout.yaml": policy([
         {
@@ -648,19 +647,27 @@ describe("closeout progress backend", () => {
     const progress = createDbCloseoutProgress(db, "item-1", () => Date.now());
     let liveHead: string | undefined;
     try {
-      const result = await runCloseoutGate({
+      const input = {
         worktree: repo.dir,
         taskId: TASK,
         base: repo.base,
-        head: repo.head,
         candidate: candidate(),
         pawsHome: repo.pawsHome,
         reviewer: {
-          async review() {
+          async review(): Promise<never> {
             throw new Error("no review item");
           },
         },
-        fixer: committingFixer(repo.dir),
+      };
+      const rejected = await runCloseoutGate({ ...input, head: repo.head, progress });
+      expect(rejected.outcome).toBe("exhausted");
+      await writeFile(path.join(repo.dir, "ok.txt"), "ok\n");
+      await exec("git", ["-C", repo.dir, "add", "ok.txt"]);
+      await exec("git", ["-C", repo.dir, "commit", "-m", "fix"]);
+      const fixed = (await exec("git", ["-C", repo.dir, "rev-parse", "HEAD"])).stdout.trim();
+      const result = await runCloseoutGate({
+        ...input,
+        head: fixed,
         progress: watching(progress, async () => {
           const checkpoint = (await getWorkItem(db, "item-1"))?.checkpoint;
           const rows = await listCloseoutProgress(db);
@@ -672,7 +679,7 @@ describe("closeout progress backend", () => {
             expect(current.decision).toBeNull();
             expect(step.stdout).not.toContain("STILL-OLD");
             const previous = rows.find((row) => row.head === repo.head);
-            expect(previous?.decision).toBe("rejected");
+            expect(previous?.decision).toBe("exhausted");
             expect(previous?.steps[0]?.stdout).toContain("STILL-OLD");
             expect(previous?.steps[0]?.stdout).not.toContain("NOW-NEW");
           }
@@ -690,7 +697,7 @@ describe("closeout progress backend", () => {
       expect(rows).toHaveLength(2);
       const previous = rows.find((row) => row.head === repo.head);
       const current = rows.find((row) => row.head === liveHead);
-      expect(previous?.decision).toBe("rejected");
+      expect(previous?.decision).toBe("exhausted");
       expect(previous?.steps[0]?.stdout).toContain("STILL-OLD");
       expect(current?.decision).toBe("accepted");
       expect(current?.base).toBe(repo.base);
@@ -703,7 +710,7 @@ describe("closeout progress backend", () => {
       await open.close();
       open = await openPawsStore({ url: null, pgliteDir: dbPath });
       const again = await listCloseoutProgress(open.store);
-      expect(again.find((row) => row.head === repo.head)?.decision).toBe("rejected");
+      expect(again.find((row) => row.head === repo.head)?.decision).toBe("exhausted");
       expect(again.find((row) => row.head === liveHead)?.decision).toBe("accepted");
       expect(again.find((row) => row.head === liveHead)?.steps[0]?.stdout).toContain("NOW-NEW");
       expect((await getWorkItem(open.store, "item-1"))?.checkpoint?.wipCommit).toBe(liveHead);
@@ -905,18 +912,6 @@ function evidenceFile(pawsHome: string, relative: string): string {
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function committingFixer(dir: string): FixRunner {
-  return {
-    async applyFix(request) {
-      await writeFile(path.join(dir, "ok.txt"), `ok ${request.fixAttempt}\n`);
-      await exec("git", ["-C", dir, "add", "ok.txt"]);
-      await exec("git", ["-C", dir, "commit", "-m", `fix ${request.fixAttempt}`]);
-      const { stdout } = await exec("git", ["-C", dir, "rev-parse", "HEAD"]);
-      return { ok: true, head: stdout.trim() };
-    },
-  };
 }
 
 function policy(items: unknown[], maxFailedAttempts = 3): string {

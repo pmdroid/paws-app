@@ -99,7 +99,6 @@ export {
   ciMappings,
   decision,
   candidatePolicyDigests,
-  policyFixBudget,
   mainFixBudget,
   mainNarrowAfterLines,
   mainRerun,
