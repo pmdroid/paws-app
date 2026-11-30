@@ -46,7 +46,12 @@ import {
 } from "../github";
 import { journal, journalCaught } from "../journal";
 import { ciFixHandoff, ciFixQuestion, ciFixRoundLine } from "./ci-fix";
-import { MERGE_DENIAL_LIMIT, RETRY_MERGE, mergeDeniedQuestion } from "./merge-denied";
+import {
+  MERGE_DENIAL_LIMIT,
+  RETRY_MERGE,
+  mergeDeniedQuestion,
+  refusedForPendingCheck,
+} from "./merge-denied";
 import type { MergeFacts, RiskApproval } from "./mergeable";
 import {
   collectCiFailure,
@@ -605,6 +610,13 @@ export async function advanceMerge(
         "GitHub merges this pull request only through its merge queue. Adding it there next.",
       head: result?.head ?? published.head,
     };
+  }
+  if (refusedForPendingCheck(result) && result?.head !== undefined) {
+    const message = `GitHub refused the merge because a required check has not finished. Waiting for CI on ${result.head.slice(0, 7)}.`;
+    await store.run((q) =>
+      voice.status(q, item, message, `${item.id}:merge-wait:ci:${result.head ?? ""}`),
+    );
+    return { kind: "wait", reason: "ci", message, head: result.head };
   }
   const denials = (head: string) => store.run((q) => countMergeDenialsSteps(q, item.id, head));
   if (
