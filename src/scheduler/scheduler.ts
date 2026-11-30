@@ -57,6 +57,7 @@ import {
   type ReadinessInputs,
   type RunnerHostRefusal,
   type PinnedSlot,
+  type RunnerSlotMove,
   type JobLoop,
   type Q,
   type Steps,
@@ -825,6 +826,10 @@ async function admit(
       )
         running.set(item.turn, (running.get(item.turn) ?? 0) + 1);
     const moves: string[] = [];
+    const tentative = new Map<
+      string,
+      { previous: RunnerSlotMove | null; from: string; minutes: number }
+    >();
     const pinnedHolds = slots && options.itemRunners ? yield* pinnedHoldsSteps(q) : null;
     for (const item of candidates) {
       const hold = pinnedHolds?.get(item.id);
@@ -848,23 +853,7 @@ async function admit(
         continue;
       }
       const from = verdicts.runners.find((r) => r.id === hold.runnerId)?.name ?? hold.runnerId;
-      const minutes = Math.floor((now - hold.since) / 60_000);
-      moves.push(
-        `moved ${item.identifier ?? item.id} from ${from} to ${target.name} after ${minutes} minutes waiting for a slot`,
-      );
-      if (item.sessionId)
-        yield* enqueueOutboxOnceSteps(q, {
-          target: "linear",
-          op: "activity",
-          orderingKey: item.sessionId,
-          idempotencyKey: `slot-move:${item.id}:${now}`,
-          payload: {
-            sessionId: item.sessionId,
-            kind: "thought",
-            body: `Moving this work from ${from} to ${target.name}: it waited ${minutes} minutes for a free slot on ${from}. The next turn continues on ${target.name} from its last checkpoint.`,
-          },
-          now,
-        });
+      tentative.set(item.id, { previous, from, minutes: Math.floor((now - hold.since) / 60_000) });
     }
     const cap = options.ownerCap ?? null;
     const waiters: Item[] = [];
@@ -1024,6 +1013,32 @@ async function admit(
       occupants.push(item);
       admitted.push(item.id);
       if (!vm || slots?.open.has(vm.runnerId)) free -= 1 - reused;
+    }
+    for (const [itemId, { previous, from, minutes }] of tentative) {
+      const to = choices.get(itemId);
+      const target = to && answers.get(itemId)?.runners.find((r) => r.id === to)?.name;
+      const item = byId.get(itemId)!;
+      if (!admitted.includes(itemId) || !target) {
+        yield* saveRunnerSlotMoveSteps(q, itemId, previous);
+        answers.delete(itemId);
+        continue;
+      }
+      moves.push(
+        `moved ${item.identifier ?? itemId} from ${from} to ${target} after ${minutes} minutes waiting for a slot`,
+      );
+      if (item.sessionId)
+        yield* enqueueOutboxOnceSteps(q, {
+          target: "linear",
+          op: "activity",
+          orderingKey: item.sessionId,
+          idempotencyKey: `slot-move:${itemId}:${now}`,
+          payload: {
+            sessionId: item.sessionId,
+            kind: "thought",
+            body: `Moving this work from ${from} to ${target}: it waited ${minutes} minutes for a free slot on ${from}. The next turn continues on ${target} from its last checkpoint.`,
+          },
+          now,
+        });
     }
     yield* claimPinned();
     yield* savePinnedSlotsSteps(q, reservedSlots);

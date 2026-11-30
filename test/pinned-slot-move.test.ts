@@ -21,7 +21,7 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-async function pinnedToFullRunner(otherFree: boolean) {
+async function pinnedToFullRunner(otherFree: boolean, pinned = ["pinned"]) {
   const { db, close } = await tempStore();
   closers.push(close);
   const { pair, queue, workspace } = await workspaceWithRunners(db);
@@ -49,24 +49,29 @@ async function pinnedToFullRunner(otherFree: boolean) {
   };
   await occupy("busy", hetzner1);
   if (!otherFree) await occupy("elsewhere", hetzner2);
-  await queue("pinned");
-  const run = await insertRun(db, { itemId: "pinned", now: NOW, status: "ended" });
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ currentRunId: run.id }).where(eq(q.t.workItem.id, "pinned")),
-  );
-  await work(run.id, hetzner1, true);
-  const pass = async (now: number) => {
+  const runs: string[] = [];
+  for (const itemId of pinned) {
+    await queue(itemId);
+    const run = await insertRun(db, { itemId, now: NOW, status: "ended" });
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ currentRunId: run.id }).where(eq(q.t.workItem.id, itemId)),
+    );
+    await work(run.id, hetzner1, true);
+    runs.push(run.id);
+  }
+  const pass = async (now: number, ownerCap?: number) => {
     await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: now }));
     return dispatch(db, {
       now,
+      ownerCap: ownerCap ?? null,
       admission: workspaceAdmission(db),
       itemRunners: (q, itemId) => itemRunnerVerdictsSteps(q, db, { itemId, agent: "claude", now }),
     });
   };
-  return { db, pass, hetzner1, hetzner2, runId: run.id };
+  return { db, pass, hetzner1, hetzner2, runId: runs[0]! };
 }
 
-const slotMove = (db: Db) => db.run((q) => runnerSlotMoveSteps(q, "pinned"));
+const slotMove = (db: Db, itemId = "pinned") => db.run((q) => runnerSlotMoveSteps(q, itemId));
 const thoughts = (db: Db) =>
   db.run((q) =>
     q.all(
@@ -124,4 +129,31 @@ test("an item moves at most once an hour", async () => {
 
   expect(await pass(NOW + 51 * MINUTE)).toEqual(["pinned"]);
   expect(await slotMove(db)).toEqual({ runId, fromRunnerId: hetzner1, movedAt: NOW + 51 * MINUTE });
+});
+
+test("two pinned items and one free slot: only the item admitted there moves", async () => {
+  const { db, pass, hetzner2 } = await pinnedToFullRunner(true, ["pinned", "second"]);
+  expect(await pass(NOW)).toEqual([]);
+  const admitted = await pass(NOW + 31 * MINUTE);
+  expect(admitted).toHaveLength(1);
+  const [moved] = admitted as [string];
+  const stayed = moved === "pinned" ? "second" : "pinned";
+  expect((await slotMove(db, moved))?.movedAt).toBe(NOW + 31 * MINUTE);
+  expect(await slotMove(db, stayed)).toBeNull();
+  expect(
+    (await schedulerRunnerSlots(db, NOW + 31 * MINUTE)).find((row) => row.itemId === moved)
+      ?.runnerId,
+  ).toBe(hetzner2);
+  expect((await listItemHolds(db)).find((hold) => hold.itemId === stayed)?.blockers).toEqual([
+    "waiting for a free slot on hetzner-01, where its session runs (1 of 1 busy)",
+  ]);
+  expect((await thoughts(db)).filter(({ key }) => key.startsWith("slot-move:"))).toHaveLength(1);
+});
+
+test("an item a later admission check holds back records and announces no move", async () => {
+  const { db, pass } = await pinnedToFullRunner(true);
+  expect(await pass(NOW)).toEqual([]);
+  expect(await pass(NOW + 31 * MINUTE, 1)).toEqual([]);
+  expect(await slotMove(db)).toBeNull();
+  expect((await thoughts(db)).filter(({ key }) => key.startsWith("slot-move:"))).toHaveLength(0);
 });
