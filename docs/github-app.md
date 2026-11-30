@@ -68,6 +68,8 @@ Every commit is authored and committed by the App bot. To be credited, a member 
 1. Check the consent box for public commit and pull request credit.
 2. Select **Link GitHub identity** and approve the App on GitHub.
 
+Until the GitHub App is configured on the server, the section shows that prerequisite and **Refresh attribution** instead of the consent box.
+
 When that member delegates an issue, each commit of the run carries one `Co-authored-by: <name> <id+login@users.noreply.github.com>` trailer with their GitHub noreply address, and the pull request body credits their GitHub login. Paws reads the stored link at run start and makes no Linear or GitHub request for it. A member who has not linked, or who revoked the link with **Revoke attribution consent**, gets no trailer, and the run starts without waiting. The runner refuses a candidate whose new commits are not authored by the App bot or whose trailers differ from the run's credit.
 
 ### Open pull requests as me
