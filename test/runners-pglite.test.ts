@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { createRunnerControl } from "../src/runner-control";
 import { eq } from "drizzle-orm";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { workspaceTokenHash } from "../src/workspace";
 import {
   createRunnerEnrollmentSteps,
   enrollRunnerSteps,
@@ -568,6 +572,41 @@ describePglite((connect) => {
       return yield* q.all(q.orm.select().from(q.t.runnerCertificate));
     });
     expect(successors).toHaveLength(2);
+  });
+
+  test("enroll leaves the certificate request check to the authority that issues", async () => {
+    const db = await open();
+    await db.run((q) => insertRunnerSteps(q, "box"));
+    await db.transaction((q) =>
+      insertEnrollmentStepsWith(q, "pending", workspaceTokenHash("pending-token")),
+    );
+    const certificateRoot = mkdtempSync(join(tmpdir(), "paws-enroll-"));
+    const requests: string[] = [];
+    try {
+      const control = createRunnerControl({
+        store: db,
+        certificateRoot,
+        disconnect() {},
+        now: () => NOW,
+        authority: {
+          certificate: "authority",
+          fingerprint: "authority",
+          async issue(csr) {
+            requests.push(csr);
+            return certificate("pending-certificate");
+          },
+        },
+      });
+      const enrolled = await control.enroll({
+        token: "pending-token",
+        name: "laptop",
+        csr: "checked by the authority",
+      });
+      expect(enrolled.status).toBe("approved");
+      expect(requests).toEqual(["checked by the authority"]);
+    } finally {
+      rmSync(certificateRoot, { recursive: true, force: true });
+    }
   });
 
   test("a certificate identifies its runner until it is renewed, expired or its owner leaves", async () => {

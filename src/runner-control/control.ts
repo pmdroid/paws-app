@@ -40,7 +40,7 @@ import {
 import { journalCaught } from "../journal";
 import { realpathSync } from "node:fs";
 import { agentCatalogPackagesSteps } from "../agent-catalog";
-import { validateRunnerRequest, type RunnerAuthority, type RunnerPeer } from "../runner-identity";
+import type { RunnerAuthority, RunnerPeer } from "../runner-identity";
 import { releaseVersionFromPath } from "../runner-protocol";
 
 export function createRunnerControl(options: {
@@ -152,7 +152,6 @@ export function createRunnerControl(options: {
       const tokenHash = workspaceTokenHash(input.token);
       if (!(await store.run((q) => findRunnerEnrollmentSteps(q, tokenHash, now()))))
         throw new RunnerEnrollmentDenied();
-      await validateRunnerRequest(options.certificateRoot, input.csr);
       const certificate = await options.authority.issue(input.csr, undefined, now());
       const at = now();
       const runnerId = workspaceId(at);
