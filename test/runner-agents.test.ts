@@ -27,7 +27,7 @@ test("the runner installer installs the coding agents from pinned, integrity-che
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 18 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 14 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
 });
 
@@ -55,17 +55,4 @@ test("agents.json pins the same agent versions as package.json and lists every p
     expect(paths("codex")).toContain(`@openai/codex-linux-${arch}`);
     expect(paths("grok")).toContain(`@xai-official/grok-linux-${arch}`);
   }
-  expect(manifest.grokUnified).toEqual({
-    version: "2.0.5",
-    platforms: {
-      "linux-aarch64": {
-        url: "https://x.ai/cli/unified/agent-host-2.0.5-linux-aarch64",
-        sha256: "fdc7bff16a6cef5dc32b50a7ebc1782e73ea517da454e82824dec662fa1fd1c7",
-      },
-      "linux-x86_64": {
-        url: "https://x.ai/cli/unified/agent-host-2.0.5-linux-x86_64",
-        sha256: "a30d00ee202ce85640422476fd5470289c66ed13f728c8aa298a30e45553100e",
-      },
-    },
-  });
 });

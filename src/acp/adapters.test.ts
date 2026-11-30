@@ -33,21 +33,6 @@ test("grok adapter args never auto-approve", () => {
   expect(command.args).toEqual(["--no-auto-update", "agent", "stdio"]);
 });
 
-test("a runner's grok turns start the npm build's launcher, not the unified build beside it", () => {
-  const base = mkdtempSync(join(tmpdir(), "paws-runner-base-"));
-  const release = join(base, "releases", "1.2.3");
-  mkdirSync(join(release, "node_modules"), { recursive: true });
-  mkdirSync(join(base, "bin"), { recursive: true });
-  mkdirSync(join(base, "agents", "grok-unified", "2.0.5"), { recursive: true });
-  writeFileSync(join(base, "bin", "grok"), "#!/bin/sh\n");
-  writeFileSync(join(base, "agents", "grok-unified", "2.0.5", "agent-host"), "#!/bin/sh\n");
-  expect(resolveGrokCommand(release, base)).toEqual({
-    command: join(base, "bin", "grok"),
-    args: ["--no-auto-update", "agent", "stdio"],
-    error: null,
-  });
-});
-
 test("a missing pinned grok says to run bun install", () => {
   const missing = resolveGrokCommand(mkdtempSync(join(tmpdir(), "paws-no-grok-")));
   expect(missing.error).toContain("node_modules/.bin/grok");

@@ -19,7 +19,6 @@ import tarfile
 import tempfile
 import threading
 import unittest
-import urllib.error
 from unittest import mock
 from types import SimpleNamespace
 
@@ -534,33 +533,6 @@ def integrity(content):
     return "sha512-" + base64.b64encode(hashlib.sha512(content).digest()).decode()
 
 
-def fake_agent_host(version):
-    return f"#!/bin/sh\necho 'grok {version} [unified]'\n".encode()
-
-
-def grok_unified_pin(version, content=None):
-    digest = hashlib.sha256(content or fake_agent_host(version)).hexdigest()
-    return {"version": version, "platforms": {name: {"url": f"{release.GROK_UNIFIED_FEEDS[0]}/agent-host-{version}-{name}", "sha256": digest} for name in release.GROK_UNIFIED_PLATFORMS}}
-
-
-class FakeFeed:
-    def __init__(self):
-        self.objects = {}
-        self.requests = []
-
-    def publish(self, version, content=None):
-        for feed in release.GROK_UNIFIED_FEEDS:
-            for name in release.GROK_UNIFIED_PLATFORMS:
-                self.objects[f"{feed}/agent-host-{version}-{name}"] = content or fake_agent_host(version)
-
-    def __call__(self, url, timeout):
-        self.requests.append(url)
-        content = self.objects.get(url)
-        if content is None or isinstance(content, Exception):
-            raise content or urllib.error.URLError(f"{url}: 404")
-        return io.BytesIO(content)
-
-
 class FakeRegistry:
     """npm registry on 127.0.0.1 serving packuments and tarballs; `served` can be swapped to tamper a tarball."""
 
@@ -628,7 +600,7 @@ class AgentInstallation(unittest.TestCase):
                 workspace = cls.root / f"lock-{agent}-{version}"
                 workspace.mkdir()
                 agents[agent] = generator.agent_entry(BUN, agent, version, workspace, registry=cls.registry.url)
-            cls.manifests[version] = json.dumps({"format": 1, "agents": agents, "grokUnified": grok_unified_pin(version)}, indent=2)
+            cls.manifests[version] = json.dumps({"format": 1, "agents": agents}, indent=2)
         cls.original = dict(cls.registry.served)
 
     @classmethod
@@ -647,10 +619,6 @@ class AgentInstallation(unittest.TestCase):
         self.installer.root_directory = lambda path, mode=0o755: path.mkdir(parents=True, exist_ok=True)
         self.installer.STATE = self.work / "state"
         self.installer.STATE.mkdir(mode=0o700)
-        self.feed = FakeFeed()
-        for version in ("1.0.0", "2.0.0"):
-            self.feed.publish(version)
-        self.installer.open_feed = self.feed
 
     def manifest(self, version):
         return release.parse_agent_manifest(self.manifests[version])
@@ -745,11 +713,6 @@ class AgentInstallation(unittest.TestCase):
             lambda manifest: manifest["agents"]["grok"]["lockfile"].__setitem__("trustedDependencies", ["@xai-official/grok"]),
             lambda manifest: manifest["agents"]["claude"].__setitem__("version", "2.0.0"),
             lambda manifest: manifest["agents"].pop("grok"),
-            lambda manifest: manifest.pop("grokUnified"),
-            lambda manifest: manifest["grokUnified"]["platforms"].pop("linux-aarch64"),
-            lambda manifest: manifest["grokUnified"]["platforms"]["linux-x86_64"].update(url="https://example.com/agent-host-1.0.0-linux-x86_64"),
-            lambda manifest: manifest["grokUnified"]["platforms"]["linux-x86_64"].update(sha256="A" * 64),
-            lambda manifest: manifest["grokUnified"].update(version="2.0.0"),
         )
         for index, change in enumerate(changes):
             with self.subTest(index=index):
@@ -810,58 +773,6 @@ class AgentInstallation(unittest.TestCase):
         self.assertEqual(statuses["claude"], {"version": "2.0.0", "status": "kept"})
         for agent in ("claude", "codex", "grok"):
             self.assertEqual(self.current(agent), "2.0.0")
-
-    def test_the_unified_grok_build_installs_under_its_own_versioned_path_beside_the_npm_grok(self):
-        self.install("1.0.0")
-        self.installer.activate_agents(self.manifest("1.0.0"), self.base)
-        folder = self.base / "agents/grok-unified"
-        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["1.0.0"])
-        binary = folder / "1.0.0/agent-host"
-        self.assertEqual(binary.read_bytes(), fake_agent_host("1.0.0"))
-        self.assertEqual(stat.S_IMODE(binary.stat().st_mode), 0o755)
-        self.assertEqual(sorted(path.name for path in (folder / "1.0.0").iterdir()), ["agent-host"])
-        self.assertEqual(self.feed.requests, [f"{release.GROK_UNIFIED_FEEDS[0]}/agent-host-1.0.0-linux-{TRIPLE}"])
-        self.assertEqual(self.current("grok"), "1.0.0")
-        self.assertTrue((self.base / "agents/grok/1.0.0/node_modules/@xai-official/grok/bin/grok").is_file())
-        self.assertFalse((self.base / "bin/agent-host").exists() or (self.base / "bin/agent").exists())
-        self.assertEqual(list(self.base.rglob("config.toml")), [])
-        process, answer = self.session("grok", "--no-auto-update", "agent", "stdio")
-        self.assertEqual(answer["result"]["name"], "grok")
-        self.assertEqual(answer["result"]["argv"], ["--no-auto-update", "agent", "stdio"])
-        self.finish(process)
-
-    def test_the_unified_grok_build_falls_back_to_the_storage_feed(self):
-        primary = f"{release.GROK_UNIFIED_FEEDS[0]}/agent-host-1.0.0-linux-{TRIPLE}"
-        self.feed.objects[primary] = urllib.error.URLError("unreachable")
-        self.install("1.0.0")
-        self.assertEqual(self.feed.requests, [primary, f"{release.GROK_UNIFIED_FEEDS[1]}/agent-host-1.0.0-linux-{TRIPLE}"])
-        self.assertEqual((self.base / "agents/grok-unified/1.0.0/agent-host").read_bytes(), fake_agent_host("1.0.0"))
-
-    def test_a_unified_grok_build_whose_sha256_does_not_match_is_refused_before_it_is_put_in_place(self):
-        self.install("1.0.0")
-        self.feed.publish("2.0.0", b"tampered agent-host")
-        with self.assertRaisesRegex(self.installer.AgentInstallError, r"Coding agent grok-unified 2\.0\.0 was not installed: .*sha256 [0-9a-f]{64}, not the pinned") as raised:
-            self.install("2.0.0")
-        self.assertEqual(raised.exception.agent, "grok-unified")
-        self.assertEqual(sorted(path.name for path in (self.base / "agents/grok-unified").iterdir()), ["1.0.0"])
-        self.feed.objects = {}
-        with self.assertRaisesRegex(self.installer.AgentInstallError, "could not download agent-host-2.0.0"):
-            self.install("2.0.0")
-        self.assertEqual(sorted(path.name for path in (self.base / "agents/grok-unified").iterdir()), ["1.0.0"])
-
-    def test_the_manifest_writer_pins_the_sha256_the_unified_feed_publishes(self):
-        digest = hashlib.sha256(b"agent-host").hexdigest()
-        requested = []
-        def opener(url, timeout):
-            requested.append(url)
-            if url.startswith(release.GROK_UNIFIED_FEEDS[0]) and url.endswith("x86_64.sha256"):
-                raise urllib.error.URLError("unreachable")
-            return io.BytesIO(f"{digest}  {url.rsplit('/', 1)[1].removesuffix('.sha256')}\n".encode())
-        entry = release.grok_unified_entry("2.0.5", opener)
-        self.assertEqual(entry, {"version": "2.0.5", "platforms": {name: {"url": f"https://x.ai/cli/unified/agent-host-2.0.5-{name}", "sha256": digest} for name in ("linux-aarch64", "linux-x86_64")}})
-        self.assertEqual(requested, ["https://x.ai/cli/unified/agent-host-2.0.5-linux-aarch64.sha256", "https://x.ai/cli/unified/agent-host-2.0.5-linux-x86_64.sha256", "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/agent-host-2.0.5-linux-x86_64.sha256"])
-        with self.assertRaisesRegex(ValueError, "not a sha256 line"):
-            release.grok_unified_entry("2.0.5", lambda url, timeout: io.BytesIO(f"{digest}  agent-host-2.0.4-linux-aarch64\n".encode()))
 
     def test_newer_compares_exact_versions(self):
         self.assertTrue(self.installer.newer("0.99.1", "0.88.0"))
