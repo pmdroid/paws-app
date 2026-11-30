@@ -1,5 +1,6 @@
 import { isTransient } from "../core";
 import type { GitHubApp, InstallationToken, MintTokenInput } from "./app";
+import { rememberInstallationToken } from "./call-metrics";
 import { signAppJwt } from "./jwt";
 import {
   ACTIONS_RERUN_PERMISSIONS,
@@ -92,7 +93,9 @@ export async function mintInstallationToken(input: {
     if (response.status !== 201) grantedOptional.delete(input.installationId);
   }
   if (response.status !== 201) throw mintFailure(response);
-  return assertScopedToken(response.body, input.owner, input.repo, now, input.access);
+  const minted = assertScopedToken(response.body, input.owner, input.repo, now, input.access);
+  rememberInstallationToken(minted.token, input.installationId, minted.expiresAt.getTime());
+  return minted;
 }
 
 function mintFailure(response: GitHubResponse): GitHubTokenError {

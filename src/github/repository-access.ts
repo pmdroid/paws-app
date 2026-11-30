@@ -1,7 +1,7 @@
 import { GitHubHttpError } from "./types";
 import type { FetchLike } from "./client";
 import { defaultRecorder, type MetricsRecorder } from "../metrics";
-import { observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
+import { githubCallerFor, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
 
 type RepositoryAccessOptions = {
   owner: string;
@@ -28,6 +28,7 @@ async function checkRepositoryAccess(
   options.signal.throwIfAborted();
   const metrics = options.metrics ?? defaultRecorder;
   const started = performance.now();
+  const call = { caller: githubCallerFor("/repos"), token: options.token };
   const response = await (options.fetch ?? fetch)(
     `https://api.github.com/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}`,
     {
@@ -40,13 +41,13 @@ async function checkRepositoryAccess(
       redirect: "error",
     },
   ).catch((error: unknown) => {
-    if (!options.signal.aborted) observeGitHubCall(metrics, "repos", started, null, false);
+    if (!options.signal.aborted) observeGitHubCall(metrics, call, started, null, false);
     throw error;
   });
-  observeGitHubRemaining(metrics, response.headers);
+  observeGitHubRemaining(metrics, response.headers, options.token);
   observeGitHubCall(
     metrics,
-    "repos",
+    call,
     started,
     response.status,
     response.status === 429 ||

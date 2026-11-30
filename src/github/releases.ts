@@ -1,4 +1,5 @@
 import { acquireOperationToken } from "./auth/provider";
+import { githubCaller } from "./call-metrics";
 import { repositoryGet } from "./compare";
 import type { GitHubGitRepository } from "./git-reader";
 
@@ -19,7 +20,8 @@ export function createRunnerReleaseLookup(
   locate: (repository: string) => GitHubGitRepository | null,
 ): RunnerReleaseLookup {
   const contains = new Map<string, boolean>();
-  return async (name, mergeSha, signal) => {
+  return (name, mergeSha, signal) => githubCaller("release", () => lookup(name, mergeSha, signal));
+  async function lookup(name: string, mergeSha: string, signal?: AbortSignal) {
     const repository = locate(name);
     if (!repository) return null;
     const get = repositoryGet({
@@ -49,7 +51,7 @@ export function createRunnerReleaseLookup(
       if (inside && (found === null || order(tag) < order(found))) found = tag;
     }
     return found;
-  };
+  }
 }
 
 export function createFakeRunnerReleases() {
