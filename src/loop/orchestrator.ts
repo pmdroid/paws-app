@@ -5238,12 +5238,13 @@ export class Orchestrator {
     if (runner)
       deps.agentRunner = async (options) => {
         await assertCurrent();
-        if (options.role === "reviewer") this.reviewerStarts.set(item.id, this.now());
         const result = await runner({
           ...options,
           checkoutExclusions,
           ...(networkGit && options.role === "implementer" ? { networkGit } : {}),
         });
+        if (options.role === "reviewer" && (result.identity || result.sessionId))
+          this.reviewerStarts.set(item.id, this.now());
         await assertCurrent();
         return result;
       };
@@ -5909,7 +5910,8 @@ export class Orchestrator {
     const wait = REVIEWER_WAITS.find((code) => codes.includes(code))!;
     const since = (job.payload as Record<string, unknown>).verificationWaitSince;
     const waited = typeof since === "number" && this.now() - since >= RUNNER_CAPACITY_WAIT_MS;
-    if (waited && codes.some((code) => code === "no_free_capacity" || code.startsWith("account")))
+    const full = codes.some((code) => code === "no_free_capacity" || code.startsWith("account"));
+    if (full && (await this.store.run((q) => runnerHoldsRunWorkSteps(q, runId, this.now()))))
       return null;
     if (wait !== "model_not_offered" || !unoffered || !waited) return wait;
     const choices = (await this.reviewerModelConflict(item, runId, true))!;
