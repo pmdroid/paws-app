@@ -553,6 +553,22 @@ test("answering Retry on another runner after an overloaded check timeout moves 
   expect(onB.restoreSession?.generation).toBe(sealed!.generation);
 });
 
+test("a run moved after waiting for a slot on its pinned runner takes its next turn on another runner", async () => {
+  const { runners } = context;
+  const { onA, onB, sealed } = await context.move({
+    async change() {
+      await context.work.heartbeat(runners.a);
+      await exec(
+        sql`INSERT INTO runner_slot_move(item_id,run_id,from_runner_id,moved_at)
+          SELECT item_id, id, ${runners.a}, 0 FROM run
+          WHERE status='active' AND id IN (SELECT run_id FROM runner_work)`,
+      );
+    },
+  });
+  expect([onA.runnerId, onB.runnerId]).toEqual([runners.a, runners.b]);
+  expect(onB.restoreSession?.generation).toBe(sealed!.generation);
+});
+
 test("a moved Codex run restores its rollout", async () => {
   const { onB, sealed, notices } = await context.move({
     agent: "codex",

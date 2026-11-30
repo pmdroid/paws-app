@@ -43,6 +43,9 @@ import {
   saveItemHoldsSteps,
   saveQueuePositionsSteps,
   savePinnedSlotsSteps,
+  pinnedHoldsSteps,
+  runnerSlotMoveSteps,
+  saveRunnerSlotMoveSteps,
   type Db,
   noRunnerOffersLine,
   quotaCooldownLine,
@@ -73,6 +76,8 @@ import {
 const TICK = JOB_KIND.schedulerTick;
 const RUNNER_SEEN_MS = 60_000;
 const CLOSEOUT_SLOT_WAIT_MS = 30 * 60_000;
+const SLOT_MOVE_WAIT_MS = 30 * 60_000;
+const SLOT_MOVE_EVERY_MS = 60 * 60_000;
 const SKIP_JOURNAL_MS = 60 * 60_000;
 const skipJournaled = new WeakMap<Db, Map<string, number>>();
 type Item = SchedulerItem;
@@ -819,6 +824,48 @@ async function admit(
         (item.state === "queued" && held.some((entry) => entry.itemId === item.id))
       )
         running.set(item.turn, (running.get(item.turn) ?? 0) + 1);
+    const moves: string[] = [];
+    const pinnedHolds = slots && options.itemRunners ? yield* pinnedHoldsSteps(q) : null;
+    for (const item of candidates) {
+      const hold = pinnedHolds?.get(item.id);
+      const runId = item.currentRunId;
+      if (!hold?.runnerId || hold.since === null || now - hold.since < SLOT_MOVE_WAIT_MS) continue;
+      if (!runId || item.mergeAt !== null || held.some((entry) => entry.itemId === item.id))
+        continue;
+      const verdicts = yield* verdictsFor(item.id);
+      if (verdicts?.pinnedRunnerId !== hold.runnerId || (yield* openRunner(item.id)) !== null)
+        continue;
+      const previous = yield* runnerSlotMoveSteps(q, item.id);
+      if (previous && now - previous.movedAt < SLOT_MOVE_EVERY_MS) continue;
+      const move = { runId, fromRunnerId: hold.runnerId, movedAt: now };
+      yield* saveRunnerSlotMoveSteps(q, item.id, move);
+      answers.delete(item.id);
+      const to = yield* openRunner(item.id);
+      const target = to ? (yield* verdictsFor(item.id))?.runners.find((r) => r.id === to) : null;
+      if (!target) {
+        yield* saveRunnerSlotMoveSteps(q, item.id, previous);
+        answers.set(item.id, verdicts);
+        continue;
+      }
+      const from = verdicts.runners.find((r) => r.id === hold.runnerId)?.name ?? hold.runnerId;
+      const minutes = Math.floor((now - hold.since) / 60_000);
+      moves.push(
+        `moved ${item.identifier ?? item.id} from ${from} to ${target.name} after ${minutes} minutes waiting for a slot`,
+      );
+      if (item.sessionId)
+        yield* enqueueOutboxOnceSteps(q, {
+          target: "linear",
+          op: "activity",
+          orderingKey: item.sessionId,
+          idempotencyKey: `slot-move:${item.id}:${now}`,
+          payload: {
+            sessionId: item.sessionId,
+            kind: "thought",
+            body: `Moving this work from ${from} to ${target.name}: it waited ${minutes} minutes for a free slot on ${from}. The next turn continues on ${target.name} from its last checkpoint.`,
+          },
+          now,
+        });
+    }
     const cap = options.ownerCap ?? null;
     const waiters: Item[] = [];
     for (const item of candidates) {
@@ -1101,6 +1148,7 @@ async function admit(
       waiting: waiting.map(({ item }) => item.id),
       setup: [...setup],
       changes,
+      moves,
       hostRefusals: hostRefusals(verdicts),
       skips,
     };
@@ -1113,6 +1161,7 @@ async function admit(
     journal(`overlap_waiter_skipped ${pair} waiter_reason=${reason}`);
   }
   for (const [pair, at] of journaled) if (at <= now - SKIP_JOURNAL_MS) journaled.delete(pair);
+  for (const line of result.moves) journal(line);
   if (result.armed) emitJobReady(store);
   if (options.log) for (const line of result.changes) options.log(line);
   await options.onWaiting?.(result.waiting);

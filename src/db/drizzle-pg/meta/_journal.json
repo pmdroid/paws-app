@@ -470,6 +470,13 @@
       "when": 1796002502639,
       "tag": "0066_runner_host_upgrading_to",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796012585883,
+      "tag": "0067_runner_slot_move",
+      "breakpoints": true
     }
   ]
 }
