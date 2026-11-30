@@ -168,7 +168,7 @@ export async function probeRunnerOrchestration(
       mainSha?: string;
     }[] = [];
     const checkedHeads: string[] = [];
-    const witnessCalls = 0;
+    let witnessCalls = 0;
     const appChecks: { currentRunId: string | null; checkpoint: unknown }[] = [];
     let implementationCount = 0;
     let reverifying = false;
@@ -517,6 +517,7 @@ export async function probeRunnerOrchestration(
           }
         : {}),
       launch() {
+        witnessCalls++;
         return { command: "/forbidden-local-agent", args: [] };
       },
       remoteExecution: {
