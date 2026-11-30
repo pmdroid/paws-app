@@ -43,6 +43,7 @@ import {
   broadTestSelection,
   failedTestsText,
   fittedTests,
+  missingDir,
   runTestCheck,
   scrubFailures,
   storedFailedTests,
@@ -213,6 +214,7 @@ type Listed = {
   matched: string[];
   evidence?: ResolvedEvidence;
   select?: TestSelect;
+  dir?: string;
 };
 
 type Prepared =
@@ -1099,8 +1101,9 @@ async function execute(
     (options.focus?.since !== undefined && options.focus.policyDigest === policyDigest
       ? options.focus.head
       : base) ?? "";
+  const missing = missingDir(workspace, item.dir, progress.head);
   const tests =
-    item.select !== undefined && before.ok
+    item.select !== undefined && before.ok && missing === undefined
       ? await runTestCheck({
           item: {
             ...item,
@@ -1121,13 +1124,20 @@ async function execute(
     tests?.results.at(-1) ??
     (tests !== undefined
       ? { ...NOT_STARTED, timedOut: tests.problem === undefined }
-      : await spawnIn(workspace, argv, timeoutSeconds));
+      : missing !== undefined
+        ? { ...NOT_STARTED, output: missing, full: missing }
+        : await spawnIn(
+            item.dir === undefined ? workspace : join(workspace, item.dir),
+            argv,
+            timeoutSeconds,
+          ));
   const code = tests && !tests.ok && result.code === 0 ? 1 : result.code;
   const failedTests = scrubFailures(tests?.failures ?? [], (text) =>
     scrubText(text, credentialSecrets()),
   );
-  const reported: FailedTest[] = tests?.problem
-    ? [{ message: tests.problem, kind: "error" }, ...failedTests]
+  const refused = tests?.problem ?? missing;
+  const reported: FailedTest[] = refused
+    ? [{ message: refused, kind: "error" }, ...failedTests]
     : failedTests;
   const after = await git(workspace, ["rev-parse", "HEAD"], commandEnv());
   const cleanAfter = await clean(workspace);
@@ -1403,6 +1413,7 @@ function describeItem(item: ResolvedSetup | ResolvedRequirement, paths: readonly
     exec: item.exec,
     timeoutSeconds: item.timeoutSeconds,
     ...("select" in item && item.select !== undefined ? { select: item.select } : {}),
+    ...("dir" in item && item.dir !== undefined ? { dir: item.dir } : {}),
     differentModel: false,
     ...(item.paths !== undefined ? { paths: item.paths } : {}),
     ...(item.except !== undefined ? { except: item.except } : {}),

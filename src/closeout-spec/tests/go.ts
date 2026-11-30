@@ -84,7 +84,7 @@ function invocation(
       ? { mode: "selected", targets: packages, reasons }
       : { mode: "full", reasons },
     invocations: [
-      { cwd: context.cwd, argv: ["sh", "-c", TEE, "sh", report, go, verb, "-json", ...args] },
+      { cwd: context.dir, argv: ["sh", "-c", TEE, "sh", report, go, verb, "-json", ...args] },
     ],
     report: { kind: "go-json", path: report },
   };

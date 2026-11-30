@@ -7,7 +7,7 @@
   "files": {
     "decision.schema.json": "f6db18d3e20add29b078615277517dd124f9d380ac5f2da4c20e2084f2549ea1",
     "evidence.schema.json": "4930ac747f9bc042eac55244af171b26978aee7dfe4e3d9df79bc85149bd7bdb",
-    "policy.schema.json": "b59916d098f4115fede98bccfd89d29edd4f89c70ed5f74c63af42ad538df49d"
+    "policy.schema.json": "02f846b4050e55da527b484f97e4fffd2fb745e9597b0459ef65454807fd7290"
   },
   "pawsExtensions": [
     "retry.attempts_per_check",
@@ -19,6 +19,7 @@
     "rerun",
     "since",
     "select",
+    "dir",
     "preview",
     "turn",
     "carried"

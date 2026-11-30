@@ -27,10 +27,11 @@ function selected(report: string | undefined, extra: Partial<TestPlan> = {}): Pl
   };
 }
 
-async function check(plan: Planner, code = 0) {
+async function check(plan: Planner, code = 0, dir?: string, full = CLEAN) {
   const reportRoot = mkdtempSync(join(tmpdir(), "paws-tests-core-"));
   roots.push(reportRoot);
   const ran: string[][] = [];
+  const cwds: string[] = [];
   const dirs: string[] = [];
   const result = await runTestCheck({
     item: {
@@ -40,6 +41,7 @@ async function check(plan: Planner, code = 0) {
       exec: ["bun", "test"],
       timeoutSeconds: 60,
       select: { runner: "bun" },
+      ...(dir ? { dir } : {}),
     },
     cwd: "/repo",
     base: "a".repeat(40),
@@ -49,13 +51,17 @@ async function check(plan: Planner, code = 0) {
     adapter: {
       plan: (context) => (dirs.push(context.reportDir), plan(context.reportDir)),
       full: (context) => ({
-        ...selected(CLEAN)(context.reportDir),
-        invocations: [{ cwd: "/", argv: ["full"] }],
+        ...selected(full)(context.reportDir),
+        invocations: [{ cwd: context.dir, argv: ["full"] }],
       }),
     },
-    execute: async (invocation) => (ran.push(invocation.argv), { code, timedOut: false }),
+    execute: async (invocation) => (
+      ran.push(invocation.argv),
+      cwds.push(invocation.cwd),
+      { code, timedOut: false }
+    ),
   });
-  return { result, ran, dirs };
+  return { result, ran, cwds, dirs };
 }
 
 test("a selected plan runs only its invocations and a clean report with exit 0 passes", async () => {
@@ -86,6 +92,19 @@ test("a missing, unparseable, failing or empty report and a nonzero exit fail", 
   expect((await result(selected("<testsuites />", { intentionallyEmpty: true }))).ok).toBe(true);
   const none = selected(undefined, { report: { kind: "none" } });
   expect([(await result(none)).ok, (await result(none, 2)).ok]).toEqual([true, false]);
+});
+
+test("select with dir runs the full suite in dir and names failed files from the root", async () => {
+  const failing = `<testsuites><testsuite file="pkg/a_test.go"><testcase name="adds"><failure message="no" /></testcase></testsuite></testsuites>`;
+  const { result, ran, cwds, dirs } = await check(selected(CLEAN), 1, "apps/x", failing);
+  expect([ran, cwds, dirs]).toEqual([[["full"]], ["/repo/apps/x"], []]);
+  expect(result.selection).toEqual({
+    mode: "full",
+    reasons: ["select with dir runs the full suite for runner bun"],
+  });
+  expect(result.failures).toMatchObject([{ file: "apps/x/pkg/a_test.go", name: "adds" }]);
+  const root = (await check(selected(failing), 1)).result.failures;
+  expect(root).toMatchObject([{ file: "pkg/a_test.go" }]);
 });
 
 test("JUnit parsing refuses DTDs, counts suite errors and caps the list for the agent", () => {

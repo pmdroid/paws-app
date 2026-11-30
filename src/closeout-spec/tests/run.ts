@@ -1,7 +1,7 @@
 import { journalCaught } from "../../journal";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { readAt, snapshotAt, testChanges } from "./git";
 import { MAX_GO_REPORT_BYTES, parseGoJson } from "./go-json";
 import { MAX_REPORT_BYTES, parseJunit } from "./junit";
@@ -44,6 +44,7 @@ export async function runTestCheck<R extends TestExecuted>(input: {
     const context: TestContext = {
       item,
       cwd,
+      dir: item.dir === undefined ? cwd : join(cwd, item.dir),
       base,
       head,
       reportDir,
@@ -55,7 +56,7 @@ export async function runTestCheck<R extends TestExecuted>(input: {
       snapshot: (commit, read) => snapshotAt(cwd, commit, env, read),
     };
     const adapter = input.adapter ?? adapterFor(item.select.runner);
-    const plan = await planOf(adapter, context);
+    const plan = item.dir === undefined ? await planOf(adapter, context) : inDir(adapter, context);
     if (plan.problem !== undefined) {
       return {
         ok: false,
@@ -76,7 +77,7 @@ export async function runTestCheck<R extends TestExecuted>(input: {
         break;
       }
     }
-    const read = ran ? readReport(plan) : { failures: [] };
+    const read = ran ? underDir(readReport(plan), plan, item.dir) : { failures: [] };
     const ok =
       ran &&
       results.every((result) => result.code === 0) &&
@@ -98,9 +99,11 @@ export async function planTestSelection(
   input: Pick<TestContext, "item" | "cwd" | "base" | "head" | "env">,
 ): Promise<TestSelection | null> {
   const { cwd, base, head, env } = input;
+  if (input.item.dir !== undefined) return { mode: "full", reasons: [dirReason(input.item)] };
   try {
     const plan = await adapterFor(input.item.select.runner).plan({
       ...input,
+      dir: cwd,
       reportDir: tmpdir(),
       deadline: Date.now() + input.item.timeoutSeconds * 1000,
       changes: () => testChanges(cwd, base, head, env),
@@ -113,6 +116,12 @@ export async function planTestSelection(
     journalCaught(error, "tests.planTestSelection", input.item.id);
     return null;
   }
+}
+
+export function missingDir(checkout: string, dir: string | undefined, head: string) {
+  if (dir === undefined || statSync(join(checkout, dir), { throwIfNoEntry: false })?.isDirectory())
+    return undefined;
+  return `dir ${dir} does not exist at ${head}`;
 }
 
 const BROAD_TEST_FILES = 120;
@@ -139,6 +148,31 @@ async function planOf(adapter: TestAdapter, context: TestContext): Promise<TestP
       selection: { mode: "full", reasons: [...plan.selection.reasons, `planning failed: ${why}`] },
     };
   }
+}
+
+function dirReason(item: SelectedCommand): string {
+  return `select with dir runs the full suite for runner ${item.select.runner}`;
+}
+
+function inDir(adapter: TestAdapter, context: TestContext): TestPlan {
+  return {
+    ...adapter.full(context),
+    selection: { mode: "full", reasons: [dirReason(context.item)] },
+  };
+}
+
+function underDir(
+  read: { failures: FailedTest[]; problem?: string },
+  plan: TestPlan,
+  dir: string | undefined,
+): { failures: FailedTest[]; problem?: string } {
+  if (dir === undefined || plan.report.kind !== "junit") return read;
+  const failures = read.failures.map((failure) =>
+    failure.file === undefined || failure.file.startsWith("/")
+      ? failure
+      : { ...failure, file: posix.join(dir, failure.file) },
+  );
+  return { ...read, failures };
 }
 
 function readReport(plan: TestPlan): { failures: FailedTest[]; problem?: string } {

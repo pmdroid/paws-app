@@ -100,6 +100,7 @@ export type PolicyCommand = {
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
+  dir?: string;
 };
 
 export type { FailedTest } from "./tests/types";
@@ -292,6 +293,7 @@ export type ResolvedCommand = {
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
+  dir?: string;
 };
 
 /** Resolved review, in canonical form. `independence` has both flags. */

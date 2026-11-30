@@ -118,3 +118,18 @@ describe("recheck digest", () => {
     expect(markedCheck.recheck).not.toBe(before.recheck);
   });
 });
+
+describe("command dir", () => {
+  test("keeps a normalized path inside the repository and refuses anything else", () => {
+    const loaded = loadMemoryPolicy(policyWith(command("test", "    dir: apps/x\n")));
+    expect(loaded.ok && !loaded.absent && loaded.policy.items[0]).toMatchObject({ dir: "apps/x" });
+    for (const dir of ["../x", "/x", ".", "apps/x/", "apps/../x", "apps//x", "./apps"]) {
+      expect(
+        parsePolicy(`specVersion: "0.1"\nitems:\n${command("test", `    dir: "${dir}"\n`)}`),
+      ).toEqual({
+        ok: false,
+        message: `item test: dir ${dir} must be a normalized path inside the repository, such as apps/web`,
+      });
+    }
+  });
+});
