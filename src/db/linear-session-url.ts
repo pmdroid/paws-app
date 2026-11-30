@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 function sessionUrl(q: Q, payload: SQL): { url: SQL<string | null>; present: SQL } {
   const json = sql`COALESCE(NULLIF(${payload}->'agentSession'->'url', 'null'::jsonb),
@@ -45,13 +45,6 @@ export function* getLinearConversationSourceSteps(q: Q, sessionId: string) {
     if (row) return row.url;
   }
   return null;
-}
-
-export async function getLinearConversationSource(
-  store: Db,
-  sessionId: string,
-): Promise<string | null> {
-  return store.run((q) => getLinearConversationSourceSteps(q, sessionId));
 }
 
 export function* getLinearConversationSourcesSteps(q: Q, sessionIds: readonly string[]) {

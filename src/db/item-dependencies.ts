@@ -20,7 +20,6 @@ import {
   type WorkItemState,
 } from "../core";
 import { type Q, type Steps, type Db } from "./db";
-import type { TaskBlock } from "./task-blocks";
 
 export type DependencyItem = {
   id: string;
@@ -75,10 +74,6 @@ export function* itemSpecificationPresentSteps(q: Q, itemId: string) {
   return row?.present ?? null;
 }
 
-export async function itemSpecificationPresent(store: Db, itemId: string): Promise<number | null> {
-  return store.run((q) => itemSpecificationPresentSteps(q, itemId));
-}
-
 export function* itemSpecificationRevisionSteps(q: Q, itemId: string) {
   const { workItemSpecification } = q.t;
   const row = yield* q.one(
@@ -88,10 +83,6 @@ export function* itemSpecificationRevisionSteps(q: Q, itemId: string) {
       .where(eq(workItemSpecification.itemId, itemId)),
   );
   return row?.revision ?? null;
-}
-
-export async function itemSpecificationRevision(store: Db, itemId: string): Promise<number | null> {
-  return store.run((q) => itemSpecificationRevisionSteps(q, itemId));
 }
 
 export function* readDependencyScopeSteps(
@@ -198,13 +189,6 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
   }));
 }
 
-export async function listPresentDelegationItems(
-  store: Db,
-  delegationId: string,
-): Promise<DependencyItem[]> {
-  return store.run((q) => listPresentDelegationItemsSteps(q, delegationId));
-}
-
 function storedText(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
@@ -244,13 +228,6 @@ export function* listDependencySnapshotsSteps(q: Q, itemIds: readonly string[]) 
   );
 }
 
-export async function readDependencySnapshot(
-  store: Db,
-  itemId: string,
-): Promise<DependencySnapshot | null> {
-  return store.run((q) => readDependencySnapshotSteps(q, itemId));
-}
-
 export function* dependencySnapshotGenerationSteps(q: Q, itemId: string) {
   const { itemDependencySnapshot } = q.t;
   const row = yield* q.one(
@@ -260,13 +237,6 @@ export function* dependencySnapshotGenerationSteps(q: Q, itemId: string) {
       .where(eq(itemDependencySnapshot.itemId, itemId)),
   );
   return row?.generation;
-}
-
-export async function dependencySnapshotGeneration(
-  store: Db,
-  itemId: string,
-): Promise<number | undefined> {
-  return store.run((q) => dependencySnapshotGenerationSteps(q, itemId));
 }
 
 export function* delegationHasItemWithoutSnapshotSteps(q: Q, delegationId: string) {
@@ -334,13 +304,6 @@ export function* listBlocksOfSteps(q: Q, blockedLinearIssueIds: string[]) {
   );
 }
 
-export async function listBlocksOf(
-  store: Db,
-  blockedLinearIssueIds: string[],
-): Promise<TaskBlock[]> {
-  return store.run((q) => listBlocksOfSteps(q, blockedLinearIssueIds));
-}
-
 export function* latestIssueIdentifierSteps(q: Q, linearIssueId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
@@ -352,13 +315,6 @@ export function* latestIssueIdentifierSteps(q: Q, linearIssueId: string) {
       .limit(1),
   );
   return row?.identifier ?? undefined;
-}
-
-export async function latestIssueIdentifier(
-  store: Db,
-  linearIssueId: string,
-): Promise<string | undefined> {
-  return store.run((q) => latestIssueIdentifierSteps(q, linearIssueId));
 }
 
 type NewDependencySnapshot = {
@@ -449,13 +405,6 @@ export function* listManagedBlockerItemsSteps(
   }));
 }
 
-export async function listManagedBlockerItems(
-  store: Db,
-  input: { workspaceId: string; issueId: string; itemId: string },
-): Promise<ManagedBlockerItem[]> {
-  return store.run((q) => listManagedBlockerItemsSteps(q, input));
-}
-
 export function* listDelegationExternalEvidenceSteps(
   q: Q,
   workspaceId: string,
@@ -476,14 +425,6 @@ export function* listDelegationExternalEvidenceSteps(
       .orderBy(asc(itemDependencySnapshot.generation), asc(workItem.position), asc(workItem.id)),
   );
   return rows.map((row) => JSON.stringify(row.evidence));
-}
-
-export async function listDelegationExternalEvidence(
-  store: Db,
-  workspaceId: string,
-  delegationId: string,
-): Promise<string[]> {
-  return store.run((q) => listDelegationExternalEvidenceSteps(q, workspaceId, delegationId));
 }
 
 export function* missingSnapshotTargetsSteps(q: Q) {
@@ -545,10 +486,4 @@ export function* missingSnapshotTargetsSteps(q: Q) {
         ),
       ),
   );
-}
-
-export async function missingSnapshotTargets(
-  store: Db,
-): Promise<{ itemId: string; workspaceId: string }[]> {
-  return store.run((q) => missingSnapshotTargetsSteps(q));
 }

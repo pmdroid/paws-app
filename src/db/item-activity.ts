@@ -1,6 +1,6 @@
 import { and, eq, inArray, like, or } from "drizzle-orm";
 import { JOB_KIND } from "../core";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 import { runnerCapacityWait } from "./items";
 import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
@@ -115,14 +115,6 @@ export function* itemActivityFactsForItemsSteps(
     });
   }
   return facts;
-}
-
-export async function itemActivityFacts(
-  store: Db,
-  item: { id: string; currentRunId: string | null },
-  now: number,
-): Promise<ItemActivityFacts> {
-  return store.run((q) => itemActivityFactsSteps(q, item, now));
 }
 
 function* runnerNamesSteps(q: Q, ids: readonly string[]) {

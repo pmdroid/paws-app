@@ -63,16 +63,6 @@ export function* enqueueIssueStatusSteps(
   });
 }
 
-export async function enqueueIssueStatus(
-  store: Db,
-  item: Pick<WorkItemRecord, "id" | "linearIssueId" | "sessionKey" | "version">,
-  stateType: "completed" | "canceled",
-  now: number,
-  fence?: { delivery: "stop"; generation: number },
-): Promise<void> {
-  await store.transaction((q) => enqueueIssueStatusSteps(q, item, stateType, now, fence));
-}
-
 type LinearTaskDelegationInput = {
   itemId: string;
   issueId: string;
@@ -171,13 +161,6 @@ export function* linearSessionsForDelegatedTeamsSteps(
   return rows.map((row) => row.sessionId);
 }
 
-export async function linearSessionsForDelegatedTeams(
-  store: Db,
-  input: DelegatedTeams,
-): Promise<string[]> {
-  return store.run((q) => linearSessionsForDelegatedTeamsSteps(q, input));
-}
-
 type UndelegatedIssue = {
   organizationId: string | null;
   appUserId: string;
@@ -219,11 +202,4 @@ export function* linearSessionsForUndelegatedIssueSteps(
       .orderBy(linearSession.sessionId),
   );
   return rows.map((row) => row.sessionId);
-}
-
-export async function linearSessionsForUndelegatedIssue(
-  store: Db,
-  input: UndelegatedIssue,
-): Promise<string[]> {
-  return store.run((q) => linearSessionsForUndelegatedIssueSteps(q, input));
 }

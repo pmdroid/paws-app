@@ -40,7 +40,3 @@ export function* keepItemWaitsSteps(q: Q, itemIds: readonly string[]) {
       .where(itemIds.length === 0 ? kind : and(kind, notInArray(itemWait.itemId, [...itemIds]))),
   );
 }
-
-export async function keepItemWaits(store: Db, itemIds: readonly string[]): Promise<void> {
-  await store.run((q) => keepItemWaitsSteps(q, itemIds));
-}

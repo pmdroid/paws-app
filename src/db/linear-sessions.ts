@@ -96,13 +96,6 @@ export function* linearSessionInstallationSteps(q: Q, sessionId: string) {
   return row ?? null;
 }
 
-export async function linearSessionInstallation(
-  store: Db,
-  sessionId: string,
-): Promise<{ teamId: string | null; clientId: string | null } | null> {
-  return store.run((q) => linearSessionInstallationSteps(q, sessionId));
-}
-
 type LinearSessionInput = {
   sessionId: string;
   issueId?: string | null;
@@ -735,14 +728,6 @@ export function* releaseIdleSessionItemSteps(q: Q, itemId: string, now: number):
   );
 }
 
-export async function releaseIdleSessionItem(
-  store: Db,
-  itemId: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => releaseIdleSessionItemSteps(q, itemId, now));
-}
-
 export function* linearSessionClientIdSteps(q: Q, sessionId: string): Steps<string | null> {
   const { linearSession } = q.t;
   const row = yield* q.one(
@@ -752,10 +737,6 @@ export function* linearSessionClientIdSteps(q: Q, sessionId: string): Steps<stri
       .where(eq(linearSession.sessionId, sessionId)),
   );
   return row?.clientId ?? null;
-}
-
-export async function linearSessionClientId(store: Db, sessionId: string): Promise<string | null> {
-  return store.run((q) => linearSessionClientIdSteps(q, sessionId));
 }
 
 export function* linearSessionInWorkspaceSteps(
@@ -839,14 +820,6 @@ export function* previousIssueSessionIdsSteps(
   return rows.map((row) => row.sessionId);
 }
 
-export async function previousIssueSessionIds(
-  store: Db,
-  incomingSessionId: string,
-  issueId: string,
-): Promise<string[]> {
-  return store.run((q) => previousIssueSessionIdsSteps(q, incomingSessionId, issueId));
-}
-
 type StoppedSessionItem = { id: string; sessionKey: string; delegationId: string };
 
 export function* pausedStoppedSessionItemSteps(
@@ -891,14 +864,6 @@ export function* pausedStoppedSessionItemSteps(
   return row ? { ...row, sessionKey: row.sessionKey! } : null;
 }
 
-export async function pausedStoppedSessionItem(
-  store: Db,
-  incomingSessionId: string,
-  issueId: string,
-): Promise<StoppedSessionItem | null> {
-  return store.run((q) => pausedStoppedSessionItemSteps(q, incomingSessionId, issueId));
-}
-
 type LinearTurnKey = { sessionId: string; eventKey: string };
 
 export function* rewritePendingLinearTurnSteps(q: Q, turn: LinearTurnKey, body: string) {
@@ -917,14 +882,6 @@ export function* rewritePendingLinearTurnSteps(q: Q, turn: LinearTurnKey, body: 
   );
 }
 
-export async function rewritePendingLinearTurn(
-  store: Db,
-  turn: LinearTurnKey,
-  body: string,
-): Promise<void> {
-  await store.run((q) => rewritePendingLinearTurnSteps(q, turn, body));
-}
-
 export function* deleteCancelledLinearTurnSteps(q: Q, turn: LinearTurnKey) {
   const { linearTurn } = q.t;
   yield* q.exec(
@@ -938,10 +895,6 @@ export function* deleteCancelledLinearTurnSteps(q: Q, turn: LinearTurnKey) {
         ),
       ),
   );
-}
-
-export async function deleteCancelledLinearTurn(store: Db, turn: LinearTurnKey): Promise<void> {
-  await store.run((q) => deleteCancelledLinearTurnSteps(q, turn));
 }
 
 /** Whether Stop was recorded for a generation of this session newer than `generation`. */
@@ -960,14 +913,6 @@ export function* linearStoppedAfterSteps(q: Q, sessionId: string, generation: nu
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function linearStoppedAfter(
-  store: Db,
-  sessionId: string,
-  generation: number,
-): Promise<boolean> {
-  return store.run((q) => linearStoppedAfterSteps(q, sessionId, generation));
 }
 
 /** The newest live session on this issue while a sub-issue delegated under it has open work. */
@@ -1000,8 +945,4 @@ export function* parentIssueSessionSteps(q: Q, issueId: string) {
       .limit(1),
   );
   return row?.sessionId ?? null;
-}
-
-export async function parentIssueSession(store: Db, issueId: string): Promise<string | null> {
-  return store.run((q) => parentIssueSessionSteps(q, issueId));
 }

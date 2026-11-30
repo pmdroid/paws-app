@@ -140,14 +140,6 @@ export function* recordLinearCommentSteps(
   };
 }
 
-export async function recordLinearComment(
-  store: Db,
-  receipt: LinearCommentReceipt,
-  now: number,
-): Promise<RecordedLinearComment> {
-  return store.transaction((q) => recordLinearCommentSteps(q, receipt, now));
-}
-
 type LinearCommentOutcome = {
   state: Exclude<LinearCommentState, "received" | "queued">;
   reason?: string;
@@ -217,14 +209,6 @@ export function* queueLinearCommentSteps(
   return queued.length > 0;
 }
 
-export async function queueLinearComment(
-  store: Db,
-  commentId: string,
-  route: LinearCommentRoute,
-): Promise<boolean> {
-  return store.run((q) => queueLinearCommentSteps(q, commentId, route));
-}
-
 type LinearCommentDelivery = { via: LinearCommentVia; itemVersion: number; now: number };
 
 export function* markLinearCommentsDeliveredSteps(
@@ -247,14 +231,6 @@ export function* markLinearCommentsDeliveredSteps(
     );
 }
 
-export async function markLinearCommentsDelivered(
-  store: Db,
-  commentIds: readonly string[],
-  delivery: LinearCommentDelivery,
-): Promise<void> {
-  await store.transaction((q) => markLinearCommentsDeliveredSteps(q, commentIds, delivery));
-}
-
 export function* receivedLinearCommentsSteps(q: Q): Steps<LinearCommentRecord[]> {
   const { linearComment } = q.t;
   const rows = yield* q.all(
@@ -267,10 +243,6 @@ export function* receivedLinearCommentsSteps(q: Q): Steps<LinearCommentRecord[]>
   return rows.map(mapRow);
 }
 
-export async function receivedLinearComments(store: Db): Promise<LinearCommentRecord[]> {
-  return store.run((q) => receivedLinearCommentsSteps(q));
-}
-
 export function* pendingLinearCommentsSteps(q: Q, itemId: string): Steps<LinearCommentRecord[]> {
   const { linearComment } = q.t;
   const rows = yield* q.all(
@@ -281,13 +253,6 @@ export function* pendingLinearCommentsSteps(q: Q, itemId: string): Steps<LinearC
       .orderBy(asc(linearComment.createdAtMs), asc(linearComment.commentId)),
   );
   return rows.map(mapRow);
-}
-
-export async function pendingLinearComments(
-  store: Db,
-  itemId: string,
-): Promise<LinearCommentRecord[]> {
-  return store.run((q) => pendingLinearCommentsSteps(q, itemId));
 }
 
 export function* queuedLinearCommentItemIdsSteps(q: Q, issueId: string): Steps<string[]> {
@@ -307,10 +272,6 @@ export function* queuedLinearCommentItemIdsSteps(q: Q, issueId: string): Steps<s
   return rows.map((row) => row.itemId!);
 }
 
-export async function queuedLinearCommentItemIds(store: Db, issueId: string): Promise<string[]> {
-  return store.run((q) => queuedLinearCommentItemIdsSteps(q, issueId));
-}
-
 export function* linearCommentAuthorSteps(q: Q, commentId: string): Steps<string | null> {
   const { linearComment } = q.t;
   const row = yield* q.one(
@@ -320,10 +281,6 @@ export function* linearCommentAuthorSteps(q: Q, commentId: string): Steps<string
       .where(eq(linearComment.commentId, commentId)),
   );
   return row?.authorId ?? null;
-}
-
-export async function linearCommentAuthor(store: Db, commentId: string): Promise<string | null> {
-  return store.run((q) => linearCommentAuthorSteps(q, commentId));
 }
 
 export function* gatherLinearCommentsSteps(
@@ -430,12 +387,4 @@ export function* commentOpenedAgentSessionSteps(q: Q, issueId: string, commentId
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function commentOpenedAgentSession(
-  store: Db,
-  issueId: string,
-  commentId: string,
-): Promise<boolean> {
-  return store.run((q) => commentOpenedAgentSessionSteps(q, issueId, commentId));
 }

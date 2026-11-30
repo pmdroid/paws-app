@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 import { jsonField } from "./json-text";
 
 export function* linearSessionsForIssueContextSteps(q: Q, issueId: string) {
@@ -17,10 +17,6 @@ export function* linearSessionsForIssueContextSteps(q: Q, issueId: string) {
       ),
   );
   return rows.map((row) => row.sessionId).sort();
-}
-
-export async function linearSessionsForIssueContext(store: Db, issueId: string): Promise<string[]> {
-  return store.run((q) => linearSessionsForIssueContextSteps(q, issueId));
 }
 
 type LinearIssueContextInput = {
@@ -42,13 +38,6 @@ export function* saveLinearIssueContextSteps(q: Q, input: LinearIssueContextInpu
         setWhere: sql`excluded.observed_at >= linear_issue_context.observed_at`,
       }),
   );
-}
-
-export async function saveLinearIssueContext(
-  store: Db,
-  input: LinearIssueContextInput,
-): Promise<void> {
-  await store.run((q) => saveLinearIssueContextSteps(q, input));
 }
 
 export function* getLinearIssueContextSteps(q: Q, sessionId: string) {
@@ -76,8 +65,4 @@ export function* sessionIssueTeamNameSteps(q: Q, sessionId: string) {
       .limit(1),
   );
   return row?.name ?? null;
-}
-
-export async function sessionIssueTeamName(store: Db, sessionId: string): Promise<string | null> {
-  return store.run((q) => sessionIssueTeamNameSteps(q, sessionId));
 }
