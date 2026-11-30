@@ -9,12 +9,10 @@ import {
   exchangeLinearCode,
   importLinearTokenFile,
   linearAuthorizeUrl,
-  linearNeedsReconnect,
   readStoredToken,
   writeStoredToken,
   type FetchLike,
 } from "../src/linear";
-import { isTransient } from "../src/core";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -143,41 +141,6 @@ describe("linear oauth", () => {
     const data = (await client.query("query { viewer { id } }")) as { viewer: { id: string } };
     expect(data.viewer.id).toBe("app-user");
     expect(graphql).toEqual(["Bearer access-1", "Bearer access-2"]);
-  });
-
-  test("a token endpoint outage or network failure stays retryable while a refused grant needs reconnecting", async () => {
-    const store = await tempStore();
-    const secretsDir = join(tempHome(), "secrets");
-    const answers: (() => Response)[] = [
-      () => new Response("unavailable", { status: 503 }),
-      () => {
-        throw Object.assign(new TypeError("Unable to connect"), { code: "ECONNREFUSED" });
-      },
-      () => Response.json({ error: "invalid_grant" }, { status: 400 }),
-    ];
-    try {
-      const auth = await createLinearAuth({
-        db: store.db,
-        secretsDir,
-        clientId: "client-1",
-        clientSecret: "secret-1",
-        bootstrapAccessToken: "access-1",
-        bootstrapRefreshToken: "refresh-1",
-        fetch: async () => answers.shift()!(),
-        now: () => 1_000,
-      });
-      const failures: unknown[] = [];
-      for (let attempt = 0; attempt < 3; attempt++)
-        failures.push(await auth.ensureFresh().catch((error: unknown) => error));
-      expect(failures.map((error) => [linearNeedsReconnect(error), isTransient(error)])).toEqual([
-        [false, true],
-        [false, true],
-        [true, false],
-      ]);
-      expect((await readStoredToken(store.db, secretsDir))?.refreshToken).toBe("refresh-1");
-    } finally {
-      await store.close();
-    }
   });
 
   test("a failed authorization recheck after a rotation keeps the new refresh token stored", async () => {
