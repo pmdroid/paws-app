@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,23 +33,17 @@ import {
   type RetroItemInput,
 } from "../src/db";
 import { describePglite, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
+import { clearRetroTables } from "./retro-tables";
 
 const REPO = "pmdroid/paws-app";
 const OTHER = "pmdroid/other";
 
-const open: PgliteTestDb[] = [];
+let handle: PgliteTestDb;
+let db: Db;
 const roots: string[] = [];
-afterEach(async () => {
-  for (const handle of open.splice(0)) await handle.close();
+afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-
-async function connected(connect: () => Promise<PgliteTestDb>) {
-  const handle = await connect();
-  open.push(handle);
-  await withoutForeignKeys(handle.db);
-  return handle.db;
-}
 
 function artifactRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "paws-retro-dialects-"));
@@ -57,8 +51,8 @@ function artifactRoot(): string {
   return join(root, "artifacts");
 }
 
-function settings(db: Db, repositories = [REPO, OTHER], now = 1) {
-  return db.transaction((q) =>
+function settings(store: Db, repositories = [REPO, OTHER], now = 1) {
+  return store.transaction((q) =>
     saveRetroSettingsRevisionSteps(q, {
       workspaceId: "ws",
       prompt: "Review {{digest}}",
@@ -73,8 +67,8 @@ function settings(db: Db, repositories = [REPO, OTHER], now = 1) {
   );
 }
 
-function retro(db: Db, id: string, windowStart: number, repositories?: string[]) {
-  return db.transaction((q) =>
+function retro(store: Db, id: string, windowStart: number, repositories?: string[]) {
+  return store.transaction((q) =>
     createRetroSteps(q, {
       id,
       workspaceId: "ws",
@@ -88,10 +82,10 @@ function retro(db: Db, id: string, windowStart: number, repositories?: string[])
   );
 }
 
-async function collected(db: Db, root: string, id = "r1", windowStart = 0) {
-  await retro(db, id, windowStart, [REPO]);
-  await db.transaction((q) => beginRetroCollectionSteps(q, { retroId: id, now: 1 }));
-  await db.transaction((q) =>
+async function collected(store: Db, root: string, id = "r1", windowStart = 0) {
+  await retro(store, id, windowStart, [REPO]);
+  await store.transaction((q) => beginRetroCollectionSteps(q, { retroId: id, now: 1 }));
+  await store.transaction((q) =>
     recordRetroEvidenceSteps(q, id, [
       {
         evidenceId: "e1",
@@ -104,7 +98,7 @@ async function collected(db: Db, root: string, id = "r1", windowStart = 0) {
     ]),
   );
   for (const kind of ["digest", "manifest"] as const)
-    await db.run((q) =>
+    await store.run((q) =>
       writeRetroArtifactSteps(q, root, {
         retroId: id,
         kind,
@@ -114,14 +108,14 @@ async function collected(db: Db, root: string, id = "r1", windowStart = 0) {
     );
 }
 
-function freeze(db: Db, retroId: string, end: number) {
-  return db.transaction((q) =>
+function freeze(store: Db, retroId: string, end: number) {
+  return store.transaction((q) =>
     freezeRetroInputSteps(q, { retroId, endCursors: { [REPO.toUpperCase()]: end }, now: 5 }),
   );
 }
 
-function start(db: Db, retroId: string, now: number, maxAttempts?: number) {
-  return db.transaction((q) =>
+function start(store: Db, retroId: string, now: number, maxAttempts?: number) {
+  return store.transaction((q) =>
     startRetroAttemptSteps(q, { retroId, owner: "runner", now, leaseMs: 10, maxAttempts }),
   );
 }
@@ -138,15 +132,22 @@ const item: RetroItemInput = {
   evidenceIds: ["e1"],
 };
 
-function publish(db: Db, retroId: string, attempt: number, items = [item], owner = "runner") {
-  return db.transaction((q) =>
+function publish(store: Db, retroId: string, attempt: number, items = [item], owner = "runner") {
+  return store.transaction((q) =>
     publishRetroSteps(q, { retroId, attempt, owner, result: { items: 1 }, items, now: 30 }),
   );
 }
 
 describePglite((connect) => {
+  beforeAll(async () => {
+    handle = await connect();
+    db = handle.db;
+    await withoutForeignKeys(db);
+  });
+  afterAll(() => handle.close());
+  beforeEach(() => clearRetroTables(db));
+
   test("settings revisions number per workspace and keep their JSON", async () => {
-    const db = await connected(connect);
     expect((await settings(db)).revision).toBe(1);
     const second = await settings(db, [REPO], 2);
     expect(second).toEqual({
@@ -171,7 +172,6 @@ describePglite((connect) => {
   });
 
   test("a window has one retro, frozen from its settings, listed newest first", async () => {
-    const db = await connected(connect);
     await settings(db);
     const first = await retro(db, "r1", 0, [REPO]);
     expect(first.created).toBe(true);
@@ -202,7 +202,6 @@ describePglite((connect) => {
   });
 
   test("collection locks repositories and starts from the watermark", async () => {
-    const db = await connected(connect);
     await settings(db);
     await retro(db, "r1", 0, [REPO, OTHER]);
     const begun = await db.transaction((q) =>
@@ -230,7 +229,6 @@ describePglite((connect) => {
   });
 
   test("evidence is stored once and a conflicting copy is refused", async () => {
-    const db = await connected(connect);
     await settings(db);
     await retro(db, "r1", 0, [REPO]);
     const entry = {
@@ -255,7 +253,6 @@ describePglite((connect) => {
   });
 
   test("coverage gaps list in the order they were recorded", async () => {
-    const db = await connected(connect);
     await db.run((q) =>
       recordRetroCoverageGapSteps(q, {
         retroId: "r1",
@@ -280,7 +277,6 @@ describePglite((connect) => {
   });
 
   test("artifacts are recorded once and read back against their hash", async () => {
-    const db = await connected(connect);
     const root = artifactRoot();
     const bytes = new TextEncoder().encode("digest");
     const written = await db.run((q) =>
@@ -316,7 +312,6 @@ describePglite((connect) => {
   });
 
   test("watermarks list per workspace and collection starts from them", async () => {
-    const db = await connected(connect);
     await settings(db);
     await db.run((q) =>
       q.exec(
@@ -337,7 +332,6 @@ describePglite((connect) => {
   });
 
   test("freezing needs the digest, manifest and an end cursor per repository", async () => {
-    const db = await connected(connect);
     const root = artifactRoot();
     await settings(db);
     await retro(db, "r1", 0, [REPO]);
@@ -357,7 +351,6 @@ describePglite((connect) => {
   });
 
   test("attempts start once per lease, fail only for their owner and expire", async () => {
-    const db = await connected(connect);
     const root = artifactRoot();
     await settings(db);
     await collected(db, root);
@@ -413,7 +406,6 @@ describePglite((connect) => {
   });
 
   test("publishing checks the attempt and its items, then records them", async () => {
-    const db = await connected(connect);
     const root = artifactRoot();
     await settings(db);
     await collected(db, root);
@@ -452,7 +444,6 @@ describePglite((connect) => {
   });
 
   test("a coverage gap or a moved watermark stops publication without writes", async () => {
-    const db = await connected(connect);
     const root = artifactRoot();
     await settings(db);
     await collected(db, root);
@@ -487,7 +478,6 @@ describePglite((connect) => {
   });
 
   test("closing ends an open retro once and releases its locks", async () => {
-    const db = await connected(connect);
     const root = artifactRoot();
     await settings(db);
     await collected(db, root);
@@ -510,7 +500,6 @@ describePglite((connect) => {
   });
 
   test("the schedule runtime keeps the latest run and when it became blocked", async () => {
-    const db = await connected(connect);
     expect(await db.run((q) => retroScheduleRuntimeSteps(q, "ws"))).toBeNull();
     const run = (occurrenceAt: number, retroId: string, now: number) =>
       db.run((q) =>
