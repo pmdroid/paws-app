@@ -20,6 +20,7 @@ import {
   setRunnerWorkConsumedSequenceSteps,
   askedQuestionRowSteps,
   answeredRunQuestionSteps,
+  slotMovedFromSteps,
   largerRunnerIdsSteps,
   workspaceRunnerIdsSteps,
   questionRowByIdSteps,
@@ -3083,7 +3084,8 @@ async function handedOverFrom(store: Db, itemId: string): Promise<HandoverMove |
   const reason = outOfMemory ? OUT_OF_MEMORY_REASON : RUNNER_OVERLOADED_REASON;
   if (
     result.handedOver !== true &&
-    (await store.run((q) => answeredRunQuestionSteps(q, row.runId, reason))) !== RUNNER_MOVE
+    (await store.run((q) => answeredRunQuestionSteps(q, row.runId, reason))) !== RUNNER_MOVE &&
+    !(await store.run((q) => slotMovedFromSteps(q, itemId, row.runId, row.runnerId)))
   )
     return null;
   const command = JSON.parse(

@@ -210,3 +210,42 @@ export async function currentRunnerAgentVersion(
 ): Promise<string | null> {
   return store.run((q) => currentRunnerAgentVersionSteps(q, runnerId, agent));
 }
+
+export type RunnerSlotMove = { runId: string; fromRunnerId: string; movedAt: number };
+
+export function* runnerSlotMoveSteps(q: Q, itemId: string): Steps<RunnerSlotMove | null> {
+  const { runnerSlotMove: move } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ runId: move.runId, fromRunnerId: move.fromRunnerId, movedAt: move.movedAt })
+      .from(move)
+      .where(eq(move.itemId, itemId)),
+  );
+  return row ?? null;
+}
+
+export function* saveRunnerSlotMoveSteps(
+  q: Q,
+  itemId: string,
+  move: RunnerSlotMove | null,
+): Steps<void> {
+  const table = q.t.runnerSlotMove;
+  yield* q.exec(
+    move === null
+      ? q.orm.delete(table).where(eq(table.itemId, itemId))
+      : q.orm
+          .insert(table)
+          .values({ itemId, ...move })
+          .onConflictDoUpdate({ target: table.itemId, set: move }),
+  );
+}
+
+export function* slotMovedFromSteps(
+  q: Q,
+  itemId: string,
+  runId: string,
+  runnerId: string,
+): Steps<boolean> {
+  const move = yield* runnerSlotMoveSteps(q, itemId);
+  return move !== null && move.runId === runId && move.fromRunnerId === runnerId;
+}

@@ -651,6 +651,15 @@ export const runnerSessionMove = pgTable(
   () => [check("runner_session_move_check_1", sql`status IN ('moving','waiting','stayed')`)],
 );
 
+export const runnerSlotMove = pgTable("runner_slot_move", {
+  itemId: text("item_id")
+    .primaryKey()
+    .references(() => workItem.id, { onDelete: "cascade" }),
+  runId: text("run_id").notNull(),
+  fromRunnerId: text("from_runner_id").notNull(),
+  movedAt: bigint("moved_at", { mode: "number" }).notNull(),
+});
+
 export const runnerLogin = pgTable(
   "runner_login",
   {

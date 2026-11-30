@@ -80,23 +80,27 @@ function* lockItemHoldsSteps(q: Q): Steps<void> {
   );
 }
 
+export function* pinnedHoldsSteps(q: Q) {
+  const { itemHold } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        itemId: itemHold.itemId,
+        runnerId: itemHold.pinnedRunnerId,
+        since: itemHold.pinnedSince,
+      })
+      .from(itemHold)
+      .where(isNotNull(itemHold.pinnedRunnerId)),
+  );
+  return new Map(rows.map((row) => [row.itemId, row]));
+}
+
 export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date.now()) {
   const { itemHold, workItem } = q.t;
   yield* lockItemHoldsSteps(q);
   const before = new Map((yield* listItemHoldsSteps(q)).map((hold) => [hold.itemId, hold]));
   const ages = yield* listOverlapHoldAgesSteps(q);
-  const pins = new Map(
-    (yield* q.all(
-      q.orm
-        .select({
-          itemId: itemHold.itemId,
-          runnerId: itemHold.pinnedRunnerId,
-          since: itemHold.pinnedSince,
-        })
-        .from(itemHold)
-        .where(isNotNull(itemHold.pinnedRunnerId)),
-    )).map((row) => [row.itemId, row]),
-  );
+  const pins = yield* pinnedHoldsSteps(q);
   const kept = new Set(holds.map((hold) => hold.itemId));
   const changes: ItemHoldChange[] = [];
   const finished = new Set(

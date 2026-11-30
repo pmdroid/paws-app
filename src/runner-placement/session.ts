@@ -4,6 +4,7 @@ import {
   runPlacementCommandSteps,
   inMergeQueueSteps,
   restartedFromMergeQueueSteps,
+  slotMovedFromSteps,
   type Q,
   type Steps,
 } from "../db";
@@ -104,15 +105,21 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
       ? { runnerId: holder.runnerId, bindingId: holder.bindingId }
       : undefined;
   const runId = (yield* getWorkItemSteps(q, itemId))?.currentRunId;
+  const placement = runId
+    ? yield* runRunnerSteps(q, {
+        itemId,
+        runId,
+        continuesSession: true,
+        ...(sessionRunnerId ? { sessionRunnerId } : {}),
+      })
+    : {};
+  const moved =
+    runId &&
+    placement.pinnedRunnerId &&
+    (yield* slotMovedFromSteps(q, itemId, runId, placement.pinnedRunnerId));
   return {
-    ...(runId
-      ? yield* runRunnerSteps(q, {
-          itemId,
-          runId,
-          continuesSession: true,
-          ...(sessionRunnerId ? { sessionRunnerId } : {}),
-        })
-      : {}),
+    ...placement,
+    ...(moved ? { handedOverFrom: placement.pinnedRunnerId } : {}),
     ...(session ? { session } : {}),
   };
 }
