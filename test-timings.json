@@ -259,7 +259,6 @@
     "test/risk-display.test.ts": 4636,
     "test/finding-groups.test.ts": 4632,
     "test/runner-blobless-mirror.test.ts": 4622,
-    "test/integration-events-pglite.test.ts": 4614,
     "test/runner-runtime-resume.test.ts": 4609,
     "test/execution-stop-states.test.ts": 4570,
     "test/session-cleanup-pglite.test.ts": 4510,
