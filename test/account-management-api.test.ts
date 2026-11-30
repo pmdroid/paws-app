@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { createAccountUsage, fakeApiKeyProvider } from "../src/agent-auth";
 import { readAgentCredentialSteps } from "../src/credentials";
 import {
+  agentAuthLoginSteps,
   agentCredentialCiphertextSteps,
   centralAgentAccountsSteps,
+  writeAgentAuthSteps,
   listAgentBindingsSteps,
   saveProviderUsageSteps,
   writeAgentCredentialCiphertextSteps,
@@ -266,6 +268,11 @@ describePglite((connect) => {
       expect(
         ((await send("GET", "")).body.accounts as Record<string, unknown>[])[0]?.credential,
       ).toBeNull();
+      const grok = String((await send("POST", "", { agent: "grok", label: "Cursor" })).body.id);
+      const cursor = JSON.stringify({ state: "signed-in", login: "cursor" });
+      await db.transaction((q) => writeAgentAuthSteps(q, grok, cursor));
+      expect((await send("PUT", `/${grok}/api-key`, { key: "sk-good" })).status).toBe(200);
+      expect(await db.run((q) => agentAuthLoginSteps(q, grok))).toBe("xai");
     } finally {
       rmSync(secretsDir, { recursive: true, force: true });
       await handle.close();

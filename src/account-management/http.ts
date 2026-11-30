@@ -3,6 +3,7 @@ import {
   AgentAccountError,
   agentCredentialCiphertextSteps,
   bindToOwnerRunnersSteps,
+  forgetAgentAuthSteps,
   getAgentAccountSteps,
   agentAccountOverviewSteps,
   createAgentAccountSteps,
@@ -312,6 +313,7 @@ export function createAccountManagement(
             replaced: true,
           });
           if (written !== "written") throw new Error("Agent credential write conflicted");
+          yield* forgetAgentAuthSteps(q, accountId!);
           yield* bindToOwnerRunnersSteps(q, accountId!, createdAt);
         });
         return json({ ok: true });

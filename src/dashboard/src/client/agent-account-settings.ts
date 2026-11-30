@@ -224,7 +224,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
         : `Used when ${index === 1 ? "the account above can't" : "the accounts above can't"} run`;
   const roleLine = role ? `<p class="sub" data-account-role>${esc(role)}</p>` : "";
   const loginLine =
-    account.agent === "grok" && account.credential
+    account.agent === "grok" && account.credential && account.auth !== "api_key"
       ? `<p class="sub" data-account-login>${LOGINS[account.login ?? "xai"]} login</p>`
       : "";
   const status = view.canManage ? "" : accountStatus(account, view.runners);
@@ -380,9 +380,7 @@ export function createAgentAccountSettings(): {
         request<T>(
           `/api/runners/agent-accounts/${encodeURIComponent(id)}/device`,
           method,
-          method === "POST" && account.agent === "grok"
-            ? { login: cursor ? "cursor" : "xai" }
-            : undefined,
+          method === "POST" && cursor ? { login: "cursor" } : undefined,
         ),
       () => void run("Loading agent accounts…"),
     );

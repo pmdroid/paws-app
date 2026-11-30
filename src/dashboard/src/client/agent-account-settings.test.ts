@@ -72,11 +72,12 @@ beforeEach(() => {
     if (pathname.endsWith("/device")) {
       if (method === "GET") {
         polls++;
-        return Response.json({ state: deviceState });
+        return Response.json({ state: deviceState, message: "Cursor sign-in failed (HTTP 403)" });
       }
+      const cursor = String(init.body).includes("cursor");
       return Response.json({
-        userCode: "ABCD-1234",
-        verificationUri: "https://auth.openai.com/codex/device",
+        userCode: cursor ? "" : "ABCD-1234",
+        verificationUri: `https://${cursor ? "cursor.com/loginDeepControl?uuid=u" : "auth.openai.com/codex/device"}`,
         interval: 0.03,
         expiresAt: Date.now() + 300000,
       });
@@ -442,11 +443,7 @@ for (const [provider, name, link] of [
     const root = await mount();
     await click(root, "A1", "sign-in");
     expect(requests).toEqual([
-      {
-        method: "POST",
-        path: "/api/runners/agent-accounts/A1/device",
-        body: provider === "grok" ? { login: "xai" } : undefined,
-      },
+      { method: "POST", path: "/api/runners/agent-accounts/A1/device", body: undefined },
     ]);
     const dialog = window.document.querySelector("dialog")!;
     expect(dialog.querySelector("h2")?.textContent).toBe(`Sign in to ${name} for Work`);
@@ -462,19 +459,7 @@ for (const [provider, name, link] of [
 
 test("Sign in with Cursor shows the link with no code and ends on Cursor's failure", async () => {
   agent = "grok";
-  const answer = globalThis.fetch;
-  globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
-    if (!String(url).endsWith("/device")) return answer(url, init);
-    await answer(url, init);
-    if (init.method === "POST")
-      return Response.json({
-        userCode: "",
-        verificationUri: "https://cursor.com/loginDeepControl?uuid=u",
-        interval: 0.03,
-        expiresAt: Date.now() + 300000,
-      });
-    return Response.json({ state: "failed", message: "Cursor sign-in failed (HTTP 403)" });
-  }) as typeof fetch;
+  deviceState = "failed";
   const root = await mount();
   root.querySelector<HTMLElement>('[data-account-id="A1"] [data-account-action="open"]')!.click();
   await settle();

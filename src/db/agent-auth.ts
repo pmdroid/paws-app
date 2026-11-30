@@ -1,7 +1,7 @@
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
 import { and, eq, inArray, isNull, like, sql } from "drizzle-orm";
 import { AgentAccountError } from "./agent-accounts";
-import { readSettingSteps, updateSettingSteps } from "./settings";
+import { deleteSettingSteps, readSettingSteps, updateSettingSteps } from "./settings";
 import type { Q, Steps } from "./db";
 const key = (id: string) => `agent-auth:${id}`;
 const DEVICE_AGENTS = ["codex", "grok", "opencode"] as const;
@@ -86,6 +86,9 @@ export function* agentAuthFailureSteps(q: Q, id: string) {
     credential.version === state.version
     ? { ...state, updatedAt: credential.updatedAt }
     : null;
+}
+export function* forgetAgentAuthSteps(q: Q, id: string) {
+  yield* deleteSettingSteps(q, key(id));
 }
 export function* agentAuthLoginSteps(q: Q, id: string): Steps<"xai" | "cursor"> {
   const raw = yield* readAgentAuthSteps(q, id);

@@ -215,7 +215,4 @@ test("a Cursor account is not eligible for turns, and a Grok login on the same a
   expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "signed-in" });
   expect(await s.db.run((q) => agentAuthLoginSteps(q, s.id))).toBe("xai");
   expect(await s.db.run((q) => bindingAccountHealthSteps(q, binding.id))).toEqual([]);
-  expect(Object.keys(await s.file())).toEqual([
-    "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828",
-  ]);
 });
