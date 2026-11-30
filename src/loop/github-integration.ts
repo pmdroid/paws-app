@@ -12,7 +12,6 @@ import {
   getLinearSession,
   getLinearSessionGenerationSteps,
   getWorkItemSteps,
-  githubIntegrationHoldStatus,
   githubIntegrationHoldStatusSteps,
   insertGithubIntegrationHoldSteps,
   pendingGithubIntegrationHoldsSteps,
@@ -141,10 +140,6 @@ export class GitHubInstallationCheck {
     private readonly allowed: (q: Q, item: WorkItemRecord) => Steps<boolean> = () =>
       syncSteps(() => true),
   ) {}
-
-  async owns(questionId: string): Promise<boolean> {
-    return (await githubIntegrationHoldStatus(this.store, questionId)) !== null;
-  }
 
   close(): void {
     this.closed = true;

@@ -70,7 +70,7 @@ import {
   migrateAgentCredentials,
   readAgentCredentialSteps,
 } from "./credentials";
-import { ArtifactRejectedError, commitCheckpointSync, git, mirrorFiles, worktreePath } from "./acp";
+import { ArtifactRejectedError, git, mirrorFiles } from "./acp";
 import { useGitReader } from "./closeout";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -132,7 +132,6 @@ import {
   workspaceMemberUsable,
   enqueueCommandSteps,
   getWorkItemSteps,
-  getItemRunCommitPolicySteps,
   listRepositoryCandidatesSteps,
   journal,
   getWorkItemRepositoryChoiceSteps,
@@ -300,7 +299,6 @@ import {
   type PullCommentFilter,
   attachOrchestrator,
   createLinearArtifactReader,
-  itemPathId,
   repositoryAtPath,
   repositoryAnswer,
   LinearTaskAccess,
@@ -672,10 +670,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       reconnect,
       browserSetup.pending,
     );
-  }
-  if (publicDashboard && runtime.linearClientId === null) {
-    await database.close();
-    throw new Error("Public dashboard requires the Linear app OAuth client.");
   }
   const instance = await store.run((q) =>
     registerInstanceSteps(q, {
@@ -1675,22 +1669,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         [{ name: "workspace", stop: () => workspace?.stop() }],
         [{ name: "runner", stop: stopRunner }],
       ],
-      flush: () =>
-        prepareShutdown(
-          store,
-          Date.now(),
-          async (item) => {
-            const policy = await store.run((q) => getItemRunCommitPolicySteps(q, item.id));
-            if (policy)
-              commitCheckpointSync(
-                worktreePath(paths.home, itemPathId(item)),
-                "wip: shutdown",
-                undefined,
-                policy,
-              );
-          },
-          instance.id,
-        ),
+      flush: () => prepareShutdown(store, Date.now(), undefined, instance.id),
       close: async () => {
         releaseSettings();
         stopTransitionLogs();
