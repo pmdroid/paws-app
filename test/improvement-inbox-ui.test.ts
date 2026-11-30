@@ -525,7 +525,7 @@ describe("improvement inbox", () => {
     await t.open(`/improvements/${id}?source=weekly`);
     const back = t.find("[data-improvement-back]");
     expect(back.getAttribute("href")).toBe("/dashboard/improvements?source=weekly");
-    expect(t.find("[data-improvement-row]").getAttribute("aria-current")).toBe("true");
+    expect(t.find(`[data-improvement-row="${id}"]`).getAttribute("aria-current")).toBe("true");
     const pane = t.find('[data-scroll-key="list"]');
     pane.scrollTop = 40;
     await t.click('[data-improvement-choice="reject"]');
@@ -533,9 +533,9 @@ describe("improvement inbox", () => {
     await t.poll();
     expect(t.find('[data-improvement-draft="reason"]').value).toBe("Half typed");
     expect(t.find('[data-scroll-key="list"]').scrollTop).toBe(pane.scrollTop);
-    expect(t.find("[data-improvement-row]").getAttribute("aria-current")).toBe("true");
+    expect(t.find(`[data-improvement-row="${id}"]`).getAttribute("aria-current")).toBe("true");
     await t.open("/improvements?source=weekly");
-    expect(t.find("[data-improvement-row]").getAttribute("aria-current")).toBeNull();
+    expect(t.find(`[data-improvement-row="${id}"]`).getAttribute("aria-current")).toBeNull();
     expect(t.requests.filter((r) => r.path.includes("/evidence")).length).toBe(0);
   });
 
