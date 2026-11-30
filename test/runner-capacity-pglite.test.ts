@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   activeRunnerIdsSteps,
@@ -22,28 +22,10 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import {
-  describePglite,
-  json,
-  seed,
-  withoutForeignKeys,
-  type PgliteTestDb,
-} from "./pglite-fixtures";
+import { describeSharedPglite, json, seed } from "./pglite-fixtures";
 import { seedRun, seedRunner } from "./runner-rows";
 
 const NOW = 1_000_000_000;
-
-const open: PgliteTestDb[] = [];
-afterEach(async () => {
-  for (const handle of open.splice(0)) await handle.close();
-});
-
-async function connected(connect: () => Promise<PgliteTestDb>) {
-  const handle = await connect();
-  open.push(handle);
-  await withoutForeignKeys(handle.db);
-  return handle.db;
-}
 
 function seedCapacity(
   db: Db,
@@ -166,9 +148,9 @@ async function payloadOf(db: Db, id: number): Promise<Record<string, unknown>> {
 const occupancy = (db: Db, excludeRunId = "") =>
   db.run((q) => runnerOccupancySteps(q, "box", NOW, excludeRunId));
 
-describePglite((connect) => {
+describeSharedPglite((store) => {
   test("capacity is the lower of applied and desired, and one when unreported", async () => {
-    const db = await connected(connect);
+    const db = store();
     expect(await occupancy(db)).toEqual({ capacity: 1, occupied: 0 });
     await seedCapacity(db, "box", { capacity: 4, desired: 2 });
     expect(await occupancy(db)).toEqual({ capacity: 2, occupied: 0 });
@@ -180,7 +162,7 @@ describePglite((connect) => {
   });
 
   test("occupancy counts leased work, work helpers, retros and unresolved teardown", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "box");
     await seedCapacity(db, "box");
     await seedWork(db, "leased", "box");
@@ -201,7 +183,7 @@ describePglite((connect) => {
   });
 
   test("slots stay held between commands until CI waits or the run is excluded", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "box");
     await seedRun(db, "run", "item");
     await seedWork(db, "run", "box", { endedAt: 1, teardownConfirmedAt: 2 });
@@ -227,7 +209,7 @@ describePglite((connect) => {
   });
 
   test("active runners are live, not revoked and seen within the minute", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "seen", { lastSeenAt: NOW });
     await seedRunner(db, "quiet", { lastSeenAt: NOW - 60_000 });
     await seedRunner(db, "revoked", { lastSeenAt: NOW, revokedAt: 1 });
@@ -236,7 +218,7 @@ describePglite((connect) => {
   });
 
   test("a waiting run widens to active runners only before it is placed", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "known", { lastSeenAt: NOW });
     await seedRunner(db, "online", { lastSeenAt: NOW });
     await seedRunner(db, "new", { lastSeenAt: NOW });
@@ -255,7 +237,7 @@ describePglite((connect) => {
   });
 
   test("a slot is free on a named runner or, with none named, any active runner", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "busy", { lastSeenAt: NOW });
     await seedCapacity(db, "busy", { capacity: 1 });
     await seedWork(db, "run", "busy");
@@ -269,7 +251,7 @@ describePglite((connect) => {
   });
 
   test("recording capacity upserts and answers with the concurrency to apply", async () => {
-    const db = await connected(connect);
+    const db = store();
     const record = (capacity: number, ceiling?: number, conversations?: number) =>
       db.run((q) => recordRunnerCapacitySteps(q, "box", capacity, ceiling, conversations));
     expect(await record(2)).toBeUndefined();
@@ -298,7 +280,7 @@ describePglite((connect) => {
   });
 
   test("setting concurrency checks the runner and ceiling, then audits", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "box");
     const set = (concurrency: number, workspaceId = "acme") =>
       db.transaction((q) =>
@@ -338,7 +320,7 @@ describePglite((connect) => {
   });
 
   test("pinned slots are saved, replaced and released on the jobs that wait", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedJob(db, 1, { itemId: "kept", pinnedSlot: { runnerId: "old", order: 1 } });
     await seedJob(
       db,
@@ -393,7 +375,7 @@ describePglite((connect) => {
   });
 
   test("reserved slots rank behind the asking item's own reservation", async () => {
-    const db = await connected(connect);
+    const db = store();
     const slot = (runnerId: string, order: number) => ({ pinnedSlot: { runnerId, order } });
     await seedJob(db, 1, { itemId: "first", ...slot("box", 1) });
     await seedJob(db, 2, { itemId: "second", ...slot("box", 2) }, { queue: "run.reverify" });
@@ -420,7 +402,7 @@ describePglite((connect) => {
   });
 
   test("an unresolved teardown keeps a cancel pending and names its owner", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "box");
     await seedRunner(db, "clear");
     await seedWork(db, "tearing-down", "box", { endedAt: 1 });
@@ -435,7 +417,7 @@ describePglite((connect) => {
   });
 
   test("a revoked runner's ended run counts as torn down; a paused or offline one's does not", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "box", { status: "revoked", revokedAt: 5 });
     await seedRunner(db, "paused", { status: "paused" });
     await seedRunner(db, "offline", { lastSeenAt: 0, liveReportedAt: 0 });
@@ -450,7 +432,7 @@ describePglite((connect) => {
   });
 
   test("a foreground helper may preempt unfinished grouping", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedCapacity(db, "box", { capacity: 2 });
     const availability = (foreground: boolean) =>
       db.run((q) => runnerHelperAvailabilitySteps(q, "box", NOW, foreground));
@@ -465,7 +447,7 @@ describePglite((connect) => {
   });
 
   test("grouping with a stored result is not preempted", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedCapacity(db, "box", { capacity: 2 });
     await seedHelper(db, "finished", { result: { ok: true } });
     const availability = () => db.run((q) => runnerHelperAvailabilitySteps(q, "box", NOW, true));
@@ -475,7 +457,7 @@ describePglite((connect) => {
   });
 
   test("yielding fences only unfinished grouping helpers and closes their usage", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedHelper(db, "grouping");
     await seedHelper(db, "finished", { result: { ok: true } });
     await seedHelper(db, "other", {}, { type: "helper", purpose: "title" });
@@ -526,7 +508,7 @@ describePglite((connect) => {
   });
 
   test("the conversation lane needs a limit and a free seat", async () => {
-    const db = await connected(connect);
+    const db = store();
     const lane = () => db.run((q) => runnerConversationLaneSteps(q, "box", NOW));
     expect(await lane()).toBe("closed");
     await seedCapacity(db, "box", { conversation: 1 });
@@ -541,7 +523,7 @@ describePglite((connect) => {
   });
 
   test("unfinished conversation helpers read back as stored JSON text", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedHelper(db, "waiting", { purpose: "conversation" });
     await seedHelper(db, "answered", { purpose: "conversation", result: { ok: true } });
     await seedHelper(db, "ended", { purpose: "conversation", endedAt: 1 });

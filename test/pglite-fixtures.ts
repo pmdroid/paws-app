@@ -1,5 +1,6 @@
-import { describe } from "bun:test";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
+import { and, asc, eq, is, sql } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
 import {
   bindAgentAccount,
   createAgentAccount,
@@ -7,6 +8,7 @@ import {
   latestModelCatalogSteps,
   recordRunnerAccountCapability,
   saveAgentModelCatalog,
+  pgSchema,
   type Db,
   type Q,
 } from "../src/db";
@@ -21,6 +23,27 @@ export type PgliteTestDb = { db: Db; close(): Promise<void> };
 
 export function describePglite(suite: (open: () => Promise<PgliteTestDb>) => void): void {
   describe("pglite", () => suite(() => tempStore()));
+}
+
+const TABLES = Object.values(pgSchema).filter((value) => is(value, PgTable));
+
+function emptyTables(db: Db): Promise<void> {
+  return db.run(function* (q) {
+    for (const table of TABLES) yield* q.exec(q.orm.delete(table));
+  });
+}
+
+export function describeSharedPglite(suite: (db: () => Db) => void): void {
+  describe("pglite", () => {
+    let store: PgliteTestDb | undefined;
+    beforeAll(async () => {
+      store = await tempStore();
+      await withoutForeignKeys(store.db);
+    });
+    afterAll(() => store?.close());
+    beforeEach(() => emptyTables(store!.db));
+    suite(() => store!.db);
+  });
 }
 
 export function* insertWorkItemSteps(q: Q, id: string, now = 0) {
