@@ -68,7 +68,7 @@ Asynchronous lifecycle tests wait for a completion signal (a promise the code re
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |
 | `src/probe-collector`                                    | Runner probe collection and result storage                            |
 | `src/process`                                            | Owned child processes and process anchors                             |
-| `src/project-context`                                    | Scoped project context records: provenance, access and invalidation   |
+| `src/project-context`                                    | Context token estimates and secret-free text for prompts and notes    |
 | `src/provisioning`                                       | Remote VM bootstrap, releases, mise and Tailscale setup               |
 | `src/questions`                                          | Elicitations, answer authorization, lifecycle and visual review       |
 | `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
