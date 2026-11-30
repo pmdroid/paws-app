@@ -1,6 +1,8 @@
 import { journalCaught } from "../journal";
-import { request } from "node:https";
+import { Agent, request } from "node:https";
 import { RUNNER_IDENTITY_REJECTED, RUNNER_REVOKED_FENCED } from "../runner-identity";
+
+const connections = new Agent({ keepAlive: true });
 
 export class RunnerRequestError extends Error {
   constructor(
@@ -128,7 +130,7 @@ export function requestStream(
       url,
       {
         method: input.method,
-        agent: false,
+        agent: connections,
         rejectUnauthorized: true,
         minVersion: "TLSv1.3",
         ...(input.serverCa ? { ca: input.serverCa } : {}),
@@ -199,7 +201,7 @@ export function requestBytes(
       url,
       {
         method: input.method,
-        agent: false,
+        agent: connections,
         rejectUnauthorized: true,
         minVersion: "TLSv1.3",
         ...(input.serverCa ? { ca: input.serverCa } : {}),

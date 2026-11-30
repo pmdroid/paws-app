@@ -15,6 +15,7 @@ export type RunnerListener = {
 
 export const RUNNER_IDENTITY_REJECTED = "Runner identity is revoked or expired.";
 export const RUNNER_REVOKED_FENCED = "Runner is revoked; its work is fenced.";
+const AUTHORIZATION_REUSE_MS = 1_000;
 
 /** The peer is not, or no longer, an authorized runner. Only this is answered with 403. */
 class RunnerAuthorizationError extends Error {
@@ -111,6 +112,20 @@ export async function startRunnerListener(options: {
     if (revoked.has(peer.fingerprint)) await refused(peer);
     return peer;
   }
+  function requestAuthorization(socket: TLSSocket): () => Promise<RunnerPeer> {
+    let authorizedAt = Number.NEGATIVE_INFINITY;
+    return async () => {
+      const at = now();
+      if (at >= authorizedAt && at - authorizedAt < AUTHORIZATION_REUSE_MS) {
+        const peer = authorizedPeer(socket, at);
+        if (revoked.has(peer.fingerprint)) await refused(peer);
+        return peer;
+      }
+      const peer = await authorize(socket);
+      authorizedAt = at;
+      return peer;
+    };
+  }
   async function handle(request: Http2ServerRequest, response: Http2ServerResponse) {
     const started = now();
     const abort = new AbortController();
@@ -127,7 +142,8 @@ export async function startRunnerListener(options: {
     try {
       if (stopped) return reject(response, 503);
       if (request.httpVersion !== "1.1") return reject(response, 505);
-      const peer = await authorize(request.socket as TLSSocket);
+      const reauthorize = requestAuthorization(request.socket as TLSSocket);
+      const peer = await reauthorize();
       const url = new URL(request.url, "https://paws-runner.invalid");
       if (url.origin !== "https://paws-runner.invalid") return reject(response, 400);
       const limit = bodyLimit(request.method, url.pathname);
@@ -139,7 +155,7 @@ export async function startRunnerListener(options: {
         if (size > limit) return reject(response, 413);
         chunks.push(data);
       }
-      await authorize(request.socket as TLSSocket);
+      await reauthorize();
       const headers = new Headers();
       for (const [name, value] of Object.entries(request.headers)) {
         if (typeof value === "string" && !name.startsWith(":")) headers.set(name, value);
@@ -154,7 +170,7 @@ export async function startRunnerListener(options: {
       const reader = result.body?.getReader();
       if (reader) cancelBody = () => reader.cancel();
       abort.signal.throwIfAborted();
-      await authorize(request.socket as TLSSocket);
+      await reauthorize();
       logDetail = options.takeLogDetail?.(result) ?? "";
       response.writeHead(result.status, Object.fromEntries(result.headers));
       if (reader) {
@@ -162,7 +178,7 @@ export async function startRunnerListener(options: {
           abort.signal.throwIfAborted();
           const chunk = await reader.read();
           if (chunk.done) break;
-          await authorize(request.socket as TLSSocket);
+          await reauthorize();
           if (!response.write(chunk.value)) await once(response, "drain", { signal: abort.signal });
         }
         reader.releaseLock();
