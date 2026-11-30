@@ -101,4 +101,11 @@ test("an admin loads the GitHub section only on Workspace › Integrations", asy
       box.getAttribute("data-repository"),
     ),
   ).toEqual(["acme/api"]);
+  expect(
+    [
+      ...window.document.querySelectorAll(
+        '#workspace-access [data-settings-page="integrations"] h2',
+      ),
+    ].map((heading) => heading.textContent),
+  ).toEqual(["Linear", "GitHub", "Slack"]);
 });

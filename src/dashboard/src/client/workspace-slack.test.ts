@@ -136,11 +136,28 @@ test("an unconfigured Slack card saves the app credentials and then offers Add t
         configured = true;
         return { ok: true };
       }
-      return { configured, environment: false, connection: null, capabilities: null };
+      return {
+        configured,
+        environment: false,
+        redirectUrl: "https://paws.example/oauth/slack/callback",
+        eventsUrl: "https://paws.example/webhooks/slack",
+        connection: null,
+        capabilities: null,
+      };
     },
     async (root, window) => {
       expect(root.textContent).not.toContain("on the server");
-      const form = root.querySelector<HTMLFormElement>("[data-slack-app]")!;
+      const setup = root.querySelector<HTMLElement>("#workspace-slack-setup")!;
+      const toggle = root.querySelector<HTMLButtonElement>("[data-slack-setup-toggle]")!;
+      expect(toggle.textContent).toBe("Set up Slack");
+      expect(setup.hidden).toBe(true);
+      expect(root.querySelector("[data-slack-details]")).toBeNull();
+      toggle.click();
+      expect(setup.hidden).toBe(false);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(setup.textContent).toContain("https://paws.example/oauth/slack/callback");
+      expect(setup.textContent).toContain("https://paws.example/webhooks/slack");
+      const form = setup.querySelector<HTMLFormElement>("[data-slack-app]")!;
       const input = (name: string) => form.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
       expect(input("clientId").type).toBe("text");
       expect(input("clientSecret").type).toBe("password");
@@ -157,6 +174,8 @@ test("an unconfigured Slack card saves the app credentials and then offers Add t
       expect(root.querySelector("[data-slack-notice]")?.textContent).toBe("Saved");
       expect(root.querySelector("[data-slack-app]")).toBeNull();
       expect(root.querySelector('[data-slack="connect"]')?.textContent).toBe("Add to Slack");
+      expect(root.querySelector("[data-slack-setup-toggle]")).toBeNull();
+      expect(root.querySelector<HTMLDetailsElement>("[data-slack-details]")?.open).toBe(false);
     },
   );
 });
