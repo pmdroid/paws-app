@@ -265,7 +265,7 @@ export async function probeRunnerTls(root: string, observe: Observe): Promise<vo
     assert.equal(rejectedStreamCancelled, true);
     now = Date.now();
     authorizationCount = 0;
-    expireAtAuthorization = 1;
+    expireAtAuthorization = 2;
     const countBeforeAuthorization = accepted.length;
     const expiredAuthorization = await call({ cert: certificate.pem, key });
     assert.equal(expiredAuthorization.status, 403);

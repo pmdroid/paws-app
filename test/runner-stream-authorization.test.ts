@@ -36,8 +36,8 @@ function chunks(count: number, pulled: (index: number) => void = () => {}) {
   let index = 0;
   return new ReadableStream<Uint8Array>({
     pull(controller) {
-      if (index === count) return controller.close();
       pulled(index);
+      if (index === count) return controller.close();
       controller.enqueue(new Uint8Array(1024).fill(index++ % 256));
     },
   });
@@ -70,23 +70,28 @@ function download(port: number, path: string) {
   });
 }
 
-test("a streamed runner response checks authorization once, not once per chunk", async () => {
-  let now = Date.now();
+test("a streamed runner response checks authorization per batch of read chunks, not per chunk", async () => {
   let checks = 0;
+  let drained = false;
   let authorized = true;
   const listener = await startRunnerListener({
     tls: { ...server, ca },
-    now: () => now,
     log: () => {},
     authorize: async () => {
       checks++;
+      if (checks > 3)
+        await waitFor(() => drained, { timeoutMs: 2_000, what: "the response stream to be read" });
       return authorized;
     },
     async fetch(input) {
-      if (new URL(input.url).pathname === "/fast") return new Response(chunks(40));
+      if (new URL(input.url).pathname === "/fast")
+        return new Response(
+          chunks(40, (index) => {
+            if (index === 40) drained = true;
+          }),
+        );
       return new Response(
         chunks(40, (index) => {
-          now += 400;
           if (index === 10) authorized = false;
         }),
       );
@@ -95,14 +100,12 @@ test("a streamed runner response checks authorization once, not once per chunk",
   try {
     const fast = await download(listener.port, "/fast");
     expect(fast).toEqual({ status: 200, bytes: 40 * 1024, cut: false });
-    expect(checks).toBe(1);
+    expect(checks).toBe(5);
     checks = 0;
-    const slow = await download(listener.port, "/slow");
-    expect(slow.status).toBe(200);
-    expect(slow.cut).toBe(true);
-    expect(slow.bytes).toBeLessThan(40 * 1024);
-    await waitFor(() => checks >= 2, { what: "the stream's renewed authorization check" });
-    expect(checks).toBeLessThan(10);
+    const revoked = await download(listener.port, "/revoked");
+    expect(revoked.status).toBe(200);
+    expect(revoked.cut).toBe(true);
+    expect(revoked.bytes).toBeLessThanOrEqual(10 * 1024);
   } finally {
     await listener.stop();
   }
