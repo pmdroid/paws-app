@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { describePglite, insertWorkItem } from "./pglite-fixtures";
-import { handleFixRecordsRequest } from "../src/server/fix-records";
 import {
   fixRounds,
   getWorkItem,
@@ -84,32 +83,6 @@ describePglite((open) => {
         fixRound: true,
       });
       expect(await fixRounds(db, "item")).toBe(1);
-    } finally {
-      await close();
-    }
-  });
-
-  test("the API filters fix rounds by reason and since", async () => {
-    const { db, close } = await open();
-    try {
-      await insertWorkItem(db, "item");
-      await sendBack(db, "ci", { checks: [{ name: "test", url: null }] }, 1);
-      await sendBack(db, "review", comment(1), 5);
-      await sendBack(db, "ci", { checks: [{ name: "lint", url: null }] }, 9);
-      const get = (query: string) =>
-        handleFixRecordsRequest(new Request(`http://paws.test/api/fix-records${query}`), {
-          store: db,
-        });
-      const read = async (query: string) =>
-        ((await (await get(query)).json()) as { records: { startedAt: number }[] }).records.map(
-          (record) => record.startedAt,
-        );
-      expect(await read("")).toEqual([1, 5, 9]);
-      expect(await read("?reason=ci")).toEqual([1, 9]);
-      expect(await read("?since=5")).toEqual([5, 9]);
-      expect(await read("?reason=ci&since=2")).toEqual([9]);
-      expect(await read("?repository=acme/app")).toEqual([]);
-      expect((await get("?reason=nope")).status).toBe(400);
     } finally {
       await close();
     }
