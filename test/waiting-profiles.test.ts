@@ -25,6 +25,8 @@ import { answerQuestionSteps, findOpenQuestion } from "../src/questions";
 import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
+const basis = expect.any(String);
+
 const oldProfiles = {
   implementer: { agent: "claude", model: "old" },
   reviewer: { agent: "codex", model: "review" },
@@ -54,6 +56,7 @@ type StoredProfile = {
   };
   profileLabels?: unknown;
   settingsSwitch?: unknown;
+  basis?: unknown;
   candidate?: unknown;
 };
 
@@ -244,7 +247,7 @@ test("a retry resolves profiles from Settings, not the previous run's snapshot",
   const next = await internals.ensureRun((await getWorkItem(f.db, failed.item.id))!);
   expect(next.id).not.toBe(failed.run.id);
   expect((await getWorkItem(f.db, failed.item.id))!.currentRunId).toBe(next.id);
-  expect(await internals.readProfileSnapshot(next.id)).toEqual({ profiles });
+  expect(await internals.readProfileSnapshot(next.id)).toEqual({ profiles, basis });
   // Reading the failed run's legacy file stored it, so another instance reads the same profile.
   expect(await f.db.run((q) => getRunProfileSteps(q, failed.run.id))).toEqual({
     profiles: oldProfiles,
@@ -260,7 +263,7 @@ test("a pending agent switch announcement carries to a retry's new run", async (
     ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
     readProfileSnapshot(
       id: string,
-    ): Promise<{ profiles?: unknown; settingsSwitch?: unknown } | null>;
+    ): Promise<{ profiles?: unknown; settingsSwitch?: unknown; basis?: unknown } | null>;
   };
   const pending = (await internals.readProfileSnapshot(waiting.run.id))!.settingsSwitch;
   expect(pending).toMatchObject({ previousAgent: "claude" });
@@ -270,12 +273,13 @@ test("a pending agent switch announcement carries to a retry's new run", async (
   expect(await internals.readProfileSnapshot(next.id)).toEqual({
     profiles,
     settingsSwitch: pending,
+    basis,
   });
   // Settings moved back to the original agent: there is no switch left to announce.
   await writeAgentSettings(f.root, { defaults: oldProfiles });
   await setRun(f.db, next.id, "lost");
   const back = await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
-  expect(await internals.readProfileSnapshot(back.id)).toEqual({ profiles: oldProfiles });
+  expect(await internals.readProfileSnapshot(back.id)).toEqual({ profiles: oldProfiles, basis });
 });
 
 test("model-only changes preserve candidate and do not announce an agent switch", async () => {
@@ -288,6 +292,7 @@ test("model-only changes preserve candidate and do not announce an agent switch"
   expect(await waiting.stored()).toEqual({
     profiles: { ...oldProfiles, implementer: { agent: "claude", model: "new" } },
     candidate: waiting.candidate,
+    basis,
   });
 });
 

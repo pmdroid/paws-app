@@ -1129,8 +1129,11 @@ export class Orchestrator {
     this.riskDisplayReader.refreshSettings();
   }
 
+  private readonly settingsBaseline: string | null;
+
   constructor(private readonly options: OrchestratorOptions) {
     this.store = options.store;
+    this.settingsBaseline = this.agentSettingsKey();
     this.riskDisplayReader = new RiskDisplayReader({
       store: this.store,
       readSettings: () => this.readMergePolicy(),
@@ -9039,7 +9042,7 @@ export class Orchestrator {
     let config: ReturnType<typeof loadSettings> | null = null;
     let merge: MergeSettings | null = null;
     try {
-      await this.applyAgentSettingsToWaiting();
+      await this.reconcileWaitingProfiles();
       const loaded = loadSettings(this.options.pawsRoot);
       merge = readMergeSettings(loaded);
       if (ownerHasRunner || this.options.itemRunners) config = loaded;
@@ -9364,7 +9367,7 @@ export class Orchestrator {
     if (item.currentRunId !== null && !fresh) {
       const existing = await this.store.run((q) => getRunSteps(q, item.currentRunId!));
       if (existing && (existing.status === "active" || existing.status === "ended")) {
-        await this.applyAgentSettingsToWaiting();
+        await this.reconcileWaitingProfiles();
         await this.store.run((q) => markRunSteps(q, existing.id, "active", this.now()));
         await this.claimRun(existing.id);
         return existing;
@@ -9375,7 +9378,7 @@ export class Orchestrator {
         existing?.status === "lost" &&
         (await this.store.run((q) => takeRunnerSetupResumeSteps(q, item.id, existing.id)))
       ) {
-        await this.applyAgentSettingsToWaiting();
+        await this.reconcileWaitingProfiles();
         await this.store.run((q) => markRunSteps(q, existing.id, "active", this.now()));
         await this.claimRun(existing.id);
         return existing;
@@ -9414,6 +9417,7 @@ export class Orchestrator {
       profileLabels,
       defaultRoles,
       settingsSwitch,
+      basis: this.agentSettingsKey(),
     });
     await this.store.run((q) => setCurrentRunSteps(q, item.id, run.id));
     return run;
@@ -10058,7 +10062,7 @@ export class Orchestrator {
     return async (options: RunAgentOptions) => {
       await this.assertJobCurrent(itemId);
       const resolveProfiles = async () => {
-        await this.applyAgentSettingsToWaiting();
+        await this.reconcileWaitingProfiles();
         const currentRunId = (await this.store.run((q) => getWorkItemSteps(q, itemId)))
           ?.currentRunId;
         if (!currentRunId)
@@ -12071,13 +12075,31 @@ export class Orchestrator {
     await this.store.run((q) => saveRunProfileSteps(q, runId, snapshot, now));
   }
 
-  async applyAgentSettingsToWaiting(): Promise<number> {
+  private agentSettingsKey(): string | null {
+    try {
+      return JSON.stringify(readAgentSettings(loadSettings(this.options.pawsRoot)));
+    } catch (error) {
+      journalCaught(error, "orchestrator.agentSettingsKey", null, undefined, this.options.journal);
+      return null;
+    }
+  }
+
+  private async reconcileWaitingProfiles(): Promise<number> {
+    const key = this.agentSettingsKey();
+    return this.applyAgentSettingsToWaiting(
+      key !== null && key === this.settingsBaseline ? key : undefined,
+    );
+  }
+
+  async applyAgentSettingsToWaiting(onlyBasis?: string): Promise<number> {
     const config = loadSettings(this.options.pawsRoot);
+    const basis = this.agentSettingsKey();
     let changedRuns = 0;
     const now = this.now();
     for (const run of await this.store.run((q) => listWaitingProfileRunsSteps(q, now))) {
       const saved = await this.readProfileSnapshot(run.id);
       if (!saved) continue;
+      if (onlyBasis !== undefined && saved.basis !== onlyBasis) continue;
       const profiles = withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels));
       if (Bun.deepEquals(saved.profiles, profiles)) continue;
       // Keep the original agent through repeated saves before the next turn.
@@ -12086,7 +12108,7 @@ export class Orchestrator {
         previousAgent !== profiles.implementer.agent
           ? { id: randomUUID(), previousAgent }
           : undefined;
-      await this.saveProfileSnapshot(run.id, { ...saved, profiles, settingsSwitch });
+      await this.saveProfileSnapshot(run.id, { ...saved, profiles, settingsSwitch, basis });
       changedRuns += 1;
       const reviewers = (entry: AgentProfiles) => [entry.reviewer, entry.reviewerFallback];
       if (!Bun.deepEquals(reviewers(saved.profiles), reviewers(profiles)))
@@ -12137,10 +12159,14 @@ export class Orchestrator {
   private async storedProfiles(runId: string): Promise<AgentProfiles> {
     const saved = await this.readProfileSnapshot(runId);
     if (saved) return saved.profiles;
-    const config = loadSettings(this.options.pawsRoot);
-    const profiles = resolveAgentProfiles(config);
-    await this.saveProfileSnapshot(runId, { profiles });
-    return profiles;
+    const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
+    const snapshot: ProfileSnapshot = { profiles, basis: this.agentSettingsKey() };
+    const now = this.now();
+    const kept = await this.store.run(function* (q) {
+      yield* insertRunProfileIfMissingSteps(q, runId, snapshot, now);
+      return (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
+    });
+    return kept?.profiles ?? profiles;
   }
 
   private async saveCandidate(runId: string, candidate: AgentIdentity): Promise<void> {
@@ -13425,6 +13451,7 @@ type ProfileSnapshot = {
   defaultRoles?: ProfileRole[];
   candidate?: AgentIdentity;
   settingsSwitch?: { id: string; previousAgent: AgentProfile["agent"] };
+  basis?: string | null;
 };
 
 const USE_THE_DEFAULT = "Use the default";
