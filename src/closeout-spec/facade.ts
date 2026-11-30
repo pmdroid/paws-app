@@ -36,7 +36,6 @@ import { PUBLIC_POLICY_PATH } from "./policy/resolve";
 import { changesPolicyInput } from "./policy/inputs";
 import { isPreExisting, type ChangedLines } from "./review/changed";
 import { earlierFindings } from "./review/earlier";
-import type { RecordedReview, ReviewRunResult } from "./review/reviewer";
 import { scrubCommandEnv, type PullRequestDraft } from "./run/env";
 import {
   changedLineRanges,
@@ -76,7 +75,6 @@ import {
   type RerunPolicy,
   type RetryPolicy,
   type ReviewRecord,
-  type ReviewRequest,
   type ReviewResult,
   type Reviewer,
   type Severity,
@@ -155,11 +153,7 @@ export type RunRequest = {
   pullRequest?: PullRequestDraft;
 };
 
-export type ReviewIntake =
-  | Reviewer
-  | {
-      review(request: ReviewRequest): Promise<ReviewResult | ReviewRunResult>;
-    };
+export type ReviewIntake = Reviewer;
 
 export type AddReviewInput = {
   checkoutExclusions?: readonly string[];
@@ -927,8 +921,6 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
     worktree: input.repo,
     ...(earlier.length > 0 ? { earlier } : {}),
   });
-  if (isInvalid(reviewed)) return { ok: false, message: reviewed.reason };
-
   return withRetryLock(evidenceDir, policy.retry !== undefined, async () => {
     const current = await finish(
       input,
@@ -1366,9 +1358,8 @@ function toReviewRecord(
   head: string,
   policyDigest: string,
   attempt: number,
-  reviewed: ReviewResult | RecordedReview,
+  reviewed: ReviewResult,
 ): ReviewRecord {
-  const recorded = isRecorded(reviewed) ? reviewed : undefined;
   const task = input.task ?? input.candidate.task;
   return {
     specVersion: SPEC_VERSION,
@@ -1379,10 +1370,7 @@ function toReviewRecord(
     head,
     policyDigest,
     attempt,
-    evaluator: recorded?.record.evaluator ?? {
-      name: PAWS_CLOSEOUT_NAME,
-      version: PAWS_CLOSEOUT_VERSION,
-    },
+    evaluator: { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION },
     producer: reviewed.producer,
     findings: reviewed.findings,
     artifacts: reviewed.artifacts,
@@ -1395,16 +1383,6 @@ function isReview(
   gate: Gate,
 ): item is ResolvedReview {
   return item.id === id && item.gate === gate && item.kind === "review" && !("supported" in item);
-}
-
-function isRecorded(result: ReviewResult | ReviewRunResult): result is RecordedReview {
-  return "status" in result && result.status === "recorded";
-}
-
-function isInvalid(
-  result: ReviewResult | ReviewRunResult,
-): result is Extract<ReviewRunResult, { status: "invalid" }> {
-  return "status" in result && result.status === "invalid";
 }
 
 function withTask(candidate: CandidateIdentity, task: string | undefined): CandidateIdentity {
