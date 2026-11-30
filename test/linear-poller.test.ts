@@ -806,8 +806,9 @@ describe("linear intake poll", () => {
       if (!query.includes("IntakePoll")) return { issue: emptyRelations() };
       return page([], [comment]);
     });
-    const gate = hold();
-    const waits: number[] = [];
+    const slept = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let sleeps = 0;
+    let wake = () => {};
     const poller = startCatchUpPoller({
       source: createIntakePollSource(client, { teamId: TEAM }),
       store,
@@ -815,12 +816,20 @@ describe("linear intake poll", () => {
       onEvent: async (event) => {
         seen.push(event);
       },
-      sleeper: recordingSleeper(waits, gate),
+      sleeper: {
+        wait() {
+          slept[sleeps++]?.resolve();
+          return new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        },
+        wake: () => wake(),
+      },
       now: () => NOW,
     });
-    await waitFor(() => waits.length > 0);
-    gate.release?.();
-    await waitFor(() => waits.length > 1);
+    await slept[0]!.promise;
+    wake();
+    await slept[1]!.promise;
     await poller.stop();
     await poller.settled;
     expect(seen).toHaveLength(1);
