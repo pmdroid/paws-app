@@ -72,7 +72,6 @@
     "test/runner-closeout-restart.test.ts": 17933,
     "test/runs-pglite.test.ts": 17927,
     "test/retro-settings-ui.test.ts": 17766,
-    "test/github-e2e.test.ts": 17458,
     "test/finding-groups-pglite.test.ts": 17206,
     "test/item-activity-pglite.test.ts": 17144,
     "test/runner-usage-restart.test.ts": 17083,
