@@ -76,13 +76,6 @@ export function* recordPolicyOutageSteps(q: Q, input: PolicyOutageInput): Steps<
   return (yield* getPolicyOutageSteps(q, input.repository))!;
 }
 
-export async function recordPolicyOutage(
-  store: Db,
-  input: PolicyOutageInput,
-): Promise<PolicyOutage> {
-  return store.run((q) => recordPolicyOutageSteps(q, input));
-}
-
 export function* setPolicyOutageQuestionSteps(
   q: Q,
   repository: string,
@@ -97,21 +90,9 @@ export function* setPolicyOutageQuestionSteps(
   );
 }
 
-export async function setPolicyOutageQuestion(
-  store: Db,
-  repository: string,
-  question: { id: string; itemId: string } | null,
-): Promise<void> {
-  await store.run((q) => setPolicyOutageQuestionSteps(q, repository, question));
-}
-
 export function* endPolicyOutageSteps(q: Q, repository: string): Steps<PolicyOutage | null> {
   const outage = q.t.closeoutPolicyOutage;
   const current = yield* getPolicyOutageSteps(q, repository);
   if (current) yield* q.exec(q.orm.delete(outage).where(eq(outage.repository, repository)));
   return current;
-}
-
-export async function endPolicyOutage(store: Db, repository: string): Promise<PolicyOutage | null> {
-  return store.run((q) => endPolicyOutageSteps(q, repository));
 }

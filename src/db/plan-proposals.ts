@@ -94,15 +94,6 @@ export function* recordPlanFiledSteps(
   return proposal;
 }
 
-export async function recordPlanFiled(
-  store: Db,
-  questionId: string,
-  filed: readonly FiledSubIssue[],
-  now: number,
-): Promise<PlanProposal> {
-  return store.transaction((q) => recordPlanFiledSteps(q, questionId, filed, now));
-}
-
 export function* completePlanTaskSteps(q: Q, itemId: string, now: number) {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || item.state !== "awaiting_input" || item.cancelRequested)
@@ -112,8 +103,4 @@ export function* completePlanTaskSteps(q: Q, itemId: string, now: number) {
   yield* applyWorkItemEventSteps(q, itemId, "answer_completed", { now });
   if (item.currentRunId) yield* markRunSteps(q, item.currentRunId, "ended", now);
   yield* cancelAdvancingJobsSteps(q, itemId, "plan_completed", now);
-}
-
-export async function completePlanTask(store: Db, itemId: string, now: number): Promise<void> {
-  await store.transaction((q) => completePlanTaskSteps(q, itemId, now));
 }

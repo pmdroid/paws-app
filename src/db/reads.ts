@@ -108,14 +108,6 @@ export function* deliveredLinearIssueStateSteps(q: Q, organizationId: string, is
   return (row ?? null) satisfies DeliveredLinearIssueState | null;
 }
 
-export async function deliveredLinearIssueState(
-  store: Db,
-  organizationId: string,
-  issueId: string,
-): Promise<DeliveredLinearIssueState | null> {
-  return store.run((q) => deliveredLinearIssueStateSteps(q, organizationId, issueId));
-}
-
 function stringList(value: string): string[] {
   try {
     const parsed: unknown = JSON.parse(value);
@@ -161,8 +153,4 @@ export function* openQuestionKindsSteps(q: Q, ids: readonly string[]) {
             ),
         );
   return new Map(rows.map((row) => [row.id, row.kind]));
-}
-
-export async function openQuestionKind(store: Db, id: string): Promise<string | null> {
-  return store.run((q) => openQuestionKindSteps(q, id));
 }

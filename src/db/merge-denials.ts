@@ -1,5 +1,5 @@
 import { and, count, eq, like } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 export const MERGE_DENIED_REASON = "merge_denied";
 
@@ -18,8 +18,4 @@ export function* countMergeDenialsSteps(q: Q, itemId: string, head: string) {
       ),
   );
   return Number(row?.n ?? 0);
-}
-
-export async function countMergeDenials(store: Db, itemId: string, head: string): Promise<number> {
-  return store.run((q) => countMergeDenialsSteps(q, itemId, head));
 }

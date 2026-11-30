@@ -236,11 +236,3 @@ export function* isWorkItemRepositoryQuestionSteps(
   );
   return row !== undefined;
 }
-
-export async function isWorkItemRepositoryQuestion(
-  store: Db,
-  itemId: string,
-  questionId: string,
-): Promise<boolean> {
-  return store.run((q) => isWorkItemRepositoryQuestionSteps(q, itemId, questionId));
-}

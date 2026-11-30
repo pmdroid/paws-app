@@ -57,10 +57,6 @@ export function* pullRequestDraftSavedAtSteps(q: Q, itemId: string) {
   return row?.updatedAt ?? null;
 }
 
-export async function pullRequestDraftSavedAt(store: Db, itemId: string): Promise<number | null> {
-  return store.run((q) => pullRequestDraftSavedAtSteps(q, itemId));
-}
-
 export function* getPullRequestDraftSteps(q: Q, itemId: string) {
   const { pullRequestDraft } = q.t;
   const row = yield* q.one(
