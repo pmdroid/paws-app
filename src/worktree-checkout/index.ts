@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { promisify } from "node:util";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 /**
@@ -54,93 +54,9 @@ export function exclusionPathspecs(entries: readonly string[]): string[] {
   });
 }
 
-/**
- * Whether a repository path is left out by one of the entries. A folder entry covers everything
- * below it; `*` and `?` stay within one segment and `**` spans any number of them.
- */
-export function exclusionMatcher(entries: readonly string[]): (path: string) => boolean {
-  const tests = entries.map((entry): ((path: string) => boolean) => {
-    const body = entry.replace(/\/$/, "");
-    if (!isGlobExclusion(body)) return (path) => path === body || path.startsWith(`${body}/`);
-    const glob = new Bun.Glob(escapeGlob(body));
-    const folderOnly = entry.endsWith("/");
-    return (path) => {
-      if (!folderOnly && glob.match(path)) return true;
-      for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1))
-        if (glob.match(path.slice(0, end))) return true;
-      return false;
-    };
-  });
-  return (path) => tests.some((test) => test(path));
-}
-
 /** Keep `[`, `]`, `{`, `}` and `!` literal, so only `*`, `**` and `?` match. */
 function escapeGlob(entry: string): string {
   return entry.replace(/([[\]{}!])/g, "\\$1");
-}
-
-function readSparsePatternsSync(tree: string, env?: NodeJS.ProcessEnv): string[] {
-  const enabled = execFileSync(
-    "git",
-    ["-C", tree, "config", "--bool", "--get", "core.sparseCheckout"],
-    {
-      encoding: "utf8",
-      env,
-      stdio: ["ignore", "pipe", "ignore"],
-    },
-  );
-  if (enabled.trim() !== "true") return [];
-  const path = git(
-    tree,
-    ["rev-parse", "--path-format=absolute", "--git-path", "info/sparse-checkout"],
-    env,
-  ).trim();
-  return readFileSync(path, "utf8").split("\n").filter(Boolean);
-}
-
-export function checkoutPatternsSync(
-  tree: string,
-  patterns: readonly string[],
-  env?: NodeJS.ProcessEnv,
-): void {
-  const index = git(
-    tree,
-    ["rev-parse", "--path-format=absolute", "--git-path", "index"],
-    env,
-  ).trim();
-  const pending = `${index}.paws-checkout-pending`;
-  const unpopulated = !existsSync(index) || existsSync(pending);
-  if (unpopulated) writeFileSync(pending, "", { mode: 0o600 });
-  let current: string[] = [];
-  try {
-    current = readSparsePatternsSync(tree, env);
-  } catch (error) {
-    if ((error as { status?: number }).status !== 1) throw error;
-    journalCaught(error, "worktree-checkout.checkoutPatternsSync.readSparsePatternsSync", null);
-  }
-  if (patterns.length) {
-    if (unpopulated || JSON.stringify(current) !== JSON.stringify(patterns)) {
-      git(
-        tree,
-        ["sparse-checkout", "set", "--no-cone", "--no-sparse-index", "--", ...patterns],
-        env,
-      );
-    }
-  } else if (current.length) {
-    git(tree, ["sparse-checkout", "disable"], env);
-  }
-  if (unpopulated) {
-    git(tree, ["read-tree", "-mu", "HEAD"], env);
-    rmSync(pending);
-  }
-}
-
-function git(tree: string, args: string[], env?: NodeJS.ProcessEnv): string {
-  return execFileSync("git", ["-C", tree, ...args], {
-    encoding: "utf8",
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
 }
 
 const exec = promisify(execFile);

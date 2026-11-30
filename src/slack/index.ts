@@ -3,7 +3,6 @@ export {
   createSlackAuth,
   loginSlack,
   readSlackApp,
-  readSlackToken,
   slackSigningSecret,
   SLACK_BOT_SCOPES,
 } from "./oauth";
