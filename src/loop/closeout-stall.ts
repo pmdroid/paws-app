@@ -7,9 +7,10 @@ import {
   itemActivityFactsSteps,
   listAgentCloseoutSteps,
   listCloseoutProgressSteps,
-  listItemIdsSteps,
   listJobsSteps,
   listLastWorkItemEventTimesSteps,
+  listPresentItemsOfDelegationsSteps,
+  listWorkItemsByStatesSteps,
   saveCloseoutRecoverySteps,
   type WorkItemRecord,
   type Db,
@@ -33,23 +34,29 @@ export async function recoverStalledCloseout(
   },
 ): Promise<void> {
   const items = await store.run(function* (q) {
-    const stalled: WorkItemRecord[] = [];
-    for (const id of yield* listItemIdsSteps(q, false)) {
-      const item = yield* getWorkItemSteps(q, id);
-      if (item?.state === "verifying" && !item.cancelRequested && item.sessionKey)
-        stalled.push(item);
-    }
-    return stalled;
+    const verifying = (yield* listWorkItemsByStatesSteps(q, ["verifying"])).filter(
+      (item) => !item.cancelRequested && item.sessionKey,
+    );
+    if (verifying.length === 0) return [];
+    const present = new Set(
+      (yield* listPresentItemsOfDelegationsSteps(q, [
+        ...new Set(verifying.map((item) => item.delegationId)),
+      ])).map((item) => item.id),
+    );
+    return verifying.filter((item) => present.has(item.id));
   });
   if (items.length === 0) return;
-  const times = await store.run(listLastWorkItemEventTimesSteps);
-  const progress = await store.run(listCloseoutProgressSteps);
-  const jobs = await store.run(listJobsSteps);
+  const ids = items.map((item) => item.id);
+  const keyOf = (item: WorkItemRecord) =>
+    `closeout-stall:${item.id}:${item.checkpoint?.wipCommit ?? ""}`;
+  const times = await store.run((q) => listLastWorkItemEventTimesSteps(q, ids));
+  const progress = await store.run((q) => listCloseoutProgressSteps(q, ids));
+  const jobs = await store.run((q) => listJobsSteps(q, items.map(keyOf)));
   for (const item of items) {
     const id = item.id;
     const head = item.checkpoint?.wipCommit ?? "";
     const records = progress.filter((p) => p.itemId === id);
-    const key = `closeout-stall:${id}:${head}`;
+    const key = keyOf(item);
     const retry = jobs.find((job) => job.jobKey === key);
     const agentCloseout = await store.run((q) =>
       listAgentCloseoutSteps(q, item.currentRunId ? [item.currentRunId] : []),

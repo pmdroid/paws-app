@@ -441,6 +441,8 @@ import {
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
   listItemIdsSteps,
+  listPresentDelegationItemsSteps,
+  listWorkItemsSteps,
   getWorkItemRepositorySteps,
   acceptLinearStopSteps,
   advanceLinearSessionGenerationSteps,
@@ -1517,9 +1519,8 @@ export class Orchestrator {
       ...this.stopEvents.values(),
     ]);
     await this.flushPosts();
-    for (const item of await this.allItems(true))
-      if ((await this.store.run((q) => getConversationSteps(q, item.id))).blocked)
-        throw new Error("ACP process cleanup could not be verified");
+    if ((await this.store.run((q) => listBlockedConversationsSteps(q))).length > 0)
+      throw new Error("ACP process cleanup could not be verified");
     const failure = joined.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
   }
@@ -9044,9 +9045,9 @@ export class Orchestrator {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return undefined;
     const blockers = yield* landedTaskBlockersSteps(q, item.delegationId, item.linearIssueId);
-    const active = new Set<string>();
-    for (const id of yield* listItemIdsSteps(q, false))
-      if ((yield* getWorkItemSteps(q, id))?.delegationId === item.delegationId) active.add(id);
+    const active = new Set(
+      (yield* listPresentDelegationItemsSteps(q, item.delegationId)).map((present) => present.id),
+    );
     const results = blockers
       .filter((blocker) => active.has(blocker.id))
       .map((blocker) => {
@@ -10862,20 +10863,16 @@ export class Orchestrator {
   }
 
   private *allItemsSteps(q: Q, includeArchived = false): Steps<WorkItemRecord[]> {
-    const items: WorkItemRecord[] = [];
-    for (const id of yield* listItemIdsSteps(q, includeArchived)) {
-      const item = yield* getWorkItemSteps(q, id);
-      if (item) items.push(item);
-    }
-    return items;
+    const items = yield* listWorkItemsSteps(q);
+    if (includeArchived) return items;
+    const present = new Set(yield* listItemIdsSteps(q, false));
+    return items.filter((item) => present.has(item.id));
   }
 
   private *delegationItemsSteps(q: Q, delegationId: string): Steps<WorkItemRecord[]> {
-    const items: WorkItemRecord[] = [];
-    for (const id of yield* listItemIdsSteps(q, false)) {
-      const item = yield* getWorkItemSteps(q, id);
-      if (item?.delegationId === delegationId) items.push(item);
-    }
+    const items = (yield* this.allItemsSteps(q)).filter(
+      (item) => item.delegationId === delegationId,
+    );
     return items.sort((left, right) => left.position - right.position);
   }
 
