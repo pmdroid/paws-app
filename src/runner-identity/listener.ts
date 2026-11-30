@@ -130,10 +130,7 @@ export async function startRunnerListener(options: {
       const peer = await authorize(request.socket as TLSSocket);
       const url = new URL(request.url, "https://paws-runner.invalid");
       if (url.origin !== "https://paws-runner.invalid") return reject(response, 400);
-      const limit =
-        request.method === "POST" && /^\/v1\/runs\/[^/]+\/check-result$/.test(url.pathname)
-          ? 13 * 1024 * 1024
-          : 1024 * 1024;
+      const limit = bodyLimit(request.method, url.pathname);
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of request) {
@@ -247,6 +244,13 @@ export async function startRunnerListener(options: {
       await closeServer();
     },
   };
+}
+
+function bodyLimit(method: string | undefined, path: string): number {
+  if (method === "POST" && path === "/v1/agent-credentials") return 1_310_720;
+  if (method === "POST" && /^\/v1\/repository-commands\/[^/]+\/result$/.test(path))
+    return 1_200_000;
+  return 1_048_576;
 }
 
 function readPeer(socket: TLSSocket, now: number): RunnerPeer {
