@@ -785,6 +785,20 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       await git("-C", seed, "add", path);
       await git("-C", seed, "commit", "-q", "-m", message);
       await git("-C", seed, "push", "-q", "origin", "HEAD:main");
+      const after = await git("-C", seed, "rev-parse", "HEAD");
+      await acceptGitHubDelivery(
+        db,
+        {
+          deliveryId: `proof-push-${after}`,
+          event: "push",
+          payload: JSON.stringify({
+            ref: "refs/heads/main",
+            after,
+            repository: { full_name: ACME.repository, default_branch: "main" },
+          }),
+        },
+        Date.now(),
+      );
     },
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>

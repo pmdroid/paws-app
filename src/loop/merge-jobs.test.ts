@@ -801,6 +801,31 @@ describe("merge poll backstop", () => {
     }
   });
 
+  test("a push to its repository's main wakes the waiting merge, and one to another does not", async () => {
+    const { db, clock, id, loop } = await ciWait();
+    await bindWorkItemRepository(db, "eng-1", {
+      owner: "acme",
+      repo: "one",
+      remoteUrl: "https://github.com/acme/one.git",
+    });
+    await loop.tick();
+    const parkedAt = clock.now() + MERGE_BACKSTOP_POLL_MS;
+    clock.advance(60_000);
+    const push = (deliveryId: string, repository: string) => ({
+      deliveryId,
+      event: "push",
+      payload: JSON.stringify({
+        ref: "refs/heads/main",
+        after: "m".repeat(40),
+        repository: { full_name: repository, default_branch: "main" },
+      }),
+    });
+    expect(await acceptGitHubDelivery(db, push("other", "acme/two"), clock.now())).toBe(true);
+    expect((await getJob(db, id))?.runAt).toBe(parkedAt);
+    expect(await acceptGitHubDelivery(db, push("own", "Acme/One"), clock.now())).toBe(true);
+    expect((await getJob(db, id))?.runAt).toBe(clock.now());
+  });
+
   test("the slow CI ask fires after six hours", async () => {
     const { clock, loop, reads, outcomes } = await ciWait();
     const start = clock.now();

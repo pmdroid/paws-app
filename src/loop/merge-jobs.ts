@@ -8,6 +8,7 @@ import {
   jobVersionCurrentSteps,
   reenqueueJobSteps,
   getWorkItemSteps,
+  getWorkItemRepositorySteps,
   getConfirmedRemoteMergeSteps,
   nudgeJobRunAtSteps,
   saveCheckpointSteps,
@@ -175,13 +176,19 @@ export async function acceptGitHubDelivery(
       if (!(yield* jobVersionCurrentSteps(q, job))) continue;
       const item =
         typeof payload.itemId === "string" ? yield* getWorkItemSteps(q, payload.itemId) : null;
+      const bound =
+        moved && delivery.event === "push" && item !== null
+          ? yield* getWorkItemRepositorySteps(q, item.id)
+          : null;
       const matches =
         delivery.event === "merge_group"
           ? githubQueueWatch(payload)?.queued === true
           : [payload.head, payload.ciWaitHead].some(
               (sha) => typeof sha === "string" && facts.shas.has(sha),
             ) ||
-            (item !== null && facts.branches.has(worktreeBranch(item)));
+            (item !== null && facts.branches.has(worktreeBranch(item))) ||
+            (bound !== null &&
+              `${bound.owner}/${bound.repo}`.toLowerCase() === moved?.repository.toLowerCase());
       if (matches && !waitsForRateLimit(payload, now)) yield* nudgeJobRunAtSteps(q, job.id, now);
     }
     return {
