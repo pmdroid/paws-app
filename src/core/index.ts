@@ -145,6 +145,7 @@ export {
 } from "./user-facing-error";
 export {
   AgentHungError,
+  RemoteRunTimedOut,
   HANG_ASK_AFTER,
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,

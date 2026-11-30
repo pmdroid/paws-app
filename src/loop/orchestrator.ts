@@ -317,6 +317,7 @@ import {
   isTransient,
   isTransientGitError,
   AgentHungError,
+  RemoteRunTimedOut,
   OUT_OF_MEMORY_REASON,
   OUT_OF_MEMORY_RETRY,
   OUT_OF_MEMORY_STOP,
@@ -346,6 +347,7 @@ import {
   completeAnswerTaskSteps,
   completeArtifactTaskSteps,
   accrueAwake,
+  reachTimeLimit,
   getQueuePosition,
   clearQueueWait,
   queueWaitSince,
@@ -4685,6 +4687,9 @@ export class Orchestrator {
           );
         else if (error instanceof AgentHungError) {
           if (current.state === "running") await this.askAgentHung(current, run.id, error);
+        } else if (error instanceof RemoteRunTimedOut && current.state === "running") {
+          const clock = this.options.clock ?? systemClock;
+          await reachTimeLimit(this.store, current.id, clock.mono(), clock.now());
         } else if (isTransient(error) || slotsBusy(error)) {
           deferred = true;
           capacityWaiting = capacityWaitIn(error) !== null;
