@@ -62,7 +62,8 @@ type Fault =
   | "silent-hung-checkpoint"
   | "silent-hung-always"
   | "below-minimum-finish"
-  | "below-minimum-expired";
+  | "below-minimum-expired"
+  | "deadline";
 
 const RUN_LOST = "The runner lost this run after it restarted; continuing from the branch.";
 const SILENT_RUN_MS = 300;
@@ -316,6 +317,18 @@ test("a run on a runner below the minimum version is released after its limit an
   expect(result.runs, result.detail).toEqual(["implement:lost", "implement:ended"]);
 }, 60_000);
 
+test("a run that passes its deadline asks the time-limit question instead of failing", async () => {
+  const result = await runRemoteFault("deadline");
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.faultedAttempts, result.detail).toBe(1);
+  expect(
+    result.questions.map(({ kind, reason }) => ({ kind, reason })),
+    result.detail,
+  ).toEqual([{ kind: "time-limit", reason: "time_limit" }]);
+  expect(result.runs, result.detail).toEqual(["implement:ended"]);
+}, 60_000);
+
 async function runRemoteFault(fault: Fault) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-faults-"));
   const source = join(root, "source");
@@ -460,6 +473,7 @@ async function runRemoteFault(fault: Fault) {
     fault === "restarted-again" ||
     fault === "silent-live" ||
     fault === "below-minimum-expired" ||
+    fault === "deadline" ||
     hung;
   const live = new Map<
     string,
@@ -588,7 +602,8 @@ async function runRemoteFault(fault: Fault) {
             return backend.forItem(itemId)({
               ...options,
               networkGit: git,
-              ...(fault === "below-minimum-expired" && runner.faultedAttempts === 0
+              ...((fault === "below-minimum-expired" || fault === "deadline") &&
+              runner.faultedAttempts === 0
                 ? { timeoutMs: 1_500 }
                 : {}),
             });
@@ -924,6 +939,12 @@ async function runRemoteFault(fault: Fault) {
           runner.stale = true;
           await expireLease(command.runId, 120_000, 60_000);
           unreachable = { command, since: Date.now() };
+          continue;
+        }
+        if (fault === "deadline" && runner.faulty) {
+          runner.faultedAttempts++;
+          runner.faulty = false;
+          live.set(command.id, { command, at: Date.now(), stuck: true });
           continue;
         }
         if (fault.startsWith("below-minimum") && runner.faulty) {

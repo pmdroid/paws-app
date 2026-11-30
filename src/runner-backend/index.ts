@@ -154,6 +154,7 @@ import {
 import { busyRunners, modelMissWait, NO_FREE_CAPACITY } from "./model-wait";
 import {
   AgentHungError,
+  RemoteRunTimedOut,
   HANG_ASK_AFTER,
   checkpointRef,
   checkpointStart,
@@ -2573,7 +2574,7 @@ export function createRemoteAgentRunner(options: {
             }
             await watch.wait(Math.min(runCheckMs, Math.max(0, deadline - now())), signal);
           }
-          if (!complete) throw (await releasedBelowMinimum()) ?? new Error("Remote run timed out");
+          if (!complete) throw (await releasedBelowMinimum()) ?? new RemoteRunTimedOut();
           // A handover can stop the agent while Paws still posts its question, whether the
           // handover then succeeds or fails after the interrupt; the question stays either way.
           if (question && (complete.handedOver || complete.handoverFailure)) await question;

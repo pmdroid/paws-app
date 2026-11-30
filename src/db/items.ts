@@ -691,6 +691,20 @@ export async function accrueAwake(
   return outcome;
 }
 
+export async function reachTimeLimit(
+  store: Db,
+  id: string,
+  mono: number,
+  now: number,
+): Promise<CapOutcome> {
+  const { outcome, jobReady } = await store.transaction(function* (q) {
+    yield* accrueAwakeTimeSteps(q, id, mono, now);
+    return yield* enforceCapsSteps(q, id, yield* agentTurnStageSteps(q, id), now, true);
+  });
+  if (jobReady) emitJobReady(store);
+  return outcome;
+}
+
 function* refundLostTurnSteps(
   q: Q,
   id: string,
@@ -1026,11 +1040,17 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
  * publishing and merging, and only a resumed agent stops to ask. Before acceptance, a
  * running agent or Closeout run stops to ask. The cap fails an item only when it cannot ask.
  */
-function* enforceCapsSteps(q: Q, id: string, stage: TimeStage, now: number): Steps<AwakeAccrual> {
+function* enforceCapsSteps(
+  q: Q,
+  id: string,
+  stage: TimeStage,
+  now: number,
+  reached = false,
+): Steps<AwakeAccrual> {
   const { job } = q.t;
   const updated = yield* requireWorkItemSteps(q, id);
   const unchanged = { outcome: { capped: false, item: updated }, jobReady: false };
-  if (!stageReached(updated, stage)) return unchanged;
+  if (!reached && !stageReached(updated, stage)) return unchanged;
   const accepted = updated.acceptedHead !== null;
   if (
     !accepted &&
