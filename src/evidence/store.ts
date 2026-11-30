@@ -9,7 +9,7 @@ import {
   writeEvidenceChunks,
   type EvidenceObjects,
 } from "./objects";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type EvidenceLimits = { video: number; image: number };
 

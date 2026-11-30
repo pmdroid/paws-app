@@ -74,7 +74,6 @@ async function fixture() {
   const control = createRunnerControl({
     store,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const enroll = async (name: string, ready: number) => {
@@ -88,10 +87,8 @@ async function fixture() {
         )
       ).token,
     });
-    await seed(
-      store,
-      (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
-      (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId: runnerId }),
+    await seed(store, (q) =>
+      q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
     );
     if (ready)
       await seed(store, (q) =>
@@ -218,7 +215,9 @@ async function failOnAgentbox(f: Awaited<ReturnType<typeof fixture>>, fail = tru
       agentExited: true,
       errorMessage: "agent exited with code 1",
     });
-    expect((await failed).errorMessage).toBe("agent exited with code 1");
+    await expect(failed).rejects.toThrow(
+      "agentbox (codex, model) reported no session model: agent exited with code 1",
+    );
   }
   await signInFixtureRunner(f.db, f.goldbox, "codex");
   await offerFixtureModels(f.db, f.goldbox, "codex", ["model"]);

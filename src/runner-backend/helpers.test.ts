@@ -35,8 +35,14 @@ import {
   USAGE_LIMIT_RESUME_SLACK_MS,
   UsageLimitPause,
 } from "./failover";
-import { createRunnerPlacement, quotaSignal, type RunnerPlacement } from "../runner-placement";
+import {
+  createRunnerPlacement,
+  quotaSignal,
+  type PlacementRefusal,
+  type RunnerPlacement,
+} from "../runner-placement";
 import { sqlRows, sqlRun, tempStore } from "../../test/pglite";
+import { waitFor } from "../../test/wait-for";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -310,12 +316,16 @@ test("a helper still blocked by task work at its deadline reports the runner slo
   await expect(pending).rejects.toBeInstanceOf(RunnerSlotsBusyError);
 });
 
-const HELPER_SLOT_TAKEN = "helper already running or no free capacity";
+const HELPER_SLOT_TAKEN: PlacementRefusal = {
+  runnerId: "runner",
+  code: "no_free_capacity",
+  detail: "helper already running or no free capacity",
+};
 
 test("a helper slot still busy at the deadline is a wait, not a failure", async () => {
   const f = await fixture(() => ({
     async candidates(input) {
-      input.onRejected?.("runner", HELPER_SLOT_TAKEN);
+      input.onRejected?.(HELPER_SLOT_TAKEN);
       return [];
     },
     startedSteps: () =>
@@ -363,7 +373,7 @@ test("a helper that times out while other starts queue on its slot is a wait", a
   const f = await fixture(() => ({
     async candidates(input) {
       if (held) {
-        input.onRejected?.("runner", HELPER_SLOT_TAKEN);
+        input.onRejected?.(HELPER_SLOT_TAKEN);
         return [];
       }
       held = true;
@@ -389,33 +399,101 @@ test("a helper that times out while other starts queue on its slot is a wait", a
 });
 
 test.each([
-  ["agent-not-signed-in", "agent not signed in"],
-  ["auth-expired", "auth expired"],
-  ["revoked", "revoked"],
-])("a runner refused for %s fails at once and names the cause", async (reason, named) => {
-  const f = await fixture(() => ({
+  ["agent-not-signed-in", "not_signed_in", "agent not signed in"],
+  ["auth-expired", "auth_expired", "auth expired"],
+  ["revoked", "other", "revoked"],
+] as const)(
+  "a runner refused for %s fails at once and names the cause",
+  async (detail, code, named) => {
+    const f = await fixture(() => ({
+      async candidates(input) {
+        input.onRejected?.({ runnerId: "runner", code, detail });
+        return [];
+      },
+      startedSteps: () =>
+        syncSteps(() => {
+          throw new Error("Must not dispatch");
+        }),
+      finishedSteps: () =>
+        syncSteps(() => {
+          return { retryable: false };
+        }),
+    }));
+    const error = await f.backend
+      .forSession(
+        "session",
+        "classify",
+      )(f.input)
+      .catch((caught: unknown) => caught);
+    expect(error).not.toBeInstanceOf(RunnerSlotsBusyError);
+    expect((error as Error).message).toContain(`No paired runner can run codex`);
+    expect((error as Error).message).toContain(named);
+  },
+);
+
+function refusingPlacement(refusals: readonly PlacementRefusal[]): () => RunnerPlacement {
+  return () => ({
     async candidates(input) {
-      input.onRejected?.("runner", reason);
+      for (const refusal of refusals) input.onRejected?.(refusal);
       return [];
     },
     startedSteps: () =>
       syncSteps(() => {
         throw new Error("Must not dispatch");
       }),
-    finishedSteps: () =>
-      syncSteps(() => {
-        return { retryable: false };
-      }),
-  }));
+    finishedSteps: () => syncSteps(() => ({ retryable: false })),
+  });
+}
+
+test.each(["no_free_capacity", "account_concurrency_limit"] as const)(
+  "a %s refusal is a lane wait whatever its text says",
+  async (code) => {
+    const f = await fixture(
+      refusingPlacement([{ runnerId: "runner", code, detail: "every seat is taken" }]),
+    );
+    const lane: boolean[] = [];
+    const pending = f.backend.forSession("session", "classify", async (waiting) => {
+      lane.push(waiting);
+    })(f.input);
+    await waitFor(() => lane.length > 0);
+    expect(lane).toEqual([true]);
+    f.advance(60_000);
+    await expect(pending).rejects.toBeInstanceOf(RunnerSlotsBusyError);
+  },
+);
+
+test("a refusal that only reads like a full runner fails at once and names it", async () => {
+  const f = await fixture(
+    refusingPlacement([{ runnerId: "runner", code: "other", detail: "no free capacity" }]),
+  );
   const error = await f.backend
     .forSession(
       "session",
       "classify",
     )(f.input)
     .catch((caught: unknown) => caught);
-  expect(error).not.toBeInstanceOf(RunnerSlotsBusyError);
-  expect((error as Error).message).toContain(`No paired runner can run codex`);
-  expect((error as Error).message).toContain(named);
+  expect(error).toBeInstanceOf(UserFacingError);
+  expect((error as Error).message).toBe(
+    "No paired runner can run codex for this issue right now: Fixture: no free capacity. Check runner availability and usage limits, then retry.",
+  );
+});
+
+test("another person's runner stays unnamed whatever its refusal says", async () => {
+  const f = await fixture(
+    refusingPlacement([
+      { runnerId: "goldbox", code: "not_yours", detail: "belongs to someone else" },
+      { runnerId: "runner", code: "not_signed_in", detail: "agent-not-signed-in" },
+    ]),
+  );
+  const error = await f.backend
+    .forSession(
+      "session",
+      "classify",
+    )(f.input)
+    .catch((caught: unknown) => caught);
+  expect((error as Error).message).toBe(
+    "No paired runner can run codex for this issue right now: Fixture: agent not signed in. Check runner availability and usage limits, then retry.",
+  );
 });
 
 test("a helper prompt the protocol refuses fails at once with the schema reason", async () => {
@@ -715,7 +793,12 @@ test("a helper waits for the runner's busy helper slot instead of failing", asyn
   expect((await second).stopReason).toBe("end_turn");
 });
 
-function coolingRunner(rejection = "agent quota cooldown") {
+function coolingRunner(
+  rejection: Omit<PlacementRefusal, "runnerId"> = {
+    code: "quota_cooldown",
+    detail: "agent account quota cooldown",
+  },
+) {
   return (db: Db, now: () => number): RunnerPlacement => ({
     async candidates(request) {
       const cooldown =
@@ -727,8 +810,8 @@ function coolingRunner(rejection = "agent quota cooldown") {
             )
           )[0] ?? null
         )?.until ?? 0;
-      if (cooldown > now() || rejection !== "agent quota cooldown") {
-        request.onRejected?.("runner", rejection);
+      if (cooldown > now() || rejection.code !== "quota_cooldown") {
+        request.onRejected?.({ runnerId: "runner", ...rejection });
         return [];
       }
       return [{ id: "runner", workspaceId: "unused" }];
@@ -808,7 +891,7 @@ test("a session item waits in a usage pause and places the helper once the coold
 });
 
 test("a helper with no runner in a cooldown keeps the unavailable-runner error", async () => {
-  const f = await fixture(coolingRunner("offline"));
+  const f = await fixture(coolingRunner({ code: "offline", detail: "offline" }));
   await coolDown(f, Date.now() + 30 * 60_000);
   const error = await f.backend
     .forSession(
@@ -1272,9 +1355,17 @@ test("a helper no runner can take names each runner's reason", async () => {
         db,
         "INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) SELECT 'goldbox',workspace_id,owner_user_id,'goldbox','active',created_at,last_seen_at FROM runner WHERE id='runner' ON CONFLICT DO NOTHING",
       );
-      input.onRejected?.("runner", "agent-not-signed-in");
-      input.onRejected?.("goldbox", "agent quota cooldown");
-      input.onRejected?.("goldbox", "auth-expired");
+      input.onRejected?.({
+        runnerId: "runner",
+        code: "not_signed_in",
+        detail: "agent-not-signed-in",
+      });
+      input.onRejected?.({
+        runnerId: "goldbox",
+        code: "quota_cooldown",
+        detail: "agent quota cooldown",
+      });
+      input.onRejected?.({ runnerId: "goldbox", code: "auth_expired", detail: "auth-expired" });
       return [];
     },
     startedSteps: () =>

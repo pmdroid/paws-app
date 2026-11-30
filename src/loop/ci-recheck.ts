@@ -1,10 +1,45 @@
 import type { CiResult } from "../closeout";
-import type { PassedCheck, PullCi, PullMergeable } from "../github";
+import {
+  CI_TEST_SHARDS,
+  type CandidateCiResult,
+  type PassedCheck,
+  type PullCi,
+  type PullMergeable,
+} from "../github";
 import type { FailedCiCheck } from "../merge";
 
 /** How often a merge-queue re-check reads CI again while it waits, and for how long at most. */
-export const CI_RECHECK_POLL_MS = 15_000;
+export const CI_RECHECK_BACKSTOP_MS = 15 * 60_000;
 export const CI_RECHECK_WAIT_MS = 45 * 60_000;
+export const CANDIDATE_CI_POLL_MS = 30_000;
+
+type CandidateTest = { kind: "ci"; ci: CiResult } | { kind: "local"; reason: string };
+
+export async function testFromCandidateCi(input: {
+  id: string;
+  read: () => Promise<CandidateCiResult>;
+  runUrl: (run: number) => string;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
+  pollMs?: number;
+  maxWaitMs?: number;
+}): Promise<CandidateTest> {
+  const deadline = input.now() + (input.maxWaitMs ?? CI_RECHECK_WAIT_MS);
+  for (;;) {
+    const result = await input.read();
+    if (result.state === "passed" || result.state === "failed") {
+      const url = input.runUrl(result.run);
+      const checks =
+        result.state === "passed"
+          ? CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success", url }))
+          : result.jobs.map((name) => ({ name, conclusion: "failure", url }));
+      return { kind: "ci", ci: { id: input.id, run: url, checks } };
+    }
+    if (result.state === "unusable") return { kind: "local", reason: result.reason };
+    if (input.now() >= deadline) return { kind: "local", reason: "CI did not finish in time" };
+    await input.sleep(input.pollMs ?? CANDIDATE_CI_POLL_MS);
+  }
+}
 
 /** A Closeout command check and the CI check names that run the same command (`ci:`). */
 export type CiMapping = { id: string; ci: string };
@@ -33,6 +68,7 @@ export async function ciForRecheck(input: {
   /** True only when GitHub reports a conflict; unknown or unreadable keeps waiting for CI. */
   conflicts?: () => Promise<boolean>;
   sleep: (ms: number) => Promise<void>;
+  waitForDelivery?: (ms: number) => Promise<void>;
   now: () => number;
   pollMs?: number;
   maxWaitMs?: number;
@@ -48,10 +84,17 @@ export async function ciForRecheck(input: {
     if (ci.state === "green")
       return { kind: "check", fromCi: fromGreenCi(input.mappings, ci.checks) };
     if (ci.state === "failed") return { kind: "ci-failed", checks: ci.failedChecks };
-    if (ci.state === "unknown" || input.now() >= deadline) return { kind: "check", fromCi: [] };
+    const now = input.now();
+    if (ci.state === "unknown" && ci.rateLimitResetAt !== undefined && now < deadline) {
+      await input.sleep(Math.max(0, ci.rateLimitResetAt - now));
+      continue;
+    }
+    if (ci.state === "unknown" || now >= deadline) return { kind: "check", fromCi: [] };
     if (ci.message !== previous) input.onWait?.(ci.message);
     previous = ci.message;
-    await input.sleep(input.pollMs ?? CI_RECHECK_POLL_MS);
+    await (input.waitForDelivery ?? input.sleep)(
+      Math.min(input.pollMs ?? CI_RECHECK_BACKSTOP_MS, deadline - now),
+    );
   }
 }
 

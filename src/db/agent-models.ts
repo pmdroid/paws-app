@@ -58,10 +58,6 @@ export function* workspaceAgentRunnersSteps(q: Q, workspaceId: string) {
   );
 }
 
-export async function agentModelSources(store: Db, at: number): Promise<AgentModelSource[]> {
-  return store.run((q) => agentModelSourcesSteps(q, at));
-}
-
 type ProbeOwner = { runnerId: string; userId: string; agent: string };
 
 export function* cachedAgentModelsSteps(q: Q, owner: ProbeOwner) {
@@ -70,7 +66,7 @@ export function* cachedAgentModelsSteps(q: Q, owner: ProbeOwner) {
     q.orm
       .select({
         model: m.model,
-        resultJson: jsonText(q, m.resultJson),
+        resultJson: jsonText(m.resultJson),
         updatedAt: m.updatedAt,
       })
       .from(m)
@@ -80,23 +76,6 @@ export function* cachedAgentModelsSteps(q: Q, owner: ProbeOwner) {
       .orderBy(desc(m.updatedAt)),
   );
 }
-
-export async function cachedAgentModels(
-  store: Db,
-  owner: ProbeOwner,
-): Promise<{ model: string; resultJson: string; updatedAt: number }[]> {
-  return store.run((q) => cachedAgentModelsSteps(q, owner));
-}
-
-export type PendingAgentModelProbe = {
-  commandId: string;
-  runnerId: string;
-  userId: string;
-  agent: Agent;
-  model: string;
-  resultJson: string | null;
-  expiresAt: number;
-};
 
 export function* pendingAgentModelProbesSteps(q: Q) {
   const { agentModelProbe: p, runnerCommand: c, runnerHealthResult: h } = q.t;
@@ -118,10 +97,6 @@ export function* pendingAgentModelProbesSteps(q: Q) {
   );
 }
 
-export async function pendingAgentModelProbes(store: Db): Promise<PendingAgentModelProbe[]> {
-  return store.run((q) => pendingAgentModelProbesSteps(q));
-}
-
 type AgentModelEntry = ProbeOwner & { model: string; resultJson: string; updatedAt: number };
 
 export function* saveAgentModelCatalogSteps(q: Q, entry: AgentModelEntry) {
@@ -129,7 +104,7 @@ export function* saveAgentModelCatalogSteps(q: Q, entry: AgentModelEntry) {
   yield* q.exec(
     q.orm
       .insert(m)
-      .values({ ...entry, resultJson: jsonFromText(q, entry.resultJson) })
+      .values({ ...entry, resultJson: jsonFromText(entry.resultJson) })
       .onConflictDoUpdate({
         target: [m.runnerId, m.userId, m.agent, m.model],
         set: {
@@ -149,22 +124,10 @@ export function* finishAgentModelProbeSteps(q: Q, commandId: string, at: number)
   yield* q.exec(q.orm.update(p).set({ finishedAt: at }).where(eq(p.commandId, commandId)));
 }
 
-export async function finishAgentModelProbe(
-  store: Db,
-  commandId: string,
-  at: number,
-): Promise<void> {
-  await store.run((q) => finishAgentModelProbeSteps(q, commandId, at));
-}
-
 type NewAgentModelProbe = ProbeOwner & { commandId: string; model: string; requestedAt: number };
 
 export function* insertAgentModelProbeSteps(q: Q, probe: NewAgentModelProbe) {
   yield* q.exec(q.orm.insert(q.t.agentModelProbe).values({ ...probe, finishedAt: null }));
-}
-
-export async function insertAgentModelProbe(store: Db, probe: NewAgentModelProbe): Promise<void> {
-  await store.run((q) => insertAgentModelProbeSteps(q, probe));
 }
 
 export function* lastAgentModelProbeAtSteps(q: Q, owner: ProbeOwner, model?: string) {
@@ -183,14 +146,6 @@ export function* lastAgentModelProbeAtSteps(q: Q, owner: ProbeOwner, model?: str
       ),
   );
   return row?.at ?? 0;
-}
-
-export async function lastAgentModelProbeAt(
-  store: Db,
-  owner: ProbeOwner,
-  model?: string,
-): Promise<number> {
-  return store.run((q) => lastAgentModelProbeAtSteps(q, owner, model));
 }
 
 export function* pruneFinishedAgentModelProbesSteps(
@@ -224,7 +179,7 @@ export function* dropCatalogModelSteps(
   const { agentModelCatalog: m } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ userId: m.userId, resultJson: jsonText(q, m.resultJson) })
+      .select({ userId: m.userId, resultJson: jsonText(m.resultJson) })
       .from(m)
       .where(and(eq(m.runnerId, entry.runnerId), eq(m.agent, entry.agent), eq(m.model, ""))),
   );
@@ -235,7 +190,7 @@ export function* dropCatalogModelSteps(
     yield* q.exec(
       q.orm
         .update(m)
-        .set({ resultJson: jsonFromText(q, JSON.stringify(result)), updatedAt: 0 })
+        .set({ resultJson: jsonFromText(JSON.stringify(result)), updatedAt: 0 })
         .where(
           and(
             eq(m.runnerId, entry.runnerId),

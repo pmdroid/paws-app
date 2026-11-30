@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { and, desc, eq, inArray, max, notInArray, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import { recordImprovementProposalSteps, type ImprovementActionStep } from "./improvements";
-import { jsonValue } from "./json-text";
 import type * as pgSchema from "./schema-pg";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type RetroState =
   | "collecting"
@@ -162,11 +161,11 @@ export function* saveRetroSettingsRevisionSteps(q: Q, input: SettingsInput) {
       workspaceId: input.workspaceId,
       revision,
       prompt: input.prompt,
-      agentProfile: jsonValue(q, input.agentProfile),
-      repositories: jsonValue(q, input.repositories),
-      outputLimits: jsonValue(q, input.outputLimits),
-      executionLimits: jsonValue(q, input.executionLimits),
-      schedule: jsonValue(q, input.schedule),
+      agentProfile: input.agentProfile,
+      repositories: input.repositories,
+      outputLimits: input.outputLimits,
+      executionLimits: input.executionLimits,
+      schedule: input.schedule,
       createdBy: input.createdBy,
       createdAt: input.now,
     }),
@@ -191,14 +190,6 @@ function settingsFromRow(q: Q, row: SettingsRow): RetroSettingsRevision {
   };
 }
 
-export async function getRetroSettingsRevision(
-  store: Db,
-  workspaceId: string,
-  revision: number,
-): Promise<RetroSettingsRevision | null> {
-  return store.run((q) => getRetroSettingsRevisionSteps(q, workspaceId, revision));
-}
-
 export function* getRetroSettingsRevisionSteps(q: Q, workspaceId: string, revision: number) {
   const { retroSettingsRevision: settings } = q.t;
   const row = yield* q.one(
@@ -208,13 +199,6 @@ export function* getRetroSettingsRevisionSteps(q: Q, workspaceId: string, revisi
       .where(and(eq(settings.workspaceId, workspaceId), eq(settings.revision, revision))),
   );
   return row === undefined ? null : settingsFromRow(q, row);
-}
-
-export async function latestRetroSettingsRevision(
-  store: Db,
-  workspaceId: string,
-): Promise<RetroSettingsRevision | null> {
-  return store.run((q) => latestRetroSettingsRevisionSteps(q, workspaceId));
 }
 
 export function* latestRetroSettingsRevisionSteps(q: Q, workspaceId: string) {
@@ -326,10 +310,10 @@ export function* createRetroSteps(q: Q, input: NewRetro) {
       scheduledFor: input.scheduledFor ?? null,
       settingsRevision: settings.revision,
       prompt: settings.prompt,
-      agentProfile: jsonValue(q, input.agentProfile ?? settings.agentProfile),
-      repositories: jsonValue(q, repositories),
-      outputLimits: jsonValue(q, settings.outputLimits),
-      executionLimits: jsonValue(q, settings.executionLimits),
+      agentProfile: input.agentProfile ?? settings.agentProfile,
+      repositories: repositories,
+      outputLimits: settings.outputLimits,
+      executionLimits: settings.executionLimits,
       state: "collecting",
       createdAt: input.now,
       updatedAt: input.now,
@@ -942,7 +926,7 @@ export function* publishRetroSteps(q: Q, input: Publication): Steps<RetroPublica
         problem: item.problem,
         proposedChange: item.proposedChange,
         verificationCriterion: item.verificationCriterion,
-        evidenceIds: jsonValue(q, item.evidenceIds),
+        evidenceIds: item.evidenceIds,
         improvementId,
       }),
     );
@@ -952,7 +936,7 @@ export function* publishRetroSteps(q: Q, input: Publication): Steps<RetroPublica
       .update(retroTable)
       .set({
         state: "published",
-        result: jsonValue(q, input.result),
+        result: input.result,
         resultSha256: sha256(text),
         owner: null,
         ownerExpiresAt: null,
@@ -1136,10 +1120,6 @@ type ScheduleState = {
   now: number;
 };
 
-export async function recordRetroScheduleState(store: Db, input: ScheduleState): Promise<void> {
-  await store.run((q) => recordRetroScheduleStateSteps(q, input));
-}
-
 export function* recordRetroScheduleStateSteps(q: Q, input: ScheduleState) {
   const { retroScheduleRuntime: runtime } = q.t;
   yield* q.exec(
@@ -1169,14 +1149,6 @@ export function* recordRetroScheduleStateSteps(q: Q, input: ScheduleState) {
   );
 }
 
-/** Every settings revision of a workspace, newest first. */
-export async function listRetroSettingsRevisions(
-  store: Db,
-  workspaceId: string,
-): Promise<RetroSettingsRevision[]> {
-  return store.run((q) => listRetroSettingsRevisionsSteps(q, workspaceId));
-}
-
 export function* listRetroSettingsRevisionsSteps(q: Q, workspaceId: string) {
   const { retroSettingsRevision: settings } = q.t;
   const rows = yield* q.all(
@@ -1189,11 +1161,6 @@ export function* listRetroSettingsRevisionsSteps(q: Q, workspaceId: string) {
   return rows.map((row) => settingsFromRow(q, row));
 }
 
-/** Workspaces that saved retro settings, in id order. */
-export async function retroSettingsWorkspaces(store: Db): Promise<string[]> {
-  return store.run((q) => retroSettingsWorkspacesSteps(q));
-}
-
 export function* retroSettingsWorkspacesSteps(q: Q) {
   const { retroSettingsRevision: settings } = q.t;
   const rows = yield* q.all(
@@ -1203,16 +1170,6 @@ export function* retroSettingsWorkspacesSteps(q: Q) {
       .orderBy(settings.workspaceId),
   );
   return rows.map((row) => row.workspaceId);
-}
-
-/** The id of the workspace's retro over exactly this window. */
-export async function retroIdForWindow(
-  store: Db,
-  workspaceId: string,
-  windowStart: number,
-  windowEnd: number,
-): Promise<string | null> {
-  return store.run((q) => retroIdForWindowSteps(q, workspaceId, windowStart, windowEnd));
 }
 
 export function* retroIdForWindowSteps(
@@ -1237,15 +1194,6 @@ export function* retroIdForWindowSteps(
   return row?.id ?? null;
 }
 
-/** The workspace's most recently created retro, limited to `states` when given. */
-export async function latestRetro(
-  store: Db,
-  workspaceId: string,
-  states?: readonly RetroState[],
-): Promise<Retro | null> {
-  return store.run((q) => latestRetroSteps(q, workspaceId, states));
-}
-
 export function* latestRetroSteps(q: Q, workspaceId: string, states?: readonly RetroState[]) {
   const { retro } = q.t;
   const row = yield* q.one(
@@ -1264,11 +1212,6 @@ export function* latestRetroSteps(q: Q, workspaceId: string, states?: readonly R
   return row === undefined ? null : retroFromRow(q, row);
 }
 
-/** The published retro with the latest window end. */
-export async function latestPublishedRetro(store: Db, workspaceId: string): Promise<Retro | null> {
-  return store.run((q) => latestPublishedRetroSteps(q, workspaceId));
-}
-
 export function* latestPublishedRetroSteps(q: Q, workspaceId: string) {
   const { retro } = q.t;
   const row = yield* q.one(
@@ -1280,11 +1223,6 @@ export function* latestPublishedRetroSteps(q: Q, workspaceId: string) {
       .limit(1),
   );
   return row === undefined ? null : retroFromRow(q, row);
-}
-
-/** Ids of the workspace's retros still collecting evidence, oldest first. */
-export async function collectingRetroIds(store: Db, workspaceId: string): Promise<string[]> {
-  return store.run((q) => collectingRetroIdsSteps(q, workspaceId));
 }
 
 export function* collectingRetroIdsSteps(q: Q, workspaceId: string) {
@@ -1301,32 +1239,8 @@ export function* collectingRetroIdsSteps(q: Q, workspaceId: string) {
 
 type OccurrenceRow = typeof pgSchema.retroOccurrence.$inferSelect;
 
-/** Record the occurrence a new retro covers; an occurrence already recorded stays. */
-export async function recordRetroOccurrence(store: Db, occurrence: OccurrenceRow): Promise<void> {
-  await store.run((q) => recordRetroOccurrenceSteps(q, occurrence));
-}
-
 export function* recordRetroOccurrenceSteps(q: Q, occurrence: OccurrenceRow) {
   yield* q.exec(q.orm.insert(q.t.retroOccurrence).values(occurrence).onConflictDoNothing());
-}
-
-/** The schedule occurrence a retro was claimed for. */
-export type RetroOccurrenceRecord = {
-  origin: string;
-  occurrenceAt: number;
-  timeZone: string;
-  localDate: string;
-  localTime: string;
-  utcOffsetMinutes: number;
-  adjustment: string;
-  requestedBy: string | null;
-};
-
-export async function retroOccurrence(
-  store: Db,
-  retroId: string,
-): Promise<RetroOccurrenceRecord | null> {
-  return store.run((q) => retroOccurrenceSteps(q, retroId));
 }
 
 export function* retroOccurrenceSteps(q: Q, retroId: string) {

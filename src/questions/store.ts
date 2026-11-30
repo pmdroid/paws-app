@@ -68,10 +68,6 @@ export function* openQuestionSteps(q: Q, input: NewQuestion): Steps<StoredQuesti
   return yield* insertQuestionSteps(q, { ...input, kind: "agent", status: "open" });
 }
 
-export function openQuestion(store: Db, input: NewQuestion): Promise<StoredQuestion> {
-  return store.run((q) => openQuestionSteps(q, input));
-}
-
 type QuestionInsert = NewQuestion & {
   kind: QuestionKind;
   status: "queued" | "open";

@@ -104,7 +104,7 @@ function pullFeedbackJobs(q: Q, itemId: string) {
   return or(
     and(
       eq(job.queue, JOB_KIND.pullComments),
-      eq(jsonField(q, job.payload, "pullCommentsFor"), itemId),
+      eq(jsonField(job.payload, "pullCommentsFor"), itemId),
     ),
     and(eq(job.queue, JOB_KIND.pullReview), openReviewJobs(q, itemId)),
   );
@@ -191,7 +191,7 @@ export function* gatherPullFeedbackSteps(
         and(
           eq(job.queue, JOB_KIND.pullComments),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "pullCommentsFor"), itemId),
+          eq(jsonField(job.payload, "pullCommentsFor"), itemId),
         ),
       ),
   );
@@ -216,7 +216,7 @@ export function* pullFeedbackDueSteps(q: Q, itemId: string) {
         and(
           eq(job.queue, JOB_KIND.pullComments),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "pullCommentsFor"), itemId),
+          eq(jsonField(job.payload, "pullCommentsFor"), itemId),
         ),
       ),
   );
@@ -310,13 +310,9 @@ export function* commentingAppsSteps(q: Q, owner: string, repo: string) {
   return rows.map((row) => row.login.slice(0, -"[bot]".length));
 }
 
-export async function commentingApps(store: Db, owner: string, repo: string): Promise<string[]> {
-  return store.run((q) => commentingAppsSteps(q, owner, repo));
-}
-
 export function* pullReviewCheckWaitSteps(q: Q, itemId: string) {
   const { job } = q.t;
-  const reviewChecks = jsonField(q, job.payload, "reviewChecks");
+  const reviewChecks = jsonField(job.payload, "reviewChecks");
   const row = yield* q.one(
     q.orm
       .select({ wait: reviewChecks })
@@ -336,13 +332,6 @@ export function* pullReviewCheckWaitSteps(q: Q, itemId: string) {
   return typeof wait.head === "string" && Array.isArray(wait.names)
     ? { head: wait.head, names: wait.names.filter((name) => typeof name === "string") }
     : null;
-}
-
-export async function pullReviewCheckWait(
-  store: Db,
-  itemId: string,
-): Promise<ReviewCheckWait | null> {
-  return store.run((q) => pullReviewCheckWaitSteps(q, itemId));
 }
 
 /** The newest item still in flight with this pull request on this repository. */
@@ -366,13 +355,4 @@ export function* openItemIdForPullSteps(q: Q, owner: string, repo: string, pullN
       .limit(1),
   );
   return row?.id ?? null;
-}
-
-export async function openItemIdForPull(
-  store: Db,
-  owner: string,
-  repo: string,
-  pullNumber: number,
-): Promise<string | null> {
-  return store.run((q) => openItemIdForPullSteps(q, owner, repo, pullNumber));
 }

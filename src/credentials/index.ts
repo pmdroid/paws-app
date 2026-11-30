@@ -6,7 +6,9 @@ export {
   secretFileExists,
   uncopiedSecretFile,
   storedSecrets,
+  refreshStoredSecrets,
   openSecretAt,
+  sealSecret,
   decodeSecretEnvelope,
   envelopeSubkey,
 } from "./files";
@@ -17,7 +19,7 @@ export {
   useDatabaseSecrets,
 } from "./secret-table";
 export { isOwnedSecretName } from "./names";
-export { clearCredentialRefreshSteps, refreshCredential } from "./refresh";
+export { clearCredentialRefreshSteps, CredentialUnusableError, refreshCredential } from "./refresh";
 export { loadSecretKey, storeSecretKeys } from "./key";
 export {
   importCredentialFile,

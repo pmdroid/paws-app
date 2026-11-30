@@ -137,6 +137,7 @@ export async function openRunnerCoordinator(options: {
   issueVms?: (request: Request, runnerId: string) => Promise<Response | null>;
   observeRequest?: (labels: RunnerRequestLabels, elapsedMs: number) => void;
   hostWarnings?: (runnerId: string) => readonly string[];
+  latestRunnerVersion?: () => Promise<string | null>;
   slackReplyAuthority?: SlackReplyAuthority;
   repositorySummaryAuthority?: Parameters<typeof createRunnerHelpers>[0]["summary"];
   probeAuthority?: Parameters<typeof createRunnerHelpers>[0]["probes"];
@@ -148,7 +149,6 @@ export async function openRunnerCoordinator(options: {
   const control = createRunnerControl({
     store: options.db,
     authority,
-    certificateRoot: options.root,
     disconnect: (fingerprint) => listener?.revoke(fingerprint),
     now: options.now,
   });
@@ -188,6 +188,7 @@ export async function openRunnerCoordinator(options: {
   const health = createRunnerHealth({ store: options.db, work, now: options.now });
   const http = createRunnerHttp(control, {
     ...(options.hostWarnings ? { hostWarnings: options.hostWarnings } : {}),
+    ...(options.latestRunnerVersion ? { latestRunnerVersion: options.latestRunnerVersion } : {}),
     hostConfig: async () => {
       if (!options.publicUrl || !listener) return null;
       const runnerApi = new URL(options.runnerUrl ?? options.publicUrl);
@@ -294,11 +295,17 @@ export async function openRunnerCoordinator(options: {
     });
   }, 1000);
   timer.unref();
+  let modelPass: Promise<void> | undefined;
   const refreshModels = () => {
-    models.refresh().catch((error: unknown) => {
-      journalCaught(error, "runner-coordinator.openRunnerCoordinator.refresh", null);
-      options.onError(error);
-    });
+    modelPass ??= models
+      .refresh()
+      .catch((error: unknown) => {
+        journalCaught(error, "runner-coordinator.openRunnerCoordinator.refresh", null);
+        options.onError(error);
+      })
+      .finally(() => {
+        modelPass = undefined;
+      });
   };
   const modelTimer = options.discoverModels ? setInterval(refreshModels, 15_000) : undefined;
   modelTimer?.unref();

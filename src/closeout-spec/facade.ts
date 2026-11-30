@@ -3,18 +3,17 @@ import { journalCaught } from "../journal";
  * In-process Closeout draft 0.1 operations.
  *
  * `validate`, `decision`, `run`, and `addReview` read the policy from
- * `origin/main` (then `~/.agents/closeout.yaml`) through {@link loadPolicy}.
+ * `origin/main` through {@link loadPolicy}.
  * `digest` hashes the policy files in the repository directory. The
  * conformance digest fixture appends a newline to a referenced file and
  * requires that hash to change without another commit.
  */
 
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { lstatSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { attemptsLeft, evaluate, type EvaluateRequest } from "./evaluate/evaluate";
+import { attemptsLeft, evaluate, ruleRequirement, type EvaluateRequest } from "./evaluate/evaluate";
 import { PAWS_CLOSEOUT_NAME, PAWS_CLOSEOUT_VERSION, type EvaluateTrust } from "./evaluate/trust";
 import { createEvidenceStore } from "./evidence/store";
 import { evidenceAttemptKey } from "./retry";
@@ -24,7 +23,6 @@ import {
   loadLocalPolicy,
   confirmedOriginMain,
   filled,
-  loadOriginMainRootFiles,
   loadRootFilesAt,
   loadPolicy,
   loadPolicyFiles,
@@ -35,21 +33,16 @@ import {
 import type { GitBlob, GitReader } from "./policy/git";
 import { recheckDigest } from "./policy/canonical";
 import { anyPathMatches } from "./policy/paths";
-import {
-  loadHomePolicy,
-  PUBLIC_POLICY_PATH,
-  unknownKeysWarning,
-  type TreePolicy,
-} from "./policy/resolve";
+import { PUBLIC_POLICY_PATH } from "./policy/resolve";
 import { changesPolicyInput } from "./policy/inputs";
 import { isPreExisting, type ChangedLines } from "./review/changed";
 import { earlierFindings } from "./review/earlier";
-import type { RecordedReview, ReviewRunResult } from "./review/reviewer";
 import { scrubCommandEnv, type PullRequestDraft } from "./run/env";
 import {
   changedLineRanges,
   changedLines,
   changedPaths as diffPaths,
+  DIFF_OUTPUT_BYTES,
   git,
   resolveCommit,
   spawnArgv,
@@ -58,10 +51,11 @@ import { withRetryLock } from "./run/lock";
 import type { CloseoutProgress } from "./run/progress";
 import { runCloseoutCommands, type CloseoutCommandPort } from "./run/run";
 import { withSince, type SinceRun } from "./since";
+import { broadTestSelection } from "./tests";
 import {
   SPEC_VERSION,
   type CandidateIdentity,
-  type CiResult,
+  type CiSource,
   type TurnPass,
   type CarriedPass,
   type DecisionDocument,
@@ -82,7 +76,6 @@ import {
   type RerunPolicy,
   type RetryPolicy,
   type ReviewRecord,
-  type ReviewRequest,
   type ReviewResult,
   type Reviewer,
   type Severity,
@@ -114,8 +107,6 @@ export type ValidateResult =
     }
   | { ok: false; message: string };
 
-export type DigestResult = { ok: true; digest: string | null } | { ok: false; message: string };
-
 export type DecisionInput = {
   checkoutExclusions?: readonly string[];
   repo: string;
@@ -126,8 +117,6 @@ export type DecisionInput = {
   candidate?: CandidateIdentity;
   /** Defaults to `<repo>/.closeout`. */
   evidenceDir?: string;
-  /** Home directory for `~/.agents/closeout.yaml` when origin has no entry. */
-  home?: string;
   policyRoot?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
@@ -147,7 +136,6 @@ export type RunRequest = {
   task?: string;
   candidate: CandidateIdentity;
   evidenceDir?: string;
-  home?: string;
   policyRoot?: string;
   /** `~/.paws` override for the detached worktree. */
   pawsHome?: string;
@@ -159,18 +147,14 @@ export type RunRequest = {
   published?: readonly PublishedEvidence[];
   approvals?: readonly EvidenceApproval[];
   /** Command checks whose result comes from green CI at `head`. See {@link ciMappings}. */
-  fromCi?: readonly CiResult[];
+  fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   carried?: readonly CarriedPass[];
   since?: SinceRun;
   pullRequest?: PullRequestDraft;
 };
 
-export type ReviewIntake =
-  | Reviewer
-  | {
-      review(request: ReviewRequest): Promise<ReviewResult | ReviewRunResult>;
-    };
+export type ReviewIntake = Reviewer;
 
 export type AddReviewInput = {
   checkoutExclusions?: readonly string[];
@@ -184,7 +168,6 @@ export type AddReviewInput = {
   candidate: CandidateIdentity;
   reviewer: ReviewIntake;
   evidenceDir?: string;
-  home?: string;
   policyRoot?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
@@ -205,10 +188,10 @@ export function createGitReader(
         options.env,
       );
       if (!fetched.ok) return fetched;
-      const head = gitSync(
+      const head = await git(
         repo,
         ["rev-parse", "--verify", "--end-of-options", `${CLOSEOUT_ORIGIN_MAIN}^{commit}`],
-        GIT_TIMEOUT_MS,
+        definedEnv(process.env),
       );
       if (!head.ok) return { ok: false, stderr: head.stderr };
       const commit = head.stdout.toString("utf8").trim().toLowerCase();
@@ -247,19 +230,25 @@ function oneFetchAt<T>(repo: string, body: () => Promise<T>): Promise<T> {
 }
 
 const localGitReader: Pick<GitReader, "listBlobs" | "readBlob"> = {
-  listBlobs(repo, commit, prefix) {
-    const listed = gitSync(
+  async listBlobs(repo, commit, prefix) {
+    const listed = await git(
       repo,
       ["-c", "core.quotepath=false", "ls-tree", "-r", "-z", commit, "--", prefix],
-      GIT_TIMEOUT_MS,
+      definedEnv(process.env),
+      DIFF_OUTPUT_BYTES,
     );
     if (!listed.ok) return { ok: false, stderr: listed.stderr };
     const blobs = parseLsTree(listed.stdout);
     if (blobs === undefined) return { ok: false, stderr: "could not read the policy file" };
     return { ok: true, blobs };
   },
-  readBlob(repo, object) {
-    const read = gitSync(repo, ["cat-file", "blob", object], GIT_TIMEOUT_MS);
+  async readBlob(repo, object) {
+    const read = await git(
+      repo,
+      ["cat-file", "blob", object],
+      definedEnv(process.env),
+      DIFF_OUTPUT_BYTES,
+    );
     if (!read.ok) return { ok: false, stderr: read.stderr };
     return { ok: true, bytes: new Uint8Array(read.stdout) };
   },
@@ -287,26 +276,13 @@ export async function trustedChangedPaths(
 
 export async function trustedPolicyFiles(
   repo: string,
-  home?: string,
   policyRoot?: string,
 ): Promise<PolicyFilesLoad> {
   return loadPolicyFiles({
     repo,
     git: gitReader,
-    ...(home !== undefined ? { home } : {}),
     ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
-}
-
-/**
- * Read the named repository-root files from `origin/main` on the trusted path
- * that serves `.agents/closeout.yaml`. The work tree is never read.
- */
-export async function trustedRootFiles(
-  repo: string,
-  names: readonly string[],
-): Promise<RootFilesLoad> {
-  return loadOriginMainRootFiles({ repo, git: gitReader }, names);
 }
 
 export async function trustedOriginMain(
@@ -315,9 +291,9 @@ export async function trustedOriginMain(
   return confirmedOriginMain({ repo, git: gitReader });
 }
 
-export function trustedMirrorMain(
+export async function trustedMirrorMain(
   repo: string,
-): { ok: true; commit: string } | { ok: false; message: string; absent?: true } {
+): Promise<{ ok: true; commit: string } | { ok: false; message: string; absent?: true }> {
   if (gitReader.mainCommit) {
     const commit = gitReader.mainCommit(repo);
     return commit ? { ok: true, commit } : { ok: false, message: `${repo} has no main read yet` };
@@ -325,15 +301,15 @@ export function trustedMirrorMain(
   return diskMirrorMain(repo);
 }
 
-export function diskMirrorMain(
+export async function diskMirrorMain(
   repo: string,
-): { ok: true; commit: string } | { ok: false; message: string; absent?: true } {
+): Promise<{ ok: true; commit: string } | { ok: false; message: string; absent?: true }> {
   if (!statSync(repo, { throwIfNoEntry: false })?.isDirectory())
     return { ok: false, message: `${repo} is not cloned`, absent: true };
-  const head = gitSync(
+  const head = await git(
     repo,
     ["rev-parse", "--verify", "--end-of-options", "refs/remotes/origin/main^{commit}"],
-    GIT_TIMEOUT_MS,
+    definedEnv(process.env),
   );
   if (!head.ok) return { ok: false, message: `${repo} has no origin/main` };
   return { ok: true, commit: head.stdout.toString("utf8").trim().toLowerCase() };
@@ -359,13 +335,9 @@ export function workspacePolicyFiles(root: string): PolicyFilesLoad {
   return treeFiles(root);
 }
 
-/** Load `.agents/closeout.yaml` from `origin/main`, or the home file when that commit has none. */
-export async function validate(
-  repo: string,
-  home?: string,
-  policyRoot?: string,
-): Promise<ValidateResult> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
+/** Load `.agents/closeout.yaml` from `origin/main`. */
+export async function validate(repo: string, policyRoot?: string): Promise<ValidateResult> {
+  const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return presentValidate(loaded.policy, loaded.warnings);
 }
@@ -383,12 +355,8 @@ export type PolicySummary =
 
 export const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
 
-export async function policySummary(
-  repo: string,
-  home?: string,
-  policyRoot?: string,
-): Promise<PolicySummary> {
-  const main = diskMirrorMain(repo);
+export async function policySummary(repo: string, policyRoot?: string): Promise<PolicySummary> {
+  const main = await diskMirrorMain(repo);
   if (!main.ok) return { ok: false, message: NOT_FETCHED_MESSAGE };
   const { commit } = main;
   const loaded = await loadPolicy({
@@ -398,7 +366,6 @@ export async function policySummary(
       fetchOriginMain: async () => ({ ok: true, commit }),
       lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
     },
-    ...(home !== undefined ? { home } : {}),
     ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
   if (!loaded.ok) return { ok: false, commit, message: loaded.message };
@@ -424,7 +391,6 @@ export async function policySummary(
 
 export async function reviewRequirements(
   repo: string,
-  home?: string,
   policyRoot?: string,
   reader: GitReader = gitReader,
 ): Promise<
@@ -445,7 +411,6 @@ export async function reviewRequirements(
   const loaded = await loadPolicy({
     repo,
     git: reader,
-    ...(home !== undefined ? { home } : {}),
     ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
   if (!loaded.ok) return { ok: false, message: loaded.message };
@@ -471,10 +436,9 @@ export async function reviewRequirements(
  */
 export async function ciMappings(
   repo: string,
-  home?: string,
   policyRoot?: string,
 ): Promise<Array<{ id: string; ci: string }>> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
+  const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok) return [];
   return loaded.policy.items.flatMap((item) =>
     item.kind === "command" && !("supported" in item) && item.ci !== undefined
@@ -483,52 +447,36 @@ export async function ciMappings(
   );
 }
 
-/**
- * The repository paths each check of the policy committed at `commit` names: its `paths`
- * triggers and the relative paths among its command's arguments (not the program). Reads local
- * objects only, so a settings page can ask without a network round trip. Reviews are left out:
- * the review checkout follows the same exclusions as the checks.
- */
-export function policyCheckPaths(
-  repo: string,
-  commit: string,
-): { ok: true; checks: Array<{ id: string; paths: string[] }> } | { ok: false; message: string } {
-  const loaded = loadCommitPolicy({ repo, git: gitReader }, commit);
-  if (!loaded.ok) return loaded;
-  if (loaded.policy === null) return { ok: true, checks: [] };
-  const checks = [...loaded.policy.setup, ...loaded.policy.items].flatMap((item) => {
-    const args =
-      "exec" in item
-        ? item.exec
-            .slice(1)
-            .flatMap((arg) => (repositoryArgument(arg) ? [arg.replace(/^\.\//, "")] : []))
-        : [];
-    const paths = [...new Set([...(item.paths ?? []), ...args])];
-    return item.kind === "review" || !paths.length ? [] : [{ id: item.id, paths }];
+export async function broadTestCheck(input: {
+  id: string;
+  repo: string;
+  base: string;
+  head: string;
+  covers: (ci: string) => boolean;
+  policyRoot?: string;
+}): Promise<{ broad: boolean; selection: string }> {
+  const none = { broad: false, selection: "none/0" };
+  const loaded = await loadOrigin(input.repo, input.policyRoot);
+  if (!loaded.ok) return none;
+  const item = loaded.policy.items.find((entry) => entry.id === input.id);
+  if (item?.kind !== "command" || "supported" in item || item.gate !== "beforePR") return none;
+  if (item.ci === undefined || item.select === undefined || !input.covers(item.ci)) return none;
+  const selection = await broadTestSelection({
+    item: { ...item, select: item.select },
+    cwd: input.repo,
+    base: input.base,
+    head: input.head,
+    env: scrubCommandEnv(),
   });
-  return { ok: true, checks };
-}
-
-/**
- * A command argument that may name a path in the repository, such as `docs`, `./docs/` or
- * `scripts/links.ts`. Flags, absolute paths, `key=value` and anything leaving the repository are not.
- */
-function repositoryArgument(arg: string): boolean {
-  const path = arg.replace(/^\.\//, "").replace(/\/$/, "");
-  return (
-    /^[\w.@+-]+(?:\/[\w.@+*-]+)*$/.test(path) &&
-    !path.startsWith("-") &&
-    path.split("/").every((part) => part !== "." && part !== "..")
-  );
+  return selection ?? none;
 }
 
 /** Evidence requirements with `approval: human`, from the same trusted policy as Closeout. */
 export async function visualReviewRequirements(
   repo: string,
-  home?: string,
   policyRoot?: string,
 ): Promise<{ ok: true; items: ResolvedEvidence[] } | { ok: false; message: string }> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
+  const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return {
     ok: true,
@@ -543,40 +491,32 @@ export async function visualReviewRequirements(
  * Rules with `onFail: approve`, from the same trusted policy as Closeout. Their findings wait for
  * a person instead of going back to the agent.
  */
-export async function approvalRules(
-  repo: string,
-  home?: string,
-  policyRoot?: string,
-): Promise<ResolvedRule[]> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
+export async function approvalRules(repo: string, policyRoot?: string): Promise<ResolvedRule[]> {
+  const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok || loaded.policy.source === "none") return [];
   return (loaded.policy.rules ?? []).filter((rule) => rule.onFail === "approve");
 }
 
-export async function policyFixBudget(
-  repo: string,
-  home?: string,
-  policyRoot?: string,
-): Promise<number | null> {
-  const loaded = await loadOrigin(repo, home, policyRoot);
-  if (!loaded.ok) return null;
-  return loaded.policy.source === "none" ? 3 : (loaded.policy.retry?.fix_rounds_per_item ?? 3);
-}
-
-export function mainFixBudget(repo: string, policyRoot?: string): number | null {
-  const retry = mainRetry(repo, policyRoot);
+export async function mainFixBudget(repo: string, policyRoot?: string): Promise<number | null> {
+  const retry = await mainRetry(repo, policyRoot);
   return retry === null ? null : (retry?.fix_rounds_per_item ?? 3);
 }
 
 export const DEFAULT_NARROW_AFTER_LINES = 800;
 
-export function mainNarrowAfterLines(repo: string, policyRoot?: string): number | null {
-  const retry = mainRetry(repo, policyRoot);
+export async function mainNarrowAfterLines(
+  repo: string,
+  policyRoot?: string,
+): Promise<number | null> {
+  const retry = await mainRetry(repo, policyRoot);
   return retry === null ? null : (retry?.narrow_after_lines ?? DEFAULT_NARROW_AFTER_LINES);
 }
 
-function mainRetry(repo: string, policyRoot?: string): RetryPolicy | undefined | null {
-  const policy = mainPolicy(repo, policyRoot);
+async function mainRetry(
+  repo: string,
+  policyRoot?: string,
+): Promise<RetryPolicy | undefined | null> {
+  const policy = await mainPolicy(repo, policyRoot);
   return policy === null ? null : policy?.retry;
 }
 
@@ -588,11 +528,11 @@ export type RerunCommand = {
   except?: string[];
 };
 
-export function mainRerun(
+export async function mainRerun(
   repo: string,
   policyRoot?: string,
-): { digest: string; rerun?: RerunPolicy; commands: RerunCommand[] } | null {
-  const policy = mainPolicy(repo, policyRoot);
+): Promise<{ digest: string; rerun?: RerunPolicy; commands: RerunCommand[] } | null> {
+  const policy = await mainPolicy(repo, policyRoot);
   if (!policy) return null;
   return {
     digest: policy.digest,
@@ -613,12 +553,12 @@ export function mainRerun(
   };
 }
 
-export function mainTestCheckIds(
+export async function mainTestCheckIds(
   repo: string,
   policyRoot?: string,
   changed?: readonly string[],
-): string[] | null {
-  const policy = mainPolicy(repo, policyRoot);
+): Promise<string[] | null> {
+  const policy = await mainPolicy(repo, policyRoot);
   if (policy === null) return null;
   return (policy?.items ?? []).flatMap((item) =>
     item.kind === "command" &&
@@ -633,21 +573,22 @@ export function mainTestCheckIds(
   );
 }
 
-function mainPolicy(
+async function mainPolicy(
   repo: string,
   policyRoot?: string,
-):
+): Promise<
   | { digest: string; retry?: RetryPolicy; rerun?: RerunPolicy; items: ResolvedRequirement[] }
   | undefined
-  | null {
+  | null
+> {
   if (policyRoot !== undefined) {
     const local = loadLocalPolicy(policyRoot);
     if (!local.ok) return null;
     return local.policy.source === "none" ? undefined : local.policy;
   }
-  const main = trustedMirrorMain(repo);
+  const main = await trustedMirrorMain(repo);
   if (!main.ok) return null;
-  const loaded = loadCommitPolicy({ repo, git: gitReader }, main.commit);
+  const loaded = await loadCommitPolicy({ repo, git: gitReader }, main.commit);
   if (!loaded.ok) return null;
   return loaded.policy ?? undefined;
 }
@@ -662,15 +603,14 @@ export async function fixesLeft(
   input: DecisionInput,
   failed: readonly string[],
 ): Promise<number | null> {
-  const loaded = await loadOrigin(
-    input.repo,
-    input.home,
-    input.policyRoot,
-    input.checkoutExclusions,
-  );
+  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
   if (!loaded.ok || loaded.policy.source === "none") return null;
   const policy = loaded.policy;
-  const items = policy.items.filter((item) => item.kind !== "evidence" && failed.includes(item.id));
+  const items = [
+    ...policy.setup,
+    ...policy.items.filter((item) => item.kind !== "evidence"),
+    ...(policy.rules ?? []).map(ruleRequirement),
+  ].filter((item) => failed.includes(item.id));
   if (items.length === 0) return null;
   const resolved = await resolvePair(
     input.repo,
@@ -790,41 +730,17 @@ export async function reviewRoundFindings(
 }
 
 /**
- * SHA-256 identity of the policy files currently in the repository directory.
- * A newline added to a referenced skill file changes this digest.
- */
-export function digest(repo: string): DigestResult {
-  const loaded = loadTree(repo);
-  if (!loaded.ok) return { ok: false, message: loaded.message };
-  return { ok: true, digest: loaded.policy.digest };
-}
-
-/**
- * The digest Closeout records for a candidate, resolved the way a Closeout run resolves its
- * policy. `""` when there is no policy; null when the policy cannot be read.
- */
-export async function candidatePolicyDigest(
-  repo: string,
-  home?: string,
-  policyRoot?: string,
-  checkoutExclusions: readonly string[] = [],
-): Promise<string | null> {
-  const loaded = await loadOrigin(repo, home, policyRoot, checkoutExclusions);
-  return loaded.ok ? (loaded.policy.digest ?? "") : null;
-}
-
-/**
- * {@link candidatePolicyDigest} with the digest of the checks marked `recheck: true` under it:
- * `""` when none is. {@link PolicyUnreadable} when main was read and its policy does not load;
- * null when the policy cannot be read for another reason, such as an unreachable origin.
+ * The digest Closeout records for a candidate, resolved the way a Closeout run resolves its policy,
+ * with the digest of the checks marked `recheck: true` under it: `""` when none is.
+ * {@link PolicyUnreadable} when main was read and its policy does not load; null when the policy
+ * cannot be read for another reason, such as an unreachable origin.
  */
 export async function candidatePolicyDigests(
   repo: string,
-  home?: string,
   policyRoot?: string,
   checkoutExclusions: readonly string[] = [],
 ): Promise<PolicyDigests | PolicyUnreadable | null> {
-  const loaded = await loadOrigin(repo, home, policyRoot, checkoutExclusions);
+  const loaded = await loadOrigin(repo, policyRoot, checkoutExclusions);
   if (!loaded.ok) {
     if (loaded.main === undefined) return null;
     return {
@@ -832,7 +748,7 @@ export async function candidatePolicyDigests(
       message: loaded.message,
       path: PUBLIC_POLICY_PATH,
       main: loaded.main,
-      commit: lastPolicyChange(repo, loaded.main),
+      commit: await lastPolicyChange(repo, loaded.main),
     };
   }
   if (loaded.policy.source === "none") return { digest: "", recheck: "", paths: [] };
@@ -854,11 +770,11 @@ export type PolicyUnreadable = {
   commit: string | null;
 };
 
-function lastPolicyChange(repo: string, main: string): string | null {
-  const logged = gitSync(
+async function lastPolicyChange(repo: string, main: string): Promise<string | null> {
+  const logged = await git(
     repo,
     ["log", "-1", "--format=%H", main, "--", PUBLIC_POLICY_PATH],
-    GIT_TIMEOUT_MS,
+    definedEnv(process.env),
   );
   if (!logged.ok) return null;
   const commit = logged.stdout.toString("utf8").trim();
@@ -867,12 +783,7 @@ function lastPolicyChange(repo: string, main: string): string | null {
 
 /** Judge the evidence already stored for this candidate. Does not run commands. */
 export async function decision(input: DecisionInput): Promise<DecisionDocument> {
-  const loaded = await loadOrigin(
-    input.repo,
-    input.home,
-    input.policyRoot,
-    input.checkoutExclusions,
-  );
+  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
   const candidate = input.candidate ?? blankCandidate();
   if (!loaded.ok) {
     return evaluate(
@@ -890,12 +801,7 @@ export async function decision(input: DecisionInput): Promise<DecisionDocument> 
  * Review requirements stay missing until {@link addReview}.
  */
 export async function run(input: RunRequest): Promise<DecisionDocument> {
-  const loaded = await loadOrigin(
-    input.repo,
-    input.home,
-    input.policyRoot,
-    input.checkoutExclusions,
-  );
+  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
   if (loaded.ok && input.since) loaded.policy = withSince(loaded.policy, input.since);
   const candidate = withTask(input.candidate, input.task);
   if (!loaded.ok) {
@@ -982,12 +888,7 @@ export async function preExistingFindings<T extends Finding>(
 
 /** Run the reviewer and store the next review record. Does not decide acceptance. */
 export async function addReview(input: AddReviewInput): Promise<AddReviewResult> {
-  const loaded = await loadOrigin(
-    input.repo,
-    input.home,
-    input.policyRoot,
-    input.checkoutExclusions,
-  );
+  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   if (loaded.policy.source === "none" || loaded.policy.digest === null) {
     return { ok: false, message: "no closeout policy" };
@@ -1036,8 +937,6 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
     worktree: input.repo,
     ...(earlier.length > 0 ? { earlier } : {}),
   });
-  if (isInvalid(reviewed)) return { ok: false, message: reviewed.reason };
-
   return withRetryLock(evidenceDir, policy.retry !== undefined, async () => {
     const current = await finish(
       input,
@@ -1250,30 +1149,35 @@ async function candidatePolicyError(
   return candidate.ok ? undefined : candidate.message;
 }
 
-export function mergeResultPolicyError(
+export async function mergeResultPolicyError(
   repo: string,
   base: string,
   head: string,
-): string | undefined {
-  const main = loadCommitPolicy({ repo, git: gitReader }, base);
-  const diff = gitSync(
+): Promise<string | undefined> {
+  const main = await loadCommitPolicy({ repo, git: gitReader }, base);
+  const diff = await git(
     repo,
     ["diff", "--name-only", "--no-renames", "-z", `${base}...${head}`, "--"],
-    GIT_TIMEOUT_MS,
+    definedEnv(process.env),
+    DIFF_OUTPUT_BYTES,
   );
   const paths = diff.ok ? splitNul(diff.stdout).flatMap((name) => utf8(name) ?? []) : undefined;
   if (main.ok && paths && !changesPolicyInput(main.policy ?? { files: [], items: [] }, paths))
     return undefined;
-  const merged = gitSync(repo, ["merge-tree", "--write-tree", base, head], GIT_TIMEOUT_MS);
-  const conflicted =
-    !merged.ok && merged.status === 1 && /^[0-9a-f]{40,64}\n/.test(merged.stdout ?? "");
-  if (conflicted) return undefined;
-  if (!merged.ok)
+  const merged = await spawnArgv(
+    ["git", "merge-tree", "--write-tree", base, head],
+    repo,
+    { ...definedEnv(process.env), GIT_TERMINAL_PROMPT: "0" },
+    GIT_TIMEOUT_MS / 1000,
+  );
+  const built = merged.started && !merged.timedOut;
+  if (built && merged.exitCode === 1 && /^[0-9a-f]{40,64}\n/.test(merged.stdout)) return undefined;
+  if (!built || merged.exitCode !== 0)
     throw new Error(
       `could not build the merge result of ${head.slice(0, 7)} into ${base.slice(0, 7)} (git merge-tree --write-tree needs git 2.38 or newer): ${merged.stderr.trim()}`,
     );
-  const tree = merged.stdout.toString("utf8").trim();
-  const loaded = loadCommitPolicy({ repo, git: gitReader }, tree);
+  const tree = merged.stdout.trim();
+  const loaded = await loadCommitPolicy({ repo, git: gitReader }, tree);
   return loaded.ok ? undefined : loaded.message;
 }
 
@@ -1439,14 +1343,12 @@ async function resolvePair(
 
 async function loadOrigin(
   repo: string,
-  home: string | undefined,
   policyRoot?: string,
   checkoutExclusions: readonly string[] = [],
 ): ReturnType<typeof loadPolicy> {
   const loaded = await loadPolicy({
     repo,
     git: gitReader,
-    ...(home !== undefined ? { home } : {}),
     ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
   if (loaded.ok && loaded.policy.source !== "none" && checkoutExclusions.length) {
@@ -1465,38 +1367,6 @@ async function loadOrigin(
   return loaded;
 }
 
-function loadTree(repo: string): Awaited<ReturnType<typeof loadPolicy>> {
-  if (!isDirectory(repo))
-    return { ok: false, source: "repo", message: "policy root is not a directory" };
-  const loaded = loadHomePolicy(repo);
-  if (!loaded.ok) return { ok: false, source: "repo", message: loaded.message };
-  if (loaded.absent) return { ok: true, policy: ABSENT, warnings: [] };
-  const warning = unknownKeysWarning(loaded.policy);
-  return {
-    ok: true,
-    policy: treePresent(loaded.policy),
-    warnings: warning === undefined ? [] : [warning],
-  };
-}
-
-function treePresent(policy: TreePolicy): ResolvedPolicy {
-  const resolved: ResolvedPolicy = {
-    source: "repo",
-    digest: policy.digest,
-    entryPath: policy.entryPath,
-    setup: policy.setup,
-    items: policy.items,
-    files: policy.files,
-  };
-  if (policy.rules.length > 0) {
-    resolved.rules = policy.rules;
-    resolved.probeFiles = policy.probeFiles;
-  }
-  if (policy.retry !== undefined) resolved.retry = policy.retry;
-  if (policy.rerun !== undefined) resolved.rerun = policy.rerun;
-  return resolved;
-}
-
 function toReviewRecord(
   input: AddReviewInput,
   itemId: string,
@@ -1504,9 +1374,8 @@ function toReviewRecord(
   head: string,
   policyDigest: string,
   attempt: number,
-  reviewed: ReviewResult | RecordedReview,
+  reviewed: ReviewResult,
 ): ReviewRecord {
-  const recorded = isRecorded(reviewed) ? reviewed : undefined;
   const task = input.task ?? input.candidate.task;
   return {
     specVersion: SPEC_VERSION,
@@ -1517,10 +1386,7 @@ function toReviewRecord(
     head,
     policyDigest,
     attempt,
-    evaluator: recorded?.record.evaluator ?? {
-      name: PAWS_CLOSEOUT_NAME,
-      version: PAWS_CLOSEOUT_VERSION,
-    },
+    evaluator: { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION },
     producer: reviewed.producer,
     findings: reviewed.findings,
     artifacts: reviewed.artifacts,
@@ -1535,16 +1401,6 @@ function isReview(
   return item.id === id && item.gate === gate && item.kind === "review" && !("supported" in item);
 }
 
-function isRecorded(result: ReviewResult | ReviewRunResult): result is RecordedReview {
-  return "status" in result && result.status === "recorded";
-}
-
-function isInvalid(
-  result: ReviewResult | ReviewRunResult,
-): result is Extract<ReviewRunResult, { status: "invalid" }> {
-  return "status" in result && result.status === "invalid";
-}
-
 function withTask(candidate: CandidateIdentity, task: string | undefined): CandidateIdentity {
   if (task === undefined) return candidate;
   return { ...candidate, task };
@@ -1552,15 +1408,6 @@ function withTask(candidate: CandidateIdentity, task: string | undefined): Candi
 
 function blankCandidate(): CandidateIdentity {
   return { session: "", model: "", provider: "" };
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory() && !lstatSync(path).isSymbolicLink();
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "facade.isDirectory", null);
-    return false;
-  }
 }
 
 async function gitNetwork(
@@ -1584,28 +1431,6 @@ function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(
     Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
-}
-
-function gitSync(
-  repo: string,
-  args: string[],
-  timeout: number,
-):
-  | { ok: true; stdout: Buffer }
-  | { ok: false; stderr: string; status?: number | null; stdout?: string } {
-  const result = spawnSync("git", args, {
-    cwd: repo,
-    timeout,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-  });
-  if (result.error) {
-    const message = result.error instanceof Error ? result.error.message : String(result.error);
-    return { ok: false, stderr: message };
-  }
-  const stderr = result.stderr?.toString("utf8") ?? "";
-  if (result.status !== 0)
-    return { ok: false, stderr, status: result.status, stdout: result.stdout?.toString("utf8") };
-  return { ok: true, stdout: result.stdout ?? Buffer.alloc(0) };
 }
 
 function parseLsTree(bytes: Buffer): GitBlob[] | undefined {

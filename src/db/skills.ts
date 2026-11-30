@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
 import type { HookEvent } from "../core";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 /** Agents that load skills from their home directory. Every one of them supports skills today. */
 export const SKILL_AGENTS = ["claude", "codex", "grok"] as const;
@@ -34,11 +34,11 @@ function* pinsSteps(q: Q, name?: string) {
     q.orm
       .select({
         name: agentSkill.name,
-        source: jsonText(q, agentSkill.source),
+        source: jsonText(agentSkill.source),
         version: agentSkill.version,
         sha256: agentSkill.sha256,
         sizeBytes: agentSkill.sizeBytes,
-        agents: jsonText(q, agentSkill.agents),
+        agents: jsonText(agentSkill.agents),
         createdAt: agentSkill.createdAt,
         updatedAt: agentSkill.updatedAt,
         removedAt: agentSkill.removedAt,
@@ -54,13 +54,9 @@ function* pinsSteps(q: Q, name?: string) {
   }));
 }
 
+/** Every skill, removed ones included so runners can uninstall them. */
 export function* listSkillsSteps(q: Q): Steps<SkillPin[]> {
   return yield* pinsSteps(q);
-}
-
-/** Every skill, removed ones included so runners can uninstall them. */
-export async function listSkills(store: Db): Promise<SkillPin[]> {
-  return store.run((q) => listSkillsSteps(q));
 }
 
 export function* getSkillSteps(q: Q, name: string) {
@@ -79,11 +75,11 @@ export function* saveSkillSteps(q: Q, skill: Omit<SkillPin, "createdAt" | "remov
       .insert(agentSkill)
       .values({
         name: skill.name,
-        source: jsonValue(q, skill.source),
+        source: skill.source,
         version: skill.version,
         sha256: skill.sha256,
         sizeBytes: skill.sizeBytes,
-        agents: jsonValue(q, skill.agents),
+        agents: skill.agents,
         createdAt: skill.updatedAt,
         updatedAt: skill.updatedAt,
         removedAt: null,
@@ -121,18 +117,9 @@ export function* setSkillAgentsSteps(
   yield* q.exec(
     q.orm
       .update(agentSkill)
-      .set({ agents: jsonValue(q, agents), updatedAt: now })
+      .set({ agents: agents, updatedAt: now })
       .where(and(eq(agentSkill.name, name), isNull(agentSkill.removedAt))),
   );
-}
-
-export async function setSkillAgents(
-  store: Db,
-  name: string,
-  agents: readonly SkillAgent[],
-  now: number,
-): Promise<void> {
-  await store.run((q) => setSkillAgentsSteps(q, name, agents, now));
 }
 
 export function* markSkillRemovedSteps(q: Q, name: string, now: number) {
@@ -323,14 +310,6 @@ export function* runnerSkillStatesSteps(
     });
 }
 
-export async function runnerSkillStates(
-  store: Db,
-  runnerId: string,
-  pins?: readonly SkillPin[],
-): Promise<RunnerSkillView[]> {
-  return store.run((q) => runnerSkillStatesSteps(q, runnerId, pins));
-}
-
 export type SkillRollout = {
   name: string;
   total: number;
@@ -430,10 +409,6 @@ export function* recordRunAgentSetupSteps(q: Q, input: AgentSetupInput) {
       })
       .where(and(eq(work.runId, input.runId), eq(work.runnerId, input.runnerId))),
   );
-}
-
-export async function recordRunAgentSetup(store: Db, input: AgentSetupInput): Promise<void> {
-  await store.run((q) => recordRunAgentSetupSteps(q, input));
 }
 
 export function* runAgentSetupSteps(q: Q, runId: string): Steps<RunAgentSetup | null> {

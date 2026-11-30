@@ -90,6 +90,10 @@ function classification(value: unknown): TaskClassification {
   throw new Error("Task classification requires a supported mode");
 }
 
+export function helperProfile(profile: AgentProfile): AgentProfile {
+  return { agent: profile.agent, model: profile.model, fast: false };
+}
+
 export async function classifyTask(options: {
   itemId: string;
   runId: string;
@@ -149,11 +153,12 @@ async function classifierAnswer(
   workspace: string,
   prompt: string,
 ): Promise<string> {
+  const profile = helperProfile(options.profile);
   const launched = options.agentRunner
     ? {}
     : options.launch({
         role: "implementer",
-        profile: options.profile,
+        profile,
         purpose: "classify",
         itemId: options.itemId,
         worktree: workspace,
@@ -163,7 +168,7 @@ async function classifierAnswer(
   const result = await (options.agentRunner ?? runAgent)({
     ...launched,
     role: "implementer",
-    profile: options.profile,
+    profile,
     itemId: options.itemId,
     runId: `${options.runId}-classify`,
     worktreePath: workspace,

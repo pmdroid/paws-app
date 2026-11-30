@@ -6,7 +6,7 @@ import path from "node:path";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { branchForIssue, fixesLine, githubHttpsUrl } from "./branch";
-import { repoApiPath } from "./client";
+import { githubRateLimitResetAt, repoApiPath } from "./client";
 import { defaultGitExec, git, gitEnv, gitFailureReason, redact, withCredential } from "./git";
 import { repositoryGet } from "./compare";
 import { comparedOverlap, mainOverlap, readUpToDateRule } from "./overlap";
@@ -798,7 +798,11 @@ async function squash(
       response = await input.client.request(request);
     } catch (error) {
       // Cancellation belongs to the owner. It must retain the marker and propagate normally.
-      if ((await input.isCancelled?.()) || (error instanceof Error && error.name === "AbortError"))
+      if (
+        (await input.isCancelled?.()) ||
+        (error instanceof Error && error.name === "AbortError") ||
+        githubRateLimitResetAt(error, Date.now()) !== null
+      )
         throw error;
       if (!(error instanceof GitHubHttpError) || error.status < 500) {
         // Only the PUT was attempted here. Preparation and request construction errors propagate.

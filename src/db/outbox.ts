@@ -9,6 +9,7 @@ import {
   ilike,
   inArray,
   isNull,
+  like,
   lt,
   lte,
   ne,
@@ -57,10 +58,6 @@ const PROGRESS_SQL = (row: string) =>
   `(${row}.target='linear' AND ${row}.delivery_kind='progress'
     AND ${row}.op = 'activity'
     AND COALESCE(${jsonText(`${row}.payload`, "kind")},'') IN ('thought','action'))`;
-
-function payloadOut(q: Q, stored: unknown): unknown {
-  return stored;
-}
 
 export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop" | "status";
 
@@ -179,7 +176,7 @@ export function* lastOutboxSequenceSteps(q: Q, prefix: string) {
 export function* getOutboxSteps(q: Q, id: number) {
   const { outbox } = q.t;
   const row = yield* q.one(q.orm.select().from(outbox).where(eq(outbox.id, id)));
-  return row === undefined ? null : mapOutbox(q, row);
+  return row === undefined ? null : mapOutbox(row);
 }
 
 export async function listOutbox(store: Db, orderingKey?: string): Promise<OutboxRow[]> {
@@ -195,7 +192,7 @@ export function* listOutboxSteps(q: Q, orderingKey?: string) {
       .where(orderingKey === undefined ? undefined : eq(outbox.orderingKey, orderingKey))
       .orderBy(asc(outbox.id)),
   );
-  return rows.map((row) => mapOutbox(q, row));
+  return rows.map((row) => mapOutbox(row));
 }
 
 export function* listOutboxForKeysSteps(q: Q, orderingKeys: readonly string[]) {
@@ -208,7 +205,7 @@ export function* listOutboxForKeysSteps(q: Q, orderingKeys: readonly string[]) {
       .where(inArray(outbox.orderingKey, [...orderingKeys]))
       .orderBy(asc(outbox.id)),
   );
-  return rows.map((row) => mapOutbox(q, row));
+  return rows.map((row) => mapOutbox(row));
 }
 
 /**
@@ -250,8 +247,6 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
           sql`, `,
         )}))`
       : sql``;
-  // SQLite's CROSS JOIN keeps the planner's join order; Postgres has no CROSS JOIN … ON.
-  const join = sql.raw("JOIN");
   const heads = sql`WITH ranked AS (
        SELECT o.id, ROW_NUMBER() OVER (
          PARTITION BY o.target, COALESCE('key:' || o.ordering_key, 'row:' || o.id)
@@ -274,7 +269,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
          ${throttled}
      ), eligible AS (
        SELECT o.*
-       FROM ranked r ${join} outbox o ON r.id=o.id
+       FROM ranked r JOIN outbox o ON r.id=o.id
        WHERE r.position=1 AND o.status='pending' AND o.not_before<=${now}
          AND (o.locked_until IS NULL OR o.locked_until<=${now})
          AND (o.target<>'linear' OR NOT EXISTS(
@@ -311,9 +306,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
       )
       .returning(),
   );
-  return rows
-    .sort((a, b) => a.priority - b.priority || a.id - b.id)
-    .map((row) => mapOutbox(q, row));
+  return rows.sort((a, b) => a.priority - b.priority || a.id - b.id).map((row) => mapOutbox(row));
 }
 
 export async function isOutboxCurrent(store: Db, row: OutboxRow): Promise<boolean> {
@@ -321,17 +314,51 @@ export async function isOutboxCurrent(store: Db, row: OutboxRow): Promise<boolea
 }
 
 export function* isOutboxCurrentSteps(q: Q, row: OutboxRow) {
-  const current = yield* getOutboxSteps(q, row.id);
-  if (
-    !current ||
-    current.status !== "pending" ||
-    current.attempts !== row.attempts ||
-    current.lockedBy !== row.lockedBy
-  )
-    return false;
-  if (current.orderingKey === null) return true;
-  const fence = yield* getFenceSteps(q, current.target, current.orderingKey);
-  return current.generation === fence.generation && (!fence.stopped || current.delivery === "stop");
+  return (yield* currentOutboxIdsSteps(q, [row])).has(row.id);
+}
+
+/** The ids of the claimed rows that are still current, read in one statement. */
+export function* currentOutboxIdsSteps(q: Q, rows: readonly OutboxRow[]) {
+  const ids = rows.map((row) => row.id);
+  if (ids.length === 0) return new Set<number>();
+  const { outbox, outboxSessionFence: fence } = q.t;
+  const found = yield* q.all(
+    q.orm
+      .select({
+        id: outbox.id,
+        status: outbox.status,
+        attempts: outbox.attempts,
+        lockedBy: outbox.lockedBy,
+        orderingKey: outbox.orderingKey,
+        generation: outbox.deliveryGeneration,
+        delivery: outbox.deliveryKind,
+        fenceGeneration: fence.generation,
+        stopped: fence.stopped,
+      })
+      .from(outbox)
+      .leftJoin(
+        fence,
+        and(eq(fence.target, outbox.target), eq(fence.orderingKey, outbox.orderingKey)),
+      )
+      .where(inArray(outbox.id, ids)),
+  );
+  const claimed = new Map(rows.map((row) => [row.id, row]));
+  const current = found.filter((now) => {
+    const row = claimed.get(now.id);
+    if (
+      row === undefined ||
+      now.status !== "pending" ||
+      now.attempts !== row.attempts ||
+      now.lockedBy !== row.lockedBy
+    )
+      return false;
+    if (now.orderingKey === null) return true;
+    return (
+      now.generation === (now.fenceGeneration ?? 0) &&
+      (now.stopped !== 1 || now.delivery === "stop")
+    );
+  });
+  return new Set(current.map((now) => now.id));
 }
 
 export async function advanceOutboxSession(
@@ -351,6 +378,7 @@ export function* advanceOutboxSessionSteps(
 ) {
   const { outbox, outboxSessionFence: fence } = q.t;
   const now = options.now ?? Date.now();
+  yield* lockFenceSteps(q, target, orderingKey);
   const generation = (yield* getFenceSteps(q, target, orderingKey)).generation + 1;
   const stopped = options.stop ? 1 : 0;
   yield* q.exec(
@@ -397,6 +425,7 @@ export function* stopOutboxSessionSteps(
   orderingKey: string,
   now: number,
 ) {
+  yield* lockFenceSteps(q, target, orderingKey);
   const fence = yield* getFenceSteps(q, target, orderingKey);
   return fence.stopped
     ? fence.generation
@@ -470,6 +499,23 @@ export function* releaseOutboxLeaseSteps(q: Q, row: OutboxRow) {
         and(
           eq(outbox.id, row.id),
           eq(outbox.status, "dropped"),
+          heldBy(q, row.lockedBy),
+          eq(outbox.attempts, row.attempts),
+        ),
+      ),
+  );
+}
+
+export function* renewOutboxLeaseSteps(q: Q, row: OutboxRow, until: number) {
+  const { outbox } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(outbox)
+      .set({ lockedUntil: until })
+      .where(
+        and(
+          eq(outbox.id, row.id),
+          inArray(outbox.status, ["pending", "dropped"]),
           heldBy(q, row.lockedBy),
           eq(outbox.attempts, row.attempts),
         ),
@@ -649,7 +695,7 @@ export function* coalesceOutboxSteps(
         ),
       )
       .orderBy(asc(outbox.id)),
-  )).map((other) => mapOutbox(q, other));
+  )).map((other) => mapOutbox(other));
   const merged = session
     ? others.filter((other) => other.op.startsWith("linear.session.") && mergeableSession(other))
     : followingThoughts(row, others);
@@ -699,10 +745,6 @@ function unlockedAt(q: Q, now: number) {
   return sql`(${outbox.lockedUntil} IS NULL OR ${outbox.lockedUntil} <= ${now})`;
 }
 
-export async function attachSessionUpdates(store: Db, id: number, now = Date.now()): Promise<void> {
-  await store.transaction((q) => attachSessionUpdatesSteps(q, id, now));
-}
-
 export function* attachSessionUpdatesSteps(q: Q, id: number, now: number) {
   const { outbox } = q.t;
   const row = yield* getOutboxSteps(q, id);
@@ -722,9 +764,10 @@ export function* attachSessionUpdatesSteps(q: Q, id: number, now: number) {
           unlockedAt(q, now),
         ),
       )
-      .orderBy(asc(outbox.id)),
+      .orderBy(asc(outbox.id))
+      .for("update"),
   ))
-    .map((session) => mapOutbox(q, session))
+    .map((session) => mapOutbox(session))
     .filter(mergeableSession);
   if (sessions.length === 0) return;
   const merged = JSON.stringify(mergeSessionPayloads(sessions));
@@ -881,12 +924,12 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
     // One re-ask per question lineage: a question a re-ask produced counts as its origin.
     const reasked = yield* q.one(
       q.orm
-        .select({ origin: jsonField(q, job.payload, "questionId") })
+        .select({ origin: jsonField(job.payload, "questionId") })
         .from(job)
         .where(
           and(
             eq(job.queue, JOB_KIND.reaskQuestion),
-            eq(jsonField(q, job.payload, "reaskedAs"), questionId as string),
+            eq(jsonField(job.payload, "reaskedAs"), questionId as string),
           ),
         )
         .limit(1),
@@ -1117,7 +1160,7 @@ function* repeatedThoughtSteps(q: Q, row: NewOutbox, generation: number) {
       .limit(1),
   );
   if (last === undefined) return null;
-  const stored = payloadOut(q, last.payload) as {
+  const stored = last.payload as {
     kind?: unknown;
     body?: unknown;
     ephemeral?: unknown;
@@ -1160,6 +1203,16 @@ export function* outboxFenceOpenSteps(
   return current.generation === fence.generation && (!current.stopped || fence.stop);
 }
 
+function* lockFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
+  yield* q.exec(
+    q.orm
+      .select({
+        lock: sql`pg_advisory_xact_lock(hashtextextended(${`outbox-fence:${target}:${orderingKey}`}, 0))`,
+      })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
 function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
   const { outboxSessionFence: fence } = q.t;
   const row = yield* q.one(
@@ -1171,7 +1224,7 @@ function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
   return { generation: row?.generation ?? 0, stopped: row?.stopped === 1 };
 }
 
-function mapOutbox(q: Q, row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
+function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
   return {
     delivery: row.deliveryKind as OutboxDelivery,
     generation: row.deliveryGeneration,
@@ -1180,7 +1233,7 @@ function mapOutbox(q: Q, row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
     op: row.op,
     orderingKey: row.orderingKey,
     idempotencyKey: row.idempotencyKey,
-    payload: payloadOut(q, row.payload),
+    payload: row.payload,
     priority: row.priority,
     notBefore: row.notBefore,
     attempts: row.attempts,
@@ -1192,14 +1245,6 @@ function mapOutbox(q: Q, row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
     lockedUntil: row.lockedUntil,
     error: row.error,
   };
-}
-
-export async function linearSessionClosed(
-  store: Db,
-  sessionId: string,
-  generation: number,
-): Promise<boolean> {
-  return store.run((q) => linearSessionClosedSteps(q, sessionId, generation));
 }
 
 export function* linearSessionClosedSteps(q: Q, sessionId: string, generation: number) {
@@ -1261,17 +1306,10 @@ export function* dropUnsentSessionActivitySteps(q: Q, input: SessionActivityDrop
           eq(outbox.status, "pending"),
           eq(outbox.attempts, 0),
           unlockedAt(q, input.now),
-          eq(jsonField(q, outbox.payload, "body"), input.body),
+          eq(jsonField(outbox.payload, "body"), input.body),
         ),
       ),
   );
-}
-
-export async function dropUnsentSessionActivity(
-  store: Db,
-  input: SessionActivityDrop,
-): Promise<void> {
-  await store.run((q) => dropUnsentSessionActivitySteps(q, input));
 }
 
 export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
@@ -1283,7 +1321,7 @@ export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
       .where(
         and(
           eq(outbox.target, "linear"),
-          sql`substr(${outbox.idempotencyKey}, 1, ${prefix.length}) = ${prefix}`,
+          like(outbox.idempotencyKey, `${prefix.replace(/[\\%_]/g, "\\$&")}%`),
           ne(outbox.status, "dropped"),
         ),
       )
@@ -1292,17 +1330,9 @@ export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
   return row !== undefined;
 }
 
-export async function linearOutboxKeyed(store: Db, prefix: string): Promise<boolean> {
-  return store.run((q) => linearOutboxKeyedSteps(q, prefix));
-}
-
 /** The current delivery generation of a Linear session, 0 before its first fence. */
 export function* linearSessionGenerationSteps(q: Q, sessionId: string) {
   return (yield* getFenceSteps(q, "linear", sessionId)).generation;
-}
-
-export async function linearSessionGeneration(store: Db, sessionId: string): Promise<number> {
-  return store.run((q) => linearSessionGenerationSteps(q, sessionId));
 }
 
 /**
@@ -1384,10 +1414,6 @@ export function* outboxKeyExistsSteps(q: Q, idempotencyKey: string) {
   return row !== undefined;
 }
 
-export async function outboxKeyExists(store: Db, idempotencyKey: string): Promise<boolean> {
-  return store.run((q) => outboxKeyExistsSteps(q, idempotencyKey));
-}
-
 export function* dropQuestionElicitationsSteps(q: Q, questionId: string, error: string) {
   const { outbox } = q.t;
   yield* q.exec(
@@ -1399,18 +1425,10 @@ export function* dropQuestionElicitationsSteps(q: Q, questionId: string, error: 
           eq(outbox.target, "linear"),
           eq(outbox.op, "elicitation"),
           inArray(outbox.status, ["pending", "dead"]),
-          eq(jsonField(q, outbox.payload, "questionId"), questionId),
+          eq(jsonField(outbox.payload, "questionId"), questionId),
         ),
       ),
   );
-}
-
-export async function dropQuestionElicitations(
-  store: Db,
-  questionId: string,
-  error: string,
-): Promise<void> {
-  await store.run((q) => dropQuestionElicitationsSteps(q, questionId, error));
 }
 
 const KEPT_SENT_OUTBOX_KEYS = [

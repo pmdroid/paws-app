@@ -16,6 +16,7 @@ import {
   consumeWorkspaceBootstrap,
   getWorkItem,
   insertQueuedItem,
+  loseRunnerWork,
   saveCheckpoint,
   putWorkspaceUser,
   recordLinearInstallation,
@@ -25,11 +26,12 @@ import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
-import { createRemoteAgentRunner } from "../src/runner-backend";
+import { createRemoteAgentRunner, createRemoteHandover } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 type RunCommand = Extract<RunnerCommand, { type: "run" }>;
 type Setup = Awaited<ReturnType<typeof setup>>;
@@ -76,7 +78,6 @@ async function setup() {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
     now,
   });
@@ -568,8 +569,62 @@ test("a handover that fails after the interrupt is reported with its reason, and
   // The session id stays with this runner, so the next turn loads it here.
   expect(result.sessionId).toBe("claude-session");
   expect(notices).toContain(
-    "A stopped this session for a move but couldn't save its Claude session, so it stays there and goes on with its next turn.\n",
+    "A stopped this session for a move but couldn't save its agent session, so it stays there and goes on with its next turn.\n",
   );
+});
+
+test("a handover opens each runner event once while it waits for the outcome", async () => {
+  const record = await context.item();
+  let opened = 0;
+  let clock = 0;
+  const handOverItem = createRemoteHandover({
+    store: context.db,
+    work: {
+      ...context.work,
+      *openEventSteps(q, row) {
+        opened += 1;
+        return yield* context.work.openEventSteps(q, row);
+      },
+    },
+    now: () => (clock++, Date.now()),
+    pollIntervalMs: 1,
+  });
+  let outcome: unknown;
+  await context.turn(record, async (command) => {
+    const handing = handOverItem(record.id);
+    await context.next();
+    await context.events(command, [{ type: "handover_interrupted" }]);
+    await waitFor(() => opened > 0, { what: "the interrupt read" });
+    const read = clock;
+    await waitFor(() => clock > read + 10, { what: "ten more polls" });
+    expect(opened).toBe(1);
+    await context.events(command, [{ type: "handover", handedOver: false, reason: "snapshot" }]);
+    outcome = await handing;
+    await context.submit(command, { handoverFailure: "snapshot" });
+  });
+  expect(outcome).toEqual({ status: "failed", reason: "snapshot" });
+  expect(opened).toBe(2);
+});
+
+test("a handover stops waiting once its run's work ended without a result", async () => {
+  const record = await context.item();
+  const stop = new AbortController();
+  let outcome: unknown;
+  await context.turn(
+    record,
+    async (command) => {
+      void context.backend.handOverItem(record.id).then((value) => (outcome = value));
+      await context.next();
+      stop.abort();
+      expect(await context.next()).toMatchObject({ type: "cancel", runId: command.runId });
+      await loseRunnerWork(context.db, command.runId, command.generation, Date.now());
+      await waitFor(() => outcome, { what: "the handover outcome" });
+    },
+    undefined,
+    stop.signal,
+    true,
+  );
+  expect(outcome).toEqual({ status: "unanswered" });
 });
 
 test("an item with no running session has nothing to hand over", async () => {

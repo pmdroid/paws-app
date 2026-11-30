@@ -1,21 +1,35 @@
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, spyOn, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { worktreePath } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
 import * as closeoutCommands from "../src/closeout-spec/run/exec";
-import { systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, getWorkItem, listJobs, listWorkItems } from "../src/db";
+import { RunnerCapacityWait, systemClock } from "../src/core";
 import {
+  JobLoop,
+  OutboxDispatcher,
+  getWorkItem,
+  listJobs,
+  listWorkItems,
+  putWorkspaceUser,
+  runnerSlotFree,
+  syncWorkspaceMember,
+  type Db,
+} from "../src/db";
+import {
+  CI_TEST_SHARDS,
+  createFakeCiRuns,
   createFakeGitHub,
   defaultGitExec,
   fakeMergeReadiness,
   type FakeCheckContext,
+  type FakeCiRun,
   type GitHubResponse,
 } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
@@ -32,6 +46,7 @@ import {
   writeOk,
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
+import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -48,6 +63,11 @@ const RUNS = "https://github.com/pmdroid/paws-demo/actions/runs";
 const POLICY = CLOSEOUT_POLICY.replace(
   "    timeoutSeconds: 60\n",
   '    timeoutSeconds: 60\n    ci: "test (*)"\n',
+);
+
+const BROAD = POLICY.replace('["bun", "test", "check.test.ts"]', '["bun", "test"]').replace(
+  '    ci: "test (*)"\n',
+  '    ci: "test (*)"\n    select:\n      runner: bun\n      full_on: ["ok.txt"]\n',
 );
 
 const shard = (index: number, conclusion: string | null, run: number): FakeCheckContext => ({
@@ -236,8 +256,8 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
       `item ENG-8 re-check at ${second.slice(0, 7)}: CI: \`test (0/2)\` failed. Sent back to the agent, fix 2 of 3.`,
     );
     expect(ciAtCheck.length, detail).toBeGreaterThan(0);
-    expect(ciAtCheck, detail).toEqual(ciAtCheck.map(() => `${first}@${first}`));
-    expect(ciAtRead, detail).toEqual(ciAtRead.map(([, head]) => [head, head]));
+    expect(ciAtCheck, detail).toEqual(ciAtCheck.map(() => `@${first}`));
+    expect(ciAtRead, detail).toEqual(ciAtRead.map(([, head]) => ["", head]));
     expect(new Set(ciAtRead.map(([, head]) => head)).size, detail).toBe(3);
     expect(deleted.length, detail).toBeGreaterThan(0);
     expect(await ciTip(layout.bare), detail).toBe("");
@@ -253,9 +273,44 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   }
 }, 180_000);
 
-test("a refused paws-ci push is journaled and Closeout still runs its checks locally", async () => {
+test.each(["refused", "full", "over", "narrow", "unwritable"] as const)(
+  "a %s candidate goes to paws-ci only when its test check is broad and takes test from CI there",
+  pushedCandidate,
+  180_000,
+);
+
+test(
+  "a deferred test frees the runner slot while CI runs and takes it back to run test locally",
+  () => pushedCandidate("late"),
+  180_000,
+);
+
+test(
+  "a local test parked for a runner slot runs locally when its job comes back, without waiting for CI again",
+  () => pushedCandidate("parked"),
+  180_000,
+);
+
+type Selection = "refused" | "full" | "over" | "narrow" | "unwritable" | "late" | "parked";
+
+async function pushedCandidate(mode: Selection): Promise<void> {
+  const refused = mode === "refused";
+  const unwritable = mode === "unwritable";
+  const files = { full: 0, refused: 0, over: 121, narrow: 30, unwritable: 0, late: 0, parked: 0 }[
+    mode
+  ];
+  const pushed = ["full", "over", "late", "parked"].includes(mode);
+  const ci = mode === "late" || mode === "parked" ? "late" : pushed ? "passed" : mode;
+  const marks: Promise<unknown>[] = [];
   const layout = await repoLayout("paws-ci-refused-");
-  await commitPolicy(layout.bare);
+  const tests = Object.fromEntries(
+    Array.from({ length: files }, (_, i) => [
+      `a${i}.test.ts`,
+      `import { test } from "bun:test";\nimport "./a";\ntest("a", () => {});\n`,
+    ]),
+  );
+  const policy = files ? BROAD.replace('["ok.txt"]', '["scripts/**"]') : BROAD;
+  await commitPolicy(layout.bare, policy, { "a.ts": "export {};\n", ...tests });
   const tracker = createFakeTracker([
     {
       linearIssueId: "recheck",
@@ -269,6 +324,7 @@ test("a refused paws-ci push is journaled and Closeout still runs its checks loc
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
   const ran: string[] = [];
+  const slotFree: boolean[] = [];
   const realCommands = closeoutCommands.createCommandRunner;
   const commands = spyOn(closeoutCommands, "createCommandRunner").mockImplementation((options) => {
     const runner = realCommands(options);
@@ -276,12 +332,20 @@ test("a refused paws-ci push is journaled and Closeout still runs its checks loc
       ...runner,
       async runLogged(request) {
         ran.push(`${request.itemId}@${request.expectedHead}`);
+        if (request.itemId === "test" && ci === "late")
+          slotFree.push(await runnerSlotFree(db, ["box"], Date.now()));
+        if (request.itemId === "test" && mode === "parked" && ran.length === 1)
+          throw new RunnerCapacityWait(["box"]);
         return runner.runLogged(request);
       },
     };
   });
   const journal: string[] = [];
   const gitExec = defaultGitExec();
+  const client = githubClient(layout.bare, createFakeGitHub());
+  const runs: FakeCiRun[] = [];
+  const results: string[] = [];
+  const ciRuns = createFakeCiRuns(runs);
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
@@ -292,24 +356,71 @@ test("a refused paws-ci push is journaled and Closeout still runs its checks loc
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
+    placementPollMs: 10,
     journal: (line) => journal.push(line),
+    ciRecheckWait: { pollMs: 20, maxWaitMs: ci === "late" ? 2_000 : 60_000 },
     publicationGitExec: async (args, options) => {
-      if (args.includes("push") && args.some((arg) => arg.includes("refs/heads/paws-ci/")))
+      if (refused && args.some((arg) => arg.includes("refs/heads/paws-ci/")))
         throw new Error("push refused");
-      return gitExec(args, options);
+      const result = await gitExec(args, options);
+      if (ci === "late" && !slotFree.length && args.some((arg) => arg.includes("paws-ci/"))) {
+        await occupySlot(db, (await listWorkItems(db))[0]!.currentRunId!);
+        slotFree.push(await runnerSlotFree(db, ["box"], Date.now()));
+      }
+      return result;
     },
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
-      client: githubClient(layout.bare, createFakeGitHub()),
+      client: {
+        async request(req) {
+          const branch = /\/actions\/workflows\/ci\.yml\/runs\?branch=([^&]+)/.exec(req.path);
+          if (unwritable && branch) {
+            const head_branch = decodeURIComponent(branch[1]!);
+            const live = { id: 9, head_sha: "0".repeat(40), head_branch, status: "queued" };
+            return { status: 200, body: { workflow_runs: [live] } };
+          }
+          if (unwritable && JSON.stringify(req.body ?? null).includes('"actions":"write"'))
+            return { status: 422, body: { message: "permissions not granted" } };
+          const sha = /head_sha=(\w+)/.exec(req.path)?.[1];
+          if (sha && !runs.some((run) => run.head_sha === sha) && ci === "late") {
+            runs.push({ id: 41, head_sha: sha, head_branch: "paws-ci/ENG-8", status: "queued" });
+            slotFree.push(await runnerSlotFree(db, ["box"], Date.now()));
+          } else if (sha && !runs.some((run) => run.head_sha === sha)) {
+            const shards = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
+            const receipt = { sha, run_id: 41, run_attempt: 1, jobs: shards };
+            runs.push({ id: 41, head_sha: sha, head_branch: "paws-ci/ENG-8", receipt });
+          }
+          return ciRuns.respond(req) ?? client.request(req);
+        },
+      },
     }),
     launch(input) {
+      if (input.purpose === "review")
+        marks.push(listJobs(db).then((all) => all.map((job) => job.payload)));
       const steps =
         input.purpose === "implement"
-          ? [writeOk(input.worktree), { type: "end" as const }]
+          ? [
+              files
+                ? { ...writeOk(input.worktree, ""), path: path.join(input.worktree, "a.ts") }
+                : writeOk(input.worktree),
+              {
+                type: "terminal" as const,
+                command: "sh",
+                args: [
+                  "-c",
+                  "git add -A && git -c user.name=t -c user.email=t@t commit -qm change",
+                ],
+                cwd: input.worktree,
+              },
+              { type: "run_closeout" as const, id: "test" },
+              { type: "end" as const },
+            ]
           : emptyReview().steps;
       const scriptPath = path.join(layout.root, `refused-${input.purpose}-${Date.now()}.json`);
+      const result = input.purpose === "implement" ? `${scriptPath}.result` : "";
+      if (result) results.push(result);
       writeFileSync(
         scriptPath,
         JSON.stringify({
@@ -317,7 +428,7 @@ test("a refused paws-ci push is journaled and Closeout still runs its checks loc
           steps,
         }),
       );
-      return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
+      return { command: process.execPath, args: [fakeAgent, result, scriptPath], env: process.env };
     },
   });
   try {
@@ -331,30 +442,112 @@ test("a refused paws-ci push is journaled and Closeout still runs its checks loc
       },
       { timeoutMs: 120_000, what: "ENG-8 to settle" },
     );
-    const detail = JSON.stringify({ ran, journal });
+    const turn = results.map((file) => JSON.parse(readFileSync(file, "utf8")).closeouts);
+    const detail = JSON.stringify({ ran, journal, slotFree, turn });
     expect(await stateOfPg(db, "ENG-8"), detail).toBe("merged");
+    expect(turn[0]?.[0], detail).toStartWith(
+      mode === "narrow" ? "test passed." : "test does not run in this turn",
+    );
+    expect(slotFree, detail).toEqual(mode === "late" ? [false, true, false] : slotFree);
+    const waits = journal.filter((line) => line.includes("waits for CI to run test"));
+    expect(waits, detail).toHaveLength(pushed ? 1 : 0);
+    if (mode === "parked")
+      expect(
+        ran.filter((entry) => entry.startsWith("test@")),
+        detail,
+      ).toHaveLength(2);
+    if (ci === "passed")
+      expect(JSON.stringify(await Promise.all(marks)), detail).not.toContain('"kind":"ci"');
     const failed = journal.filter((line) => line.includes("ci_candidate_push_failed"));
-    expect(failed, detail).toHaveLength(1);
+    expect(failed, detail).toHaveLength(refused ? 1 : 0);
     expect(
       ran.some((entry) => entry.startsWith("test@")),
       detail,
-    ).toBe(true);
-    expect(await ciTip(layout.bare), detail).toBe("");
+    ).toBe(ci !== "passed" && mode !== "narrow");
+    expect(await ciTip(layout.bare), detail).toBe(pushed ? runs[0]!.head_sha : "");
+    const skipped = journal.filter((line) => line.includes("paws-ci skipped"));
+    expect(skipped, detail).toEqual(
+      mode === "narrow" ? ["item ENG-8 paws-ci skipped: selection selected/30"] : [],
+    );
+    const held = journal.filter((line) => line.includes("not pushed: run 9 of an older candidate"));
+    expect(held, detail).toHaveLength(unwritable ? 1 : 0);
+    const message = await git(layout.bare, ["log", "-1", "--format=%B", "main"]);
+    if (ci === "late")
+      expect(journal, detail).toContain(
+        `item ENG-8 test at ${runs[0]!.head_sha.slice(0, 7)} from CI: runs locally, CI did not finish in time`,
+      );
+    if (ci === "passed")
+      expect(message, detail).toContain(`passed attempt 1 — from CI run ${RUNS}/41:`);
   } finally {
     commands.mockRestore();
     await orchestrator.shutdown().catch(() => undefined);
     await close();
     await layout.cleanup();
   }
-}, 180_000);
+}
 
-async function commitPolicy(bare: string): Promise<void> {
+async function occupySlot(db: Db, runId: string): Promise<void> {
+  const ownerUserId = await putWorkspaceUser(db, {
+    id: "slot-owner",
+    linearUserId: "slot-owner-linear",
+    name: "Owner",
+    email: "owner@example.invalid",
+  });
+  await seed(db, (q) =>
+    q.orm
+      .insert(q.t.workspace)
+      .values({ id: "ws-slot", linearOrganizationId: "org-slot", name: "Slot", createdAt: 0 }),
+  );
+  await syncWorkspaceMember(db, {
+    workspaceId: "ws-slot",
+    userId: ownerUserId,
+    role: "admin",
+    active: true,
+    teamIds: [],
+    now: 0,
+  });
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.runner).values({
+        id: "box",
+        workspaceId: "ws-slot",
+        ownerUserId,
+        name: "box",
+        status: "active",
+        createdAt: 0,
+        lastSeenAt: Date.now(),
+      }),
+    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "box", capacity: 1 }),
+    (q) =>
+      q.orm.insert(q.t.runnerWork).values({
+        runId,
+        runnerId: "box",
+        workspaceId: "ws-slot",
+        generation: 1,
+        runnerFence: 0,
+        commandId: "cmd-checks",
+        leaseUntil: 0,
+        endedAt: 1,
+        teardownConfirmedAt: 1,
+      }),
+    (q) => q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, runId)),
+  );
+}
+
+async function commitPolicy(
+  bare: string,
+  policy = POLICY,
+  files: Record<string, string> = {},
+): Promise<void> {
   const tmp = await mkdtemp(path.join(tmpdir(), "paws-ci-policy-"));
   try {
     await exec("git", ["clone", bare, tmp]);
     await gitIdentity(tmp);
-    await writeFile(path.join(tmp, ".agents", "closeout.yaml"), POLICY);
-    await exec("git", ["-C", tmp, "commit", "-am", "map test to CI"]);
+    await writeFile(path.join(tmp, ".agents", "closeout.yaml"), policy);
+    for (const [name, text] of Object.entries(files)) await writeFile(path.join(tmp, name), text);
+    await exec("git", ["-C", tmp, "add", "."]);
+    await exec("git", ["-C", tmp, "commit", "-m", "map test to CI"]);
     await exec("git", ["-C", tmp, "push", "origin", "HEAD:main"]);
   } finally {
     await rm(tmp, { recursive: true, force: true });

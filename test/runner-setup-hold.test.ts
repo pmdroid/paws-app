@@ -28,7 +28,6 @@ import {
   setAgentAccountEnabled,
   syncWorkspaceMember,
   type Db,
-  type PgDb,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
 import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
@@ -62,7 +61,7 @@ afterAll(() => {
 
 type Rows = Record<string, unknown>[];
 const rows = async (db: Db, query: SQL): Promise<Rows> => {
-  const result = (await (db as PgDb).orm.execute(query)) as Rows | { rows: Rows };
+  const result = (await db.orm.execute(query)) as Rows | { rows: Rows };
   return Array.isArray(result) ? result : result.rows;
 };
 
@@ -143,7 +142,6 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const pair = async (name: string, userId: string, ready: number) => {
@@ -168,7 +166,6 @@ async function delegate(delegatorRunner: DelegatorRunner) {
     });
     await exec(sql`UPDATE runner SET status='active' WHERE id=${runnerId}`);
     await exec(sql`UPDATE runner SET owner_user_id=${userId} WHERE id=${runnerId}`);
-    await exec(sql`INSERT INTO runner_policy(runner_id) VALUES(${runnerId})`);
     await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},'claude')`);
     if (ready || (delegatorRunner === "unsigned" && name === "member-vm")) {
       const common = { workspaceId: workspace.id, now };

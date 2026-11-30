@@ -1,9 +1,26 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGitReader, mainFixBudget, mainNarrowAfterLines, mainTestCheckIds } from "./facade";
+import { waitFor } from "../../test/wait-for";
+import {
+  candidatePolicyDigests,
+  createGitReader,
+  diskMirrorMain,
+  mainFixBudget,
+  mainNarrowAfterLines,
+  mainTestCheckIds,
+  mergeResultPolicyError,
+} from "./facade";
 
 const temps: string[] = [];
 
@@ -111,7 +128,105 @@ test("fetchOriginMain reads its own ref when another fetch runs before the read"
   expect(await git.fetchOriginMain(repo)).toEqual({ ok: true, commit: head });
 });
 
-test("mainFixBudget reads the policy at the local origin/main without a fetch", () => {
+function originWithPolicy(root: string, policy: string) {
+  const repo = join(root, "repo");
+  const run = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
+  run("init", "-q", "--bare", "-b", "main", join(root, "origin.git"));
+  run("clone", "-q", join(root, "origin.git"), repo);
+  mkdirSync(join(repo, ".agents"));
+  writeFileSync(join(repo, ".agents", "closeout.yaml"), policy);
+  run("-C", repo, "add", ".");
+  run("-C", repo, "-c", "user.name=A", "-c", "user.email=a@b.c", "commit", "-qm", "policy");
+  run("-C", repo, "push", "-q", "origin", "HEAD:main");
+  return { repo, head: run("-C", repo, "rev-parse", "HEAD") };
+}
+
+async function withGatedGit<T>(root: string, command: string, body: () => Promise<T>) {
+  const bin = join(root, "bin");
+  const started = join(root, "started");
+  const release = join(root, "release");
+  mkdirSync(bin);
+  const path = process.env.PATH ?? "";
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh\ncase " $* " in *" ${command} "*) touch ${started}; while [ ! -f ${release} ]; do sleep 0.01; done;; esac\nPATH="${path}" exec git "$@"\n`,
+  );
+  chmodSync(join(bin, "git"), 0o755);
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    const pending = body();
+    await waitFor(() => existsSync(started), { what: `git ${command} to start` });
+    writeFileSync(release, "");
+    return await pending;
+  } finally {
+    process.env.PATH = path;
+  }
+}
+
+test("fetchOriginMain keeps the event loop running while it reads the fetched commit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-fetch-read-"));
+  temps.push(root);
+  const { repo, head } = originWithPolicy(root, "items: []\n");
+  const fetched = await withGatedGit(root, "rev-parse", () =>
+    createGitReader().fetchOriginMain(repo),
+  );
+  expect(fetched).toEqual({ ok: true, commit: head });
+});
+
+test("candidatePolicyDigests keeps the event loop running while it finds the commit that broke the policy", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-policy-log-"));
+  temps.push(root);
+  const { repo, head } = originWithPolicy(root, "rules:\n  - id: no-probe\n");
+  const digests = await withGatedGit(root, "log", () => candidatePolicyDigests(repo));
+  expect(digests).toMatchObject({ ok: false, main: head, commit: head });
+});
+
+test("listBlobs and readBlob keep the event loop running while git reads the policy", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-blob-read-"));
+  temps.push(root);
+  const policy = 'specVersion: "0.1"\nitems: []\n';
+  const { repo, head } = originWithPolicy(root, policy);
+  const reader = createGitReader();
+  const listed = await withGatedGit(root, "ls-tree", () =>
+    reader.listBlobs(repo, head, ".agents/closeout.yaml"),
+  );
+  expect(listed.ok && listed.blobs.map((blob) => blob.path)).toEqual([".agents/closeout.yaml"]);
+  const object = listed.ok ? (listed.blobs[0]?.object ?? "") : "";
+  rmSync(join(root, "bin"), { recursive: true });
+  rmSync(join(root, "started"));
+  rmSync(join(root, "release"));
+  const read = await withGatedGit(root, "cat-file", () => reader.readBlob(repo, object));
+  expect(read.ok && new TextDecoder().decode(read.bytes)).toBe(policy);
+});
+
+test("diskMirrorMain keeps the event loop running while it reads origin/main", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-mirror-main-"));
+  temps.push(root);
+  const { repo, head } = originWithPolicy(root, 'specVersion: "0.1"\nitems: []\n');
+  expect(await withGatedGit(root, "rev-parse", () => diskMirrorMain(repo))).toEqual({
+    ok: true,
+    commit: head,
+  });
+});
+
+test("mergeResultPolicyError keeps the event loop running while git builds the merge result", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-merge-result-"));
+  temps.push(root);
+  const { repo, head: base } = originWithPolicy(root, 'specVersion: "0.1"\nitems: []\n');
+  const run = (...args: string[]) =>
+    execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" })
+      .toString()
+      .trim();
+  writeFileSync(join(repo, ".agents", "closeout.yaml"), 'specVersion: "0.1"\nitems:\n  - id: x\n');
+  run("-c", "user.name=A", "-c", "user.email=a@b.c", "commit", "-qam", "break the policy");
+  const head = run("rev-parse", "HEAD");
+  const error = await withGatedGit(root, "merge-tree", () =>
+    mergeResultPolicyError(repo, base, head),
+  );
+  expect(error).toContain(".agents/closeout.yaml");
+});
+
+test("mainFixBudget reads the policy at the local origin/main without a fetch", async () => {
   const repo = mkdtempSync(join(tmpdir(), "paws-fix-budget-"));
   temps.push(repo);
   const run = (...args: string[]) =>
@@ -127,13 +242,13 @@ test("mainFixBudget reads the policy at the local origin/main without a fetch", 
   );
   run("add", ".");
   run("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qm", "policy");
-  expect(mainFixBudget(repo)).toBeNull();
+  expect(await mainFixBudget(repo)).toBeNull();
   run("update-ref", "refs/remotes/origin/main", run("rev-parse", "HEAD"));
-  expect(mainFixBudget(repo)).toBe(7);
-  expect(mainNarrowAfterLines(repo)).toBe(800);
+  expect(await mainFixBudget(repo)).toBe(7);
+  expect(await mainNarrowAfterLines(repo)).toBe(800);
 });
 
-test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size check off", () => {
+test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size check off", async () => {
   const policy = join(mkdtempSync(join(tmpdir(), "paws-narrow-policy-")), "policy");
   temps.push(policy);
   mkdirSync(join(policy, ".agents"), { recursive: true });
@@ -143,14 +258,14 @@ test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size 
       `specVersion: "0.1"\nretry:\n  scope: task\n${retry}items: []\n`,
     );
   write("  narrow_after_lines: 400\n");
-  expect(mainNarrowAfterLines("unused", policy)).toBe(400);
+  expect(await mainNarrowAfterLines("unused", policy)).toBe(400);
   write("  narrow_after_lines: 0\n");
-  expect(mainNarrowAfterLines("unused", policy)).toBe(0);
+  expect(await mainNarrowAfterLines("unused", policy)).toBe(0);
   write("");
-  expect(mainNarrowAfterLines("unused", policy)).toBe(800);
+  expect(await mainNarrowAfterLines("unused", policy)).toBe(800);
 });
 
-test("mainTestCheckIds leaves out a test check that the changed paths do not trigger", () => {
+test("mainTestCheckIds leaves out a test check that the changed paths do not trigger", async () => {
   const policy = join(mkdtempSync(join(tmpdir(), "paws-test-ids-")), "policy");
   temps.push(policy);
   mkdirSync(join(policy, ".agents"), { recursive: true });
@@ -171,7 +286,7 @@ test("mainTestCheckIds leaves out a test check that the changed paths do not tri
       "",
     ].join("\n"),
   );
-  expect(mainTestCheckIds("unused", policy)).toEqual(["test"]);
-  expect(mainTestCheckIds("unused", policy, ["src/a.ts", "README.md"])).toEqual(["test"]);
-  expect(mainTestCheckIds("unused", policy, ["README.md"])).toEqual([]);
+  expect(await mainTestCheckIds("unused", policy)).toEqual(["test"]);
+  expect(await mainTestCheckIds("unused", policy, ["src/a.ts", "README.md"])).toEqual(["test"]);
+  expect(await mainTestCheckIds("unused", policy, ["README.md"])).toEqual([]);
 });

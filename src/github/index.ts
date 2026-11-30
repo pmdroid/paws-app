@@ -21,6 +21,7 @@ export {
 export type {
   FakeCheckContext,
   FakeCheckRun,
+  FakeCiRun,
   FakeGitData,
   FakeGitHub,
   FakeMergeQueue,
@@ -59,7 +60,8 @@ export {
 export { listAppRepositories } from "./repository-catalog";
 export type { CatalogRepository } from "./repository-catalog";
 export type { GitHubAppOptions, MintedToken } from "./token";
-export { createFetchGitHubClient } from "./client";
+export { createFetchGitHubClient, githubRateLimitResetAt } from "./client";
+export { githubCaller } from "./call-metrics";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
 export {
@@ -122,6 +124,7 @@ export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./
 export type { CiRerunInput } from "./ci-rerun";
 export { candidateCiResult, CI_TEST_SHARDS } from "./ci-result";
 export type { CandidateCiInput, CandidateCiResult } from "./ci-result";
+export { cancelSupersededCiRuns } from "./ci-cancel";
 export type {
   FailedCheck,
   HeadChecks,
@@ -192,7 +195,6 @@ export {
   githubSourceRepository,
   readOpenPullHead,
 } from "./pull-head";
-export { inspectPullRequestMerge } from "./blocker-merge";
 export {
   createGitHubGitReader,
   type GitHubBlobCache,

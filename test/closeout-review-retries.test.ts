@@ -3,15 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import {
-  addReview,
-  decision,
-  digest,
-  policyFixBudget,
-  run,
-  validate,
-  type Finding,
-} from "../src/closeout-spec";
+import { addReview, decision, fixesLeft, run, validate, type Finding } from "../src/closeout-spec";
 
 const skill = ".agents/skills/review/SKILL.md";
 const candidate = { session: "implementer", model: "implementer", provider: "fixture" };
@@ -28,8 +20,6 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
   const repo = join(root, "repo");
   const origin = join(root, "origin.git");
   const evidenceDir = join(root, "evidence");
-  const home = join(root, "home");
-  mkdirSync(home);
   const git = (...args: string[]) =>
     execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   git("init", "--bare", "-b", "main", origin);
@@ -70,7 +60,6 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
     base,
     head,
     evidenceDir,
-    home,
     task: "stable-task",
     candidate,
     gate: "beforePR" as const,
@@ -78,7 +67,6 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
   return {
     root,
     repo,
-    home,
     policy,
     input,
     get calls() {
@@ -108,11 +96,11 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
   };
 }
 
-test("review caps validate through the origin loader and participate in the draft digest", async () => {
+test("review caps validate through the origin loader", async () => {
   for (const cap of [0, 100001, 2, 3.5, null, "12"]) {
     const fx = fixture(cap);
     try {
-      expect((await validate(fx.repo, fx.home)).ok).toBe(false);
+      expect((await validate(fx.repo)).ok).toBe(false);
     } finally {
       fx.close();
     }
@@ -120,21 +108,18 @@ test("review caps validate through the origin loader and participate in the draf
   for (const cap of [3, 100000]) {
     const fx = fixture(cap);
     try {
-      expect((await validate(fx.repo, fx.home)).ok).toBe(true);
+      expect((await validate(fx.repo)).ok).toBe(true);
     } finally {
       fx.close();
     }
   }
   const fx = fixture();
   try {
-    const active = await validate(fx.repo, fx.home);
+    const active = await validate(fx.repo);
     expect(active.ok).toBe(true);
-    const before = digest(fx.repo);
     fx.policy.retry.maxFailedReviewAttempts = 13;
     writeFileSync(join(fx.repo, ".agents/closeout.yaml"), JSON.stringify(fx.policy));
-    expect(digest(fx.repo)).not.toEqual(before);
-    expect(await validate(fx.repo, fx.home)).toEqual(active);
-    expect(await policyFixBudget(fx.repo, fx.home)).toBe(3);
+    expect(await validate(fx.repo)).toEqual(active);
   } finally {
     fx.close();
   }
@@ -308,7 +293,6 @@ test("commands and setup retain the ordinary limit with progress-aware reviews",
 test("policies without retry default to three failed review attempts", async () => {
   const fx = fixture(12, "task", { retry: undefined });
   try {
-    expect(await policyFixBudget(fx.repo, fx.home)).toBe(3);
     for (let round = 0; round < 3; round += 1) {
       expect((await fx.review([finding("src/same.ts")])).ok).toBe(true);
       expect((await decision(fx.input())).items[0]?.state).toBe(
@@ -346,6 +330,71 @@ test("exhausted reviews prevent further setup and command execution", async () =
     expect(observed.decision).toBe("blocked");
     expect(observed.items.find((item) => item.id === "review")?.state).toBe("exhausted");
     expect(executed).toBe(false);
+  } finally {
+    fx.close();
+  }
+});
+
+test("fixes left follow the latest failed review, not the evidence path order", async () => {
+  const across = fixture();
+  try {
+    const older: string[] = [];
+    for (let round = 0; round < 2; round += 1) {
+      expect((await across.review([finding("src/a.ts")])).ok).toBe(true);
+      older.push(across.input().head);
+      across.next();
+    }
+    for (let tries = 0; older.some((head) => across.input().head > head); tries += 1) {
+      expect(tries).toBeLessThan(200);
+      across.next();
+    }
+    expect((await across.review([finding("src/b.ts")])).ok).toBe(true);
+    expect(await fixesLeft(across.input(), ["review"])).toBe(2);
+  } finally {
+    across.close();
+  }
+  const within = fixture();
+  try {
+    expect((await within.review([finding("src/a.ts")])).ok).toBe(true);
+    within.next();
+    for (let attempt = 1; attempt < 10; attempt += 1)
+      expect((await within.review([finding("src/a.ts")])).ok).toBe(true);
+    const last = await within.review([finding("src/b.ts")]);
+    expect(last.ok && last.record.attempt).toBe(10);
+    expect(await fixesLeft(within.input(), ["review"])).toBe(2);
+  } finally {
+    within.close();
+  }
+  const unreviewed = fixture();
+  try {
+    const older: string[] = [];
+    for (let round = 0; round < 2; round += 1) {
+      expect((await unreviewed.review([finding("src/a.ts")])).ok).toBe(true);
+      older.push(unreviewed.input().head);
+      unreviewed.next();
+    }
+    for (let tries = 0; older.some((head) => unreviewed.input().head < head); tries += 1) {
+      expect(tries).toBeLessThan(200);
+      unreviewed.next();
+    }
+    expect((await unreviewed.review([finding("src/b.ts")])).ok).toBe(true);
+    unreviewed.next();
+    expect(await fixesLeft(unreviewed.input(), ["review"])).toBe(1);
+  } finally {
+    unreviewed.close();
+  }
+});
+
+test("fixes left count a failed setup step at its own limit", async () => {
+  const fx = fixture(12, "task", {
+    setup: [
+      { id: "install", exec: [process.execPath, "-e", "process.exit(1)"], timeoutSeconds: 10 },
+    ],
+  });
+  try {
+    const result = await run({ ...fx.input(), pawsHome: join(fx.root, "paws") });
+    expect(result.items.find((item) => item.id === "install")?.state).toBe("exhausted");
+    expect(await fixesLeft(fx.input(), ["install"])).toBe(0);
   } finally {
     fx.close();
   }

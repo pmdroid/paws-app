@@ -123,7 +123,7 @@ describe("runner list rows", () => {
     expect(html).toContain('<span class="tag ok">Idle</span>');
     expect(html).toContain("Seen just now · ubuntu 24.04");
     expect(html).toContain('<span class="tag">Claude signed in</span>');
-    expect(html).toContain('<span class="mono">1.2.0</span>');
+    expect(html).toContain('<span class="mono whitespace-nowrap">1.2.0</span>');
     expect(html).not.toContain("Update available");
     expect(html).not.toContain("data-runner-seat");
     expect(html).not.toContain("<dl");
@@ -146,6 +146,31 @@ describe("runner list rows", () => {
     expect(html).toContain('<span class="tag bad">Codex needs sign-in</span>');
     expect(html).toContain("Update available");
     expect(html).toContain('href="/settings/agent-accounts"');
+    expect(html).toContain(
+      '<span class="mono font-semibold whitespace-nowrap text-state-awaiting" data-runner-version-behind title="Older than the latest release, 1.2.0">1.1.0</span>',
+    );
+  });
+
+  test("a runner on the installed version is highlighted when a newer release exists", () => {
+    const latest = { ...row, latestRunnerVersion: "1.3.0" };
+    expect(runnerRowMarkup(runner, latest)).toContain(
+      'data-runner-version-behind title="Older than the latest release, 1.3.0">1.2.0</span>',
+    );
+    expect(runnerRowMarkup({ ...runner, version: "1.3.0" }, latest)).not.toContain(
+      "data-runner-version-behind",
+    );
+    expect(runnerRowMarkup(runner, row)).not.toContain("data-runner-version-behind");
+  });
+
+  test("a row says how many queued items are pinned to the runner", () => {
+    expect(runnerRowMarkup({ ...runner, pinned: 3 }, row)).toContain(
+      '<p class="mt-1 text-xs text-state-awaiting" data-runner-pinned>3 items pinned here</p>',
+    );
+    expect(runnerRowMarkup({ ...runner, pinned: 1 }, row)).toContain(
+      "data-runner-pinned>1 item pinned here</p>",
+    );
+    expect(runnerRowMarkup({ ...runner, pinned: 0 }, row)).not.toContain("data-runner-pinned");
+    expect(runnerRowMarkup(runner, row)).not.toContain("data-runner-pinned");
   });
 
   test("three runners render three table rows and tiles from the loaded list", () => {
@@ -944,8 +969,14 @@ describe("simpler runner card", () => {
     expect(block).toContain('<b>Codex</b><span class="mono">0.9.0</span>');
     expect(block).toContain('<span class="tag running">Installing</span>');
     expect(block).toContain(
-      'Sign-in and usage are in <a href="/settings/agent-accounts">Settings › Agent accounts</a>.',
+      '<a href="/settings/agent-accounts" data-runner-accounts>Your agent accounts</a>',
     );
+    const other = runnerDetailMarkup(
+      { ...runner, ownerName: "Ada Lovelace" },
+      { ...view, userId: "someone", role: "admin" },
+    );
+    expect(other).toContain("Uses Ada Lovelace’s agent accounts");
+    expect(other).not.toContain("data-runner-accounts");
     for (const text of ["Sign-in<", "Usage<", "Extra usage", "Sign in first", "<table"])
       expect(block).not.toContain(text);
     expect(html).not.toContain("data-runner-extra-usage");
@@ -1374,7 +1405,15 @@ describe("member VM", () => {
 test("a new paused runner tells its member owner to sign in and turn it on", () => {
   const fresh = { ...runner, status: "paused" as const, hasRunWork: false };
   const html = runnerDetailMarkup(fresh, { ...view, role: "member" });
-  expect(html).toContain("Add agent accounts in Settings › Agent accounts, then turn it on.");
+  expect(html).toContain(
+    'Add <a href="/settings/agent-accounts" data-runner-accounts>your agent accounts</a>, then turn it on.',
+  );
+  const admin = runnerDetailMarkup(
+    { ...fresh, ownerName: "Ada Lovelace" },
+    { ...view, userId: "someone", role: "admin" },
+  );
+  expect(admin).toContain("Turn it on once Ada Lovelace has added agent accounts.");
+  expect(admin).not.toContain("data-runner-accounts");
   expect(html).toContain('data-runner-status="active"');
   expect(html).toContain(">Turn on</button>");
   expect(html).not.toContain("data-runner-signin");

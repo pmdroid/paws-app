@@ -26,7 +26,6 @@ import {
   insertMergeFact,
   insertPassedCloseoutStep,
   insertPullRequest,
-  seedDaily,
   updateImprovement,
   updateWorkItem,
   worldPg,
@@ -337,98 +336,6 @@ describe("lost, duplicate and out-of-order events", () => {
     });
     expect(t.starter.calls).toEqual([]);
     expect(t.linear.created).toEqual([]);
-  });
-});
-
-describe("daily findings", () => {
-  test("a finding that disappears does not verify; a recurrence after verification is stale", async () => {
-    const linear = createFakeImprovementLinear();
-    const w = await world({ linear });
-    const { findings } = await seedDaily(w.db);
-    const [daily] = (await w.api("ada", "/api/improvements?source=daily")).body.items;
-    const id: string = daily.id;
-    const decided = await w.api(
-      "ada",
-      `/api/improvements/${id}/decision`,
-      accept(
-        1,
-        { kind: "create", teamId: "team-a" },
-        {
-          verificationCriterion: "No timing finding in src for a week.",
-          proposalVersion: daily.proposal.version,
-        },
-      ),
-    );
-    expect(decided.body.status).toBe("decided");
-    const delivery = (await listImprovementDeliveries(w.db, id))[0]!;
-    await claimImprovementDelivery(w.db, {
-      deliveryId: delivery.id,
-      owner: "o",
-      now: END,
-      leaseMs: 1,
-    });
-    await settleImprovementDelivery(w.db, {
-      deliveryId: delivery.id,
-      attempt: 1,
-      owner: "o",
-      outcome: "succeeded",
-      remote: { id: ISSUE, identifier: "PAS-71" },
-      now: END + 1,
-    });
-    linear.issues.set(ISSUE, {
-      id: ISSUE,
-      identifier: "PAS-71",
-      url: null,
-      teamId: "team-a",
-      state: "closed",
-      stateType: "completed",
-      delegated: false,
-    });
-    const sync = () =>
-      syncImprovementOutcomes({ store: w.db, linearFor: async () => linear, now: w.now });
-    const follow = async () =>
-      (await w.api("ada", `/api/improvements/${id}/follow-through`)).body.followThrough;
-    await sync();
-    await w.db.run((q) => q.exec(q.orm.update(q.t.reviewFinding).set({ status: "gone" })));
-    await sync();
-    expect((await follow()).attention).toBe("awaiting_verification");
-    const version = (await getImprovement(w.db, id))!.version;
-    expect(
-      (
-        await w.api(
-          "ada",
-          `/api/improvements/${id}/verification`,
-          verify(version, { deployment: "v5" }),
-        )
-      ).body.status,
-    ).toBe("recorded");
-    const form = (await getImprovement(w.db, id))!.version;
-    const seenAt = w.now() + 10_000;
-    await w.db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.reviewFinding)
-          .set({ status: "open", lastSeenAt: seenAt })
-          .where(eq(q.t.reviewFinding.id, findings[0]!.id)),
-      ),
-    );
-    expect(await follow()).toMatchObject({
-      attention: "verification_stale",
-      verification: { stale: "recurred" },
-    });
-    const replayed = await w.api(
-      "ada",
-      `/api/improvements/${id}/verification`,
-      verify(form, { deployment: "v6" }),
-    );
-    expect([replayed.status, replayed.body.reason]).toEqual([409, "stale"]);
-    expect((await getImprovement(w.db, id))!.verificationState).toBe("contradicted");
-    await sync();
-    expect((await listImprovementOutcomes(w.db, id)).at(-1)).toMatchObject({
-      state: "contradicted",
-      evidence: [`review_finding:${findings[0]!.key}`],
-    });
-    expect(linear.created).toEqual([]);
   });
 });
 

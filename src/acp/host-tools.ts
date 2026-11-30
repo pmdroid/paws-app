@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import {
   RequestError,
   type CreateTerminalRequest,
@@ -31,6 +32,7 @@ const DEFAULT_OUTPUT_LIMIT = 1_000_000;
 
 interface LiveTerminal {
   output: string;
+  bytes: number;
   truncated: boolean;
   limit: number;
   exitCode: number | null;
@@ -81,6 +83,7 @@ export class TerminalRegistry {
     child.stdin?.end();
     const terminal: LiveTerminal = {
       output: "",
+      bytes: 0,
       truncated: false,
       limit,
       exitCode: null,
@@ -88,18 +91,22 @@ export class TerminalRegistry {
       done: Promise.resolve(),
       child,
     };
-    const append = (chunk: Buffer) => {
-      if (terminal.output.length >= terminal.limit) {
-        terminal.truncated = true;
-        return;
-      }
-      const text = chunk.toString("utf8");
-      const room = terminal.limit - terminal.output.length;
-      terminal.output += text.slice(0, room);
-      if (text.length > room) terminal.truncated = true;
+    const append = (text: string) => {
+      if (terminal.truncated) return;
+      const room = terminal.limit - terminal.bytes;
+      const kept =
+        Buffer.byteLength(text) > room
+          ? new StringDecoder("utf8").write(Buffer.from(text).subarray(0, room))
+          : text;
+      terminal.output += kept;
+      terminal.bytes += Buffer.byteLength(kept);
+      if (kept !== text) terminal.truncated = true;
     };
-    child.stdout?.on("data", append);
-    child.stderr?.on("data", append);
+    for (const stream of [child.stdout, child.stderr]) {
+      const decoder = new StringDecoder("utf8");
+      stream?.on("data", (chunk: Buffer) => append(decoder.write(chunk)));
+      stream?.on("end", () => append(decoder.end()));
+    }
     terminal.done = new Promise((resolve) => {
       child.on("error", () => resolve());
       child.on("close", (code, signal) => {

@@ -14,7 +14,7 @@ export function* healthCommandEnvelopeSteps(
   const { runnerCommand: c } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ envelope: jsonText(q, c.envelope) })
+      .select({ envelope: jsonText(c.envelope) })
       .from(c)
       .where(and(eq(c.id, commandId), eq(c.runnerId, runnerId), inArray(c.kind, HEALTH_KINDS))),
   );
@@ -51,7 +51,7 @@ export function* healthCheckHistorySteps(
     q.orm
       .select({
         id: c.id,
-        envelope: jsonText(q, c.envelope),
+        envelope: jsonText(c.envelope),
         expiresAt: c.expiresAt,
         receivedAt: h.receivedAt,
         resultJson: h.resultJson,

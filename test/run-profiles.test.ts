@@ -1,0 +1,216 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempHome } from "./helpers";
+import { FakeClock } from "../src/core";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  beginImplementRun,
+  getRunProfileSteps,
+  getWorkItem,
+  insertQueuedItem,
+  insertRunProfileIfMissingSteps,
+  type Db,
+  type WorkItemRecord,
+} from "../src/db";
+import { runDir } from "../src/acp";
+import { useMemorySettings, writeAgentSettings } from "../src/config";
+import { Orchestrator, backfillRunProfiles } from "../src/loop";
+import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
+import { eq } from "drizzle-orm";
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+const first = {
+  implementer: { agent: "claude", model: "first" },
+  reviewer: { agent: "codex", model: "review" },
+} as const;
+const changed = {
+  implementer: { agent: "codex", model: "changed" },
+  reviewer: { agent: "claude", model: "other" },
+} as const;
+const candidate = { session: "s-1", model: "first", provider: "anthropic" };
+
+async function store(): Promise<Db> {
+  const { db, close } = await tempStore();
+  cleanups.push(close);
+  return db;
+}
+
+function home(): string {
+  const root = tempHome();
+  const settings = useMemorySettings(root);
+  cleanups.push(() => {
+    settings.release();
+    rmSync(root, { recursive: true, force: true });
+  });
+  return root;
+}
+
+async function runFor(db: Db, id: string) {
+  const queued = await insertQueuedItem(db, { id, now: 1000 });
+  return (await beginImplementRun(db, queued.id, 1000)).run;
+}
+
+function legacyFile(root: string, runId: string, record: unknown): string {
+  mkdirSync(runDir(root, runId), { recursive: true });
+  const file = join(runDir(root, runId), "agent-profile.json");
+  writeFileSync(file, JSON.stringify(record));
+  return file;
+}
+
+const profileOf = (db: Db, runId: string) => db.run((q) => getRunProfileSteps(q, runId));
+
+type Internals = {
+  ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
+  saveCandidate(runId: string, candidate: unknown): Promise<void>;
+  profileSnapshot(runId: string): Promise<unknown>;
+  candidateFor(runId: string): Promise<unknown>;
+  reconcileWaitingProfiles(): Promise<number>;
+  applyAgentSettingsToWaiting(): Promise<number>;
+};
+
+function worker(db: Db, root: string, now = 1000): Internals {
+  const clock = new FakeClock(now);
+  return new Orchestrator({
+    store: db,
+    pawsRoot: root,
+    jobs: new JobLoop(db, clock),
+    outbox: new OutboxDispatcher(db, clock),
+    clock,
+  }) as unknown as Internals;
+}
+
+test("a second worker with a fresh home recovers the saved identity after the defaults changed", async () => {
+  const db = await store();
+  const [one, two] = [home(), home()];
+  await writeAgentSettings(one, { defaults: first });
+  await writeAgentSettings(two, { defaults: changed });
+  const queued = await insertQueuedItem(db, { id: "item-1", now: 1000 });
+  const a = worker(db, one);
+  const run = await a.ensureRun((await getWorkItem(db, queued.id))!);
+  await a.saveCandidate(run.id, candidate);
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, queued.id)),
+  );
+  const b = worker(db, two);
+  expect((await b.ensureRun((await getWorkItem(db, queued.id))!)).id).toBe(run.id);
+  expect(await b.profileSnapshot(run.id)).toEqual(first);
+  expect(await b.candidateFor(run.id)).toEqual(candidate);
+  expect(existsSync(join(runDir(two, run.id), "agent-profile.json"))).toBe(false);
+  const edited = { ...first, implementer: { agent: "claude", model: "edited" } } as const;
+  await writeAgentSettings(two, { defaults: edited });
+  await b.ensureRun((await getWorkItem(db, queued.id))!);
+  expect(await b.profileSnapshot(run.id)).toEqual(edited);
+  expect(await b.candidateFor(run.id)).toEqual(candidate);
+});
+
+test("after a local settings change, later reconciliations keep runs another worker chose", async () => {
+  const db = await store();
+  const [one, two] = [home(), home()];
+  await writeAgentSettings(one, { defaults: first });
+  await writeAgentSettings(two, { defaults: changed });
+  const a = worker(db, one);
+  const edited = { ...first, implementer: { agent: "claude", model: "edited" } } as const;
+  await writeAgentSettings(one, { defaults: edited });
+  await a.reconcileWaitingProfiles();
+  const queued = await insertQueuedItem(db, { id: "item-1", now: 1000 });
+  const run = await worker(db, two, 2000).ensureRun((await getWorkItem(db, queued.id))!);
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, queued.id)),
+  );
+  expect(await a.reconcileWaitingProfiles()).toBe(0);
+  expect(await a.profileSnapshot(run.id)).toEqual(changed);
+});
+
+test("an earlier local settings change never replaces profiles another worker decided later", async () => {
+  const db = await store();
+  const [one, two] = [home(), home()];
+  await writeAgentSettings(one, { defaults: first });
+  await writeAgentSettings(two, { defaults: changed });
+  const a = worker(db, one);
+  const chosen = await insertQueuedItem(db, { id: "item-1", now: 1000 });
+  const run = await a.ensureRun((await getWorkItem(db, chosen.id))!);
+  const legacy = await runFor(db, "item-2");
+  await db.run((q) => insertRunProfileIfMissingSteps(q, legacy.id, { profiles: first }, 1000));
+  for (const id of [chosen.id, legacy.itemId])
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, id)),
+    );
+  const edited = { ...first, implementer: { agent: "claude", model: "edited" } } as const;
+  await writeAgentSettings(one, { defaults: edited });
+  expect(await a.reconcileWaitingProfiles()).toBe(2);
+  expect(await worker(db, two, 2000).applyAgentSettingsToWaiting()).toBe(2);
+  expect(await a.reconcileWaitingProfiles()).toBe(0);
+  for (const id of [run.id, legacy.id]) expect(await a.profileSnapshot(id)).toEqual(changed);
+});
+
+test("a legacy snapshot is stored as written and keeps its settings change on resume", async () => {
+  const db = await store();
+  const root = home();
+  await writeAgentSettings(root, { defaults: first });
+  const run = await runFor(db, "item-1");
+  const saved = {
+    profiles: changed,
+    candidate,
+    settingsSwitch: { id: "switch", previousAgent: "claude" },
+  };
+  legacyFile(root, run.id, saved);
+  expect(await backfillRunProfiles(db, root)).toBe(1);
+  expect(await profileOf(db, run.id)).toEqual(saved);
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, run.itemId)),
+  );
+  const resumed = worker(db, root);
+  expect((await resumed.ensureRun((await getWorkItem(db, run.itemId))!)).id).toBe(run.id);
+  expect(await resumed.profileSnapshot(run.id)).toEqual(changed);
+  expect(await profileOf(db, run.id)).toEqual(saved);
+  expect(await backfillRunProfiles(db, root)).toBe(0);
+});
+
+test("an interrupted backfill completes on retry and keeps rows already stored", async () => {
+  const db = await store();
+  const root = home();
+  const runs = [await runFor(db, "item-1"), await runFor(db, "item-2")];
+  const files = runs.map((run) => legacyFile(root, run.id, { profiles: first, candidate }));
+  let calls = 0;
+  const crashing = Object.create(db, {
+    run: {
+      value: (...args: Parameters<Db["run"]>) => {
+        if (++calls > 2) throw new Error("killed");
+        return db.run(...args);
+      },
+    },
+  }) as Db;
+  await expect(backfillRunProfiles(crashing, root)).rejects.toThrow("killed");
+  const stored = await Promise.all(runs.map((run) => profileOf(db, run.id)));
+  const moved = stored.findIndex((row) => row !== null);
+  expect(moved).toBeGreaterThanOrEqual(0);
+  expect(stored[1 - moved]).toBeNull();
+  writeFileSync(files[moved]!, JSON.stringify({ profiles: changed }));
+  expect(await backfillRunProfiles(db, root)).toBe(1);
+  for (const run of runs)
+    expect(await profileOf(db, run.id)).toEqual({ profiles: first, candidate });
+});
+
+test("concurrent writers keep one profile row per run", async () => {
+  const db = await store();
+  const run = await runFor(db, "item-1");
+  await Promise.all(
+    [first, changed, first].map((profiles, index) =>
+      db.transaction((q) => insertRunProfileIfMissingSteps(q, run.id, { profiles }, index)),
+    ),
+  );
+  const rows = await db.run((q) =>
+    q.all(q.orm.select().from(q.t.runProfile).where(eq(q.t.runProfile.runId, run.id))),
+  );
+  expect(rows).toHaveLength(1);
+  expect([first, changed] as unknown[]).toContainEqual(
+    (rows[0]!.snapshot as { profiles: unknown }).profiles,
+  );
+});

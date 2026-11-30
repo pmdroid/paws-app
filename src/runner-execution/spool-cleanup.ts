@@ -1,7 +1,9 @@
 import { closeSync, lstatSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { journal, journalCaught } from "../journal";
 import { removeRunnerTreeSteps } from "./accounts";
+import { removeAgentLog } from "./agent-unit";
 import { ExecutionIdSchema } from "./jobs";
 import { openRoot, type RunnerSpool } from "./spool";
 import { measureSteps, paced } from "./work-root";
@@ -33,6 +35,7 @@ export function removeRunnerJob(spool: RunnerSpool, executionId: string): void {
 export function createRunnerSpoolCleaner(options: {
   spool: RunnerSpool;
   holds: () => ReadonlySet<string>;
+  agentLogs?: string;
   now?: () => number;
   signal?: AbortSignal;
 }) {
@@ -40,7 +43,34 @@ export function createRunnerSpoolCleaner(options: {
   const named = new Set<string>();
   let sweeping: Promise<void> | undefined;
 
+  function sweepLogs(root: string): void {
+    let [removed, failed] = [0, 0];
+    let names: string[];
+    try {
+      names = readdirSync(root);
+    } catch (error) {
+      journalCaught(error, "runner-execution.spool.sweepLogs.readdir", null);
+      return;
+    }
+    for (const name of names) {
+      const id = name.slice(0, -4);
+      if (!name.endsWith(".log") || !ExecutionIdSchema.safeParse(id).success) continue;
+      if (options.holds().has(id)) continue;
+      try {
+        const stats = lstatSync(join(root, name));
+        if (!stats.isFile() || stats.mtimeMs >= now() - JOB_IDLE_MS) continue;
+        removeAgentLog(root, id);
+        removed++;
+      } catch (error) {
+        failed++;
+        journalCaught(error, "runner-execution.spool.sweepLogs", null);
+      }
+    }
+    journal(`runner agent logs swept removed=${removed} failed=${failed}`);
+  }
+
   async function walk(): Promise<void> {
+    if (options.agentLogs) sweepLogs(options.agentLogs);
     let [removed, bytes, failed] = [0, 0, 0];
     const aborted = () => options.signal?.aborted === true;
     const root = openRoot(options.spool);

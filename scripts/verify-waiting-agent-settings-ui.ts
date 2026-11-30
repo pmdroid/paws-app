@@ -100,6 +100,7 @@ try {
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/agents`);
     const toggle = page.getByRole("checkbox", { name: "Also switch runs that are waiting" });
     await expect(toggle).not.toBeChecked();
+    await page.getByText("Edit implementer", { exact: true }).click();
     await page.locator('[name="defaults-implementer-agent"]').selectOption("grok");
     await toggle.check();
     await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));

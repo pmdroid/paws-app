@@ -61,19 +61,12 @@ export async function noteRunnerSessionMove(store: Db, input: MoveNote): Promise
   await store.run((q) => noteRunnerSessionMoveSteps(q, input));
 }
 
+/** Forgets the move of `runId` off `runnerId`, as when the run ended before it moved. */
 export function* clearRunnerSessionMoveSteps(q: Q, runId: string, runnerId: string): Steps<void> {
   yield* q.exec(q.orm.delete(q.t.runnerSessionMove).where(thisMove(q, runId, runnerId)));
 }
 
-/** Forgets the move of `runId` off `runnerId`, as when the run ended before it moved. */
-export async function clearRunnerSessionMove(
-  store: Db,
-  runId: string,
-  runnerId: string,
-): Promise<void> {
-  await store.run((q) => clearRunnerSessionMoveSteps(q, runId, runnerId));
-}
-
+/** The move of `runId` off `runnerId`, or null when none was asked or it landed elsewhere. */
 export function* runnerSessionMoveSteps(
   q: Q,
   runId: string,
@@ -87,15 +80,6 @@ export function* runnerSessionMoveSteps(
       .where(thisMove(q, runId, runnerId)),
   );
   return (row as RunnerSessionMove | undefined) ?? null;
-}
-
-/** The move of `runId` off `runnerId`, or null when none was asked or it landed elsewhere. */
-export async function runnerSessionMove(
-  store: Db,
-  runId: string,
-  runnerId: string,
-): Promise<RunnerSessionMove | null> {
-  return store.run((q) => runnerSessionMoveSteps(q, runId, runnerId));
 }
 
 function thisMove(q: Q, runId: string, runnerId: string) {
@@ -143,13 +127,6 @@ export function* latestSealedSnapshotSteps(
   return (row as SealedSessionSnapshot | undefined) ?? null;
 }
 
-export async function latestSealedSnapshot(
-  store: Db,
-  runId: string,
-): Promise<SealedSessionSnapshot | null> {
-  return store.run((q) => latestSealedSnapshotSteps(q, runId));
-}
-
 export function* lastRunCommandAccountSteps(
   q: Q,
   runId: string,
@@ -174,14 +151,6 @@ export function* lastRunCommandAccountSteps(
   return row ?? null;
 }
 
-export async function lastRunCommandAccount(
-  store: Db,
-  runId: string,
-  generation: number,
-): Promise<{ accountId: string; named: number } | null> {
-  return store.run((q) => lastRunCommandAccountSteps(q, runId, generation));
-}
-
 export function* currentRunnerAgentVersionSteps(
   q: Q,
   runnerId: string,
@@ -203,10 +172,41 @@ export function* currentRunnerAgentVersionSteps(
   return row?.version ?? null;
 }
 
-export async function currentRunnerAgentVersion(
-  store: Db,
+export type RunnerSlotMove = { runId: string; fromRunnerId: string; movedAt: number };
+
+export function* runnerSlotMoveSteps(q: Q, itemId: string): Steps<RunnerSlotMove | null> {
+  const { runnerSlotMove: move } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ runId: move.runId, fromRunnerId: move.fromRunnerId, movedAt: move.movedAt })
+      .from(move)
+      .where(eq(move.itemId, itemId)),
+  );
+  return row ?? null;
+}
+
+export function* saveRunnerSlotMoveSteps(
+  q: Q,
+  itemId: string,
+  move: RunnerSlotMove | null,
+): Steps<void> {
+  const table = q.t.runnerSlotMove;
+  yield* q.exec(
+    move === null
+      ? q.orm.delete(table).where(eq(table.itemId, itemId))
+      : q.orm
+          .insert(table)
+          .values({ itemId, ...move })
+          .onConflictDoUpdate({ target: table.itemId, set: move }),
+  );
+}
+
+export function* slotMovedFromSteps(
+  q: Q,
+  itemId: string,
+  runId: string,
   runnerId: string,
-  agent: string,
-): Promise<string | null> {
-  return store.run((q) => currentRunnerAgentVersionSteps(q, runnerId, agent));
+): Steps<boolean> {
+  const move = yield* runnerSlotMoveSteps(q, itemId);
+  return move !== null && move.runId === runId && move.fromRunnerId === runnerId;
 }

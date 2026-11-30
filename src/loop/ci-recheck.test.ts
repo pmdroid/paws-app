@@ -1,13 +1,24 @@
 import { expect, test } from "bun:test";
 import {
+  GitHubHttpError,
   fakeMergeReadiness,
   fakeRequiredChecks,
   readPullCi,
+  type CandidateCiResult,
   type FakeCheckContext,
   type GitHubClient,
   type PullMergeable,
 } from "../github";
-import { ciForRecheck, ciPattern, conflictsAt, fromGreenCi, type CiMapping } from "./ci-recheck";
+import {
+  CI_RECHECK_BACKSTOP_MS,
+  CI_RECHECK_WAIT_MS,
+  ciForRecheck,
+  ciPattern,
+  conflictsAt,
+  fromGreenCi,
+  testFromCandidateCi,
+  type CiMapping,
+} from "./ci-recheck";
 
 const HEAD = "a".repeat(40);
 const RUNS = "https://github.com/pmdroid/paws-app/actions/runs";
@@ -142,6 +153,79 @@ test("CI still pending at the deadline runs the checks", async () => {
   expect(fake.reads()).toBe(6);
 });
 
+function waiting(client: GitHubClient, delivery?: number) {
+  const sleeps: number[] = [];
+  const deliveryWaits: number[] = [];
+  let now = 0;
+  const result = ciForRecheck({
+    mappings: MAPPINGS,
+    read: () =>
+      readPullCi({
+        client,
+        owner: "pmdroid",
+        repo: "paws-app",
+        prNumber: 7,
+        head: HEAD,
+        tokenProvider: { mode: "app", tokenFor: async () => "synthetic-token" },
+      }),
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      now += ms;
+    },
+    waitForDelivery: async (ms) => {
+      deliveryWaits.push(ms);
+      now += Math.min(ms, delivery ?? ms);
+    },
+    now: () => now,
+  });
+  return { result, sleeps, deliveryWaits, elapsed: () => now };
+}
+
+test("with no deliveries, a 45-minute wait reads CI at most 4 times", async () => {
+  const fake = github([[job("test (0/4)", null, 1)]]);
+  const wait = waiting(fake.client);
+  expect(await wait.result).toEqual({ kind: "check", fromCi: [] });
+  expect(fake.reads()).toBeLessThanOrEqual(4);
+  expect(wait.elapsed()).toBe(CI_RECHECK_WAIT_MS);
+  expect(wait.sleeps).toEqual([]);
+});
+
+test("a delivery wakes the wait and CI is read at once", async () => {
+  const fake = github([
+    [job("test (0/4)", null, 1), job(CHECK_JOB, null, 3)],
+    [job("test (0/4)", "SUCCESS", 1), job(CHECK_JOB, "SUCCESS", 3)],
+  ]);
+  const wait = waiting(fake.client, 60_000);
+  expect((await wait.result).kind).toBe("check");
+  expect(fake.reads()).toBe(2);
+  expect(wait.deliveryWaits).toEqual([CI_RECHECK_BACKSTOP_MS]);
+  expect(wait.elapsed()).toBe(60_000);
+});
+
+test("a rate-limited read waits until GitHub's reset before reading again", async () => {
+  const resetAt = 20 * 60_000;
+  const green = github([[job("test (0/4)", "SUCCESS", 1), job(CHECK_JOB, "SUCCESS", 3)]]);
+  let limited = false;
+  const client: GitHubClient = {
+    async request(request) {
+      if (request.path === "/graphql" && !limited) {
+        limited = true;
+        throw new GitHubHttpError({
+          status: 403,
+          body: { message: "API rate limit exceeded" },
+          rateLimitResetAt: resetAt,
+        });
+      }
+      return green.client.request(request);
+    },
+  };
+  const wait = waiting(client);
+  expect((await wait.result).kind).toBe("check");
+  expect(wait.sleeps).toEqual([resetAt]);
+  expect(wait.deliveryWaits).toEqual([]);
+  expect(green.reads()).toBe(1);
+});
+
 test("red CI goes to the CI fix", async () => {
   const fake = github([[job("test (0/4)", "FAILURE", 1), job(CHECK_JOB, null, 3)]]);
   expect(await recheck(fake.client).result).toEqual({
@@ -213,4 +297,32 @@ test("a ci pattern matches the whole name, with * as any text", () => {
   expect(ciPattern("test (*)").test("e2e test (2/4)")).toBe(false);
   expect(ciPattern(CHECK_JOB).test(CHECK_JOB)).toBe(true);
   expect(ciPattern("lint").test("lint, format")).toBe(false);
+});
+
+test("candidate CI passes or fails test, or leaves it to run locally when unusable or late", async () => {
+  const sleeps: number[] = [];
+  const wait = (...results: CandidateCiResult[]) =>
+    testFromCandidateCi({
+      id: "test",
+      read: async () => results.shift() ?? { state: "pending" },
+      runUrl: (id) => `${RUNS}/${id}`,
+      sleep: async (ms) => void sleeps.push(ms),
+      now: () => sleeps.reduce((sum, ms) => sum + ms, 0),
+    });
+  const passed = await wait({ state: "pending" }, { state: "passed", run: 9 });
+  expect(passed).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9` } });
+  expect(passed.kind === "ci" && passed.ci.checks.length).toBe(9);
+  expect(await wait({ state: "failed", run: 9, jobs: ["test (1/6)"] })).toEqual({
+    kind: "ci",
+    ci: {
+      id: "test",
+      run: `${RUNS}/9`,
+      checks: [{ name: "test (1/6)", conclusion: "failure", url: `${RUNS}/9` }],
+    },
+  });
+  const unusable = { state: "unusable" as const, reason: "CI run 9 was cancelled" };
+  expect(await wait(unusable)).toEqual({ kind: "local", reason: unusable.reason });
+  sleeps.length = 0;
+  expect(await wait()).toEqual({ kind: "local", reason: "CI did not finish in time" });
+  expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
 });

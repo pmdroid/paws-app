@@ -19,6 +19,7 @@ import {
 import { openRunnerHealthRuntime } from "../runner-health-runtime";
 import { openRunnerRetroRuntime } from "../runner-retro-runtime";
 import {
+  RUNNER_AGENT_ENV_ROOT,
   RUNNER_WORK_SWEEP_EVERY_MS,
   createRunnerSkillInstaller,
   createRunnerSpoolCleaner,
@@ -184,7 +185,12 @@ export async function runPairedDaemon(
         ...retroNow.status().active.map((entry) => entry.executionId),
       ]);
     cleaner = createRunnerWorkCleaner({ workRoot: RUNNER_WORK_ROOT, signal, holds });
-    const spool = createRunnerSpoolCleaner({ spool: shared.spool, signal, holds });
+    const spool = createRunnerSpoolCleaner({
+      spool: shared.spool,
+      signal,
+      holds,
+      agentLogs: RUNNER_AGENT_ENV_ROOT,
+    });
     const vmHost = existsSync(ISSUE_VM_UNIT);
     const reconcileVms = issueVmReconciler(
       daemon,

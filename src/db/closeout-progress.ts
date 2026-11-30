@@ -398,13 +398,6 @@ function latestOf(q: Q, itemId: string, head?: string) {
   };
 }
 
-export async function latestCloseoutIdentity(
-  store: Db,
-  itemId: string,
-): Promise<{ head: string; policyDigest: string } | null> {
-  return store.run((q) => latestCloseoutIdentitySteps(q, itemId));
-}
-
 export function* latestCloseoutIdentitySteps(q: Q, itemId: string) {
   const { closeoutProgress } = q.t;
   const latest = latestOf(q, itemId);
@@ -495,11 +488,6 @@ export function* acceptedCloseoutReviewsSteps(
 
 /** An accepted Closeout run with its review steps and when Closeout finished it. */
 export type AcceptedCloseoutRun = AcceptedCloseoutReviews & { itemId: string; at: number };
-
-/** Every accepted Closeout run, oldest first. */
-export async function acceptedCloseoutRuns(store: Db): Promise<AcceptedCloseoutRun[]> {
-  return store.run((q) => acceptedCloseoutRunsSteps(q));
-}
 
 export function* acceptedCloseoutRunsSteps(q: Q): Steps<AcceptedCloseoutRun[]> {
   const { closeoutProgress } = q.t;
@@ -606,13 +594,30 @@ export async function listCloseoutProgress(store: Db): Promise<CloseoutProgressR
   return store.run((q) => listCloseoutProgressSteps(q));
 }
 
-export function* listCloseoutProgressSteps(q: Q) {
+export function* listCloseoutProgressSteps(q: Q, itemIds?: readonly string[]) {
+  if (itemIds?.length === 0) return [];
   const { closeoutProgress, closeoutStep } = q.t;
   const runs = yield* q.all(
-    q.orm.select().from(closeoutProgress).orderBy(closeoutProgress.updatedAt, closeoutProgress.id),
+    q.orm
+      .select()
+      .from(closeoutProgress)
+      .where(itemIds === undefined ? undefined : inArray(closeoutProgress.itemId, [...itemIds]))
+      .orderBy(closeoutProgress.updatedAt, closeoutProgress.id),
   );
+  if (itemIds !== undefined && runs.length === 0) return [];
   const steps = yield* q.all(
-    q.orm.select().from(closeoutStep).orderBy(closeoutStep.ordinal, closeoutStep.stepId),
+    q.orm
+      .select()
+      .from(closeoutStep)
+      .where(
+        itemIds === undefined
+          ? undefined
+          : inArray(
+              closeoutStep.progressId,
+              runs.map((run) => run.id),
+            ),
+      )
+      .orderBy(closeoutStep.ordinal, closeoutStep.stepId),
   );
   return runs.map((run) =>
     progressRecord(
@@ -626,10 +631,6 @@ export type CloseoutProgressState = Pick<
   CloseoutProgressRecord,
   "id" | "itemId" | "head" | "policyDigest" | "decision" | "updatedAt" | "finishedAt"
 > & { steps: Pick<CloseoutStepRecord, "state">[] };
-
-export async function listCloseoutProgressStates(store: Db): Promise<CloseoutProgressState[]> {
-  return store.run((q) => listCloseoutProgressStatesSteps(q));
-}
 
 export function* listCloseoutProgressStatesSteps(q: Q): Steps<CloseoutProgressState[]> {
   const { closeoutProgress, closeoutStep } = q.t;
@@ -830,13 +831,6 @@ export function* setRunningCloseoutStepDetailSteps(
   );
 }
 
-export async function failedCloseoutReviews(
-  store: Db,
-  itemId: string,
-): Promise<AcceptedCloseoutReviews | null> {
-  return store.run((q) => failedCloseoutReviewsSteps(q, itemId));
-}
-
 export function* failedCloseoutReviewsSteps(
   q: Q,
   itemId: string,
@@ -899,10 +893,6 @@ export function* latestCloseoutProgressMarkerSteps(q: Q, itemId: string) {
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function latestCloseoutProgressMarker(store: Db, itemId: string) {
-  return store.run((q) => latestCloseoutProgressMarkerSteps(q, itemId));
 }
 
 export type RunnerCloseoutStep =

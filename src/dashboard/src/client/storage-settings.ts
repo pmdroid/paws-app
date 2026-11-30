@@ -43,22 +43,32 @@ export function createStorageSettings() {
       const variable = envVariable(data?.sources, key);
       return `<div class="settings-field"><label for="storage-${key}">${label}</label><input id="storage-${key}" name="${key}" type="${secret ? "password" : "text"}" value="${esc(draft[key] ?? "")}" autocomplete="${secret ? "new-password" : "off"}"${variable ? " readonly" : `${secret && saved ? ' placeholder="Saved, enter a new one to replace it"' : ""}${!secret && key !== "sessionToken" ? " required" : ""}`}>${variable ? envNote(variable) : ""}</div>`;
     };
+    const days = data?.closeoutLogRetentionDays;
+    const summary = data
+      ? [
+          data.kind === "s3" ? "S3" : "Local",
+          ...(data.kind === "s3" && data.bucket ? [data.bucket] : []),
+          ...(days === undefined
+            ? []
+            : [days === 0 ? "Keep forever" : `${days} ${days === 1 ? "day" : "days"}`]),
+        ].join(" · ")
+      : "";
     renderMarkup(
       root,
-      `<section class="settings-section"><div class="settings-label"><h2>Storage</h2></div><div class="col">
+      `<section class="settings-section"><div class="settings-label"><h2>Destination and log retention</h2></div><div class="col">
       ${
         data
-          ? `<form id="storage-form" class="col"><fieldset class="col" ${busy ? "disabled" : ""}>
+          ? `<p id="storage-summary"><b>${esc(summary)}</b></p><details id="storage-edit"><summary class="btn">Edit</summary><form id="storage-form" class="col"><fieldset class="col" ${busy ? "disabled" : ""}>
         <div class="settings-field"><label for="storage-kind">Storage kind</label><select id="storage-kind" name="kind"${locked ? " disabled" : ""}><option value="local"${draft.kind === "local" ? " selected" : ""}>Local</option><option value="s3"${draft.kind === "s3" ? " selected" : ""}>S3</option></select></div>
         ${draft.kind === "s3" ? fields.map(([key, label]) => field(key, label, key === "secretAccessKey" || key === "sessionToken")).join("") : ""}
-        ${data.closeoutLogRetentionDays !== undefined ? `<div class="settings-field"><label for="storage-days">Delete Closeout logs of finished issues after N days</label><input id="storage-days" name="days" type="number" min="0" max="3650" step="1" required value="${esc(draft.days ?? "0")}"><small class="sub">0 = keep forever</small></div>` : ""}
-        <div class="row"><button class="btn" type="submit">Save storage settings</button><button class="btn" type="button" data-storage="check">Check connection</button></div>
-      </fieldset></form>`
+        ${days !== undefined ? `<div class="settings-field"><label for="storage-days">Delete Closeout logs of finished issues after N days</label><input id="storage-days" name="days" type="number" min="0" max="3650" step="1" required value="${esc(draft.days ?? "0")}"><small class="sub">0 = keep forever</small></div>` : ""}
+        <div class="row"><button class="btn primary" type="submit">Save storage settings</button><button class="btn" type="button" data-storage="check">Check connection</button><button class="btn" type="button" data-storage="cancel">Cancel</button></div>
+      </fieldset></form></details>`
           : ""
       }
       ${message ? `<p class="settings-message${error ? " err" : ""}" role="${error ? "alert" : "status"}">${esc(message)}</p>` : ""}
       ${restart ? '<p role="status">Restart Paws to apply the storage settings.</p>' : ""}
-      <div class="row"><button class="btn" type="button" data-storage="reload" ${busy ? "disabled" : ""}>Reload</button></div>
+      ${data || !engine ? "" : `<div class="row"><button class="btn" type="button" data-storage="reload" ${busy ? "disabled" : ""}>Reload</button></div>`}
     </div></section>`,
     );
   };
@@ -84,6 +94,12 @@ export function createStorageSettings() {
       ? { closeoutLogRetentionDays: Number(draft.days) }
       : {}),
   });
+  const reset = () => {
+    if (!data) return;
+    draft = { kind: data.kind, days: String(data.closeoutLogRetentionDays ?? 0) };
+    for (const [key] of fields)
+      draft[key] = key === "secretAccessKey" || key === "sessionToken" ? "" : (data[key] ?? "");
+  };
   const run = async (action: "reload" | "save" | "check") => {
     if (!engine || busy) return;
     const started = generation;
@@ -118,11 +134,10 @@ export function createStorageSettings() {
       if (action === "check" && result.ok !== true)
         throw new Error(result.error ?? "Connection check failed.");
       if (action !== "check") {
+        if (action === "save") root.querySelector("#storage-edit")?.removeAttribute("open");
         data = result as Storage;
         restart ||= !!data.restartRequired;
-        draft = { kind: data.kind, days: String(data.closeoutLogRetentionDays ?? 0) };
-        for (const [key] of fields)
-          draft[key] = key === "secretAccessKey" || key === "sessionToken" ? "" : (data[key] ?? "");
+        reset();
       }
       message =
         action === "check" ? "Connection OK." : action === "save" ? "Storage settings saved." : "";
@@ -142,6 +157,13 @@ export function createStorageSettings() {
     const action = (event.target as Element).closest<HTMLElement>("[data-storage]")?.dataset
       .storage;
     if (action === "reload") void run("reload");
+    if (action === "cancel" && !busy) {
+      root.querySelector("#storage-edit")?.removeAttribute("open");
+      reset();
+      message = "";
+      paint();
+      root.querySelector<HTMLElement>("#storage-edit > summary")?.focus();
+    }
     if (action === "check") {
       read();
       if (root.querySelector<HTMLFormElement>("form")?.reportValidity()) void run("check");

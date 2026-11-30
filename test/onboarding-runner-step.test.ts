@@ -182,7 +182,6 @@ async function fixture({
   const control = createRunnerControl({
     store: db,
     authority,
-    certificateRoot: authorityRoot,
     disconnect: () => {},
     now: () => clock.now(),
   });

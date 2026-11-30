@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { apiLevel, createPerformance, formatMs, lagLevel } from "./performance";
+import { apiLevel, createPerformance, formatMs, lagLevel, renderPerformance } from "./performance";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const point = (at: number, p95: number, gauge: number | null = null) => ({
   ...{ at, count: 10, sum: p95 * 10, max: p95 * 2, gauge, p50: p95, p95, p99: p95 },
@@ -84,7 +85,19 @@ test("renders every section from fixture data, refetches on a new range and show
     for (const name of ["work", "responsiveness", "queues", "services"])
       expect(root.querySelector(`[data-perf-section="${name}"]`)).not.toBeNull();
     expect(root.querySelectorAll("[data-perf-tile]").length).toBe(4);
-    expect(root.querySelectorAll("[data-perf-chart]").length).toBe(3);
+    expect(root.querySelectorAll("[data-perf-chart]").length).toBe(5);
+    expect(root.querySelectorAll("[data-perf-chart] details").length).toBe(5);
+    expect(root.querySelector("[data-perf-callers] h4")?.textContent).toBe("pulls");
+    const stageRows = [...root.querySelectorAll('[data-perf-section="work"] tr')];
+    expect(stageRows.find((row) => row.textContent?.startsWith("Waiting"))?.textContent).toBe(
+      "Waiting for a person0 ms",
+    );
+    expect(root.querySelector('[data-perf-section="responsiveness"] p')?.textContent).toBe(
+      "Lag p95 40 ms, max 80 ms.",
+    );
+    expect(root.querySelector("[data-perf-unavailable]")?.textContent).toBe(
+      "No data in this range for Linear rate limit, repositories.",
+    );
     const text = root.textContent ?? "";
     expect(text).toContain("PAS-1");
     expect(text).toContain("closeout.report");
@@ -99,6 +112,7 @@ test("renders every section from fixture data, refetches on a new range and show
     expect(root.querySelector("[data-perf-empty]")?.textContent).toBe("No data in this range");
     expect(root.querySelector('[data-perf-range="1h"]')?.getAttribute("aria-pressed")).toBe("true");
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];
@@ -138,7 +152,17 @@ test("breaks the work down by repository and picks one repository", async () => 
     globalThis.fetch = (async (url: URL | string) => {
       const target = new URL(String(url));
       if (target.pathname !== "/api/metrics/stages")
-        return Response.json({ step: "hour", from: now - 86_400_000, to: now, series: [] });
+        return Response.json({
+          ...{ step: "hour", from: now - 86_400_000, to: now },
+          series: [
+            { name: "process.cpu_percent", labels: {}, points: [point(now - 3_600_000, 9, 9)] },
+            { name: "job.wait", labels: { queue: "merge" }, points: [point(now - 3_600_000, 5)] },
+            {
+              ...{ name: "linear.call", labels: { caller: "poll", status_class: "2xx" } },
+              points: [point(now - 3_600_000, 300)],
+            },
+          ],
+        });
       stages.push(target);
       const picked = target.searchParams.get("repository");
       return Response.json({
@@ -192,10 +216,143 @@ test("breaks the work down by repository and picks one repository", async () => 
     await settleReactWork();
     expect(stages.at(-1)!.searchParams.get("repository")).toBe("acme/api");
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];
     });
+    await window.happyDOM.close();
+  }
+});
+
+test("leads a partial range with its slow issues and lists what has no data once", async () => {
+  const window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/performance" });
+  const globals = ["window", "document", "Element", "HTMLElement", "Event"];
+  const saved = globals.map((name) => (globalThis as Record<string, unknown>)[name]);
+  const realFetch = globalThis.fetch;
+  const now = Date.now();
+  const stagesMs = (scale: number) => ({
+    ...{ queued: 60_000 * scale, running: 600_000 * scale, verifying: 0 },
+    ...{ awaitingInput: 0, mergeQueue: 0 },
+  });
+  try {
+    for (const name of globals)
+      (globalThis as Record<string, unknown>)[name] =
+        name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+    globalThis.fetch = (async (url: URL | string) =>
+      new URL(String(url)).pathname === "/api/metrics/stages"
+        ? Response.json({
+            items: [1, 2, 3, 4].map((scale) => ({
+              ...{ itemId: `i${scale}`, identifier: `PAS-${scale}`, title: `Item ${scale}` },
+              ...{ state: "running", stagesMs: stagesMs(scale) },
+            })),
+            checks: [],
+          })
+        : Response.json({
+            step: "hour",
+            from: now - 86_400_000,
+            to: now,
+            series: [],
+          })) as typeof fetch;
+    const root = window.document.createElement("div") as unknown as HTMLElement;
+    window.document.body.appendChild(root as never);
+    createPerformance().mount(root, "http://127.0.0.1:8787");
+    await settleReactWork();
+
+    expect(root.querySelectorAll("[data-perf-tile]").length).toBe(0);
+    expect(
+      [...root.querySelectorAll("[data-perf-section]")].map((node) =>
+        node.getAttribute("data-perf-section"),
+      ),
+    ).toEqual(["work"]);
+    expect(root.querySelector("#perf-work + h3")?.textContent).toBe("Slowest issues");
+    expect(
+      [...root.querySelectorAll('[data-perf-section="work"] a')].map((a) => a.textContent),
+    ).toEqual(["PAS-4", "PAS-3", "PAS-2", "PAS-1"]);
+    expect(root.textContent).not.toContain("Median per stage");
+    expect(root.querySelectorAll("[data-perf-unavailable]").length).toBe(1);
+    expect(root.querySelector("[data-perf-unavailable]")?.textContent).toBe(
+      "No data in this range for event-loop lag, process CPU, dashboard API, merged issues, Closeout checks, memory, blocking operations, queues, Linear calls, Linear rate limit, GitHub calls, GitHub rate limit, dashboard routes, repositories.",
+    );
+    expect(root.querySelectorAll("p.sub").length).toBe(1);
+  } finally {
+    await unmountReactRoots();
+    globalThis.fetch = realFetch;
+    globals.forEach((name, index) => {
+      (globalThis as Record<string, unknown>)[name] = saved[index];
+    });
+    await window.happyDOM.close();
+  }
+});
+
+test("charts GitHub requests per minute for each caller on one scale beside the budget", async () => {
+  const window = new Window();
+  try {
+    const to = Date.UTC(2026, 10, 30, 7, 0, 30);
+    const from = to - 3_600_000;
+    const minute = (offset: number) => Math.floor(to / 60_000) * 60_000 - offset * 60_000;
+    const calls = (labels: Record<string, string>, counts: [number, number][]) => ({
+      name: "github.call",
+      labels: { installation: "171413222", resource: "core", status_class: "2xx", ...labels },
+      points: counts.map(([offset, count]) => ({ ...point(minute(offset), 100), count })),
+    });
+    const html = renderPerformance({
+      range: "1h",
+      loading: false,
+      error: null,
+      data: {
+        ...{ from, to, items: [], checks: [] },
+        series: [
+          calls({ caller: "merge" }, [
+            [3, 40],
+            [2, 60],
+          ]),
+          calls({ caller: "merge", status_class: "4xx" }, [[2, 20]]),
+          calls({ caller: "ci-recheck" }, [[2, 30]]),
+          calls({ caller: "checks" }, [[1, 9]]),
+          calls({ caller: "release" }, [[1, 5]]),
+          calls({ caller: "<b>pulls</b>" }, [[1, 4]]),
+          calls({ caller: "graphql" }, [[0, 3]]),
+          calls({ caller: "pulls.merge" }, [[0, 2]]),
+          {
+            name: "github.rate_remaining",
+            labels: { installation: "171413222", resource: "core" },
+            points: [point(minute(3), 0, 400), point(minute(2), 0, 300)],
+          },
+        ],
+      },
+    });
+    const root = window.document.createElement("div");
+    root.innerHTML = html;
+    const services = root.querySelector('[data-perf-section="services"]')!;
+    const headings = [...services.querySelectorAll("h3")].map((node) => node.textContent);
+    expect(headings.slice(0, 3)).toEqual([
+      "GitHub",
+      "Lowest GitHub budget left",
+      "GitHub requests per minute, by caller",
+    ]);
+    const charts = [...services.querySelectorAll("[data-perf-callers] [data-perf-chart]")];
+    expect(charts.map((chart) => chart.querySelector("h4")?.textContent)).toEqual([
+      "merge",
+      "ci-recheck",
+      "checks",
+      "release",
+      "<b>pulls</b>",
+      "Other callers (2)",
+    ]);
+    expect(services.querySelector("[data-perf-callers] b")).toBeNull();
+    expect(charts.map((chart) => chart.querySelector(".between .sub")?.textContent)).toEqual(
+      Array(6).fill("80"),
+    );
+    const rows = (index: number) =>
+      [...charts[index]!.querySelectorAll("tbody tr")].map((row) =>
+        [...row.querySelectorAll("td")].map((cell) => cell.textContent).join(" "),
+      );
+    expect(rows(0).length).toBe(61);
+    expect(rows(0).slice(-4)).toEqual(["06:57 40", "06:58 80", "06:59 0", "07:00 0"]);
+    expect(rows(5).slice(-2)).toEqual(["06:59 0", "07:00 5"]);
+    expect(charts[0]!.querySelectorAll("circle title")[58]?.textContent).toBe("06:58 UTC: 80");
+  } finally {
     await window.happyDOM.close();
   }
 });

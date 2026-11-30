@@ -20,6 +20,7 @@ import { createStreamScrubber, scrubText } from "./scrub";
 /** Combined stdout and stderr are capped per stream. Past this, `truncated` is set. */
 const OUTPUT_CAP_BYTES = 256 * 1024;
 const OUTPUT_DRAIN_MS = 1_000;
+export const DIFF_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 const GIT_TIMEOUT_SECONDS = 30;
 
@@ -162,12 +163,15 @@ export async function git(
   cwd: string,
   args: string[],
   env: Record<string, string>,
+  stdoutCap = OUTPUT_CAP_BYTES,
 ): Promise<GitResult> {
   const spawned = await spawnArgv(
     ["git", ...args],
     cwd,
     { ...env, GIT_TERMINAL_PROMPT: "0" },
     GIT_TIMEOUT_SECONDS,
+    undefined,
+    stdoutCap,
   );
   return {
     ok: spawned.started && !spawned.timedOut && spawned.exitCode === 0 && !spawned.truncated,
@@ -230,7 +234,7 @@ export async function changedLines(
     .filter((line) => line.length > 0)
     .reduce((total, line) => {
       const [added, removed] = line.split("\t");
-      return total + (Number(added) || 1) + (Number(removed) || 0);
+      return total + (added === "0" ? 0 : Number(added) || 1) + (Number(removed) || 0);
     }, 0);
 }
 
@@ -241,7 +245,7 @@ export async function changedLineRanges(
   head: string,
   env: Record<string, string>,
 ): Promise<ChangedLines | undefined> {
-  const result = await git(cwd, changedLinesDiffArgs(base, head), env);
+  const result = await git(cwd, changedLinesDiffArgs(base, head), env, DIFF_OUTPUT_BYTES);
   if (!result.ok) return undefined;
   return parseChangedLines(result.stdout.toString("utf8"));
 }
@@ -351,7 +355,13 @@ export function spawnArgv(
 
     child.once("error", (error) => {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "EACCES" || code === "EPERM" || code === "ENOTDIR") {
+      if (
+        child.pid === undefined ||
+        code === "ENOENT" ||
+        code === "EACCES" ||
+        code === "EPERM" ||
+        code === "ENOTDIR"
+      ) {
         child.stdout?.destroy();
         child.stderr?.destroy();
         finish(notStarted(errorText(error)));
@@ -412,7 +422,7 @@ function collectText(
   onText: (text: string, truncated: boolean) => void,
 ): Promise<{ text: string; bytes: Buffer; truncated: boolean }> {
   return new Promise((resolve) => {
-    if (stream === null) {
+    if (!stream) {
       resolve({ text: "", bytes: Buffer.alloc(0), truncated: false });
       return;
     }
@@ -478,7 +488,7 @@ function collect(
   cap: number,
 ): Promise<{ text: string; bytes: Buffer; truncated: boolean }> {
   return new Promise((resolve) => {
-    if (stream === null) {
+    if (!stream) {
       resolve({ text: "", bytes: Buffer.alloc(0), truncated: false });
       return;
     }

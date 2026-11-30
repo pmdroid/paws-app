@@ -149,6 +149,13 @@ export class AgentHungError extends Error {
   }
 }
 
+export class RemoteRunTimedOut extends Error {
+  override readonly name = "RemoteRunTimedOut";
+  constructor() {
+    super("Remote run timed out");
+  }
+}
+
 export type RunnerRepositoryRefusal = {
   runnerId: string;
   runnerName: string;
@@ -226,7 +233,17 @@ export function isAgentServiceError(message: string | undefined): boolean {
 
 export function isTransient(error: unknown, depth = 0): boolean {
   if (typeof error !== "object" || error === null || depth > 3) return false;
-  const { name, code, status, message, body, stderr, cause } = error as {
+  const {
+    name,
+    code,
+    status,
+    message,
+    body,
+    stderr,
+    cause,
+    retryAfterMs: retryAfter,
+    rateLimitResetAt,
+  } = error as {
     name?: unknown;
     code?: unknown;
     status?: unknown;
@@ -234,6 +251,8 @@ export function isTransient(error: unknown, depth = 0): boolean {
     body?: unknown;
     stderr?: unknown;
     cause?: unknown;
+    retryAfterMs?: unknown;
+    rateLimitResetAt?: unknown;
   };
   if (typeof name === "string" && TRANSIENT_ERROR_NAMES.has(name)) return true;
   if (typeof code === "string" && TRANSIENT_CODES.has(code)) return true;
@@ -243,7 +262,10 @@ export function isTransient(error: unknown, depth = 0): boolean {
   if (depth === 0 && isHostDiskFull(error)) return true;
   if (
     (name === "GitHubHttpError" || name === "GitHubTokenError" || name === "LinearHttpError") &&
-    ((status === 403 && rateLimitedBody(body)) ||
+    ((status === 403 &&
+      (rateLimitedBody(body) ||
+        typeof retryAfter === "number" ||
+        typeof rateLimitResetAt === "number")) ||
       rateLimitedBody((body as { errors?: unknown } | null)?.errors))
   )
     return true;

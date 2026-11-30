@@ -78,7 +78,6 @@ async function fixture(pollIntervalMs: number | null = 5) {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const enrollment = { name: "fixture", csr: (await createRunnerKey(join(root, "client"))).csr };
@@ -94,7 +93,6 @@ async function fixture(pollIntervalMs: number | null = 5) {
   await seed(
     db,
     (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
-    (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId }),
     (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent: "claude" }),
   );
   const item = await insertQueuedItem(db, { id: "item", now, sessionKey: "session" });

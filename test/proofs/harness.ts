@@ -36,6 +36,7 @@ import {
   type GitHubClient,
 } from "../../src/github";
 import {
+  acceptGitHubDelivery,
   attachOrchestrator,
   closeClosedIssueTasks,
   repositoryAtPath,
@@ -82,6 +83,7 @@ function scriptedAgent(
   dir: string,
   pawsRoot: string,
   steps: (input: LaunchInput) => FakeStep[],
+  options?: (input: LaunchInput) => Partial<FakeScript>,
 ): { launch: AgentLaunch; launches: LaunchInput[] } {
   const launches: LaunchInput[] = [];
   const launch: AgentLaunch = (input) => {
@@ -92,6 +94,7 @@ function scriptedAgent(
     const script: FakeScript = {
       model,
       models: [...new Set([model, input.profile?.model ?? model])],
+      ...options?.(input),
       steps: [...steps(input), { type: "end", stopReason: "end_turn" }],
     };
     const scriptPath = join(dir, `agent-${sequence}.json`);
@@ -547,6 +550,8 @@ export type Proof = {
   /** An error message to throw instead of running this Paws git call, or null to run it. */
   gitFault?: (args: string[], itemState: string | null) => string | null;
   agent(input: LaunchInput): FakeStep[];
+  agentOptions?(input: LaunchInput): Partial<FakeScript>;
+  linearTaskModes?: boolean;
   run(context: ProofContext): Promise<void>;
 };
 
@@ -648,7 +653,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         },
       }),
     );
-  const { launch, launches } = scriptedAgent(dir, pawsRoot, proof.agent);
+  const { launch, launches } = scriptedAgent(dir, pawsRoot, proof.agent, proof.agentOptions);
   const [owner, repo] = ACME.repository.split("/") as [string, string];
   const attach = () => {
     const jobs = new JobLoop(db, systemClock);
@@ -687,6 +692,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         return defaultGitExec()(args, options);
       },
       githubMirrors: proof.forbidRepos ? false : undefined,
+      ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
       ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
     });
@@ -725,6 +731,29 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       payload: "{}",
       ...extra,
     });
+  let deliveries = 0;
+  const deliver = (kind: string, body: unknown) =>
+    acceptGitHubDelivery(
+      db,
+      { deliveryId: `proof-${(deliveries += 1)}`, event: kind, payload: JSON.stringify(body) },
+      Date.now(),
+    );
+  const ciState = () =>
+    JSON.stringify([
+      github.ci,
+      github.branchUpdates.length,
+      github.git.calls.filter((args) => args.includes("push")).length,
+    ]);
+  let deliveredCi = ciState();
+  const deliverCiChange = async () => {
+    if (ciState() === deliveredCi) return;
+    deliveredCi = ciState();
+    for (const pull of github.opened)
+      await deliver("check_suite", {
+        action: "completed",
+        check_suite: { head_branch: pull.head },
+      });
+  };
   const act = (action: string) => {
     actions.push({ at: new Date().toISOString(), action });
     console.log(`ACT ${action}`);
@@ -755,6 +784,11 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       await git("-C", seed, "add", path);
       await git("-C", seed, "commit", "-q", "-m", message);
       await git("-C", seed, "push", "-q", "origin", "HEAD:main");
+      await deliver("push", {
+        ref: "refs/heads/main",
+        after: await git("-C", seed, "rev-parse", "HEAD"),
+        repository: { full_name: ACME.repository, default_branch: "main" },
+      });
     },
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>
@@ -855,6 +889,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         if (await done()) return true;
+        await deliverCiChange();
         // The process's recurring scheduler tick, without its 30 second wait.
         await orchestrator.reconcileExecution();
         await jobs.tick();

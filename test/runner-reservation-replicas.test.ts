@@ -73,7 +73,6 @@ async function replicas() {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const owner = {
@@ -91,7 +90,6 @@ async function replicas() {
   await seed(
     db,
     (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
-    (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId }),
     (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent: "claude" }),
     (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId, capacity: 1 }),
   );

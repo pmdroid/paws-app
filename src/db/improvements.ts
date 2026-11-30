@@ -15,7 +15,7 @@ import {
 } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import type * as pgSchema from "./schema-pg";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type ImprovementSourceKind = "retro_item" | "daily_finding";
 export type ImprovementSource = { kind: ImprovementSourceKind; key: string };
@@ -241,10 +241,6 @@ export function* improvementsForIssueSteps(q: Q, workspaceId: string, issueId: s
       .orderBy(asc(improvement.createdAt), asc(improvement.id)),
   );
   return rows.map(improvementFromRow);
-}
-
-export async function listImprovements(store: Db, workspaceId: string): Promise<Improvement[]> {
-  return store.run((q) => listImprovementsSteps(q, workspaceId));
 }
 
 export function* listImprovementsSteps(q: Q, workspaceId: string) {
@@ -589,10 +585,6 @@ export function* decideImprovementSteps(
   return { ok: true, improvement: (yield* getImprovementSteps(q, input.improvementId))! };
 }
 
-export async function improvementWithdrawable(store: Db, improvementId: string): Promise<boolean> {
-  return store.run((q) => improvementWithdrawableSteps(q, improvementId));
-}
-
 export function* improvementWithdrawableSteps(q: Q, improvementId: string) {
   const { improvementDelivery } = q.t;
   const rows = yield* q.all(
@@ -669,13 +661,6 @@ export type ImprovementCriterion = {
   actor: string;
   at: number;
 };
-
-export async function listImprovementCriteria(
-  store: Db,
-  improvementId: string,
-): Promise<ImprovementCriterion[]> {
-  return store.run((q) => listImprovementCriteriaSteps(q, improvementId));
-}
 
 export function* listImprovementCriteriaSteps(q: Q, improvementId: string) {
   const { improvementCriterion } = q.t;
@@ -803,10 +788,6 @@ function deliveryDue(q: Q, now: number) {
     ),
     and(eq(d.state, "claimed"), lte(d.claimExpiresAt, now)),
   );
-}
-
-export async function improvementDeliveryWorkspaces(store: Db, now: number): Promise<string[]> {
-  return store.run((q) => improvementDeliveryWorkspacesSteps(q, now));
 }
 
 export function* improvementDeliveryWorkspacesSteps(q: Q, now: number) {

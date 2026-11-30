@@ -20,7 +20,7 @@ import {
   unknownKeysWarning,
 } from "./resolve";
 
-/** Decision message when both the remote entry and the global file are absent. */
+/** Decision message when the remote entry is absent. */
 export const NO_CLOSEOUT_POLICY = "no closeout policy";
 
 export type PolicyLoadOutcome =
@@ -32,13 +32,6 @@ export type LoadPolicyInput = {
   /** Candidate repository. Passed to {@link GitReader}. The work tree is not a policy source. */
   repo: string;
   git: GitReader;
-  /**
-   * Home directory for `~/.agents/closeout.yaml`.
-   * When omitted, `env.HOME` is used. An empty string is unset.
-   */
-  home?: string;
-  /** Environment used when `home` is omitted. Defaults to `process.env`. */
-  env?: { HOME?: string | undefined };
 };
 
 /**
@@ -152,16 +145,16 @@ export async function loadOriginMainRootFiles(
   return filled(input, () => loadRootFilesAt(input, confirmed.commit, names));
 }
 
-export function loadRootFilesAt(
+export async function loadRootFilesAt(
   input: Pick<LoadPolicyInput, "repo" | "git">,
   commit: string,
   names: readonly string[],
-): RootFilesLoad {
+): Promise<RootFilesLoad> {
   const files = new Map<string, Uint8Array>();
   for (const name of names) {
     if (name.includes("/") || repoPath(name) === undefined)
       return { ok: false, message: `not a repository-root file: ${name}` };
-    const listed = input.git.listBlobs(input.repo, commit, name);
+    const listed = await input.git.listBlobs(input.repo, commit, name);
     if (!listed.ok) return { ok: false, message: `could not read ${name}` };
     const blob = listed.blobs.find((entry) => entry.path === name);
     if (blob === undefined) {
@@ -169,7 +162,7 @@ export function loadRootFilesAt(
       continue;
     }
     if (!regularMode(blob.mode)) return { ok: false, message: `${name} is not a file` };
-    const read = input.git.readBlob(input.repo, blob.object);
+    const read = await input.git.readBlob(input.repo, blob.object);
     if (!read.ok) return { ok: false, message: `could not read ${name}` };
     if (read.bytes.byteLength > ROOT_FILE_MAX_BYTES)
       return { ok: false, message: `${name} is larger than ${ROOT_FILE_MAX_BYTES} bytes` };
@@ -180,14 +173,14 @@ export function loadRootFilesAt(
 
 /**
  * The policy committed at `commit` in `repo`, read from local objects only: no fetch, no
- * `ls-remote` and no home fallback. `null` policy means the commit has no entry.
+ * `ls-remote`. `null` policy means the commit has no entry.
  */
-export function loadCommitPolicy(
+export async function loadCommitPolicy(
   input: Pick<LoadPolicyInput, "repo" | "git">,
   commit: string,
-): { ok: true; policy: TreePolicy | null } | { ok: false; message: string } {
+): Promise<{ ok: true; policy: TreePolicy | null } | { ok: false; message: string }> {
   if (!isSha(commit.toLowerCase())) return { ok: false, message: "not a commit" };
-  const staged = materialize(input.git, input.repo, commit.toLowerCase());
+  const staged = await materialize(input.git, input.repo, commit.toLowerCase());
   if (!staged.ok) return staged;
   const loaded = loadMemoryPolicy(staged.files);
   if (!loaded.ok) return { ok: false, message: loaded.message };
@@ -204,10 +197,10 @@ async function originMainFiles(
 
 export async function filled<T extends { ok: boolean }>(
   input: Pick<LoadPolicyInput, "repo" | "git">,
-  read: () => T,
+  read: () => Promise<T>,
 ): Promise<T> {
   for (;;) {
-    const result = read();
+    const result = await read();
     if (result.ok || !(await input.git.fill?.(input.repo))) return result;
   }
 }
@@ -244,7 +237,7 @@ const ABSENT_POLICY: ResolvedPolicy = {
 };
 
 function present(
-  source: "repo" | "global" | "local",
+  source: "repo" | "local",
   policy: TreePolicy,
   entryPath = policy.entryPath,
 ): ResolvedPolicyPresent {
@@ -303,7 +296,7 @@ function isSha(value: string): boolean {
 
 const UNREAD_POLICY = "could not read the policy file";
 
-function blocked(source: "repo" | "global" | "local", message: string): PolicyLoadOutcome {
+function blocked(source: "repo" | "local", message: string): PolicyLoadOutcome {
   return { ok: false, source, message };
 }
 
@@ -311,11 +304,11 @@ function regularMode(mode: string): boolean {
   return mode === "100644" || mode === "100755";
 }
 
-function materialize(
+async function materialize(
   git: GitReader,
   repo: string,
   commit: string,
-): { ok: true; files: Map<string, Uint8Array> } | { ok: false; message: string } {
+): Promise<{ ok: true; files: Map<string, Uint8Array> } | { ok: false; message: string }> {
   const files = new Map<string, Uint8Array>();
   const pending = [PUBLIC_POLICY_PATH];
   const seen = new Set<string>();
@@ -326,7 +319,7 @@ function materialize(
     if (seen.has(relative)) continue;
     seen.add(relative);
     if (repoPath(relative) === undefined) continue;
-    const listed = git.listBlobs(repo, commit, relative);
+    const listed = await git.listBlobs(repo, commit, relative);
     if (!listed.ok) return { ok: false, message: UNREAD_POLICY };
     const blob = listed.blobs.find((entry) => entry.path === relative);
     if (blob === undefined) continue;
@@ -334,12 +327,12 @@ function materialize(
       return { ok: false, message: `probe is a symlink: ${relative}` };
     if (!regularMode(blob.mode))
       return { ok: false, message: `policy path is not a file: ${relative}` };
-    const read = git.readBlob(repo, blob.object);
+    const read = await git.readBlob(repo, blob.object);
     if (!read.ok) return { ok: false, message: UNREAD_POLICY };
     files.set(relative, read.bytes);
     if (relative.endsWith("/SKILL.md")) {
       const slash = relative.lastIndexOf("/");
-      const copied = copyTree(git, repo, commit, files, relative.slice(0, slash));
+      const copied = await copyTree(git, repo, commit, files, relative.slice(0, slash));
       if (!copied.ok) return copied;
     } else if (!probes.has(relative)) {
       const text = decodeUtf8(read.bytes);
@@ -352,33 +345,33 @@ function materialize(
   return { ok: true, files };
 }
 
-function copyTree(
+async function copyTree(
   git: GitReader,
   repo: string,
   commit: string,
   files: Map<string, Uint8Array>,
   dir: string,
-): { ok: true } | { ok: false; message: string } {
-  const listed = git.listBlobs(repo, commit, dir);
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const listed = await git.listBlobs(repo, commit, dir);
   if (!listed.ok) return { ok: false, message: UNREAD_POLICY };
   for (const blob of listed.blobs) {
-    const stored = storeSkillBlob(git, repo, files, blob);
+    const stored = await storeSkillBlob(git, repo, files, blob);
     if (!stored.ok) return stored;
   }
   return { ok: true };
 }
 
-function storeSkillBlob(
+async function storeSkillBlob(
   git: GitReader,
   repo: string,
   files: Map<string, Uint8Array>,
   blob: GitBlob,
-): { ok: true } | { ok: false; message: string } {
+): Promise<{ ok: true } | { ok: false; message: string }> {
   if (blob.mode === "120000")
     return { ok: false, message: `skill file is a symlink: ${blob.path}` };
   if (!regularMode(blob.mode))
     return { ok: false, message: `skill path is not a file: ${blob.path}` };
-  const read = git.readBlob(repo, blob.object);
+  const read = await git.readBlob(repo, blob.object);
   if (!read.ok) return { ok: false, message: UNREAD_POLICY };
   if (repoPath(blob.path) === undefined) {
     return { ok: false, message: `import path is not repository-relative: ${blob.path}` };

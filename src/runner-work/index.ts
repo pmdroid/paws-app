@@ -11,7 +11,6 @@ export { runnerFailureStatus, runnerRequestUnavailable } from "./failure";
 export {
   encryptRunnerEvents,
   loadRunnerEventKey,
-  RUNNER_EVENT_COLUMNS,
   RUNNER_EVENT_ENCRYPT_JOB,
   RUNNER_EVENT_KEY_FILE,
   type StoredRunnerEvent,

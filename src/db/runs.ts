@@ -11,7 +11,6 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
-import { readCheckpoint } from "./checkpoint";
 import { randomUUID } from "node:crypto";
 import type { Checkpoint, RunKind, RunStatus, GitCommitPolicy } from "../core";
 import type { Q, Steps, Db } from "./db";
@@ -50,7 +49,7 @@ export function* insertRunSteps(q: Q, input: RunInput): Steps<StoredRun> {
       kind: input.kind ?? "implement",
       agent: input.agent ?? "cursor",
       status: input.status ?? "active",
-      checkpoint: checkpoint === null ? null : storedCheckpoint(q, checkpoint),
+      checkpoint,
       freshSession: input.freshSession === true ? 1 : 0,
       createdAt: input.now,
       updatedAt: input.now,
@@ -167,10 +166,7 @@ export function* saveRunResultSteps(
   if (stored === null) throw new Error(`run ${id} not found`);
   const checkpoint = { ...(stored.checkpoint ?? { phase: "running" }), resultBody };
   yield* q.exec(
-    q.orm
-      .update(q.t.run)
-      .set({ checkpoint: storedCheckpoint(q, checkpoint), updatedAt: now })
-      .where(eq(q.t.run.id, id)),
+    q.orm.update(q.t.run).set({ checkpoint, updatedAt: now }).where(eq(q.t.run.id, id)),
   );
 }
 
@@ -183,10 +179,6 @@ export async function saveRunResult(
   await store.run((q) => saveRunResultSteps(q, id, resultBody, now));
 }
 
-function storedCheckpoint(q: Q, checkpoint: Checkpoint): unknown {
-  return checkpoint;
-}
-
 function mapRun(q: Q, row: typeof q.t.run.$inferSelect): StoredRun {
   return {
     id: row.id,
@@ -194,7 +186,7 @@ function mapRun(q: Q, row: typeof q.t.run.$inferSelect): StoredRun {
     kind: row.kind as RunKind,
     agent: row.agent,
     status: row.status as RunStatus,
-    checkpoint: row.checkpoint === null ? null : readCheckpoint(JSON.stringify(row.checkpoint)),
+    checkpoint: row.checkpoint as Checkpoint | null,
     freshSession: row.freshSession === 1,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -221,12 +213,7 @@ export async function saveRunCommitPolicy(
 }
 
 function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint): Steps<void> {
-  yield* q.exec(
-    q.orm
-      .update(q.t.run)
-      .set({ checkpoint: storedCheckpoint(q, checkpoint) })
-      .where(eq(q.t.run.id, id)),
-  );
+  yield* q.exec(q.orm.update(q.t.run).set({ checkpoint }).where(eq(q.t.run.id, id)));
 }
 
 export function* pinRunCheckoutSteps(
@@ -298,10 +285,6 @@ export function* loseActiveItemRunsSteps(q: Q, itemId: string, now: number) {
   );
 }
 
-export async function loseActiveItemRuns(store: Db, itemId: string, now: number): Promise<void> {
-  await store.run((q) => loseActiveItemRunsSteps(q, itemId, now));
-}
-
 export type AnsweredRunQuestion = {
   id: string;
   itemId: string;
@@ -318,7 +301,7 @@ export function* latestRunningAnswerSteps(q: Q, runId: string): Steps<AnsweredRu
         id: question.id,
         itemId: question.itemId,
         body: question.body,
-        options: jsonText(q, question.options),
+        options: jsonText(question.options),
         answer: question.answer,
       })
       .from(question)
@@ -338,13 +321,6 @@ export function* latestRunningAnswerSteps(q: Q, runId: string): Steps<AnsweredRu
   return row ? { ...row, options: row.options as string | null, answer: row.answer! } : null;
 }
 
-export async function latestRunningAnswer(
-  store: Db,
-  runId: string,
-): Promise<AnsweredRunQuestion | null> {
-  return store.run((q) => latestRunningAnswerSteps(q, runId));
-}
-
 /** When any of these items' runs last changed, or null when they have none. */
 export function* latestRunUpdateSteps(q: Q, itemIds: readonly string[]) {
   const { run } = q.t;
@@ -355,13 +331,6 @@ export function* latestRunUpdateSteps(q: Q, itemIds: readonly string[]) {
       .where(inArray(run.itemId, [...itemIds])),
   );
   return row?.at ?? null;
-}
-
-export async function latestRunUpdate(
-  store: Db,
-  itemIds: readonly string[],
-): Promise<number | null> {
-  return store.run((q) => latestRunUpdateSteps(q, itemIds));
 }
 
 export type ConsecutiveHangs = { count: number; runIds: string[]; runnerId: string | null };

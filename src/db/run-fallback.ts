@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 
 export type FallbackOutcome = "failed" | "handed_over" | "usage_limit";
 
@@ -92,10 +92,6 @@ export function* recordFallbackAttemptSteps(q: Q, input: FallbackAttempt): Steps
   return inserted.length > 0;
 }
 
-export async function recordFallbackAttempt(store: Db, input: FallbackAttempt): Promise<boolean> {
-  return store.transaction((q) => recordFallbackAttemptSteps(q, input));
-}
-
 export function* fallbackHistorySteps(
   q: Q,
   runId: string,
@@ -127,15 +123,6 @@ export function* fallbackHistorySteps(
   };
 }
 
-export async function fallbackHistory(
-  store: Db,
-  runId: string,
-  callId: string,
-  policyKey: string,
-): Promise<FallbackHistory> {
-  return store.run((q) => fallbackHistorySteps(q, runId, callId, policyKey));
-}
-
 export function* closeFallbackAttemptsSteps(
   q: Q,
   runId: string,
@@ -155,13 +142,4 @@ export function* closeFallbackAttemptsSteps(
         ),
       ),
   );
-}
-
-export async function closeFallbackAttempts(
-  store: Db,
-  runId: string,
-  callId: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => closeFallbackAttemptsSteps(q, runId, callId, now));
 }

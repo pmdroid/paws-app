@@ -13,17 +13,13 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import {
-  cancelQuestionSteps,
-  openLinkAsk,
-  findOpenQuestion,
-  getQuestion,
-  openQuestion,
-} from "../src/questions";
+import { cancelQuestionSteps, findOpenQuestion, getQuestion } from "../src/questions";
 import {
   answerPg as answer,
   askPg as ask,
   cancelItemQuestionsPg as cancelItemQuestions,
+  openLinkAskPg,
+  openQuestionPg,
 } from "./questions";
 import { tempStore } from "./pglite";
 
@@ -75,7 +71,7 @@ test("a question asks at once when the session waits on nothing", async () => {
 
 test("a second ask is queued and delivered in order once the open one is answered", async () => {
   const { db, asker } = await setup();
-  const first = await openQuestion(db, {
+  const first = await openQuestionPg(db, {
     ...asker,
     body: "Include archived rows?",
     now: NOW,
@@ -99,7 +95,7 @@ test("a second ask is queued and delivered in order once the open one is answere
 
 test("a newer runner wait replaces a queued one of the same kind", async () => {
   const { db, asker } = await setup();
-  await openQuestion(db, { ...asker, body: "Include archived rows?", now: NOW });
+  await openQuestionPg(db, { ...asker, body: "Include archived rows?", now: NOW });
   const older = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 1 });
   const newer = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 2 });
   expect((await getQuestion(db, older.question.id))?.status).toBe("cancelled");
@@ -113,7 +109,7 @@ test("a newer CI help replaces only its own task's queued CI help", async () => 
     sessionKey: "ses_1",
     title: "Import rows",
   });
-  await openQuestion(db, { ...asker, body: "Include archived rows?", now: NOW });
+  await openQuestionPg(db, { ...asker, body: "Include archived rows?", now: NOW });
   const older = await ask(db, asker, "ci-help", "CI failed.", { now: NOW + 1 });
   const other = await ask(
     db,
@@ -144,7 +140,7 @@ async function queuedCloseoutHelp() {
     NOW,
     true,
   );
-  await openQuestion(db, { ...asker, body: "Include archived rows?", now: NOW });
+  await openQuestionPg(db, { ...asker, body: "Include archived rows?", now: NOW });
   const help = await ask(db, asker, "closeout-help", "Closeout needs your help.", { now: NOW + 1 });
   await saveCloseoutRecovery(db, {
     questionId: help.question.id,
@@ -230,7 +226,7 @@ test("the answer is idempotent on the delivery id and runs its kind's effect onc
 
 test("a queued question for a run that is no longer current is dropped with a journal entry", async () => {
   const { db, asker } = await setup();
-  await openQuestion(db, { ...asker, body: "Include archived rows?", now: NOW });
+  await openQuestionPg(db, { ...asker, body: "Include archived rows?", now: NOW });
   const stale = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 1 });
   await setCurrentRun(db, asker.itemId, null);
   const lines: string[] = [];
@@ -250,7 +246,7 @@ test("a queued question for a run that is no longer current is dropped with a jo
 
 test("cancelling the task cancels its open and queued questions", async () => {
   const { db, asker } = await setup();
-  const open = await openQuestion(db, {
+  const open = await openQuestionPg(db, {
     ...asker,
     body: "Include archived rows?",
     now: NOW,
@@ -265,8 +261,8 @@ test("cancelling the task cancels its open and queued questions", async () => {
 for (const stale of [false, true]) {
   test(`cancellation cleans link asks and pending deliveries, stale=${stale}`, async () => {
     const { db, asker } = await setup();
-    const first = stale ? await openQuestion(db, { ...asker, body: "First", now: NOW }) : null;
-    const { question } = await openLinkAsk(db, {
+    const first = stale ? await openQuestionPg(db, { ...asker, body: "First", now: NOW }) : null;
+    const { question } = await openLinkAskPg(db, {
       asker,
       kind: "risk",
       head: "head",

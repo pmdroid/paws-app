@@ -218,7 +218,7 @@ export async function recordAccountObservation(
   return outcomes;
 }
 
-function* wakeUsageLimitWaitsSteps(q: Q, agent: string, now: number) {
+export function* wakeUsageLimitWaitsSteps(q: Q, agent: string, now: number) {
   const { job } = q.t;
   yield* q.exec(
     q.orm
@@ -228,7 +228,7 @@ function* wakeUsageLimitWaitsSteps(q: Q, agent: string, now: number) {
         and(
           eq(job.status, "pending"),
           inArray(job.queue, [JOB_KIND.resume, JOB_KIND.reverify]),
-          eq(jsonField(q, job.payload, "usageLimitAgent"), agent),
+          eq(jsonField(job.payload, "usageLimitAgent"), agent),
           gt(job.runAt, now),
         ),
       ),
@@ -245,14 +245,6 @@ export function* quotaRecheckAtSteps(q: Q, commandId: string, workspaceId: strin
       .where(and(eq(h.kind, "quota"), eq(h.sourceId, commandId), eq(h.workspaceId, workspaceId))),
   );
   return row?.at ?? null;
-}
-
-export async function quotaRecheckAt(
-  store: Db,
-  commandId: string,
-  workspaceId: string,
-): Promise<number | null> {
-  return store.run((q) => quotaRecheckAtSteps(q, commandId, workspaceId));
 }
 
 export function* bindingAccountHealthSteps(q: Q, bindingId: string, model?: string | null) {
@@ -333,15 +325,6 @@ export function* accountAttemptsInFlightSteps(
       .where(and(isNull(d.releasedAt), gte(d.createdAt, since), owned)),
   );
   return (usage?.count ?? 0) + (retros?.count ?? 0);
-}
-
-export async function accountAttemptsInFlight(
-  store: Db,
-  bindingId: string,
-  since: number,
-  scope: "account" | "binding",
-): Promise<number> {
-  return store.run((q) => accountAttemptsInFlightSteps(q, bindingId, since, scope));
 }
 
 export function* resumeAccountHealthNowSteps(

@@ -142,14 +142,6 @@ export function* keepMergeQueuePlaceSteps(q: Q, itemId: string) {
   );
 }
 
-/**
- * Keep the task's place while it goes back to the agent for a rebase. A halt leaves the kept
- * place alone, and the next Closeout acceptance returns the task to it.
- */
-export async function keepMergeQueuePlace(store: Db, itemId: string): Promise<void> {
-  await store.run((q) => keepMergeQueuePlaceSteps(q, itemId));
-}
-
 export function* releaseMergeQueuePlaceSteps(q: Q, itemId: string) {
   const { mergeQueueEntry } = q.t;
   yield* q.exec(
@@ -157,11 +149,6 @@ export function* releaseMergeQueuePlaceSteps(q: Q, itemId: string) {
       .delete(mergeQueueEntry)
       .where(and(eq(mergeQueueEntry.itemId, itemId), eq(mergeQueueEntry.kept, 0))),
   );
-}
-
-/** Leave the queue unless the place is kept. */
-export async function releaseMergeQueuePlace(store: Db, itemId: string): Promise<void> {
-  await store.run((q) => releaseMergeQueuePlaceSteps(q, itemId));
 }
 
 export function* returnToMergeQueueSteps(q: Q, itemId: string) {
@@ -280,7 +267,7 @@ export function* wakeMergesBehindSteps(q: Q, now: number) {
         and(
           eq(job.queue, JOB_KIND.merge),
           eq(job.status, "pending"),
-          inArray(jsonField(q, job.payload, "mergeWait", "reason"), ["ahead", "dependencies"]),
+          inArray(jsonField(job.payload, "mergeWait", "reason"), ["ahead", "dependencies"]),
         ),
       ),
   );
@@ -298,10 +285,4 @@ export function* mergeQueueReadyTimesSteps(q: Q) {
       .select({ itemId: mergeQueueEntry.itemId, readyAt: mergeQueueEntry.readyAt })
       .from(mergeQueueEntry),
   );
-}
-
-export async function mergeQueueReadyTimes(
-  store: Db,
-): Promise<{ itemId: string; readyAt: number }[]> {
-  return store.run((q) => mergeQueueReadyTimesSteps(q));
 }

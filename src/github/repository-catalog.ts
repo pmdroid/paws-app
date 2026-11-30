@@ -1,3 +1,4 @@
+import { rememberInstallationToken } from "./call-metrics";
 import { signAppJwt } from "./jwt";
 import { GitHubTokenError, MAX_TOKEN_TTL_MS, TOKEN_TTL_SKEW_MS, type GitHubClient } from "./types";
 
@@ -32,8 +33,10 @@ export async function listAppRepositories(input: {
   if (response.status !== 201)
     throw new GitHubTokenError(
       `repository list token request failed with status ${response.status}`,
+      response,
     );
   const token = assertListToken(response.body, now);
+  rememberInstallationToken(token, input.installationId, now.getTime() + MAX_TOKEN_TTL_MS);
   return pages(input.client, token, input.signal);
 }
 

@@ -30,12 +30,6 @@ export type MergeRestart = (
   handoff: RestartHandoff,
 ) => Steps<{ id: number; armed: boolean } | null>;
 
-export function rebaseReturns(store: Db, itemId: string): Promise<number> {
-  return store.run(function* (q) {
-    return yield* countRebaseReturnsSteps(q, itemId, yield* latestHumanTurnSteps(q, itemId));
-  });
-}
-
 /** Whether a conflict on this main may go back to the agent; see {@link rebaseBudget}. */
 export function* rebaseBudgetForSteps(
   q: Q,

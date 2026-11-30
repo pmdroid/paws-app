@@ -25,8 +25,8 @@ export type GitReader = {
     repo: string,
     commit: string,
     prefix: string,
-  ): { ok: true; blobs: GitBlob[] } | GitFailure;
-  readBlob(repo: string, object: string): { ok: true; bytes: Uint8Array } | GitFailure;
+  ): Promise<{ ok: true; blobs: GitBlob[] } | GitFailure>;
+  readBlob(repo: string, object: string): Promise<{ ok: true; bytes: Uint8Array } | GitFailure>;
   fill?(repo: string): Promise<boolean>;
   mainCommit?(repo: string): string | undefined;
   changedPaths?(
@@ -91,7 +91,7 @@ export function createFakeGitReader(
       const stdout = git.remoteStdout ?? `${git.commit}\trefs/heads/main\n`;
       return { ok: true, stdout };
     },
-    listBlobs(repo, listedCommit, prefix) {
+    async listBlobs(repo, listedCommit, prefix) {
       git.calls.push(`ls-tree ${repo} ${listedCommit} ${prefix}`);
       if (git.listError !== undefined) return { ok: false, stderr: git.listError };
       const blobs: GitBlob[] = [];
@@ -103,7 +103,7 @@ export function createFakeGitReader(
       blobs.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
       return { ok: true, blobs };
     },
-    readBlob(repo, object) {
+    async readBlob(repo, object) {
       git.calls.push(`cat-file ${repo} ${object}`);
       if (git.readError !== undefined) return { ok: false, stderr: git.readError };
       for (const blob of stored.values()) {

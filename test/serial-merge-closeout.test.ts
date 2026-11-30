@@ -62,7 +62,6 @@ describe("the merge lane runs Closeout on a rebased head before it merges", () =
           return { session: "codex", model: "codex", provider: "openai", findings: [] };
         },
       },
-      home: repo.home,
       pawsHome: repo.pawsHome,
     });
     await mkdir(reportDir, { recursive: true });
@@ -171,16 +170,13 @@ async function oneClone(): Promise<{
   root: string;
   bare: string;
   work: string;
-  home: string;
   pawsHome: string;
   cleanup: () => Promise<void>;
 }> {
   const root = await mkdtemp(path.join(tmpdir(), "paws-gh-"));
   const bare = path.join(root, "origin.git");
   const work = path.join(root, "work");
-  const home = path.join(root, "home");
   const pawsHome = path.join(root, "paws");
-  await mkdir(home);
   await mkdir(pawsHome);
   await exec("git", ["init", "--bare", "-b", "main", bare]);
   await exec("git", ["clone", bare, work]);
@@ -211,7 +207,6 @@ items:
     root,
     bare,
     work,
-    home,
     pawsHome,
     cleanup: () => rm(root, { recursive: true, force: true }),
   };

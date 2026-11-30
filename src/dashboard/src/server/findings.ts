@@ -3,6 +3,7 @@ import {
   acceptedImprovementsForFindings,
   auditWorkspaceAccessSteps,
   findingHasGroupAction,
+  getReviewFindingSteps,
   listReviewFindingsSteps,
   reviewFindingItemsSteps,
   setReviewFindingStatusSteps,
@@ -58,22 +59,16 @@ export async function handleFindingsRequest(
 async function list(options: FindingsOptions, url: URL): Promise<FindingsResponse> {
   const filter = parseFindingQuery(url.searchParams);
   const pathPrefix = filter.path.replace(/^(\.\/|\/)+/, "");
-  const { rows, every } = await options.store.run(function* (q) {
-    const matched = yield* visibleSteps(
-      q,
-      options,
-      yield* listReviewFindingsSteps(q, {
-        ...(filter.repository ? { repository: filter.repository } : {}),
-        ...(filter.review ? { review: filter.review } : {}),
-        ...(filter.status === "all" ? {} : { status: filter.status }),
-        ...(pathPrefix ? { pathPrefix } : {}),
-      }),
-    );
-    return {
-      rows: matched,
-      every: yield* visibleSteps(q, options, yield* listReviewFindingsSteps(q)),
-    };
+  const every = await options.store.run(function* (q) {
+    return yield* visibleSteps(q, options, yield* listReviewFindingsSteps(q));
   });
+  const rows = every.filter(
+    ({ row }) =>
+      (!filter.repository || row.repository === filter.repository) &&
+      (!filter.review || row.review === filter.review) &&
+      (filter.status === "all" || row.status === filter.status) &&
+      row.path.startsWith(pathPrefix),
+  );
   const counts = Object.fromEntries(FINDING_SEVERITIES.map((severity) => [severity, 0])) as Record<
     FindingSeverity,
     number
@@ -127,12 +122,8 @@ async function change(request: Request, options: FindingsOptions): Promise<Respo
   const action = parseAction(body);
   if (typeof action === "string") return Response.json({ error: action }, { status: 400 });
   const shown = await store.run(function* (q) {
-    const rows = yield* listReviewFindingsSteps(q);
-    return yield* visibleSteps(
-      q,
-      options,
-      rows.filter((row) => row.id === action.id),
-    );
+    const row = yield* getReviewFindingSteps(q, action.id);
+    return yield* visibleSteps(q, options, row === null ? [] : [row]);
   });
   if (shown.length === 0) return Response.json({ error: "Finding not found." }, { status: 404 });
   if (await findingHasGroupAction(store, principal.workspaceId, action.id))

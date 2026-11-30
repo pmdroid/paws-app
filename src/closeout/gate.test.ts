@@ -7,7 +7,6 @@ import { promisify } from "node:util";
 import { ZodError } from "zod";
 import { RunnerCommandRejectedError } from "../core";
 import { createCloseoutGate } from "./gate";
-import type { FixRunner } from "./fixer";
 import {
   evaluateCandidate,
   runCloseoutGate,
@@ -16,7 +15,7 @@ import {
 } from "./run";
 import type { CodexReviewer, ReviewRequest } from "./reviewer";
 import { reviewRequirements } from "./index";
-import { addReview, type CloseoutProgressStep, type PublishedEvidence } from "../closeout-spec";
+import { addReview, type CloseoutProgressStep } from "../closeout-spec";
 
 const exec = promisify(execFile);
 const TASK = "ENG-123";
@@ -32,46 +31,6 @@ Report findings. An empty list means the change is fine.
 `;
 
 describe("closeout gate", () => {
-  test("a fix round that only publishes visual proof needs no new commit", async () => {
-    const repo = await originRepo({ "page.html": "<main></main>" });
-    const root = path.join(repo.root, "local-policy");
-    try {
-      await mkdir(path.join(root, ".agents"), { recursive: true });
-      await writeFile(
-        path.join(root, ".agents/closeout.yaml"),
-        policy([alwaysPass("lint"), { id: "visual-proof", kind: "evidence" }]),
-      );
-      const published: PublishedEvidence[] = [];
-      const summaries: string[] = [];
-      const result = await runCloseoutGate({
-        worktree: repo.dir,
-        taskId: TASK,
-        base: repo.base,
-        head: repo.head,
-        candidate: candidate(),
-        home: repo.home,
-        pawsHome: repo.pawsHome,
-        policyRoot: root,
-        reviewer: throwingReviewer(),
-        published: async () => published,
-        fixer: {
-          async applyFix(request) {
-            summaries.push(request.summary);
-            published.push({ checkId: "visual-proof", media: "image", commit: request.head });
-            return { ok: true, head: request.head };
-          },
-        },
-      });
-      expect(summaries).toHaveLength(1);
-      expect(summaries[0]).toContain(
-        "visual-proof (evidence): failed — 0 of 1 screenshot or video",
-      );
-      expect(result).toMatchObject({ outcome: "accepted", fixAttempts: 1, head: repo.head });
-    } finally {
-      await repo.cleanup();
-    }
-  });
-
   test("local policy runs candidate commands and trusted review skills without checkout edits", async () => {
     const repo = await originRepo({ "candidate.txt": "candidate content" });
     const root = path.join(repo.root, "local-policy");
@@ -107,14 +66,13 @@ describe("closeout gate", () => {
         new Uint8Array([137, 80, 78, 71, 255]),
       );
       await exec("git", ["-C", repo.dir, "remote", "remove", "origin"]);
-      expect(await reviewRequirements(repo.dir, repo.home, root)).toMatchObject({
+      expect(await reviewRequirements(repo.dir, root)).toMatchObject({
         ok: true,
         items: [{ id: "review" }],
       });
       let reviews = 0;
       const gate = createCloseoutGate({
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         policyRoot: root,
         reviewer: {
@@ -123,11 +81,6 @@ describe("closeout gate", () => {
             // The trusted skill decides the review item; the review command gets no prompt.
             expect(request.prompt).toBeUndefined();
             return { session: "reviewer", model: "review-model", provider: "codex", findings: [] };
-          },
-        },
-        fixer: {
-          async applyFix() {
-            throw new Error("unexpected fix");
           },
         },
       });
@@ -182,7 +135,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
       };
@@ -203,7 +155,7 @@ describe("closeout gate", () => {
     });
     try {
       await writeFile(path.join(repo.dir, ".agents/closeout.yaml"), policy([]));
-      expect(await reviewRequirements(repo.dir, repo.home)).toEqual({
+      expect(await reviewRequirements(repo.dir)).toEqual({
         ok: true,
         items: [
           {
@@ -223,7 +175,7 @@ describe("closeout gate", () => {
   test("preflight fails closed when the trusted policy cannot load", async () => {
     const repo = await originRepo({ ".agents/closeout.yaml": "specVersion: invalid\n" });
     try {
-      expect((await reviewRequirements(repo.dir, repo.home)).ok).toBe(false);
+      expect((await reviewRequirements(repo.dir)).ok).toBe(false);
     } finally {
       await repo.cleanup();
     }
@@ -235,10 +187,8 @@ describe("closeout gate", () => {
       const pathId = "PAS-367-01M5NDWPQZ0JQ91E1MFMVEY6EP";
       const gate = createCloseoutGate({
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
-        fixer: committingFixer(repo.dir, []),
       });
       const verdict = await gate.run({
         taskId: pathId,
@@ -261,276 +211,39 @@ describe("closeout gate", () => {
     }
   });
 
-  test("feeds a failing command back and accepts on attempt 2", async () => {
+  test("a rejection ends exhausted with the handoff after one evaluation", async () => {
     const repo = await originRepo({
       ".agents/closeout.yaml": policy([commandUntilOk("test")]),
     });
-    const fixes: number[] = [];
-    const previousToken = process.env.GITHUB_TOKEN;
-    const previousSsh = process.env.SSH_AUTH_SOCK;
-    process.env.GITHUB_TOKEN = "ghs_should_not_leak";
-    process.env.SSH_AUTH_SOCK = "/tmp/agent-ssh";
-    let result;
+    const recorded: string[] = [];
     try {
-      result = await runCloseoutGate({
+      const result = await runCloseoutGate({
         worktree: repo.dir,
         taskId: TASK,
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
-        fixer: committingFixer(repo.dir, fixes, "ok.txt", "ok\n"),
         reportDir: path.join(repo.root, "report"),
         recorder: {
           async record(verdict) {
-            expect(verdict.outcome).toBe("accepted");
+            recorded.push(verdict.outcome);
           },
         },
       });
+      expect(result).toMatchObject({ outcome: "exhausted", fixAttempts: 0, evaluations: 1 });
+      expect(result.decision?.decision).toBe("rejected");
+      expect(result.handoff).toContain("test");
+      expect(recorded).toEqual(["exhausted"]);
+      const report = await readFile(
+        path.join(repo.root, "report", "closeout-verdict.json"),
+        "utf8",
+      );
+      expect(report).toContain('"outcome": "exhausted"');
     } finally {
-      if (previousToken === undefined) delete process.env.GITHUB_TOKEN;
-      else process.env.GITHUB_TOKEN = previousToken;
-      if (previousSsh === undefined) delete process.env.SSH_AUTH_SOCK;
-      else process.env.SSH_AUTH_SOCK = previousSsh;
+      await repo.cleanup();
     }
-    expect(result.outcome).toBe("accepted");
-    expect(result.fixAttempts).toBe(1);
-    expect(result.evaluations).toBe(2);
-    expect(fixes).toEqual([1]);
-    expect(result.summary).toContain("test");
-    expect(result.summary).toContain(TASK);
-    const report = await readFile(path.join(repo.root, "report", "closeout-verdict.json"), "utf8");
-    expect(report).toContain('"outcome": "accepted"');
-    await repo.cleanup();
-  });
-
-  test("a failed fix round is retried with its reason and accepts on the next attempt", async () => {
-    const repo = await originRepo({
-      ".agents/closeout.yaml": policy([commandUntilOk("test")]),
-    });
-    const fixes: number[] = [];
-    const summaries: string[] = [];
-    const committing = committingFixer(repo.dir, fixes, "ok.txt", "ok\n");
-    const result = await runCloseoutGate({
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      home: repo.home,
-      pawsHome: repo.pawsHome,
-      reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix(request) {
-          summaries.push(request.summary);
-          if (request.fixAttempt === 1) throw new Error("runner import refused");
-          return committing.applyFix(request);
-        },
-      },
-    });
-    expect(result.outcome).toBe("accepted");
-    expect(result.fixAttempts).toBe(2);
-    expect(result.evaluations).toBe(2);
-    expect(fixes).toEqual([2]);
-    expect(summaries[1]).toContain("runner import refused");
-    await repo.cleanup();
-  });
-
-  test("fix rounds that never commit exhaust the budget and report each reason", async () => {
-    const repo = await originRepo({
-      ".agents/closeout.yaml": policy([alwaysFail("test")], 5),
-    });
-    const attempts: number[] = [];
-    const result = await runCloseoutGate({
-      maxFixAttempts: 3,
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      home: repo.home,
-      pawsHome: repo.pawsHome,
-      reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix(request) {
-          attempts.push(request.fixAttempt);
-          return { ok: false, reason: `agent error ${request.fixAttempt}` };
-        },
-      },
-    });
-    expect(result.outcome).toBe("exhausted");
-    expect(result.fixAttempts).toBe(3);
-    expect(result.evaluations).toBe(1);
-    expect(attempts).toEqual([1, 2, 3]);
-    for (const attempt of attempts) expect(result.summary).toContain(`agent error ${attempt}`);
-    await repo.cleanup();
-  });
-
-  test("a cancelled fix stops without retrying", async () => {
-    const repo = await originRepo({
-      ".agents/closeout.yaml": policy([alwaysFail("test")], 5),
-    });
-    const attempts: number[] = [];
-    const result = await runCloseoutGate({
-      maxFixAttempts: 3,
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      home: repo.home,
-      pawsHome: repo.pawsHome,
-      reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix(request) {
-          attempts.push(request.fixAttempt);
-          return { ok: false, reason: "fix cancelled" };
-        },
-      },
-    });
-    expect(result.outcome).toBe("fix_failed");
-    expect(attempts).toEqual([1]);
-    await repo.cleanup();
-  });
-
-  test("a fixer that throws the same error twice stops instead of spending the budget", async () => {
-    const repo = await originRepo({
-      ".agents/closeout.yaml": policy([alwaysFail("test")], 5),
-    });
-    const attempts: number[] = [];
-    const result = await runCloseoutGate({
-      maxFixAttempts: 12,
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      home: repo.home,
-      pawsHome: repo.pawsHome,
-      reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix(request) {
-          attempts.push(request.fixAttempt);
-          throw new Error("Run attribution authority changed");
-        },
-      },
-    });
-    expect(result.outcome).toBe("fix_failed");
-    expect(attempts).toEqual([1, 2]);
-    expect(result.summary).toContain("Run attribution authority changed");
-    await repo.cleanup();
-  });
-
-  test("an explicit fix cap stops after two failed fixes", async () => {
-    const repo = await originRepo({
-      ".agents/closeout.yaml": policy([alwaysFail("test")], 5),
-    });
-    const fixes: number[] = [];
-    const result = await runCloseoutGate({
-      maxFixAttempts: 2,
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      home: repo.home,
-      pawsHome: repo.pawsHome,
-      reviewer: throwingReviewer(),
-      fixer: committingFixer(repo.dir, fixes, "note.txt", "still failing\n"),
-    });
-    expect(result.outcome).toBe("exhausted");
-    expect(result.fixAttempts).toBe(2);
-    expect(fixes).toEqual([1, 2]);
-    expect(result.evaluations).toBe(3);
-    await repo.cleanup();
-  });
-
-  test("uses the configured retry budget beyond two fixes and includes command output", async () => {
-    const repo = await originRepo({
-      ".agents/closeout.yaml": policy(
-        [
-          {
-            id: "test",
-            kind: "command",
-            exec: ["sh", "-c", "test -f ok.txt || { echo expected-output >&2; exit 1; }"],
-            timeoutSeconds: 30,
-          },
-        ],
-        5,
-      ),
-    });
-    const fixes: number[] = [];
-    const result = await runCloseoutGate({
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      home: repo.home,
-      pawsHome: repo.pawsHome,
-      reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix(request) {
-          expect(request.summary).toContain("expected-output");
-          return committingFixer(
-            repo.dir,
-            fixes,
-            request.fixAttempt === 3 ? "ok.txt" : "note.txt",
-            `fix ${request.fixAttempt}\n`,
-          ).applyFix(request);
-        },
-      },
-    });
-    expect(result.outcome).toBe("accepted");
-    expect(fixes).toEqual([1, 2, 3]);
-    await repo.cleanup();
-  });
-
-  test("records review evidence, then a fix, then accepts", async () => {
-    const repo = await originRepo({
-      ".agents/closeout.yaml": policy(
-        [commandUntilOk("test"), reviewItem("adversarial-review")],
-        5,
-      ),
-      ".agents/skills/adversarial-review/SKILL.md": SKILL,
-    });
-    const reviews: string[] = [];
-    const result = await runCloseoutGate({
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      home: repo.home,
-      pawsHome: repo.pawsHome,
-      reviewer: {
-        async review(request) {
-          reviews.push(request.itemId);
-          expect(request.prompt).toBeUndefined();
-          return {
-            session: "codex-session",
-            model: "codex",
-            provider: "openai",
-            findings: [
-              {
-                severity: "P2",
-                location: "src/export",
-                explanation: "export skips the header row",
-                evidence: "the test output shows one missing column name",
-              },
-            ],
-          };
-        },
-      },
-      fixer: committingFixer(repo.dir, [], "ok.txt", "ok\n"),
-    });
-    expect(result.outcome).toBe("accepted");
-    expect(reviews).toEqual(["adversarial-review", "adversarial-review"]);
-    expect(result.summary).toContain("test");
-    expect(result.decision?.candidate.task).toBe(TASK);
-    await repo.cleanup();
   });
 
   test("the review step records how long the reviewer took and the tokens it reported", async () => {
@@ -546,7 +259,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         progress: {
           async begin() {},
@@ -593,7 +305,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -616,13 +327,7 @@ describe("closeout gate", () => {
       await evaluateCandidate(input);
       const result = await decideCloseoutGate({
         ...input,
-        maxFixAttempts: 0,
         reviewer: throwingReviewer(),
-        fixer: {
-          async applyFix() {
-            throw new Error("unexpected fix");
-          },
-        },
         progress: {
           async begin() {},
           async output() {},
@@ -652,7 +357,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -699,7 +403,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         progress: {
           async begin() {},
@@ -752,7 +455,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewRetryDelaysMs: [0, 0, 0],
         reviewer: {
@@ -762,7 +464,6 @@ describe("closeout gate", () => {
             return { session: "codex-session", model: "codex", provider: "openai", findings: [] };
           },
         },
-        fixer: committingFixer(repo.dir, [], "ok.txt", "ok\n"),
       });
       expect(result.outcome).toBe(outcome);
       expect(reviews).toBe(calls);
@@ -788,7 +489,6 @@ describe("closeout gate", () => {
         base: repo.head,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -796,7 +496,6 @@ describe("closeout gate", () => {
             throw new Error("unexpected review");
           },
         },
-        fixer: committingFixer(repo.dir, [], "ok.txt", "ok\n"),
       });
       expect(result.outcome).toBe("accepted");
       expect(reviews).toBe(0);
@@ -833,7 +532,6 @@ describe("closeout gate", () => {
           base: repo.base,
           head: repo.head,
           candidate: candidate(),
-          home: repo.home,
           pawsHome: repo.pawsHome,
           reviewRetryDelaysMs: [0, 0, 0],
           reviewer: {
@@ -842,7 +540,6 @@ describe("closeout gate", () => {
               throw refused;
             },
           },
-          fixer: committingFixer(repo.dir, [], "ok.txt", "ok\n"),
         });
         expect(result.outcome).toBe("blocked");
         expect(reviews).toBe(1);
@@ -853,95 +550,6 @@ describe("closeout gate", () => {
       }
     });
   }
-
-  // Twelve review rounds and eleven committed fixes take about 3.4 s on an
-  // idle machine, so bun's 5 s default overran under parallel load.
-  test("progress-aware reviews pass the old host cap and preserve task evidence between gate calls", async () => {
-    const repo = await originRepo({
-      ".agents/closeout.yaml": policy([reviewItem("review")]).replace(
-        "  scope: task",
-        "  scope: task\n  maxFailedReviewAttempts: 12",
-      ),
-      ".agents/skills/adversarial-review/SKILL.md": SKILL,
-    });
-    let reviews = 0;
-    const fixes: number[] = [];
-    try {
-      const input = {
-        worktree: repo.dir,
-        taskId: TASK,
-        base: repo.base,
-        candidate: candidate(),
-        home: repo.home,
-        pawsHome: repo.pawsHome,
-        reviewer: {
-          async review() {
-            reviews += 1;
-            return {
-              session: `review-${reviews}`,
-              model: "codex",
-              provider: "fixture",
-              findings: [
-                {
-                  severity: "P1" as const,
-                  location: `src/file-${reviews}.ts`,
-                  explanation: "New failing finding",
-                  evidence: "Reproduced",
-                },
-              ],
-            };
-          },
-        },
-        fixer: committingFixer(repo.dir, fixes),
-      };
-      const result = await runCloseoutGate({ ...input, maxFixAttempts: 12 });
-      expect(result.outcome).toBe("exhausted");
-      expect(result.fixAttempts).toBe(11);
-      expect(reviews).toBe(12);
-      expect(result.summary).toContain("12 of 12 allowed failed review attempts");
-      expect(
-        (await runCloseoutGate({ ...input, candidate: { ...candidate(), session: "resumed" } }))
-          .outcome,
-      ).toBe("exhausted");
-      expect(reviews).toBe(12);
-      const bypass = await evaluateCandidate({
-        ...input,
-        head: result.head,
-        bypasses: [
-          {
-            questionId: "human-approval",
-            taskId: TASK,
-            base: repo.base,
-            head: result.head,
-            policyDigest: result.decision!.policy.digest!,
-            checkIds: ["review"],
-            actor: "pascal",
-            reason: "Explicit approval",
-          },
-        ],
-      });
-      expect(bypass.outcome).toBe("accepted");
-      expect(bypass.decision?.decision).toBe("blocked");
-      const resumed = await runCloseoutGate({
-        ...input,
-        retryBaseline: await snapshotRetryBaseline(TASK, repo.pawsHome),
-        reviewer: {
-          async review() {
-            return {
-              session: "human-resumed-review",
-              model: "codex",
-              provider: "fixture",
-              findings: [],
-            };
-          },
-        },
-      });
-      expect(resumed.outcome).toBe("accepted");
-      expect(await snapshotRetryBaseline(TASK, repo.pawsHome)).toHaveLength(13);
-    } finally {
-      await repo.cleanup();
-    }
-  }, 30_000);
 
   test("an exhausted command still collects review evidence needed for bypass recovery", async () => {
     const repo = await originRepo({
@@ -956,7 +564,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -1013,7 +620,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -1028,7 +634,6 @@ describe("closeout gate", () => {
                     task: TASK,
                     itemId: "review",
                     candidate: candidate(),
-                    home: repo.home,
                     evidenceDir: path.join(repo.pawsHome, "closeout/evidence", TASK),
                     reviewer: {
                       async review() {
@@ -1065,26 +670,17 @@ describe("closeout gate", () => {
     const repo = await originRepo({
       ".agents/closeout.yaml": policy([alwaysFail("test")], 1),
     });
-    let fixes = 0;
     const result = await runCloseoutGate({
       worktree: repo.dir,
       taskId: TASK,
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix() {
-          fixes += 1;
-          return { ok: true, head: repo.head };
-        },
-      },
     });
     expect(result.outcome).toBe("exhausted");
     expect(result.summary).toContain("exhausted");
-    expect(fixes).toBe(0);
     await repo.cleanup();
   });
 
@@ -1093,30 +689,24 @@ describe("closeout gate", () => {
       ".agents/closeout.yaml": policy([commandUntilOk("test")], 2),
     });
     try {
-      const fixes: number[] = [];
       const input = {
         worktree: repo.dir,
         taskId: TASK,
         base: repo.base,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
-        fixer: committingFixer(repo.dir, fixes),
       };
-      expect((await runCloseoutGate(input)).outcome).toBe("exhausted");
-      expect(fixes).toEqual([1]);
+      expect((await runCloseoutGate(input)).decision?.items[0]?.state).toBe("failed");
+      await exec("git", ["-C", repo.dir, "commit", "--allow-empty", "-m", "first round"]);
+      expect((await runCloseoutGate(input)).decision?.items[0]?.state).toBe("exhausted");
       const baseline = await snapshotRetryBaseline(TASK, repo.pawsHome);
       expect(baseline).toHaveLength(2);
-      const second = await runCloseoutGate({
-        ...input,
-        retryBaseline: baseline,
-        fixer: committingFixer(repo.dir, fixes, "second-round.txt"),
-      });
-      expect(second.outcome).toBe("exhausted");
-      expect(second.fixAttempts).toBe(1);
+      await exec("git", ["-C", repo.dir, "commit", "--allow-empty", "-m", "second round"]);
+      const second = await runCloseoutGate({ ...input, retryBaseline: baseline });
+      expect(second.decision?.items[0]?.state).toBe("failed");
       const nextBaseline = await snapshotRetryBaseline(TASK, repo.pawsHome);
-      expect(nextBaseline).toHaveLength(4);
+      expect(nextBaseline).toHaveLength(3);
       expect(nextBaseline).toEqual(expect.arrayContaining(baseline));
       await writeFile(path.join(repo.dir, "ok.txt"), "ok\n");
       await exec("git", ["-C", repo.dir, "add", "ok.txt"]);
@@ -1125,7 +715,7 @@ describe("closeout gate", () => {
       expect((await runCloseoutGate({ ...input, retryBaseline: nextBaseline })).outcome).toBe(
         "accepted",
       );
-      expect((await snapshotRetryBaseline(TASK, repo.pawsHome)).length).toBeGreaterThan(4);
+      expect((await snapshotRetryBaseline(TASK, repo.pawsHome)).length).toBeGreaterThan(3);
     } finally {
       await repo.cleanup();
     }
@@ -1142,7 +732,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
       };
@@ -1164,7 +753,6 @@ describe("closeout gate", () => {
       const accepted = await runCloseoutGate({
         ...input,
         bypasses: [complete],
-        fixer: committingFixer(repo.dir, []),
       });
       expect(accepted.outcome).toBe("accepted");
       expect(accepted.decision?.decision).not.toBe("accepted");
@@ -1203,124 +791,21 @@ describe("closeout gate", () => {
       }),
     });
     try {
-      const fixes: number[] = [];
       const result = await runCloseoutGate({
         worktree: repo.dir,
         taskId: TASK,
         base: repo.base,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
-        fixer: committingFixer(repo.dir, fixes),
       });
       expect(result.outcome).toBe("exhausted");
       expect(result.fixAttempts).toBe(0);
       expect(result.decision?.items.find((item) => item.id === "install")?.message).toContain(
         "2 of 2",
       );
-      expect(fixes).toEqual([]);
     } finally {
       await repo.cleanup();
-    }
-  });
-
-  test("fix_rounds_per_item bounds repairs independently of the number of checks", async () => {
-    for (const count of [1, 4]) {
-      const repo = await originRepo({
-        ".agents/closeout.yaml": JSON.stringify({
-          specVersion: "0.1",
-          retry: { attempts_per_check: 10, fix_rounds_per_item: 1 },
-          items: Array.from({ length: count }, (_, i) => ({
-            ...alwaysFail(`test-${i}`),
-            gate: "beforePR",
-          })),
-        }),
-      });
-      try {
-        const fixes: number[] = [];
-        const result = await runCloseoutGate({
-          worktree: repo.dir,
-          taskId: TASK,
-          base: repo.base,
-          candidate: candidate(),
-          home: repo.home,
-          pawsHome: repo.pawsHome,
-          reviewer: throwingReviewer(),
-          fixer: committingFixer(repo.dir, fixes),
-        });
-        expect(result.outcome).toBe("exhausted");
-        expect(fixes).toEqual([1]);
-        expect(result.evaluations).toBe(2);
-      } finally {
-        await repo.cleanup();
-      }
-    }
-  });
-
-  test("fix attempts name the limit that stops the loop first", async () => {
-    // note.txt appears with the first fix: `before` fails only until then, `after` from then on.
-    const before = {
-      ...alwaysFail("before"),
-      exec: ["bun", "-e", "process.exit(require('fs').existsSync('note.txt') ? 0 : 1)"],
-    };
-    const after = {
-      ...alwaysFail("after"),
-      exec: ["bun", "-e", "process.exit(require('fs').existsSync('note.txt') ? 1 : 0)"],
-    };
-    for (const [retry, items, fixed, expected] of [
-      [
-        { maxFailedAttemptsPerItem: 3, fix_rounds_per_item: 35 },
-        [alwaysFail("test")],
-        [1, 2],
-        [2, 2],
-      ],
-      [
-        { maxFailedAttemptsPerItem: 5, fix_rounds_per_item: 2 },
-        [alwaysFail("test")],
-        [1, 2],
-        [2, 2],
-      ],
-      // `after` starts failing at the second evaluation, so it allows one more fix than `before`.
-      [
-        { maxFailedAttemptsPerItem: 3, fix_rounds_per_item: 35 },
-        [before, after],
-        [1, 2, 3],
-        [2, 3, 3],
-      ],
-    ] as const) {
-      const repo = await originRepo({
-        ".agents/closeout.yaml": JSON.stringify({
-          specVersion: "0.1",
-          retry: { ...retry, scope: "task" },
-          items,
-        }),
-      });
-      try {
-        const fixes: number[] = [];
-        const limits: number[] = [];
-        const fixer = committingFixer(repo.dir, fixes);
-        const result = await runCloseoutGate({
-          worktree: repo.dir,
-          taskId: TASK,
-          base: repo.base,
-          candidate: candidate(),
-          home: repo.home,
-          pawsHome: repo.pawsHome,
-          reviewer: throwingReviewer(),
-          fixer: {
-            applyFix(request) {
-              limits.push(request.maxFixAttempts);
-              return fixer.applyFix(request);
-            },
-          },
-        });
-        expect(result.outcome).toBe("exhausted");
-        expect(fixes).toEqual([...fixed]);
-        expect(limits).toEqual([...expected]);
-      } finally {
-        await repo.cleanup();
-      }
     }
   });
 
@@ -1340,7 +825,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
       };
@@ -1370,14 +854,12 @@ describe("closeout gate", () => {
       ".agents/closeout.yaml": policy([reviewItem("adversarial-review")]),
       ".agents/skills/adversarial-review/SKILL.md": SKILL,
     });
-    let fixes = 0;
     const result = await runCloseoutGate({
       worktree: repo.dir,
       taskId: TASK,
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: {
         async review() {
@@ -1385,16 +867,9 @@ describe("closeout gate", () => {
           return { session: "codex-session", model: "codex", provider: "openai", findings: [] };
         },
       },
-      fixer: {
-        async applyFix() {
-          fixes += 1;
-          return { ok: false, reason: "should not run" };
-        },
-      },
     });
     expect(result.outcome).toBe("blocked");
     expect(result.summary).toContain("HEAD changed");
-    expect(fixes).toBe(0);
     await repo.cleanup();
   });
 
@@ -1408,14 +883,8 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix() {
-          return { ok: false, reason: "no" };
-        },
-      },
     });
     const huge = await runCloseoutGate({
       worktree: repo.dir,
@@ -1423,14 +892,8 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix() {
-          return { ok: false, reason: "no" };
-        },
-      },
     });
     expect(blank.outcome).toBe("invalid");
     expect(huge.outcome).toBe("invalid");
@@ -1441,25 +904,16 @@ describe("closeout gate", () => {
     const repo = await originRepo({
       ".agents/closeout.yaml": 'specVersion: "0.1"\nitems: [\n',
     });
-    let fixes = 0;
     const result = await runCloseoutGate({
       worktree: repo.dir,
       taskId: TASK,
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix() {
-          fixes += 1;
-          return { ok: false, reason: "no" };
-        },
-      },
     });
     expect(result.outcome).toBe("blocked");
-    expect(fixes).toBe(0);
     expect(result.summary).toContain("closeout.yaml");
     await repo.cleanup();
   });
@@ -1478,7 +932,6 @@ describe("closeout gate", () => {
           base: repo.base,
           head: repo.head,
           candidate: candidate(),
-          home: repo.home,
           pawsHome: repo.pawsHome,
           reviewer: {
             async review(request) {
@@ -1512,7 +965,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
       });
@@ -1544,7 +996,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -1595,7 +1046,6 @@ describe("closeout gate", () => {
           base: repo.base,
           head,
           candidate: candidate(),
-          home: repo.home,
           pawsHome: repo.pawsHome,
           progress: {
             async begin() {},
@@ -1644,8 +1094,6 @@ describe("closeout gate", () => {
     const gate = createCloseoutGate({
       candidate: candidate(),
       reviewer: throwingReviewer(),
-      fixer: committingFixer(repo.dir, []),
-      home: repo.home,
       pawsHome: repo.pawsHome,
     });
     const verdict = await gate.run({
@@ -1665,11 +1113,6 @@ describe("closeout gate", () => {
     const gate = createCloseoutGate({
       candidate: candidate(),
       reviewer: throwingReviewer(),
-      fixer: {
-        async applyFix() {
-          return { ok: false, reason: "no" };
-        },
-      },
     });
     const verdict = await gate.run({
       taskId: TASK,
@@ -1710,10 +1153,8 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
-        fixer: committingFixer(repo.dir, []),
       });
     } finally {
       if (previousToken === undefined) delete process.env.GITHUB_TOKEN;
@@ -1734,19 +1175,6 @@ function throwingReviewer(): CodexReviewer {
   return {
     async review() {
       throw new Error("reviewer should not be called");
-    },
-  };
-}
-
-function committingFixer(dir: string, fixes: number[], file = "note.txt", body = "x\n"): FixRunner {
-  return {
-    async applyFix(request) {
-      fixes.push(request.fixAttempt);
-      await writeFile(path.join(dir, file), `${body.trimEnd()}\n${request.fixAttempt}\n`);
-      await exec("git", ["-C", dir, "add", file]);
-      await exec("git", ["-C", dir, "commit", "-m", `fix ${request.fixAttempt}`]);
-      const { stdout } = await exec("git", ["-C", dir, "rev-parse", "HEAD"]);
-      return { ok: true, head: stdout.trim() };
     },
   };
 }
@@ -1832,16 +1260,13 @@ async function originRepo(files: Record<string, string>): Promise<{
   dir: string;
   base: string;
   head: string;
-  home: string;
   pawsHome: string;
   cleanup: () => Promise<void>;
 }> {
   const root = await mkdtemp(path.join(tmpdir(), "paws-closeout-"));
   const bare = path.join(root, "origin.git");
   const dir = path.join(root, "repo");
-  const home = path.join(root, "home");
   const pawsHome = path.join(root, "paws");
-  await mkdir(home);
   await mkdir(pawsHome);
   await exec("git", ["init", "--bare", "-b", "main", bare]);
   await exec("git", ["clone", bare, dir]);
@@ -1865,7 +1290,6 @@ async function originRepo(files: Record<string, string>): Promise<{
     dir,
     base,
     head: stdout.trim(),
-    home,
     pawsHome,
     cleanup: () => rm(root, { recursive: true, force: true }),
   };

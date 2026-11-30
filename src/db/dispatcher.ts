@@ -1,21 +1,27 @@
 import { journalCaught, journalItemId } from "../journal";
-import { sleep, type Clock } from "../core";
-import { type Db } from "./db";
+import { DEFAULT_LEASE_MS, sleep, type Clock } from "../core";
+import { type Db, type Q, type Steps } from "./db";
 import { type QueueObserver } from "./loop";
 import {
   claimOutboxHeadsSteps,
   coalesceOutbox,
   completeOutboxSteps,
+  currentOutboxIdsSteps,
   isOutboxCurrentSteps,
   onOutboxReady,
   retryOutbox,
   releaseOutboxLeaseSteps,
+  renewOutboxLeaseSteps,
   type OutboxRow,
 } from "./outbox";
 
 export const OUTBOX_IDLE_CLAIM_MS = 5_000;
 
-export type OutboxDeliveryContext = { signal: AbortSignal; isCurrent(): Promise<boolean> };
+export type OutboxDeliveryContext = {
+  signal: AbortSignal;
+  isCurrent(): Promise<boolean>;
+  isCurrentSteps?(q: Q): Steps<boolean>;
+};
 export type OutboxHandler = (
   message: OutboxRow,
   context: OutboxDeliveryContext,
@@ -38,16 +44,13 @@ export class OutboxDispatcher {
   private running: Promise<OutboxRow[]> | null = null;
   private again: Promise<OutboxRow[]> | null = null;
   private readonly active = new Map<number, { row: OutboxRow; controller: AbortController }>();
+  private readonly settlements = new Map<number, () => Promise<void>>();
   private readonly wakes = new Set<number>();
   private waker: (() => void) | null = null;
-  /** The async `Db` for converted code: `sqliteDb(db)` unless startup passes one. */
-  readonly store: Db;
-
   constructor(
-    readonly db: Db,
+    readonly store: Db,
     readonly clock: Clock,
     readonly options: {
-      store?: Db;
       workerId?: string;
       claims?: boolean;
       pollMs?: number;
@@ -56,9 +59,7 @@ export class OutboxDispatcher {
       progressIntervalMs?: number;
       observe?: QueueObserver;
     } = {},
-  ) {
-    this.store = options.store ?? db;
-  }
+  ) {}
 
   get pollMs(): number {
     return this.options.pollMs ?? OUTBOX_IDLE_CLAIM_MS;
@@ -101,11 +102,16 @@ export class OutboxDispatcher {
   }
 
   private async claim(): Promise<OutboxRow[]> {
+    for (const settle of [...this.settlements.values()]) await settle();
     if ((this.handler === null && this.targets.size === 0) || this.options.claims === false)
       return [];
-    for (const { row, controller } of [...this.active.values()]) {
-      if (!(await this.store.run((q) => isOutboxCurrentSteps(q, row))))
-        controller.abort(new Error("Delivery superseded by a session fence."));
+    const active = [...this.active.values()];
+    if (active.length > 0) {
+      const rows = active.map(({ row }) => row);
+      const current = await this.store.run((q) => currentOutboxIdsSteps(q, rows));
+      for (const { row, controller } of active)
+        if (!current.has(row.id))
+          controller.abort(new Error("Delivery superseded by a session fence."));
     }
     const options = {
       blockedKeys: [...this.active.values()].flatMap(({ row }) =>
@@ -151,6 +157,7 @@ export class OutboxDispatcher {
     }
     stopWake();
     await this.idle();
+    for (const settle of [...this.settlements.values()]) await settle();
   }
 
   private wake(at: number): void {
@@ -186,33 +193,58 @@ export class OutboxDispatcher {
     if (handler === null) return;
     const startedAt = this.clock.now();
     let outcome = "superseded";
+    let failure: { error: unknown } | null = null;
     try {
       const claimed = message;
-      if (!(await this.store.run((q) => isOutboxCurrentSteps(q, claimed)))) return;
-      const options = { now: this.clock.now(), thoughts: Boolean(this.options.progressIntervalMs) };
-      message = await coalesceOutbox(this.store, claimed, options);
-      const delivered = message;
-      await handler(delivered, {
-        signal: controller.signal,
-        isCurrent: () => this.store.run((q) => isOutboxCurrentSteps(q, delivered)),
-      });
-      const now = this.clock.now();
-      await this.store.transaction((q) => completeOutboxSteps(q, delivered, now));
-      outcome = "delivered";
+      if (await this.store.run((q) => isOutboxCurrentSteps(q, claimed))) {
+        const options = {
+          now: this.clock.now(),
+          thoughts: Boolean(this.options.progressIntervalMs),
+        };
+        message = await coalesceOutbox(this.store, claimed, options);
+        const delivered = message;
+        await handler(delivered, {
+          signal: controller.signal,
+          isCurrent: () => this.store.run((q) => isOutboxCurrentSteps(q, delivered)),
+          isCurrentSteps: (q) => isOutboxCurrentSteps(q, delivered),
+        });
+        outcome = "delivered";
+      }
     } catch (error) {
       outcome = "failed";
-      journalCaught(error, "dispatcher.deliver.isOutboxCurrent", journalItemId(message.payload));
-      await retryOutbox(this.store, message, error, {
-        now: this.clock.now(),
-        baseMs: this.options.backoffBaseMs,
-      });
-    } finally {
-      const labels = { kind: kindOf(message), outcome };
-      this.options.observe?.("outbox.deliver", labels, this.clock.now() - startedAt);
-      const released = message;
-      await this.store.run((q) => releaseOutboxLeaseSteps(q, released));
-      this.active.delete(message.id);
-      this.wake(0);
+      failure = { error };
+      journalCaught(error, "dispatcher.deliver", journalItemId(message.payload));
     }
+    const labels = { kind: kindOf(message), outcome };
+    this.options.observe?.("outbox.deliver", labels, this.clock.now() - startedAt);
+    const settled = message;
+    const settle = async (): Promise<void> => {
+      try {
+        const now = this.clock.now();
+        if (outcome === "delivered")
+          await this.store.transaction((q) => completeOutboxSteps(q, settled, now));
+        if (failure !== null)
+          await retryOutbox(this.store, settled, failure.error, {
+            now,
+            baseMs: this.options.backoffBaseMs,
+          });
+        if (outcome !== "delivered")
+          await this.store.run((q) => releaseOutboxLeaseSteps(q, settled));
+      } catch (error) {
+        journalCaught(error, "dispatcher.deliver.settle", journalItemId(settled.payload));
+        this.settlements.set(settled.id, settle);
+        const until = this.clock.now() + DEFAULT_LEASE_MS;
+        await this.store
+          .run((q) => renewOutboxLeaseSteps(q, settled, until))
+          .catch((renewal: unknown) =>
+            journalCaught(renewal, "dispatcher.deliver.renewLease", journalItemId(settled.payload)),
+          );
+        return;
+      }
+      this.settlements.delete(settled.id);
+      this.active.delete(settled.id);
+      this.wake(0);
+    };
+    await settle();
   }
 }

@@ -38,6 +38,24 @@ export const run = pgTable(
   ],
 );
 
+/** The agent profiles, labels and candidate identity a run uses, readable by any instance. */
+export const runProfile = pgTable("run_profile", {
+  runId: text("run_id")
+    .primaryKey()
+    .references(() => run.id, { onDelete: "cascade" }),
+  snapshot: jsonb().notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+});
+
+/** The issue's profile labels read for one queue entry (the item's version) before admission. */
+export const admissionLabel = pgTable("admission_label", {
+  itemId: text("item_id")
+    .primaryKey()
+    .references(() => workItem.id, { onDelete: "cascade" }),
+  version: bigint({ mode: "number" }).notNull(),
+  labels: jsonb(),
+});
+
 export const taskRequest = pgTable("task_request", {
   taskKey: text("task_key").primaryKey(),
   classification: jsonb().notNull(),
@@ -352,7 +370,6 @@ export const workItem = pgTable(
     awakeMs: bigint("awake_ms", { mode: "number" }).default(0).notNull(),
     lastMonoMs: bigint("last_mono_ms", { mode: "number" }),
     turnCount: bigint("turn_count", { mode: "number" }).default(0).notNull(),
-    maxTurns: bigint("max_turns", { mode: "number" }).default(80).notNull(),
     maxAwakeMs: bigint("max_awake_ms", { mode: "number" }).default(2700000).notNull(),
     cancelRequested: bigint("cancel_requested", { mode: "number" }).default(0).notNull(),
     sessionKey: text("session_key"),
@@ -468,6 +485,8 @@ export const itemHold = pgTable(
     blockers: jsonb().notNull(),
     files: jsonb().default([]).notNull(),
     overlapSince: bigint("overlap_since", { mode: "number" }),
+    pinnedRunnerId: text("pinned_runner_id"),
+    pinnedSince: bigint("pinned_since", { mode: "number" }),
   },
   () => [
     check(

@@ -1,3 +1,4 @@
+import { JsonBodyError, jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   auditWorkspaceAccessSteps,
   latestModelCatalogSteps,
@@ -21,6 +22,13 @@ const fixSlotsInput = z.strictObject({
   fixSlots: z.number().int().min(0),
 });
 
+const SETTINGS_BODY_ERRORS: Record<JsonBodyError["reason"], string> = {
+  type: "Use a JSON request.",
+  missing: "Runner settings are required.",
+  length: "Runner settings are too large.",
+  size: "Runner settings are too large.",
+};
+
 /** Why placement ranked the runner first, in the words the runner list shows. */
 const PREFERRED_BECAUSE: Record<string, string> = {
   session_restore: "can continue the agent's session",
@@ -30,8 +38,6 @@ const PREFERRED_BECAUSE: Record<string, string> = {
 export function createRunnerPlacementBrowser(options: { store: Db; now?: () => number }) {
   const { store } = options;
   const now = options.now ?? Date.now;
-  const json = (value: unknown, status = 200) =>
-    Response.json(value, { status, headers: { "cache-control": "no-store" } });
   function* memberSteps(q: Q, principal: WorkspacePrincipal) {
     const current = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
     if (!workspaceMemberUsable(current)) throw new Error("Workspace access is unavailable.");
@@ -49,27 +55,9 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
     return labelModels(entries).find((entry) => entry.id === model)!.name;
   }
   async function body(request: Request) {
-    if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
-      throw new Error("Use a JSON request.");
-    const reader = request.body?.getReader();
-    if (!reader) throw new Error("Runner settings are required.");
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      for (;;) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        size += chunk.value.byteLength;
-        if (size > 4096) {
-          await reader.cancel();
-          throw new Error("Runner settings are too large.");
-        }
-        chunks.push(chunk.value);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return readBoundedJson(request, 4096).catch((error: unknown) => {
+      throw error instanceof JsonBodyError ? new Error(SETTINGS_BODY_ERRORS[error.reason]) : error;
+    });
   }
   return async function browser(
     request: Request,
@@ -82,7 +70,7 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
     try {
       const current = await store.run((q) => memberSteps(q, principal));
       if (path === "/api/runners/usage") {
-        if (request.method !== "GET") return json({ error: "Use GET." }, 405);
+        if (request.method !== "GET") return jsonResponse({ error: "Use GET." }, 405);
         const all = isWorkspaceAdmin(current.role);
         const host = new URL(request.url).searchParams.get("runner") ?? "";
         const rows = await store.run((q) =>
@@ -103,10 +91,10 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
               ? (PREFERRED_BECAUSE[row.placementReason] ?? null)
               : null,
           });
-        return json({ usage });
+        return jsonResponse({ usage });
       }
       if (fix) {
-        if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+        if (request.method !== "POST") return jsonResponse({ error: "Use POST." }, 405);
         const runnerId = fix[1]!;
         const input = fixSlotsInput.parse(await body(request));
         const saved = await store.transaction(function* (q) {
@@ -130,8 +118,9 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
           });
           return null;
         });
-        if (saved !== null) return json({ error: `Choose between 0 and ${saved} fix slots.` }, 400);
-        return json({ ok: true });
+        if (saved !== null)
+          return jsonResponse({ error: `Choose between 0 and ${saved} fix slots.` }, 400);
+        return jsonResponse({ ok: true });
       }
       const runnerId = match![1]!;
       function* runnerSteps(q: Q) {
@@ -141,23 +130,23 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
       }
       const identity = await store.run(runnerSteps);
       if (request.method === "GET")
-        return json({
+        return jsonResponse({
           ownerUserId: identity.ownerId,
           fixSlots: (await store.run((q) => runnerFixSlotsSteps(q, runnerId)))!.fixSlots,
         });
-      if (request.method !== "POST") return json({ error: "Use GET or POST." }, 405);
+      if (request.method !== "POST") return jsonResponse({ error: "Use GET or POST." }, 405);
       policyInput.parse(await body(request));
-      return json({ ok: true });
+      return jsonResponse({ ok: true });
     } catch (error) {
       journalCaught(error, "browser.createRunnerPlacementBrowser.member", null);
       if (error instanceof z.ZodError || error instanceof SyntaxError)
-        return json(
+        return jsonResponse(
           {
             error: fix ? "Choose a valid number of fix slots." : "Choose a valid setting.",
           },
           400,
         );
-      return json(
+      return jsonResponse(
         { error: error instanceof Error ? error.message : "Runner settings are unavailable." },
         403,
       );

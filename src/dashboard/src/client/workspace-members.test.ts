@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { settingsPageShown } from "./settings-loads";
-import { initializeWorkspaceMembers, type WorkspaceMemberRow } from "./workspace-members";
+import { unmountReactRoots } from "./react-roots";
+import {
+  initializeWorkspaceMembers,
+  type MemberFilter,
+  type WorkspaceMemberRow,
+} from "./workspace-members";
 
 const realFetch = globalThis.fetch;
 const DOM_GLOBALS = [
@@ -71,7 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
@@ -138,14 +143,20 @@ test("the filter shows all, active or revoked members", async () => {
   const root = await open();
   const shown = () =>
     [...root.querySelectorAll("tbody tr")].map((tr) => tr.getAttribute("data-member"));
+  const button = (filter: MemberFilter) =>
+    root.querySelector<HTMLButtonElement>(`[data-member-filter="${filter}"]`)!;
+  const pressedLook = button("all").className;
   expect(shown()).toEqual(["ada", "bo", "cy", "di"]);
-  click(root.querySelector('[data-member-filter="active"]')!);
+  click(button("active"));
   expect(shown()).toEqual(["ada", "bo"]);
-  click(root.querySelector('[data-member-filter="revoked"]')!);
+  button("revoked").focus();
+  click(button("revoked"));
   expect(shown()).toEqual(["cy"]);
-  expect(root.querySelector('[data-member-filter="revoked"]')!.getAttribute("aria-pressed")).toBe(
-    "true",
-  );
+  expect(button("revoked").getAttribute("aria-pressed")).toBe("true");
+  expect(button("all").getAttribute("aria-pressed")).toBe("false");
+  expect(button("revoked").className).toBe(pressedLook);
+  expect(button("all").className).not.toBe(pressedLook);
+  expect(window.document.activeElement as unknown).toBe(button("revoked"));
 });
 
 test("a role change puts the new role with the CSRF token", async () => {

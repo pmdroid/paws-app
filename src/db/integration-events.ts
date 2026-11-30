@@ -69,10 +69,6 @@ export function* githubDeliveryRecordedSteps(q: Q, deliveryId: string) {
   return row !== undefined;
 }
 
-export async function githubDeliveryRecorded(store: Db, deliveryId: string): Promise<boolean> {
-  return store.run((q) => githubDeliveryRecordedSteps(q, deliveryId));
-}
-
 function deliveryPull(payload?: string): { repository: string | null; pullNumber: number | null } {
   try {
     const body = JSON.parse(payload ?? "null");

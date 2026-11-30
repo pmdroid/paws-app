@@ -39,7 +39,7 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
-import { isBlockerSatisfied } from "../core";
+import { isBlockerSatisfied, ulid } from "../core";
 import type {
   AcceptedLinearEvent,
   DependencyEdge,
@@ -51,7 +51,6 @@ import type {
 } from "../linear";
 import type { IntakeResult } from "./intake";
 import { orderByBlocks } from "./order";
-import { ulid } from "./ulid";
 import { parentSummaryMessage, type SummaryIssue, type SummarySubIssue } from "./parent-summary";
 import { dashboardUrl } from "../dashboard-links";
 
@@ -188,13 +187,14 @@ export function createParentDelegations(input: {
     yield* setParentSubIssueDelegationSteps(q, sessionId, result.delegation.id);
   }
   function* blockerSatisfiedSteps(q: Q, parent: Parent, blockerId: string): Steps<boolean> {
+    const delivered = yield* deliveredLinearIssueStateSteps(q, parent.organizationId, blockerId);
+    if (delivered?.stateType === "canceled") return true;
     const items = yield* listIssueBlockerItemsSteps(q, parent.workspaceId, blockerId);
     if (items.length > 0) {
       const active = items.filter((item) => !item.cancelRequested);
       const item = (active.length > 0 ? active : items).at(-1)!;
       return !item.cancelRequested && isBlockerSatisfied(item);
     }
-    const delivered = yield* deliveredLinearIssueStateSteps(q, parent.organizationId, blockerId);
     if (delivered?.stateType) return delivered.stateType === "completed";
     return !(yield* parentSubIssueActiveSteps(q, parent.workspaceId, blockerId));
   }

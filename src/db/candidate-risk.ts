@@ -1,7 +1,6 @@
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { RiskClassification, RiskMatch, RiskTier } from "../core";
 import { type Q, type Db } from "./db";
-import { jsonValue, parsedJson } from "./json-text";
 import type { candidateRisk } from "./schema-pg";
 
 /**
@@ -25,13 +24,13 @@ export function* saveCandidateRiskSteps(
   const values = {
     baseSha: risk.base,
     tier: risk.tier,
-    paths: jsonValue(q, risk.paths),
-    matches: risk.matches === undefined ? null : jsonValue(q, risk.matches),
+    paths: risk.paths,
+    matches: risk.matches === undefined ? null : risk.matches,
     classifiedAt: risk.classifiedAt,
     ...(risk.changedPaths === undefined
       ? {}
       : {
-          changedPaths: jsonValue(q, [...new Set(risk.changedPaths)].sort()),
+          changedPaths: [...new Set(risk.changedPaths)].sort(),
           recordedAt: risk.recordedAt ?? risk.classifiedAt,
         }),
   };
@@ -114,8 +113,8 @@ function fromRow(q: Q, row: Row): CandidateRisk {
     head: row.headSha,
     base: row.baseSha,
     tier: row.tier as RiskTier,
-    paths: parsedJson<string[]>(q, row.paths),
+    paths: row.paths as string[],
     classifiedAt: row.classifiedAt,
-    ...(row.matches === null ? {} : { matches: parsedJson<RiskMatch[]>(q, row.matches) }),
+    ...(row.matches === null ? {} : { matches: row.matches as RiskMatch[] }),
   };
 }

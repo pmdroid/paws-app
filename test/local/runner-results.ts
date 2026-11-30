@@ -52,7 +52,6 @@ export async function probeRunnerResults(root: string, observe: Observe) {
     const control = createRunnerControl({
       store: db,
       authority,
-      certificateRoot: authorityRoot,
       disconnect() {},
     });
     const client = await createRunnerKey(join(root, "client"));

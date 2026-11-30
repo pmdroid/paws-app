@@ -20,10 +20,8 @@ export const outbox = pgTable(
     target: text().notNull(),
     op: text().notNull(),
     orderingKey: text("ordering_key"),
-    critical: bigint({ mode: "number" }).default(1).notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
     payload: jsonb().notNull(),
-    ephemeral: bigint({ mode: "number" }).default(0).notNull(),
     priority: bigint({ mode: "number" }).default(5).notNull(),
     notBefore: bigint("not_before", { mode: "number" }).default(0).notNull(),
     attempts: bigint({ mode: "number" }).default(0).notNull(),
@@ -52,7 +50,7 @@ export const outbox = pgTable(
     index("outbox_terminal_lookup")
       .on(table.target, table.orderingKey, table.deliveryGeneration, table.priority)
       .where(sql`delivery_kind IN ('terminal', 'stop') AND status IN ('pending', 'sent')`),
-    check("outbox_check_1", sql`target IN ('linear', 'slack', 'github', 'sandbox')`),
+    check("outbox_check_1", sql`target IN ('linear', 'slack', 'github')`),
     check("outbox_check_3", sql`status IN ('pending', 'sent', 'dead', 'dropped')`),
     check(
       "outbox_check_4",

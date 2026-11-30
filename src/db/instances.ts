@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, isNull, max } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export const INSTANCE_HEARTBEAT_MS = 10_000;
 export const INSTANCE_DEAD_MS = 60_000;
@@ -139,14 +139,6 @@ export function* ownerGoneSteps(q: Q, self: string, now: number) {
   return (owner: string) => owner !== self && !live.has(owner);
 }
 
-export async function ownerGone(
-  store: Db,
-  self: string,
-  now: number,
-): Promise<(owner: string) => boolean> {
-  return store.run((q) => ownerGoneSteps(q, self, now));
-}
-
 function processRuns(pid: number): boolean {
   if (pid === process.pid) return false;
   try {
@@ -160,12 +152,4 @@ function processRuns(pid: number): boolean {
 export function* jobInstanceElsewhereSteps(q: Q, selfId: string | undefined, now: number) {
   const live = yield* liveInstancesSteps(q, now);
   return live.some((entry) => entry.id !== selfId && roleRunsJobs(entry.role));
-}
-
-export async function jobInstanceElsewhere(
-  store: Db,
-  selfId: string | undefined,
-  now: number,
-): Promise<boolean> {
-  return store.run((q) => jobInstanceElsewhereSteps(q, selfId, now));
 }

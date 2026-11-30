@@ -5,14 +5,12 @@ import path from "node:path";
 import { ZodError } from "zod";
 import { isTransient, isTransientGitError, RunnerCommandRejectedError } from "../core";
 import { applyBypasses, bypassSummary, type CloseoutBypass } from "./bypass";
-import type { FixRequest, FixRunner } from "./fixer";
 import { appendDecisionHistory, writeVerdictReport, type VerdictRecorder } from "./report";
 import type { CodexReviewer } from "./reviewer";
 import { summarizeReviewRounds, type ReviewRounds } from "./rounds";
 import { formatEvidenceSummary, formatFixFeedback } from "./summary";
 import {
   CLOSEOUT_GATE,
-  MAX_FIX_ATTEMPTS,
   type CandidateIdentity,
   type CloseoutItem,
   type CloseoutMirror,
@@ -28,9 +26,7 @@ import { isSha, readHead, readRef } from "./worktree";
 import {
   addReview,
   credentialSecrets,
-  fixAttemptLimit,
   fixesLeft as readFixesLeft,
-  policyFixBudget,
   preExistingFindings,
   retryBaseline as readRetryBaseline,
   reviewRecordsSince,
@@ -50,7 +46,7 @@ import {
   type DecisionDocument as SpecDecision,
   type EvidenceApproval,
   type PublishedEvidence,
-  type CiResult,
+  type CiSource,
   type TurnPass,
   type CarriedPass,
   type SinceRun,
@@ -66,8 +62,6 @@ export type EvaluateInput = {
   head: string;
   candidate: CandidateIdentity;
   reviewer: CodexReviewer;
-  /** Home for `~/.agents/closeout.yaml` when origin/main has no entry. */
-  home?: string;
   policyRoot?: string;
   /** `~/.paws` for the detached command worktree. */
   pawsHome?: string;
@@ -81,7 +75,7 @@ export type EvaluateInput = {
   /** Visual reviews of those files, read again for each evaluation. */
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
   /** Command checks taken from green CI at `head` instead of running. */
-  fromCi?: readonly CiResult[];
+  fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   carried?: readonly CarriedPass[];
   since?: SinceRun;
@@ -111,13 +105,10 @@ export type GateInput = {
   head?: string;
   candidate: CandidateIdentity;
   reviewer: CodexReviewer;
-  fixer: FixRunner;
   recorder?: VerdictRecorder;
   reportDir?: string;
-  home?: string;
   policyRoot?: string;
   pawsHome?: string;
-  maxFixAttempts?: number;
   progress?: CloseoutProgress;
   commandRunner?: CloseoutCommandPort;
   retryBaseline?: readonly string[];
@@ -125,8 +116,8 @@ export type GateInput = {
   reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
-  /** Command checks taken from green CI at the first head. A fixed head runs them again. */
-  fromCi?: readonly CiResult[];
+  /** Command checks taken from green CI at `head` instead of running. */
+  fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   carried?: readonly CarriedPass[];
   since?: SinceRun;
@@ -252,7 +243,6 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       task: input.taskId,
       candidate: input.candidate,
       evidenceDir,
-      ...(input.home !== undefined ? { home: input.home } : {}),
       ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
@@ -289,10 +279,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   if (unreadable) return unreadable;
   const reviewed = early?.gaps ?? [];
   const gaps = reviewGaps(first).filter((item) => !reviewed.some((entry) => entry.id === item.id));
-  if (
-    (gaps.length === 0 && reviewed.length === 0) ||
-    gaps.some((item) => first.items.find((entry) => entry.id === item.id)?.state === "exhausted")
-  ) {
+  if (gaps.length === 0 && reviewed.length === 0) {
     await publishReviews(input, first, reviewFindings, reviewAttempts, metrics);
     return finish(first, input.base, input.head, reviewFindings);
   }
@@ -322,7 +309,6 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       task: input.taskId,
       candidate: input.candidate,
       evidenceDir,
-      ...(input.home !== undefined ? { home: input.home } : {}),
       ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
@@ -360,25 +346,10 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
 }
 
 /**
- * Run the gate. A rejection is handed to {@link FixRunner} at most
- * {@link MAX_FIX_ATTEMPTS} times. A requirement the spec marks `exhausted`
- * stops the loop and needs a person. Blocked, invalid, and exhausted
- * results do not merge.
+ * Run the gate once. A rejection ends `exhausted` with the handoff: the host restarts the item.
+ * Blocked, invalid, and exhausted results do not merge.
  */
 export async function runCloseoutGate(input: GateInput): Promise<GateResult> {
-  let maxFixAttempts = input.maxFixAttempts;
-  if (maxFixAttempts !== undefined && (!Number.isInteger(maxFixAttempts) || maxFixAttempts < 0)) {
-    return finalResult(
-      input,
-      "invalid",
-      0,
-      0,
-      input.head ?? "",
-      null,
-      "maxFixAttempts must be a non-negative integer",
-    );
-  }
-
   let head = input.head;
   if (!head) {
     try {
@@ -390,107 +361,17 @@ export async function runCloseoutGate(input: GateInput): Promise<GateResult> {
     }
   }
 
-  let fixAttempts = 0;
-  let evaluations = 0;
-  const firstHead = head;
-
-  for (;;) {
-    evaluations += 1;
-    const evaluation = await evaluateCandidate({
-      ...input,
-      head,
-      ...(head === firstHead
-        ? {}
-        : {
-            fromCi: undefined,
-            fromTurn: undefined,
-            carried: undefined,
-            since: undefined,
-          }),
+  const evaluation = await evaluateCandidate({ ...input, head });
+  if (input.reportDir) {
+    await appendDecisionHistory(input.reportDir, {
+      evaluation: 1,
+      exitCode: evaluation.exitCode,
+      decision: evaluation.decision,
+      ...(evaluation.error ? { error: evaluation.error } : {}),
     });
-    if (input.reportDir) {
-      await appendDecisionHistory(input.reportDir, {
-        evaluation: evaluations,
-        exitCode: evaluation.exitCode,
-        decision: evaluation.decision,
-        ...(evaluation.error ? { error: evaluation.error } : {}),
-      });
-    }
-
-    if (evaluation.outcome === "accepted") {
-      return finalResult(input, "accepted", fixAttempts, evaluations, head, evaluation);
-    }
-    if (evaluation.outcome === "exhausted") {
-      return finalResult(input, "exhausted", fixAttempts, evaluations, head, evaluation);
-    }
-    if (evaluation.outcome === "blocked" || evaluation.outcome === "invalid") {
-      return finalResult(input, evaluation.outcome, fixAttempts, evaluations, head, evaluation);
-    }
-
-    maxFixAttempts ??=
-      (await policyFixBudget(decisionRepo(input), input.home, input.policyRoot)) ??
-      MAX_FIX_ATTEMPTS;
-    if (fixAttempts >= maxFixAttempts) {
-      return finalResult(input, "exhausted", fixAttempts, evaluations, head, evaluation);
-    }
-    // A rule set to approve waits for a person; it is not the agent's to fix and uses no attempt.
-    const held = await heldRules(input, evaluation);
-    if (
-      held.size > 0 &&
-      (evaluation.decision?.items ?? []).every(
-        (item) =>
-          item.state !== "failed" || held.has(item.id) || waivedIds(evaluation).has(item.id),
-      )
-    )
-      return finalResult(input, "exhausted", fixAttempts, evaluations, head, evaluation);
-    // Failed fixes retry without a new evaluation, so every retry answers the same findings.
-    const left = await fixesLeft(input, head, evaluation.decision);
-    const first = fixAttempts + 1;
-
-    const feedback = await repairFeedback(input, evaluation, (id) => !held.has(id));
-    const failures: string[] = [];
-    let lastThrown: string | undefined;
-    let fixed: string | undefined;
-    while (fixed === undefined) {
-      if (fixAttempts >= maxFixAttempts) {
-        return finalResult(
-          input,
-          "exhausted",
-          fixAttempts,
-          evaluations,
-          head,
-          evaluation,
-          failures.join("\n"),
-        );
-      }
-      fixAttempts += 1;
-      const outcome = await attemptFix(input, {
-        worktree: input.worktree,
-        taskId: input.taskId,
-        fixAttempt: fixAttempts,
-        maxFixAttempts: fixAttemptLimit(maxFixAttempts, first, left),
-        base: input.base,
-        head,
-        items: evaluation.decision?.items ?? [],
-        reviewFindings: evaluation.reviewFindings,
-        summary: [feedback, ...failures].join("\n\n"),
-      });
-      if ("head" in outcome) fixed = outcome.head;
-      else if (outcome.final || (outcome.thrown && outcome.reason === lastThrown))
-        return finalResult(
-          input,
-          "fix_failed",
-          fixAttempts,
-          evaluations,
-          outcome.at ?? head,
-          evaluation,
-          outcome.reason,
-        );
-      else failures.push(`Fix attempt ${fixAttempts} failed: ${outcome.reason}`);
-      lastThrown = "thrown" in outcome && outcome.thrown ? outcome.reason : undefined;
-    }
-    head = fixed;
   }
+  const outcome: GateOutcome = evaluation.outcome === "rejected" ? "exhausted" : evaluation.outcome;
+  return finalResult(input, outcome, 0, 1, head, evaluation);
 }
 
 /**
@@ -538,7 +419,6 @@ async function decideRecorded(input: EvaluateInput): Promise<Evaluation> {
       task: input.taskId,
       candidate: input.candidate,
       evidenceDir: evidencePath(input.taskId, input.pawsHome),
-      ...(input.home !== undefined ? { home: input.home } : {}),
       ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
@@ -574,7 +454,7 @@ async function loadReviewFindings(
     records = await reviewRecordsSince(evidenceDir, []);
   } catch (error) {
     journalCaught(error, "run.reviewOutputUnreadable", input.taskId);
-    const required = await reviewRequirements(decisionRepo(input), input.home, input.policyRoot);
+    const required = await reviewRequirements(decisionRepo(input), input.policyRoot);
     const setAside = required.ok
       ? await setAsideUnreadableReviews(
           evidenceDir,
@@ -620,47 +500,6 @@ async function loadReviewFindings(
     reviewAttempts.set(item.id, record.attempt);
   }
   return null;
-}
-
-async function attemptFix(
-  input: GateInput,
-  request: FixRequest,
-): Promise<{ head: string } | { reason: string; final: boolean; at?: string; thrown?: boolean }> {
-  let fix;
-  try {
-    fix = await input.fixer.applyFix(request);
-  } catch (error) {
-    journalCaught(
-      error,
-      "run.attemptFix.applyFix",
-      input.taskId,
-      "cancellation may interrupt work",
-    );
-    return {
-      reason: error instanceof Error ? error.message : String(error),
-      final: error instanceof Error && error.name === "AbortError",
-      thrown: true,
-    };
-  }
-  if (!fix.ok) return { reason: fix.reason, final: fix.reason === "fix cancelled" };
-  let actual: string;
-  try {
-    actual = await currentHead(input);
-  } catch (error) {
-    journalCaught(error, "run.attemptFix.readHead", input.taskId);
-    return { reason: error instanceof Error ? error.message : String(error), final: true };
-  }
-  if (fix.head !== actual)
-    return { reason: "fix did not move HEAD to a new commit", final: true, at: actual };
-  if (fix.head === request.head && !evidenceOnly(request.items))
-    return { reason: "fix did not move HEAD to a new commit", final: false };
-  return { head: fix.head };
-}
-
-/** Publishing a screenshot or video needs no new commit. */
-export function evidenceOnly(items: readonly CloseoutItem[]): boolean {
-  const failed = items.filter((item) => item.state === "failed");
-  return failed.length > 0 && failed.every((item) => item.kind === "evidence");
 }
 
 async function pullRequestOf(input: EvaluateInput): Promise<{ pullRequest?: PullRequestDraft }> {
@@ -767,7 +606,7 @@ async function heldRules(input: GateInput, evaluation: Evaluation): Promise<Map<
   if (failed.length === 0) return new Map();
   let rules;
   try {
-    rules = await approvalRules(decisionRepo(input), input.home, input.policyRoot);
+    rules = await approvalRules(decisionRepo(input), input.policyRoot);
   } catch (error) {
     journalCaught(error, "run.heldRules.approvalRules", input.taskId);
     return new Map();
@@ -855,7 +694,7 @@ async function startParallelReviews(
   reviewAttempts: Map<string, number>,
   metrics: ReviewMetrics,
 ): Promise<{ gaps: CloseoutItem[]; done: Promise<Evaluation | null> } | undefined> {
-  const required = await reviewRequirements(decisionRepo(input), input.home, input.policyRoot);
+  const required = await reviewRequirements(decisionRepo(input), input.policyRoot);
   if (!required.ok) return undefined;
   const parallel = new Set(required.items.filter((item) => item.parallel).map((item) => item.id));
   if (parallel.size === 0) return undefined;
@@ -871,7 +710,6 @@ async function startParallelReviews(
         task: input.taskId,
         candidate: input.candidate,
         evidenceDir,
-        ...(input.home !== undefined ? { home: input.home } : {}),
         ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
         ...(await publishedOf(input)),
@@ -977,7 +815,6 @@ async function addReviewEvidence(
         itemId: item.id,
         candidate: input.candidate,
         evidenceDir,
-        ...(input.home !== undefined ? { home: input.home } : {}),
         ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
         reviewer: {
@@ -1053,7 +890,6 @@ async function addReviewEvidence(
           task: input.taskId,
           candidate: input.candidate,
           evidenceDir,
-          ...(input.home !== undefined ? { home: input.home } : {}),
           ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
           ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
           ...(await publishedOf(input)),
@@ -1150,7 +986,7 @@ async function publishReviews(
   metrics: ReviewMetrics,
 ): Promise<void> {
   const identity = progressIdentity(input.taskId, decision);
-  const required = await reviewRequirements(decisionRepo(input), input.home, input.policyRoot);
+  const required = await reviewRequirements(decisionRepo(input), input.policyRoot);
   const failOn = new Map(required.ok ? required.items.map((item) => [item.id, item.failOn]) : []);
   for (const item of decision.items) {
     if (item.kind !== "review") continue;
@@ -1360,7 +1196,6 @@ async function fixesLeft(
         task: input.taskId,
         candidate: input.candidate,
         evidenceDir: evidencePath(input.taskId, input.pawsHome),
-        ...(input.home !== undefined ? { home: input.home } : {}),
         ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       },
@@ -1447,7 +1282,7 @@ async function finalResult(
       ? await heldRules(input, evaluation)
       : new Map<string, string>();
   const handoff =
-    input.maxFixAttempts === 0 && evaluation?.decision?.decision === "rejected"
+    evaluation?.decision?.decision === "rejected"
       ? await repairFeedback(input, evaluation, (id) => !held.has(id))
       : undefined;
   const approvals = evaluation && held.size > 0 ? await ruleApprovals(input, evaluation, held) : [];

@@ -94,6 +94,39 @@ export async function runTestCheck<R extends TestExecuted>(input: {
   }
 }
 
+export async function planTestSelection(
+  input: Pick<TestContext, "item" | "cwd" | "base" | "head" | "env">,
+): Promise<TestSelection | null> {
+  const { cwd, base, head, env } = input;
+  try {
+    const plan = await adapterFor(input.item.select.runner).plan({
+      ...input,
+      reportDir: tmpdir(),
+      deadline: Date.now() + input.item.timeoutSeconds * 1000,
+      changes: () => testChanges(cwd, base, head, env),
+      readAtBase: (path) => readAt(cwd, base, path, env),
+      readAtHead: (path) => readAt(cwd, head, path, env),
+      snapshot: (commit, read) => snapshotAt(cwd, commit, env, read),
+    });
+    return plan.problem === undefined ? plan.selection : null;
+  } catch (error) {
+    journalCaught(error, "tests.planTestSelection", input.item.id);
+    return null;
+  }
+}
+
+const BROAD_TEST_FILES = 120;
+
+export async function broadTestSelection(
+  input: Pick<TestContext, "item" | "cwd" | "base" | "head" | "env">,
+): Promise<{ broad: boolean; selection: string } | null> {
+  const selection = await planTestSelection(input);
+  if (!selection) return null;
+  if (selection.mode === "full") return { broad: true, selection: "full/0" };
+  const count = Math.max(selection.targets.length, selection.affected ?? 0);
+  return { broad: count > BROAD_TEST_FILES, selection: `selected/${count}` };
+}
+
 async function planOf(adapter: TestAdapter, context: TestContext): Promise<TestPlan> {
   try {
     return await adapter.plan(context);

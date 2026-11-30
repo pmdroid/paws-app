@@ -14,11 +14,13 @@ import {
   markSkillRemoved,
   putWorkspaceUser,
   saveSkill,
+  type Q,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
-import { createRunnerHostSampler } from "../src/runner-daemon";
+import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-daemon";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { miseVersionFromOutput, releaseVersionFromPath } from "../src/runner-protocol";
+import { filesystemAlmostFull } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
   issueWorkspaceBootstrap,
@@ -26,7 +28,7 @@ import {
   workspaceTokenHash,
   type WorkspacePrincipal,
 } from "../src/workspace";
-import { json, seed } from "./pglite-fixtures";
+import { insertWorkItem, json, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const roots: string[] = [];
@@ -72,7 +74,6 @@ async function fixture() {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
     now: () => now,
     serverVersion: "2.3.4",
@@ -95,7 +96,7 @@ async function fixture() {
   });
   const skillsRoot = join(root, "skills");
   const http = createRunnerWorkHttp(work, { skillsRoot });
-  const browser = createRunnerHttp(control);
+  const browser = createRunnerHttp(control, { latestRunnerVersion: async () => "2.4.0" });
   return {
     db,
     runnerId,
@@ -125,8 +126,10 @@ async function fixture() {
           agentUser?: string | null;
           unhealthy?: string | null;
           idle: boolean;
+          pinned: number;
         }[];
         serverVersion: string | null;
+        latestRunnerVersion: string | null;
       },
     advance(ms: number) {
       now += ms;
@@ -156,6 +159,7 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect((await runner.heartbeat({ ...sample, capacity: 2 }))!.status).toBe(200);
   const listed = await runner.list();
   expect(listed.serverVersion).toBe("2.3.4");
+  expect(listed.latestRunnerVersion).toBe("2.4.0");
   expect(listed.runners).toHaveLength(1);
   expect(listed.runners[0]).toMatchObject({
     id: runner.runnerId,
@@ -197,6 +201,37 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: "2026.10.18" }]);
   expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: null }]);
+  const upgradingTo = () =>
+    runner.db.run((q) =>
+      q.one(q.orm.select({ to: q.t.runnerHostStatus.upgradingTo }).from(q.t.runnerHostStatus)),
+    );
+  const upgrade = { runnerVersion: "1.4.0", upgradingTo: "1.4.1" };
+  expect((await runner.heartbeat(upgrade))!.status).toBe(200);
+  expect(await upgradingTo()).toEqual({ to: "1.4.1" });
+  expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
+  expect(await upgradingTo()).toEqual({ to: null });
+});
+
+test("the runner list counts the queued items pinned to each runner", async () => {
+  const runner = await fixture();
+  expect((await runner.heartbeat(sample))!.status).toBe(200);
+  expect((await runner.list()).runners[0]!.pinned).toBe(0);
+  for (const id of ["PAS-1", "PAS-2", "PAS-3"]) await insertWorkItem(runner.db, id);
+  const hold = (itemId: string, pinnedRunnerId: string | null) => (q: Q) =>
+    q.orm.insert(q.t.itemHold).values({
+      itemId,
+      reason: "slot",
+      blockers: json(runner.db, []),
+      pinnedRunnerId,
+      pinnedSince: pinnedRunnerId === null ? null : runner.now(),
+    });
+  await seed(
+    runner.db,
+    hold("PAS-1", runner.runnerId),
+    hold("PAS-2", runner.runnerId),
+    hold("PAS-3", null),
+  );
+  expect((await runner.list()).runners[0]!.pinned).toBe(2);
 });
 
 test("the runner list says who a runner starts agents as", async () => {
@@ -398,6 +433,33 @@ test("the host sampler omits fields it cannot read", () => {
     executable: join(root, "missing"),
   });
   expect(sampleHost()).toEqual({});
+});
+
+test("each filesystem the agent writes to is reported once, named by its mount", () => {
+  const root = temporary();
+  const proc = join(root, "proc");
+  const work = join(root, "work");
+  mkdirSync(join(proc, "self"), { recursive: true });
+  mkdirSync(join(work, "tree"), { recursive: true });
+  writeFileSync(
+    join(proc, "self", "mountinfo"),
+    `22 1 8:1 / / rw - ext4 /dev/sda1 rw\n30 22 0:25 / ${work.replace(/ /g, "\\040")} rw - tmpfs tmpfs rw\n`,
+  );
+  const filesystems = sampleRunnerFilesystems(
+    [work, join(work, "tree"), join(root, "missing"), root],
+    proc,
+  );
+  expect(filesystems.map((filesystem) => filesystem.mount)).toEqual([work, "/"]);
+  expect(filesystems[0]!.totalBytes).toBeGreaterThan(0);
+});
+
+test("a filesystem is almost full below 5% free bytes or inodes", () => {
+  const disk = { mount: "/work", totalBytes: 100 * 1024 ** 3, totalInodes: 1000 };
+  const full = (freeGib: number, freeInodes: number) =>
+    filesystemAlmostFull({ ...disk, freeBytes: freeGib * 1024 ** 3, freeInodes });
+  expect(full(10, 500)).toBeNull();
+  expect(full(4.5, 500)).toBe("/work almost full (4.5 GB free)");
+  expect(full(10, 40)).toBe("/work almost full (40 inodes free)");
 });
 
 test("release versions come only from a releases/<semver> path", () => {

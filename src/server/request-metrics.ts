@@ -18,7 +18,7 @@ const ROUTES = `
 /api/settings/github-access /api/settings/storage /api/settings/closeout-summary
 /api/settings/repository-descriptions /api/settings/issue-vm/members
 /api/settings/issue-vm/grants /api/settings/issue-vm/spend /api/settings/issue-vm/grants/:id
-/api/settings/runner-vm-keys
+/api/settings/runner-vm-keys /api/settings/linear-client/webhook-secret /api/settings/linear-client
 /api/settings/vm-providers /api/settings/vm-providers/check /api/settings/doctor
 /api/settings/storage/check /api/settings/telemetry /api/settings/telemetry/check
 /api/metrics /api/metrics/stages /api/alerts /api/settings/storage-usage /api/settings/storage-usage/refresh
@@ -49,7 +49,8 @@ const ROUTES = `
 /api/runner-enrollments /api/auth/session /api/auth/logout /api/workspaces /api/workspaces/select
 /api/workspaces/members /api/workspaces/repositories /api/workspaces/audit
 /api/workspaces/decisions /api/workspaces/github-attribution /api/workspaces/github-integration
-/api/workspaces/github-connect /api/workspaces/github-app /api/workspaces/github-setup /setup
+/api/workspaces/github-connect /api/workspaces/github-app
+/api/workspaces/github-app/webhook-secret /api/workspaces/github-setup /setup
 /auth/linear /auth/linear/callback /auth/linear/install/callback /auth/github-app/callback
 /auth/github-attribution/callback /oauth/slack/callback /oauth/slack/link /api/workspaces/slack
 /api/workspaces/slack/connect /api/workspaces/slack/adopt /api/workspaces/slack/link
@@ -85,14 +86,38 @@ export function routeName(path: string): string {
   return best?.pattern ?? "other";
 }
 
-async function responseBytes(response: Response): Promise<number> {
+function measured(response: Response, record: (bytes: number) => void): Response {
   const length = response.headers.get("content-length");
-  if (length !== null && Number.isFinite(Number(length))) return Number(length);
-  const body = response.clone().body;
-  if (body === null) return 0;
+  if (length !== null && Number.isFinite(Number(length))) {
+    record(Number(length));
+    return response;
+  }
+  if (response.body === null || [204, 205, 304].includes(response.status)) {
+    record(0);
+    return response;
+  }
+  const reader = response.body.getReader();
   let bytes = 0;
-  for await (const chunk of body) bytes += chunk.byteLength;
-  return bytes;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const chunk = await reader.read().catch((error: unknown) => {
+        journalCaught(error, "serve.responseBytes", null);
+        throw error;
+      });
+      if (chunk.done) {
+        controller.close();
+        record(bytes);
+        return;
+      }
+      bytes += chunk.value.byteLength;
+      controller.enqueue(chunk.value);
+    },
+    cancel(reason) {
+      record(bytes);
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(body, response);
 }
 
 export type RequestMetrics = Pick<MetricsRecorder, "recordDuration">;
@@ -112,11 +137,9 @@ export function observeRequest(
     (response) => {
       const observed = labels(response.status);
       metrics.recordDuration("http.request", observed, performance.now() - started);
-      responseBytes(response).then(
-        (bytes) => metrics.recordDuration("http.response_bytes", observed, bytes),
-        (error: unknown) => journalCaught(error, "serve.responseBytes", null),
+      return measured(response, (bytes) =>
+        metrics.recordDuration("http.response_bytes", observed, bytes),
       );
-      return response;
     },
     (error: unknown) => {
       metrics.recordDuration("http.request", labels(500), performance.now() - started);

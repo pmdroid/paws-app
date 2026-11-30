@@ -36,11 +36,11 @@ export async function replaceLeasedJobPayload(
 
 export function* refreshVerificationJobVersionSteps(q: Q, job: Job, runId: string, now: number) {
   const { job: jobTable } = q.t;
-  const itemId = jsonItemId(q, sql`${jobTable.payload}`);
+  const itemId = jsonItemId(sql`${jobTable.payload}`);
   const rows = yield* q.all(
     q.orm
       .update(jobTable)
-      .set({ itemVersion: itemVersionOf(q, sql`${jobTable.payload}`) })
+      .set({ itemVersion: itemVersionOf(sql`${jobTable.payload}`) })
       .where(
         and(
           leased(q, job, now),

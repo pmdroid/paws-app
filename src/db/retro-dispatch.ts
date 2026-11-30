@@ -14,7 +14,7 @@ import {
 } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import type * as pgSchema from "./schema-pg";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export const newRetroCommandId = (now: number): string => ulid(now);
 
@@ -108,13 +108,6 @@ type NewRetroDispatch = {
   now: number;
 };
 
-export async function recordRetroDispatch(
-  store: Db,
-  input: NewRetroDispatch,
-): Promise<RetroDispatch> {
-  return store.run((q) => recordRetroDispatchSteps(q, input));
-}
-
 export function* recordRetroDispatchSteps(q: Q, input: NewRetroDispatch) {
   yield* q.exec(
     q.orm.insert(q.t.retroDispatch).values({
@@ -149,10 +142,6 @@ export function* getRetroDispatchSteps(q: Q, commandId: string) {
   return row === undefined ? null : fromRow(q, row);
 }
 
-export async function openRetroDispatch(store: Db, retroId: string): Promise<RetroDispatch | null> {
-  return store.run((q) => openRetroDispatchSteps(q, retroId));
-}
-
 export function* openRetroDispatchSteps(q: Q, retroId: string) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -164,13 +153,6 @@ export function* openRetroDispatchSteps(q: Q, retroId: string) {
       .limit(1),
   );
   return row === undefined ? null : fromRow(q, row);
-}
-
-export async function deliverableRetroDispatches(
-  store: Db,
-  runnerId: string,
-): Promise<RetroDispatch[]> {
-  return store.run((q) => deliverableRetroDispatchesSteps(q, runnerId));
 }
 
 export function* deliverableRetroDispatchesSteps(q: Q, runnerId: string) {
@@ -193,10 +175,6 @@ export function* deliverableRetroDispatchesSteps(q: Q, runnerId: string) {
   return rows.map((row) => fromRow(q, row));
 }
 
-export async function retroDispatchesNotStarted(store: Db, retroId: string): Promise<number> {
-  return store.run((q) => retroDispatchesNotStartedSteps(q, retroId));
-}
-
 export function* retroDispatchesNotStartedSteps(q: Q, retroId: string) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -210,14 +188,6 @@ export function* retroDispatchesNotStartedSteps(q: Q, retroId: string) {
   return row!.count;
 }
 
-export async function markRetroDispatchFetched(
-  store: Db,
-  commandId: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => markRetroDispatchFetchedSteps(q, commandId, now));
-}
-
 export function* markRetroDispatchFetchedSteps(q: Q, commandId: string, now: number) {
   const { retroDispatch } = q.t;
   yield* q.exec(
@@ -229,10 +199,6 @@ export function* markRetroDispatchFetchedSteps(q: Q, commandId: string, now: num
 }
 
 type Resign = { commandId: string; envelope: unknown; issuedAt: number; expiresAt: number };
-
-export async function resignRetroDispatch(store: Db, input: Resign): Promise<boolean> {
-  return store.run((q) => resignRetroDispatchSteps(q, input));
-}
 
 export function* resignRetroDispatchSteps(q: Q, input: Resign) {
   const { retroDispatch } = q.t;
@@ -258,14 +224,6 @@ export function* resignRetroDispatchSteps(q: Q, input: Resign) {
   return changed.length === 1;
 }
 
-export async function acknowledgeRetroDispatch(
-  store: Db,
-  commandId: string,
-  now: number,
-): Promise<boolean> {
-  return store.run((q) => acknowledgeRetroDispatchSteps(q, commandId, now));
-}
-
 export function* acknowledgeRetroDispatchSteps(q: Q, commandId: string, now: number) {
   const { retroDispatch } = q.t;
   const changed = yield* q.all(
@@ -287,14 +245,6 @@ export function* acknowledgeRetroDispatchSteps(q: Q, commandId: string, now: num
   return changed.length === 1;
 }
 
-export async function requestRetroDispatchCancel(
-  store: Db,
-  commandId: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => requestRetroDispatchCancelSteps(q, commandId, now));
-}
-
 export function* requestRetroDispatchCancelSteps(q: Q, commandId: string, now: number) {
   const { retroDispatch } = q.t;
   yield* q.exec(
@@ -306,13 +256,6 @@ export function* requestRetroDispatchCancelSteps(q: Q, commandId: string, now: n
 }
 
 type DispatchResult = { commandId: string; result: unknown; now: number };
-
-export async function recordRetroDispatchResult(
-  store: Db,
-  input: DispatchResult,
-): Promise<"recorded" | "duplicate" | "conflict" | "released"> {
-  return store.transaction((q) => recordRetroDispatchResultSteps(q, input));
-}
 
 export function* recordRetroDispatchResultSteps(q: Q, input: DispatchResult) {
   const { retroDispatch } = q.t;
@@ -341,10 +284,6 @@ export function* recordRetroDispatchResultSteps(q: Q, input: DispatchResult) {
 
 type Release = { commandId: string; reason: Exclude<RetroDispatchRelease, "result">; now: number };
 
-export async function releaseRetroDispatch(store: Db, input: Release): Promise<boolean> {
-  return store.run((q) => releaseRetroDispatchSteps(q, input));
-}
-
 export function* releaseRetroDispatchSteps(q: Q, input: Release) {
   const { retroDispatch } = q.t;
   const changed = yield* q.all(
@@ -355,14 +294,6 @@ export function* releaseRetroDispatchSteps(q: Q, input: Release) {
       .returning({ commandId: retroDispatch.commandId }),
   );
   return changed.length === 1;
-}
-
-export async function settleRetroDispatch(
-  store: Db,
-  commandId: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => settleRetroDispatchSteps(q, commandId, now));
 }
 
 export function* settleRetroDispatchSteps(q: Q, commandId: string, now: number) {
@@ -419,13 +350,6 @@ export function* recordRetroGenerationSteps(q: Q, input: Generation) {
   return (yield* retroGenerationSteps(q, input.retroId))!;
 }
 
-export async function retroGeneration(
-  store: Db,
-  retroId: string,
-): Promise<RetroGenerationRow | null> {
-  return store.run((q) => retroGenerationSteps(q, retroId));
-}
-
 export function* retroGenerationSteps(q: Q, retroId: string) {
   const { retroGeneration: generation } = q.t;
   const row = yield* q.one(q.orm.select().from(generation).where(eq(generation.retroId, retroId)));
@@ -435,14 +359,6 @@ export function* retroGenerationSteps(q: Q, retroId: string) {
 }
 
 /** Why the dispatch for one attempt of a retro was released, or null when it was not. */
-export async function retroDispatchReleaseReason(
-  store: Db,
-  retroId: string,
-  attempt: number,
-): Promise<string | null> {
-  return store.run((q) => retroDispatchReleaseReasonSteps(q, retroId, attempt));
-}
-
 export function* retroDispatchReleaseReasonSteps(q: Q, retroId: string, attempt: number) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -455,13 +371,6 @@ export function* retroDispatchReleaseReasonSteps(q: Q, retroId: string, attempt:
 }
 
 /** The dispatch of a retro's latest attempt, finished or not. */
-export async function latestRetroDispatch(
-  store: Db,
-  retroId: string,
-): Promise<RetroDispatch | null> {
-  return store.run((q) => latestRetroDispatchSteps(q, retroId));
-}
-
 export function* latestRetroDispatchSteps(q: Q, retroId: string) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -476,14 +385,6 @@ export function* latestRetroDispatchSteps(q: Q, retroId: string) {
 }
 
 /** The latest dispatch before `attempt` that recorded a result. */
-export async function previousRetroResultDispatch(
-  store: Db,
-  retroId: string,
-  attempt: number,
-): Promise<RetroDispatch | null> {
-  return store.run((q) => previousRetroResultDispatchSteps(q, retroId, attempt));
-}
-
 export function* previousRetroResultDispatchSteps(q: Q, retroId: string, attempt: number) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -504,10 +405,6 @@ export function* previousRetroResultDispatchSteps(q: Q, retroId: string, attempt
 }
 
 /** Whether any dispatch of the retro is still unreleased or unsettled. */
-export async function retroHasUnfinishedDispatch(store: Db, retroId: string): Promise<boolean> {
-  return store.run((q) => retroHasUnfinishedDispatchSteps(q, retroId));
-}
-
 export function* retroHasUnfinishedDispatchSteps(q: Q, retroId: string) {
   const { retroDispatch } = q.t;
   const row = yield* q.one(
@@ -524,10 +421,6 @@ export function* retroHasUnfinishedDispatchSteps(q: Q, retroId: string) {
  * Retros the dispatcher advances, oldest first: those still to generate, unless their generation
  * failed for good, and those with a dispatch still to release or settle.
  */
-export async function retrosToAdvance(store: Db): Promise<string[]> {
-  return store.run((q) => retrosToAdvanceSteps(q));
-}
-
 export function* retrosToAdvanceSteps(q: Q) {
   const { retro, retroGeneration: generation, retroDispatch } = q.t;
   const rows = yield* q.all(

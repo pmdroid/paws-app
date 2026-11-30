@@ -2,15 +2,24 @@ import {
   alertFactsSteps,
   closeoutTestFailuresSteps,
   closeoutTestPassesSteps,
+  failureOccurrencesSteps,
   inboxBacklogSteps,
+  mergeStallFactsSteps,
+  mergedPathsSinceSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
+  pinnedRunnerBacklogsSteps,
   quotaExhaustionFactsSteps,
   type AlertJobRow,
   type CloseoutTestFailureRow,
   type CloseoutTestPass,
   type Db,
+  type MergeStallFacts,
+  type FailureOccurrence,
+  type MergedPaths,
+  type MetricMinuteRow,
   type OrphanedBlockerRow,
+  type PinnedRunnerBacklog,
   type QuotaExhaustionFacts,
 } from "../db";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
@@ -30,9 +39,16 @@ export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
 export const INTAKE_BACKLOG_WARNING_MS = 10 * MINUTE_MS;
 export const INTAKE_BACKLOG_CRITICAL_MS = 30 * MINUTE_MS;
 export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
+const PINNED_BACKLOG_ITEMS = 5;
+const PINNED_BACKLOG_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
+export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
+export const MERGE_STALL_CRITICAL_MS = 2 * 60 * MINUTE_MS;
+export const SHARED_CAUSE_WINDOW_MS = 10 * MINUTE_MS;
+export const SHARED_CAUSE_QUIET_MS = 30 * MINUTE_MS;
 const QUOTA_CRITICAL_MS = 24 * 60 * MINUTE_MS;
+export const GITHUB_BUDGET_LOW_FRACTION = 0.1;
 
 export type AlertSeverity = "critical" | "warning" | "info";
 
@@ -186,9 +202,104 @@ export function orphanedBlockers(rows: readonly OrphanedBlockerRow[], now: numbe
   });
 }
 
+function duration(ms: number): string {
+  const minutes = Math.floor(ms / MINUTE_MS);
+  const hours = Math.floor(minutes / 60);
+  if (hours === 0) return `${minutes} min`;
+  return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
+}
+
+export function mergeStalled(facts: MergeStallFacts, now: number): Alert[] {
+  if (facts.waiting.length === 0) return [];
+  const waiting = [...facts.waiting].sort((a, b) => a.since - b.since);
+  const since = Math.max(waiting[0]!.since, facts.lastMergeAt ?? Number.NEGATIVE_INFINITY);
+  const age = now - since;
+  if (age < MERGE_STALL_WARNING_MS) return [];
+  const holds = new Map<string, number>();
+  for (const { hold } of waiting) if (hold !== null) holds.set(hold, (holds.get(hold) ?? 0) + 1);
+  const top = [...holds].reduce<[string, number] | null>(
+    (best, entry) => (best === null || entry[1] > best[1] ? entry : best),
+    null,
+  );
+  const main =
+    facts.mainFailedChecks === null
+      ? "No failed CI on main recorded since the last merge."
+      : `Main's latest CI failed${facts.mainFailedChecks.length > 0 ? `: ${facts.mainFailedChecks.join(", ")}` : ""}.`;
+  const cause =
+    top === null
+      ? "No merge hold or error recorded."
+      : `Most common hold: ${top[0]} (${top[1]} of ${waiting.length}).`;
+  const count = waiting.length;
+  return [
+    {
+      id: "merge_stalled",
+      severity: age >= MERGE_STALL_CRITICAL_MS ? "critical" : "warning",
+      title: `${count} ${count === 1 ? "item" : "items"} ready to merge, none merged for ${duration(age)}`,
+      detail: `${main} ${cause}`,
+      since,
+      count,
+    },
+  ];
+}
+
+function runnerPinnedBacklog(rows: readonly PinnedRunnerBacklog[], now: number): Alert[] {
+  return rows
+    .filter(
+      (row) => row.behind >= PINNED_BACKLOG_ITEMS && now - row.front.since >= PINNED_BACKLOG_MS,
+    )
+    .map((row) => ({
+      id: `runner_pinned_backlog:${row.runnerId}`,
+      severity: "warning",
+      title: `${row.behind} queued items wait behind ${row.front.identifier}, pinned to ${row.runnerName} for ${duration(now - row.front.since)}`,
+      detail: `${row.front.identifier} waits for a slot on ${row.runnerName}, the runner its run is pinned to. ${row.pinned === 1 ? "1 queued item is" : `${row.pinned} queued items are`} pinned to ${row.runnerName}. Free a slot there or stop ${row.front.identifier}.`,
+      since: row.front.since,
+      count: row.behind,
+    }));
+}
+
 function utcWhen(at: number): string {
   const [day, date, month, , time] = new Date(at).toUTCString().split(" ");
   return `${day!.slice(0, 3)} ${Number(date)} ${month} ${time!.slice(0, 5)} UTC`;
+}
+
+export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): Alert[] {
+  const budgets = new Map<string, Record<string, number> & { labels: Record<string, string> }>();
+  const callers = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.labels.installation ?? "app", row.labels.resource ?? "core"]);
+    if (row.name === "github.call") {
+      const counts = callers.get(key) ?? new Map<string, number>();
+      const caller = row.labels.caller ?? "other";
+      callers.set(key, counts.set(caller, (counts.get(caller) ?? 0) + row.count));
+    } else if (row.gauge !== null) {
+      const budget = { ...budgets.get(key), [row.name]: row.gauge };
+      budgets.set(key, Object.assign(budget, { minute: row.minute, labels: row.labels }));
+    }
+  }
+  return [...budgets.values()].flatMap((budget) => {
+    const remaining = budget["github.rate_remaining"];
+    const limit = budget["github.rate_limit"];
+    const reset = budget["github.rate_reset"];
+    if (remaining === undefined || !limit || remaining >= limit * GITHUB_BUDGET_LOW_FRACTION)
+      return [];
+    if (reset !== undefined && reset <= now) return [];
+    const installation = budget.labels.installation ?? "app";
+    const resource = budget.labels.resource ?? "core";
+    const top = [...(callers.get(JSON.stringify([installation, resource])) ?? [])]
+      .sort(([a, left], [b, right]) => right - left || a.localeCompare(b))
+      .slice(0, 3)
+      .map(([caller, count]) => `${caller} (${count})`);
+    return [
+      {
+        id: `github_budget_low:${installation}:${resource}`,
+        severity: remaining === 0 ? "critical" : "warning",
+        title: `GitHub ${resource} budget for installation ${installation} is at ${remaining} of ${limit}${reset === undefined ? "" : ` until ${utcWhen(reset)}`}`,
+        detail: `Top GitHub callers in the last hour: ${top.length > 0 ? top.join(", ") : "none recorded"}.`,
+        since: budget.minute ?? now,
+        count: remaining,
+      },
+    ];
+  });
 }
 
 type AgentRoles = { reviewer: { agent: string }; reviewerFallback?: unknown };
@@ -278,12 +389,14 @@ export function sharedCheckFailures(
   rows: readonly CloseoutTestFailureRow[],
   passes: readonly CloseoutTestPass[],
   now: number,
+  merges: readonly MergedPaths[] = [],
 ): Alert[] {
   const alerts: Alert[] = [];
   for (const { file, name, items, bases } of failureGroups(rows, now)) {
     const last = Math.max(...items.values());
     if (passes.some((pass) => pass.file === file && pass.at > last && !bases.has(pass.base)))
       continue;
+    if (merges.some((merge) => merge.at > last && merge.paths.includes(file))) continue;
     const ordered = [...items].sort((a, b) => b[1] - a[1]).map(([identifier]) => identifier);
     const listed = ordered.slice(0, 5);
     const more = ordered.length - listed.length;
@@ -295,13 +408,70 @@ export function sharedCheckFailures(
     alerts.push({
       id: `shared_check_failure:${file}:${name}`,
       severity: "warning",
-      title: `${test} fails Closeout for ${named}: likely broken on main, fix it in its own issue`,
-      detail: `${test} failed Closeout for ${items.size} items in the last ${SHARED_FAILURE_WINDOW_MS / (60 * MINUTE_MS)} hours, and none of them changed ${file}.`,
+      title: `${test} failed Closeout for ${named}, which didn't change it`,
+      detail: `${test} failed Closeout for ${items.size} items in the last ${SHARED_FAILURE_WINDOW_MS / (60 * MINUTE_MS)} hours. Check it on main: if it fails there, main is broken; if it passes, it is slow or flaky under load. Either way, fix it in its own issue.`,
       since: Math.min(...items.values()),
       count: items.size,
     });
   }
   return alerts;
+}
+
+export function normalizeFailure(text: string): string {
+  return text
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")
+    .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "<id>")
+    .replace(/\b[A-Z][A-Z0-9]*-\d+\b/g, "<id>")
+    .replace(/(?:[~.]{0,2}\/|\b[\w.-]+\/)[^\s'"`:,;()]*/g, "<path>")
+    .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b/gi, "<sha>")
+    .replace(/\d+/g, "#")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function liveEpisodes(rows: readonly FailureOccurrence[], now: number) {
+  const groups = new Map<string, FailureOccurrence[]>();
+  for (const row of [...rows].sort((a, b) => a.at - b.at)) {
+    const key = normalizeFailure(row.text);
+    const group = groups.get(key) ?? [];
+    const quiet = group.length > 0 && row.at - group.at(-1)!.at > SHARED_CAUSE_QUIET_MS;
+    groups.set(key, [...(quiet ? [] : group), row]);
+  }
+  return [...groups].filter(([, group]) => now - group.at(-1)!.at < SHARED_CAUSE_QUIET_MS);
+}
+
+function sharedFailureCauses(rows: readonly FailureOccurrence[], now: number): Alert[] {
+  const alerts: Alert[] = [];
+  for (const [error, group] of liveEpisodes(rows, now)) {
+    const close = (a: FailureOccurrence) =>
+      group.some((b) => a.itemId !== b.itemId && Math.abs(a.at - b.at) <= SHARED_CAUSE_WINDOW_MS);
+    if (!group.some(close)) continue;
+    const items = [...new Set(group.map((row) => row.identifier))];
+    const more = items.length - 5;
+    const listed = `${items.slice(0, 5).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+    const common = (["account", "profile", "runner"] as const).flatMap((trait) => {
+      const value = group[0]![trait];
+      if (!value || group.some((row) => row[trait] !== value)) return [];
+      return [`${trait === "account" ? "agent account" : trait} ${value}`];
+    });
+    alerts.push({
+      id: `shared_failure_cause:${Bun.hash(error).toString(16)}`,
+      severity: "warning",
+      title: `One error failed or stopped ${items.length} items: ${listed}`,
+      detail: `${error.slice(0, 500).replace(/[^.!?]$/, "$&.")}${common.length > 0 ? ` They share ${common.join(", ")}.` : ""}`,
+      since: group[0]!.at,
+      count: items.length,
+    });
+  }
+  return alerts;
+}
+
+async function failureOccurrences(db: Db, now: number): Promise<FailureOccurrence[]> {
+  for (let since = now - SHARED_FAILURE_WINDOW_MS; ; since -= SHARED_FAILURE_WINDOW_MS) {
+    const rows = await db.run((q) => failureOccurrencesSteps(q, since));
+    const episodes = liveEpisodes(rows, now);
+    if (!episodes.some(([, group]) => group[0]!.at - since <= SHARED_CAUSE_QUIET_MS)) return rows;
+  }
 }
 
 export async function readAlerts(
@@ -314,6 +484,13 @@ export async function readAlerts(
   const metrics = await db.run((q) =>
     metricMinutesSteps(q, { names: ["http.request"], from, to: now + MINUTE_MS }),
   );
+  const github = await db.run((q) =>
+    metricMinutesSteps(q, {
+      names: ["github.call", "github.rate_remaining", "github.rate_limit", "github.rate_reset"],
+      from: Math.floor((now - 60 * MINUTE_MS) / MINUTE_MS) * MINUTE_MS,
+      to: now + MINUTE_MS,
+    }),
+  );
   const facts = await db.run((q) =>
     alertFactsSteps(q, now, {
       jobs: now - REPEATED_FAILURE_WINDOW_MS,
@@ -324,9 +501,12 @@ export async function readAlerts(
   const backlog = await db.run((q) => inboxBacklogSteps(q, now));
   const orphans = await db.run((q) => orphanedBlockerFactsSteps(q));
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
+  const merges = await db.run((q) => mergeStallFactsSteps(q));
+  const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
+  const causes = await failureOccurrences(db, now);
   const files = new Set(failureGroups(failures, now).map((group) => group.file));
   const passes = await db.run((q) =>
     closeoutTestPassesSteps(
@@ -335,8 +515,12 @@ export async function readAlerts(
       [...files].map((file) => ({ file, needle: sharedFailureNeedle(file) })),
     ),
   );
+  const fixes = files.size
+    ? await db.run((q) => mergedPathsSinceSteps(q, now - SHARED_FAILURE_WINDOW_MS))
+    : [];
   return [
     ...runnerHttp4xx(metrics),
+    ...githubBudgetLow(github, now),
     ...repeatedFailures(facts.jobs),
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),
@@ -344,7 +528,10 @@ export async function readAlerts(
     ...intakeBacklog(backlog, now),
     ...orphanedBlockers(orphans, now),
     ...agentQuotaExhausted(quota, now, agents),
-    ...sharedCheckFailures(failures, passes, now),
+    ...mergeStalled(merges, now),
+    ...runnerPinnedBacklog(pinned, now),
+    ...sharedCheckFailures(failures, passes, now, fixes),
+    ...sharedFailureCauses(causes, now),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),
   ].sort((a, b) => b.since - a.since);
 }

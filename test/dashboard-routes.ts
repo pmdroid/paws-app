@@ -275,8 +275,10 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("POST", "/api/blocker-checks", "preserved", "src/intake", {
     sample: "/api/blocker-checks",
   }),
-  api("GET", "/api/fix-records", "preserved", "src/server", {
+  api("GET", "/api/fix-records", "removed", "PAS-2963", {
+    via: null,
     sample: "/api/fix-records?reason=ci",
+    member: 404,
   }),
   api("GET POST", "/api/findings", "preserved", "src/dashboard", { sample: "/api/findings" }),
   api("GET POST", "/api/finding-groups", "preserved", "src/dashboard", {
@@ -340,6 +342,8 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET PUT DELETE", "/api/settings/runner-vm-keys", "preserved", "src/settings", {
     sample: "/api/settings/runner-vm-keys",
   }),
+  api("POST", "/api/settings/linear-client/webhook-secret", "canonical", "src/settings"),
+  api("POST", "/api/settings/linear-client", "canonical", "src/settings"),
   api("GET PUT", "/api/settings/vm-providers", "preserved", "src/settings", {
     sample: "/api/settings/vm-providers",
   }),
@@ -515,6 +519,9 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
       unprobed: "GitHub setup throws on the fixture's http origin",
     }),
   ),
+  api("POST", "/api/workspaces/github-app/webhook-secret", "delegated", "src/server", {
+    unprobed: "GitHub setup throws on the fixture's http origin",
+  }),
   api("GET POST", "/setup", "delegated", "src/onboarding", {
     anonymous: 404,
     publicReason: "first-run setup before any session exists",

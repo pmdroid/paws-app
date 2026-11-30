@@ -43,6 +43,7 @@ import {
   workspaceUserIdForLinearUserSteps,
   type AccountObservation,
   type Db,
+  type PlacementRefusalCode,
   type Q,
   type Steps,
   lockAgentAccountSteps,
@@ -53,18 +54,25 @@ import type {
   PlacementAccount,
   PlacementDisposition,
   PlacementReason,
+  PlacementRefusal,
   PlacementRequest,
   RunnerPlacement,
 } from "./index";
 import {
   eligibleReasonText,
+  eligibleRefusalCode,
   eligibleRunnersSteps,
   itemRepositoryRefusalsSteps,
   runnerSetupNeedSteps,
   RUNNER_ONLINE_MS,
 } from "./eligible";
 import { BINDING_REASON_TEXT, classifyAgentFailure } from "./account-health";
-import { repositoryRejectionSteps, runnerOffersModelSteps, resolveRunnerAccountSteps } from "./fit";
+import {
+  accountRefusalCode,
+  repositoryRejectionSteps,
+  runnerOffersModelSteps,
+  resolveRunnerAccountSteps,
+} from "./fit";
 
 /** Receipt outcomes whose first `finished()` call returned `retryable: true`. */
 const UNUSABLE_PIN = new Set([
@@ -92,7 +100,7 @@ export class PlacementRaceError extends Error {
 }
 
 /** How long a continuing task waits for the busy runner that holds its agent session. */
-export const PINNED_ELSEWHERE = "run pinned to another online runner";
+const PINNED_ELSEWHERE = "run pinned to another online runner";
 const ISSUE_VM_ELSEWHERE = "the item runs only in its own issue VM";
 const ISSUE_VM_TAKEN = "the issue VM of another item";
 export const SESSION_GRACE_MS = 2 * 60_000;
@@ -437,13 +445,13 @@ export function createRunnerPlacement(options: {
       input.itemId && input.purpose !== "helper"
         ? yield* latestItemIssueVmSteps(q, input.itemId)
         : null;
-    const vmReason = (runnerId: string) =>
-      ownVm && ownVm.state !== "deleted"
+    const vmReason = (runnerId: string): Omit<PlacementRefusal, "runnerId"> | null =>
+      ownVm && ownVm.state !== "deleted" && !(ownVm.state === "failed" && ownVm.deletedAt !== null)
         ? ownVm.runnerId === runnerId && !["failed", "deleting"].includes(ownVm.state)
           ? null
-          : ISSUE_VM_ELSEWHERE
+          : { code: "other", detail: ISSUE_VM_ELSEWHERE }
         : vmRunners.some((vm) => vm.runnerId === runnerId && vm.itemId !== input.itemId)
-          ? ISSUE_VM_TAKEN
+          ? { code: "other", detail: ISSUE_VM_TAKEN }
           : null;
     const rows: (EligibleRunner & { own: boolean })[] = [];
     for (const owner of scopes)
@@ -454,12 +462,12 @@ export function createRunnerPlacement(options: {
         now: at,
         includeRevoked: true,
       })) {
-        const reason = !runner.eligible
-          ? eligibleReasonText(runner.reason)
+        const refusal: Omit<PlacementRefusal, "runnerId"> | null = !runner.eligible
+          ? { code: eligibleRefusalCode(runner.reason), detail: eligibleReasonText(runner) }
           : pinnedOnline && runner.id !== pinnedRunnerId
-            ? PINNED_ELSEWHERE
+            ? { code: "pinned_elsewhere", detail: PINNED_ELSEWHERE }
             : vmReason(runner.id);
-        if (reason) input.onRejected?.(runner.id, reason);
+        if (refusal) input.onRejected?.({ runnerId: runner.id, ...refusal });
         else
           rows.push({
             ...runner,
@@ -477,13 +485,14 @@ export function createRunnerPlacement(options: {
       extra: boolean;
     }[] = [];
     for (const runner of rows) {
-      const reject = (reason: string) => input.onRejected?.(runner.id, reason);
+      const reject = (detail: string, code: PlacementRefusalCode = "other") =>
+        input.onRejected?.({ runnerId: runner.id, code, detail });
       const helper =
         input.purpose === "helper"
           ? yield* runnerHelperAvailabilitySteps(q, runner.id, at, !input.findingGroups)
           : null;
       if (helper && !helper.available) {
-        reject("helper already running or no free capacity");
+        reject("helper already running or no free capacity", "no_free_capacity");
         continue;
       }
       if (runner.id === input.handedOverFrom) {
@@ -524,7 +533,12 @@ export function createRunnerPlacement(options: {
       );
       if ("reason" in fit) {
         for (const refusal of fit.refusals?.length ? fit.refusals : [fit])
-          input.onRejected?.(runner.id, refusal.reason, refusal.until);
+          input.onRejected?.({
+            runnerId: runner.id,
+            code: accountRefusalCode(refusal),
+            detail: refusal.reason,
+            ...(refusal.until === undefined ? {} : { until: refusal.until }),
+          });
         continue;
       }
       // Preparation must probe fresh identities; preflight compares them against each other.

@@ -36,9 +36,9 @@ import {
   type LinearMemberIdentity,
 } from "../../src/linear";
 import { attachOrchestrator } from "../../src/loop";
-import { openQuestion, getQuestion } from "../../src/questions";
+import { getQuestion } from "../../src/questions";
 import { tempStore } from "../pglite";
-import { answerQuestionPg } from "../questions";
+import { answerQuestionPg, openQuestionPg } from "../questions";
 
 type Observe = (name: string, passed: boolean, observed: unknown) => void;
 
@@ -148,7 +148,7 @@ export async function probeWorkspaceLinearDirect(root: string, observe: Observe)
     });
     await beginImplementRun(db, item.id, now - 10);
     await applyWorkItemEvent(db, item.id, "blocking_question");
-    const question = await openQuestion(db, {
+    const question = await openQuestionPg(db, {
       itemId: item.id,
       sessionId,
       body: "Include archived rows?",
@@ -632,7 +632,7 @@ export async function probeWorkspaceLinearHttps(root: string, observe: Observe) 
     });
     await beginImplementRun(db, id, at - 10);
     await applyWorkItemEvent(db, id, "blocking_question");
-    const question = await openQuestion(db, {
+    const question = await openQuestionPg(db, {
       itemId: id,
       sessionId: id,
       body: "Include archived rows?",

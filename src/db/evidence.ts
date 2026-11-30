@@ -69,10 +69,6 @@ export function latestEvidence(rows: readonly StoredEvidence[]): StoredEvidence[
   return [...latest.values()];
 }
 
-export async function setEvidenceAssetUrl(store: Db, id: string, assetUrl: string): Promise<void> {
-  await store.run((q) => setEvidenceAssetUrlSteps(q, id, assetUrl));
-}
-
 export function* setEvidenceAssetUrlSteps(q: Q, id: string, assetUrl: string) {
   const { evidence: table } = q.t;
   yield* q.exec(q.orm.update(table).set({ assetUrl }).where(eq(table.id, id)));
@@ -216,41 +212,4 @@ export function* closeoutTasksOfItemSteps(q: Q, ref: string, sessionIds?: readon
       .where(inArray(q.t.closeoutProgress.itemId, items)),
   );
   return tasks.map((row) => row.task);
-}
-
-export async function listCloseoutEvidenceObjects(
-  store: Db,
-  tasks: readonly string[],
-): Promise<CloseoutEvidenceObject[]> {
-  return store.run((q) => listCloseoutEvidenceObjectsSteps(q, tasks));
-}
-
-export async function getCloseoutEvidenceObject(
-  store: Db,
-  task: string,
-  path: string,
-): Promise<CloseoutEvidenceObject | null> {
-  return store.run((q) => getCloseoutEvidenceObjectSteps(q, task, path));
-}
-
-export async function saveCloseoutEvidenceObject(
-  store: Db,
-  row: CloseoutEvidenceObject,
-): Promise<void> {
-  await store.run((q) => saveCloseoutEvidenceObjectSteps(q, row));
-}
-
-export async function insertCloseoutEvidenceObject(
-  store: Db,
-  row: CloseoutEvidenceObject,
-): Promise<boolean> {
-  return store.run((q) => insertCloseoutEvidenceObjectSteps(q, row));
-}
-
-export async function closeoutTasksOfItem(
-  store: Db,
-  ref: string,
-  sessionIds?: readonly string[],
-): Promise<string[]> {
-  return store.run((q) => closeoutTasksOfItemSteps(q, ref, sessionIds));
 }

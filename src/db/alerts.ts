@@ -3,6 +3,7 @@ import {
   asc,
   desc,
   eq,
+  exists,
   gte,
   inArray,
   isNotNull,
@@ -12,6 +13,8 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import type { AnyColumn } from "drizzle-orm";
+import { JOB_KIND } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { type Q, type Steps } from "./db";
 import { jsonItemId } from "./jobs";
@@ -33,7 +36,7 @@ export type AlertJobRow = {
 
 export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
   const { job, outbox, closeoutStep, workItem, workItemEvent } = q.t;
-  const itemId = jsonItemId(q, sql`${job.payload}`);
+  const itemId = jsonItemId(sql`${job.payload}`);
   const jobs = yield* q.all(
     q.orm
       .select({
@@ -116,9 +119,9 @@ export function* closeoutTestFailuresSteps(q: Q, since: number): Steps<CloseoutT
         identifier: workItem.linearIdentifier,
         base: closeoutProgress.base,
         at: closeoutStep.finishedAt,
-        failedTests: jsonText(q, closeoutStep.failedTests),
+        failedTests: jsonText(closeoutStep.failedTests),
         output: sql<string>`case when ${closeoutStep.failedTests} is null then ${closeoutStep.stderr} else '' end`,
-        changedPaths: jsonText(q, candidateRisk.changedPaths),
+        changedPaths: jsonText(candidateRisk.changedPaths),
       })
       .from(closeoutStep)
       .innerJoin(closeoutProgress, eq(closeoutProgress.id, closeoutStep.progressId))
@@ -193,7 +196,7 @@ export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
         issueId: workItem.linearIssueId,
         identifier: workItem.linearIdentifier,
         createdAt: workItem.createdAt,
-        blockers: jsonText(q, itemHold.blockers),
+        blockers: jsonText(itemHold.blockers),
       })
       .from(itemHold)
       .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
@@ -375,4 +378,198 @@ export function* quotaExhaustionFactsSteps(q: Q): Steps<QuotaExhaustionFacts> {
       .where(eq(workItem.state, "queued")),
   )) as QuotaExhaustionFacts["queued"];
   return { accounts: [...accounts.values()], paused, queued };
+}
+
+export type MergeStallFacts = {
+  waiting: { identifier: string; since: number; hold: string | null }[];
+  lastMergeAt: number | null;
+  mainFailedChecks: string[] | null;
+};
+
+function mergeHold(lastError: string | null, payload: string): string | null {
+  const parsed = JSON.parse(payload) as {
+    mergeFailure?: { message?: unknown };
+    mergeWait?: { message?: unknown };
+  };
+  const failure = parsed.mergeFailure?.message;
+  const wait = parsed.mergeWait?.message;
+  if (typeof failure === "string") return failure;
+  return lastError ?? (typeof wait === "string" ? wait : null);
+}
+
+export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
+  const { job, mergeQueueEntry: m, pullCiFailure: f, setting, workItem: w, workItemEvent: e } = q.t;
+  const merged = yield* q.one(
+    q.orm
+      .select({ at: max(e.at) })
+      .from(e)
+      .where(eq(e.toState, "merged")),
+  );
+  const lastMergeAt = merged?.at == null ? null : Number(merged.at);
+  const items = yield* q.all(
+    q.orm
+      .select({ id: w.id, identifier: w.linearIdentifier, readyAt: m.readyAt })
+      .from(w)
+      .leftJoin(m, eq(m.itemId, w.id))
+      .where(
+        and(
+          eq(w.cancelRequested, 0),
+          or(eq(w.state, "merge_queue"), and(eq(w.state, "verifying"), isNotNull(m.itemId))),
+        ),
+      ),
+  );
+  if (items.length === 0) return { waiting: [], lastMergeAt, mainFailedChecks: null };
+  const itemId = jsonItemId(sql`${job.payload}`);
+  const holds = new Map<string, string | null>();
+  for (const row of yield* q.all(
+    q.orm
+      .select({
+        itemId: sql<string>`${itemId}`,
+        lastError: job.lastError,
+        payload: jsonText(job.payload),
+      })
+      .from(job)
+      .where(
+        and(
+          or(eq(job.queue, JOB_KIND.merge), like(job.queue, `${JOB_KIND.merge}.%`)),
+          inArray(
+            itemId,
+            items.map((item) => item.id),
+          ),
+        ),
+      )
+      .orderBy(desc(job.id)),
+  ))
+    if (!holds.has(row.itemId)) holds.set(row.itemId, mergeHold(row.lastError, row.payload));
+  const waiting: MergeStallFacts["waiting"] = [];
+  for (const item of items) {
+    const entered = yield* q.one(
+      q.orm
+        .select({ at: max(e.at) })
+        .from(e)
+        .where(and(eq(e.itemId, item.id), eq(e.toState, "merge_queue"))),
+    );
+    const since = item.readyAt ?? entered?.at ?? null;
+    if (since === null) continue;
+    waiting.push({
+      identifier: item.identifier,
+      since: Number(since),
+      hold: holds.get(item.id) ?? null,
+    });
+  }
+  const failures = yield* q.all(
+    q.orm
+      .select({ checks: jsonText(f.failedChecks) })
+      .from(f)
+      .where(gte(f.observedAt, lastMergeAt ?? 0)),
+  );
+  const names = failures.flatMap((row) =>
+    (JSON.parse(row.checks) as { name: string; failsOnBase?: boolean }[])
+      .filter((check) => check.failsOnBase)
+      .map((check) => check.name),
+  );
+  const slowed = yield* q.one(
+    q.orm
+      .select({ key: setting.key })
+      .from(setting)
+      .where(and(like(setting.key, "merge.batch:%"), like(setting.value, '%"slowed":true%')))
+      .limit(1),
+  );
+  return {
+    waiting,
+    lastMergeAt,
+    mainFailedChecks: names.length > 0 || slowed ? [...new Set(names)].sort() : null,
+  };
+}
+
+type RunTraits = Record<"runner" | "account" | "profile", string | null>;
+type OccurrenceText = Record<"itemId" | "identifier" | "text", string>;
+export type FailureOccurrence = OccurrenceText & RunTraits & { at: number };
+const NO_RUN: RunTraits = { runner: null, account: null, profile: null };
+
+const ERROR_QUESTION_KINDS = ["closeout-help", "runner-wait", "runner-repository"];
+
+export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccurrence[]> {
+  const { agentAccount, closeoutRecovery, outbox, question, runProfile, runner } = q.t;
+  const { itemPullRequest, run, runnerCommandAccount, runnerWork, workItem, workItemEvent } = q.t;
+  const profile = sql`(${runProfile.snapshot}->'profiles'->'implementer')`;
+  const body = sql`coalesce(${outbox.payload}->>'body', '')`;
+  const line = itemPullRequest.openFindingsLine;
+  const runAt = (at: AnyColumn) =>
+    sql<
+      string | null
+    >`(select ${run.id} from ${run} where ${run.itemId} = ${workItem.id} and ${run.createdAt} <= ${at} order by ${run.createdAt} desc, ${run.id} desc limit 1)`;
+  const failedAt = q.orm
+    .select({ one: sql`1` })
+    .from(workItemEvent)
+    .where(
+      sql`${workItemEvent.itemId} = ${workItem.id} and ${workItemEvent.at} = ${outbox.createdAt} and ${workItemEvent.toState} = 'failed' and ${workItemEvent.event} <> 'answer_stopped' and ${workItemEvent.reason} not like 'cap:%'`,
+    );
+  const asked = yield* q.all(
+    q.orm
+      .select({
+        itemId: question.itemId,
+        identifier: workItem.linearIdentifier,
+        text: sql<string>`coalesce(${closeoutRecovery.summary}, ${question.body})`,
+        at: question.createdAt,
+        runId: sql<string | null>`coalesce(${question.runId}, ${runAt(question.createdAt)})`,
+      })
+      .from(question)
+      .innerJoin(workItem, eq(workItem.id, question.itemId))
+      .leftJoin(closeoutRecovery, eq(closeoutRecovery.questionId, question.id))
+      .where(
+        and(
+          gte(question.createdAt, since),
+          inArray(question.kind, ERROR_QUESTION_KINDS),
+          sql`(coalesce(${question.reason}, '') not in ('budget_spent', 'rule_approval') or ${closeoutRecovery.summary} like 'Agent preparation failed%')`,
+        ),
+      ),
+  );
+  const failed = yield* q.all(
+    q.orm
+      .select({
+        itemId: workItem.id,
+        identifier: workItem.linearIdentifier,
+        text: sql<string>`regexp_replace(case when ${line} <> '' and right(${body}, length(${line}) + 2) = chr(10) || chr(10) || ${line} then left(${body}, length(${body}) - length(${line}) - 2) else ${body} end, '^Closed: ', '')`,
+        at: outbox.createdAt,
+        runId: runAt(outbox.createdAt),
+      })
+      .from(outbox)
+      .innerJoin(workItem, eq(workItem.id, sql`split_part(${outbox.idempotencyKey}, ':', 2)`))
+      .leftJoin(itemPullRequest, eq(itemPullRequest.itemId, workItem.id))
+      .where(
+        and(
+          gte(outbox.createdAt, since),
+          or(
+            like(outbox.idempotencyKey, "fail:%"),
+            and(like(outbox.idempotencyKey, "closed:%"), exists(failedAt)),
+          ),
+        ),
+      ),
+  );
+  const rows = [...asked, ...failed];
+  const runIds = rows.flatMap((row) => (row.runId ? [row.runId] : []));
+  const runs = yield* q.all(
+    q.orm
+      .select({
+        runId: runProfile.runId,
+        runner: runner.name,
+        account: agentAccount.label,
+        profile: sql<
+          string | null
+        >`nullif(concat_ws(' ', ${profile}->>'agent', ${profile}->>'model'), '')`,
+      })
+      .from(runProfile)
+      .leftJoin(runnerWork, eq(runnerWork.runId, runProfile.runId))
+      .leftJoin(runner, eq(runner.id, runnerWork.runnerId))
+      .leftJoin(runnerCommandAccount, eq(runnerCommandAccount.commandId, runnerWork.commandId))
+      .leftJoin(agentAccount, eq(agentAccount.id, runnerCommandAccount.accountId))
+      .where(inArray(runProfile.runId, runIds)),
+  );
+  const traits = new Map(runs.map(({ runId, ...found }) => [runId, found]));
+  return rows.map(({ runId, ...row }) => ({
+    ...row,
+    at: Number(row.at),
+    ...(traits.get(runId ?? "") ?? NO_RUN),
+  }));
 }

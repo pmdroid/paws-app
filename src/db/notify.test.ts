@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { tempStore } from "../../test/pglite";
+import { waitFor } from "../../test/wait-for";
 import type { Db } from "./db";
-import { createRunWaker } from "./notify";
+import { createRunWaker, listenForNotify } from "./notify";
 
 let open: { db: Db; close(): Promise<void> } | undefined;
 afterEach(async () => {
@@ -51,4 +52,35 @@ test("a notification that arrives between waits is kept for the next wait", asyn
 
 test("a store without notifications keeps the fallback interval", () => {
   expect(createRunWaker({ orm: {} } as unknown as Db, 250).backstopMs).toBe(250);
+});
+
+test("a LISTEN that fails at startup is retried until it subscribes", async () => {
+  const calls: string[] = [];
+  const listen = async (channel: string) => {
+    calls.push(`listen ${channel}`);
+    if (calls.length === 1) throw new Error("connection refused");
+    return async () => {
+      calls.push(`unlisten ${channel}`);
+    };
+  };
+  const store = { orm: { $client: { listen } } } as unknown as Db;
+  let wakes = 0;
+  let subscribed = false;
+  const stop = listenForNotify(
+    store,
+    "paws_job_ready",
+    () => (wakes += 1),
+    "test.listen",
+    () => {
+      subscribed = true;
+    },
+  );
+  await waitFor(() => subscribed, { what: "the retried LISTEN", observe: () => calls });
+  expect(wakes).toBe(1);
+  await stop();
+  expect(calls).toEqual([
+    "listen paws_job_ready",
+    "listen paws_job_ready",
+    "unlisten paws_job_ready",
+  ]);
 });

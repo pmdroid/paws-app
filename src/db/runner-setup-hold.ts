@@ -60,13 +60,6 @@ export function* listRunnerSetupHoldsSteps(q: Q, ownerUserId?: string): Steps<Ru
   );
 }
 
-export async function listRunnerSetupHolds(
-  store: Db,
-  ownerUserId?: string,
-): Promise<RunnerSetupHold[]> {
-  return store.run((q) => listRunnerSetupHoldsSteps(q, ownerUserId));
-}
-
 type HoldInput = {
   itemId: string;
   ownerUserId: string | null;
@@ -115,14 +108,11 @@ export function* markRunnerSetupNotifiedSteps(q: Q, itemId: string, now: number)
   );
 }
 
-export async function markRunnerSetupNotified(
-  store: Db,
-  itemId: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => markRunnerSetupNotifiedSteps(q, itemId, now));
-}
-
+/**
+ * End a hold, for the resume that starts the item again. A hold that stopped a run leaves that
+ * run for `takeRunnerSetupResumeSteps`. False when the hold was already gone, so two checks at once
+ * resume the item once. Call inside the transaction that posts the resume.
+ */
 export function* releaseRunnerSetupHoldSteps(q: Q, itemId: string, now?: number): Steps<boolean> {
   const { runnerSetupHold, runnerSetupResume } = q.t;
   const hold = yield* getRunnerSetupHoldSteps(q, itemId);
@@ -148,18 +138,9 @@ export function* releaseRunnerSetupHoldSteps(q: Q, itemId: string, now?: number)
 }
 
 /**
- * End a hold, for the resume that starts the item again. A hold that stopped a run leaves that
- * run for `takeRunnerSetupResume`. False when the hold was already gone, so two checks at once
- * resume the item once. Call inside the transaction that posts the resume.
+ * Whether `runId` is the run a released runner-setup hold stopped, so the start continues it
+ * instead of opening a new one. Consumes the record either way.
  */
-export async function releaseRunnerSetupHold(
-  store: Db,
-  itemId: string,
-  now?: number,
-): Promise<boolean> {
-  return store.run((q) => releaseRunnerSetupHoldSteps(q, itemId, now));
-}
-
 export function* takeRunnerSetupResumeSteps(q: Q, itemId: string, runId: string): Steps<boolean> {
   const { runnerSetupResume } = q.t;
   const row = yield* q.one(
@@ -169,18 +150,6 @@ export function* takeRunnerSetupResumeSteps(q: Q, itemId: string, runId: string)
       .returning({ runId: runnerSetupResume.runId }),
   );
   return row?.runId === runId;
-}
-
-/**
- * Whether `runId` is the run a released runner-setup hold stopped, so the start continues it
- * instead of opening a new one. Consumes the record either way.
- */
-export async function takeRunnerSetupResume(
-  store: Db,
-  itemId: string,
-  runId: string,
-): Promise<boolean> {
-  return store.run((q) => takeRunnerSetupResumeSteps(q, itemId, runId));
 }
 
 export function* enqueueRunnerSetupCheckSteps(

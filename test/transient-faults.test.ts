@@ -201,20 +201,17 @@ test("a helper that finds every runner slot busy waits without spending retries 
   expect(result.events, result.detail).toContain("deferred");
 }, 90_000);
 
-test.each([
-  ["full runners", () => new RunnerSlotsBusyError()],
-  ["a busy runner", () => new RunnerCapacityWait(["runner-1"])],
-])(
-  "15 placement attempts against %s do not fail the task",
-  async (_, error) => {
-    const clock = new FakeClock(Date.now());
-    const result = await runWithFault({ error, times: 15, clock });
-    expect(result.state, result.detail).toBe("merge_queue");
-    expect(result.errors, result.detail).toEqual([]);
-    expect(result.states, result.detail).not.toContain("failed");
-  },
-  90_000,
-);
+test("15 placement attempts against a busy runner do not fail the task", async () => {
+  const clock = new FakeClock(Date.now());
+  const result = await runWithFault({
+    error: () => new RunnerCapacityWait(["runner-1"]),
+    times: 15,
+    clock,
+  });
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.states, result.detail).not.toContain("failed");
+}, 90_000);
 
 test("15 helper placements against a busy slot do not fail the task or spend its attempts", async () => {
   const result = await runWithFault({

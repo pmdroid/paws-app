@@ -10,20 +10,18 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lte,
   max,
   min,
   ne,
   or,
   sql,
-  type AnyColumn,
-  type SQL,
 } from "drizzle-orm";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
-import { jsonField as jsonPath } from "./json-text";
+import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
-import { readCheckpoint } from "./checkpoint";
 import {
   awakeCategory,
   agentStage,
@@ -185,10 +183,6 @@ export async function listWorkItemsByStates(
   states: readonly WorkItemState[],
 ): Promise<WorkItemRecord[]> {
   return store.run((q) => listWorkItemsByStatesSteps(q, states));
-}
-
-export async function listInFlightItems(store: Db): Promise<WorkItemRecord[]> {
-  return store.run((q) => listInFlightItemsSteps(q));
 }
 
 export function* listInFlightItemsSteps(q: Q): Steps<WorkItemRecord[]> {
@@ -380,10 +374,6 @@ export function* listLastWorkItemEventTimesSteps(q: Q, itemIds?: readonly string
   return new Map(rows.map((row) => [row.itemId, row.at!]));
 }
 
-export async function listLastWorkItemEventTimes(store: Db): Promise<Map<string, number>> {
-  return store.run((q) => listLastWorkItemEventTimesSteps(q));
-}
-
 /** An item's history, oldest first. `limit` keeps the newest rows. */
 export function* listWorkItemEventRowsSteps(q: Q, itemId: string, limit = 200) {
   const { workItemEvent } = q.t;
@@ -408,17 +398,26 @@ export async function listWorkItemEventRows(
 
 export function* listWorkItemEventRowsForItemsSteps(q: Q, itemIds: readonly string[], limit = 200) {
   const { workItemEvent } = q.t;
+  const ranked = q.orm
+    .select({
+      id: workItemEvent.id,
+      rank: sql<number>`row_number() over (partition by ${workItemEvent.itemId} order by ${workItemEvent.id} desc)`.as(
+        "rank",
+      ),
+    })
+    .from(workItemEvent)
+    .where(inArray(workItemEvent.itemId, [...itemIds]))
+    .as("ranked");
   const rows = yield* q.all(
     q.orm
-      .select()
+      .select({ event: workItemEvent })
       .from(workItemEvent)
-      .where(inArray(workItemEvent.itemId, [...itemIds]))
+      .innerJoin(ranked, eq(ranked.id, workItemEvent.id))
+      .where(lte(ranked.rank, limit))
       .orderBy(asc(workItemEvent.id)),
   );
-  const history = new Map<string, WorkItemEventRow[]>();
-  for (const [itemId, item] of Map.groupBy(rows as WorkItemEventRow[], (row) => row.itemId))
-    history.set(itemId, item.slice(-limit));
-  return history;
+  const events = rows.map((row) => row.event as WorkItemEventRow);
+  return Map.groupBy(events, (row) => row.itemId);
 }
 
 export function* configureWorkItemSteps(
@@ -478,22 +477,24 @@ export function* agentTurnStageSteps(q: Q, id: string) {
   return agentStage(row?.reason ?? null);
 }
 
-export async function agentTurnStage(store: Db, id: string): Promise<"implementation" | "fixes"> {
-  return store.run((q) => agentTurnStageSteps(q, id));
-}
-
 function* setItemSteps(q: Q, id: string, values: Partial<PgWorkItem>) {
   const { workItem } = q.t;
   yield* q.exec(q.orm.update(workItem).set(values).where(eq(workItem.id, id)));
 }
 
 export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | null) {
-  const adopted =
-    checkpoint && !checkpoint.adoptedPatchIds
-      ? (yield* getWorkItemSteps(q, id))?.checkpoint?.adoptedPatchIds
+  const kept =
+    checkpoint && !(checkpoint.adoptedPatchIds && checkpoint.localTestHead)
+      ? (yield* getWorkItemSteps(q, id))?.checkpoint
       : undefined;
-  const saved = adopted ? { ...checkpoint!, adoptedPatchIds: adopted } : checkpoint;
-  yield* setItemSteps(q, id, { checkpoint: saved === null ? null : jsonValue(q, saved) });
+  const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
+  const saved = checkpoint && { ...checkpoint, adoptedPatchIds, localTestHead };
+  yield* setItemSteps(q, id, { checkpoint: saved });
+}
+
+export function* recordLocalTestSteps(q: Q, id: string, head: string) {
+  const checkpoint = (yield* getWorkItemSteps(q, id))?.checkpoint;
+  if (checkpoint) yield* saveCheckpointSteps(q, id, { ...checkpoint, localTestHead: head });
 }
 
 export async function saveCheckpoint(
@@ -508,16 +509,8 @@ export function* setRecoveryAttemptsSteps(q: Q, id: string, attempts: number) {
   yield* setItemSteps(q, id, { recoveryAttempts: attempts });
 }
 
-export async function setRecoveryAttempts(store: Db, id: string, attempts: number): Promise<void> {
-  await store.run((q) => setRecoveryAttemptsSteps(q, id, attempts));
-}
-
 export function* markResumedSteps(q: Q, id: string, now: number) {
   yield* setItemSteps(q, id, { recoveryAttempts: 1, resumedAt: now });
-}
-
-export async function markResumed(store: Db, id: string, now: number): Promise<void> {
-  await store.run((q) => markResumedSteps(q, id, now));
 }
 
 export function* setCurrentRunSteps(q: Q, id: string, runId: string | null) {
@@ -591,6 +584,25 @@ export function* accrueAwakeSteps(
   liveJob?: boolean,
   forcedHold?: "slot" | "ci",
 ): Steps<AwakeAccrual> {
+  const stage = yield* accrueAwakeTimeSteps(q, id, mono, now, sinceMono, liveJob, forcedHold);
+  if (stage === null) {
+    return {
+      outcome: { capped: false, item: yield* requireWorkItemSteps(q, id) },
+      jobReady: false,
+    };
+  }
+  return yield* enforceCapsSteps(q, id, stage, now);
+}
+
+function* accrueAwakeTimeSteps(
+  q: Q,
+  id: string,
+  mono: number,
+  now: number,
+  sinceMono?: number,
+  liveJob?: boolean,
+  forcedHold?: "slot" | "ci",
+): Steps<TimeStage | null> {
   const current = yield* requireWorkItemSteps(q, id);
   const baseline = sinceMono ?? current.lastMonoMs;
   const delta = baseline === null ? 0 : Math.max(0, mono - baseline);
@@ -627,13 +639,11 @@ export function* accrueAwakeSteps(
       ...(awake ? addedToFloored(q, ["awakeMs"], delta) : {}),
     });
   }
-  if (!awake) {
-    return {
-      outcome: { capped: false, item: yield* requireWorkItemSteps(q, id) },
-      jobReady: false,
-    };
-  }
-  return yield* enforceCapsSteps(q, id, stage!, now);
+  return awake ? stage : null;
+}
+
+function* enforceAccruedCapsSteps(q: Q, id: string, stage: TimeStage | null, now: number) {
+  return stage === null ? false : (yield* enforceCapsSteps(q, id, stage, now)).jobReady;
 }
 
 export async function accrueAwake(
@@ -658,6 +668,20 @@ export async function accrueAwake(
   return outcome;
 }
 
+export async function reachTimeLimit(
+  store: Db,
+  id: string,
+  mono: number,
+  now: number,
+): Promise<CapOutcome> {
+  const { outcome, jobReady } = await store.transaction(function* (q) {
+    yield* accrueAwakeTimeSteps(q, id, mono, now);
+    return yield* enforceCapsSteps(q, id, yield* agentTurnStageSteps(q, id), now, true);
+  });
+  if (jobReady) emitJobReady(store);
+  return outcome;
+}
+
 function* refundLostTurnSteps(
   q: Q,
   id: string,
@@ -665,13 +689,13 @@ function* refundLostTurnSteps(
   now: number,
   lostMs: number,
 ): Steps<{ refundedMs: number; jobReady: boolean }> {
-  const { jobReady } = yield* accrueAwakeSteps(q, id, mono, now);
+  const accrued = yield* accrueAwakeTimeSteps(q, id, mono, now);
   const stage = STAGE_COLUMN[yield* agentTurnStageSteps(q, id)];
   const item = yield* requireWorkItemSteps(q, id);
   const refundedMs = Math.max(0, Math.min(lostMs, item[stage], item.agentMs));
   if (refundedMs > 0)
     yield* setItemSteps(q, id, addedToFloored(q, ["awakeMs", "agentMs", stage], -refundedMs));
-  return { refundedMs, jobReady };
+  return { refundedMs, jobReady: yield* enforceAccruedCapsSteps(q, id, accrued, now) };
 }
 
 export async function refundLostTurnAsync(
@@ -758,6 +782,7 @@ export function* markJobAwakeWaitSteps(
   if (!itemId) return false;
   const table = q.t.job;
   const { jobReady } = yield* accrueAwakeSteps(q, itemId, mono, now);
+  const kind = jsonField(table.payload, "awakeWait", "kind");
   if (waiting) {
     const marked = sql`jsonb_set(${table.payload}, '{awakeWait}',
             jsonb_build_object('kind', ${reason}::text, 'worker', ${table.lockedBy}, 'attempt', ${table.attempts}))`;
@@ -772,6 +797,7 @@ export function* markJobAwakeWaitSteps(
             eq(table.lockedBy, job.lockedBy ?? sql`NULL`),
             eq(table.attempts, job.attempts),
             gt(table.lockedUntil, now),
+            reason === "ci" ? undefined : sql`COALESCE(${kind}, '') <> 'ci'`,
           ),
         ),
     );
@@ -784,9 +810,10 @@ export function* markJobAwakeWaitSteps(
         .where(
           and(
             eq(table.id, job.id),
-            eq(jsonPath(q, table.payload, "awakeWait", "worker"), job.lockedBy ?? sql`NULL`),
+            eq(kind, reason),
+            eq(jsonField(table.payload, "awakeWait", "worker"), job.lockedBy ?? sql`NULL`),
             // Postgres reads the JSON field as text, SQLite as the stored integer.
-            eq(jsonPath(q, table.payload, "awakeWait", "attempt"), String(job.attempts)),
+            eq(jsonField(table.payload, "awakeWait", "attempt"), String(job.attempts)),
           ),
         ),
     );
@@ -808,6 +835,29 @@ export async function markJobAwakeWait(
     markJobAwakeWaitSteps(q, job, waiting, mono, now, reason),
   );
   if (jobReady) emitJobReady(store);
+}
+
+export function* clearCiWaitSteps(q: Q, itemId: string, mono: number, now: number) {
+  const table = q.t.job;
+  const marked = and(
+    eq(jsonField(table.payload, "itemId"), itemId),
+    eq(table.status, "running"),
+    eq(jsonField(table.payload, "awakeWait", "kind"), "ci"),
+  );
+  if (!(yield* q.one(q.orm.select({ id: table.id }).from(table).where(marked).limit(1))))
+    return false;
+  const { jobReady } = yield* accrueAwakeSteps(q, itemId, mono, now);
+  yield* q.exec(
+    q.orm
+      .update(table)
+      .set({ payload: sql`${table.payload} - 'awakeWait'` })
+      .where(marked),
+  );
+  return jobReady;
+}
+
+export async function clearCiWait(store: Db, itemId: string, mono: number, now: number) {
+  if (await store.transaction((q) => clearCiWaitSteps(q, itemId, mono, now))) emitJobReady(store);
 }
 
 export type AgentWaitRun = { itemId: string; runId: string; generation: number };
@@ -858,23 +908,24 @@ export function* endAgentWaitSteps(
       .where(and(eq(agentWait.runId, run.runId), eq(agentWait.generation, run.generation))),
   );
   if (open === undefined || (yield* getWorkItemSteps(q, run.itemId)) === null) return false;
-  const { outcome, jobReady } = yield* accrueAwakeSteps(q, run.itemId, mono, now);
-  const item = outcome.item;
+  const accrued = yield* accrueAwakeTimeSteps(q, run.itemId, mono, now);
   yield* q.exec(q.orm.delete(agentWait).where(eq(agentWait.runId, run.runId)));
-  if (waitedMs === undefined) return jobReady;
-  const counted = Math.max(0, item.waitingMs - open.waitingMs);
-  const stage = yield* agentTurnStageSteps(q, run.itemId);
-  const moved = Math.min(
-    Math.max(0, waitedMs - counted),
-    item.agentMs,
-    stage === "implementation" ? item.implementMs : item.fixMs,
-  );
-  if (moved > 0)
-    yield* setItemSteps(q, run.itemId, {
-      ...addedTo(q, ["awakeMs", "agentMs", STAGE_COLUMN[stage]], -moved),
-      ...addedTo(q, ["waitingMs"], moved),
-    });
-  return jobReady;
+  if (waitedMs !== undefined) {
+    const item = yield* requireWorkItemSteps(q, run.itemId);
+    const counted = Math.max(0, item.waitingMs - open.waitingMs);
+    const stage = yield* agentTurnStageSteps(q, run.itemId);
+    const moved = Math.min(
+      Math.max(0, waitedMs - counted),
+      item.agentMs,
+      stage === "implementation" ? item.implementMs : item.fixMs,
+    );
+    if (moved > 0)
+      yield* setItemSteps(q, run.itemId, {
+        ...addedTo(q, ["awakeMs", "agentMs", STAGE_COLUMN[stage]], -moved),
+        ...addedTo(q, ["waitingMs"], moved),
+      });
+  }
+  return yield* enforceAccruedCapsSteps(q, run.itemId, accrued, now);
 }
 
 export async function endAgentWait(
@@ -903,7 +954,7 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
       .from(job)
       .where(
         and(
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
           inArray(job.status, ["pending", "running"]),
           ne(job.id, exceptJobId),
           advancingQueue(q),
@@ -914,8 +965,7 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
     (row) => row.status === "running" && row.lockedUntil !== null && row.lockedUntil > now,
   );
   const waits = held.filter((row) => {
-    const wait = (jsonRead(row.payload) as { awakeWait?: Record<string, unknown> } | null)
-      ?.awakeWait;
+    const wait = (row.payload as { awakeWait?: Record<string, unknown> } | null)?.awakeWait;
     return (
       typeof wait?.kind === "string" &&
       ["ci", "runner", "backoff"].includes(wait.kind) &&
@@ -966,11 +1016,17 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
  * publishing and merging, and only a resumed agent stops to ask. Before acceptance, a
  * running agent or Closeout run stops to ask. The cap fails an item only when it cannot ask.
  */
-function* enforceCapsSteps(q: Q, id: string, stage: TimeStage, now: number): Steps<AwakeAccrual> {
+function* enforceCapsSteps(
+  q: Q,
+  id: string,
+  stage: TimeStage,
+  now: number,
+  reached = false,
+): Steps<AwakeAccrual> {
   const { job } = q.t;
   const updated = yield* requireWorkItemSteps(q, id);
   const unchanged = { outcome: { capped: false, item: updated }, jobReady: false };
-  if (!stageReached(updated, stage)) return unchanged;
+  if (!reached && !stageReached(updated, stage)) return unchanged;
   const accepted = updated.acceptedHead !== null;
   if (
     !accepted &&
@@ -988,7 +1044,7 @@ function* enforceCapsSteps(q: Q, id: string, stage: TimeStage, now: number): Ste
         and(
           eq(job.queue, "item.ask"),
           inArray(job.status, ["pending", "running"]),
-          eq(jsonField(q, job.payload, "itemId"), id),
+          eq(jsonField(job.payload, "itemId"), id),
         ),
       )
       .limit(1),
@@ -1054,16 +1110,8 @@ export function* resetAwakeTimeSteps(q: Q, id: string) {
   });
 }
 
-export async function resetAwakeTime(store: Db, id: string): Promise<void> {
-  await store.run((q) => resetAwakeTimeSteps(q, id));
-}
-
 export function* resetStageTimeSteps(q: Q, id: string, stage: TimeStage) {
   yield* setItemSteps(q, id, { [STAGE_COLUMN[stage]]: 0 });
-}
-
-export async function resetStageTime(store: Db, id: string, stage: TimeStage): Promise<void> {
-  await store.run((q) => resetStageTimeSteps(q, id, stage));
 }
 
 /**
@@ -1089,7 +1137,7 @@ function* cancelAgentJobsSteps(q: Q, itemId: string, now: number, closeout: bool
         and(
           inArray(job.status, ["pending", "running"]),
           inArray(job.queue, queues),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
         ),
       ),
   );
@@ -1106,14 +1154,14 @@ export function* heldHandoffsSteps(q: Q, itemId: string) {
   const { job } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ id: job.id, handoff: jsonValueAt(q, job.payload, "handoff") })
+      .select({ id: job.id, handoff: jsonField(job.payload, "handoff") })
       .from(job)
       .where(
         and(
           eq(job.queue, JOB_KIND.resume),
           eq(job.status, "cancelled"),
           eq(job.lastError, "time_limit"),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
         ),
       )
       .orderBy(asc(job.id)),
@@ -1125,21 +1173,14 @@ export function* heldHandoffsSteps(q: Q, itemId: string) {
   );
 }
 
-export async function heldHandoffs(store: Db, itemId: string): Promise<HeldHandoff[]> {
-  return store.run((q) => heldHandoffsSteps(q, itemId));
-}
-
 /** Marks held handoffs as carried by a later restart, so none reaches the agent twice. */
 export function* markHandoffsCarriedSteps(q: Q, held: readonly HeldHandoff[]) {
   const { job } = q.t;
-  for (const entry of held)
-    yield* q.exec(
-      q.orm.update(job).set({ lastError: "time_limit_carried" }).where(eq(job.id, entry.jobId)),
-    );
-}
-
-export async function markHandoffsCarried(store: Db, held: readonly HeldHandoff[]): Promise<void> {
-  await store.run((q) => markHandoffsCarriedSteps(q, held));
+  const ids = held.map((entry) => entry.jobId);
+  if (ids.length === 0) return;
+  yield* q.exec(
+    q.orm.update(job).set({ lastError: "time_limit_carried" }).where(inArray(job.id, ids)),
+  );
 }
 
 /**
@@ -1365,27 +1406,18 @@ export function* cancelAdvancingJobsSteps(q: Q, itemId: string, reason: string, 
       .where(
         and(
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
           advancingQueue(q),
         ),
       ),
   );
 }
 
-export async function cancelAdvancingJobs(
-  store: Db,
-  itemId: string,
-  reason: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => cancelAdvancingJobsSteps(q, itemId, reason, now));
-}
-
 function advancingQueue(q: Q) {
   const { job } = q.t;
   return or(
     inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify, JOB_KIND.merge]),
-    likeText(q, job.queue, `${JOB_KIND.merge}.%`),
+    ilike(job.queue, `${JOB_KIND.merge}.%`),
   );
 }
 
@@ -1507,7 +1539,7 @@ const REVIEWER_ALERT = "reviewer-fault:";
 
 export function* reviewerFaultHoldsSteps(q: Q, reviewer: string) {
   const { job } = q.t;
-  const itemId = jsonField(q, job.payload, "itemId");
+  const itemId = jsonField(job.payload, "itemId");
   const rows = yield* q.all(
     q.orm
       .select({ itemId: sql<string>`${itemId}` })
@@ -1516,18 +1548,17 @@ export function* reviewerFaultHoldsSteps(q: Q, reviewer: string) {
         and(
           eq(job.queue, JOB_KIND.reverify),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "reviewerFault"), reviewer),
+          eq(jsonField(job.payload, "reviewerFault"), reviewer),
         ),
       )
       .groupBy(itemId)
       .orderBy(min(job.id)),
   );
-  const items: WorkItemRecord[] = [];
-  for (const row of rows) {
-    const item = yield* getWorkItemSteps(q, row.itemId);
-    if (item !== null) items.push(item);
-  }
-  return items;
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.itemId);
+  const found = yield* q.all(selectItems(q).where(inArray(q.t.workItem.id, ids)));
+  const byId = new Map(found.map((row) => [row.item.id, mapItem(row)]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
 }
 
 export async function reviewerFaultHolds(store: Db, reviewer: string): Promise<WorkItemRecord[]> {
@@ -1542,21 +1573,13 @@ export function* reviewerAlertedSinceSteps(q: Q, reviewer: string, since: number
       .from(outbox)
       .where(
         and(
-          likeText(q, outbox.idempotencyKey, `${REVIEWER_ALERT}${reviewer}:%`),
+          ilike(outbox.idempotencyKey, `${REVIEWER_ALERT}${reviewer}:%`),
           gte(outbox.createdAt, since),
         ),
       )
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function reviewerAlertedSince(
-  store: Db,
-  reviewer: string,
-  since: number,
-): Promise<boolean> {
-  return store.run((q) => reviewerAlertedSinceSteps(q, reviewer, since));
 }
 
 export function* releaseReviewerFaultHoldsSteps(q: Q, itemId: string, now: number) {
@@ -1570,8 +1593,8 @@ export function* releaseReviewerFaultHoldsSteps(q: Q, itemId: string, now: numbe
         and(
           eq(job.queue, JOB_KIND.reverify),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
-          isNotNull(jsonField(q, job.payload, "reviewerFault")),
+          eq(jsonField(job.payload, "itemId"), itemId),
+          isNotNull(jsonField(job.payload, "reviewerFault")),
         ),
       )
       .returning({ id: job.id }),
@@ -1624,10 +1647,14 @@ function* commitFailureSteps(
   stoppedByAnswer = false,
 ) {
   const { outbox } = q.t;
-  const version = yield* moveToFailedSteps(q, item, stoppedByAnswer);
+  const version = yield* moveToFailedSteps(q, item, stoppedByAnswer, { now, reason });
   journal(`item ${item.linearIdentifier} failed: ${reason}`);
   yield* setItemSteps(q, item.id, { cancelRequested: 1 });
-  if (item.currentRunId !== null) yield* markRunSteps(q, item.currentRunId, "lost", now);
+  if (item.currentRunId !== null) {
+    const run = yield* getRunSteps(q, item.currentRunId);
+    if (run && (run.status === "active" || run.status === "provisioning"))
+      yield* markRunSteps(q, run.id, "lost", now);
+  }
   yield* cancelOpenJobsSteps(q, { itemId: item.id, reason, now });
   const sessionId = item.sessionKey ?? item.id;
   const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
@@ -1642,8 +1669,8 @@ function* commitFailureSteps(
             eq(outbox.orderingKey, sessionId),
             eq(outbox.deliveryGeneration, generation),
             or(
-              likeText(q, outbox.idempotencyKey, "pull-request-ready:%"),
-              likeText(q, outbox.idempotencyKey, "pull-request-opened:%"),
+              ilike(outbox.idempotencyKey, "pull-request-ready:%"),
+              ilike(outbox.idempotencyKey, "pull-request-opened:%"),
             ),
             ne(outbox.status, "dropped"),
           ),
@@ -1665,14 +1692,19 @@ function* commitFailureSteps(
   });
 }
 
-function* moveToFailedSteps(q: Q, item: WorkItemRecord, stopped: boolean): Steps<number> {
+function* moveToFailedSteps(
+  q: Q,
+  item: WorkItemRecord,
+  stopped: boolean,
+  record: { now: number; reason: string },
+): Steps<number> {
   if (item.state === "failed") return item.version;
   const event =
     stopped && item.state === "awaiting_input" ? "answer_stopped" : failureEvent(item.state);
   if (event === null) {
     throw new TransitionRejectedError("illegal_transition");
   }
-  return (yield* applyWorkItemEventSteps(q, item.id, event)).version;
+  return (yield* applyWorkItemEventSteps(q, item.id, event, record)).version;
 }
 
 function failureEvent(state: WorkItemState): WorkItemEvent | null {
@@ -1712,7 +1744,7 @@ function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): Work
     continuesBranch: continuesBranch ?? null,
     position: row.position,
     version: row.version,
-    checkpoint: row.checkpoint === null ? null : readCheckpoint(jsonText(row.checkpoint)),
+    checkpoint: row.checkpoint as Checkpoint | null,
     recoveryAttempts: row.recoveryAttempts,
     resumedAt: row.resumedAt,
     awakeMs: row.awakeMs,
@@ -1731,32 +1763,8 @@ function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): Work
     cancelRequested: row.cancelRequested === 1,
     sessionKey: row.sessionKey,
     currentRunId: row.currentRunId,
-    brief: row.brief === null ? null : (jsonRead(row.brief) as WorkBrief),
+    brief: row.brief as WorkBrief | null,
   };
-}
-
-function jsonRead(value: unknown): unknown {
-  return typeof value === "string" ? JSON.parse(value) : value;
-}
-
-function jsonText(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value);
-}
-
-function jsonValue(q: Q, value: unknown): unknown {
-  return value;
-}
-
-function jsonField(q: Q, column: AnyColumn, key: string): SQL {
-  return sql`${column}->>${sql.raw(`'${key}'`)}`;
-}
-
-function jsonValueAt(q: Q, column: AnyColumn, key: string): SQL<unknown> {
-  return sql`${column}->${sql.raw(`'${key}'`)}`;
-}
-
-function likeText(q: Q, column: AnyColumn, pattern: string): SQL {
-  return ilike(column, pattern);
 }
 
 export function* itemDelegationIdSteps(q: Q, itemId: string) {
@@ -1765,10 +1773,6 @@ export function* itemDelegationIdSteps(q: Q, itemId: string) {
     q.orm.select({ id: workItem.delegationId }).from(workItem).where(eq(workItem.id, itemId)),
   );
   return row?.id ?? null;
-}
-
-export async function itemDelegationId(store: Db, itemId: string): Promise<string | null> {
-  return store.run((q) => itemDelegationIdSteps(q, itemId));
 }
 
 export function* itemLinearIdentifierSteps(q: Q, itemId: string) {
@@ -1791,10 +1795,6 @@ export function* itemIdsWithLinearIdentifierSteps(q: Q, identifier: string) {
   return rows.map((row) => row.id);
 }
 
-export async function itemLinearIdentifier(store: Db, itemId: string): Promise<string | null> {
-  return store.run((q) => itemLinearIdentifierSteps(q, itemId));
-}
-
 export function* lastItemEventSteps(q: Q, itemId: string) {
   const { workItemEvent } = q.t;
   const row = yield* q.one(
@@ -1806,13 +1806,6 @@ export function* lastItemEventSteps(q: Q, itemId: string) {
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function lastItemEvent(
-  store: Db,
-  itemId: string,
-): Promise<{ kind: string; reason: string | null } | null> {
-  return store.run((q) => lastItemEventSteps(q, itemId));
 }
 
 /** The Linear session key of each of these work items that exists. */
@@ -1834,6 +1827,18 @@ export function* workItemSessionKeysSteps(q: Q, ids: readonly string[]) {
   );
 }
 
+export function* runSessionKeysSteps(q: Q, runIds: readonly string[]) {
+  if (runIds.length === 0) return [];
+  const { run, workItem } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ runId: run.id, sessionKey: workItem.sessionKey })
+      .from(run)
+      .innerJoin(workItem, eq(workItem.id, run.itemId))
+      .where(inArray(run.id, [...runIds])),
+  );
+}
+
 export type WakeRecord = { fromWall: number; toWall: number; sleptMs: number; now: number };
 
 export function* recordWakeSteps(q: Q, input: WakeRecord) {
@@ -1851,8 +1856,4 @@ export function* recordWakeSteps(q: Q, input: WakeRecord) {
       .returning({ fromWall: wake.fromWall }),
   );
   return inserted.length > 0;
-}
-
-export async function recordWake(store: Db, input: WakeRecord): Promise<boolean> {
-  return store.run((q) => recordWakeSteps(q, input));
 }

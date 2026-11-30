@@ -114,14 +114,6 @@ export function* openTaskDependentsSteps(q: Q, delegationId: string, blockerLine
   );
 }
 
-export async function openTaskDependents(
-  store: Db,
-  delegationId: string,
-  blockerLinearIssueId: string,
-): Promise<{ id: string; identifier: string }[]> {
-  return store.run((q) => openTaskDependentsSteps(q, delegationId, blockerLinearIssueId));
-}
-
 export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLinearIssueId: string) {
   const { run, taskBlock, workItem, workItemSpecification } = q.t;
   const candidate = alias(workItem, "candidate");
@@ -153,7 +145,7 @@ export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLine
       .select({
         id: workItem.id,
         identifier: workItem.linearIdentifier,
-        checkpoint: jsonText(q, run.checkpoint),
+        checkpoint: jsonText(run.checkpoint),
       })
       .from(taskBlock)
       .innerJoin(workItem, sql`${workItem.id} = (${latest})`)
@@ -167,12 +159,4 @@ export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLine
       .orderBy(asc(workItem.position), asc(workItem.id)),
   );
   return rows.map((row) => ({ ...row, checkpoint: row.checkpoint as string | null }));
-}
-
-export async function landedTaskBlockers(
-  store: Db,
-  delegationId: string,
-  blockedLinearIssueId: string,
-): Promise<{ id: string; identifier: string; checkpoint: string | null }[]> {
-  return store.run((q) => landedTaskBlockersSteps(q, delegationId, blockedLinearIssueId));
 }

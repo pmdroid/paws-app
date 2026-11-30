@@ -150,34 +150,34 @@ function apiReader(
 }
 
 test("the GitHub reader loads the same policy as the mirror reader at the same commit", async () => {
-  const { work, head, calls, client, home } = fixture();
-  const fromMirror = await loadPolicy({ repo: work, git: createGitReader(), home });
+  const { work, head, calls, client } = fixture();
+  const fromMirror = await loadPolicy({ repo: work, git: createGitReader() });
   const git = apiReader(client);
-  const fromApi = await loadPolicy({ repo: MIRROR, git, home });
+  const fromApi = await loadPolicy({ repo: MIRROR, git });
   expect(fromMirror.ok).toBe(true);
   expect(fromApi).toEqual(fromMirror);
   expect(git.mainCommit(MIRROR)).toBe(head);
   expect(calls.filter((path) => path.includes("/git/trees/"))).toHaveLength(1);
 
   calls.length = 0;
-  expect(loadCommitPolicy({ repo: MIRROR, git }, head)).toEqual(
-    loadCommitPolicy({ repo: work, git: createGitReader() }, head),
+  expect(await loadCommitPolicy({ repo: MIRROR, git }, head)).toEqual(
+    await loadCommitPolicy({ repo: work, git: createGitReader() }, head),
   );
   expect(calls).toEqual([]);
-  expect(await loadPolicy({ repo: MIRROR, git, home })).toEqual(fromMirror);
+  expect(await loadPolicy({ repo: MIRROR, git })).toEqual(fromMirror);
   expect(calls).toEqual(["/repos/acme/app/git/ref/heads/main"]);
 });
 
 test("policy blobs read from GitHub are kept in the database for the next reader", async () => {
-  const { calls, client, home } = fixture();
+  const { calls, client } = fixture();
   const store = await tempStore();
   try {
     const blobs = githubBlobCache(store.db);
-    const first = await loadPolicy({ repo: MIRROR, git: apiReader(client, blobs), home });
+    const first = await loadPolicy({ repo: MIRROR, git: apiReader(client, blobs) });
     expect(first.ok).toBe(true);
     expect(calls.filter((path) => path.includes("/git/blobs/"))).toHaveLength(3);
     calls.length = 0;
-    expect(await loadPolicy({ repo: MIRROR, git: apiReader(client, blobs), home })).toEqual(first);
+    expect(await loadPolicy({ repo: MIRROR, git: apiReader(client, blobs) })).toEqual(first);
     expect(calls.filter((path) => path.includes("/git/blobs/"))).toEqual([]);
   } finally {
     await store.close();
@@ -185,8 +185,8 @@ test("policy blobs read from GitHub are kept in the database for the next reader
 });
 
 test("a repository the GitHub reader cannot locate reports origin/main as unavailable", async () => {
-  const { client, home } = fixture();
-  const loaded = await loadPolicy({ repo: "/elsewhere", git: apiReader(client), home });
+  const { client } = fixture();
+  const loaded = await loadPolicy({ repo: "/elsewhere", git: apiReader(client) });
   expect(loaded).toMatchObject({ ok: false, source: "repo" });
 });
 
@@ -197,10 +197,10 @@ test("a cold reader loads a review skill directory with many files", async () =>
       `${index}\n`,
     ]),
   );
-  const { work, client, home } = fixture(extra);
-  const fromMirror = await loadPolicy({ repo: work, git: createGitReader(), home });
+  const { work, client } = fixture(extra);
+  const fromMirror = await loadPolicy({ repo: work, git: createGitReader() });
   expect(fromMirror.ok).toBe(true);
-  expect(await loadPolicy({ repo: MIRROR, git: apiReader(client), home })).toEqual(fromMirror);
+  expect(await loadPolicy({ repo: MIRROR, git: apiReader(client) })).toEqual(fromMirror);
 });
 
 test("facade reads at a commit hydrate a cold reader", async () => {
@@ -216,7 +216,7 @@ test("facade reads at a commit hydrate a cold reader", async () => {
   const git = apiReader(client);
   const input = { repo: MIRROR, git };
   expect(await filled(input, () => loadCommitPolicy(input, head))).toEqual(
-    loadCommitPolicy({ repo: work, git: createGitReader() }, head),
+    await loadCommitPolicy({ repo: work, git: createGitReader() }, head),
   );
 });
 
@@ -257,7 +257,7 @@ test("with mirrors off, a policy file changed only on the candidate is read at t
   );
   const error = await viaApi(client, main, candidate);
   expect(error).toContain(".agents/closeout.yaml");
-  expect(error).toBe(mergeResultPolicyError(work, main, candidate));
+  expect(error).toBe(await mergeResultPolicyError(work, main, candidate));
   expect(error?.startsWith(POLICY_CHANGED_ON_BOTH_SIDES)).toBe(false);
 });
 
@@ -267,7 +267,7 @@ test("with mirrors off, a policy file changed only on main is read at main", asy
     { "src/app.ts": "export const candidate = 1;\n" },
   );
   expect(await viaApi(client, main, candidate)).toBeUndefined();
-  expect(mergeResultPolicyError(work, main, candidate)).toBeUndefined();
+  expect(await mergeResultPolicyError(work, main, candidate)).toBeUndefined();
   const notes = execFileSync("git", [
     "-C",
     work,
@@ -369,8 +369,8 @@ test("a repository the GitHub reader does not locate keeps its local git diff", 
 });
 
 test("remote preflight reads review requirements through an explicit cold GitHub reader", async () => {
-  const { client, home, calls } = fixture();
-  const result = await reviewRequirements(MIRROR, home, undefined, apiReader(client));
+  const { client, calls } = fixture();
+  const result = await reviewRequirements(MIRROR, undefined, apiReader(client));
   expect(result.ok).toBe(true);
   if (result.ok) expect(result.items.map((item) => item.id)).toEqual(["review"]);
   expect(calls.some((path) => path.includes("/git/ref/heads/main"))).toBe(true);
@@ -439,9 +439,9 @@ test("production reader locates inspection checkouts by their stored item bindin
         },
       });
     expect(await repositoryAtPath(store.db, home, checkout)).toEqual(bound);
-    expect((await loadPolicy({ repo: checkout, git: makeReader(), home })).ok).toBe(true);
+    expect((await loadPolicy({ repo: checkout, git: makeReader() })).ok).toBe(true);
     expect(await makeReader().changedPaths(checkout, head, head)).toEqual({ ok: true, paths: [] });
-    expect((await loadPolicy({ repo: checkout, git: makeReader(), home })).ok).toBe(true);
+    expect((await loadPolicy({ repo: checkout, git: makeReader() })).ok).toBe(true);
     expect(
       await repositoryAtPath(store.db, home, join(home, "worktrees", `forged-${id}`)),
     ).toBeNull();

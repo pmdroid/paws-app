@@ -117,7 +117,6 @@ async function capacity(mixed: boolean) {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const owner = {
@@ -138,7 +137,6 @@ async function capacity(mixed: boolean) {
     });
     await db.run(function* (q) {
       yield* runnerRow(q, runnerId, { status: "active" });
-      yield* q.exec(q.orm.insert(q.t.runnerPolicy).values({ runnerId }));
       yield* q.exec(q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent: "claude" }));
     });
     return runnerId;
@@ -210,8 +208,17 @@ async function capacity(mixed: boolean) {
           ? busyRunner
           : freeRunner;
         if (mixed && want === busyRunner) {
-          request.onRejected?.(busyRunner, "account at its concurrency limit");
-          request.onRejected?.(freeRunner, "agent account quota cooldown", now + 3_600_000);
+          request.onRejected?.({
+            runnerId: busyRunner,
+            code: "account_concurrency_limit",
+            detail: "account at its concurrency limit",
+          });
+          request.onRejected?.({
+            runnerId: freeRunner,
+            code: "quota_cooldown",
+            detail: "agent account quota cooldown",
+            until: now + 3_600_000,
+          });
           return [];
         }
         return (await placement.candidates(request)).filter((runner) => runner.id === want);

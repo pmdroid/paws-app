@@ -47,8 +47,10 @@ import {
 import {
   createFakeGitHub,
   createFakeMergeQueue,
+  defaultGitExec,
   fakeMergeReadiness,
   type FakeMergeQueue,
+  type GitExec,
   type GitHubTokenProvider,
 } from "../src/github";
 import {
@@ -67,6 +69,7 @@ import { createEvidenceStore } from "../src/evidence";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
 import {
+  acceptGitHubDelivery,
   attachOrchestrator,
   itemPathId,
   createAcpCodexReviewer,
@@ -97,6 +100,24 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
 const PRIVATE_KEY = privateKey as string;
+const unownedGit = defaultGitExec();
+const publicationGitExec: GitExec = (args, { signal: _signal, ...options }) =>
+  unownedGit(args, options);
+let pushes = 0;
+const checksOnPush =
+  (db: Db): GitExec =>
+  async (args, options) => {
+    const result = await publicationGitExec(args, options);
+    const branch = args.find((arg) => arg.startsWith("HEAD:refs/heads/"))?.slice(16);
+    const payload = JSON.stringify({ action: "completed", check_suite: { head_branch: branch } });
+    if (branch)
+      await acceptGitHubDelivery(
+        db,
+        { deliveryId: `checks-${(pushes += 1)}`, event: "check_suite", payload },
+        Date.now(),
+      );
+    return result;
+  };
 
 test.each([false, true, "cap"] as const)(
   "Closeout repairs publish live progress to Linear and the dashboard, stopped: %s",
@@ -427,6 +448,7 @@ test("a retried run starts with the main that moved while it was failed", async 
     tracker,
     caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -722,6 +744,7 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
     linearTaskModes: true,
     files: artifactFiles,
     secretsDir: path.join(layout.pawsRoot, "secrets"),
+    publicationGitExec,
     githubForRepository(selected) {
       selectedRepositories.push(selected);
       expect(selected).toEqual(repository);
@@ -910,8 +933,10 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
+  const fixPrompts: string[] = [];
   let scripts = 0;
   const launch: AgentLaunch = (input) => {
+    if (input.purpose === "fix") fixPrompts.push(input.prompt);
     scripts += 1;
     const scriptPath = path.join(layout.root, `demo-script-${scripts}.json`);
     writeFileSync(
@@ -1006,9 +1031,18 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
       "Fixes ENG-4",
     ]);
     expect(github.opened[0]?.body).toContain("Fix attempts: 0");
+    expect(fixPrompts.some((prompt) => prompt.includes("P1") && prompt.includes("failOn"))).toBe(
+      true,
+    );
+    const history = await readFile(
+      path.join(layout.pawsRoot, "runs", await taskPath(db, "ENG-2"), "closeout-history.jsonl"),
+      "utf8",
+    );
+    expect(history).toContain("failOn P1");
     expect(github.merged).toHaveLength(3);
     expect(apiPaths.some((apiPath) => apiPath.endsWith("/access_tokens"))).toBe(false);
     expect(apiPaths.some((apiPath) => apiPath.includes("webhook"))).toBe(false);
+    expect(github.minted).toHaveLength(0);
     expect(tracker.progress.some((update) => update.body.includes("Epic complete"))).toBe(false);
   } finally {
     stop = true;
@@ -1183,6 +1217,7 @@ test.each([false, true])(
       files,
       secretsDir: path.join(layout.pawsRoot, "secrets"),
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -1485,6 +1520,7 @@ for (const recovery of [
         tracker,
         launch,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+        publicationGitExec,
         githubForRepository: () => ({
           appId: "1",
           installationId: "2",
@@ -1700,6 +1736,7 @@ test("grok implementer runs the demo delegation with ask_team and one Closeout f
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -1990,6 +2027,7 @@ for (const sameModel of [true, false]) {
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -2074,6 +2112,7 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -2104,7 +2143,9 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       await tickWithRestarts(jobs, orchestrator, db);
       const item = (await listWorkItems(db))[0]!;
       const initialRun = item.currentRunId!;
-      await rm(path.join(layout.pawsRoot, "runs", initialRun, "agent-profile.json"));
+      await write(db, (q) =>
+        q.orm.delete(q.t.runProfile).where(eq(q.t.runProfile.runId, initialRun)),
+      );
       await write(db, (q) => q.orm.delete(q.t.job).where(eq(q.t.job.queue, JOB_KIND.merge)));
       await setState(db, item.id, savedState);
       const beforeHandoff = launched.length;
@@ -2174,6 +2215,7 @@ test("a verifying candidate with no commit and no session model restarts impleme
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -2202,9 +2244,9 @@ test("a verifying candidate with no commit and no session model restarts impleme
     const item = (await listWorkItems(db))[0]!;
     // The implementation run died before it committed: the candidate is main, with no session model.
     const emptyCandidate = async () => {
-      await rm(path.join(layout.pawsRoot, "runs", item.currentRunId!, "agent-profile.json"), {
-        force: true,
-      });
+      await write(db, (q) =>
+        q.orm.delete(q.t.runProfile).where(eq(q.t.runProfile.runId, item.currentRunId!)),
+      );
       const worktree = worktreePath(layout.pawsRoot, await taskPath(db, "ENG-32"));
       const base = Bun.spawnSync(["git", "-C", worktree, "merge-base", "HEAD", "origin/main"])
         .stdout.toString()
@@ -2277,6 +2319,7 @@ for (const movedHead of [false, true]) {
         home: layout.home,
         tracker,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+        publicationGitExec,
         githubForRepository: () => ({
           appId: "1",
           installationId: "2",
@@ -2462,6 +2505,7 @@ test("the active task merges while a later task in its session also waits to mer
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -2560,6 +2604,7 @@ test.each(["pending", "merged"] as const)(
         home: layout.home,
         tracker,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+        publicationGitExec,
         githubForRepository: () => ({
           appId: "1",
           installationId: "2",
@@ -2746,6 +2791,7 @@ test("post_update posts one Linear thought and refuses a second update within a 
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -2830,6 +2876,7 @@ test("reply posts each answer as a Linear response and refuses a sixth in one tu
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -2918,6 +2965,7 @@ test.each([false, true])(
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -3058,6 +3106,7 @@ test("a repository without a Closeout policy merges without Closeout checks or a
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3110,8 +3159,8 @@ test("a Closeout policy without a review check never starts the reviewer", async
   expect(result.reviewerLaunches, result.detail).toBe(0);
 }, 120_000);
 
-test("CI green on the first round merges without a fix round", async () => {
-  const result = await runCiFix({ failRounds: 0 });
+test("CI green on the first round merges without a fix round, and no open findings and normal risk add no section and no line", async () => {
+  const result = await runCiFix({ failRounds: 0, publicUrl: "https://paws.example" });
   expect(result.state, result.detail).toBe("merged");
   expect(result.implementRuns).toBe(1);
   expect(result.lines).toEqual([]);
@@ -3125,6 +3174,10 @@ test("CI green on the first round merges without a fix round", async () => {
     result.detail,
   ).toEqual([]);
   expect(result.questions).toEqual([]);
+  expect(result.pullBodies[0]).not.toContain("Open findings");
+  const responses = result.activities.filter((activity) => activity.kind === "response");
+  expect(responses[0]!.body).toEndWith("Risk: normal — no high-risk path changed");
+  expect(responses[1]!.body).toMatch(/^Merged #\d+ into main at [0-9a-f]+\. ENG-94 is Done\.$/);
 }, 120_000);
 
 test("a reply with guidance after the last CI fix attempt starts one more fix round", async () => {
@@ -3253,6 +3306,7 @@ async function runGitHubQueue(
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3497,6 +3551,7 @@ async function runCiFix(options: {
     ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
     ...(options.liveLineMs ? { liveLineMs: options.liveLineMs } : {}),
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3681,6 +3736,7 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3794,6 +3850,7 @@ test("an unreadable CI read retries the merge job and fails the task with the re
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
+    publicationGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -3895,6 +3952,7 @@ test.each([
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -4020,6 +4078,7 @@ async function runRebaseConflict(
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec: checksOnPush(db),
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -4216,15 +4275,33 @@ async function commitOnMain(bare: string, content: string, file = "ok.txt"): Pro
   }
 }
 
+const EXPORT_P1: Finding = {
+  severity: "P1",
+  location: "src/export.ts",
+  explanation: "export drops every row",
+  evidence: "the seeded test fails until the fix lands",
+};
+
 function demoScript(input: {
   purpose: string;
   itemId: string;
   worktree: string;
   prompt: string;
 }): FakeScript {
-  if (input.purpose === "review") return emptyReview();
+  if (input.purpose === "review") {
+    const unfixed = !existsSync(path.join(input.worktree, "fixed.txt"));
+    return /^ENG-2(-|$)/.test(input.itemId) && unfixed
+      ? { steps: reviewReporting([EXPORT_P1]) }
+      : emptyReview();
+  }
   if (input.purpose === "fix") {
-    return { steps: [writeOk(input.worktree), { type: "end", stopReason: "end_turn" }] };
+    return {
+      steps: [
+        { type: "fs_write", path: path.join(input.worktree, "fixed.txt"), content: "fixed\n" },
+        writeOk(input.worktree),
+        { type: "end", stopReason: "end_turn" },
+      ],
+    };
   }
   if (/^ENG-4(-|$)/.test(input.itemId)) {
     if (input.prompt.includes("Handoff from the previous session.")) {
@@ -4816,6 +4893,7 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
       pawsRoot: layout.pawsRoot,
       home: layout.home,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -5083,15 +5161,6 @@ test("without a public URL the open findings say where to check them, with no li
   const responses = result.activities.filter((activity) => activity.kind === "response");
   expect(responses[0]!.body).toEndWith(`\n\n${line}`);
   expect(responses[1]!.body).toEndWith(`is Done.\n\n${line}`);
-}, 120_000);
-
-test("no open findings and normal risk add no section and no line", async () => {
-  const result = await runCiFix({ failRounds: 0, publicUrl: "https://paws.example" });
-  expect(result.state, result.detail).toBe("merged");
-  expect(result.pullBodies[0]).not.toContain("Open findings");
-  const responses = result.activities.filter((activity) => activity.kind === "response");
-  expect(responses[0]!.body).toEndWith("Risk: normal — no high-risk path changed");
-  expect(responses[1]!.body).toMatch(/^Merged #\d+ into main at [0-9a-f]+\. ENG-94 is Done\.$/);
 }, 120_000);
 
 test("the PR response lists the follow-ups the item's agent filed", async () => {

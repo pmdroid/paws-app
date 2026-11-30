@@ -15,37 +15,39 @@ export function guardGitHubPublication(input: {
   signal: AbortSignal;
   gitExec?: GitExec;
   onCleanupFailure(): void | Promise<void>;
-  isCurrent(): Promise<boolean>;
-  assert(purpose?: TokenPurpose, merging?: boolean): Promise<void>;
+  isCurrent(fresh?: boolean): Promise<boolean>;
+  assert(purpose?: TokenPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
   /** Around each push: `before` may refuse it, `after` hears that it worked. */
   push?: { before(): Promise<void>; after(): Promise<void> };
 }): GitHubBinding & { gitExec: GitExec } {
-  const current = async () => {
+  const current = async (fresh = false) => {
     input.signal.throwIfAborted();
-    if (!(await input.isCurrent())) throw new Error("The Linear publication was superseded.");
+    if (!(await input.isCurrent(fresh))) throw new Error("The Linear publication was superseded.");
   };
-  const check = async (purpose?: TokenPurpose, merging = false) => {
+  const check = async (purpose?: TokenPurpose, merging = false, fresh = false) => {
+    await current(fresh);
+    await input.assert(purpose, merging, fresh);
+    await current(fresh);
+  };
+  const guardedRequest = async (
+    request: Parameters<GitHubClient["request"]>[0],
+    mutation: boolean,
+  ) => {
+    if (request.method !== "GET") {
+      const merging = mergesPullRequest(request);
+      await check(merging ? "merge" : "pr", merging, mutation && !readsGraphQL(request));
+    }
     await current();
-    await input.assert(purpose, merging);
-    await current();
+    return input.github.client.request({
+      ...request,
+      signal: request.signal ? AbortSignal.any([input.signal, request.signal]) : input.signal,
+    });
   };
-  const client: GitHubClient = {
-    async request(request) {
-      if (request.method !== "GET") {
-        const merging = mergesPullRequest(request);
-        await check(merging ? "merge" : "pr", merging);
-      }
-      await current();
-      return input.github.client.request({
-        ...request,
-        signal: request.signal ? AbortSignal.any([input.signal, request.signal]) : input.signal,
-      });
-    },
-  };
+  const client: GitHubClient = { request: (request) => guardedRequest(request, true) };
   const provider =
     input.github.tokenProvider ??
     createAppTokenProvider({
-      client,
+      client: { request: (request) => guardedRequest(request, false) },
       appId: input.github.appId,
       installationId: input.github.installationId,
       privateKeyPem: input.github.privateKeyPem,
@@ -71,7 +73,7 @@ export function guardGitHubPublication(input: {
     async gitExec(args, options) {
       const pushing = args.includes("push");
       if (pushing) {
-        await check("push");
+        await check("push", false, true);
         await input.push?.before();
       }
       await current();
@@ -88,12 +90,17 @@ export function guardGitHubPublication(input: {
         await check(purpose);
         await current();
         const token = await provider.tokenFor(purpose);
-        await check(purpose);
+        await check(purpose, false, true);
         await current();
         return token;
       },
     },
   };
+}
+
+function readsGraphQL(request: Parameters<GitHubClient["request"]>[0]): boolean {
+  const query = (request.body as { query?: unknown } | undefined)?.query;
+  return request.path === "/graphql" && typeof query === "string" && /^\s*query\b/.test(query);
 }
 
 function mergesPullRequest(request: Parameters<GitHubClient["request"]>[0]): boolean {

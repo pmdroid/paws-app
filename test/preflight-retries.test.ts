@@ -2,11 +2,18 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { expect, test } from "bun:test";
-import { runAgent, runDir, type RunAgentOptions } from "../src/acp";
+import { runAgent, type RunAgentOptions } from "../src/acp";
 import { reviewRequirements } from "../src/closeout";
 import { useMemorySettings, writeAgentSettings } from "../src/config";
 import { JOB_KIND, MAX_TRANSIENT_RETRIES, systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, listJobs, listOutbox, listWorkItems } from "../src/db";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  getRunProfileSteps,
+  listJobs,
+  listOutbox,
+  listWorkItems,
+} from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { RemotePreparationTimeout } from "../src/runner-backend";
@@ -137,7 +144,7 @@ async function runPreflight(fault: {
     execFileSync("git", ["-C", seed, "add", "."]);
     execFileSync("git", ["-C", seed, "commit", "-m", "scope review"]);
     execFileSync("git", ["-C", seed, "push", "origin", "HEAD:main"], { stdio: "pipe" });
-    const requirements = await reviewRequirements(seed, layout.home);
+    const requirements = await reviewRequirements(seed);
     expect(requirements.ok).toBe(true);
     if (requirements.ok)
       expect(requirements.items[0]).toMatchObject(
@@ -283,9 +290,9 @@ async function runPreflight(fault: {
     return {
       ...(runId
         ? {
-            snapshot: JSON.parse(
-              readFileSync(path.join(runDir(layout.pawsRoot, runId), "agent-profile.json"), "utf8"),
-            ),
+            snapshot: (await db.run((q) => getRunProfileSteps(q, runId))) as {
+              profiles: { reviewer: { model?: string | null } };
+            },
           }
         : {}),
       state: await stateOfPg(db, "ENG-7"),

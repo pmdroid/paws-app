@@ -14,6 +14,7 @@ import {
   type WorkspaceSession,
 } from "../db";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { ulid } from "../core";
 
 export type WorkspacePrincipal = {
   workspaceId: string;
@@ -35,20 +36,7 @@ export function workspaceTokenHash(token: string): string {
 }
 
 export function workspaceId(now = Date.now()): string {
-  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-  let value = BigInt(now);
-  let id = "";
-  for (let index = 0; index < 10; index++) {
-    id = alphabet[Number(value & 31n)]! + id;
-    value >>= 5n;
-  }
-  value = BigInt(`0x${randomBytes(10).toString("hex")}`);
-  let suffix = "";
-  for (let index = 0; index < 16; index++) {
-    suffix = alphabet[Number(value & 31n)]! + suffix;
-    value >>= 5n;
-  }
-  return id + suffix;
+  return ulid(now);
 }
 
 export async function issueWorkspaceBootstrap(

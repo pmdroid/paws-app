@@ -3,6 +3,7 @@ import {
   type DelegationState,
   type WorkBrief,
   type WorkItemState,
+  ulid,
 } from "../core";
 import {
   applyWorkItemEventSteps,
@@ -22,7 +23,6 @@ import {
 } from "../db";
 import type { DependencyEdge } from "../linear";
 import type { OrderNode } from "./order";
-import { ulid } from "./ulid";
 
 export type StoredDelegation = {
   id: string;
@@ -93,10 +93,6 @@ export function* readAdoptedParentSteps(
         state: "done",
         version: 0,
       };
-}
-
-export function listWorkItems(store: Db, delegationId: string): Promise<StoredWorkItem[]> {
-  return store.run((q) => listDelegationItemsSteps(q, delegationId));
 }
 
 export function* insertRunningQueueSteps(

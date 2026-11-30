@@ -58,7 +58,6 @@ async function fixture() {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
     now: () => now,
     serverVersion: "2.3.4",

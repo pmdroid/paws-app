@@ -26,7 +26,6 @@ import {
   markCloseoutAccepted,
   prepareShutdown,
   type Db,
-  type PgDb,
   type WorkItemEventRecord,
 } from "../db";
 import { setJournalSink } from "../journal";
@@ -41,10 +40,10 @@ afterEach(async () => {
   for (const close of open.splice(0)) await close();
 });
 
-async function store(): Promise<PgDb> {
+async function store(): Promise<Db> {
   const { db, close } = await tempStore();
   open.push(close);
-  return db as PgDb;
+  return db;
 }
 
 /** The unit fixture holds a real job while its simulated agent is running. */

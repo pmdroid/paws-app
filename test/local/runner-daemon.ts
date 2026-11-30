@@ -422,11 +422,14 @@ export async function probeRunnerDaemon(
     assert.equal(heartbeat.fingerprint, renewed.fingerprint);
     assert.deepEqual(heartbeatBodies.at(-1), {});
     assert.deepEqual(heartbeatBodies.at(-2), { repositories: ["local/fixture"] });
+    let shift = 0;
+    const retryShapes = () => (shift += 10 * 60_000);
     const configured = openRunnerDaemon({
       ...config,
       allowedRepositories: ["local/fixture"],
       concurrency: 4,
       sampleHost: () => ({ cpuPercent: 12.5, osId: "debian", runnerVersion: "1.4.0" }),
+      now: () => Date.now() + shift,
     });
     try {
       assert.equal(configured.capacity(), 4);
@@ -470,6 +473,7 @@ export async function probeRunnerDaemon(
       // A Paws release without runtimes refuses them; the skills still go through.
       const runtime = { tool: "node", version: "22", status: "installed" as const };
       const sent = heartbeatBodies.length;
+      retryShapes();
       await configured.heartbeat([reported], [runtime]);
       const sentBodies = heartbeatBodies.slice(sent) as {
         skills?: unknown;
@@ -490,6 +494,7 @@ export async function probeRunnerDaemon(
       // A Paws release without coding agent updates refuses the agents; the rest still goes through.
       const agent = { agent: "claude" as const, version: "2.0.0", status: "current" as const };
       const agentStart = heartbeatBodies.length;
+      retryShapes();
       await configured.heartbeat([reported], [runtime], [agent]);
       const withAgents = (
         heartbeatBodies.slice(agentStart) as {
@@ -511,8 +516,10 @@ export async function probeRunnerDaemon(
       );
       const cursorStart = heartbeatBodies.length;
       heartbeatResponse = { leases: [], fenced: [], observedAt: 1234 };
+      retryShapes();
       await configured.heartbeat(undefined, undefined, undefined, []);
       heartbeatResponse = { leases: [], fenced: [] };
+      retryShapes();
       await configured.heartbeat(undefined, undefined, undefined, []);
       const cursors = (
         heartbeatBodies.slice(cursorStart) as { liveAfter?: number; accounts?: unknown }[]

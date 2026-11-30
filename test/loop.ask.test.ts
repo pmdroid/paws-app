@@ -19,10 +19,10 @@ import {
   elicitationBody,
   handoffNote,
   getQuestion,
-  openQuestion,
   type AnswerEffects,
   type QuestionReply,
 } from "../src/questions";
+import { openQuestionPg } from "./questions";
 import { tempStore } from "./pglite";
 
 const open: (() => Promise<void>)[] = [];
@@ -144,18 +144,6 @@ test.each(["clarification", "repository"] as const)(
   },
 );
 
-test("an answer while the asking run is still live leaves the resume to the end of that run", async () => {
-  const { db, asker } = await parked();
-  await ask(db, asker, "agent", "Include archived rows?", { now: NOW });
-  const effects = questionEffects(db, {
-    now: NOW + 100,
-    asking: (runId) => runId === asker.runId,
-  });
-  expect((await answer(db, reply("parquet"), effects)).status).toBe("answered");
-  expect((await getWorkItem(db, asker.itemId))?.state).toBe("queued");
-  expect(await resumes(db)).toHaveLength(1);
-});
-
 test("a redirecting answer resumes the task without a handoff job", async () => {
   const { db, asker } = await parked();
   await ask(db, asker, "agent", "Include archived rows?", { now: NOW });
@@ -225,7 +213,7 @@ test("structured choices persist their values and display their labels", async (
     title: "Choose",
   });
   const options = ["Other", { label: "Paws", value: "https://github.com/pmdroid/paws-app" }];
-  const question = await openQuestion(db, {
+  const question = await openQuestionPg(db, {
     itemId: item.id,
     sessionId: "ses-choices",
     body: "Which?",

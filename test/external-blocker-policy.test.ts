@@ -16,7 +16,7 @@ import {
   syncItemDependencies,
 } from "../src/intake";
 import { createFakeTracker, createFakeLinearIssueLifecycle } from "../src/linear";
-import { createFakeRunnerReleases, inspectPullRequestMerge } from "../src/github";
+import { createFakeRunnerReleases } from "../src/github";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -298,38 +298,6 @@ test("Re-delegated managed blockers follow the latest active item", async () => 
   } finally {
     await f.close();
   }
-});
-
-test("GitHub evidence distinguishes a closed unmerged pull from a real merge", async () => {
-  const pull = {
-    number: 12,
-    state: "closed",
-    merged: false,
-    merge_commit_sha: "b".repeat(40),
-    head: { sha: "a".repeat(40) },
-    base: { ref: "main", repo: { full_name: "owner/repo" } },
-  };
-  const calls: string[] = [];
-  const input = {
-    repository: "owner/repo",
-    targetBranch: "main",
-    pullRequestNumber: 12,
-    token: "synthetic-token",
-    client: {
-      async request(request: { path: string }) {
-        calls.push(request.path);
-        return { status: 200, body: pull };
-      },
-    },
-  };
-  expect((await inspectPullRequestMerge(input)).merged).toBe(false);
-  pull.merged = true;
-  expect((await inspectPullRequestMerge(input)).merged).toBe(true);
-  expect(calls).toEqual(["/repos/owner/repo/pulls/12", "/repos/owner/repo/pulls/12"]);
-  const abort = new AbortController();
-  abort.abort();
-  await expect(inspectPullRequestMerge({ ...input, signal: abort.signal })).rejects.toThrow();
-  expect(calls.length).toBe(2);
 });
 
 test("Linear blocker links require complete attachment pagination and exact issue identity", async () => {

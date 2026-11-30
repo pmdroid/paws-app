@@ -9,12 +9,14 @@ import pathlib
 import pwd
 import grp
 import hashlib
+import http.client
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 
 spec = importlib.util.spec_from_file_location("paws_release", pathlib.Path(__file__).with_name("release.py"))
@@ -35,6 +37,8 @@ AGENT_REQUEST_LIMIT = 65_536
 # Inside each version folder: the packages its lockfile installed, with their sha512.
 AGENT_PACKAGE_RECORD = ".paws-packages.json"
 AGENT_POLL_SECONDS = 5
+CONFIGURE_OPERATION_ENV = "PAWS_RUNNER_CONFIGURE_OPERATION"
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
 def sync_directory(path):
@@ -720,21 +724,75 @@ def pending_configure():
     return STATE / "configure-pending.json"
 
 
+def operation_id():
+    value = time.time_ns() // 1_000_000 << 80 | int.from_bytes(os.urandom(10), "big")
+    return "".join(CROCKFORD[value >> shift & 31] for shift in range(125, -1, -5))
+
+
+@contextlib.contextmanager
+def lock_pending_configure():
+    root_directory(STATE, 0o700)
+    descriptor = os.open(STATE / "configure-pending.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def read_pending_configure():
+    try:
+        record = json.loads(release.read_regular(pending_configure(), 65536))
+    except FileNotFoundError:
+        return None
+    if not isinstance(record, dict) or record.get("docker") not in (None, "grant", "deny") or not isinstance(record.get("id", ""), str):
+        raise ValueError(f"Invalid pending runner configuration in {pending_configure()}")
+    return {"id": record.get("id"), "docker": record.get("docker") or ""}
+
+
+def applying_configure(environ=os.environ):
+    if CONFIGURE_OPERATION_ENV in environ:
+        return environ[CONFIGURE_OPERATION_ENV] or None
+    record = read_pending_configure()
+    if record is None or "DPKG_MAINTSCRIPT_NAME" not in environ and record["docker"] != environ.get(DOCKER_ACCESS_ENV, ""):
+        return ""
+    return record["id"]
+
+
+def clear_pending_configure(operation):
+    if not pending_configure().exists():
+        return
+    with lock_pending_configure():
+        record = read_pending_configure()
+        if record is not None and record["id"] == operation:
+            pending_configure().unlink()
+            sync_directory(STATE)
+
+
 def run_package_configure(env):
     subprocess.run(["/usr/bin/python3", "-I", "-B", str(pathlib.Path(__file__).with_name("deb-control.py")), "configure"], env=env, stdin=subprocess.DEVNULL, check=True)
 
 
 def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
-    while pending_configure().exists():
+    while (pending := read_pending_configure()) is not None:
         if active_executions():
             sleep(AGENT_POLL_SECONDS)
             continue
-        pending = json.loads(release.read_regular(pending_configure(), 65536))
-        run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending.get("docker") or ""})
+        run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending["docker"], CONFIGURE_OPERATION_ENV: pending["id"] or ""})
+        clear_pending_configure(pending["id"])
 
 
-def defer_configure(docker):
-    write_atomic(pending_configure(), json.dumps({"docker": docker}).encode(), 0o600)
+def agents_path_unit(artifact):
+    return read_member(artifact, release.inspect_archive(artifact), "deploy/linux/paws-runner-agents.path", 65536)
+
+
+def defer_configure(docker, version, unit):
+    write_atomic(asset_target("paws-runner-agents.path"), unit, 0o644)
+    release.command(["/usr/bin/systemctl", "daemon-reload"])
+    release.command(["/usr/bin/systemctl", "enable", "--", "paws-runner-agents.path"])
+    release.command(["/usr/bin/systemctl", "restart", "--", "paws-runner-agents.path"])
+    with lock_pending_configure():
+        write_atomic(pending_configure(), json.dumps({"id": operation_id(), "version": version, "docker": docker}).encode(), 0o600)
     release.command(["/usr/bin/systemctl", "start", "--no-block", "--", "paws-runner-agents.service"])
     return {"installed": False, "pending": True}
 
@@ -1220,10 +1278,68 @@ def install_agent_version(agent, entry, bun, base=BASE, registry=DEFAULT_REGISTR
         shutil.rmtree(home, ignore_errors=True)
 
 
+open_feed = urllib.request.urlopen
+
+
+def download_grok_unified(version, platform_name, target):
+    name = release.grok_unified_object(version, platform_name)
+    failures = []
+    for feed in release.GROK_UNIFIED_FEEDS:
+        digest = hashlib.sha256()
+        total = 0
+        try:
+            with open_feed(f"{feed}/{name}", timeout=300) as response, target.open("wb") as stream:
+                while chunk := response.read(1_048_576):
+                    total += len(chunk)
+                    if total > release.GROK_UNIFIED_LIMIT:
+                        raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, f"{name} exceeds the size limit")
+                    digest.update(chunk)
+                    stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except (OSError, http.client.HTTPException) as error:
+            failures.append(f"{feed}: {' '.join(str(error).split())[:200]}")
+            continue
+        return digest.hexdigest()
+    raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, f"could not download {name}: {'; '.join(failures)}")
+
+
+def install_grok_unified(entry, base=BASE, platform_name=None):
+    version = entry["version"]
+    platform_name = platform_name or f"linux-{release.ARCHITECTURE[1]}"
+    if platform_name not in entry["platforms"]:
+        raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, f"there is no build for {platform_name}")
+    folder = base / "agents" / release.GROK_UNIFIED_FOLDER
+    root_directory(folder)
+    destination = folder / version
+    if destination.is_symlink() or destination.exists() and not destination.is_dir():
+        raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, "the version folder is not a directory")
+    if destination.is_dir():
+        return destination
+    for stale in folder.glob(".install-*"):
+        if stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale)
+    staging = pathlib.Path(tempfile.mkdtemp(prefix=f".install-{version}-", dir=folder))
+    try:
+        binary = staging / release.GROK_UNIFIED_BINARY
+        actual = download_grok_unified(version, platform_name, binary)
+        expected = entry["platforms"][platform_name]["sha256"]
+        if actual != expected:
+            raise AgentInstallError(release.GROK_UNIFIED_FOLDER, version, f"{release.grok_unified_object(version, platform_name)} has sha256 {actual}, not the pinned {expected}")
+        os.chmod(binary, 0o755)
+        normalize_modes(staging)
+        os.rename(staging, destination)
+        sync_directory(folder)
+        return destination
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def install_agents(manifest, bun, base=BASE, registry=DEFAULT_REGISTRY):
     """Install every pinned agent version beside the ones already there. Nothing switches until all succeed."""
     for agent in sorted(manifest["agents"]):
         install_agent_version(agent, manifest["agents"][agent], bun, base, registry)
+    install_grok_unified(manifest["grokUnified"], base)
     return manifest
 
 

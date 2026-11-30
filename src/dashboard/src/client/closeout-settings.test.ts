@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { createCloseoutSettings, type CloseoutSummaryEntry } from "./closeout-settings";
 import { renderSettingsPage, setSettingsAdmin, WORKSPACE_PAGES } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const ENGINE = "http://127.0.0.1:8787";
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
@@ -11,6 +12,11 @@ const realFetch = globalThis.fetch;
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 let window: Window;
 let paths: string[];
+
+async function until(ready: () => boolean) {
+  for (let round = 0; round < 100 && !ready(); round++) await settleReactWork(1);
+  expect(ready()).toBe(true);
+}
 
 const SUMMARY: CloseoutSummaryEntry[] = [
   {
@@ -59,7 +65,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   setSettingsAdmin(false);
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
@@ -92,6 +98,14 @@ test("the page shows a card per repository from the summary alone", async () => 
   expect(web.querySelector("a")?.getAttribute("href")).toBe(
     `https://github.com/acme/web/blob/${COMMIT}/.agents/closeout.yaml`,
   );
+  const policy = [...web.querySelectorAll("[data-closeout-policy] dd")].map((dd) => dd.textContent);
+  expect(policy).toEqual([
+    ".agents/closeout.yaml at main 0123456",
+    "lint · reviews skipped for low-risk fixes to reviewed files",
+    "The failed job's check",
+    "test by test file, up to 120",
+  ]);
+  expect(web.querySelector("details[data-closeout-details]")?.hasAttribute("open")).toBe(false);
   const columns = [...web.querySelectorAll("[data-reruns] > *")].map((node) => node.textContent);
   expect(columns[0]).toContain("lint runs");
   expect(columns[0]).toContain("test kept");
@@ -103,6 +117,14 @@ test("the page shows a card per repository from the summary alone", async () => 
   expect(cells).toEqual(["test", "bun", "Test file", "test/a.test.ts", "bun.lock", "120"]);
 
   const api = doc.querySelector('[data-closeout-repo="acme/api"]')!;
+  expect(
+    [...api.querySelectorAll("[data-closeout-policy] dd")].map((dd) => dd.textContent),
+  ).toEqual([
+    ".agents/closeout.yaml at main 0123456",
+    "Every check · default",
+    "Every check · default",
+    "Full suite · default",
+  ]);
   expect(api.textContent).toContain("Reruns everything");
   expect(api.textContent).toContain("run: [test]");
   expect(api.textContent).toContain("No check narrows its tests");
@@ -112,4 +134,23 @@ test("the page shows a card per repository from the summary alone", async () => 
   expect(bad.className).toContain("border-state-failed");
   expect(bad.textContent).toContain("must be equal to one of the allowed values");
   expect(bad.textContent).toContain("Closeout reruns everything until it's fixed.");
+  expect(bad.querySelector("details")).toBeNull();
+});
+
+test("a failed summary request offers its own retry", async () => {
+  setSettingsAdmin(true);
+  let calls = 0;
+  globalThis.fetch = (async () =>
+    ++calls === 1
+      ? Response.json({ error: "Summary unavailable." }, { status: 503 })
+      : Response.json({ repositories: SUMMARY })) as unknown as typeof fetch;
+  const doc = window.document;
+  doc.body.innerHTML = renderSettingsPage("closeout");
+  const root = doc.querySelector("#closeout-settings") as unknown as HTMLElement;
+  createCloseoutSettings().mount(root, ENGINE);
+  await until(() => root.querySelector("[data-closeout-retry]") !== null);
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain("Summary unavailable.");
+  (root.querySelector("[data-closeout-retry]") as HTMLElement).click();
+  await until(() => root.querySelectorAll("[data-closeout-repo]").length === 2);
+  expect(calls).toBe(2);
 });

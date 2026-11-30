@@ -50,7 +50,6 @@ import {
   findOpenQuestion,
   getQuestion,
   getVisualReview,
-  openQuestion,
   rejectedEvidenceIdsSteps,
   visualReviewContinueQuestion,
   VISUAL_REVIEW_ANSWERERS,
@@ -58,6 +57,7 @@ import {
   VISUAL_REVIEW_REMINDER_MS,
   visualReviewCarriedNote,
 } from "../src/questions";
+import { openQuestionPg } from "./questions";
 import { saveSchedulingContextSteps } from "../src/scheduler";
 import { githubClient } from "./e2e-harness";
 import { screenshotPng, type Rect } from "./png";
@@ -100,7 +100,7 @@ function publishTwo(worktree: string, n: number): Step[] {
   return names.map((name) => ({ type: "publish_artifact", path: name, checkId: "visual-proof" }));
 }
 
-test("two screenshots published 10 s apart end the turn with one link ask that names both", async () => {
+test("two screenshots published 10 s apart end the turn with one link ask that names both, reminded once after 24 hours without buttons", async () => {
   const f = await pausedForReview();
   try {
     const item = (await listWorkItems(f.db))[0]!;
@@ -138,6 +138,23 @@ test("two screenshots published 10 s apart end the turn with one link ask that n
     }
     expect(f.log).toHaveLength(posted);
     expect((await listWorkItems(f.db))[0]!.state).toBe("awaiting_input");
+
+    f.advance(60_000);
+    await f.tickAll();
+    expect(f.reminders()).toBe(1);
+    const reminder = f.log.at(-1)!;
+    expect(reminder.kind).toBe("elicitation");
+    expect(reminder.body).toContain(
+      "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#visual-review",
+    );
+    expect(reminder).not.toHaveProperty("options");
+
+    f.advance(VISUAL_REVIEW_REMINDER_MS * 3);
+    await f.tickAll();
+    expect(f.reminders()).toBe(1);
+    expect(f.log.at(-1)).toBe(reminder);
+    expect((await listWorkItems(f.db))[0]!.state).toBe("awaiting_input");
+    expect(await findOpenQuestion(f.db, "ses_1")).not.toBeNull();
   } finally {
     await f.close();
   }
@@ -197,36 +214,6 @@ test("the project lead can approve on the page and nobody else can", async () =>
       outcome: "accepted",
       answeredBy: "lead-1",
     });
-  } finally {
-    await f.close();
-  }
-}, 90_000);
-
-test("the reminder is posted once after 24 hours, without buttons", async () => {
-  const f = await pausedForReview();
-  try {
-    await f.tickAll();
-    expect(f.reminders()).toBe(0);
-
-    f.advance(VISUAL_REVIEW_REMINDER_MS - 60_000);
-    await f.tickAll();
-    expect(f.reminders()).toBe(0);
-
-    f.advance(60_000);
-    await f.tickAll();
-    expect(f.reminders()).toBe(1);
-
-    f.advance(VISUAL_REVIEW_REMINDER_MS * 3);
-    await f.tickAll();
-    expect(f.reminders()).toBe(1);
-    const last = f.log.at(-1)!;
-    expect(last.kind).toBe("elicitation");
-    expect(last.body).toContain(
-      "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#visual-review",
-    );
-    expect(last).not.toHaveProperty("options");
-    expect((await listWorkItems(f.db))[0]!.state).toBe("awaiting_input");
-    expect(await findOpenQuestion(f.db, "ses_1")).not.toBeNull();
   } finally {
     await f.close();
   }
@@ -533,7 +520,7 @@ test("retry on a task Closeout blocked for an uncovered file asks a new review r
         .delete(q.t.job)
         .where(and(eq(q.t.job.queue, JOB_KIND.resume), isNull(q.t.job.finishedAt))),
     );
-    const blocked = await openQuestion(f.db, {
+    const blocked = await openQuestionPg(f.db, {
       itemId: item.id,
       sessionId: "ses_1",
       body: "Closeout needs your help.",

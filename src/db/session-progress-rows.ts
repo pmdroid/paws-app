@@ -52,7 +52,7 @@ export function* publishSessionMetadataSteps(q: Q, input: SessionMetadataPublish
   );
   const delivered = yield* q.one(
     q.orm
-      .select({ payload: jsonText(q, o.payload) })
+      .select({ payload: jsonText(o.payload) })
       .from(o)
       .where(and(scope, eq(o.op, input.op), or(eq(o.status, "sent"), inFlight)))
       .orderBy(desc(o.id))
@@ -80,7 +80,7 @@ export function* publishSessionMetadataSteps(q: Q, input: SessionMetadataPublish
       q.orm
         .update(o)
         .set({
-          payload: jsonFromText(q, JSON.stringify(input.payload)),
+          payload: jsonFromText(JSON.stringify(input.payload)),
           ...(input.final ? { notBefore: 0 } : {}),
         })
         .where(eq(o.id, pending.id)),

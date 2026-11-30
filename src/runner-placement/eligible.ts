@@ -10,17 +10,24 @@ import {
   listRepositoryCandidatesSteps,
   itemOwnerScopeRowSteps,
   lastItemRunnerSteps,
+  runnerFilesystemsSteps,
   runnerHostVersionSteps,
   runnerIsVmHostSteps,
   runnerNameSteps,
   runnerRepositoryRefusalSteps,
+  runnerUpgradingToSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserIdForLinearUserSteps,
+  type PlacementRefusalCode,
   type Q,
   type Steps,
 } from "../db";
-import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
+import {
+  filesystemAlmostFull,
+  MINIMUM_RUNNER_VERSION,
+  runnerReleaseAtLeast,
+} from "../runner-protocol";
 import type {
   EligibleRunner,
   EligibleRunnerReason,
@@ -42,8 +49,16 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   );
   const runners: EligibleRunner[] = [];
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
+    let upgradingTo: string | null = null;
+    let diskFull: string | undefined;
     const reason = yield* reasonSteps();
-    runners.push({ ...runner, eligible: reason === "own" || reason === "issue-vm", reason });
+    runners.push({
+      ...runner,
+      eligible: reason === "own" || reason === "issue-vm",
+      reason,
+      ...(upgradingTo === null ? {} : { upgradingTo }),
+      ...(diskFull && { diskFull }),
+    });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
       if (revokedAt !== null || status === "revoked") return "revoked";
       if (yield* runnerIsVmHostSteps(q, runner.id)) return "vm-host";
@@ -55,11 +70,16 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         return "owner-not-in-team";
       if ((lastSeenAt ?? 0) <= at - RUNNER_ONLINE_MS) return "offline";
       if (status !== "active") return "paused";
+      upgradingTo = yield* runnerUpgradingToSteps(q, runner.id);
+      if (upgradingTo !== null) return "upgrading";
       if (input.purpose !== "prepare") {
         if (
           !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
         )
           return "outdated";
+        for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
+          diskFull ??= filesystemAlmostFull(filesystem) ?? undefined;
+        if (diskFull) return "disk-full";
         let expired = false;
         let healthy = false;
         for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId)) {
@@ -84,9 +104,27 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
 }
 
 /** A rejection reason as placement reports it: an outdated runner names the release it needs. */
-export function eligibleReasonText(reason: EligibleRunnerReason): string {
+export function eligibleReasonText({
+  reason,
+  upgradingTo,
+  diskFull,
+}: Pick<EligibleRunner, "reason" | "upgradingTo" | "diskFull">): string {
+  if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
+  if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
   return reason === "vm-host" ? "hosts issue VMs only" : reason;
+}
+
+const ELIGIBLE_REFUSAL_CODES: Partial<Record<EligibleRunnerReason, PlacementRefusalCode>> = {
+  "not-yours": "not_yours",
+  "agent-not-signed-in": "not_signed_in",
+  "auth-expired": "auth_expired",
+  offline: "offline",
+  paused: "paused",
+};
+
+export function eligibleRefusalCode(reason: EligibleRunnerReason): PlacementRefusalCode {
+  return ELIGIBLE_REFUSAL_CODES[reason] ?? "other";
 }
 
 function* runnerNameOrIdSteps(q: Q, runnerId: string) {
@@ -121,7 +159,9 @@ export function* runnerSetupNeedSteps(
     runner.ownerId === owner.ownerUserId || runner.isolation === "issue_vm";
   if (
     runners.some(
-      (runner) => usable(runner) && ["offline", "paused", "outdated"].includes(runner.reason),
+      (runner) =>
+        usable(runner) &&
+        ["offline", "paused", "outdated", "upgrading", "disk-full"].includes(runner.reason),
     )
   )
     return null;

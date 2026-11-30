@@ -1,4 +1,5 @@
 import { journal, journalCaught } from "../journal";
+import { readBoundedJson } from "../webhook-body";
 import { z } from "zod";
 import {
   MAX_TOKEN_TTL_MS,
@@ -51,9 +52,7 @@ async function credentialRequest(request: Request) {
     return null;
   const authorization = request.headers.get("authorization");
   if (!authorization || !/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization)) return null;
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > 4096) return null;
-  return { token: authorization.slice(7), body: JSON.parse(new TextDecoder().decode(bytes)) };
+  return { token: authorization.slice(7), body: await readBoundedJson(request, 4096) };
 }
 
 function usableCredential(credential: InstallationToken, repository: string, checkedAt: number) {
@@ -122,6 +121,9 @@ export function cacheRepositoryCredentials<
   };
 }
 
+export const REMEMBERED_RUNS = 1_000;
+export const CLOSED_TURNS_KEPT = 10_000;
+
 export function createRunnerRepositoryAccess(options: {
   work: RunnerWork;
   github: GitHubApp;
@@ -131,18 +133,37 @@ export function createRunnerRepositoryAccess(options: {
   now?: () => number;
 }) {
   const now = options.now ?? Date.now;
-  const added = new Map<string, Set<string>>();
+  const added = new Map<string, { generation: number; repositories: Set<string> }>();
+  async function forgetEndedRuns() {
+    for (let checked = 0; checked < 2 && added.size > REMEMBERED_RUNS; checked++) {
+      const [runId, entry] = added.entries().next().value!;
+      const generation = entry.generation;
+      added.delete(runId);
+      added.set(runId, entry);
+      try {
+        await options.work.currentAsync(runId, generation);
+      } catch (error) {
+        if (!(error instanceof RunnerWorkFencedError))
+          journalCaught(error, "runner-repository-access.forgetEndedRuns", null);
+        else if (added.get(runId) === entry && entry.generation === generation) added.delete(runId);
+      }
+    }
+  }
   async function addedCredential(
     access: Parameters<RunnerWork["authorizeAsync"]>[0],
     repository: string,
   ) {
     const granted = options.granted;
     if (!granted) return denied();
-    const runRepositories = added.get(access.runId) ?? new Set<string>();
+    const known = added.get(access.runId);
+    const entry = known ?? { generation: access.generation, repositories: new Set<string>() };
+    entry.generation = Math.max(entry.generation, access.generation);
+    const runRepositories = entry.repositories;
     const repeated = runRepositories.has(repository);
     if (!repeated && runRepositories.size >= RUNNER_HELPER_REPOSITORIES) return denied();
     runRepositories.add(repository);
-    added.set(access.runId, runRepositories);
+    added.set(access.runId, entry);
+    if (!known) await forgetEndedRuns();
     const grant = await granted(access.runId, repository).catch((error: unknown) => {
       journalCaught(error, "runner-repository-access.granted", null);
       return null;
@@ -399,6 +420,7 @@ export function createAgentReadTokens(options: {
     },
     async close(commandId: string): Promise<void> {
       closed.add(commandId);
+      if (closed.size > CLOSED_TURNS_KEPT) closed.delete(closed.values().next().value!);
       await opening.get(commandId);
       const lease = leases.get(commandId);
       if (!lease) return;

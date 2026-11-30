@@ -19,7 +19,7 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { ulid } from "../intake";
+import { ulid } from "../core";
 import type { TrackerAdapter } from "../linear";
 import type { StoredQuestion } from "../questions";
 import { delegatorSteps, type HostTools } from "./linear-tools";

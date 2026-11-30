@@ -51,7 +51,7 @@ export function* readNpmPackageSteps(q: Q, name: string) {
       .select({
         etag: npmPackage.etag,
         fetchedAt: npmPackage.fetchedAt,
-        versions: jsonText(q, npmPackage.versions),
+        versions: jsonText(npmPackage.versions),
       })
       .from(npmPackage)
       .where(eq(npmPackage.package, name)),

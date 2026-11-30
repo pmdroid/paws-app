@@ -6,6 +6,7 @@ import {
   noRunnerOffersLine,
   quotaCooldownLine,
   type Db,
+  type PlacementRefusalCode,
 } from "../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
@@ -50,7 +51,7 @@ test("a turn goes only to the runner whose catalog lists the selected model", as
   const rejected: string[] = [];
   const offered = await createRunnerPlacement({ store: db, now: () => NOW }).candidates({
     ...request,
-    onRejected: (id, reason) => rejected.push(`${id}: ${reason}`),
+    onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
   });
   expect(offered.map((runner) => runner.id)).toEqual([current]);
   expect(rejected).toContain(`${lagging}: claude does not offer ${MODEL}`);
@@ -142,18 +143,26 @@ test("a turn whose agent does not advertise the model drops it from that runner'
 });
 
 test("the model wait reason shows past an offline runner but not past an eligible one", () => {
-  const line = (rejection: string | null) =>
+  const line = (rejection: string | null, code?: PlacementRefusalCode) =>
     noRunnerOffersLine({
       repository: null,
       agent: "claude",
       model: MODEL,
       runners: [
-        { hostConfig: null, id: "a", name: "a", rejection: `claude does not offer ${MODEL}` },
-        { hostConfig: null, id: "b", name: "b", rejection },
+        {
+          hostConfig: null,
+          id: "a",
+          name: "a",
+          rejection: `claude does not offer ${MODEL}`,
+          code: "model_not_offered",
+        },
+        { hostConfig: null, id: "b", name: "b", rejection, ...(code ? { code } : {}) },
       ],
     });
-  expect(line("offline")).toBe(`No runner offers claude ${MODEL}`);
+  expect(line("offline", "offline")).toBe(`No runner offers claude ${MODEL}`);
   expect(line(null)).toBeNull();
+  expect(line("every slot is taken", "no_free_capacity")).toBeNull();
+  expect(line("no free capacity", "other")).toBe(`No runner offers claude ${MODEL}`);
 });
 
 test("a quota cooldown names the usage limit and its reset ahead of an unoffered model", () => {
@@ -169,7 +178,13 @@ test("a quota cooldown names the usage limit and its reset ahead of an unoffered
         rejection: "agent account quota cooldown",
         cooldown: { account: "Claude Max", until },
       },
-      { hostConfig: null, id: "b", name: "hetzner-02", rejection: "claude does not offer opus" },
+      {
+        hostConfig: null,
+        id: "b",
+        name: "hetzner-02",
+        rejection: "claude does not offer opus",
+        code: "model_not_offered" as const,
+      },
     ],
   });
   expect(quotaCooldownLine(verdicts(Date.parse("2026-11-30T04:00:00Z")))).toBe(
@@ -183,6 +198,7 @@ test("a quota cooldown names the usage limit and its reset ahead of an unoffered
       id: runner.id,
       name: runner.name,
       rejection: "claude does not offer opus",
+      code: "model_not_offered" as const,
     })),
   };
   expect(quotaCooldownLine(unoffered)).toBeNull();

@@ -2,8 +2,8 @@ import { setSettingsAdmin } from "./settings-pages";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { MergeSettingsView } from "../merge-settings";
-import { createMergeSettings, laneNames } from "./merge-settings";
-import { settleReactWork } from "./settle-react";
+import { createMergeSettings, laneNames, mergeSettingsBody } from "./merge-settings";
+import { unmountReactRoots } from "./react-roots";
 
 const MERGING: MergeSettingsView = {
   default: { order: "queue", mainMoved: "overlap" },
@@ -40,6 +40,7 @@ const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
 let puts: unknown[];
+let served: MergeSettingsView;
 let queueReady: Promise<unknown>;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -57,12 +58,13 @@ beforeEach(() => {
   }
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   puts = [];
+  served = MERGING;
   queueReady = Promise.resolve();
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const path = new URL(String(url)).pathname;
     if (path === "/api/merge-queue") return queueReady.then(() => Response.json(QUEUE));
     if (path === "/api/settings/merging") {
-      if (init.method !== "PUT") return Response.json(MERGING);
+      if (init.method !== "PUT") return Response.json(served);
       const body = JSON.parse(String(init.body));
       puts.push(body);
       return Response.json(body);
@@ -72,7 +74,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
@@ -186,4 +188,57 @@ test("at 375 px every lane label wraps inside the section instead of scrolling s
   for (const label of section.querySelectorAll("label:has(input) > span"))
     expect([...label.classList]).toEqual(["min-w-0", "break-words"]);
   expect(field(root, "#merge-lanes-preview").classList.contains("break-words")).toBe(true);
+});
+
+test("saving a lane change keeps every rule the person did not touch", async () => {
+  served = {
+    ...MERGING,
+    autoApproveHighRisk: true,
+    riskGate: { on: true },
+    repositories: { "acme/paws": { packages: ["apps/*"], reviewApps: ["review-bot"] } },
+    projects: { billing: { lane: "repository" } },
+    commentWait: { quietSeconds: 90, maxWaitSeconds: 600 },
+    sessionDone: "settled",
+    sessionQuietMinutes: 17,
+    highRiskRepositories: [
+      { repository: "acme/paws", paths: ["src/auth/**"], file: { state: "missing", commit: "a" } },
+    ],
+    ignoredComments: [
+      {
+        repository: "acme/paws",
+        ignoreCommentBots: ["codecov[bot]"],
+        ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
+      },
+    ],
+    parallelFiles: [{ repository: "acme/paws", paths: ["src/index.ts"] }],
+    overlapHold: true,
+    conflictProneAfter: 3,
+    conflictProneDays: 14,
+  };
+  const root = await mount();
+  const person = field(root, '[name="lane-person"]');
+  person.checked = true;
+  change(person);
+  submit(root);
+  await settle();
+  expect(puts).toEqual([mergeSettingsBody({ ...served, lanes: ["project", "person"] })]);
+});
+
+test("Add repository opens on request and closes once the repository is added", async () => {
+  served = { ...MERGING, repositories: {}, projects: {} };
+  const root = await mount();
+  const group = field<HTMLDetailsElement>(root, "#merge-repositories-projects-group");
+  const add = field<HTMLDetailsElement>(root, "#merge-add-repository");
+  expect([group.open, add.open]).toEqual([false, false]);
+  expect(group.querySelector("summary")!.textContent).toBe(
+    "Repositories and projects No overrides",
+  );
+  group.open = true;
+  add.open = true;
+  field(root, "#new-repository").value = "acme/web";
+  field<HTMLButtonElement>(root, '[data-merge="add-repository"]').click();
+  expect(field<HTMLDetailsElement>(root, "#merge-repositories-projects-group").open).toBe(true);
+  expect(field<HTMLDetailsElement>(root, "#merge-add-repository").open).toBe(false);
+  expect(field(root, "#new-repository").value).toBe("");
+  expect(field<HTMLElement>(root, "#merge-repositories-projects h3").textContent).toBe("acme/web");
 });

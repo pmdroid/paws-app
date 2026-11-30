@@ -114,7 +114,6 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const owner = {
@@ -135,7 +134,6 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     });
     await db.run(function* (q) {
       yield* runnerRow(q, runnerId, { status: "active" });
-      yield* q.exec(q.orm.insert(q.t.runnerPolicy).values({ runnerId }));
       yield* q.exec(q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent: "claude" }));
     });
     return runnerId;

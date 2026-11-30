@@ -67,6 +67,7 @@ export function initializeWorkspaceSlack(root: HTMLElement, csrfToken: string): 
   const params = new URLSearchParams(location.search);
   let notice = RESULTS[params.get("slack") ?? ""] ?? "";
   let detailsOpen = false;
+  let setupOpen = false;
   let sources: FieldSources = {};
   if (params.has("slack")) history.replaceState(null, "", location.pathname);
 
@@ -130,7 +131,7 @@ export function initializeWorkspaceSlack(root: HTMLElement, csrfToken: string): 
         ? '<span class="pill warn" data-slack-pill>Needs attention</span>'
         : '<span class="pill ok" data-slack-pill>Connected</span>';
     const actions = !configured
-      ? []
+      ? [["setup", "Set up Slack"]]
       : connection
         ? [
             ["reconnect", "Reconnect"],
@@ -143,39 +144,46 @@ export function initializeWorkspaceSlack(root: HTMLElement, csrfToken: string): 
     const buttons = actions
       .map(
         ([id, label]) =>
-          `<button class="btn${id === "disconnect" ? " destructive" : ""}" data-slack="${id}">${label}</button>`,
+          `<button class="btn${id === "disconnect" ? " destructive" : id === "connect" || id === "setup" ? " primary" : ""}" ${id === "setup" ? `type="button" data-slack-setup-toggle aria-controls="workspace-slack-setup" aria-expanded="${setupOpen}"` : `data-slack="${id}"`}>${label}</button>`,
       )
       .join("");
     const field = (label: string, value: string) =>
       `<div class="flex min-w-0 flex-col gap-1"><span class="sub text-muted-foreground">${label}</span><code class="block w-full overflow-x-auto rounded-base border border-border bg-background p-2 whitespace-nowrap select-all [overflow-wrap:normal]">${esc(value)}</code></div>`;
-    const details = `<details data-slack-details${detailsOpen || !connection ? " open" : ""}><summary>Connection details</summary>${
-      connection
-        ? `<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm"><dt class="sub text-muted-foreground">Team</dt><dd><code>${esc(connection.teamId)}</code></dd><dt class="sub text-muted-foreground">App</dt><dd><code>${esc(connection.appId)}</code></dd><dt class="sub text-muted-foreground">Bot</dt><dd><code>${esc(connection.botUserId)}</code></dd></dl>`
-        : ""
-    }${field("Redirect URL", redirectUrl ?? "")}${field("Events URL", eventsUrl ?? "")}</details>`;
-    const status = connection
-      ? ""
-      : `<p data-slack-status role="status">${
-          configured
-            ? login
+    const urls = `${field("Redirect URL", redirectUrl ?? "")}${field("Events URL", eventsUrl ?? "")}`;
+    const details = configured
+      ? `<details data-slack-details${detailsOpen ? " open" : ""}><summary>Connection details</summary>${
+          connection
+            ? `<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm"><dt class="sub text-muted-foreground">Team</dt><dd><code>${esc(connection.teamId)}</code></dd><dt class="sub text-muted-foreground">App</dt><dd><code>${esc(connection.appId)}</code></dd><dt class="sub text-muted-foreground">Bot</dt><dd><code>${esc(connection.botUserId)}</code></dd></dl>`
+            : ""
+        }${urls}</details>`
+      : `<div id="workspace-slack-setup" class="flex w-full min-w-0 flex-col gap-4"${setupOpen ? "" : " hidden"}><p data-slack-status>Create the app in Slack with these URLs, then enter its credentials.</p>${urls}${appForm(sources)}</div>`;
+    const status =
+      connection || !configured || (!login && !environment)
+        ? ""
+        : `<p data-slack-status role="status">${
+            login
               ? `Not connected. <code>paws login slack</code> connected ${esc(login.teamName ?? login.teamId)} (${esc(login.teamId)}) on this server; you can use it here.`
               : "Not connected."
-            : "Enter the Slack app credentials. Create the app in Slack with the redirect and events URLs below."
-        }${configured && environment ? " The Slack app comes from the server environment." : ""}</p>`;
+          }${environment ? " The Slack app comes from the server environment." : ""}</p>`;
     renderMarkup(
       section,
-      `<div><h2>Slack</h2><p class="sub">Install Paws in Slack. Installing gives Slack users no access to Paws or its repositories.</p></div><div class="settings-account"><div class="card w-full gap-4"><div class="between"><div class="row"><h3>Slack</h3>${connection ? `<span>${esc(connection.teamName ?? connection.teamId)}</span>` : ""}${pill}</div>${connection ? `<div class="row">${buttons}</div>` : ""}</div>${status}${
+      `<div><h2>Slack</h2><p class="sub">Install Paws in Slack. Installing gives Slack users no access to Paws or its repositories.</p></div><div class="settings-account w-full"><div class="row">${pill}${connection ? `<span>${esc(connection.teamName ?? connection.teamId)}</span>` : ""}${buttons}</div>${status}${
         missing.length
           ? `<div data-slack-missing role="alert" class="flex min-w-0 flex-col items-start gap-3 rounded-base border border-current/35 p-3 text-sm text-state-awaiting [&_button]:text-foreground"><p>Paws needs ${missing.length} more Slack permission${missing.length === 1 ? "" : "s"}: ${missing.map(esc).join(", ")}. Reconnect to grant them.</p><button class="btn" data-slack="reconnect">Reconnect</button></div>`
           : ""
       }${reconnect ? `<p data-slack-reconnect role="alert" class="text-state-awaiting">${esc(reconnect)}</p>` : ""}${
         cells.length
-          ? `<div class="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-2">${cells.join("")}</div>`
+          ? `<div class="grid w-full min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-2">${cells.join("")}</div>`
           : ""
-      }${details}${configured ? "" : appForm(sources)}${links}<p data-slack-notice role="alert">${esc(notice)}</p>${connection ? "" : `<div class="row">${buttons}</div>`}</div></div>`,
+      }${details}${links}<p data-slack-notice role="alert" class="empty:hidden">${esc(notice)}</p></div>`,
     );
+    section.querySelector("[data-slack-setup-toggle]")?.addEventListener("click", (event) => {
+      setupOpen = !setupOpen;
+      section.querySelector<HTMLElement>("#workspace-slack-setup")!.hidden = !setupOpen;
+      (event.currentTarget as HTMLElement).setAttribute("aria-expanded", String(setupOpen));
+    });
     section.querySelector("[data-slack-details]")?.addEventListener("toggle", (event) => {
-      if (connection) detailsOpen = (event.currentTarget as HTMLDetailsElement).open;
+      detailsOpen = (event.currentTarget as HTMLDetailsElement).open;
     });
     for (const button of section.querySelectorAll<HTMLButtonElement>("[data-slack]"))
       button.addEventListener("click", () => void act(button.dataset.slack!));

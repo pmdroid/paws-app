@@ -29,7 +29,7 @@ import {
 } from "../core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { journal } from "./journal";
-import { jsonField, jsonText } from "./json-text";
+import { jsonField, jsonFromText, jsonText } from "./json-text";
 
 export const JOB_STATUSES = ["pending", "running", "done", "dead", "cancelled"] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
@@ -84,25 +84,16 @@ function jsonTextSql(json: string, key: string): string {
   return `(${json}->>'${key}')`;
 }
 
-export function jsonItemId(q: Q, json: SQL): SQL<string | null> {
+export function jsonItemId(json: SQL): SQL<string | null> {
   return drizzleSql`(${json}->>'itemId')`;
 }
 
 function jobItemId(q: Q): SQL<string | null> {
-  return jsonItemId(q, drizzleSql`${q.t.job.payload}`);
+  return jsonItemId(drizzleSql`${q.t.job.payload}`);
 }
 
-/** The JSON text bound as a parameter, cast to jsonb on Postgres. */
-function jsonParam(q: Q, text: string): SQL {
-  return drizzleSql`${text}::text::jsonb`;
-}
-
-function payloadValue(q: Q, payload: unknown): string {
-  return payload as string;
-}
-
-export function itemVersionOf(q: Q, payload: SQL): SQL<number | null> {
-  return drizzleSql`(SELECT version FROM work_item WHERE id=${jsonItemId(q, payload)})`;
+export function itemVersionOf(payload: SQL): SQL<number | null> {
+  return drizzleSql`(SELECT version FROM work_item WHERE id=${jsonItemId(payload)})`;
 }
 
 function claimable(q: Q, now: number): SQL | undefined {
@@ -254,13 +245,13 @@ function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
   const insert = q.orm.insert(job).values({
     queue: input.queue,
     jobKey: input.jobKey ?? null,
-    payload: payloadValue(q, payload),
+    payload,
     priority: input.priority ?? 5,
     runAt: input.runAt ?? now,
     maxAttempts: input.maxAttempts ?? 10,
     createdAt: now,
     recurringEveryMs: input.recurringEveryMs ?? null,
-    itemVersion: itemVersionOf(q, jsonParam(q, JSON.stringify(payload))),
+    itemVersion: itemVersionOf(jsonFromText(JSON.stringify(payload))),
   });
   const row = yield* q.one(
     (skipDuplicateKey ? insert.onConflictDoNothing({ target: job.jobKey }) : insert).returning({
@@ -339,10 +330,10 @@ export function* reenqueueJobSteps(
       .update(job)
       .set({
         status: "pending",
-        payload: payloadValue(q, next),
+        payload: next,
         attempts: 0,
         runAt: input.runAt ?? now,
-        itemVersion: itemVersionOf(q, jsonParam(q, JSON.stringify(next))),
+        itemVersion: itemVersionOf(jsonFromText(JSON.stringify(next))),
         activationId: drizzleSql`nextval('job_activation_seq')`,
         priority: input.priority ?? 5,
         maxAttempts: input.maxAttempts ?? 10,
@@ -367,6 +358,26 @@ export async function reenqueueJob(
   );
   if (armed) emitJobReady(store);
   return { id, pending };
+}
+
+/** Make a dead job claimable again. A row another worker has re-armed or claimed is left alone. */
+export function* rearmDeadJobSteps(q: Q, id: number, now = Date.now()) {
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(job)
+      .set({
+        status: "pending",
+        attempts: 0,
+        runAt: now,
+        lockedBy: null,
+        lockedUntil: null,
+        finishedAt: null,
+      })
+      .where(and(eq(job.id, id), eq(job.status, "dead")))
+      .returning({ id: job.id }),
+  );
+  return rows.length > 0;
 }
 
 export function* getJobSteps(q: Q, id: number) {
@@ -398,13 +409,34 @@ export function* jobRunAtByKeySteps(q: Q, jobKey: string) {
   return row?.runAt ?? null;
 }
 
-export function* listJobsSteps(q: Q) {
-  const rows = yield* q.all(q.orm.select().from(q.t.job).orderBy(q.t.job.id));
+export function* listJobsSteps(q: Q, jobKeys?: readonly string[]) {
+  if (jobKeys?.length === 0) return [];
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select()
+      .from(job)
+      .where(jobKeys === undefined ? undefined : inArray(job.jobKey, [...jobKeys]))
+      .orderBy(job.id),
+  );
   return rows.map((row) => mapJob(q, row));
 }
 
 export async function listJobs(store: Db): Promise<Job[]> {
   return store.run(listJobsSteps);
+}
+
+export function* listJobsForItemsSteps(q: Q, itemIds: readonly string[]) {
+  if (itemIds.length === 0) return [];
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select()
+      .from(job)
+      .where(inArray(jobItemId(q), [...new Set(itemIds)]))
+      .orderBy(job.id),
+  );
+  return rows.map((row) => mapJob(q, row));
 }
 
 export function* listMergeJobsForItemsSteps(q: Q, itemIds: readonly string[]) {
@@ -448,12 +480,6 @@ export function* nextClaimableRunAtSteps(
  * Earliest `run_at` among rows a claim could take, or null when none exist.
  * This does not claim. The job loop sleeps until this time.
  */
-export async function nextClaimableRunAt(
-  store: Db,
-  options: { now?: number; queues?: readonly string[] } = {},
-): Promise<number | null> {
-  return store.run((q) => nextClaimableRunAtSteps(q, options));
-}
 
 /**
  * One `UPDATE … RETURNING`. Lower priority numbers run first, then earlier run_at.
@@ -569,7 +595,7 @@ export function* failJobSteps(
       lockedBy: null,
       lockedUntil: null,
       lastError: message,
-      itemVersion: itemVersionOf(q, drizzleSql`${q.t.job.payload}`),
+      itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
     });
     return changed > 0 ? yield* getJobSteps(q, job.id) : null;
   }
@@ -622,14 +648,6 @@ export function* hasLiveJobSteps(q: Q, itemId: string, now: number, exceptJobId?
 }
 
 /** Whether a claimed job with an unexpired lease, other than `exceptJobId`, is working on the item. */
-export async function hasLiveJob(
-  store: Db,
-  itemId: string,
-  now: number,
-  exceptJobId?: number,
-): Promise<boolean> {
-  return store.run((q) => hasLiveJobSteps(q, itemId, now, exceptJobId));
-}
 
 export function* pendingItemJobSteps(q: Q, queue: string, itemId: string) {
   const { job } = q.t;
@@ -661,15 +679,6 @@ export function* hasOpenItemJobSteps(q: Q, queue: string, itemId: string, except
   return row !== undefined;
 }
 
-export async function hasOpenItemJob(
-  store: Db,
-  queue: string,
-  itemId: string,
-  exceptJobId?: number,
-): Promise<boolean> {
-  return store.run((q) => hasOpenItemJobSteps(q, queue, itemId, exceptJobId));
-}
-
 export function* cancelItemPendingJobsSteps(q: Q, itemId: string, now: number) {
   const { job } = q.t;
   yield* q.exec(
@@ -687,12 +696,34 @@ export function* deleteIdleQueueJobsSteps(q: Q, queuePrefix: string) {
   );
 }
 
-export async function cancelItemPendingJobs(store: Db, itemId: string, now: number): Promise<void> {
-  await store.run((q) => cancelItemPendingJobsSteps(q, itemId, now));
-}
-
 export function* extendJobLeaseSteps(q: Q, job: Job, now: number, leaseMs: number) {
   return (yield* updateLeasedSteps(q, job, { lockedUntil: now + leaseMs })) > 0;
+}
+
+export function* extendJobLeasesSteps(q: Q, leases: readonly Job[], now: number, leaseMs: number) {
+  if (leases.length === 0) return [];
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(job)
+      .set({ lockedUntil: now + leaseMs })
+      .where(
+        and(
+          eq(job.status, "running"),
+          or(
+            ...leases.map((lease) =>
+              and(
+                eq(job.id, lease.id),
+                eq(job.lockedBy, lease.lockedBy ?? drizzleSql`NULL`),
+                eq(job.activationId, lease.activationId),
+              ),
+            ),
+          ),
+        ),
+      )
+      .returning({ id: job.id }),
+  );
+  return rows.map((row) => row.id);
 }
 
 export function extendJobLease(
@@ -721,8 +752,8 @@ export function* parkLeasedJobSteps(
         attempts: Math.max(0, input.attempts),
         lockedBy: null,
         lockedUntil: null,
-        payload: input.payload === undefined ? undefined : payloadValue(q, input.payload),
-        itemVersion: itemVersionOf(q, drizzleSql`${q.t.job.payload}`),
+        payload: input.payload,
+        itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
       },
       gt(q.t.job.lockedUntil, input.now),
     )) > 0
@@ -753,8 +784,8 @@ export function* retryLeasedJobSteps(
       lockedBy: null,
       lockedUntil: null,
       lastError: error,
-      ...(payload === undefined ? {} : { payload: payloadValue(q, payload) }),
-      itemVersion: itemVersionOf(q, drizzleSql`${q.t.job.payload}`),
+      ...(payload === undefined ? {} : { payload }),
+      itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
     })) > 0
   );
 }
@@ -770,10 +801,6 @@ export async function retryLeasedJob(
 
 export function* noteJobErrorSteps(q: Q, id: number, message: string) {
   yield* q.exec(q.orm.update(q.t.job).set({ lastError: message }).where(eq(q.t.job.id, id)));
-}
-
-export async function noteJobError(store: Db, id: number, message: string): Promise<void> {
-  await store.run((q) => noteJobErrorSteps(q, id, message));
 }
 
 type CancelOpenJobsInput = {
@@ -921,15 +948,6 @@ export function* latestItemJobIdSteps(
   return row?.id ?? null;
 }
 
-export async function latestItemJobId(
-  store: Db,
-  itemId: string,
-  queues: readonly string[],
-  statuses: readonly string[],
-): Promise<number | null> {
-  return store.run((q) => latestItemJobIdSteps(q, itemId, queues, statuses));
-}
-
 export function* itemJobRunningSteps(q: Q, queue: string, itemId: string) {
   const { job } = q.t;
   const row = yield* q.one(
@@ -942,10 +960,6 @@ export function* itemJobRunningSteps(q: Q, queue: string, itemId: string) {
   return row !== undefined;
 }
 
-export async function itemJobRunning(store: Db, queue: string, itemId: string): Promise<boolean> {
-  return store.run((q) => itemJobRunningSteps(q, queue, itemId));
-}
-
 export function* cancelPendingItemJobsSteps(q: Q, queue: string, itemId: string, now: number) {
   const { job } = q.t;
   yield* q.exec(
@@ -954,15 +968,6 @@ export function* cancelPendingItemJobsSteps(q: Q, queue: string, itemId: string,
       .set({ status: "cancelled", finishedAt: now })
       .where(and(eq(job.queue, queue), eq(job.status, "pending"), eq(jobItemId(q), itemId))),
   );
-}
-
-export async function cancelPendingItemJobs(
-  store: Db,
-  queue: string,
-  itemId: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => cancelPendingItemJobsSteps(q, queue, itemId, now));
 }
 
 export function* cancelAdmittedJobSteps(q: Q, id: number, now: number) {
@@ -980,10 +985,6 @@ export function* cancelAdmittedJobSteps(q: Q, id: number, now: number) {
   );
 }
 
-export async function cancelAdmittedJob(store: Db, id: number, now: number): Promise<void> {
-  await store.run((q) => cancelAdmittedJobSteps(q, id, now));
-}
-
 export function* runPendingJobNowSteps(q: Q, id: number, now: number) {
   const { job } = q.t;
   yield* q.exec(
@@ -992,10 +993,6 @@ export function* runPendingJobNowSteps(q: Q, id: number, now: number) {
       .set({ runAt: now })
       .where(and(eq(job.id, id), eq(job.status, "pending"), gt(job.runAt, now))),
   );
-}
-
-export async function runPendingJobNow(store: Db, id: number, now: number): Promise<void> {
-  await store.run((q) => runPendingJobNowSteps(q, id, now));
 }
 
 export function* leasedJobsForItemSteps(q: Q, queue: string, itemId: string, now: number) {
@@ -1017,15 +1014,6 @@ export function* leasedJobsForItemSteps(q: Q, queue: string, itemId: string, now
   return rows as { id: number; attempts: number; worker: string }[];
 }
 
-export async function leasedJobsForItem(
-  store: Db,
-  queue: string,
-  itemId: string,
-  now: number,
-): Promise<{ id: number; attempts: number; worker: string }[]> {
-  return store.run((q) => leasedJobsForItemSteps(q, queue, itemId, now));
-}
-
 export function* openMemberVmJobSteps(q: Q, queue: string, memberVmId: string) {
   const { job } = q.t;
   const row = yield* q.one(
@@ -1036,20 +1024,12 @@ export function* openMemberVmJobSteps(q: Q, queue: string, memberVmId: string) {
         and(
           eq(job.queue, queue),
           inArray(job.status, ["pending", "running"]),
-          eq(jsonField(q, job.payload, "memberVmId"), memberVmId),
+          eq(jsonField(job.payload, "memberVmId"), memberVmId),
         ),
       )
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function openMemberVmJob(
-  store: Db,
-  queue: string,
-  memberVmId: string,
-): Promise<boolean> {
-  return store.run((q) => openMemberVmJobSteps(q, queue, memberVmId));
 }
 
 type MemberVmJobCancel = {
@@ -1075,14 +1055,10 @@ export function* cancelMemberVmJobsSteps(q: Q, input: MemberVmJobCancel) {
         and(
           eq(job.queue, input.queue),
           inArray(job.status, [...input.statuses]),
-          eq(jsonField(q, job.payload, "memberVmId"), input.memberVmId),
+          eq(jsonField(job.payload, "memberVmId"), input.memberVmId),
         ),
       ),
   );
-}
-
-export async function cancelMemberVmJobs(store: Db, input: MemberVmJobCancel): Promise<void> {
-  await store.run((q) => cancelMemberVmJobsSteps(q, input));
 }
 
 /** Cancel the item's start and resume jobs other than `exceptJobId`, because its work was accepted. */
@@ -1114,31 +1090,18 @@ export function* cancelAcceptedWorkJobsSteps(
   );
 }
 
-export async function cancelAcceptedWorkJobs(
-  store: Db,
-  itemId: string,
-  now: number,
-  exceptJobId?: number,
-): Promise<void> {
-  await store.run((q) => cancelAcceptedWorkJobsSteps(q, itemId, now, exceptJobId));
-}
-
 /** The summary on the item's newest merge job. */
 export function* latestMergeJobSummarySteps(q: Q, itemId: string) {
   const { job } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ summary: jsonField(q, job.payload, "summary") })
+      .select({ summary: jsonField(job.payload, "summary") })
       .from(job)
       .where(and(eq(job.queue, JOB_KIND.merge), eq(jobItemId(q), itemId)))
       .orderBy(desc(job.id))
       .limit(1),
   );
   return row?.summary ?? null;
-}
-
-export async function latestMergeJobSummary(store: Db, itemId: string): Promise<string | null> {
-  return store.run((q) => latestMergeJobSummarySteps(q, itemId));
 }
 
 export function* runningJobIdSteps(q: Q, queue: string, jobKey: string) {
@@ -1152,29 +1115,50 @@ export function* runningJobIdSteps(q: Q, queue: string, jobKey: string) {
   return row?.id ?? null;
 }
 
-export async function runningJobId(
-  store: Db,
-  queue: string,
-  jobKey: string,
-): Promise<number | null> {
-  return store.run((q) => runningJobIdSteps(q, queue, jobKey));
-}
-
 /** Pending and running merge jobs, each with its payload as JSON text. */
 export function* openMergeJobsSteps(q: Q) {
   const { job } = q.t;
   return yield* q.all(
     q.orm
-      .select({ id: job.id, activationId: job.activationId, payload: jsonText(q, job.payload) })
+      .select({ id: job.id, activationId: job.activationId, payload: jsonText(job.payload) })
       .from(job)
       .where(and(eq(job.queue, JOB_KIND.merge), inArray(job.status, ["pending", "running"]))),
   );
 }
 
-export async function openMergeJobs(
-  store: Db,
-): Promise<{ id: number; activationId: number; payload: string }[]> {
-  return store.run((q) => openMergeJobsSteps(q));
+export function* ciWaitingJobsSteps(q: Q) {
+  const { job } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        id: job.id,
+        itemId: jsonField(job.payload, "itemId"),
+        head: jsonField(job.payload, "ciWake", "head"),
+      })
+      .from(job)
+      .where(and(eq(job.status, "running"), isNotNull(jsonField(job.payload, "ciWake", "head")))),
+  );
+}
+
+export function* armCiWakeSteps(q: Q, jobId: number, head: string | null) {
+  const { job } = q.t;
+  const payload =
+    head === null
+      ? drizzleSql`${job.payload} - 'ciWake'`
+      : drizzleSql`jsonb_set(${job.payload}, '{ciWake}', jsonb_build_object('head', ${head}::text))`;
+  yield* q.exec(q.orm.update(job).set({ payload }).where(eq(job.id, jobId)));
+}
+
+export function* wakeCiWaitSteps(q: Q, jobId: number, now: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({
+        payload: drizzleSql`jsonb_set(${job.payload}, '{ciWake,wokeAt}', to_jsonb(${now}::bigint))`,
+      })
+      .where(and(eq(job.id, jobId), isNotNull(jsonField(job.payload, "ciWake", "head")))),
+  );
 }
 
 export function* pruneFinishedJobsSteps(q: Q, cutoff: number, limit: number): Steps<number> {

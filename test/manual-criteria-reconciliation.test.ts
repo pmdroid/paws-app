@@ -15,7 +15,6 @@ import {
   listJobs,
   recordLinearInstallation,
   type Db,
-  type PgDb,
 } from "../src/db";
 import { createItemReconciler, intakeDelegatedIssue } from "../src/intake";
 import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
@@ -23,17 +22,16 @@ import { Orchestrator } from "../src/loop";
 import {
   cancelItemQuestionsSteps,
   getQuestion,
-  openLinkAsk,
   type QuestionKind,
   type StoredQuestion,
 } from "../src/questions";
-import { answerQuestionPg, askPg } from "./questions";
+import { answerQuestionPg, askPg, openLinkAskPg } from "./questions";
 import { workspaceAdmission } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
-const execute = (db: Db, query: SQL) => (db as PgDb).orm.execute(query);
+const execute = (db: Db, query: SQL) => db.orm.execute(query);
 
 const jobsFor = async (db: Db, itemId: string, queue?: string) =>
   (await listJobs(db)).filter(
@@ -157,10 +155,10 @@ test("criteria reconciliation preserves manual ownership and commits mixed sibli
           )
         ).question,
       );
-    const links: Awaited<ReturnType<typeof openLinkAsk>>[] = [];
+    const links: Awaited<ReturnType<typeof openLinkAskPg>>[] = [];
     for (const kind of ["bypass", "screenshots", "risk", "rounds", "rule", "question"] as const)
       links.push(
-        await openLinkAsk(db, {
+        await openLinkAskPg(db, {
           asker: { itemId: manualId, runId: null, sessionId: "session" },
           kind,
           head: "candidate",
@@ -301,7 +299,7 @@ test.each(["all", "criteria"] as const)(
         title: "Manual edit",
         sessionKey: "session",
       });
-      const open = await openLinkAsk(db, {
+      const open = await openLinkAskPg(db, {
         asker: { itemId: item.id, runId: null, sessionId: "session" },
         kind: "risk",
         head: "candidate",
@@ -313,7 +311,7 @@ test.each(["all", "criteria"] as const)(
       await seed(db, (q) =>
         q.orm.update(q.t.outbox).set({ status: "dead" }).where(eq(q.t.outbox.op, "elicitation")),
       );
-      const queued = await openLinkAsk(db, {
+      const queued = await openLinkAskPg(db, {
         asker: { itemId: item.id, runId: null, sessionId: "session" },
         kind: "bypass",
         head: "candidate",

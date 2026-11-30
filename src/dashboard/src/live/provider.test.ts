@@ -34,6 +34,7 @@ import {
   saveRiskFix,
   type Db,
   type Q,
+  saveRunProfileSteps,
 } from "../../../db";
 import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
@@ -46,7 +47,7 @@ import {
   parseQuestionListResponse,
   statusIntegrity,
 } from "../contract";
-import { handleStatusRequest, startStatusServer } from "../engine";
+import { handleStatusRequest } from "../server/handler";
 import { createLiveStatusProvider, STATUS_RECENT_LIMIT, STATUS_RECENT_MS } from "./provider";
 import { issueRecords } from "../../test/issue-records";
 import { waitReason } from "../client/format";
@@ -391,31 +392,52 @@ describe("live status provider", () => {
         }),
       );
     }
-    const server = startStatusServer({
-      port: 0,
-      store: db,
-      closeoutHome: home,
-      env: { PAWS_HOME: join(home, "wrong") },
-    });
-    try {
-      const response = await fetch(`http://127.0.0.1:${server.port}/api/issues`);
-      expect(response.status).toBe(200);
-      const detail = async (id: string) => {
-        const read = await fetch(`http://127.0.0.1:${server.port}/api/issues/${id}`);
-        const parsed = parseIssueDetailResponse(await read.json());
-        if (!parsed.ok) throw new Error(parsed.error);
-        return parsed.response.runs[0]!;
-      };
-      const runs = [await detail("ENG-1"), await detail("ENG-2"), await detail("ENG-3")];
-      expect(runs.map((run) => run.reviewer)).toEqual(["Grok", "Claude", "Codex"]);
-      expect(runs.every((run) => run.agent === "Codex")).toBe(true);
-      const fromEnv = await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue(
-        "ENG-1",
+    const options = { store: db, closeoutHome: home, env: { PAWS_HOME: join(home, "wrong") } };
+    const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues"), options);
+    expect(response?.status).toBe(200);
+    const detail = async (id: string) => {
+      const read = await handleStatusRequest(
+        new Request(`http://127.0.0.1/api/issues/${id}`),
+        options,
       );
-      expect(fromEnv?.runs[0]?.reviewer).toBe("Grok");
-    } finally {
-      void server.stop(true);
+      const parsed = parseIssueDetailResponse(await read!.json());
+      if (!parsed.ok) throw new Error(parsed.error);
+      return parsed.response.runs[0]!;
+    };
+    const runs = [await detail("ENG-1"), await detail("ENG-2"), await detail("ENG-3")];
+    expect(runs.map((run) => run.reviewer)).toEqual(["Grok", "Claude", "Codex"]);
+    expect(runs.every((run) => run.agent === "Codex")).toBe(true);
+    const fromEnv = await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue("ENG-1");
+    expect(fromEnv?.runs[0]?.reviewer).toBe("Grok");
+  });
+
+  test("a run's stored profile names its reviewer over a stale or missing local file", async () => {
+    const db = await database();
+    const home = mkdtempSync(join(tmpdir(), "paws-status-reviewer-"));
+    homes.push(home);
+    const profile = (reviewer: string) => ({
+      profiles: {
+        implementer: { agent: "codex", model: "model-a" },
+        reviewer: { agent: reviewer, model: "model-b" },
+      },
+    });
+    for (const [index, reviewer] of ["grok", "claude"].entries()) {
+      const item = await insertQueuedItem(db, { id: `ENG-${index + 1}`, title: "Review", now: 1 });
+      const { run } = await beginImplementRun(db, item.id, 2);
+      await db.run((q) => saveRunProfileSteps(q, run.id, profile(reviewer), 3));
+      // This instance cached ENG-1's profile before another instance changed its reviewer.
+      if (index === 0) {
+        mkdirSync(join(home, "runs", run.id), { recursive: true });
+        writeFileSync(
+          join(home, "runs", run.id, "agent-profile.json"),
+          JSON.stringify(profile("codex")),
+        );
+      }
     }
+    const reviewer = async (id: string) =>
+      (await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue(id))?.runs[0]
+        ?.reviewer;
+    expect([await reviewer("ENG-1"), await reviewer("ENG-2")]).toEqual(["Grok", "Claude"]);
   });
 
   test("missing or invalid saved reviewers do not invent a Codex reviewer or break status", async () => {

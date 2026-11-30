@@ -36,6 +36,7 @@ import {
   rebaseOntoMain,
   squashPull,
   SquashServerError,
+  githubRateLimitResetAt,
   updateBranchOnGitHub,
   type GitExec,
   type GitHubBinding,
@@ -45,7 +46,12 @@ import {
 } from "../github";
 import { journal, journalCaught } from "../journal";
 import { ciFixHandoff, ciFixQuestion, ciFixRoundLine } from "./ci-fix";
-import { MERGE_DENIAL_LIMIT, RETRY_MERGE, mergeDeniedQuestion } from "./merge-denied";
+import {
+  MERGE_DENIAL_LIMIT,
+  RETRY_MERGE,
+  mergeDeniedQuestion,
+  refusedForPendingCheck,
+} from "./merge-denied";
 import type { MergeFacts, RiskApproval } from "./mergeable";
 import {
   collectCiFailure,
@@ -55,6 +61,7 @@ import {
   ciRoundAsync,
   ciRoundSteps,
   feedbackHold,
+  feedbackPendingSteps,
   mergeHeld,
   mergeQueueTurn,
   mergeThroughGitHubQueue,
@@ -221,7 +228,13 @@ export async function advanceMerge(
   input: { itemId: string; payload: unknown; jobId: number },
   caps: MergeCapabilities,
 ): Promise<MergeStep> {
-  const item = await store.run((q) => getWorkItemSteps(q, input.itemId));
+  const { item, confirmed } = await store.run(function* (q) {
+    const current = yield* getWorkItemSteps(q, input.itemId);
+    return {
+      item: current,
+      confirmed: current && (yield* getConfirmedRemoteMergeSteps(q, current.id)),
+    };
+  });
   if (
     item === null ||
     item.state === "cancelled" ||
@@ -229,7 +242,7 @@ export async function advanceMerge(
     item.state === "completed"
   )
     return { kind: "obsolete" };
-  if (await store.run((q) => getConfirmedRemoteMergeSteps(q, item.id))) {
+  if (confirmed) {
     await store.run((q) => endMergeCallSteps(q, item.id));
     await completeMerged(store, item, caps);
     return { kind: "obsolete" };
@@ -237,14 +250,20 @@ export async function advanceMerge(
   // A pull request merged by hand on GitHub merges the item: publishing again would open another.
   const outside = await mergedOutsideLane(store, item, caps);
   if (outside) return outside;
-  if (await store.run((q) => mergeCallInFlightSteps(q, item.id))) {
+  const gates = await store.run(function* (q) {
+    const inFlight = yield* mergeCallInFlightSteps(q, item.id);
+    const feedback = !inFlight && (yield* feedbackPendingSteps(q, item.id));
+    const blockers = inFlight || feedback ? null : yield* caps.dependencyHold(q, item.id);
+    return { inFlight, feedback, blockers };
+  });
+  if (gates.inFlight) {
     await reverifyAfterRestart(store, item, input.jobId, caps.now());
     return { kind: "returned" };
   }
   const merge: MergeContext = { store, item, caps };
-  const held = await feedbackHold(merge, input.payload);
+  const held = await feedbackHold(merge, input.payload, gates.feedback);
   if (held) return held;
-  const waiting = await dependencyWait(store, item, caps);
+  const waiting = await dependencyWait(store, item, caps, gates.feedback ? undefined : gates);
   if (waiting) return waiting;
   const early = await reviewBeforePublish(merge, caps);
   if (early) return early;
@@ -389,7 +408,10 @@ export async function advanceMerge(
         { head, base: facts.base },
         published.summary,
       ).catch(async (error: unknown) => {
-        if (error instanceof SquashServerError)
+        if (
+          error instanceof SquashServerError ||
+          githubRateLimitResetAt(error, caps.now()) !== null
+        )
           await store.run((q) => endMergeCallSteps(q, item.id));
         throw error;
       });
@@ -414,10 +436,13 @@ export async function advanceMerge(
     base: result?.base ?? null,
     files: result?.conflictFiles ?? null,
   };
-  const rebaseBudget = await store.run((q) =>
-    rebaseBudgetForSteps(q, item.id, conflict, caps.now()),
-  );
-  const ciFixes = await store.run((q) => fixRoundsSteps(q, item.id));
+  const now = caps.now();
+  const { rebaseBudget, ciFixes } = await store.run(function* (q) {
+    return {
+      rebaseBudget: yield* rebaseBudgetForSteps(q, item.id, conflict, now),
+      ciFixes: yield* fixRoundsSteps(q, item.id),
+    };
+  });
   const { step, leaveQueue } = serialMergeStep({
     turn,
     queued,
@@ -427,8 +452,10 @@ export async function advanceMerge(
     ciFixLimit,
   });
   if (leaveQueue) {
-    await store.run((q) => leaveMergeQueueSteps(q, item.id));
-    await store.run((q) => wakeMergesBehindSteps(q, caps.now()));
+    await store.run(function* (q) {
+      yield* leaveMergeQueueSteps(q, item.id);
+      yield* wakeMergesBehindSteps(q, caps.now());
+    });
   }
   // The pushed head carries the acceptance whatever happens to this turn next.
   const acceptedHead = (await store.run((q) => getWorkItemSteps(q, item.id)))?.acceptedHead ?? null;
@@ -448,8 +475,10 @@ export async function advanceMerge(
     // GitHub runs no CI on a conflicting pull request: send it back instead of waiting forever.
     const returned = await waitConflict(merge, pull.number, { for: "CI", main: turn.pull.base });
     if (returned === null) return step;
-    await store.run((q) => leaveMergeQueueSteps(q, item.id));
-    await store.run((q) => wakeMergesBehindSteps(q, caps.now()));
+    await store.run(function* (q) {
+      yield* leaveMergeQueueSteps(q, item.id);
+      yield* wakeMergesBehindSteps(q, caps.now());
+    });
     return returned;
   }
   if (turn.kind === "merged") {
@@ -601,6 +630,13 @@ export async function advanceMerge(
         "GitHub merges this pull request only through its merge queue. Adding it there next.",
       head: result?.head ?? published.head,
     };
+  }
+  if (refusedForPendingCheck(result) && result?.head !== undefined) {
+    const message = `GitHub refused the merge because a required check has not finished. Waiting for CI on ${result.head.slice(0, 7)}.`;
+    await store.run((q) =>
+      voice.status(q, item, message, `${item.id}:merge-wait:ci:${result.head ?? ""}`),
+    );
+    return { kind: "wait", reason: "ci", message, head: result.head };
   }
   const denials = (head: string) => store.run((q) => countMergeDenialsSteps(q, item.id, head));
   if (
@@ -907,8 +943,9 @@ async function dependencyWait(
   store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
+  read?: { blockers: readonly string[] | null },
 ): Promise<MergeStep | null> {
-  const blockers = await store.run((q) => caps.dependencyHold(q, item.id));
+  const blockers = read ? read.blockers : await store.run((q) => caps.dependencyHold(q, item.id));
   if (blockers === null) return null;
   const what = blockers.length ? blockers.join(", ") : "a blocking issue";
   const message = `${item.linearIdentifier}: waiting for ${what}`;
@@ -934,7 +971,8 @@ async function recheckChanged(
   const accepted = await store.run((q) => closeoutPolicyDigestsSteps(q, item.id, acceptedHead));
   if (accepted === null) return false;
   const current = await caps.policyDigests(item, worktree);
-  if (current === null || "ok" in current || accepted.digest === current.digest) return false;
+  if (current === null || "ok" in current || current.digest === "") return false;
+  if (accepted.digest === current.digest) return false;
   return accepted.recheck !== current.recheck;
 }
 
@@ -951,20 +989,21 @@ async function mergeFacts(
   risk: { head: string; approval: RiskApproval },
 ): Promise<MergeFacts> {
   const policy = read !== null && !("ok" in read) ? read : null;
-  const acceptedHead = (await store.run((q) => getWorkItemSteps(q, itemId)))?.acceptedHead ?? null;
-  const accepted =
-    acceptedHead === null
-      ? null
-      : await store.run((q) => closeoutPolicyDigestsSteps(q, itemId, acceptedHead));
+  const { acceptedHead, accepted, carried, headVerdict } = await store.run(function* (q) {
+    const head = (yield* getWorkItemSteps(q, itemId))?.acceptedHead ?? null;
+    const isCarried =
+      mainMoved !== "closeout" &&
+      head !== null &&
+      head !== pull.head &&
+      (yield* carriedAcceptForSteps(q, itemId, pull.head)) === head;
+    return {
+      acceptedHead: head,
+      accepted: head === null ? null : yield* closeoutPolicyDigestsSteps(q, itemId, head),
+      carried: isCarried,
+      headVerdict: isCarried ? yield* closeoutPolicyDigestsSteps(q, itemId, pull.head) : null,
+    };
+  });
   const { readiness } = pull;
-  const carried =
-    mainMoved !== "closeout" &&
-    acceptedHead !== null &&
-    acceptedHead !== pull.head &&
-    (await store.run((q) => carriedAcceptForSteps(q, itemId, pull.head))) === acceptedHead;
-  const headVerdict = carried
-    ? await store.run((q) => closeoutPolicyDigestsSteps(q, itemId, pull.head))
-    : null;
   return {
     head: pull.head,
     headMoved: readiness.outcome === "sha_moved",

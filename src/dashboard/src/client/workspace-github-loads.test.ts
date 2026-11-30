@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { SettingsPage } from "./settings-pages";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 import { initializeWorkspaceAccess, showWorkspaceSettingsPage } from "./workspace";
 
 const GLOBALS = ["window", "document", "location", "sessionStorage", "HTMLElement", "Event"];
@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
@@ -101,4 +101,11 @@ test("an admin loads the GitHub section only on Workspace › Integrations", asy
       box.getAttribute("data-repository"),
     ),
   ).toEqual(["acme/api"]);
+  expect(
+    [
+      ...window.document.querySelectorAll(
+        '#workspace-access [data-settings-page="integrations"] h2',
+      ),
+    ].map((heading) => heading.textContent),
+  ).toEqual(["Linear", "GitHub", "Slack"]);
 });

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { JOB_KIND, MAX_TRANSIENT_RETRIES, type Checkpoint } from "../core";
 import { RUNNER_LEASE_GRACE_MS } from "../runner-protocol";
@@ -20,7 +20,6 @@ import {
   saveCheckpoint,
   setCurrentRun,
   type Db,
-  type PgDb,
 } from "./index";
 import { seed, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -53,8 +52,14 @@ async function lease(db: Db, runId: string, generation: number, until: number) {
   );
 }
 
+const open: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of open.splice(0)) await close();
+});
+
 async function leased() {
-  const db = (await tempStore()).db;
+  const { db, close } = await tempStore();
+  open.push(close);
   const item = await insertQueuedItem(db, { id: "item", sessionKey: "session", now: START });
   const { run } = await beginImplementRun(db, item.id, START, running);
   await lease(db, run.id, 1, START + LEASE_MS);
@@ -289,7 +294,7 @@ describe("follow-up after an expired runner lease", () => {
 
   test("state, cleanup and the follow-up commit together", async () => {
     const { db, run } = await leased();
-    const exec = (statement: string) => (db as PgDb).orm.execute(sql.raw(statement));
+    const exec = (statement: string) => db.orm.execute(sql.raw(statement));
     await exec("SET session_replication_role = origin");
     await exec(
       "CREATE FUNCTION fail_follow_up() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'follow-up refused'; END $$ LANGUAGE plpgsql",

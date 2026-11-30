@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   chargeRunnerAgentSteps,
@@ -17,19 +17,7 @@ import {
   type RunnerAgentSettlement,
   type RunnerExecutionStart,
 } from "../src/db";
-import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
-
-const open: PgliteTestDb[] = [];
-afterEach(async () => {
-  for (const handle of open.splice(0)) await handle.close();
-});
-
-async function connected(connect: () => Promise<PgliteTestDb>) {
-  const handle = await connect();
-  open.push(handle);
-  await withoutForeignKeys(handle.db);
-  return handle.db;
-}
+import { describeSharedPglite, seed } from "./pglite-fixtures";
 
 function start(db: Db, commandId: string, fields: Partial<RunnerExecutionStart> = {}) {
   return db.run((q) =>
@@ -94,9 +82,9 @@ const settlement = (fields: Partial<RunnerAgentSettlement>): RunnerAgentSettleme
 const settle = (db: Db, fields: Partial<RunnerAgentSettlement>) =>
   db.run((q) => settleRunnerAgentSteps(q, settlement(fields)));
 
-describePglite((connect) => {
+describeSharedPglite((store) => {
   test("the placement policy is every fact an admission depends on", async () => {
-    const db = await connected(connect);
+    const db = store();
     expect(await db.run((q) => runnerPlacementPolicySteps(q, "box", "codex"))).toEqual({
       runner: null,
       capacity: null,
@@ -157,7 +145,7 @@ describePglite((connect) => {
   });
 
   test("execution history keeps what ended inside the window on that runner", async () => {
-    const db = await connected(connect);
+    const db = store();
     await start(db, "before");
     await start(db, "inside");
     await start(db, "edge");
@@ -173,7 +161,7 @@ describePglite((connect) => {
   });
 
   test("the last implementation is the newest successful implementer turn", async () => {
-    const db = await connected(connect);
+    const db = store();
     expect(await db.run((q) => lastSuccessfulImplementationSteps(q, "item"))).toBeNull();
     await start(db, "c1");
     await start(db, "c2", { runnerId: "newest-box" });
@@ -192,7 +180,7 @@ describePglite((connect) => {
   });
 
   test("a receipt is bound to its runner and shows the recorded finish", async () => {
-    const db = await connected(connect);
+    const db = store();
     await start(db, "c1", { itemId: null, placementReason: "extra_usage" });
     expect(await db.run((q) => runnerExecutionReceiptSteps(q, "c1", "other-box"))).toBeNull();
     expect(await db.run((q) => runnerExecutionReceiptSteps(q, "c1", "box"))).toEqual({
@@ -219,7 +207,7 @@ describePglite((connect) => {
   });
 
   test("charging an agent creates its row and weighs a low quota five times", async () => {
-    const db = await connected(connect);
+    const db = store();
     expect(await db.run((q) => runnerAgentQuotaSteps(q, "box", "codex"))).toBeNull();
     await db.run((q) => chargeRunnerAgentSteps(q, { runnerId: "box", agent: "codex", at: 11 }));
     expect(await readPolicy(db)).toMatchObject({ virtualFinish: 1, lastUsedAt: 11 });
@@ -236,7 +224,7 @@ describePglite((connect) => {
   });
 
   test("a turn that shows nothing leaves the agent as it was", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedPolicy(db, {
       quotaState: "low",
       resetsAt: 80,
@@ -253,7 +241,7 @@ describePglite((connect) => {
   });
 
   test("a success clears a quota limit only when the turn may clear it", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedPolicy(db, {
       quotaState: "exhausted",
       resetsAt: 80,
@@ -276,7 +264,7 @@ describePglite((connect) => {
   });
 
   test("a quota signal wins over clearing, and a cooldown can be set after it", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedPolicy(db);
     await settle(db, {
       clearQuota: true,
@@ -292,7 +280,7 @@ describePglite((connect) => {
   });
 
   test("a session's installation is its team and OAuth client", async () => {
-    const db = await connected(connect);
+    const db = store();
     expect(await db.run((q) => linearSessionInstallationSteps(q, "s"))).toBeNull();
     await seed(db, (q) =>
       q.orm
@@ -306,7 +294,7 @@ describePglite((connect) => {
   });
 
   test("a quota recheck belongs to the command and workspace that recorded it", async () => {
-    const db = await connected(connect);
+    const db = store();
     const health = (kind: string, scopeId: string, workspaceId: string) => ({
       kind,
       scope: "binding",

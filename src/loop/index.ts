@@ -3,12 +3,9 @@ export { parsePlanResult, planDecision, type PlanDecision, type PlanResult } fro
 export { classifyCandidateRisk, highRiskPathsFileAt, type RiskGit } from "./candidate-risk";
 export {
   KEEPALIVE_MS,
-  FIRST_ACTIVITY_MS,
   LINEAR_STALE_MS,
   activityFromAcpEvent,
   createAcpActivityReporter,
-  shouldKeepAlive,
-  shouldPostFirstActivity,
 } from "./activity";
 export { deliverLinearOutbox, type EvidenceUploads } from "./dispatch";
 export { SLACK_ASKED_NOTE, SLACK_ROUTED_NOTE } from "./slack-route";
@@ -32,7 +29,6 @@ export {
 } from "./repository-access";
 export {
   createAcpCodexReviewer,
-  createAcpFixRunner,
   createReviewCommandReviewer,
   hiddenPathsPrompt,
   implementPrompt,
@@ -146,3 +142,4 @@ export {
 
 export { repositoryAtPath } from "./repository-location";
 export { recordMissingProjectTeams } from "./project-teams";
+export { backfillRunProfiles } from "./run-profile-backfill";

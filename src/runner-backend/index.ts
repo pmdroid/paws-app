@@ -20,6 +20,7 @@ import {
   setRunnerWorkConsumedSequenceSteps,
   askedQuestionRowSteps,
   answeredRunQuestionSteps,
+  slotMovedFromSteps,
   largerRunnerIdsSteps,
   workspaceRunnerIdsSteps,
   questionRowByIdSteps,
@@ -51,6 +52,7 @@ import {
   endAgentWait,
   pinnedSlotsReservedSteps,
   releasePinnedSlotSteps,
+  clearCiWaitSteps,
   recordFallbackAttemptSteps,
   runnerCommandAcknowledgedBySteps,
   runnerHasCapacitySteps,
@@ -73,7 +75,8 @@ import {
   unassignedRunnerReservationsSteps,
   type Db,
   type Q,
-  modelUnofferedReason,
+  type Steps,
+  RUNNER_FULL,
   createRunWaker,
 } from "../db";
 import {
@@ -123,7 +126,11 @@ import { conversationTurns } from "./conversation";
 import { ZodError } from "zod";
 import { commandRejected, HELPER_LANE_BUSY } from "./helpers";
 import type { RunnerHelpers } from "../runner-helpers";
-import { createRemoteCheckpoint, recordRunnerCheckpoint } from "./checkpoint";
+import {
+  createRemoteCheckpoint,
+  recordRunnerCheckpoint,
+  STOP_CHECKPOINT_WINDOW_MS,
+} from "./checkpoint";
 import {
   CheckpointLookupFailed,
   ensureStartOnRemote,
@@ -149,17 +156,19 @@ import {
   type FailoverLedger,
   type UsageLimit,
 } from "./failover";
-import { busyRunners, modelMissWait, NO_FREE_CAPACITY } from "./model-wait";
+import { busyRunners, modelMissWait } from "./model-wait";
 import {
   AgentHungError,
+  RemoteRunTimedOut,
   HANG_ASK_AFTER,
   checkpointRef,
   checkpointStart,
   isReadOnlyTaskMode,
   isResponseTaskMode,
-  OUT_OF_MEMORY_MOVE,
   OUT_OF_MEMORY_REASON,
   PawsShutdown,
+  RUNNER_MOVE,
+  RUNNER_OVERLOADED_REASON,
   RunnerCapacityWait,
   RunnerSetupRequired,
   RunnerRepositoryRefused,
@@ -177,6 +186,7 @@ import {
   SESSION_GRACE_MS,
   type PlacementAccount,
   type PlacementDisposition,
+  type PlacementRefusal,
   type RunnerPlacement,
 } from "../runner-placement";
 
@@ -193,6 +203,10 @@ export class RemotePreparationTimeout extends Error {
 }
 
 const FENCED = Symbol("fenced");
+const ALREADY_PLACING: Omit<PlacementRefusal, "runnerId"> = {
+  code: "other",
+  detail: "the run is already being placed",
+};
 
 const PREPARATION_TIMEOUT_MS = 120_000;
 const PREPARATION_QUEUE_MS = 15 * 60_000;
@@ -366,19 +380,15 @@ export function createRemoteAgentRunner(options: {
     itemId: string,
     placement: Parameters<RunnerPlacement["candidates"]>[0],
     limit?: UsageLimit,
-    /** Receives each runner's rejection as `id: reason`. */
-    rejected: string[] = [],
+    rejected: PlacementRefusal[] = [],
   ) {
     const offered: string[] = [];
     const untils: number[] = [];
     const selected = await place(itemId, placement, rejected, offered, untils);
     if (selected) return { ...selected, offered };
     const details: string[] = [];
-    for (const entry of rejected) {
-      const separator = entry.indexOf(":");
-      const id = separator < 0 ? entry : entry.slice(0, separator);
-      details.push(`${await runnerName(id)}${separator < 0 ? "" : entry.slice(separator)}`);
-    }
+    for (const refusal of rejected)
+      details.push(`${await runnerName(refusal.runnerId)}: ${refusal.detail}`);
     if (!details.length) details.push("no paired runners in the task workspace");
     console.warn("Runner placement failed", {
       itemId,
@@ -417,7 +427,7 @@ export function createRemoteAgentRunner(options: {
       busy.length === 0 &&
       agent &&
       model &&
-      rejected.some((reason) => reason.endsWith(modelUnofferedReason(agent, model))),
+      rejected.some((refusal) => refusal.code === "model_not_offered"),
     );
     if (
       (resetsAt === null || heldForSession || busy.length > 0) &&
@@ -495,7 +505,7 @@ export function createRemoteAgentRunner(options: {
     runId: string,
   ) {
     for (;;) {
-      const rejected: string[] = [];
+      const rejected: PlacementRefusal[] = [];
       try {
         const selected = await select(itemId, placement, limit, rejected);
         // It lands: the session leaves the old runner's card and shows on the new one.
@@ -552,11 +562,11 @@ export function createRemoteAgentRunner(options: {
   ) {
     const name = await runnerName(runnerId);
     journal(`item ${itemId} runner ${runnerId} no longer offers model ${model}; placing again`);
-    const rejected: string[] = [];
+    const rejected: PlacementRefusal[] = [];
     const offered = options.placement
       ? await options.placement.candidates({
           ...placement,
-          onRejected: (id, reason) => rejected.push(`${id}: ${reason}`),
+          onRejected: (refusal) => rejected.push(refusal),
         })
       : [];
     return modelMissWait(
@@ -589,7 +599,7 @@ export function createRemoteAgentRunner(options: {
   async function place(
     itemId: string,
     placement: Parameters<RunnerPlacement["candidates"]>[0],
-    rejected: string[],
+    rejected: PlacementRefusal[],
     offered: string[] = [],
     untils: number[] = [],
   ) {
@@ -600,9 +610,9 @@ export function createRemoteAgentRunner(options: {
         ? await options.placement.candidates({
             ...placement,
             reserved: await unassigned(item.currentRunId),
-            onRejected: (id, reason, until) => {
-              rejected.push(`${id}: ${reason}`);
-              if (until !== undefined) untils.push(until);
+            onRejected: (refusal) => {
+              rejected.push(refusal);
+              if (refusal.until !== undefined) untils.push(refusal.until);
             },
           })
         : await store.run((q) => onlineMemberRunnersSteps(q, now() - 60_000));
@@ -628,22 +638,24 @@ export function createRemoteAgentRunner(options: {
     placement.signal?.throwIfAborted();
     offered.push(...new Set(candidates.map((runner) => runner.id)));
     for (const runner of candidates) {
+      const refuse = (refusal: Omit<PlacementRefusal, "runnerId">) =>
+        rejected.push({ runnerId: runner.id, ...refusal });
       if (runner.id === placement.handedOverFrom) {
-        rejected.push(`${runner.id}: handed the session over`);
+        refuse({ code: "other", detail: "handed the session over" });
         continue;
       }
       if (
         (placement.excludeRunnerIds?.includes(runner.id) && !pinnedOnline) ||
         (runner.account && placement.excludeRunnerIds?.includes(runner.account.bindingId))
       ) {
-        rejected.push(`${runner.id}: excluded after failed attempt`);
+        refuse({ code: "other", detail: "excluded after failed attempt" });
         continue;
       }
       if (await reserved(item.currentRunId)) {
-        rejected.push(`${runner.id}: the run is already being placed`);
+        refuse(ALREADY_PLACING);
         continue;
       }
-      function* full(q: Q) {
+      function* full(q: Q): Steps<Omit<PlacementRefusal, "runnerId"> | null> {
         const runId = item!.currentRunId!;
         const { capacity, occupied } = yield* runnerOccupancySteps(q, runner.id, now(), runId);
         const pending = (yield* unassignedSteps(q, runId)).get(runner.id) ?? 0;
@@ -653,11 +665,14 @@ export function createRemoteAgentRunner(options: {
         const holdsOwnSlot = holders > between && occupied + pending < capacity;
         return holdsOwnSlot || occupied + pending + between + pinned < capacity
           ? null
-          : `${NO_FREE_CAPACITY} (work ${occupied}, unassigned ${pending}, between commands ${between}, pinned ${pinned} of ${capacity})`;
+          : {
+              code: "no_free_capacity",
+              detail: `${RUNNER_FULL} (work ${occupied}, unassigned ${pending}, between commands ${between}, pinned ${pinned} of ${capacity})`,
+            };
       }
       const filled = await store.run(full);
       if (filled) {
-        rejected.push(`${runner.id}${filled}`);
+        refuse(filled);
         continue;
       }
       try {
@@ -674,7 +689,7 @@ export function createRemoteAgentRunner(options: {
               }),
             ))
           )
-            return ": the run is already being placed";
+            return ALREADY_PLACING;
           const mode = yield* getTaskModeSteps(q, itemId);
           if (isResponseTaskMode(mode))
             yield* work.scopeTaskSteps(
@@ -685,17 +700,21 @@ export function createRemoteAgentRunner(options: {
             );
           else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId);
           yield* releasePinnedSlotSteps(q, itemId);
+          yield* clearCiWaitSteps(q, itemId, mono(), now());
           return null;
         });
         if (taken) {
-          rejected.push(`${runner.id}${taken}`);
+          refuse(taken);
           continue;
         }
         reservations.set(item.currentRunId, runner.id);
         return { ...runner, runId: item.currentRunId };
       } catch (error) {
         journalCaught(error, "runner-backend.place.getTaskMode", itemId);
-        rejected.push(`${runner.id}: ${error instanceof Error ? error.message : String(error)}`);
+        refuse({
+          code: "other",
+          detail: error instanceof Error ? error.message : String(error),
+        });
       }
     }
     return null;
@@ -769,7 +788,7 @@ export function createRemoteAgentRunner(options: {
       // A response task without a repository has no commit.
       baseSha: command.repository?.baseSha,
       mainSha: command.type === "task" ? undefined : command.repository.mainSha,
-      deadline: command.expiresAt,
+      deadline: command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
       cursor: row.cursor,
     };
   }
@@ -787,7 +806,7 @@ export function createRemoteAgentRunner(options: {
         excluded: readonly string[],
         limit: UsageLimit | undefined,
         move: HandoverMove,
-        interruption: { retried: boolean },
+        interruption: { retried: boolean; unidentified: string[] },
       ): Promise<RunAgentResult> => {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
@@ -925,7 +944,10 @@ export function createRemoteAgentRunner(options: {
                 input.onEvent,
                 input.runId,
               )
-            : await select(itemId, placementRequest, limit);
+            : await select(itemId, placementRequest, limit).catch((error: unknown) => {
+                if (!input.prepareOnly || !interruption.unidentified.length) throw error;
+                throw new Error(interruption.unidentified.join("; "), { cause: error });
+              });
         const selected = attached?.selected ?? chosen!;
         const phase = attached || input.prepareOnly ? () => {} : clock;
         phase("placement");
@@ -945,6 +967,7 @@ export function createRemoteAgentRunner(options: {
         let questionText: string | undefined;
         let questionAnswer: string | undefined;
         let questionError: unknown;
+        let timedOut = false;
         let publishedEffects = false;
         let asked = false;
         let transcriptBytes = 0;
@@ -1085,6 +1108,19 @@ export function createRemoteAgentRunner(options: {
                     false,
                     failedBinding(selected.account, result),
                   );
+                if (
+                  !result.identity &&
+                  result.agentExited &&
+                  !result.cancelled &&
+                  !result.timedOut
+                ) {
+                  interruption.unidentified.push(
+                    `${await runnerName(selected.id)} (${profile.agent}, ${profile.model ?? "default model"}) reported no session model: ${result.errorMessage ?? result.stopReason}`,
+                  );
+                  const missed = interruption.unidentified.join("; ");
+                  if (interruption.unidentified.length > 1) throw new Error(missed);
+                  throw new RetryableRunnerError(selected.id, missed);
+                }
                 return { ...result, role: input.role, transcriptPath: transcript };
               }
               await delay(interval, undefined, { signal });
@@ -1630,7 +1666,7 @@ export function createRemoteAgentRunner(options: {
                 runnerId: selected.id,
                 workspaceId: selected.workspaceId,
                 issuedAt,
-                expiresAt: deadline,
+                expiresAt: deadline + STOP_CHECKPOINT_WINDOW_MS,
                 runId: selected.runId,
                 itemId,
                 generation,
@@ -2570,7 +2606,12 @@ export function createRemoteAgentRunner(options: {
             }
             await watch.wait(Math.min(runCheckMs, Math.max(0, deadline - now())), signal);
           }
-          if (!complete) throw (await releasedBelowMinimum()) ?? new Error("Remote run timed out");
+          if (!complete) {
+            const released = await releasedBelowMinimum();
+            if (released) throw released;
+            timedOut = true;
+            throw new RemoteRunTimedOut();
+          }
           // A handover can stop the agent while Paws still posts its question, whether the
           // handover then succeeds or fails after the interrupt; the question stays either way.
           if (question && (complete.handedOver || complete.handoverFailure)) await question;
@@ -2912,6 +2953,7 @@ export function createRemoteAgentRunner(options: {
                 command.checkpoint !== false &&
                 !detached &&
                 (questionError !== undefined ||
+                  timedOut ||
                   (signal.aborted &&
                     (!(signal.reason instanceof PawsShutdown) ||
                       (asked && (await waitsOnQuestion(store, command.runId))))))
@@ -2961,7 +3003,7 @@ export function createRemoteAgentRunner(options: {
         if (runId) readers.add(runId);
         try {
           const move: HandoverMove = {};
-          const interruption = { retried: false };
+          const interruption = { retried: false, unidentified: [] as string[] };
           const moving: FailoverAttempt = (next, excluded, limit) =>
             attempt(next, excluded, limit, move, interruption);
           const callId = failoverCallId(input);
@@ -2993,6 +3035,7 @@ export function createRemoteAgentRunner(options: {
           );
         } finally {
           if (runId) readers.delete(runId);
+          toldLost.delete(itemId);
         }
       };
     },
@@ -3036,7 +3079,7 @@ export { createRemoteHandover, type RunnerHandoverOutcome } from "./handover";
 
 const HANDOVER_FAILURE_STEP = {
   commit: "commit its work in progress",
-  snapshot: "save its Claude session",
+  snapshot: "save its agent session",
   publication: "publish its work in progress and session",
 } as const;
 
@@ -3078,11 +3121,12 @@ async function handedOverFrom(store: Db, itemId: string): Promise<HandoverMove |
   const row = await store.run((q) => lastRunResultSteps(q, itemId));
   if (!row) return null;
   const result = JSON.parse(row.payload) as { handedOver?: boolean; failureReason?: string };
+  const outOfMemory = result.failureReason === OUT_OF_MEMORY_REASON;
+  const reason = outOfMemory ? OUT_OF_MEMORY_REASON : RUNNER_OVERLOADED_REASON;
   if (
     result.handedOver !== true &&
-    (result.failureReason !== OUT_OF_MEMORY_REASON ||
-      (await store.run((q) => answeredRunQuestionSteps(q, row.runId, OUT_OF_MEMORY_REASON))) !==
-        OUT_OF_MEMORY_MOVE)
+    (await store.run((q) => answeredRunQuestionSteps(q, row.runId, reason))) !== RUNNER_MOVE &&
+    !(await store.run((q) => slotMovedFromSteps(q, itemId, row.runId, row.runnerId)))
   )
     return null;
   const command = JSON.parse(
@@ -3092,7 +3136,7 @@ async function handedOverFrom(store: Db, itemId: string): Promise<HandoverMove |
   ) as { repository?: { owner?: string; repo?: string } };
   const repository = command.repository;
   const exclude =
-    result.handedOver === true
+    result.handedOver === true || !outOfMemory
       ? []
       : await store.run(function* (q) {
           const larger = (yield* largerRunnerIdsSteps(q, row.runnerId)) ?? [];
@@ -3112,24 +3156,21 @@ async function handedOverFrom(store: Db, itemId: string): Promise<HandoverMove |
 /** Why no runner can take a handed-over run yet. */
 function handoverWaitReason(
   move: HandoverMove,
-  rejected: readonly string[],
+  rejected: readonly PlacementRefusal[],
   error: unknown,
   agent: string | undefined,
 ): string {
-  const reasons = rejected.flatMap((entry) => {
-    const separator = entry.indexOf(":");
-    return separator < 0 || entry.slice(0, separator) === move.from
-      ? []
-      : [entry.slice(separator + 1).trim()];
-  });
+  const codes = rejected
+    .filter((refusal) => refusal.runnerId !== move.from)
+    .map((refusal) => refusal.code);
   const message = error instanceof Error ? error.message : "";
   return /repository is outside workspace access/.test(message) && move.repository
     ? `No other runner allows ${move.repository}.`
-    : reasons.some((reason) => reason.startsWith(NO_FREE_CAPACITY.slice(2)))
+    : codes.includes("no_free_capacity")
       ? "Every other runner is busy."
-      : reasons.some((reason) => reason === "agent-not-signed-in" || reason === "auth-expired")
+      : codes.some((code) => code === "not_signed_in" || code === "auth_expired")
         ? `Sign in to ${agent ? agentName(agent) : "the agent"} on another runner.`
-        : reasons.length === 0 || reasons.every((reason) => /^(offline|paused)$/.test(reason))
+        : codes.length === 0 || codes.every((code) => code === "offline" || code === "paused")
           ? "No other runner is online."
           : "No other runner can take this work.";
 }

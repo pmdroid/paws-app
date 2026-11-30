@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   acknowledgeRunnerCommandSteps,
@@ -32,26 +32,8 @@ import {
   workspaceSessionRepositoryAllowedSteps,
   type Db,
 } from "../src/db";
-import {
-  describePglite,
-  insertWorkItem,
-  seed,
-  withoutForeignKeys,
-  type PgliteTestDb,
-} from "./pglite-fixtures";
+import { describeSharedPglite, insertWorkItem, seed } from "./pglite-fixtures";
 import { seedCommand, seedRun, seedRunner, seedWork } from "./runner-rows";
-
-const open: PgliteTestDb[] = [];
-afterEach(async () => {
-  for (const handle of open.splice(0)) await handle.close();
-});
-
-async function connected(connect: () => Promise<PgliteTestDb>) {
-  const handle = await connect();
-  open.push(handle);
-  await withoutForeignKeys(handle.db);
-  return handle.db;
-}
 
 function work(db: Db, runId = "run") {
   return db.run(function* (q) {
@@ -93,9 +75,9 @@ const sealed = {
   reason: "drain",
 };
 
-describePglite((connect) => {
+describeSharedPglite((store) => {
   test("an assignment reads back, and only open ones are listed", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedWork(db, "run", "box", { leaseUntil: 9 });
     await seedWork(db, "done", "box", { endedAt: 5 });
     await seedWork(db, "elsewhere", "other");
@@ -116,7 +98,7 @@ describePglite((connect) => {
   });
 
   test("a heartbeat confirmation counts as still reported only from the latest report", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "box", { liveReportedAt: 10 });
     await seedRunner(db, "quiet");
     await seedWork(db, "run", "box");
@@ -140,7 +122,7 @@ describePglite((connect) => {
   });
 
   test("a stored command returns its envelope, acknowledgement and checkpoint state", async () => {
-    const db = await connected(connect);
+    const db = store();
     await db.run((q) =>
       insertRunnerCommandSteps(q, {
         id: "c1",
@@ -176,7 +158,7 @@ describePglite((connect) => {
   });
 
   test("delivery skips acknowledged, expired, earlier and unleased commands", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedWork(db, "held", "box", { leaseUntil: 50 });
     await seedWork(db, "lapsed", "box", { leaseUntil: 5 });
     await seedWork(db, "moved", "other", { leaseUntil: 50 });
@@ -204,7 +186,7 @@ describePglite((connect) => {
   });
 
   test("an acknowledgement counts its command and keeps the first time", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedCommand(db, "c", { runnerId: "box", runId: "run", kind: "run" });
     const acknowledge = (runnerId: string, id: string, now: number) =>
       db.run((q) => acknowledgeRunnerCommandSteps(q, runnerId, id, now));
@@ -216,7 +198,7 @@ describePglite((connect) => {
   });
 
   test("a new assignment replaces the previous one and resets its progress", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRun(db, "run", "item");
     const assignment = {
       runId: "run",
@@ -228,7 +210,7 @@ describePglite((connect) => {
       leaseUntil: 10,
     };
     await db.run((q) => assignRunnerWorkSteps(q, assignment));
-    await db.run((q) => setRunnerWorkLastSequenceSteps(q, "run", 4));
+    await db.run((q) => setRunnerWorkLastSequenceSteps(q, "run", 1, 4));
     await db.run((q) => loseRunnerWorkSteps(q, "run", 1, 8));
     await db.run((q) => confirmRunnerWorkSteps(q, { runId: "run", generation: 1, at: 8 }));
     await db.run((q) =>
@@ -272,8 +254,30 @@ describePglite((connect) => {
     });
   });
 
+  test("a late sequence from a previous generation leaves the reassigned work alone", async () => {
+    const db = store();
+    await seedRun(db, "run", "item");
+    const assignment = {
+      runId: "run",
+      runnerId: "box",
+      workspaceId: "acme",
+      generation: 1,
+      runnerFence: 1,
+      commandId: "first",
+      leaseUntil: 10,
+    };
+    await db.run((q) => assignRunnerWorkSteps(q, assignment));
+    await db.run((q) =>
+      assignRunnerWorkSteps(q, { ...assignment, generation: 2, commandId: "second" }),
+    );
+    expect(await db.run((q) => setRunnerWorkLastSequenceSteps(q, "run", 1, 4))).toBe(0);
+    expect((await work(db)).lastSequence).toBe(0);
+    expect(await db.run((q) => setRunnerWorkLastSequenceSteps(q, "run", 2, 1))).toBe(1);
+    expect((await work(db)).lastSequence).toBe(1);
+  });
+
   test("a lease only moves forward", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedWork(db, "run", "box", { leaseUntil: 10 });
     await db.run((q) => extendRunnerWorkLeaseSteps(q, "run", 5));
     expect((await work(db)).leaseUntil).toBe(10);
@@ -282,7 +286,7 @@ describePglite((connect) => {
   });
 
   test("ending and finishing are bound to the generation", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedWork(db, "run", "box", { generation: 2 });
     await db.run((q) => endRunnerWorkSteps(q, "run", 1, 5));
     expect((await work(db)).endedAt).toBeNull();
@@ -295,7 +299,7 @@ describePglite((connect) => {
   });
 
   test("teardown is confirmed by the work's command or a cancel sent for it, once", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedWork(db, "run", "box", { commandId: "work-command" });
     await seedCommand(db, "cancel", { runnerId: "box", runId: "run", kind: "cancel" });
     await seedCommand(db, "probe", { runnerId: "box", runId: "run", kind: "probe" });
@@ -320,7 +324,7 @@ describePglite((connect) => {
   });
 
   test("finished runs are this runner's torn-down runs whose item can never resume", async () => {
-    const db = await connected(connect);
+    const db = store();
     const add = async (
       name: string,
       state: string,
@@ -353,7 +357,7 @@ describePglite((connect) => {
   });
 
   test("a grant is valid for its own token, generation and lifetime until deleted", async () => {
-    const db = await connected(connect);
+    const db = store();
     const grant = { tokenHash: "hash", runId: "run", generation: 1, expiresAt: 10 };
     await db.run((q) => insertRunnerWorkGrantSteps(q, grant));
     const valid = (over: Partial<typeof grant>, at = 9) =>
@@ -368,7 +372,7 @@ describePglite((connect) => {
   });
 
   test("a sealed event round-trips with its JSON string payload", async () => {
-    const db = await connected(connect);
+    const db = store();
     await db.run((q) => insertRunnerEventSteps(q, key, sealed, 5));
     expect(await db.run((q) => storedRunnerEventSteps(q, key, key.sequence))).toEqual({
       ...key,
@@ -381,7 +385,7 @@ describePglite((connect) => {
   });
 
   test("a runner identity needs a live runner and a usable owner", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "box", { status: "draining" });
     await seedRunner(db, "gone", { revokedAt: 1 });
     await seedRunner(db, "revoked", { status: "revoked" });
@@ -400,14 +404,14 @@ describePglite((connect) => {
   });
 
   test("a runner identity is unavailable once its owner is revoked", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "box");
     await member(db, { revokedAt: 1 });
     expect(await db.run((q) => availableRunnerIdentitySteps(q, "box"))).toBeNull();
   });
 
   test("heartbeat stamps land on the runner, and terminations keep the first time", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seedRunner(db, "box");
     await db.run((q) => noteRunnerSeenSteps(q, "box", 3));
     await db.run((q) => noteRunnerLiveReportSteps(q, "box", 4));
@@ -421,7 +425,7 @@ describePglite((connect) => {
   });
 
   test("a workspace matches only its Linear organization", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seed(db, (q) =>
       q.orm
         .insert(q.t.workspace)
@@ -435,7 +439,7 @@ describePglite((connect) => {
   });
 
   test("a session's repository is allowed by its team's links, or the catalog without links", async () => {
-    const db = await connected(connect);
+    const db = store();
     await seed(
       db,
       (q) =>

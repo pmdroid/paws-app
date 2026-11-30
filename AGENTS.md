@@ -36,7 +36,7 @@ Asynchronous lifecycle tests wait for a completion signal (a promise the code re
 | `src/agent-catalog`                                      | Agent and model catalog and registry                                  |
 | `src/agent-sessions`                                     | Stored agent session snapshots and their object storage               |
 | `src/auth`                                               | GitHub App credentials and hosted workspace authentication            |
-| `src/closeout`                                           | Verification gate, fix loop, reports and independent review           |
+| `src/closeout`                                           | Verification gate, reports and independent review                     |
 | `src/closeout-spec`                                      | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
 | `src/core`                                               | Domain types, states, pure transition() and execution policies        |
@@ -68,7 +68,7 @@ Asynchronous lifecycle tests wait for a completion signal (a promise the code re
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |
 | `src/probe-collector`                                    | Runner probe collection and result storage                            |
 | `src/process`                                            | Owned child processes and process anchors                             |
-| `src/project-context`                                    | Scoped project context records: provenance, access and invalidation   |
+| `src/project-context`                                    | Context token estimates and secret-free text for prompts and notes    |
 | `src/provisioning`                                       | Remote VM bootstrap, releases, mise and Tailscale setup               |
 | `src/questions`                                          | Elicitations, answer authorization, lifecycle and visual review       |
 | `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
@@ -137,7 +137,7 @@ Webhook handlers fail closed (HTTP 401) until the real HMAC check exists. Do not
 - TypeScript strict. Public types leave through the module `index.ts`.
 - Prefer `import type` for types (`verbatimModuleSyntax`).
 - Fakes live next to the interface they implement and are exported from that module. They record calls in memory.
-- Identifiers are ULIDs (`src/intake/ulid.ts`).
+- Identifiers are ULIDs (`src/core/ulid.ts`).
 - Secrets stay in `~/.paws/secrets` (directory mode `0700`). Never log them, never put them in the agent environment, and never commit them. One exception: each agent turn on a runner may read a read-only GitHub installation token for the task's repository from `hosts.yml` in its own `GH_CONFIG_DIR`, never `GH_TOKEN` or `GITHUB_TOKEN`; Paws revokes it when the turn ends and keeps it out of everything it stores or posts ([runner enrollment](docs/runner-enrollment.md#the-agents-read-only-github-token)).
 - A Claude account may pass its own long-lived OAuth token as `CLAUDE_CODE_OAUTH_TOKEN` to its agent process instead of a credentials file. An API-key account's turns may likewise read its own key, from the account home's API-key credential file, in that agent's one allowlisted variable: `ANTHROPIC_API_KEY` (Claude), `OPENAI_API_KEY` (Codex), `XAI_API_KEY` (Grok) or `OPENROUTER_API_KEY` (OpenCode); a Claude OAuth token wins over an API key. These are the allowed exceptions to keeping secrets out of the agent environment: never log or store them, and never put them in another process's environment.
 - The dashboard is static files under `src/dashboard` so it can ship on its own. The process serves them on localhost at `/dashboard`, and each page reads its own resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`, `/api/evidence`). A new HTTP route, dashboard page or HTML entrypoint adds its entry to `test/dashboard-routes.ts` in the same change; `test/dashboard-route-coverage.test.ts` fails on an unmapped route or a stale entry. `bun run verify:ui <dir>` is the dashboard's browser proof.

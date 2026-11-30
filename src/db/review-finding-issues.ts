@@ -49,13 +49,6 @@ export function* getReviewFindingIssueSteps(q: Q, key: string): Steps<ReviewFind
   );
 }
 
-export async function getReviewFindingIssue(
-  store: Db,
-  key: string,
-): Promise<ReviewFindingIssue | null> {
-  return store.run((q) => getReviewFindingIssueSteps(q, key));
-}
-
 /** The filed issues of `keys`, by key. */
 export function* reviewFindingIssuesSteps(
   q: Q,
@@ -72,13 +65,6 @@ export function* reviewFindingIssuesSteps(
     for (const row of rows) found.set(row.key, row);
   }
   return found;
-}
-
-export async function reviewFindingIssues(
-  store: Db,
-  keys: readonly string[],
-): Promise<Map<string, ReviewFindingIssue>> {
-  return store.run((q) => reviewFindingIssuesSteps(q, keys));
 }
 
 /** Stores the filed issue unless one is already stored for its key; returns the stored one. */
@@ -201,11 +187,4 @@ export function* reviewFindingIssueClaimsSteps(
       claims.set(finding.key, { findingKey: finding.key, issue });
   }
   return claims;
-}
-
-export async function reviewFindingIssueClaims(
-  store: Db,
-  findings: readonly ClaimedFinding[],
-): Promise<Map<string, ReviewFindingIssueClaim>> {
-  return store.run((q) => reviewFindingIssueClaimsSteps(q, findings));
 }

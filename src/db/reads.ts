@@ -60,7 +60,7 @@ export function* listOpenQuestionsSteps(q: Q) {
         runId: question.runId,
         sessionId: question.sessionId,
         body: question.body,
-        options: jsonText(q, question.options),
+        options: jsonText(question.options),
         createdAt: question.createdAt,
       })
       .from(question)
@@ -108,14 +108,6 @@ export function* deliveredLinearIssueStateSteps(q: Q, organizationId: string, is
   return (row ?? null) satisfies DeliveredLinearIssueState | null;
 }
 
-export async function deliveredLinearIssueState(
-  store: Db,
-  organizationId: string,
-  issueId: string,
-): Promise<DeliveredLinearIssueState | null> {
-  return store.run((q) => deliveredLinearIssueStateSteps(q, organizationId, issueId));
-}
-
 function stringList(value: string): string[] {
   try {
     const parsed: unknown = JSON.parse(value);
@@ -143,6 +135,22 @@ export function* openQuestionKindSteps(q: Q, id: string) {
   return row?.kind ?? null;
 }
 
-export async function openQuestionKind(store: Db, id: string): Promise<string | null> {
-  return store.run((q) => openQuestionKindSteps(q, id));
+export function* openQuestionKindsSteps(q: Q, ids: readonly string[]) {
+  const { question } = q.t;
+  const rows =
+    ids.length === 0
+      ? []
+      : yield* q.all(
+          q.orm
+            .select({ id: question.id, kind: question.kind })
+            .from(question)
+            .where(
+              and(
+                inArray(question.id, [...ids]),
+                eq(question.status, "open"),
+                isNull(question.cancelledAt),
+              ),
+            ),
+        );
+  return new Map(rows.map((row) => [row.id, row.kind]));
 }

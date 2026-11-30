@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
 import type { notebookChange, notebookEntry } from "./schema-pg";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type NotebookScopeKind = "repository" | "project" | "channel" | "user";
 

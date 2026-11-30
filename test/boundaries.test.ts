@@ -150,7 +150,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   questions: ["core", "db", "workspace"],
   decisions: ["db", "scheduler"],
   dashboard: ["assets", "db", "core", "dashboard-links"],
-  evidence: ["journal", "db", "run-files"],
+  evidence: ["journal", "db", "run-files", "core"],
   "finding-issues": [
     "journal",
     "db",
@@ -217,7 +217,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "runner-host-metrics": ["db", "metrics", "runner-protocol", "webhook-body"],
   metrics: ["db"],
   telemetry: ["config", "credentials", "db", "journal", "metrics"],
-  "project-context": ["db", "linear"],
+  "project-context": [],
   notebook: ["db", "improvements", "project-context"],
   retros: [
     "journal",
@@ -277,7 +277,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   deployment: ["config"],
   // setup is the wizard. It is allowed to import install (and comments) through index.ts.
   auth: ["journal", "config", "github", "credentials", "core", "db"],
-  workspace: ["journal", "credentials", "db", "linear", "decisions", "dashboard-links"],
+  workspace: ["journal", "credentials", "db", "linear", "decisions", "dashboard-links", "core"],
   "runner-identity": ["journal", "credentials"],
   "runner-repository-access": [
     "journal",
@@ -285,8 +285,9 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-work",
     "runner-repository-commands",
     "runner-protocol",
+    "webhook-body",
   ],
-  "runner-repository-commands": ["journal", "db", "runner-protocol", "workspace"],
+  "runner-repository-commands": ["journal", "db", "runner-protocol", "workspace", "webhook-body"],
   "runner-transcript-config": [
     "config",
     "journal",
@@ -299,8 +300,16 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "runner-transcripts": ["db", "runner-work", "run-files"],
   "agent-sessions": ["journal", "db", "runner-work", "run-files"],
   "run-files": ["journal", "credentials", "db", "runner-work"],
-  "runner-inputs": ["journal", "runner-protocol", "runner-work", "run-files"],
-  "runner-artifacts": ["journal", "acp", "db", "runner-protocol", "runner-work", "run-files"],
+  "runner-inputs": ["journal", "runner-protocol", "runner-work", "run-files", "webhook-body"],
+  "runner-artifacts": [
+    "journal",
+    "acp",
+    "db",
+    "runner-protocol",
+    "runner-work",
+    "run-files",
+    "webhook-body",
+  ],
   "runner-protocol": ["journal"],
   "runner-execution": ["journal", "runner-protocol", "process"],
   "runner-repositories": ["journal", "github", "runner-protocol", "core"],
@@ -343,6 +352,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-protocol",
     "agent-catalog",
     "vm-hosts",
+    "webhook-body",
   ],
   "runner-daemon": [
     "runner-journal",
@@ -363,8 +373,17 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-protocol",
     "questions",
     "runner-repository-commands",
+    "webhook-body",
   ],
-  "runner-placement": ["journal", "core", "db", "linear", "runner-protocol", "workspace"],
+  "runner-placement": [
+    "journal",
+    "core",
+    "db",
+    "linear",
+    "runner-protocol",
+    "workspace",
+    "webhook-body",
+  ],
   "runner-backend": [
     "finding-groups",
     "github",
@@ -385,9 +404,16 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-protocol",
     "workspace",
   ],
-  "runner-results": ["journal", "db", "runner-work", "runner-protocol"],
-  "runner-journal": ["db", "runner-protocol", "host-operation"],
-  "runner-helpers": ["journal", "db", "runner-protocol", "runner-work", "workspace"],
+  "runner-results": ["journal", "db", "runner-work", "runner-protocol", "webhook-body"],
+  "runner-journal": ["db", "runner-protocol", "host-operation", "core"],
+  "runner-helpers": [
+    "journal",
+    "db",
+    "runner-protocol",
+    "runner-work",
+    "workspace",
+    "webhook-body",
+  ],
   "runner-runtime": [
     "journal",
     "acp",
@@ -402,7 +428,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "github",
     "agent-sessions",
   ],
-  "runner-health": ["journal", "db", "workspace", "runner-work", "runner-protocol"],
+  "runner-health": ["journal", "db", "workspace", "runner-work", "runner-protocol", "webhook-body"],
   "runner-health-runtime": [
     "acp",
     "github",
@@ -413,6 +439,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-daemon",
     "runner-execution",
     "runner-protocol",
+    "core",
   ],
   "runner-retro-runtime": [
     "runner-answers",
@@ -423,6 +450,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-execution",
     "runner-protocol",
     "runner-worker",
+    "core",
   ],
   "runner-coordinator": [
     "journal",

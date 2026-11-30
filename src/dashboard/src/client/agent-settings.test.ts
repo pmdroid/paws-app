@@ -4,6 +4,7 @@ import { renderAgentSettings, settingsProblems, settingsRequest } from "./agent-
 import { render } from "./render";
 import { parseRoute, routeHref } from "./route";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
+import { unmountReactRoots } from "./react-roots";
 
 beforeEach(() => setSettingsAdmin(true));
 
@@ -94,13 +95,27 @@ describe("agent settings", () => {
     expect(html).toContain('<option value="" selected>Agent default</option>');
     expect(html).toContain('<select id="defaults-implementer-model"');
     expect(html).toContain('class="settings-roles"');
-    expect(html).toContain("Agents run on an installed runner");
-    expect(html).toContain('href="/runners"');
+    expect(html).not.toContain("Where model choices come from");
+    expect(html).toContain(
+      '<h3>Implementer</h3><p class="sub">Claude Code · Agent default model · Agent default effort</p>',
+    );
+    expect(html).toContain(
+      '<h3>Reviewer</h3><p class="sub">Codex · GPT 5.4 · Agent default effort</p>',
+    );
+    expect(html).toContain('<details id="defaults-reviewer-editor" >');
     expect(html).not.toContain("Test connection");
     expect(html).not.toContain("API key");
     const data = settings();
     data.defaults.reviewer = { ...data.defaults.implementer };
-    expect(renderAgentSettings(view(data))).toContain('type="submit" disabled');
+    const blocked = renderAgentSettings(view(data));
+    expect(blocked).toContain('type="submit" disabled');
+    expect(blocked).toContain('<details id="defaults-reviewer-editor" open>');
+    expect(blocked).toContain('<details id="defaults-implementer-editor" >');
+    const rejected = renderAgentSettings({
+      ...view(),
+      error: JSON.stringify([{ path: ["defaults", "implementer", "model"], message: "Invalid" }]),
+    });
+    expect(rejected).toContain('<details id="defaults-implementer-editor" open>');
   });
 
   test("saved effort stays in the field", () => {
@@ -127,6 +142,7 @@ describe("agent settings", () => {
     expect(html).toContain('id="defaults-reviewer-model" name="defaults-reviewer-model" disabled');
     expect(html).toContain('<option value="gpt-5.4" selected>gpt-5.4</option>');
     expect(html).toContain("Sign in on a runner to load model choices.");
+    expect(html).toContain("Codex · gpt-5.4 · Agent default effort");
   });
 
   test("a 1M entry is listed next to its standard model and only its selection shows the hint", () => {
@@ -173,8 +189,14 @@ describe("agent settings", () => {
   });
 
   test("load errors give retry and a busy form cannot be edited", () => {
+    const failed = renderAgentSettings({ ...view(null), error: "" });
+    expect(failed).toContain("Couldn't load agent settings.</span>");
+    expect(failed).toContain('data-settings="reload">Retry</button>');
     expect(renderAgentSettings({ ...view(null), error: "Engine unavailable" })).toContain(
-      'data-settings="reload"',
+      "Couldn't load agent settings. Engine unavailable",
+    );
+    expect(renderAgentSettings({ ...view(), catalogError: "x" })).toContain(
+      'Couldn\'t load model choices.</span><button class="btn" type="button" data-settings="models">Retry</button>',
     );
     expect(renderAgentSettings({ ...view(), busy: "Saving agent settings…" })).toContain(
       'class="settings-fields" disabled',
@@ -211,6 +233,11 @@ describe("agent settings", () => {
     await expect(
       settingsRequest("http://localhost:8787", "PUT", settings(), "csrf", failing),
     ).rejects.toThrow("Settings could not be saved");
+    const html = (async () =>
+      new Response("<html>Bad gateway</html>", { status: 502 })) as unknown as typeof fetch;
+    await expect(
+      settingsRequest("http://localhost:8787", "GET", undefined, "", html),
+    ).rejects.toMatchObject({ message: "Request failed (502).", fromServer: false, cause: 502 });
   });
 });
 
@@ -233,6 +260,10 @@ test("Fast mode shows only for a model with fast support and keeps a hidden save
   data.defaults.reviewer = { agent: "codex", model: "gpt-5.4", fast: true };
   const markup = renderAgentSettings(view(data));
   expect(markup).toContain('id="defaults-implementer-fast"');
+  expect(markup).toMatch(
+    /id="defaults-implementer-fast"[^>]*>Fast mode<\/label><small class="sub" id="defaults-implementer-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it\.<\/small>/,
+  );
+  expect(markup).not.toContain("defaults-reviewer-fast-hint");
   expect(markup).not.toContain('id="defaults-reviewer-fast"');
   expect(markup).toContain("Fast mode isn't available for this model");
   data.defaults.implementer.fast = true;
@@ -292,6 +323,12 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     await settle();
     root.remove();
     expect(root.querySelector<HTMLInputElement>("#preset-0-name")?.value).toBe("Opus");
+    expect(root.querySelector('[data-preset-row="0"] strong')?.textContent).toBe("Opus");
+    expect(root.querySelector('[data-preset-row="0"]')?.textContent).toContain(
+      "Implementer: Claude Code · Sonnet · High effort",
+    );
+    const opened = () => [...root.querySelectorAll("details[open]")].map((details) => details.id);
+    expect(opened()).toEqual([]);
     expect(root.textContent).not.toContain("Agent commands");
     expect(root.textContent).not.toContain("project_memory");
     expect(root.querySelector('[name="grok-path"], [name="opencode-path"]')).toBeNull();
@@ -306,6 +343,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     const click = (action: string) =>
       (root.querySelector(`[data-settings="${action}"]`) as HTMLElement).click();
     click("add-preset");
+    expect(opened()).toEqual(["preset-1-editor"]);
     const input = root.querySelector<HTMLInputElement>("#preset-1-name")!;
     input.value = "Codex";
     input.dispatchEvent(new win.Event("input", { bubbles: true }) as never);
@@ -325,6 +363,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     expect(body).not.toHaveProperty("retiredSections");
     click("remove-preset");
     expect(root.querySelector<HTMLInputElement>("#preset-0-name")?.value).toBe("Codex");
+    expect(opened()).toEqual([]);
     const agent = root.querySelector<HTMLSelectElement>("#preset-0-reviewer-agent")!;
     agent.value = "claude";
     agent.dispatchEvent(new win.Event("change", { bubbles: true }) as never);
@@ -333,6 +372,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
       "Choose a different reviewer agent or model for independent review.",
     );
     expect(alert?.previousElementSibling?.querySelector("#preset-0-reviewer-agent")).not.toBeNull();
+    expect(opened()).toContain("preset-0-editor");
     expect(root.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
     const back = root.querySelector<HTMLSelectElement>("#preset-0-reviewer-agent")!;
     back.value = "codex";
@@ -351,6 +391,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     expect(root.querySelector('[data-preset-row="0"] [role="alert"]')?.textContent).toBe(error);
     expect(methods).not.toContain("DELETE");
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = originalFetch;
     for (const [key, value] of previous) host[key] = value;
     await win.happyDOM.close();

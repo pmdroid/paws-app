@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 
 export type WorkspaceAssignmentStatus = "pending" | "ready" | "accepted" | "continued" | "invalid";
@@ -30,7 +30,7 @@ function holdColumns(q: Q) {
     linkId: hold.linkId,
     linkExpiresAt: hold.linkExpiresAt,
     fingerprint: hold.fingerprint,
-    event: jsonText(q, hold.event),
+    event: jsonText(hold.event),
     expiresAt: hold.expiresAt,
     status: sql<WorkspaceAssignmentStatus>`${hold.status}`,
   };
@@ -52,13 +52,6 @@ export function* latestWorkspaceAssignmentSteps(
   return row ?? null;
 }
 
-export async function latestWorkspaceAssignment(
-  store: Db,
-  sessionId: string,
-): Promise<WorkspaceAssignmentHold | null> {
-  return store.run((q) => latestWorkspaceAssignmentSteps(q, sessionId));
-}
-
 export function* workspaceAssignmentByTokenSteps(
   q: Q,
   tokenHash: string,
@@ -70,26 +63,12 @@ export function* workspaceAssignmentByTokenSteps(
   return row ?? null;
 }
 
-export async function workspaceAssignmentByToken(
-  store: Db,
-  tokenHash: string,
-): Promise<WorkspaceAssignmentHold | null> {
-  return store.run((q) => workspaceAssignmentByTokenSteps(q, tokenHash));
-}
-
 export function* workspaceAssignmentTokenForLinkSteps(q: Q, linkId: string): Steps<string | null> {
   const { workspaceAssignment: hold } = q.t;
   const row = yield* q.one(
     q.orm.select({ tokenHash: hold.tokenHash }).from(hold).where(eq(hold.linkId, linkId)),
   );
   return row?.tokenHash ?? null;
-}
-
-export async function workspaceAssignmentTokenForLink(
-  store: Db,
-  linkId: string,
-): Promise<string | null> {
-  return store.run((q) => workspaceAssignmentTokenForLinkSteps(q, linkId));
 }
 
 type PendingAssignments = { linked: boolean } | { workspaceId: string; actorId: string };
@@ -115,13 +94,6 @@ export function* pendingWorkspaceAssignmentTokensSteps(
   return rows.map((row) => row.tokenHash);
 }
 
-export async function pendingWorkspaceAssignmentTokens(
-  store: Db,
-  scope: PendingAssignments,
-): Promise<string[]> {
-  return store.run((q) => pendingWorkspaceAssignmentTokensSteps(q, scope));
-}
-
 type NewWorkspaceAssignment = Omit<WorkspaceAssignmentHold, "status" | "linkId"> & {
   linkId: string;
 };
@@ -132,18 +104,11 @@ export function* insertWorkspaceAssignmentSteps(q: Q, row: NewWorkspaceAssignmen
   const inserted = yield* q.all(
     q.orm
       .insert(hold)
-      .values({ ...row, event: jsonFromText(q, row.event), status: "pending" })
+      .values({ ...row, event: jsonFromText(row.event), status: "pending" })
       .onConflictDoNothing({ target: [hold.sessionId, hold.generation] })
       .returning({ tokenHash: hold.tokenHash }),
   );
   return inserted.length === 1;
-}
-
-export async function insertWorkspaceAssignment(
-  store: Db,
-  row: NewWorkspaceAssignment,
-): Promise<boolean> {
-  return store.run((q) => insertWorkspaceAssignmentSteps(q, row));
 }
 
 /** Ends a hold that has not yet continued. */
@@ -157,10 +122,6 @@ export function* invalidateWorkspaceAssignmentSteps(q: Q, tokenHash: string): St
         and(eq(hold.tokenHash, tokenHash), inArray(hold.status, ["pending", "ready", "accepted"])),
       ),
   );
-}
-
-export async function invalidateWorkspaceAssignment(store: Db, tokenHash: string): Promise<void> {
-  await store.run((q) => invalidateWorkspaceAssignmentSteps(q, tokenHash));
 }
 
 type AssignmentMove =
@@ -183,14 +144,6 @@ export function* moveWorkspaceAssignmentSteps(
   );
 }
 
-export async function moveWorkspaceAssignment(
-  store: Db,
-  tokenHash: string,
-  move: AssignmentMove,
-): Promise<void> {
-  await store.run((q) => moveWorkspaceAssignmentSteps(q, tokenHash, move));
-}
-
 /** Gives a pending hold written before link ids existed its link and new token hash. */
 export function* linkWorkspaceAssignmentSteps(
   q: Q,
@@ -209,12 +162,4 @@ export function* linkWorkspaceAssignmentSteps(
       })
       .where(and(eq(hold.tokenHash, tokenHash), eq(hold.status, "pending"), isNull(hold.linkId))),
   );
-}
-
-export async function linkWorkspaceAssignment(
-  store: Db,
-  tokenHash: string,
-  link: { linkId: string; expiresAt: number; tokenHash: string },
-): Promise<void> {
-  await store.run((q) => linkWorkspaceAssignmentSteps(q, tokenHash, link));
 }

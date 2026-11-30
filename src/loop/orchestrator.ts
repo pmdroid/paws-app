@@ -12,6 +12,7 @@ import {
   workspaceForOrganizationSteps,
 } from "../db";
 import { queueWaitingFor } from "./queue-waiting-for";
+import { readLegacyRunProfile } from "./run-profile-backfill";
 import {
   bindWorkItemRepositorySteps,
   listRepositoryCandidates,
@@ -35,8 +36,13 @@ import {
   gatherLinearComments,
   getConversationSteps,
   getItemBranchStateSteps,
+  getAdmissionLabelsSteps,
   getItemCandidateSteps,
   getItemRunCommitPolicySteps,
+  getRunProfileSteps,
+  insertRunProfileIfMissingSteps,
+  saveAdmissionLabelsSteps,
+  saveRunProfileSteps,
   pinRunCheckoutSteps,
   getLinearSessionGenerationSteps,
   getPullRequestDraftSteps,
@@ -51,6 +57,8 @@ import {
   listLinearActivitySnapshotsSteps,
   listPendingLinearTurnsSteps,
   markJobAwakeWait,
+  clearCiWait,
+  recordLocalTestSteps,
   markLinearActivitiesListedSteps,
   pausedStoppedSessionItemSteps,
   recentRepositoryNamesSteps,
@@ -85,6 +93,7 @@ import {
   setCurrentRunSteps,
   claimRunSteps,
   runOwnerSteps,
+  workItemStatesSteps,
 } from "../db";
 import { dashboardUrl } from "../dashboard-links";
 import { RiskDisplayReader, type RiskDisplay } from "./risk-display";
@@ -151,7 +160,7 @@ import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -256,8 +265,10 @@ import {
   type ResolvedEvidence,
   type CandidateIdentity,
   type CiResult,
+  type CiSource,
   type CarriedPass,
   type TurnPass,
+  broadTestCheck,
   candidatePolicyDigests,
   ciMappings,
   trustedMergeResultPolicyError,
@@ -284,6 +295,7 @@ import {
   JOB_KIND,
   OUTBOX_ACTIVITY,
   isTerminalWorkItemState,
+  type WorkItemState,
   isReadOnlyTaskMode,
   isResponseTaskMode,
   type Clock,
@@ -306,10 +318,12 @@ import {
   isTransient,
   isTransientGitError,
   AgentHungError,
-  OUT_OF_MEMORY_MOVE,
+  RemoteRunTimedOut,
   OUT_OF_MEMORY_REASON,
   OUT_OF_MEMORY_RETRY,
   OUT_OF_MEMORY_STOP,
+  RUNNER_MOVE,
+  RUNNER_OVERLOADED_REASON,
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
@@ -324,6 +338,7 @@ import {
   retryNote,
   transientRetryDelayMs,
   RunnerCommandRejectedError,
+  IN_FLIGHT_ITEM_STATES,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -334,6 +349,7 @@ import {
   completeAnswerTaskSteps,
   completeArtifactTaskSteps,
   accrueAwake,
+  reachTimeLimit,
   getQueuePosition,
   clearQueueWait,
   queueWaitSince,
@@ -433,6 +449,8 @@ import {
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
   listItemIdsSteps,
+  listPresentDelegationItemsSteps,
+  listWorkItemsSteps,
   getWorkItemRepositorySteps,
   acceptLinearStopSteps,
   advanceLinearSessionGenerationSteps,
@@ -455,6 +473,7 @@ import {
   runnerHoldsRunWorkSteps,
   largerRunnerIdsSteps,
   runPlacementCommandSteps,
+  runnerLoadSteps,
   savePullRequestTextSteps,
   startCloseoutRoundSteps,
   suggestedFindingsSteps,
@@ -470,6 +489,7 @@ import {
   publishedPullRequestBody,
   storeEvidenceFiles,
   closeStoppedPull,
+  cancelSupersededCiRuns,
   ciBranchForIssue,
   deleteRemoteBranch,
   deleteHiddenRef,
@@ -479,6 +499,8 @@ import {
   readHeadCheckRuns,
   readReviewThreads,
   readPullCi,
+  candidateCiResult,
+  CI_TEST_SHARDS,
   commentOnPullRequest,
   editPullRequestComment,
   listPullRequestComments,
@@ -506,12 +528,14 @@ import {
   pushOutageCause,
   GitHubHttpError,
   SquashServerError,
+  githubRateLimitResetAt,
   type GitExec,
   type GitHubBinding,
   type PullRequestMember,
   type GitHubTokenProvider,
   type PullMergeable,
   type PullCi,
+  githubCaller,
 } from "../github";
 import {
   asksForFreshStart,
@@ -621,6 +645,9 @@ import {
   mergeFailureStreak,
   retryMergeLater,
   waitForMergeTurn,
+  armCiWake,
+  waitForCiWake,
+  waitForGitHubRateLimit,
   waitForRunnerSlot,
 } from "./merge-jobs";
 import { handlePullComments } from "./pull-comments";
@@ -670,7 +697,13 @@ import {
   waitingSuggestions,
   withDecisions,
 } from "./suggested-findings";
-import { ciForRecheck, conflictsAt, type CiRecheck } from "./ci-recheck";
+import {
+  ciForRecheck,
+  ciPattern,
+  conflictsAt,
+  testFromCandidateCi,
+  type CiRecheck,
+} from "./ci-recheck";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
 import { incompleteReport, listsNoChecks } from "./incomplete-report";
@@ -704,7 +737,6 @@ import {
 } from "../merge";
 import {
   createAcpActivityReporter,
-  FIRST_ACTIVITY_MS,
   KEEPALIVE_MS,
   LIVE_LINE_MS,
   publicToolText,
@@ -851,7 +883,7 @@ export type OrchestratorOptions = {
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   /** Reads the review requirements from the trusted Closeout policy. Tests pass a fake. */
   reviewRequirements?: typeof reviewRequirements;
-  /** How often a merge-queue re-check reads CI while it waits for it, and for how long. */
+  /** How often a merge-queue re-check or a deferred `test` reads CI while it waits, and how long. */
   ciRecheckWait?: { pollMs: number; maxWaitMs: number };
   tracker?: TrackerAdapter | null;
   linearTaskModes?: boolean;
@@ -1017,6 +1049,7 @@ type MergeRun = {
   jobId: number;
   publicationCandidate?: { sha: string; baseSha: string };
   signal?: AbortSignal;
+  repository?: Promise<RepositoryBinding | null>;
 };
 
 const LINEAR_ACCESS_CHANGED: IntakeDecision = {
@@ -1036,10 +1069,11 @@ export class Orchestrator {
   private tracker: TrackerAdapter | null;
   private catchUpFn: () => Promise<void>;
   private readonly askedRuns = new Set<string>();
-  private readonly linearFiled = new Map<string, number>();
+  private readonly linearFiled = new Map<string, Map<string, number>>();
   /** Temporary errors thrown while the agent was being prepared, before it started. */
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
+  private readonly itemIdentifiers = new Map<string, string>();
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
   private readonly live = new Map<string, LiveOperation>();
@@ -1060,7 +1094,7 @@ export class Orchestrator {
   private readonly leasedJobs = new Map<string, Job>();
   private readonly jobContexts = new Map<string, JobContext>();
   private readonly mergeTurnNotes = new Map<string, number>();
-  private readonly mergeTurnWaiters = new Map<string, number>();
+  private readonly turnWaiters = new Map<string, Set<number>>();
   /** Why the current job dropped the item's Closeout result while the item stays in `verifying`. */
   private readonly verifyingStops = new Map<string, string>();
   private readonly reviewerFaults = new Map<string, string>();
@@ -1075,7 +1109,7 @@ export class Orchestrator {
   );
   private shuttingDown = false;
   private readonly admissionLabelReads = new Set<string>();
-  private readonly activitySeqs = new Map<string, number>();
+  private readonly activitySeqs = new Map<string, Map<string, number>>();
   private readonly posts: (() => Promise<void>)[] = [];
   private posting: Promise<void> | null = null;
   private waitFaces = new Map<string, string>();
@@ -1100,8 +1134,12 @@ export class Orchestrator {
     this.riskDisplayReader.refreshSettings();
   }
 
+  private settingsBaseline: string | null;
+  private settingsChangedAt: number | undefined;
+
   constructor(private readonly options: OrchestratorOptions) {
     this.store = options.store;
+    this.settingsBaseline = this.agentSettingsKey();
     this.riskDisplayReader = new RiskDisplayReader({
       store: this.store,
       readSettings: () => this.readMergePolicy(),
@@ -1150,10 +1188,6 @@ export class Orchestrator {
 
   setTracker(tracker: TrackerAdapter | null): void {
     this.tracker = tracker;
-  }
-
-  setCatchUp(catchUp: () => Promise<void>): void {
-    this.catchUpFn = catchUp;
   }
 
   agentAlive = (runId: string): boolean => this.live.has(runId);
@@ -1494,9 +1528,8 @@ export class Orchestrator {
       ...this.stopEvents.values(),
     ]);
     await this.flushPosts();
-    for (const item of await this.allItems(true))
-      if ((await this.store.run((q) => getConversationSteps(q, item.id))).blocked)
-        throw new Error("ACP process cleanup could not be verified");
+    if ((await this.store.run((q) => listBlockedConversationsSteps(q))).length > 0)
+      throw new Error("ACP process cleanup could not be verified");
     const failure = joined.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
   }
@@ -1625,6 +1658,7 @@ export class Orchestrator {
       result = await this.intakeLinearTask(event.issueId, event.sessionId, taskKey ?? undefined, {
         acknowledged: session !== null,
         startFresh,
+        keepReads: event.action === "created",
       });
     } catch (error) {
       const current = session
@@ -1767,6 +1801,7 @@ export class Orchestrator {
       conversation?: string;
       acknowledged?: boolean;
       startFresh?: boolean;
+      keepReads?: boolean;
     } = {},
   ) {
     const tracker = this.tracker;
@@ -1938,7 +1973,7 @@ export class Orchestrator {
       adoptParent: this.options.adoptLinearParent,
     });
     if (!(await isCurrent())) throw new Error("The Linear request changed during intake");
-    if (sessionId && loadedSnapshot && !result.alreadyExisted)
+    if (options.keepReads && sessionId && loadedSnapshot && !result.alreadyExisted)
       this.intakeReads.set(sessionId, { snapshot: loadedSnapshot, edges });
     if (result.ok && classification && classification.mode !== "clarify") {
       for (const item of result.items) {
@@ -2072,8 +2107,14 @@ export class Orchestrator {
 
   private async forItem<T>(payload: unknown, run: () => T | Promise<T>): Promise<T> {
     const itemId = readString(payload, "itemId");
+    const known = itemId ? this.itemIdentifiers.get(itemId) : undefined;
+    if (itemId && known !== undefined) return linearItem(known, run, itemId);
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
-    if (item) return linearItem(item.linearIdentifier, run, item.id);
+    if (item) {
+      if (this.itemIdentifiers.size >= 1_000) this.itemIdentifiers.clear();
+      this.itemIdentifiers.set(item.id, item.linearIdentifier);
+      return linearItem(item.linearIdentifier, run, item.id);
+    }
     // A write for a session that has no item yet, such as a first delegation's sign-in action.
     const identifier = readString(payload, "linearIdentifier");
     return identifier ? linearItem(identifier, run) : run();
@@ -2207,6 +2248,7 @@ export class Orchestrator {
       await this.settleVerifying(job, context);
     });
     jobs.register(JOB_KIND.resume, async (job, context) => {
+      if (await this.waitingForItemOwner(job, context)) return;
       if (await this.waitingForConversation(job, context)) return;
       if (await this.waitingForRunnerSlot(job)) return;
       if (await this.mergeInsteadOfTurn(job, context)) return;
@@ -2295,7 +2337,7 @@ export class Orchestrator {
           (await context.isCurrent()) &&
           (await waitForMergeTurn(this.store, job, this.now())) === "parked"
         )
-          this.mergeTurnWaiters.set(ownerId, job.id);
+          this.waitForTurn(ownerId, job.id);
         return;
       }
       let waiting: MergeWait | undefined;
@@ -2311,6 +2353,19 @@ export class Orchestrator {
           (await this.holdForPushOutage(job, error))
         )
           return;
+        const resetAt = githubRateLimitResetAt(error, this.now());
+        if (!this.shuttingDown && resetAt !== null && (await context.isCurrent())) {
+          if ((await waitForGitHubRateLimit(this.store, job, resetAt, this.now())) === "lost")
+            throw error;
+          journalCaught(
+            error,
+            "orchestrator.register.mergeAttempt",
+            ownerId,
+            "waiting for GitHub's API rate limit to reset",
+            this.options.journal,
+          );
+          return;
+        }
         const transient = isTransient(error) || error instanceof SquashServerError;
         const streak = mergeFailureStreak(
           job,
@@ -2707,7 +2762,7 @@ export class Orchestrator {
     await this.runLeasedJob(job, context, async () => {
       try {
         await this.runOwnedJob(job.payload, async () => {
-          const step = await this.merge(job.payload, job.id);
+          const step = await githubCaller("merge", () => this.merge(job.payload, job.id));
           if (step.kind === "wait") onWait(step);
           else await this.settleMerge(job.payload, step);
         });
@@ -3518,8 +3573,7 @@ export class Orchestrator {
   }
 
   private async pushWorked(repository: string): Promise<void> {
-    const ended = await pushWorked(this.store, repository, this.now());
-    if (ended) this.options.journal?.(`push outage on ${repository} ended`);
+    await pushWorked(this.store, repository, this.now());
   }
 
   private async failOnLastAttempt(
@@ -3550,6 +3604,7 @@ export class Orchestrator {
       // A push outage holds the item; it never fails it (PAS-867).
       !pushOutageCause(error) &&
       !(error instanceof SquashServerError) &&
+      (reason !== "merge" || githubRateLimitResetAt(error, this.now()) === null) &&
       !this.shuttingDown &&
       (await context.isCurrent()) &&
       !this.jobContexts.has(item.id) &&
@@ -3907,7 +3962,7 @@ export class Orchestrator {
             item,
             update.kind,
             update.body,
-            this.activityKey(`${run.id}:answer`, origin),
+            this.activityKey(item.id, `${run.id}:answer`, origin),
             update,
           );
       },
@@ -4144,22 +4199,7 @@ export class Orchestrator {
     const profiles = await this.profileSnapshot(run.id);
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
-    let posted = true;
     const sessionProgress = await this.sessionProgress(item);
-    const first = setTimeout(() => {
-      if (posted) return;
-      const working = `Working on ${item.linearIdentifier}.`;
-      void this.postWhileReporting(
-        item,
-        "thought",
-        function* (q) {
-          return sessionProgress ? yield* sessionProgress.steps.keepalive(q, working) : working;
-        },
-        `${run.id}:first`,
-        { ephemeral: true },
-        () => (posted = true),
-      ).then((allowed) => (allowed ? this.flush() : undefined));
-    }, FIRST_ACTIVITY_MS);
     const keepAlive = setInterval(() => {
       if (this.live.get(run.id) !== live) return;
       const progress = live.progress;
@@ -4171,7 +4211,6 @@ export class Orchestrator {
         ];
       }).then((allowed) => (allowed ? this.flush() : undefined));
     }, KEEPALIVE_MS);
-    first.unref?.();
     keepAlive.unref?.();
     const askTeam = this.askHook(item, run.id);
     let liveTool: ActionDetails | null = null;
@@ -4189,9 +4228,8 @@ export class Orchestrator {
         item,
         "action",
         body,
-        this.activityKey(`${run.id}:live`),
+        this.activityKey(item.id, `${run.id}:live`),
         { ephemeral: true, action: details },
-        () => (posted = true),
       ).then((allowed) => (allowed ? this.flush() : undefined));
     };
     const activity = createAcpActivityReporter(
@@ -4201,9 +4239,8 @@ export class Orchestrator {
           item,
           update.kind,
           update.body,
-          this.activityKey(`${run.id}:acp`, origin),
+          this.activityKey(item.id, `${run.id}:acp`, origin),
           update,
-          () => (posted = true),
         );
       },
       (steps) => {
@@ -4271,7 +4308,7 @@ export class Orchestrator {
         reason: returned?.reason,
         policy:
           returned?.reason === "conflict"
-            ? mainRerun(
+            ? await mainRerun(
                 (await this.itemHead(item)).repo,
                 (await this.closeoutHome(item)).policyRoot,
               )
@@ -4283,7 +4320,7 @@ export class Orchestrator {
         reason: returned?.reason,
         policy:
           returned?.reason === "ci"
-            ? mainRerun(
+            ? await mainRerun(
                 (await this.itemHead(item)).repo,
                 (await this.closeoutHome(item)).policyRoot,
               )
@@ -4307,7 +4344,7 @@ export class Orchestrator {
       try {
         const remote = Boolean(this.options.remoteExecution);
         const early = remote ? await this.adoptBranchArrivals(item, controller.signal) : "";
-        if (!this.readProfileSnapshot(run.id)?.candidate)
+        if (!(await this.readProfileSnapshot(run.id))?.candidate)
           await this.preflight(item, run.id, profiles, controller.signal, activity.onEvent);
         const arrived = remote ? early : await this.adoptBranchArrivals(item, controller.signal);
         if (arrived) prompt = `${arrived}\n\n${prompt}`;
@@ -4607,7 +4644,7 @@ export class Orchestrator {
         at.repo,
         base,
         head,
-        this.candidateFor(run.id),
+        await this.candidateFor(run.id),
         turnPasses(
           await this.agentCloseoutWithOutput(run.id),
           await this.store.run((q) => pullRequestDraftSavedAtSteps(q, item.id)),
@@ -4637,6 +4674,9 @@ export class Orchestrator {
           );
         else if (error instanceof AgentHungError) {
           if (current.state === "running") await this.askAgentHung(current, run.id, error);
+        } else if (error instanceof RemoteRunTimedOut && current.state === "running") {
+          const clock = this.options.clock ?? systemClock;
+          await reachTimeLimit(this.store, current.id, clock.mono(), clock.now());
         } else if (isTransient(error) || slotsBusy(error)) {
           deferred = true;
           capacityWaiting = capacityWaitIn(error) !== null;
@@ -4660,7 +4700,6 @@ export class Orchestrator {
       );
     } finally {
       activity.flush();
-      clearTimeout(first);
       clearTimeout(liveTimer);
       clearInterval(keepAlive);
       await this.releaseAskedRun(run.id);
@@ -4729,9 +4768,10 @@ export class Orchestrator {
         wipCommit: head,
       }),
     );
-    await this.pushCiCandidate(verifying, worktree, head);
+    const ciCandidate = await this.pushCiCandidate(verifying, worktree, base, head);
     await this.evaluateHead(verifying, worktree, base, head, candidate, {
       fromTurn,
+      ciCandidate,
       ...(conflict ? { conflict } : {}),
       ...(ci ? { ci } : {}),
     });
@@ -4756,6 +4796,7 @@ export class Orchestrator {
       fromTurn?: readonly TurnPass[];
       conflict?: ConflictChecks;
       ci?: CiChecks;
+      ciCandidate?: boolean;
     } = {},
   ): Promise<void> {
     const startRound =
@@ -4794,6 +4835,7 @@ export class Orchestrator {
       fromTurn?: readonly TurnPass[];
       conflict?: ConflictChecks;
       ci?: CiChecks;
+      ciCandidate?: boolean;
     },
     assertCurrent: () => Promise<void>,
     assertOwned: () => Promise<void>,
@@ -4812,7 +4854,9 @@ export class Orchestrator {
       await this.flush();
     if (!options.decide && (await this.openVisualReviewCheck(item, worktree, base, head)))
       await this.flush();
-    const ci = options.decide ? null : await this.recheckCi(item, worktree, head);
+    const ci = options.decide
+      ? null
+      : await githubCaller("ci-recheck", () => this.recheckCi(item, worktree, head));
     if (ci?.kind === "ci-failed" && (await this.sendBackForCi(item, head, ci.checks))) {
       await this.flush();
       return;
@@ -4822,6 +4866,10 @@ export class Orchestrator {
       return;
     }
     const fromCi = ci?.kind === "check" ? ci.fromCi : [];
+    const test =
+      ci === null && options.ciCandidate
+        ? await this.candidateTest(item, worktree, head, options.fromTurn ?? [])
+        : null;
     const fromCiFix = options.ci
       ? await this.ciFixCarried(item, worktree, head, options.ci, options.fromTurn ?? [])
       : undefined;
@@ -4839,7 +4887,7 @@ export class Orchestrator {
         candidate,
         assertCurrent,
         decide,
-        fromCi,
+        test ? [...fromCi, test] : fromCi,
         options.fromTurn,
         carried,
         fromCiFix?.since,
@@ -4985,7 +5033,7 @@ export class Orchestrator {
     let ownedRunId: string | null = null;
     try {
       const now = () => this.now();
-      const snapshotOf = (runId: string) => this.readProfileSnapshot(runId);
+      const snapshotOf = (q: Q, runId: string) => this.profileSnapshotSteps(q, runId);
       const holder = (q: Q, current: WorkItemRecord) =>
         this.verificationHolderSteps(q, current, false);
       const ownerInstance = this.options.instanceId ?? null;
@@ -5002,11 +5050,8 @@ export class Orchestrator {
           throw new Error("Verification belongs to an obsolete task");
         const prior = current.currentRunId ? yield* getRunSteps(q, current.currentRunId) : null;
         if (!prior || prior.itemId !== current.id) throw new Error("Verification run is missing");
-        const snapshot = snapshotOf(prior.id);
-        if (
-          !snapshot?.candidate ||
-          JSON.stringify(snapshot.candidate) !== JSON.stringify(candidate)
-        )
+        const snapshot = yield* snapshotOf(q, prior.id);
+        if (!snapshot?.candidate || !Bun.deepEquals(snapshot.candidate, candidate))
           throw new Error("Verification candidate identity changed");
         if (prior.status === "active") {
           if ((yield* holder(q, current)) === "process") {
@@ -5040,17 +5085,11 @@ export class Orchestrator {
           ownerInstance,
         });
         ownedRunId = run.id;
+        // The recheck run verifies the same candidate with the same profiles.
+        yield* saveRunProfileSteps(q, run.id, snapshot, now());
         yield* setCurrentRunSteps(q, current.id, run.id);
         return (yield* getWorkItemSteps(q, current.id))!;
       });
-      if (ownedRunId && ownedRunId !== priorRunId) {
-        mkdirSync(runDir(this.options.pawsRoot, ownedRunId), { recursive: true, mode: 0o700 });
-        writeFileSync(
-          join(runDir(this.options.pawsRoot, ownedRunId), "agent-profile.json"),
-          readFileSync(join(runDir(this.options.pawsRoot, priorRunId!), "agent-profile.json")),
-          { mode: 0o600 },
-        );
-      }
       const operationLive = this.live.get(`operation:${item.id}`);
       if (ownedRunId && operationLive) this.live.set(ownedRunId, operationLive);
       const runId = item.currentRunId!;
@@ -5068,8 +5107,8 @@ export class Orchestrator {
             (yield* getRunSteps(q, runId))?.status === "active"
           );
         });
-        const identity = this.readProfileSnapshot(runId)?.candidate;
-        if (!owned || JSON.stringify(identity) !== JSON.stringify(candidate))
+        const identity = (await this.readProfileSnapshot(runId))?.candidate;
+        if (!owned || !Bun.deepEquals(identity, candidate))
           throw new Error("Verification belongs to an obsolete candidate or run");
       };
       const assertCurrent = async () => {
@@ -5114,7 +5153,7 @@ export class Orchestrator {
     candidate: CandidateIdentity,
     assertCurrent: () => Promise<void> = async () => {},
     decide = false,
-    fromCi: readonly CiResult[] = [],
+    fromCi: readonly CiSource[] = [],
     fromTurn: readonly TurnPass[] = [],
     carried: readonly CarriedPass[] = [],
     since?: CiSince,
@@ -5170,20 +5209,18 @@ export class Orchestrator {
       repository && deps.signal
         ? await this.repositoryGit(item, repository, deps.signal, "write")
         : undefined;
-    for (const key of ["agentRunner", "promptRunner"] as const) {
-      const runner = deps[key];
-      if (runner)
-        deps[key] = async (options) => {
-          await assertCurrent();
-          const result = await runner({
-            ...options,
-            checkoutExclusions,
-            ...(networkGit && options.role === "implementer" ? { networkGit } : {}),
-          });
-          await assertCurrent();
-          return result;
-        };
-    }
+    const runner = deps.agentRunner;
+    if (runner)
+      deps.agentRunner = async (options) => {
+        await assertCurrent();
+        const result = await runner({
+          ...options,
+          checkoutExclusions,
+          ...(networkGit && options.role === "implementer" ? { networkGit } : {}),
+        });
+        await assertCurrent();
+        return result;
+      };
     const sessionPath = sessionCloseoutPath(this.options.pawsRoot, itemPathId(item));
     const savedReport = async (commit: string, argv: readonly string[] = []) => {
       const saved = readSessionCloseout(sessionPath);
@@ -5200,7 +5237,9 @@ export class Orchestrator {
     let stoppedOnRule: string | undefined;
     const runnerChecks = new Map<string, Promise<void>>();
     const runnerResults = (commit: string, stepId: string | undefined) => {
-      let checks = runnerChecks.get(commit);
+      const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
+      const key = later ? `${commit}:${stepId}` : commit;
+      let checks = runnerChecks.get(key);
       if (!checks) {
         checks = this.runRunnerCloseout(item, deps, {
           worktree,
@@ -5214,11 +5253,14 @@ export class Orchestrator {
           report: (body) => report(body),
           rulesFirst,
           // CI's results are for the head it ran on; a fixed head runs every check.
-          fromCi: commit === head ? fromCi.map((entry) => entry.id) : [],
+          fromCi:
+            commit === head
+              ? fromCi.filter((entry) => !later || !("later" in entry)).map((entry) => entry.id)
+              : [],
           carried: commit === head ? carried.map((entry) => entry.id) : [],
           ...(commit === head && since ? { since } : {}),
         });
-        runnerChecks.set(commit, checks);
+        runnerChecks.set(key, checks);
       }
       return checks;
     };
@@ -5250,25 +5292,17 @@ export class Orchestrator {
     const key = `${item.currentRunId ?? item.id}:closeout:${crypto.randomUUID()}`;
     const report = (body: string) => {
       if (deps.signal?.aborted) return;
-      void this.postWhileReporting(item, "thought", body, this.activityKey(key), {}, () => {
-        if (live) live.progress = body;
-      });
+      void this.postWhileReporting(
+        item,
+        "thought",
+        body,
+        this.activityKey(item.id, key),
+        {},
+        () => {
+          if (live) live.progress = body;
+        },
+      );
     };
-    const activity = createAcpActivityReporter(
-      (update, origin) => {
-        if (deps.signal?.aborted || update.kind === "elicitation") return;
-        void this.postWhileReporting(
-          item,
-          update.kind,
-          update.body,
-          this.activityKey(`${key}:acp`, origin),
-          update,
-        );
-      },
-      (steps) => {
-        if (!deps.signal?.aborted) this.reportPlan(item, sessionProgress, steps);
-      },
-    );
     const onCandidate = deps.onCandidate;
     deps.onCandidate = async (identity) => {
       if (deps.signal?.aborted) return;
@@ -5309,12 +5343,6 @@ export class Orchestrator {
           if (!mirror)
             await checkoutPatterns(request.worktree, exclusionPatterns(checkoutExclusions));
           return reviewer.review(request);
-        },
-      },
-      maxFixAttempts: 0,
-      fixer: {
-        applyFix: async () => {
-          throw new Error("Closeout fixes must restart the item");
         },
       },
       recorder: {
@@ -5369,7 +5397,6 @@ export class Orchestrator {
       runnerChecks.clear();
       return await gate.run(request);
     } finally {
-      activity.flush();
       if (live) live.progress = null;
       await publishing?.settled();
       await this.pushCloseoutEvidence(item);
@@ -5579,7 +5606,7 @@ export class Orchestrator {
         if (listed.ok) changed = listed.paths;
       }
       const ids = (
-        mainTestCheckIds(repo, (await this.closeoutHome(item)).policyRoot, changed) ?? []
+        (await mainTestCheckIds(repo, (await this.closeoutHome(item)).policyRoot, changed)) ?? []
       ).filter((id) => !skipped.includes(id));
       tests.clear();
       for (const id of ids) tests.add(id);
@@ -5880,7 +5907,7 @@ export class Orchestrator {
         `${cause} Retry here${larger ? ", retry on another runner with more memory" : ""}, or stop?`,
         {
           options: larger
-            ? [OUT_OF_MEMORY_RETRY, OUT_OF_MEMORY_MOVE, OUT_OF_MEMORY_STOP]
+            ? [OUT_OF_MEMORY_RETRY, RUNNER_MOVE, OUT_OF_MEMORY_STOP]
             : [OUT_OF_MEMORY_RETRY, OUT_OF_MEMORY_STOP],
           reason: OUT_OF_MEMORY_REASON,
           now,
@@ -5889,6 +5916,39 @@ export class Orchestrator {
     });
     await this.flush();
     return true;
+  }
+
+  private async askOverloadedTimeout(
+    item: WorkItemRecord,
+    checks: readonly { id: string; kind: string; state: string; message: string }[],
+  ): Promise<boolean> {
+    const timedOut = checks
+      .filter((c) => c.kind === "command" && c.state === "failed" && /timed out/.test(c.message))
+      .map((c) => c.id);
+    const sessionId = this.activitySession(item);
+    const runId = item.currentRunId;
+    if (timedOut.length === 0 || sessionId === null || !runId) return false;
+    const now = this.now();
+    const asked = await this.store.transaction(function* (q) {
+      const runnerId = (yield* runPlacementCommandSteps(q, runId))?.runnerId;
+      const load = runnerId === undefined ? null : yield* runnerLoadSteps(q, runnerId);
+      if (load === null || load.load1 <= load.cpuCount) return false;
+      const version = (yield* getWorkItemSteps(q, item.id))?.version;
+      yield* askSteps(
+        q,
+        { itemId: item.id, runId, sessionId, version },
+        "runner-wait",
+        `Closeout timed out running ${timedOut.join(", ")} on ${load.name}: its load (${load.load1.toFixed(1)}) was above its ${load.cpuCount} CPUs. Retry here, retry on another runner, or stop?`,
+        {
+          options: [OUT_OF_MEMORY_RETRY, RUNNER_MOVE, OUT_OF_MEMORY_STOP],
+          reason: RUNNER_OVERLOADED_REASON,
+          now,
+        },
+      );
+      return true;
+    });
+    if (asked) await this.flush();
+    return asked;
   }
 
   private runnerWaitQuestion(id: string): RunnerWaitQuestion {
@@ -5965,47 +6025,49 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     const github = repository ? this.githubForRepository(repository) : null;
     if (!repository || !github) return null;
-    const { home, policyRoot } = await this.closeoutHome(item);
-    const mappings = await ciMappings(worktree, home, policyRoot);
+    const { policyRoot } = await this.closeoutHome(item);
+    const mappings = await ciMappings(worktree, policyRoot);
     if (mappings.length === 0) return null;
     const signal = await this.signalForItem(item.id);
     const short = head.slice(0, 7);
-    return ciForRecheck({
-      mappings,
-      read: async () => {
-        await this.assertJobCurrent(item.id);
-        return readPullCi({
-          client: github.client,
-          owner: repository.owner,
-          repo: repository.repo,
-          prNumber: pull.pullNumber,
-          head,
-          ...this.gitHubCredentials(github),
-        });
-      },
-      // GitHub runs no CI on a conflicting pull request (PAS-990). One read per poll; only a
-      // conflict on this head counts, so unknown or unreadable keeps waiting.
-      conflicts: async () => {
-        await this.assertJobCurrent(item.id);
-        const read = await readPullMergeable({
-          client: github.client,
-          owner: repository.owner,
-          repo: repository.repo,
-          prNumber: pull.pullNumber,
-          reads: 1,
-          ...this.gitHubCredentials(github),
-          ...(signal ? { signal } : {}),
-        });
-        return conflictsAt(read, head);
-      },
-      sleep: (ms) => this.waitWithoutAwake(item.id, "ci", ms, signal),
-      now: () => this.now(),
-      ...(this.options.ciRecheckWait ?? {}),
-      onWait: (message) =>
-        this.options.journal?.(
-          `item ${item.linearIdentifier} re-check at ${short} waits for CI: ${message}`,
-        ),
-    });
+    return this.withCiWake(item.id, head, () =>
+      ciForRecheck({
+        mappings,
+        read: async () => {
+          await this.assertJobCurrent(item.id);
+          return readPullCi({
+            client: github.client,
+            owner: repository.owner,
+            repo: repository.repo,
+            prNumber: pull.pullNumber,
+            head,
+            ...this.gitHubCredentials(github),
+          });
+        },
+        // GitHub runs no CI on a conflicting pull request (PAS-990). Only a conflict on this
+        // head counts, so unknown or unreadable keeps waiting.
+        conflicts: async () => {
+          await this.assertJobCurrent(item.id);
+          const read = await readPullMergeable({
+            client: github.client,
+            owner: repository.owner,
+            repo: repository.repo,
+            prNumber: pull.pullNumber,
+            ...this.gitHubCredentials(github),
+            ...(signal ? { signal } : {}),
+          });
+          return conflictsAt(read, head);
+        },
+        sleep: (ms) => this.waitWithoutAwake(item.id, "ci", ms, signal),
+        waitForDelivery: (ms) => this.waitForCiDelivery(item.id, head, ms, signal),
+        now: () => this.now(),
+        ...(this.options.ciRecheckWait ?? {}),
+        onWait: (message) =>
+          this.options.journal?.(
+            `item ${item.linearIdentifier} re-check at ${short} waits for CI: ${message}`,
+          ),
+      }),
+    );
   }
 
   /**
@@ -6213,6 +6275,7 @@ export class Orchestrator {
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
     if (failed && !exhausted && !setupFailed && rounds < limit) {
+      if (await this.askOverloadedTimeout(current, free)) return;
       const reviews = result?.reviewFindings ?? [];
       const repository = await this.repositoryForItem(item);
       const judgedReviews =
@@ -6497,7 +6560,7 @@ export class Orchestrator {
   private async narrowAfterLines(item: WorkItemRecord): Promise<number> {
     const { policyRoot } = await this.closeoutHome(item);
     return (
-      mainNarrowAfterLines((await this.itemHead(item)).repo, policyRoot) ??
+      (await mainNarrowAfterLines((await this.itemHead(item)).repo, policyRoot)) ??
       DEFAULT_NARROW_AFTER_LINES
     );
   }
@@ -6739,13 +6802,8 @@ export class Orchestrator {
   }
 
   private async candidatePolicy(item: WorkItemRecord, worktree: string) {
-    const { home, policyRoot } = await this.closeoutHome(item);
-    return candidatePolicyDigests(
-      worktree,
-      home,
-      policyRoot,
-      (await this.runCheckout(item)).checks,
-    );
+    const { policyRoot } = await this.closeoutHome(item);
+    return candidatePolicyDigests(worktree, policyRoot, (await this.runCheckout(item)).checks);
   }
 
   private async unreadableMainPolicy(item: WorkItemRecord): Promise<MainPolicyError | null> {
@@ -6788,10 +6846,10 @@ export class Orchestrator {
         const current = read !== null && !("ok" in read) ? read : null;
         policyDigest = current?.digest ?? null;
         policyPaths = current?.paths ?? null;
-        const { home, policyRoot } = await this.closeoutHome(item);
+        const { policyRoot } = await this.closeoutHome(item);
         // A runner-backed item has no checkout to observe; its head already names its files.
         const checkout = (await this.itemHead(item)).ref === "HEAD" ? [worktree] : [];
-        const roots = [...checkout, ...(home ? [home] : []), ...(policyRoot ? [policyRoot] : [])];
+        const roots = [...checkout, ...(policyRoot ? [policyRoot] : [])];
         policyFiles = this.riskDisplayReader.observeFiles(
           roots.flatMap((root) =>
             [...(policyPaths ?? []), ".paws/high-risk-paths"].map((path) => join(root, path)),
@@ -6816,6 +6874,7 @@ export class Orchestrator {
     const run: MergeRun = { payload, jobId };
     let policy: MergeSettings | undefined;
     const mergePolicy = () => (policy ??= this.readMergePolicy());
+    let settings: Promise<TaskMergeSettings> | undefined;
     // The lane calls this again after async publication checks, so keep digest reads fresh.
     const policyDigests = (item: WorkItemRecord, worktree: string) => {
       return this.candidatePolicy(item, worktree);
@@ -6826,9 +6885,9 @@ export class Orchestrator {
       {
         ...this.orderCapabilities(itemId),
         publish: (item) => this.publishForMerge(item, run),
-        openPull: (item) => this.openPullForMerge(item),
+        openPull: (item) => this.openPullForMerge(item, run),
         ...(this.options.runnerRebase ? { runnerRebase: this.options.runnerRebase } : {}),
-        settings: (item, signal) => this.mergeSettingsFor(item, signal, mergePolicy),
+        settings: (item, signal) => (settings ??= this.mergeSettingsFor(item, signal, mergePolicy)),
         policyDigests,
         holdForPolicy: (item, repository, unreadable) =>
           holdForPolicyOutage(this.store, {
@@ -6889,7 +6948,7 @@ export class Orchestrator {
           await this.flush(published.signal);
           return { kind: "asked" };
         },
-        mergedOutsideLane: (item) => this.mergedOutsideLane(item),
+        mergedOutsideLane: (item) => this.mergedOutsideLane(item, run),
         rerunCi: (item, pullNumber, reason) => this.rerunCi(item, pullNumber, reason),
         completed: () => this.dispatch(),
       },
@@ -6921,9 +6980,10 @@ export class Orchestrator {
   /** The merge of the item's pull request when a person merged it on GitHub, outside the lane. */
   private async mergedOutsideLane(
     item: WorkItemRecord,
+    run?: MergeRun,
   ): Promise<Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt"> | null | "unknown"> {
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
-    const repository = pull ? await this.repositoryForItem(item) : null;
+    const repository = pull ? await this.mergeRepository(item, run) : null;
     const github = repository ? this.githubForRepository(repository) : null;
     if (!pull) {
       if (await this.store.run((q) => mergeCallInFlightSteps(q, item.id)))
@@ -6973,9 +7033,14 @@ export class Orchestrator {
     yield* activateLinearItemSteps(q, sessionId, item.id);
   }
 
-  private async openPullForMerge(item: WorkItemRecord): Promise<MergePull | null> {
+  private mergeRepository(item: WorkItemRecord, run?: MergeRun): Promise<RepositoryBinding | null> {
+    if (!run) return this.repositoryForItem(item);
+    return (run.repository ??= this.repositoryForItem(item));
+  }
+
+  private async openPullForMerge(item: WorkItemRecord, run: MergeRun): Promise<MergePull | null> {
     const accepted = item.acceptedHead;
-    const repository = await this.repositoryForItem(item);
+    const repository = await this.mergeRepository(item, run);
     const github = repository ? this.githubForRepository(repository) : null;
     if (accepted === null || !repository || !github) return null;
     const open = await this.store.run(function* (q) {
@@ -6995,7 +7060,7 @@ export class Orchestrator {
     run: MergeRun,
   ): Promise<MergePublication | MergeStep> {
     await this.reconcileForMerge(item, run);
-    const repository = await this.repositoryForItem(item);
+    const repository = await this.mergeRepository(item, run);
     const configuredGitHub = repository === null ? null : this.githubForRepository(repository);
     if (
       repository === null ||
@@ -7013,6 +7078,17 @@ export class Orchestrator {
     if (!live) throw new Error("GitHub publication has no owned operation.");
     run.publicationCandidate = mergeCandidate(item, run.payload);
     const freshReads = new Set<string>();
+    const asserted = new Set<string>();
+    let state: Promise<WorkItemRecord | null> | undefined;
+    const read = (fresh = false) => {
+      if (!fresh && state) return state;
+      const pending = this.store.run((q) => this.publicationStateSteps(q, item.id, live));
+      const forget = () => {
+        if (state === pending) state = undefined;
+      };
+      pending.then((current) => current ?? forget(), forget);
+      return (state = pending);
+    };
     const repositoryName = `${repository.owner}/${repository.repo}`;
     const github = guardGitHubPublication({
       github: configuredGitHub,
@@ -7025,14 +7101,12 @@ export class Orchestrator {
         after: () => this.pushWorked(repositoryName),
       },
       onCleanupFailure: () => this.blockConversation(item.id),
-      isCurrent: async () =>
-        !(await this.stopped(item.id)) &&
-        (live.sessionId === null ||
-          (await this.store.run((q) => getLinearSessionGenerationSteps(q, live.sessionId!))) ===
-            live.generation),
-      assert: async (purpose, merging) => {
-        const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+      isCurrent: async (fresh) => (await read(fresh)) !== null,
+      assert: async (purpose, merging, mutation) => {
+        const current = await read();
         if (!current) throw new Error("The published task no longer exists.");
+        const key = `${purpose}:${merging === true}`;
+        if (!mutation && asserted.has(key)) return;
         await this.assertPublicationReady(
           current,
           purpose === "merge" ? "merge" : "publish",
@@ -7051,6 +7125,7 @@ export class Orchestrator {
           throw new Error(
             "The GitHub App installation must cover the repository before publication.",
           );
+        asserted.add(key);
       },
     });
     const candidate = await this.candidateForItem(item);
@@ -7059,8 +7134,12 @@ export class Orchestrator {
     const { repo: worktree, ref } = await this.itemHead(item);
     const summary = readString(run.payload, "summary") ?? "Closeout accepted.";
     const policy = await this.commitPolicy(item);
-    if (await this.stopped(item.id)) return { kind: "obsolete" };
-    if (!(await this.store.run((q) => artifactPublicationReadySteps(q, item.id))))
+    const stoppedSteps = (q: Q) => this.stoppedSteps(q, item.id);
+    const ready = await this.store.run(function* (q) {
+      return (yield* stoppedSteps(q)) ? null : yield* artifactPublicationReadySteps(q, item.id);
+    });
+    if (ready === null) return { kind: "obsolete" };
+    if (!ready)
       return {
         kind: "failed",
         reason: "artifact_upload",
@@ -7072,6 +7151,7 @@ export class Orchestrator {
       repository,
       run.publicationCandidate,
       live.controller.signal,
+      ref,
     );
     if (await this.stopped(item.id)) return { kind: "obsolete" };
     await this.pullCloseoutEvidence(item);
@@ -7114,13 +7194,20 @@ export class Orchestrator {
         );
         return null;
       });
-    if (await this.stopped(item.id)) return { kind: "obsolete" };
+    const facts = await this.store.run(function* (q) {
+      if (yield* stoppedSteps(q)) return null;
+      return {
+        pull: yield* getItemPullRequestSteps(q, item.id),
+        head: yield* getPublishedHeadSteps(q, item.id),
+        draft: yield* getPullRequestDraftSteps(q, item.id),
+        reviewer: (yield* getItemRunCommitPolicySteps(q, item.id))?.credit?.login,
+      };
+    });
+    if (facts === null) return { kind: "obsolete" };
     const newPublication =
-      candidateHead === null ||
-      (await this.store.run((q) => getItemPullRequestSteps(q, item.id))) === null ||
-      (await this.store.run((q) => getPublishedHeadSteps(q, item.id))) !== candidateHead;
+      candidateHead === null || facts.pull === null || facts.head !== candidateHead;
     if (newPublication) await (await this.sessionProgress(item))?.phase("publishing");
-    const draft = await this.store.run((q) => getPullRequestDraftSteps(q, item.id));
+    const draft = facts.draft;
     const screenshots = await pullRequestScreenshots({
       db: this.store,
       itemId: item.id,
@@ -7156,7 +7243,7 @@ export class Orchestrator {
       .filter(Boolean)
       .join("\n\n");
     const title = draft?.title ?? item.title;
-    const member = (await this.store.run((q) => getItemPullRequestSteps(q, item.id)))
+    const member = facts.pull
       ? null
       : await this.options.pullRequestMember?.(item).catch((caught: unknown) => {
           journalCaught(caught, "orchestrator.pullRequestMember", item.id, "opening as Paws");
@@ -7176,8 +7263,7 @@ export class Orchestrator {
       repo: repository.repo,
       title,
       ...(draft ? { description: draft.body } : {}),
-      reviewer: (await this.store.run((q) => getItemRunCommitPolicySteps(q, item.id)))?.credit
-        ?.login,
+      reviewer: facts.reviewer,
       ...(member ? { member } : {}),
       client: github.client,
       gitExec: github.gitExec,
@@ -7203,31 +7289,32 @@ export class Orchestrator {
       live.controller.signal,
       run.publicationCandidate,
     );
-    if (await this.stopped(item.id)) return { kind: "obsolete" };
-    if ((await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input")
-      return { kind: "obsolete" };
+    const obsolete = await this.store.run(function* (q) {
+      return (
+        (yield* stoppedSteps(q)) ||
+        (yield* getWorkItemSteps(q, item.id))?.state === "awaiting_input"
+      );
+    });
+    if (obsolete) return { kind: "obsolete" };
     if (!published.published)
       return { kind: "failed", reason: "publish", message: published.reason };
-    if (newPublication)
-      await this.store.run((q) =>
-        recordItemCandidateSteps(q, {
+    const now = () => this.now();
+    await this.store.run(function* (q) {
+      if (newPublication)
+        yield* recordItemCandidateSteps(q, {
           itemId: item.id,
           sha: published.head,
           branch: item.branchName,
-          recordedAt: this.now(),
-        }),
-      );
-    await this.store.run((q) =>
-      recordItemPullRequestSteps(q, {
+          recordedAt: now(),
+        });
+      yield* recordItemPullRequestSteps(q, {
         itemId: item.id,
         pullNumber: published.pull.number,
         pullUrl: published.pull.url ?? null,
-        openedAt: this.now(),
+        openedAt: now(),
         published: { head: published.head, line: openLine },
-      }),
-    );
-    await this.store.run((q) =>
-      savePullRequestTextSteps(
+      });
+      yield* savePullRequestTextSteps(
         q,
         item.id,
         {
@@ -7239,9 +7326,9 @@ export class Orchestrator {
           }),
           evidence: published.pull.evidence ?? evidence,
         },
-        this.now(),
-      ),
-    );
+        now(),
+      );
+    });
     if (risk?.tier === "high")
       await this.riskDisplayReader.remember(
         item.id,
@@ -7250,10 +7337,13 @@ export class Orchestrator {
       );
     await this.postReviewReplies(item, github, repository, published.pull.number, published.head);
     const sessionKey = item.sessionKey;
-    const generation = sessionKey
-      ? await this.store.run((q) => getLinearSessionGenerationSteps(q, sessionKey))
-      : 0;
-    const runs = await this.store.run((q) => listRunsSteps(q, item.id));
+    const { generation, runs, filed } = await this.store.run(function* (q) {
+      return {
+        generation: sessionKey ? yield* getLinearSessionGenerationSteps(q, sessionKey) : 0,
+        runs: yield* listRunsSteps(q, item.id),
+        filed: yield* itemFiledIssuesSteps(q, item.id),
+      };
+    });
     const sessionDone = (await readSessionDone(this.store)).sessionDone;
     await this.post(
       item,
@@ -7264,7 +7354,7 @@ export class Orchestrator {
         pull: published.pull,
         risk,
         openLine,
-        filed: await this.store.run((q) => itemFiledIssuesSteps(q, item.id)),
+        filed,
         summary: runs.findLast((stored) => stored.checkpoint?.resultBody?.trim())?.checkpoint
           ?.resultBody,
         riskApproval: async () =>
@@ -7326,9 +7416,10 @@ export class Orchestrator {
     repository: RepositoryBinding,
     candidate: { sha: string; baseSha: string } | undefined,
     signal: AbortSignal,
+    ref: string,
   ): Promise<RiskClassification | null> {
     try {
-      return await this.classifyHeadRisk(item, worktree, repository, candidate);
+      return await this.classifyHeadRisk(item, worktree, repository, candidate, ref);
     } catch (error) {
       signal.throwIfAborted();
       if (isTransient(error)) throw error;
@@ -7342,9 +7433,9 @@ export class Orchestrator {
     worktree: string,
     repository: RepositoryBinding,
     candidate: { sha: string; baseSha: string } | undefined,
+    ref: string,
   ): Promise<RiskClassification> {
     const run = (args: string[]) => git(["-C", worktree, ...args]);
-    const { ref } = await this.itemHead(item);
     const range = this.storedCandidates() ? await this.storedCandidateRange(item, ref) : null;
     const head = range?.head ?? (await run(["rev-parse", ref])).trim();
     const base =
@@ -7419,7 +7510,7 @@ export class Orchestrator {
   ): Promise<{ carried?: CarriedPass[]; since: CiSince } | undefined> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return undefined;
-    const policy = mainRerun(
+    const policy = await mainRerun(
       (await this.itemHead(item)).repo,
       (await this.closeoutHome(item)).policyRoot,
     );
@@ -7510,23 +7601,53 @@ export class Orchestrator {
   }
 
   private async ciRepository(item: WorkItemRecord, worktree?: string) {
-    const repository = await this.repositoryForItem(item);
+    const closeoutHome = (q: Q) => this.closeoutHomeSteps(q, item);
+    const itemHead = (q: Q) => this.itemHeadSteps(q, item);
+    const { repository, policyRoot, repo } = await this.store.run(function* (q) {
+      return {
+        repository: yield* getWorkItemRepositorySteps(q, item.id),
+        ...(yield* closeoutHome(q)),
+        repo: worktree ?? (yield* itemHead(q)).repo,
+      };
+    });
     const github = repository && this.githubForRepository(repository);
     if (!repository || !github) return null;
-    const { home, policyRoot } = await this.closeoutHome(item);
-    const repo = worktree ?? (await this.itemHead(item)).repo;
-    if (!existsSync(repo) || (await ciMappings(repo, home, policyRoot)).length === 0) return null;
+    if (!this.storedCandidates() && !existsSync(repo)) return null;
+    if ((await ciMappings(repo, policyRoot)).length === 0) return null;
     return { repository, github };
   }
 
-  private async pushCiCandidate(item: WorkItemRecord, worktree: string, head: string) {
+  private async pushCiCandidate(
+    item: WorkItemRecord,
+    worktree: string,
+    base: string,
+    head: string,
+  ) {
     try {
       const ci = await this.ciRepository(item, worktree);
-      if (!ci) return;
+      if (!ci) return false;
+      const covers = (pattern: string) =>
+        CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
+      const home = await this.closeoutHome(item);
+      const test = await broadTestCheck({
+        id: TEST_CHECK,
+        repo: worktree,
+        base,
+        head,
+        covers,
+        ...home,
+      });
+      if (!test.broad) {
+        this.options.journal?.(
+          `item ${item.linearIdentifier} paws-ci skipped: selection ${test.selection}`,
+        );
+        return false;
+      }
       const at = await this.itemHead(item);
       const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
         throw new Error(`push failed: ${at.ref} no longer names ${head.slice(0, 7)}`);
+      if (!(await this.cancelSupersededCi(item, ci, head))) return false;
       const push = (expected: string | null) =>
         pushBranch({
           worktree,
@@ -7546,13 +7667,107 @@ export class Orchestrator {
         if (error instanceof BranchMovedError) return push(error.tip);
         throw error;
       });
+      return true;
     } catch (error) {
       this.options.journal?.(
         `item ${item.linearIdentifier} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+      return false;
     }
+  }
+
+  private async candidateTest(
+    item: WorkItemRecord,
+    worktree: string,
+    head: string,
+    fromTurn: readonly TurnPass[],
+  ): Promise<CiSource | null> {
+    const ci = await this.ciRepository(item, worktree);
+    if (!ci || fromTurn.some((pass) => pass.id === TEST_CHECK && pass.head === head)) return null;
+    const { owner, repo } = ci.repository;
+    const short = head.slice(0, 7);
+    const signal = await this.signalForItem(item.id);
+    const later = async () => {
+      const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+      if (current?.checkpoint?.localTestHead === head) return null;
+      this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run test at ${short}`);
+      const job = this.leasedJobs.get(item.id);
+      const clock = this.options.clock ?? systemClock;
+      const mark = async () => {
+        if (job) await markJobAwakeWait(this.store, job, true, clock.mono(), clock.now(), "ci");
+      };
+      await mark();
+      const test = await testFromCandidateCi({
+        id: TEST_CHECK,
+        read: async () => {
+          await this.assertJobCurrent(item.id);
+          return candidateCiResult({
+            client: ci.github.client,
+            owner,
+            repo,
+            sha: head,
+            ...this.gitHubCredentials(ci.github),
+          }).catch((error: unknown) => ({
+            state: "unusable" as const,
+            reason: error instanceof Error ? error.message : String(error),
+          }));
+        },
+        runUrl: (run) => `https://github.com/${owner}/${repo}/actions/runs/${run}`,
+        sleep: async (ms) => {
+          await mark();
+          await delay(ms, undefined, signal ? { signal } : {});
+        },
+        now: () => this.now(),
+        ...(this.options.ciRecheckWait ?? {}),
+      });
+      this.options.journal?.(
+        `item ${item.linearIdentifier} test at ${short} from CI: ${test.kind === "local" ? `runs locally, ${test.reason}` : `read ${test.ci.run}`}`,
+      );
+      if (!this.options.remoteExecution)
+        await clearCiWait(this.store, item.id, clock.mono(), clock.now());
+      if (test.kind === "ci") return test.ci;
+      await this.store.run((q) => recordLocalTestSteps(q, item.id, head));
+      return null;
+    };
+    return { id: TEST_CHECK, later };
+  }
+
+  private async cancelSupersededCi(
+    item: WorkItemRecord,
+    ci: { repository: RepositoryBinding; github: GitHubBinding },
+    head: string,
+  ): Promise<boolean> {
+    const short = head.slice(0, 7);
+    return cancelSupersededCiRuns({
+      client: ci.github.client,
+      owner: ci.repository.owner,
+      repo: ci.repository.repo,
+      branch: ciBranchForIssue(taskBranchKey(item)),
+      sha: head,
+      ...this.gitHubCredentials(ci.github),
+    })
+      .then(({ cancelled, refused }) => {
+        const prefix = `item ${item.linearIdentifier} paws-ci at ${short}`;
+        if (refused) this.options.journal?.(`${prefix} not pushed: ${refused}`);
+        else if (cancelled.length > 0)
+          this.options.journal?.(`${prefix} cancelled superseded runs ${cancelled.join(", ")}`);
+        return refused === undefined;
+      })
+      .catch((error: unknown) => {
+        journalCaught(
+          error,
+          "orchestrator.cancelSupersededCi",
+          item.id,
+          undefined,
+          this.options.journal,
+        );
+        this.options.journal?.(
+          `item ${item.linearIdentifier} paws-ci at ${short} not pushed: older runs could not be checked`,
+        );
+        return false;
+      });
   }
 
   private async deleteCiBranch(itemId: string): Promise<void> {
@@ -7588,15 +7803,19 @@ export class Orchestrator {
 
   private async settleMerge(payload: unknown, step: MergeStep): Promise<void> {
     if (step.kind !== "failed" && step.kind !== "merged") return;
-    const item = await this.store.run((q) =>
-      getWorkItemSteps(q, readString(payload, "itemId") ?? ""),
-    );
+    const itemId = readString(payload, "itemId") ?? "";
+    const { item, repository } = await this.store.run(function* (q) {
+      const current = yield* getWorkItemSteps(q, itemId);
+      return {
+        item: current,
+        repository: current && (yield* getWorkItemRepositorySteps(q, itemId)),
+      };
+    });
     if (!item) return;
     if (step.kind === "failed") {
       await this.fail(item, step.reason, step.message);
       return;
     }
-    const repository = await this.repositoryForItem(item);
     if (repository) await this.completeMerge(item, repository);
   }
 
@@ -7636,6 +7855,7 @@ export class Orchestrator {
       ask: askSteps,
       now: () => this.now(),
       stopped: () => this.stopped(itemId),
+      stoppedSteps: (q) => this.stoppedSteps(q, itemId),
       session: (item) => this.activitySession(item),
       fetchMain: (item) => this.fetchUpstreamMain(item),
       ciFixAttempts: (item) => this.fixRoundLimit(item),
@@ -7751,7 +7971,9 @@ export class Orchestrator {
 
   private *fixRoundLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
     const { policyRoot } = yield* this.closeoutHomeSteps(q, item);
-    return mainFixBudget((yield* this.itemHeadSteps(q, item)).repo, policyRoot) ?? 3;
+    const { repo } = yield* this.itemHeadSteps(q, item);
+    const budget = yield* q.one(mainFixBudget(repo, policyRoot).then((value) => [value]));
+    return budget ?? 3;
   }
 
   /**
@@ -8362,7 +8584,6 @@ export class Orchestrator {
     const journalTo = this.options.journal;
     const post = (item: WorkItemRecord, message: string) =>
       this.post(item, "error", message, `decision-rejected:${event.dedupeKey}`);
-    const askedRuns = this.askedRuns;
     const outcome = await this.store.transaction(function* (q) {
       const item = yield* getWorkItemSteps(q, open.itemId);
       if (item?.state !== "awaiting_input") return "rejected" as const;
@@ -8397,7 +8618,6 @@ export class Orchestrator {
           maxAwakeMs: caps?.maxAwakeMs,
           timeLimits: caps?.limits,
           now: now(),
-          asking: (runId) => askedRuns.has(runId),
           redirect,
         }),
       );
@@ -8804,7 +9024,37 @@ export class Orchestrator {
 
   async reconcileExecution(): Promise<void> {
     await this.releaseStaleOperations();
+    await this.forgetEndedItems();
     await this.dispatch();
+  }
+
+  private async forgetEndedItems(): Promise<void> {
+    const remembered = new Set([
+      ...this.linearFiled.keys(),
+      ...this.pullRequestReads,
+      ...this.runStartHeads.keys(),
+      ...this.authRetries.keys(),
+      ...this.activitySeqs.keys(),
+      ...this.replies.keys(),
+    ]);
+    if (remembered.size === 0) return;
+    const states = await this.store.run((q) => workItemStatesSteps(q, [...remembered]));
+    for (const itemId of remembered) {
+      const state = states.get(itemId) as WorkItemState | undefined;
+      if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
+      if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
+      this.linearFiled.delete(itemId);
+      this.pullRequestReads.delete(itemId);
+      this.runStartHeads.delete(itemId);
+      this.authRetries.delete(itemId);
+      this.activitySeqs.delete(itemId);
+      this.replies.delete(itemId);
+    }
+  }
+
+  private liveItem(itemId: string): boolean {
+    for (const live of this.live.values()) if (live.itemId === itemId) return true;
+    return false;
   }
 
   async recoverStalledCloseout(): Promise<void> {
@@ -8881,7 +9131,7 @@ export class Orchestrator {
           for (const itemId of itemIds)
             if (this.jobContexts.get(itemId) === held) {
               this.jobContexts.delete(itemId);
-              await this.releaseMergeTurn(itemId);
+              await this.releaseTurnWaiters(itemId);
             }
         }
       },
@@ -8908,9 +9158,9 @@ export class Orchestrator {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return undefined;
     const blockers = yield* landedTaskBlockersSteps(q, item.delegationId, item.linearIssueId);
-    const active = new Set<string>();
-    for (const id of yield* listItemIdsSteps(q, false))
-      if ((yield* getWorkItemSteps(q, id))?.delegationId === item.delegationId) active.add(id);
+    const active = new Set(
+      (yield* listPresentDelegationItemsSteps(q, item.delegationId)).map((present) => present.id),
+    );
     const results = blockers
       .filter((blocker) => active.has(blocker.id))
       .map((blocker) => {
@@ -8931,7 +9181,7 @@ export class Orchestrator {
     let config: ReturnType<typeof loadSettings> | null = null;
     let merge: MergeSettings | null = null;
     try {
-      await this.applyAgentSettingsToWaiting();
+      await this.reconcileWaitingProfiles();
       const loaded = loadSettings(this.options.pawsRoot);
       merge = readMergeSettings(loaded);
       if (ownerHasRunner || this.options.itemRunners) config = loaded;
@@ -8993,7 +9243,8 @@ export class Orchestrator {
   }
 
   private async implementerAgent(item: WorkItemRecord, config: ReturnType<typeof loadSettings>) {
-    return implementerAgentFor(config, this.knownProfileLabels(item));
+    const labels = await this.store.run((q) => this.knownProfileLabelsSteps(q, item));
+    return implementerAgentFor(config, labels);
   }
 
   private *itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
@@ -9008,14 +9259,14 @@ export class Orchestrator {
     config: ReturnType<typeof loadSettings> | null,
   ): Steps<ItemRunnerVerdicts | null> {
     const item = yield* getWorkItemSteps(q, itemId);
-    return item && config
-      ? yield* itemRunners(
-          q,
-          itemId,
-          resolveAgentProfiles(config, this.knownProfileLabels(item)).implementer,
-          this.now(),
-        )
-      : null;
+    if (!item || !config) return null;
+    const labels = yield* this.knownProfileLabelsSteps(q, item);
+    return yield* itemRunners(
+      q,
+      itemId,
+      resolveAgentProfiles(config, labels).implementer,
+      this.now(),
+    );
   }
 
   private *ownerHasRunnerSteps(
@@ -9029,42 +9280,26 @@ export class Orchestrator {
     return yield* ownerHasRunner(
       q,
       itemId,
-      implementerAgentFor(config, this.knownProfileLabels(item)),
+      implementerAgentFor(config, yield* this.knownProfileLabelsSteps(q, item)),
       this.now(),
     );
   }
 
   /** The labels read for this queue entry, or else the ones the last run used. */
-  private knownProfileLabels(item: WorkItemRecord): ProfileLabels | undefined {
-    return (
-      this.keptAdmissionLabels(item)?.labels ??
-      (item.currentRunId ? this.readProfileSnapshot(item.currentRunId)?.profileLabels : undefined)
-    );
+  private *knownProfileLabelsSteps(q: Q, item: WorkItemRecord): Steps<ProfileLabels | undefined> {
+    const kept = yield* this.keptAdmissionLabelsSteps(q, item);
+    if (kept?.labels) return kept.labels;
+    if (!item.currentRunId) return undefined;
+    return (yield* this.profileSnapshotSteps(q, item.currentRunId))?.profileLabels;
   }
 
-  private admissionLabelsFile(itemId: string): string {
-    return join(runDir(this.options.pawsRoot, itemId), "admission-labels.json");
-  }
-
-  private keptAdmissionLabels(item: WorkItemRecord): { labels?: ProfileLabels } | null {
-    const file = this.admissionLabelsFile(item.id);
-    if (!existsSync(file)) return null;
-    try {
-      const kept = JSON.parse(readFileSync(file, "utf8")) as {
-        version: number;
-        labels?: ProfileLabels;
-      };
-      return kept.version === item.version ? kept : null;
-    } catch (error) {
-      journalCaught(
-        error,
-        "orchestrator.keptAdmissionLabels",
-        item.id,
-        undefined,
-        this.options.journal,
-      );
-      return null;
-    }
+  private *keptAdmissionLabelsSteps(
+    q: Q,
+    item: WorkItemRecord,
+  ): Steps<{ labels?: ProfileLabels } | null> {
+    const kept = yield* getAdmissionLabelsSteps(q, item.id);
+    if (!kept || kept.version !== item.version) return null;
+    return kept.labels ? { labels: kept.labels as ProfileLabels } : {};
   }
 
   /**
@@ -9084,7 +9319,7 @@ export class Orchestrator {
       !item ||
       !this.tracker?.issueRepositoryHints ||
       Object.keys(readAgentSettings(config).presets ?? {}).length === 0 ||
-      this.keptAdmissionLabels(item)
+      (await this.store.run((q) => this.keptAdmissionLabelsSteps(q, item)))
     )
       return false;
     this.admissionLabelReads.add(itemId);
@@ -9094,16 +9329,11 @@ export class Orchestrator {
 
   private async readAdmissionLabels(item: WorkItemRecord): Promise<void> {
     try {
-      const previous = item.currentRunId ? this.readProfileSnapshot(item.currentRunId) : null;
+      const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
       const labels = await this.forItem({ itemId: item.id }, () =>
         this.readProfileLabels(item, previous?.profileLabels, previous?.defaultRoles),
       );
-      mkdirSync(runDir(this.options.pawsRoot, item.id), { recursive: true, mode: 0o700 });
-      writeFileSync(
-        this.admissionLabelsFile(item.id),
-        JSON.stringify({ version: item.version, labels }),
-        { mode: 0o600 },
-      );
+      await this.store.run((q) => saveAdmissionLabelsSteps(q, item.id, item.version, labels));
       this.admissionLabelReads.delete(item.id);
       if (!this.shuttingDown) await this.dispatch();
     } catch (error) {
@@ -9276,7 +9506,7 @@ export class Orchestrator {
     if (item.currentRunId !== null && !fresh) {
       const existing = await this.store.run((q) => getRunSteps(q, item.currentRunId!));
       if (existing && (existing.status === "active" || existing.status === "ended")) {
-        await this.applyAgentSettingsToWaiting();
+        await this.reconcileWaitingProfiles();
         await this.store.run((q) => markRunSteps(q, existing.id, "active", this.now()));
         await this.claimRun(existing.id);
         return existing;
@@ -9287,7 +9517,7 @@ export class Orchestrator {
         existing?.status === "lost" &&
         (await this.store.run((q) => takeRunnerSetupResumeSteps(q, item.id, existing.id)))
       ) {
-        await this.applyAgentSettingsToWaiting();
+        await this.reconcileWaitingProfiles();
         await this.store.run((q) => markRunSteps(q, existing.id, "active", this.now()));
         await this.claimRun(existing.id);
         return existing;
@@ -9295,7 +9525,7 @@ export class Orchestrator {
     }
     // A new run, including a retry, uses the profiles saved in Settings now (PAS-831).
     const config = loadSettings(this.options.pawsRoot);
-    const previous = item.currentRunId ? this.readProfileSnapshot(item.currentRunId) : null;
+    const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
     const defaultRoles = previous?.defaultRoles;
     const profileLabels = await this.readProfileLabels(item, previous?.profileLabels, defaultRoles);
     const profiles = withoutLabelProblems(resolveAgentProfiles(config, profileLabels));
@@ -9321,12 +9551,14 @@ export class Orchestrator {
             previous.profiles.implementer.agent !== profiles.implementer.agent
           ? { id: randomUUID(), previousAgent: previous.profiles.implementer.agent }
           : undefined;
-    mkdirSync(runDir(this.options.pawsRoot, run.id), { recursive: true, mode: 0o700 });
-    writeFileSync(
-      join(runDir(this.options.pawsRoot, run.id), "agent-profile.json"),
-      JSON.stringify({ profiles, profileLabels, defaultRoles, settingsSwitch }),
-      { mode: 0o600 },
-    );
+    await this.saveProfileSnapshot(run.id, {
+      profiles,
+      profileLabels,
+      defaultRoles,
+      settingsSwitch,
+      basis: this.agentSettingsKey(),
+      profilesAt: this.now(),
+    });
     await this.store.run((q) => setCurrentRunSteps(q, item.id, run.id));
     return run;
   }
@@ -9369,7 +9601,7 @@ export class Orchestrator {
    * whether the run may go on. "Use the default" drops that role's label for this item.
    */
   private async checkProfileLabels(item: WorkItemRecord, runId: string): Promise<boolean> {
-    const saved = this.readProfileSnapshot(runId);
+    const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
     const config = loadSettings(this.options.pawsRoot);
     let resolved = resolveAgentProfiles(config, saved.profileLabels);
@@ -9394,8 +9626,11 @@ export class Orchestrator {
       resolved = resolveAgentProfiles(config, saved.profileLabels);
     }
     const problems = resolved.labelProblems ?? [];
-    if (answered || problems.length > 0) saved.profiles = withoutLabelProblems(resolved);
-    const snapshot = join(runDir(this.options.pawsRoot, runId), "agent-profile.json");
+    if (answered || problems.length > 0) {
+      saved.profiles = withoutLabelProblems(resolved);
+      saved.basis = this.agentSettingsKey();
+      saved.profilesAt = this.now();
+    }
     if (problems.length > 0) {
       const body = profileLabelQuestion(
         problems,
@@ -9419,11 +9654,11 @@ export class Orchestrator {
         yield* closeActiveRunSteps(q, runId, now);
         return asked.id;
       });
-      writeFileSync(snapshot, JSON.stringify(saved), { mode: 0o600 });
+      await this.saveProfileSnapshot(runId, saved);
       await this.flush();
       return false;
     }
-    if (answered) writeFileSync(snapshot, JSON.stringify(saved), { mode: 0o600 });
+    if (answered) await this.saveProfileSnapshot(runId, saved);
     const sources = Object.entries(saved.profileLabels ?? {}).map(
       ([role, label]) => `${role === "implementer" ? "Implementer" : "Reviewer"}: ${label} (label)`,
     );
@@ -9647,7 +9882,7 @@ export class Orchestrator {
         this.replies.set(item.id, { turn, count: count + 1 });
         const key = origin
           ? `reply:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
-          : this.activityKey(`reply:${item.id}`);
+          : this.activityKey(item.id, `reply:${item.id}`);
         await this.post(item, "response", publicToolText(text), key, {}, "ordered");
         await this.flush();
         return { posted: true };
@@ -9690,16 +9925,16 @@ export class Orchestrator {
    * so a replay after a restart finds its earlier row. Any other update takes the next number
    * after the keys already stored, so a key from before a restart is not reused.
    */
-  private activityKey(prefix: string, origin?: ActivityOrigin): Deferred<string> {
+  private activityKey(itemId: string, prefix: string, origin?: ActivityOrigin): Deferred<string> {
     if (origin)
       return `${prefix}:${origin.runId}:${origin.generation}:${origin.sequence}:${origin.part}`;
-    return (q) => this.activitySequenceSteps(q, prefix);
+    return (q) => this.activitySequenceSteps(q, itemId, prefix);
   }
 
-  private *activitySequenceSteps(q: Q, prefix: string): Steps<string> {
-    const next =
-      (this.activitySeqs.get(prefix) ?? (yield* lastOutboxSequenceSteps(q, `${prefix}:`))) + 1;
-    this.activitySeqs.set(prefix, next);
+  private *activitySequenceSteps(q: Q, itemId: string, prefix: string): Steps<string> {
+    const sequences = itemEntries(this.activitySeqs, itemId);
+    const next = (sequences.get(prefix) ?? (yield* lastOutboxSequenceSteps(q, `${prefix}:`))) + 1;
+    sequences.set(prefix, next);
     return `${prefix}:${next}`;
   }
 
@@ -9951,7 +10186,7 @@ export class Orchestrator {
   private *assignSessionSteps(q: Q, delegationId: string, sessionId: string): Steps<void> {
     const items = yield* this.delegationItemsSteps(q, delegationId);
     const item =
-      items.find((entry) => inFlight(entry.state)) ??
+      items.find((entry) => (IN_FLIGHT_ITEM_STATES as readonly string[]).includes(entry.state)) ??
       items.find((entry) => entry.state === "queued");
     if (item) yield* activateLinearItemSteps(q, sessionId, item.id);
   }
@@ -9976,7 +10211,7 @@ export class Orchestrator {
     return async (options: RunAgentOptions) => {
       await this.assertJobCurrent(itemId);
       const resolveProfiles = async () => {
-        await this.applyAgentSettingsToWaiting();
+        await this.reconcileWaitingProfiles();
         const currentRunId = (await this.store.run((q) => getWorkItemSteps(q, itemId)))
           ?.currentRunId;
         if (!currentRunId)
@@ -10053,22 +10288,43 @@ export class Orchestrator {
       if (this.jobContexts.get(itemId) === context) {
         this.jobContexts.delete(itemId);
         this.leasedJobs.delete(itemId);
-        await this.releaseMergeTurn(itemId);
+        await this.releaseTurnWaiters(itemId);
       }
     }
   }
 
-  private async releaseMergeTurn(itemId: string): Promise<void> {
-    const jobId = this.mergeTurnWaiters.get(itemId);
-    if (jobId === undefined) return;
-    this.mergeTurnWaiters.delete(itemId);
+  private async waitingForItemOwner(job: Job, context: JobContext): Promise<boolean> {
+    const itemId = readString(job.payload, "itemId");
+    if (itemId === null || !this.jobContexts.has(itemId) || !(await context.isCurrent()))
+      return false;
+    if ((await waitForMergeTurn(this.store, job, this.now())) !== "parked") return false;
+    this.options.journal?.(
+      `resume job ${job.id} for item ${itemId} waits for the job that still owns the item`,
+    );
+    this.waitForTurn(itemId, job.id);
+    return true;
+  }
+
+  private waitForTurn(itemId: string, jobId: number): void {
+    const waiting = this.turnWaiters.get(itemId) ?? new Set<number>();
+    waiting.add(jobId);
+    this.turnWaiters.set(itemId, waiting);
+  }
+
+  private async releaseTurnWaiters(itemId: string): Promise<void> {
+    const waiting = this.turnWaiters.get(itemId);
+    if (waiting === undefined) return;
+    this.turnWaiters.delete(itemId);
+    const now = this.now();
     try {
-      await this.store.run((q) => nudgeJobRunAtSteps(q, jobId, this.now()));
+      await this.store.run(function* (q) {
+        for (const jobId of waiting) yield* nudgeJobRunAtSteps(q, jobId, now);
+      });
       emitJobReady(this.store);
     } catch (error) {
       journalCaught(
         error,
-        "orchestrator.releaseMergeTurn",
+        "orchestrator.releaseTurnWaiters",
         itemId,
         undefined,
         this.options.journal,
@@ -10105,12 +10361,17 @@ export class Orchestrator {
   }
 
   private async beginLive(itemId: string, key: string) {
-    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    const sessionId = item === null ? null : this.activitySession(item);
-    const generation =
-      sessionId === null
-        ? 0
-        : await this.store.run((q) => getLinearSessionGenerationSteps(q, sessionId));
+    const session = (current: WorkItemRecord | null) =>
+      current === null ? null : this.activitySession(current);
+    const { item, sessionId, generation } = await this.store.run(function* (q) {
+      const current = yield* getWorkItemSteps(q, itemId);
+      const id = session(current);
+      return {
+        item: current,
+        sessionId: id,
+        generation: id === null ? 0 : yield* getLinearSessionGenerationSteps(q, id),
+      };
+    });
     if (this.live.has(key)) await this.releaseStaleOperations([key]);
     if (this.live.has(key)) throw new Error("Run already has an owned live operation");
     const authority = this.jobContexts.get(itemId);
@@ -10541,16 +10802,20 @@ export class Orchestrator {
   private async fetchUpstreamMain(item: WorkItemRecord): Promise<string | null> {
     const repository = await this.repositoryForItem(item);
     const github = repository ? this.githubForRepository(repository) : null;
+    if (!repository || !github) return null;
     const worktree = (await this.itemHead(item)).repo;
-    if (!repository || !github || !existsSync(worktree)) return null;
-    const main = await fetchUpstreamMain({
-      worktree,
+    const read = {
       owner: repository.owner,
       repo: repository.repo,
       client: github.client,
-      remoteUrl: repository.remoteUrl,
       ...this.gitHubCredentials(github),
-    });
+    };
+    const main = this.storedCandidates()
+      ? await readBranchTip({ ...read, branch: "main" })
+      : existsSync(worktree)
+        ? await fetchUpstreamMain({ ...read, worktree, remoteUrl: repository.remoteUrl })
+        : null;
+    if (main === null) return null;
     await this.retryPolicyBlocks(item, main);
     return main;
   }
@@ -10722,20 +10987,16 @@ export class Orchestrator {
   }
 
   private *allItemsSteps(q: Q, includeArchived = false): Steps<WorkItemRecord[]> {
-    const items: WorkItemRecord[] = [];
-    for (const id of yield* listItemIdsSteps(q, includeArchived)) {
-      const item = yield* getWorkItemSteps(q, id);
-      if (item) items.push(item);
-    }
-    return items;
+    const items = yield* listWorkItemsSteps(q);
+    if (includeArchived) return items;
+    const present = new Set(yield* listItemIdsSteps(q, false));
+    return items.filter((item) => present.has(item.id));
   }
 
   private *delegationItemsSteps(q: Q, delegationId: string): Steps<WorkItemRecord[]> {
-    const items: WorkItemRecord[] = [];
-    for (const id of yield* listItemIdsSteps(q, false)) {
-      const item = yield* getWorkItemSteps(q, id);
-      if (item?.delegationId === delegationId) items.push(item);
-    }
+    const items = (yield* this.allItemsSteps(q)).filter(
+      (item) => item.delegationId === delegationId,
+    );
     return items.sort((left, right) => left.position - right.position);
   }
 
@@ -10790,7 +11051,25 @@ export class Orchestrator {
   }
 
   private *stoppedSteps(q: Q, itemId: string): Steps<boolean> {
+    return yield* this.itemStoppedSteps(q, itemId, yield* getWorkItemSteps(q, itemId));
+  }
+
+  private *publicationStateSteps(
+    q: Q,
+    itemId: string,
+    live: Pick<LiveOperation, "sessionId" | "generation">,
+  ): Steps<WorkItemRecord | null> {
     const current = yield* getWorkItemSteps(q, itemId);
+    if (yield* this.itemStoppedSteps(q, itemId, current)) return null;
+    if (
+      live.sessionId !== null &&
+      (yield* getLinearSessionGenerationSteps(q, live.sessionId)) !== live.generation
+    )
+      return null;
+    return current;
+  }
+
+  private *itemStoppedSteps(q: Q, itemId: string, current: WorkItemRecord | null): Steps<boolean> {
     return (
       this.shuttingDown ||
       (yield* this.signalForItemSteps(q, itemId))?.aborted === true ||
@@ -10994,14 +11273,13 @@ export class Orchestrator {
   }
 
   private async loadProjectOverview(itemId: string, signal: AbortSignal): Promise<void> {
-    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    const item = await this.store.run(function* (q) {
+      const current = yield* getWorkItemSteps(q, itemId);
+      const read = current && (yield* getTaskLinearReadSteps(q, itemId, "project_overview"));
+      return read === undefined ? current : null;
+    });
     const tracker = this.options.tracker;
-    if (
-      !item ||
-      (await this.store.run((q) => getTaskLinearReadSteps(q, itemId, "project_overview"))) !==
-        undefined
-    )
-      return;
+    if (!item) return;
     if (
       tracker?.issueMergeContext &&
       !(await this.store.run((q) => getTaskMergeSettingsSteps(q, itemId)))
@@ -11034,20 +11312,13 @@ export class Orchestrator {
   }
 
   private async workContext(item: WorkItemRecord, work = false): Promise<string> {
-    return (await this.workBriefs(item))[work ? "work" : "brief"];
-  }
-
-  private async workBriefs(item: WorkItemRecord): Promise<{ brief: string; work: string }> {
     const overview = await this.projectOverviewFor(item);
-    const memory = !!(await this.notebookToolsFor(item));
-    const brief = await this.store.run((q) => this.workContextSteps(q, item, overview));
-    const work = memory
-      ? await this.store.run((q) => this.workContextSteps(q, item, overview, true))
-      : brief;
+    const memory = work && !!(await this.notebookToolsFor(item));
+    const context = await this.store.run((q) => this.workContextSteps(q, item, overview, memory));
+    if (!work) return context;
     const linear = !!(await linearToolScope(this.store, this.tracker, item));
     const repositories = await repositoryNote(this.store, item);
-    const notes = [work, linear ? LINEAR_TOOLS_NOTE : null, repositories];
-    return { brief, work: notes.filter(Boolean).join("\n\n") };
+    return [context, linear ? LINEAR_TOOLS_NOTE : null, repositories].filter(Boolean).join("\n\n");
   }
 
   private async notebookToolsFor(item: WorkItemRecord) {
@@ -11243,7 +11514,6 @@ export class Orchestrator {
     if (!repository) return [];
     const required = await visualReviewRequirements(
       worktree,
-      this.options.home,
       this.options.closeoutPolicyRoot?.(repository),
     );
     return required.ok ? required.items : [];
@@ -11579,7 +11849,6 @@ export class Orchestrator {
     const now = this.now();
     const effects = questionEffects(this.store, {
       now,
-      asking: (runId) => this.askedRuns.has(runId),
       ...(marks ? { marks } : {}),
     });
     const outcome = await this.store.transaction(function* (q) {
@@ -11820,23 +12089,10 @@ export class Orchestrator {
       },
       onCleanupFailure: () => this.blockConversation(item.id),
       signal: await this.signalForItem(item.id),
-      promptRunner: async (input) => {
-        const runner =
-          this.conversations.get(item.id) ?? this.remoteAgentForItem(item.id) ?? runAgent;
-        const policy =
-          input.role === "implementer" && !input.prepareOnly
-            ? await this.commitPolicy(item)
-            : undefined;
-        return runner({
-          ...input,
-          commitPolicy: policy,
-          ...(await this.trustedRunInputs(item, input)),
-        });
-      },
       agentRunner: this.remoteAgentForItem(item.id),
       ...(this.options.home ? { home: this.options.home } : {}),
       launch: this.launchAgent.bind(this),
-      ...(await this.workBriefs(item).then(({ brief, work }) => ({ brief, fixBrief: work }))),
+      brief: await this.workContext(item),
     };
   }
 
@@ -11898,21 +12154,13 @@ export class Orchestrator {
     return session;
   }
 
-  private delegationSession(items: readonly WorkItemRecord[]): string | null {
-    for (const item of items) {
-      const session = this.activitySession(item);
-      if (session !== null) return session;
-    }
-    return null;
-  }
-
   private async candidateForItem(
     item: WorkItemRecord,
     commits?: { base: string; head: string },
   ): Promise<CandidateIdentity | null> {
     const runId = item.currentRunId ?? item.id;
     try {
-      return this.candidateFor(runId);
+      return await this.candidateFor(runId);
     } catch (error) {
       journalCaught(
         error,
@@ -11948,63 +12196,86 @@ export class Orchestrator {
     }
   }
 
-  private candidateFor(runId: string): CandidateIdentity {
-    const saved = this.readProfileSnapshot(runId);
+  private async candidateFor(runId: string): Promise<CandidateIdentity> {
+    const saved = await this.readProfileSnapshot(runId);
     if (!saved?.candidate) throw new Error(NO_SESSION_MODEL);
     return saved.candidate;
   }
 
-  private readProfileSnapshot(runId: string): {
-    profiles: AgentProfiles;
-    profileLabels?: ProfileLabels;
-    profileQuestion?: string;
-    defaultRoles?: ProfileRole[];
-    candidate?: AgentIdentity;
-    settingsSwitch?: { id: string; previousAgent: AgentProfile["agent"] };
-  } | null {
+  private readProfileSnapshot(runId: string): Promise<ProfileSnapshot | null> {
+    return this.store.run((q) => this.profileSnapshotSteps(q, runId));
+  }
+
+  /**
+   * A run's profile snapshot comes from the database, so an instance that takes over the run reads
+   * what the instance that started it saved. A run saved before the database kept it has only the
+   * file in this instance's home; reading that file stores it.
+   */
+  private *profileSnapshotSteps(q: Q, runId: string): Steps<ProfileSnapshot | null> {
+    const stored = (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
+    if (stored) return stored;
+    const legacy = readLegacyRunProfile(this.options.pawsRoot, runId, this.options.journal);
+    if (legacy) yield* insertRunProfileIfMissingSteps(q, runId, legacy, this.now());
+    return legacy as ProfileSnapshot | null;
+  }
+
+  private async saveProfileSnapshot(runId: string, snapshot: ProfileSnapshot): Promise<void> {
+    const now = this.now();
+    await this.store.run((q) => saveRunProfileSteps(q, runId, snapshot, now));
+  }
+
+  private agentSettingsKey(): string | null {
     try {
-      return JSON.parse(
-        readFileSync(join(runDir(this.options.pawsRoot, runId), "agent-profile.json"), "utf8"),
-      );
+      return JSON.stringify(readAgentSettings(loadSettings(this.options.pawsRoot)));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        journalCaught(
-          error,
-          "orchestrator.readProfileSnapshot.parse",
-          null,
-          "optional file may be absent",
-          this.options.journal,
-        );
-        return null;
-      }
-      throw error;
+      journalCaught(error, "orchestrator.agentSettingsKey", null, undefined, this.options.journal);
+      return null;
     }
   }
 
-  async applyAgentSettingsToWaiting(): Promise<number> {
+  private async reconcileWaitingProfiles(): Promise<number> {
+    const key = this.agentSettingsKey();
+    if (key === null) return this.applyAgentSettingsToWaiting();
+    if (key !== this.settingsBaseline) {
+      this.settingsBaseline = key;
+      this.settingsChangedAt = this.now();
+    }
+    const changedAt = this.settingsChangedAt;
+    return this.applyAgentSettingsToWaiting(
+      (saved) =>
+        saved.basis === key || (changedAt !== undefined && (saved.profilesAt ?? 0) <= changedAt),
+    );
+  }
+
+  async applyAgentSettingsToWaiting(
+    applies?: (saved: ProfileSnapshot) => boolean,
+  ): Promise<number> {
     const config = loadSettings(this.options.pawsRoot);
+    const basis = this.agentSettingsKey();
     let changedRuns = 0;
     const now = this.now();
     for (const run of await this.store.run((q) => listWaitingProfileRunsSteps(q, now))) {
-      const saved = this.readProfileSnapshot(run.id);
+      const saved = await this.readProfileSnapshot(run.id);
       if (!saved) continue;
+      if (applies && !applies(saved)) continue;
       const profiles = withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels));
-      if (JSON.stringify(saved.profiles) === JSON.stringify(profiles)) continue;
+      if (Bun.deepEquals(saved.profiles, profiles)) continue;
       // Keep the original agent through repeated saves before the next turn.
       const previousAgent = saved.settingsSwitch?.previousAgent ?? saved.profiles.implementer.agent;
       const settingsSwitch =
         previousAgent !== profiles.implementer.agent
           ? { id: randomUUID(), previousAgent }
           : undefined;
-      writeFileSync(
-        join(runDir(this.options.pawsRoot, run.id), "agent-profile.json"),
-        JSON.stringify({ ...saved, profiles, settingsSwitch }),
-        { mode: 0o600 },
-      );
+      await this.saveProfileSnapshot(run.id, {
+        ...saved,
+        profiles,
+        settingsSwitch,
+        basis,
+        profilesAt: now,
+      });
       changedRuns += 1;
-      const reviewers = (entry: AgentProfiles) =>
-        JSON.stringify([entry.reviewer, entry.reviewerFallback]);
-      if (reviewers(saved.profiles) !== reviewers(profiles))
+      const reviewers = (entry: AgentProfiles) => [entry.reviewer, entry.reviewerFallback];
+      if (!Bun.deepEquals(reviewers(saved.profiles), reviewers(profiles)))
         await this.store.run((q) => releaseReviewerFaultHoldsSteps(q, run.itemId, this.now()));
     }
     return changedRuns;
@@ -12017,7 +12288,7 @@ export class Orchestrator {
   ): Promise<void> {
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (!item?.currentRunId) return;
-    const saved = this.readProfileSnapshot(item.currentRunId);
+    const saved = await this.readProfileSnapshot(item.currentRunId);
     if (!saved?.settingsSwitch || saved.profiles.implementer.agent !== profile.agent) return;
     const posted = await this.post(
       item,
@@ -12027,11 +12298,7 @@ export class Orchestrator {
     );
     if (posted === undefined) return;
     delete saved.settingsSwitch;
-    writeFileSync(
-      join(runDir(this.options.pawsRoot, item.currentRunId), "agent-profile.json"),
-      JSON.stringify(saved),
-      { mode: 0o600 },
-    );
+    await this.saveProfileSnapshot(item.currentRunId, saved);
   }
 
   private async profileSnapshot(runId: string): Promise<AgentProfiles> {
@@ -12054,26 +12321,25 @@ export class Orchestrator {
   }
 
   private async storedProfiles(runId: string): Promise<AgentProfiles> {
-    const saved = this.readProfileSnapshot(runId);
+    const saved = await this.readProfileSnapshot(runId);
     if (saved) return saved.profiles;
-    const config = loadSettings(this.options.pawsRoot);
-    const profiles = resolveAgentProfiles(config);
-    mkdirSync(runDir(this.options.pawsRoot, runId), { recursive: true, mode: 0o700 });
-    writeFileSync(
-      join(runDir(this.options.pawsRoot, runId), "agent-profile.json"),
-      JSON.stringify({ profiles }),
-      { mode: 0o600 },
-    );
-    return profiles;
+    const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
+    const now = this.now();
+    const snapshot: ProfileSnapshot = { profiles, basis: this.agentSettingsKey(), profilesAt: now };
+    const kept = await this.store.run(function* (q) {
+      yield* insertRunProfileIfMissingSteps(q, runId, snapshot, now);
+      return (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
+    });
+    return kept?.profiles ?? profiles;
   }
 
   private async saveCandidate(runId: string, candidate: AgentIdentity): Promise<void> {
     const profiles = await this.profileSnapshot(runId);
-    writeFileSync(
-      join(runDir(this.options.pawsRoot, runId), "agent-profile.json"),
-      JSON.stringify({ ...this.readProfileSnapshot(runId), profiles, candidate }),
-      { mode: 0o600 },
-    );
+    await this.saveProfileSnapshot(runId, {
+      ...(await this.readProfileSnapshot(runId)),
+      profiles,
+      candidate,
+    });
   }
 
   private async preflight(
@@ -12083,7 +12349,7 @@ export class Orchestrator {
     signal: AbortSignal,
     onRemoteEvent: (event: AcpEvent) => void,
   ): Promise<void> {
-    const originalProfiles = JSON.stringify(profiles);
+    const originalProfiles = structuredClone(profiles);
     const repository = await this.repositoryForItem(item);
     if (repository === null) throw new Error("The work item has no repository");
     if (!this.mirrorsOff())
@@ -12119,7 +12385,6 @@ export class Orchestrator {
         }).then((created) => ({ path: created.path, repo: created.path }));
     const required = await (this.options.reviewRequirements ?? reviewRequirements)(
       worktree.repo,
-      this.options.home,
       this.options.closeoutPolicyRoot?.(repository),
       ...(this.storedCandidates()
         ? ([
@@ -12186,7 +12451,7 @@ export class Orchestrator {
       if (!result.agentExited) await this.blockConversation(item.id);
       if (!result.identity || result.errorMessage)
         throw new Error(
-          `${role} preparation failed: ${result.errorMessage ?? "it did not report a concrete session model"}`,
+          `${role} preparation failed: ${result.errorMessage ?? `${profile.agent} (${profile.model ?? "default model"}) did not report a concrete session model`}`,
         );
       identities.push(result.identity);
     }
@@ -12201,8 +12466,8 @@ export class Orchestrator {
           `reviewer preparation failed: Closeout ${check.id} requires a different reviewer model; choose another reviewer profile`,
         );
     }
-    const latest = this.readProfileSnapshot(runId);
-    if (latest && JSON.stringify(latest.profiles) !== originalProfiles) {
+    const latest = await this.readProfileSnapshot(runId);
+    if (latest && !Bun.deepEquals(latest.profiles, originalProfiles)) {
       Object.assign(profiles, latest.profiles);
       return;
     }
@@ -12212,11 +12477,7 @@ export class Orchestrator {
         ? profiles.reviewer
         : profiles.reviewerFallback;
     if (preparedReviewer) preparedReviewer.model ??= identities[1]!.model;
-    writeFileSync(
-      join(runDir(this.options.pawsRoot, runId), "agent-profile.json"),
-      JSON.stringify({ ...this.readProfileSnapshot(runId), profiles }),
-      { mode: 0o600 },
-    );
+    await this.saveProfileSnapshot(runId, { ...latest, profiles });
   }
 
   /** The Closeout policy and the runtime list, both read from origin/main and never the work tree. */
@@ -12253,7 +12514,7 @@ export class Orchestrator {
             tracker: this.tracker,
             item,
             runId: input.runId,
-            filed: this.linearFiled,
+            filed: itemEntries(this.linearFiled, item.id),
           })
         : undefined,
       repositories,
@@ -12272,7 +12533,7 @@ export class Orchestrator {
           })
         : undefined,
     );
-    const { home, policyRoot } = await this.closeoutHome(item);
+    const { policyRoot } = await this.closeoutHome(item);
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     const github = pull ? this.githubForRepository(repository) : null;
     const suggested = input.readOnly ? [] : await waitingSuggestions(this.store, item.id);
@@ -12307,7 +12568,7 @@ export class Orchestrator {
           }
         : {}),
       closeoutPolicy: async () => {
-        const load = await trustedPolicyFiles(repo, home, policyRoot);
+        const load = await trustedPolicyFiles(repo, policyRoot);
         return load.ok && !load.absent
           ? {
               ...load,
@@ -12376,7 +12637,6 @@ export class Orchestrator {
     q: Q,
     item: WorkItemRecord,
   ): Steps<{
-    home?: string;
     pawsHome: string;
     policyRoot?: string;
   }> {
@@ -12384,7 +12644,6 @@ export class Orchestrator {
     const policyRoot = repository ? this.options.closeoutPolicyRoot?.(repository) : undefined;
     return {
       ...(policyRoot !== undefined ? { policyRoot } : {}),
-      ...(this.options.home !== undefined ? { home: this.options.home } : {}),
       pawsHome: this.options.pawsRoot,
     };
   }
@@ -12757,8 +13016,12 @@ export class Orchestrator {
     tip?: string,
   ): Promise<void> {
     if (this.storedCandidates()) return;
-    const repository = await this.repositoryForItem(item);
-    const sha = tip ?? (await this.store.run((q) => getItemCandidateSteps(q, item.id)))?.sha;
+    const { repository, sha } = await this.store.run(function* (q) {
+      return {
+        repository: yield* getWorkItemRepositorySteps(q, item.id),
+        sha: tip ?? (yield* getItemCandidateSteps(q, item.id))?.sha,
+      };
+    });
     if (!this.options.remoteExecution || !repository || !sha) return;
     const owned = signal ?? AbortSignal.timeout(120_000);
     const networkGit = await this.repositoryGit(item, repository, owned, "read");
@@ -13097,17 +13360,6 @@ export class Orchestrator {
       });
       await this.flush();
       return false;
-    } catch (error) {
-      if (
-        !controller.signal.aborted &&
-        (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "running"
-      )
-        await restart(this.store, (await this.store.run((q) => getWorkItemSteps(q, item.id)))!, {
-          reason: "follow_up",
-          body: "Retry repository selection.",
-          now: this.now(),
-        });
-      throw error;
     } finally {
       this.endLive(liveKey, live);
     }
@@ -13170,6 +13422,34 @@ export class Orchestrator {
     }
   }
 
+  private async waitForCiDelivery(itemId: string, head: string, ms: number, signal?: AbortSignal) {
+    const job = this.leasedJobs.get(itemId);
+    const sleep = (part: number, wake: AbortSignal) =>
+      delay(part, undefined, { signal: signal ? AbortSignal.any([signal, wake]) : wake }).catch(
+        (error: unknown) => {
+          if (signal?.aborted || !wake.aborted) throw error;
+        },
+      );
+    await this.waitWithoutAwake(
+      itemId,
+      "ci",
+      ms,
+      signal,
+      job ? (wait) => waitForCiWake(this.store, job.id, head, wait, sleep) : undefined,
+    );
+  }
+
+  private async withCiWake<T>(itemId: string, head: string, run: () => Promise<T>): Promise<T> {
+    const job = this.leasedJobs.get(itemId);
+    if (!job) return run();
+    await armCiWake(this.store, job.id, head);
+    try {
+      return await run();
+    } finally {
+      await armCiWake(this.store, job.id, null);
+    }
+  }
+
   /** Records awake time up to this instant, under the item's category before the next wait. */
   private async settleItemAwake(itemId: string): Promise<void> {
     const clock = this.options.clock ?? systemClock;
@@ -13186,6 +13466,7 @@ const PUSH_CONFLICT_RESTARTED =
 const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
+const TEST_CHECK = "test";
 const RATE_LIMIT_RETRY_MS = 5_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
@@ -13241,17 +13522,6 @@ type Deferred<T> = T | ((q: Q) => Steps<T>);
 
 function* deferredSteps<T>(q: Q, value: Deferred<T>): Steps<T> {
   return typeof value === "function" ? yield* (value as (q: Q) => Steps<T>)(q) : value;
-}
-
-function inFlight(state: WorkItemRecord["state"]): boolean {
-  return (
-    state === "running" ||
-    state === "verifying" ||
-    state === "recovering" ||
-    state === "awaiting_input" ||
-    state === "paused" ||
-    state === "merge_queue"
-  );
 }
 
 function withAcceptedBranch(text: string, item: WorkItemRecord): string {
@@ -13336,6 +13606,18 @@ function brokenRuleOf(report: string | undefined): string | undefined {
 /** The issue labels kept with the task's merge settings when it started. */
 type ProfileRole = "implementer" | "reviewer";
 type ProfileLabels = Partial<Record<ProfileRole, string>>;
+
+/** What a run saved about its agents, in `run_profile`. */
+type ProfileSnapshot = {
+  profiles: AgentProfiles;
+  profileLabels?: ProfileLabels;
+  profileQuestion?: string;
+  defaultRoles?: ProfileRole[];
+  candidate?: AgentIdentity;
+  settingsSwitch?: { id: string; previousAgent: AgentProfile["agent"] };
+  basis?: string | null;
+  profilesAt?: number;
+};
 
 const USE_THE_DEFAULT = "Use the default";
 
@@ -13426,4 +13708,10 @@ function sortedWait(wait: ItemWait): ItemWait {
 
 function narrowKey(itemId: string): string {
   return `narrow:${itemId}:`;
+}
+
+function itemEntries<V>(byItem: Map<string, Map<string, V>>, itemId: string): Map<string, V> {
+  const entries = byItem.get(itemId) ?? new Map<string, V>();
+  byItem.set(itemId, entries);
+  return entries;
 }

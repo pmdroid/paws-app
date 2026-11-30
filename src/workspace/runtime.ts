@@ -10,7 +10,7 @@ export async function createWorkspaceAccessFromLinear(options: {
   assignments?: WorkspaceAssignments;
   onboardingReadiness?: OnboardingReadinessReader;
   publicUrl: string;
-  clientId: string;
+  clientId: string | (() => Promise<string>);
   memberships: LinearMembershipReads;
   githubAttributionClient?: { clientId: string; clientSecret: string };
   secretsDir?: string;

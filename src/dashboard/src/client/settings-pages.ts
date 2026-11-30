@@ -14,7 +14,7 @@ export const USER_SETTINGS_PAGES = [
     description: "The workspace's agent sign-ins, in the order runs try them.",
 
     sections: [
-      "Add an account",
+      "Add account",
       "Account name",
       "API key",
       "Setup token",
@@ -29,9 +29,8 @@ export const WORKSPACE_PAGES = [
     id: "agents",
     name: "Agents",
     description:
-      "Choose the agents that implement and review your work. Check each connection on an installed runner after sign-in. Sign in to each agent in Settings › Agent accounts.",
-
-    sections: ["Global defaults", "Label presets", "Agent", "Model", "Effort"],
+      "Choose the agents that implement and review your work. Sign in to each agent in Settings › Agent accounts.",
+    sections: ["Global defaults", "Label presets", "Implementer", "Reviewer", "Model", "Effort"],
   },
   {
     id: "merging",
@@ -67,7 +66,7 @@ export const WORKSPACE_PAGES = [
     id: "closeout",
     name: "Closeout",
     description:
-      "What Closeout runs again after a conflict fix or a failed CI check, and how each repository's test checks pick their tests. Each repository sets this in its .agents/closeout.yaml; change it there in a pull request. GitHub CI always runs the full suite before a merge.",
+      "What Closeout runs again after a fix and which tests it picks, from each repository's .agents/closeout.yaml. GitHub CI still runs the full suite before a merge.",
 
     sections: ["Reruns", "Test selection"],
   },

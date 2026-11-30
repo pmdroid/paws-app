@@ -103,7 +103,8 @@ export async function slackChannelAudience(
   const { teamId, channelId } = input;
   const data = await call("conversations.info", { channel: channelId }, signal).catch(gone);
   const c = (data?.channel ?? null) as Record<string, unknown> | null;
-  if (c?.id !== channelId || c.is_archived === true || c.is_channel !== true)
+  const legacyPrivate = c?.is_group === true && c.is_private === true;
+  if (c?.id !== channelId || c.is_archived === true || (c.is_channel !== true && !legacyPrivate))
     return { kind: "unavailable" };
   if (c.is_im === true || c.is_mpim === true) return { kind: "unavailable" };
   const kind =
@@ -145,9 +146,17 @@ async function channelGuests(
     cursor = typeof next === "string" ? next : "";
   } while (cursor);
   if (!members.length) return "unknown";
+  const users = await pages<Record<string, unknown>>(
+    call,
+    "users.list",
+    {},
+    "members",
+    signal,
+  ).catch(unknown);
+  if (!users) return "unknown";
+  const byId = new Map(users.map((user) => [user?.id, user]));
   for (const user of members) {
-    const data = await call("users.info", { user }, signal).catch(unknown);
-    const u = (data?.user ?? null) as Record<string, unknown> | null;
+    const u = byId.get(user) ?? null;
     if (u?.id !== user) return "unknown";
     if (u.is_restricted !== false || u.is_ultra_restricted !== false) {
       if (u.is_restricted === true || u.is_ultra_restricted === true) return "present";

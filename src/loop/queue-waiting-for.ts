@@ -1,5 +1,4 @@
 import {
-  RUNNER_FULL,
   noRunnerOffersLine,
   quotaCooldownLine,
   usageLimitLine,
@@ -21,7 +20,9 @@ export function queueWaitingFor(
       text: `No runner can take ${subject}: no paired runners available to its owner`,
     };
   if (
-    verdicts.runners.some((runner) => runner.rejection === null || runner.rejection === RUNNER_FULL)
+    verdicts.runners.some(
+      (runner) => runner.rejection === null || runner.code === "no_free_capacity",
+    )
   )
     return { kind: "slots", text: slots };
   if (quotaCooldownLine(verdicts)) {

@@ -14,7 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonFromText, jsonText, jsonValue } from "./json-text";
+import { jsonFromText, jsonText } from "./json-text";
 import { laneHelperSql, runnerSignInWaitingSteps } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 
@@ -35,13 +35,6 @@ export function* itemOpenRunnerWorkRunsSteps(q: Q, itemId: string) {
   );
 }
 
-export async function itemOpenRunnerWorkRuns(
-  store: Db,
-  itemId: string,
-): Promise<{ runId: string }[]> {
-  return store.run((q) => itemOpenRunnerWorkRunsSteps(q, itemId));
-}
-
 export function* itemOpenRunnerWorkSteps(q: Q, itemId: string) {
   const { run, runnerWork } = q.t;
   const row = yield* q.one(
@@ -54,17 +47,17 @@ export function* itemOpenRunnerWorkSteps(q: Q, itemId: string) {
       })
       .from(runnerWork)
       .innerJoin(run, eq(run.id, runnerWork.runId))
-      .where(and(eq(run.itemId, itemId), isNull(runnerWork.endedAt)))
+      .where(
+        and(
+          eq(run.itemId, itemId),
+          isNull(runnerWork.endedAt),
+          sql`NOT EXISTS (SELECT 1 FROM runner r WHERE r.id=${runnerWork.runnerId} AND r.revoked_at IS NOT NULL)`,
+        ),
+      )
+      .orderBy(desc(run.createdAt), desc(run.id))
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function itemOpenRunnerWork(
-  store: Db,
-  itemId: string,
-): Promise<{ runId: string; runnerId: string; workspaceId: string; generation: number } | null> {
-  return store.run((q) => itemOpenRunnerWorkSteps(q, itemId));
 }
 
 export function* itemRunnerCancelWorkSteps(q: Q, itemId: string) {
@@ -92,23 +85,6 @@ export function* itemRunnerCancelWorkSteps(q: Q, itemId: string) {
   );
 }
 
-export async function itemRunnerCancelWork(
-  store: Db,
-  itemId: string,
-): Promise<
-  {
-    runId: string;
-    runnerId: string;
-    workspaceId: string;
-    generation: number;
-    leaseUntil: number;
-    requested: number;
-    revoked: boolean;
-  }[]
-> {
-  return store.run((q) => itemRunnerCancelWorkSteps(q, itemId));
-}
-
 type CancelLookup = { runId: string; runnerId: string; generation: number; now: number };
 
 export function* pendingRunnerCancelSteps(q: Q, input: CancelLookup) {
@@ -131,13 +107,6 @@ export function* pendingRunnerCancelSteps(q: Q, input: CancelLookup) {
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function pendingRunnerCancel(
-  store: Db,
-  input: CancelLookup,
-): Promise<{ id: string; expiresAt: number } | null> {
-  return store.run((q) => pendingRunnerCancelSteps(q, input));
 }
 
 export function* itemRunnerWorkReportsSteps(q: Q, itemId: string) {
@@ -167,7 +136,7 @@ export function* openRunnerWorkCommandSteps(q: Q, runId: string) {
         runnerId: runnerWork.runnerId,
         workspaceId: runnerWork.workspaceId,
         generation: runnerWork.generation,
-        envelope: jsonText(q, runnerCommand.envelope),
+        envelope: jsonText(runnerCommand.envelope),
         lastSeen: runner.lastSeenAt,
         version: runnerHostStatus.runnerVersion,
       })
@@ -179,20 +148,6 @@ export function* openRunnerWorkCommandSteps(q: Q, runId: string) {
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function openRunnerWorkCommand(
-  store: Db,
-  runId: string,
-): Promise<{
-  runnerId: string;
-  workspaceId: string;
-  generation: number;
-  envelope: string;
-  lastSeen: number | null;
-  version: string | null;
-} | null> {
-  return store.run((q) => openRunnerWorkCommandSteps(q, runId));
 }
 
 export function* runnerHandoverSentSteps(q: Q, runId: string, generation: number) {
@@ -213,14 +168,6 @@ export function* runnerHandoverSentSteps(q: Q, runId: string, generation: number
   return row !== undefined;
 }
 
-export async function runnerHandoverSent(
-  store: Db,
-  runId: string,
-  generation: number,
-): Promise<boolean> {
-  return store.run((q) => runnerHandoverSentSteps(q, runId, generation));
-}
-
 export function* runnerWorkEndedSteps(q: Q, runId: string, generation: number) {
   const { runnerWork } = q.t;
   const row = yield* q.one(
@@ -239,14 +186,6 @@ export function* runnerWorkEndedSteps(q: Q, runId: string, generation: number) {
   return row !== undefined;
 }
 
-export async function runnerWorkEnded(
-  store: Db,
-  runId: string,
-  generation: number,
-): Promise<boolean> {
-  return store.run((q) => runnerWorkEndedSteps(q, runId, generation));
-}
-
 export function* lastRunnerEventSequenceSteps(q: Q, runId: string, generation: number) {
   const { runnerEvent } = q.t;
   const row = yield* q.one(
@@ -260,14 +199,6 @@ export function* lastRunnerEventSequenceSteps(q: Q, runId: string, generation: n
   return row!.sequence;
 }
 
-export async function lastRunnerEventSequence(
-  store: Db,
-  runId: string,
-  generation: number,
-): Promise<number> {
-  return store.run((q) => lastRunnerEventSequenceSteps(q, runId, generation));
-}
-
 type EventsAfter = { runId: string; generation: number; after: number; types: readonly string[] };
 
 export function* runnerEventsAfterSteps(q: Q, input: EventsAfter) {
@@ -278,7 +209,7 @@ export function* runnerEventsAfterSteps(q: Q, input: EventsAfter) {
         runId: runnerEvent.runId,
         generation: runnerEvent.generation,
         sequence: runnerEvent.sequence,
-        payload: jsonText(q, runnerEvent.payload),
+        payload: jsonText(runnerEvent.payload),
         keyId: runnerEvent.keyId,
         payloadSha256: runnerEvent.payloadSha256,
       })
@@ -298,39 +229,15 @@ export function* runnerEventsAfterSteps(q: Q, input: EventsAfter) {
   );
 }
 
-export async function runnerEventsAfter(
-  store: Db,
-  input: EventsAfter,
-): Promise<
-  {
-    runId: string;
-    generation: number;
-    sequence: number;
-    payload: string;
-    keyId: string | null;
-    payloadSha256: string | null;
-  }[]
-> {
-  return store.run((q) => runnerEventsAfterSteps(q, input));
-}
-
 export function* runnerResultPayloadSteps(q: Q, runId: string, generation: number) {
   const { runnerResult } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ payload: jsonText(q, runnerResult.payload) })
+      .select({ payload: jsonText(runnerResult.payload) })
       .from(runnerResult)
       .where(and(eq(runnerResult.runId, runId), eq(runnerResult.generation, generation))),
   );
   return row?.payload ?? null;
-}
-
-export async function runnerResultPayload(
-  store: Db,
-  runId: string,
-  generation: number,
-): Promise<string | null> {
-  return store.run((q) => runnerResultPayloadSteps(q, runId, generation));
 }
 
 export function* runnerWorkActiveSteps(q: Q, runId: string) {
@@ -348,10 +255,6 @@ export function* runnerWorkActiveSteps(q: Q, runId: string) {
       .where(eq(runnerWork.runId, runId)),
   );
   return row === undefined ? null : row.agent === 1;
-}
-
-export async function runnerWorkActive(store: Db, runId: string): Promise<boolean | null> {
-  return store.run((q) => runnerWorkActiveSteps(q, runId));
 }
 
 export function* runnerWorkActiveForRunsSteps(q: Q, runIds: readonly string[]) {
@@ -393,14 +296,6 @@ export function* runnerLaneHelperWaitingSteps(q: Q, runnerId: string, now: numbe
   return helper !== undefined;
 }
 
-export async function runnerLaneHelperWaiting(
-  store: Db,
-  runnerId: string,
-  now: number,
-): Promise<boolean> {
-  return store.run((q) => runnerLaneHelperWaitingSteps(q, runnerId, now));
-}
-
 /** What the routine sign-in checks need to know about each agent on a runner. */
 export function* runnerAgentCheckStatesSteps(q: Q, runnerId: string) {
   const { runnerAgentPolicy } = q.t;
@@ -413,10 +308,6 @@ export function* runnerAgentCheckStatesSteps(q: Q, runnerId: string) {
       .from(runnerAgentPolicy)
       .where(eq(runnerAgentPolicy.runnerId, runnerId)),
   );
-}
-
-export async function runnerAgentCheckStates(store: Db, runnerId: string) {
-  return store.run((q) => runnerAgentCheckStatesSteps(q, runnerId));
 }
 
 /**
@@ -447,14 +338,6 @@ export function* nextRoutineHealthCommandSteps(q: Q, runnerId: string, now: numb
   return routine[0]?.ordinal ?? null;
 }
 
-export async function nextRoutineHealthCommand(
-  store: Db,
-  runnerId: string,
-  now: number,
-): Promise<number | null> {
-  return store.run((q) => nextRoutineHealthCommandSteps(q, runnerId, now));
-}
-
 export function* runnerAgentOpenWorkCountSteps(q: Q, runnerId: string, agent: string, at: number) {
   const { runnerWork: w, run } = q.t;
   const row = yield* q.one(
@@ -472,15 +355,6 @@ export function* runnerAgentOpenWorkCountSteps(q: Q, runnerId: string, agent: st
       ),
   );
   return row!.count;
-}
-
-export async function runnerAgentOpenWorkCount(
-  store: Db,
-  runnerId: string,
-  agent: string,
-  at: number,
-): Promise<number> {
-  return store.run((q) => runnerAgentOpenWorkCountSteps(q, runnerId, agent, at));
 }
 
 export function* runnerHasOpenWorkSteps(q: Q, runnerId: string, at: number) {
@@ -503,10 +377,6 @@ export function* runnerHasOpenWorkSteps(q: Q, runnerId: string, at: number) {
       .limit(1),
   );
   return helper !== undefined;
-}
-
-export async function runnerHasOpenWork(store: Db, runnerId: string, at: number): Promise<boolean> {
-  return store.run((q) => runnerHasOpenWorkSteps(q, runnerId, at));
 }
 
 export type RunnerAssignment = {
@@ -541,13 +411,6 @@ export function* runnerWorkAssignmentSteps(q: Q, runId: string): Steps<RunnerAss
   return row ?? null;
 }
 
-export async function runnerWorkAssignment(
-  store: Db,
-  runId: string,
-): Promise<RunnerAssignment | null> {
-  return store.run((q) => runnerWorkAssignmentSteps(q, runId));
-}
-
 /** The runner's assignments that have not ended. */
 export function* openRunnerAssignmentsSteps(q: Q, runnerId: string): Steps<RunnerAssignment[]> {
   const { runnerWork: w } = q.t;
@@ -557,13 +420,6 @@ export function* openRunnerAssignmentsSteps(q: Q, runnerId: string): Steps<Runne
       .from(w)
       .where(and(eq(w.runnerId, runnerId), isNull(w.endedAt))),
   );
-}
-
-export async function openRunnerAssignments(
-  store: Db,
-  runnerId: string,
-): Promise<RunnerAssignment[]> {
-  return store.run((q) => openRunnerAssignmentsSteps(q, runnerId));
 }
 
 /** Whether the runner's latest heartbeat named this run among the work it still runs. */
@@ -588,14 +444,6 @@ export function* runnerWorkStillReportedSteps(q: Q, runnerId: string, runId: str
   return row !== undefined;
 }
 
-export async function runnerWorkStillReported(
-  store: Db,
-  runnerId: string,
-  runId: string,
-): Promise<boolean> {
-  return store.run((q) => runnerWorkStillReportedSteps(q, runnerId, runId));
-}
-
 export function* runnerCommandAcknowledgedBySteps(q: Q, commandId: string, at: number) {
   const { runnerCommand: c } = q.t;
   const row = yield* q.one(
@@ -606,14 +454,6 @@ export function* runnerCommandAcknowledgedBySteps(q: Q, commandId: string, at: n
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function runnerCommandAcknowledgedBy(
-  store: Db,
-  commandId: string,
-  at: number,
-): Promise<boolean> {
-  return store.run((q) => runnerCommandAcknowledgedBySteps(q, commandId, at));
 }
 
 /** Whether an unexpired checkpoint request is open for this run. */
@@ -629,14 +469,6 @@ export function* runnerCheckpointPendingSteps(q: Q, runId: string, now: number) 
   return row !== undefined;
 }
 
-export async function runnerCheckpointPending(
-  store: Db,
-  runId: string,
-  now: number,
-): Promise<boolean> {
-  return store.run((q) => runnerCheckpointPendingSteps(q, runId, now));
-}
-
 /** Control-plane authority may outlive the signed delivery deadline after a host stall. */
 export function* runnerCommandAuthorityUntilSteps(q: Q, commandId: string): Steps<number> {
   const c = q.t.runnerCommand;
@@ -644,23 +476,15 @@ export function* runnerCommandAuthorityUntilSteps(q: Q, commandId: string): Step
   return row?.until ?? 0;
 }
 
-export async function runnerCommandAuthorityUntil(store: Db, commandId: string): Promise<number> {
-  return store.run((q) => runnerCommandAuthorityUntilSteps(q, commandId));
-}
-
 export function* runnerCommandEnvelopeSteps(q: Q, commandId: string) {
   const { runnerCommand: c } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ envelope: jsonText(q, c.envelope) })
+      .select({ envelope: jsonText(c.envelope) })
       .from(c)
       .where(eq(c.id, commandId)),
   );
   return row?.envelope ?? null;
-}
-
-export async function runnerCommandEnvelope(store: Db, commandId: string): Promise<string | null> {
-  return store.run((q) => runnerCommandEnvelopeSteps(q, commandId));
 }
 
 type NewRunnerCommand = {
@@ -677,13 +501,9 @@ export function* insertRunnerCommandSteps(q: Q, command: NewRunnerCommand): Step
   yield* q.exec(
     q.orm.insert(q.t.runnerCommand).values({
       ...command,
-      envelope: jsonValue(q, command.envelope),
+      envelope: command.envelope,
     }),
   );
-}
-
-export async function insertRunnerCommand(store: Db, command: NewRunnerCommand): Promise<void> {
-  await store.run((q) => insertRunnerCommandSteps(q, command));
 }
 
 type DeliverableRunnerCommand = {
@@ -705,7 +525,7 @@ export function* deliverableRunnerCommandsSteps(
     q.orm
       .select({
         ordinal: c.ordinal,
-        envelope: jsonText(q, c.envelope),
+        envelope: jsonText(c.envelope),
         runId: c.runId,
         generation: c.generation,
       })
@@ -733,13 +553,6 @@ export function* deliverableRunnerCommandsSteps(
   );
 }
 
-export async function deliverableRunnerCommands(
-  store: Db,
-  page: CommandPage,
-): Promise<DeliverableRunnerCommand[]> {
-  return store.run((q) => deliverableRunnerCommandsSteps(q, page));
-}
-
 /** Records the receipt once; the count is 0 when the runner does not own the command. */
 export function* acknowledgeRunnerCommandSteps(
   q: Q,
@@ -756,15 +569,6 @@ export function* acknowledgeRunnerCommandSteps(
       .returning({ id: c.id }),
   );
   return rows.length;
-}
-
-export async function acknowledgeRunnerCommand(
-  store: Db,
-  runnerId: string,
-  commandId: string,
-  now: number,
-): Promise<number> {
-  return store.run((q) => acknowledgeRunnerCommandSteps(q, runnerId, commandId, now));
 }
 
 type NewAssignment = Omit<RunnerAssignment, "lastSequence" | "endedAt">;
@@ -792,10 +596,6 @@ export function* assignRunnerWorkSteps(q: Q, work: NewAssignment): Steps<void> {
   );
 }
 
-export async function assignRunnerWork(store: Db, work: NewAssignment): Promise<void> {
-  await store.run((q) => assignRunnerWorkSteps(q, work));
-}
-
 /** Moves the lease forward and never back. */
 export function* extendRunnerWorkLeaseSteps(q: Q, runId: string, until: number): Steps<void> {
   const { runnerWork: w } = q.t;
@@ -808,14 +608,6 @@ export function* extendRunnerWorkLeaseSteps(q: Q, runId: string, until: number):
   );
 }
 
-export async function extendRunnerWorkLease(
-  store: Db,
-  runId: string,
-  until: number,
-): Promise<void> {
-  await store.run((q) => extendRunnerWorkLeaseSteps(q, runId, until));
-}
-
 export function* endRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
   const { runnerWork: w } = q.t;
   yield* q.exec(
@@ -824,15 +616,6 @@ export function* endRunnerWorkSteps(q: Q, runId: string, generation: number, at:
       .set({ endedAt: at })
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
-}
-
-export async function endRunnerWork(
-  store: Db,
-  runId: string,
-  generation: number,
-  at: number,
-): Promise<void> {
-  await store.run((q) => endRunnerWorkSteps(q, runId, generation, at));
 }
 
 /** Ends work its runner no longer reports. */
@@ -868,15 +651,6 @@ export function* finishRunnerWorkSteps(q: Q, runId: string, generation: number, 
   return rows.length;
 }
 
-export async function finishRunnerWork(
-  store: Db,
-  runId: string,
-  generation: number,
-  at: number,
-): Promise<number> {
-  return store.run((q) => finishRunnerWorkSteps(q, runId, generation, at));
-}
-
 type WorkConfirmation = { runId: string; generation: number; at: number; runnerId?: string };
 
 export function* confirmRunnerWorkSteps(q: Q, input: WorkConfirmation): Steps<void> {
@@ -893,10 +667,6 @@ export function* confirmRunnerWorkSteps(q: Q, input: WorkConfirmation): Steps<vo
         ),
       ),
   );
-}
-
-export async function confirmRunnerWork(store: Db, input: WorkConfirmation): Promise<void> {
-  await store.run((q) => confirmRunnerWorkSteps(q, input));
 }
 
 type TeardownConfirmation = {
@@ -930,13 +700,6 @@ export function* confirmRunnerWorkTeardownSteps(q: Q, input: TeardownConfirmatio
   );
 }
 
-export async function confirmRunnerWorkTeardown(
-  store: Db,
-  input: TeardownConfirmation,
-): Promise<void> {
-  await store.run((q) => confirmRunnerWorkTeardownSteps(q, input));
-}
-
 const OVER_FOR_GOOD = ["merged", "completed", "cancelled", "failed"];
 
 export function* runnerFinishedRunsSteps(q: Q, runnerId: string, limit = 64) {
@@ -960,27 +723,27 @@ export function* runnerFinishedRunsSteps(q: Q, runnerId: string, limit = 64) {
   return rows.map((row) => row.runId);
 }
 
-export function* setRunnerWorkLastSequenceSteps(q: Q, runId: string, sequence: number) {
-  const { runnerWork: w } = q.t;
-  yield* q.exec(q.orm.update(w).set({ lastSequence: sequence }).where(eq(w.runId, runId)));
-}
-
-export async function setRunnerWorkLastSequence(
-  store: Db,
+export function* setRunnerWorkLastSequenceSteps(
+  q: Q,
   runId: string,
+  generation: number,
   sequence: number,
-): Promise<void> {
-  await store.run((q) => setRunnerWorkLastSequenceSteps(q, runId, sequence));
+) {
+  const { runnerWork: w } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(w)
+      .set({ lastSequence: sequence })
+      .where(and(eq(w.runId, runId), eq(w.generation, generation)))
+      .returning({ runId: w.runId }),
+  );
+  return rows.length;
 }
 
 type WorkGrant = { tokenHash: string; runId: string; generation: number; expiresAt: number };
 
 export function* insertRunnerWorkGrantSteps(q: Q, grant: WorkGrant): Steps<void> {
   yield* q.exec(q.orm.insert(q.t.runnerWorkGrant).values(grant));
-}
-
-export async function insertRunnerWorkGrant(store: Db, grant: WorkGrant): Promise<void> {
-  await store.run((q) => insertRunnerWorkGrantSteps(q, grant));
 }
 
 export function* deleteRunnerWorkGrantsSteps(q: Q, runId: string, expiredAt?: number): Steps<void> {
@@ -992,10 +755,6 @@ export function* deleteRunnerWorkGrantsSteps(q: Q, runId: string, expiredAt?: nu
         and(eq(g.runId, runId), expiredAt === undefined ? undefined : lte(g.expiresAt, expiredAt)),
       ),
   );
-}
-
-export async function deleteRunnerWorkGrants(store: Db, runId: string): Promise<void> {
-  await store.run((q) => deleteRunnerWorkGrantsSteps(q, runId));
 }
 
 type WorkGrantKey = Omit<WorkGrant, "expiresAt">;
@@ -1019,15 +778,6 @@ export function* runnerWorkGrantValidSteps(q: Q, grant: WorkGrantKey, at: number
   return row !== undefined;
 }
 
-/** Whether the token holds an unexpired grant for this generation of the run at `at`. */
-export async function runnerWorkGrantValid(
-  store: Db,
-  grant: WorkGrantKey,
-  at: number,
-): Promise<boolean> {
-  return store.run((q) => runnerWorkGrantValidSteps(q, grant, at));
-}
-
 type EventKey = { runId: string; generation: number; sequence: number };
 
 type SealedColumns = {
@@ -1049,19 +799,10 @@ export function* insertRunnerEventSteps(
     q.orm.insert(q.t.runnerEvent).values({
       ...key,
       ...sealed,
-      payload: jsonFromText(q, sealed.payload),
+      payload: jsonFromText(sealed.payload),
       receivedAt,
     }),
   );
-}
-
-export async function insertRunnerEvent(
-  store: Db,
-  key: EventKey,
-  sealed: SealedColumns,
-  receivedAt: number,
-): Promise<void> {
-  await store.run((q) => insertRunnerEventSteps(q, key, sealed, receivedAt));
 }
 
 /** The runner work of every run on this branch, whichever item ran it. */
@@ -1075,13 +816,6 @@ export function* branchRunnerWorkSteps(q: Q, branchName: string) {
       .innerJoin(workItem, eq(workItem.id, run.itemId))
       .where(eq(workItem.branchName, branchName)),
   );
-}
-
-export async function branchRunnerWork(
-  store: Db,
-  branchName: string,
-): Promise<{ runId: string; endedAt: number | null }[]> {
-  return store.run((q) => branchRunnerWorkSteps(q, branchName));
 }
 
 /** Compensate authority that was live at the last responsive control-plane sample. */
@@ -1098,24 +832,36 @@ export function* extendStalledRunnerWorkSteps(q: Q, startedAt: number, lagMs: nu
       .from(w)
       .where(and(isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(startedAt)))),
   );
-  for (const row of rows) {
-    yield* extendRunnerWorkLeaseSteps(q, row.runId, row.leaseUntil + lagMs);
-    yield* q.exec(
-      q.orm
-        .update(c)
-        .set({ expiresAt: sql`${c.expiresAt} + ${lagMs}` })
-        .where(and(eq(c.id, row.commandId), gt(c.expiresAt, startedAt))),
-    );
-
-    yield* q.exec(
-      q.orm
-        .update(g)
-        .set({ expiresAt: sql`${g.expiresAt} + ${lagMs}` })
-        .where(
-          and(eq(g.runId, row.runId), eq(g.generation, row.generation), gt(g.expiresAt, startedAt)),
+  if (rows.length === 0) return;
+  const runIds = rows.map((row) => row.runId);
+  const commandIds = rows.map((row) => row.commandId);
+  const until = sql.join(
+    rows.map((row) => sql`WHEN ${row.runId} THEN ${row.leaseUntil + lagMs}::bigint`),
+    sql` `,
+  );
+  yield* q.exec(
+    q.orm
+      .update(w)
+      .set({ leaseUntil: sql`GREATEST(${w.leaseUntil}, CASE ${w.runId} ${until} END)` })
+      .where(inArray(w.runId, runIds)),
+  );
+  yield* q.exec(
+    q.orm
+      .update(c)
+      .set({ expiresAt: sql`${c.expiresAt} + ${lagMs}` })
+      .where(and(inArray(c.id, commandIds), gt(c.expiresAt, startedAt))),
+  );
+  yield* q.exec(
+    q.orm
+      .update(g)
+      .set({ expiresAt: sql`${g.expiresAt} + ${lagMs}` })
+      .where(
+        and(
+          or(...rows.map((row) => and(eq(g.runId, row.runId), eq(g.generation, row.generation)))),
+          gt(g.expiresAt, startedAt),
         ),
-    );
-  }
+      ),
+  );
 }
 
 export function* setRunnerWorkConsumedSequenceSteps(
@@ -1133,22 +879,13 @@ export function* setRunnerWorkConsumedSequenceSteps(
   );
 }
 
-export async function setRunnerWorkConsumedSequence(
-  store: Db,
-  runId: string,
-  generation: number,
-  sequence: number,
-): Promise<void> {
-  await store.run((q) => setRunnerWorkConsumedSequenceSteps(q, runId, generation, sequence));
-}
-
 export function* itemSessionResultsSteps(q: Q, itemId: string) {
   const { runnerResult: result, runnerCommand: command, run } = q.t;
   return yield* q.all(
     q.orm
       .select({
-        envelope: jsonText(q, command.envelope),
-        payload: jsonText(q, result.payload),
+        envelope: jsonText(command.envelope),
+        payload: jsonText(result.payload),
         receivedAt: result.receivedAt,
       })
       .from(result)
@@ -1159,9 +896,6 @@ export function* itemSessionResultsSteps(q: Q, itemId: string) {
   );
 }
 
-export async function itemSessionResults(store: Db, itemId: string) {
-  return store.run((q) => itemSessionResultsSteps(q, itemId));
-}
 export function* runPlacementCommandSteps(q: Q, runId: string) {
   const { runnerWork: work, runnerCommand: command } = q.t;
   return yield* q.one(
@@ -1169,16 +903,12 @@ export function* runPlacementCommandSteps(q: Q, runId: string) {
       .select({
         runnerId: work.runnerId,
         kind: command.kind,
-        envelope: jsonText(q, command.envelope),
+        envelope: jsonText(command.envelope),
       })
       .from(work)
       .leftJoin(command, eq(command.id, work.commandId))
       .where(eq(work.runId, runId)),
   );
-}
-
-export async function runPlacementCommand(store: Db, runId: string) {
-  return store.run((q) => runPlacementCommandSteps(q, runId));
 }
 
 /**

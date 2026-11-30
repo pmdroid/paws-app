@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   agentModelSourcesSteps,
@@ -18,30 +18,11 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import {
-  describePglite,
-  json,
-  seed,
-  withoutForeignKeys,
-  type PgliteTestDb,
-} from "./pglite-fixtures";
+import { describeSharedPglite, json, seed } from "./pglite-fixtures";
 import { seedRun, seedRunner, seedWork } from "./runner-rows";
 
 const NOW = 1_800_000_000_000;
 const OWNER = { runnerId: "box", userId: "owner", agent: "codex" };
-const handles: PgliteTestDb[] = [];
-afterEach(async () => {
-  for (const handle of handles.splice(0)) await handle.close();
-});
-
-async function opened(open: () => Promise<PgliteTestDb>) {
-  const handle = await open();
-  handles.push(handle);
-  await withoutForeignKeys(handle.db);
-  await seedRunner(handle.db, "box", { lastSeenAt: NOW });
-  return handle.db;
-}
-
 const command =
   (id: string, kind: string, expiresAt = NOW + 1_000) =>
   (q: Q) =>
@@ -93,9 +74,11 @@ async function seedOwnerMember(db: Db, revokedAt: number | null = null) {
   );
 }
 
-describePglite((open) => {
+describeSharedPglite((store) => {
+  beforeEach(() => seedRunner(store(), "box", { lastSeenAt: NOW }));
+
   test("a health command stops occupying the lane once answered, expired or its sign-in ended", async () => {
-    const db = await opened(open);
+    const db = store();
     const outstanding = (at = NOW) =>
       db.run((q) => runnerHealthCommandOutstandingSteps(q, "box", at));
     expect(await outstanding()).toBe(false);
@@ -134,7 +117,7 @@ describePglite((open) => {
   });
 
   test("model sources need an enabled account bound to the agent and a usable owner", async () => {
-    const db = await opened(open);
+    const db = store();
     await seedOwnerMember(db);
     const bound = (agent: string, row: { enabled?: number } = {}) => [
       (q: Q) =>
@@ -187,7 +170,7 @@ describePglite((open) => {
   });
 
   test("a catalog entry round-trips as JSON text and is replaced on conflict", async () => {
-    const db = await opened(open);
+    const db = store();
     const entry = {
       ...OWNER,
       model: "gpt",
@@ -221,7 +204,7 @@ describePglite((open) => {
   });
 
   test("a probe is pending with its result until finished, and its time is remembered", async () => {
-    const db = await opened(open);
+    const db = store();
     await seed(db, command("probe", "probe"));
     await db.run((q) =>
       insertAgentModelProbeSteps(q, {
@@ -271,7 +254,7 @@ describePglite((open) => {
   });
 
   test("a binding is found by id and named bindings skip legacy and removed ones", async () => {
-    const db = await opened(open);
+    const db = store();
     const binding =
       (id: string, accountId: string, row: object = {}) =>
       (q: Q) =>
@@ -330,7 +313,7 @@ describePglite((open) => {
   });
 
   test("work and helpers count against a binding only while they are live", async () => {
-    const db = await opened(open);
+    const db = store();
     const leased = runnerLeaseCutoff(NOW) + 1;
     await seedRun(db, "live", "item-1");
     await seedRun(db, "stale", "item-2");
@@ -370,7 +353,7 @@ describePglite((open) => {
   });
 
   test("open work counts per agent within the lease grace", async () => {
-    const db = await opened(open);
+    const db = store();
     const leased = runnerLeaseCutoff(NOW) + 1;
     const count = (agent: string, at = NOW) =>
       db.run((q) => runnerAgentOpenWorkCountSteps(q, "box", agent, at));
@@ -391,7 +374,7 @@ describePglite((open) => {
   });
 
   test("a runner has open work while either its work or a helper is live", async () => {
-    const db = await opened(open);
+    const db = store();
     const leased = runnerLeaseCutoff(NOW) + 1;
     const busy = (at = NOW) => db.run((q) => runnerHasOpenWorkSteps(q, "box", at));
     expect(await busy()).toBe(false);

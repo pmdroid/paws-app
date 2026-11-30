@@ -29,8 +29,6 @@ export type Db = Runs & {
   readonly orm: PgOrm;
 };
 
-export type PgDb = Db;
-
 const committedHooks = new WeakMap<Q, (() => void)[]>();
 
 export function afterCommit(q: Q, hook: () => void): void {
@@ -101,7 +99,7 @@ async function committed<T>(
   }
 }
 
-export function postgresDb(pg: PgOrm): PgDb {
+export function postgresDb(pg: PgOrm): Db {
   return {
     orm: pg,
     run: (body) => committed((hooks) => drivePg(pg, body, hooks), true),

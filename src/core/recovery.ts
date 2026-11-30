@@ -1,5 +1,5 @@
 import { RESUME_AGAIN_AFTER_MS } from "./limits";
-import { IN_FLIGHT_ITEM_STATES, type WorkItemState } from "./states";
+import type { WorkItemState } from "./states";
 import type { Checkpoint } from "./types";
 
 /** Awake time counts while a resume or a merge is actually in progress. */
@@ -15,10 +15,6 @@ const RESUMABLE: ReadonlySet<WorkItemState> = new Set([
   "recovering",
   "merge_queue",
 ]);
-
-export function isInFlightItemState(state: WorkItemState): boolean {
-  return (IN_FLIGHT_ITEM_STATES as readonly string[]).includes(state);
-}
 
 export function isAwakeItemState(state: WorkItemState): boolean {
   return (AWAKE_ITEM_STATES as readonly string[]).includes(state);

@@ -2,7 +2,7 @@ import { isTransient } from "../core";
 import { GitHubHttpError, type GitHubClient, type GitHubResponse } from "./types";
 import { journalCaught } from "../journal";
 import { defaultRecorder, type MetricsRecorder } from "../metrics";
-import { githubOperation, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
+import { githubCallerFor, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -13,7 +13,8 @@ export function createFetchGitHubClient(
 ): GitHubClient {
   const fetchImpl: FetchLike = async (input, init) => {
     const response = await fetchCall(input, init);
-    observeGitHubRemaining(metrics, response.headers);
+    const authorization = (init?.headers as Record<string, string> | undefined)?.Authorization;
+    observeGitHubRemaining(metrics, response.headers, authorization?.slice(7) ?? "");
     return response;
   };
   const client: GitHubClient = {
@@ -42,12 +43,11 @@ export function createFetchGitHubClient(
           parsed = text;
         }
       }
-      const retryAfterMs = retryAfterHeaderMs(response.headers.get("retry-after"));
       const requestId = response.headers.get("x-github-request-id");
       return checkedResponse({
         status: response.status,
         body: parsed,
-        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+        ...limitsOf(response),
         ...(requestId ? { requestId } : {}),
       });
     },
@@ -55,24 +55,54 @@ export function createFetchGitHubClient(
   return {
     async request(input) {
       const started = performance.now();
-      const caller = githubOperation(input.path);
+      const resource = input.path === "/graphql" ? "graphql" : "core";
+      const call = { caller: githubCallerFor(input.path), token: input.token, resource };
       try {
         const response = await client.request(input);
-        observeGitHubCall(metrics, caller, started, response.status, false);
+        observeGitHubCall(metrics, call, started, response.status, false);
         return response;
       } catch (error) {
         if (error instanceof GitHubHttpError)
-          observeGitHubCall(metrics, caller, started, error.status, error.status < 500);
-        else if (!input.signal?.aborted) observeGitHubCall(metrics, caller, started, null, false);
+          observeGitHubCall(metrics, call, started, error.status, error.status < 500);
+        else if (!input.signal?.aborted) observeGitHubCall(metrics, call, started, null, false);
         throw error;
       }
     },
   };
 }
 
-function retryAfterHeaderMs(header: string | null): number | undefined {
-  const seconds = header?.trim() ?? "";
-  return /^\d+$/.test(seconds) ? Number(seconds) * 1000 : undefined;
+function retryAfterHeaderMs(headers: Headers): number | undefined {
+  const seconds = headers.get("retry-after")?.trim() ?? "";
+  if (/^\d+$/.test(seconds)) return Number(seconds) * 1000;
+  const reset = headers.get("x-ratelimit-reset")?.trim() ?? "";
+  if (headers.get("x-ratelimit-remaining")?.trim() !== "0" || !/^\d+$/.test(reset))
+    return undefined;
+  return Math.max(0, Number(reset) * 1000 - Date.now());
+}
+
+function limitsOf(response: Response): Pick<GitHubResponse, "retryAfterMs" | "rateLimitResetAt"> {
+  const retryAfterMs = retryAfterHeaderMs(response.headers);
+  const reset = response.headers.get("x-ratelimit-reset")?.trim() ?? "";
+  const spent =
+    (response.status === 403 || response.status === 429) &&
+    response.headers.get("x-ratelimit-remaining")?.trim() === "0" &&
+    /^\d+$/.test(reset);
+  return {
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    ...(spent ? { rateLimitResetAt: Number(reset) * 1000 } : {}),
+  };
+}
+
+export function githubRateLimitResetAt(error: unknown, now: number, depth = 0): number | null {
+  if (typeof error !== "object" || error === null || depth > 3) return null;
+  if (error instanceof GitHubHttpError && (error.status === 403 || error.status === 429)) {
+    const deadlines = [
+      error.rateLimitResetAt,
+      error.retryAfterMs === undefined ? undefined : now + error.retryAfterMs,
+    ].filter((at): at is number => at !== undefined);
+    if (deadlines.length > 0) return Math.max(...deadlines);
+  }
+  return githubRateLimitResetAt((error as { cause?: unknown }).cause, now, depth + 1);
 }
 
 /**
@@ -106,13 +136,13 @@ async function requestText(
     return checkedResponse({
       status: target.status,
       body: await read(target),
-      retryAfterMs: retryAfterHeaderMs(target.headers.get("retry-after")),
+      ...limitsOf(target),
     });
   }
   return checkedResponse({
     status: response.status,
     body: await read(response),
-    retryAfterMs: retryAfterHeaderMs(response.headers.get("retry-after")),
+    ...limitsOf(response),
   });
 }
 

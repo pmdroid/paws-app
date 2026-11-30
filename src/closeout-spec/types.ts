@@ -247,8 +247,7 @@ export type PolicyDocument = {
 export type PolicyFile = {
   /**
    * Repository-root-relative path of a policy file or a regular file under a
-   * referenced skill directory. For a global policy these paths are relative
-   * to the home directory. Sorted by UTF-16 code unit in the identity document.
+   * referenced skill directory. Sorted by UTF-16 code unit in the identity document.
    */
   path: string;
   sha256: string;
@@ -259,16 +258,14 @@ export type PolicyFile = {
  *
  * - `repo`: `.agents/closeout.yaml` on `refs/heads/main` of the remote `origin`.
  *   The work tree and the local `main` ref are not policy sources.
- * - `global`: that commit has no entry file, so `~/.agents/closeout.yaml` was
- *   read. Imports and skills resolve from the home directory. Commands still
- *   run in the candidate repository. The decision warning code is `global-policy`.
- * - `none`: the remote entry and the global file are both absent. There are
+ * - `local`: the entry file under a configured local policy root.
+ * - `none`: that commit has no entry file. There are
  *   no requirements. `validate` succeeds. A decision is `blocked` with message
  *   `no closeout policy`.
  *
  * A file that exists and fails to load is not `none`. Acceptance is `blocked`.
  */
-export type PolicySource = "repo" | "global" | "local" | "none";
+export type PolicySource = "repo" | "local" | "none";
 
 export type RerunCiMode = "all" | "failed";
 
@@ -450,11 +447,11 @@ export type ResolvedPolicyPresent = {
    * outside the candidate checkout and runs them. Not digested again: `files` has their hashes.
    */
   probeFiles?: ReadonlyMap<string, Uint8Array>;
-  source: "repo" | "global" | "local";
+  source: "repo" | "local";
   digest: string;
   /**
    * Entry that was read, stored on the decision as `policy.path`.
-   * `repo` is `.agents/closeout.yaml`. `global` is `~/.agents/closeout.yaml`.
+   * `repo` is `.agents/closeout.yaml`. `local` is the entry under the local policy root.
    */
   entryPath: string;
   /** In file order. Empty when the entry omits `setup`. */
@@ -472,7 +469,7 @@ export type ResolvedPolicyPresent = {
   files: PolicyFile[];
 };
 
-/** Both the remote entry and the global file are absent. Arrays are empty. */
+/** The remote entry is absent. Arrays are empty. */
 export type ResolvedPolicyAbsent = {
   source: "none";
   digest: null;
@@ -512,10 +509,9 @@ export type PolicyLoadResult =
       ok: false;
       /**
        * `repo` when `origin` `refs/heads/main` cannot be read or its entry fails.
-       * The global file is not a substitute for an unreadable remote.
-       * `global` when the home file exists and fails.
+       * `local` when the local policy root is missing or its entry fails.
        */
-      source: "repo" | "global" | "local";
+      source: "repo" | "local";
       message: string;
       main?: string;
     };
@@ -610,6 +606,8 @@ export type CiCheckConclusion = { name: string; conclusion: string; url: string 
 
 /** A command check whose result Closeout takes from green CI instead of running it. */
 export type CiResult = CiProvenance & { id: string };
+
+export type CiSource = CiResult | { id: string; later: () => Promise<CiResult | null> };
 
 export type CarriedPass = { id: string; head: string };
 

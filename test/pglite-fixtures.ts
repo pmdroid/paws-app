@@ -1,5 +1,6 @@
-import { describe } from "bun:test";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
+import { and, asc, eq, is, sql } from "drizzle-orm";
+import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import {
   bindAgentAccount,
   createAgentAccount,
@@ -7,6 +8,7 @@ import {
   latestModelCatalogSteps,
   recordRunnerAccountCapability,
   saveAgentModelCatalog,
+  pgSchema,
   type Db,
   type Q,
 } from "../src/db";
@@ -21,6 +23,27 @@ export type PgliteTestDb = { db: Db; close(): Promise<void> };
 
 export function describePglite(suite: (open: () => Promise<PgliteTestDb>) => void): void {
   describe("pglite", () => suite(() => tempStore()));
+}
+
+const CREATE_EMPTY_TABLES = sql`CREATE FUNCTION empty_test_tables() RETURNS void LANGUAGE plpgsql AS $$ BEGIN ${sql.join(
+  Object.values(pgSchema)
+    .filter((value) => is(value, PgTable))
+    .map((table) => sql`DELETE FROM ${sql.identifier(getTableConfig(table).name)};`),
+  sql` `,
+)} END $$`;
+
+export function describeSharedPglite(suite: (db: () => Db) => void): void {
+  describe("pglite", () => {
+    let store: PgliteTestDb | undefined;
+    beforeAll(async () => {
+      store = await tempStore();
+      await withoutForeignKeys(store.db);
+      await rows(store.db, CREATE_EMPTY_TABLES);
+    });
+    afterAll(() => store?.close());
+    beforeEach(() => rows(store!.db, sql`SELECT empty_test_tables()`));
+    suite(() => store!.db);
+  });
 }
 
 export function* insertWorkItemSteps(q: Q, id: string, now = 0) {

@@ -17,7 +17,6 @@ import {
   putWorkspaceUser,
   syncSteps,
   type Db,
-  type PgDb,
 } from "../src/db";
 import { createFakeGitHub } from "../src/github";
 import {
@@ -42,6 +41,7 @@ import {
 import { emptyReview, githubClient, repoLayout } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -274,7 +274,7 @@ function signed(body: Record<string, unknown>, delivery: string): Request {
 /** One online runner owned by `ownerId`, with both agents signed in. */
 type Rows = Record<string, unknown>[];
 const rows = async (db: Db, query: SQL) => {
-  const result = (await (db as PgDb).orm.execute(query)) as Rows | { rows: Rows };
+  const result = (await db.orm.execute(query)) as Rows | { rows: Rows };
   return Array.isArray(result) ? result : result.rows;
 };
 
@@ -445,15 +445,18 @@ async function firstDelegation(
       if ((await outbox.tick()).length === 0 && !(await delivering())) return;
     }
   };
+  const runDue = async () => {
+    for (;;) {
+      await drain();
+      if ((await jobs.tick()) === null) return;
+    }
+  };
   /** Runs every due job and outbox row, then lets `minutes` of fake time pass with nothing due. */
   const settle = async (minutes = 1) => {
     for (let minute = 0; minute < minutes; minute++) {
       // Runners heartbeat on their own; that is a database write, not a Linear request.
       await rows(db, sql`UPDATE runner SET last_seen_at=${clock.now()}`);
-      for (;;) {
-        await drain();
-        if ((await jobs.tick()) === null) break;
-      }
+      await runDue();
       clock.advance(60_000);
       await Bun.sleep(1);
     }
@@ -552,11 +555,23 @@ async function firstDelegation(
       ),
       clock.now(),
     );
-    const deadline = Date.now() + 20_000;
-    while (!["merged", "failed", "cancelled"].includes((await state()) ?? "")) {
-      if (Date.now() > deadline) throw new Error(`The task is stuck in ${await state()}`);
-      await settle();
-    }
+    await waitFor(
+      async () => {
+        await runDue();
+        return ["merged", "failed", "cancelled"].includes((await state()) ?? "");
+      },
+      {
+        timeoutMs: 20_000,
+        what: "the task to finish without fake time passing",
+        observe: async () => ({
+          state: await state(),
+          jobs: await rows(
+            db,
+            sql`SELECT queue, status, run_at - ${clock.now()} AS due_in FROM job WHERE status IN ('pending','running')`,
+          ),
+        }),
+      },
+    );
     await drain();
     return {
       server,
@@ -592,7 +607,10 @@ test("a first delegation from an unknown user stays within 32 Linear requests, a
   expect(result.phases.waitingForSignIn, operations).toBe(0);
   expect(result.phases.waitingForRunner, operations).toBe(0);
   // 30 plus the new run's read of its Implementer and Reviewer labels and its turn summary.
-  expect(result.server.total, JSON.stringify(result.phases)).toBeLessThanOrEqual(32);
+  expect(
+    result.server.total,
+    `${JSON.stringify(result.phases)}\n${operations}`,
+  ).toBeLessThanOrEqual(32);
   // The hold: the session, issue, epic and membership, the access check's issue read, the first
   // activity and the one sign-in action. The resume reuses the stored snapshot and re-reads only
   // the issue and the membership, then says once that Nova has no runner.

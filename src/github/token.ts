@@ -1,5 +1,6 @@
 import { isTransient } from "../core";
 import type { GitHubApp, InstallationToken, MintTokenInput } from "./app";
+import { rememberInstallationToken } from "./call-metrics";
 import { signAppJwt } from "./jwt";
 import {
   ACTIONS_RERUN_PERMISSIONS,
@@ -33,7 +34,8 @@ const OPTIONAL_PERMISSIONS: Record<string, string>[] = [
   { statuses: "read" },
   {},
 ];
-const grantedOptional = new Map<string, Record<string, string>>();
+const GRANTED_OPTIONAL_TTL_MS = 60 * 60 * 1000;
+const grantedOptional = new Map<string, { optional: Record<string, string>; at: number }>();
 
 export type TokenAccess = "read" | "write" | "agent_read" | "actions_write";
 
@@ -75,16 +77,25 @@ export async function mintInstallationToken(input: {
   else if (input.access === "agent_read") response = await request(AGENT_READ_PERMISSIONS);
   else if (input.access === "actions_write") response = await request(ACTIONS_RERUN_PERMISSIONS);
   else {
-    const known = grantedOptional.get(input.installationId);
-    for (const optional of known ? [known] : OPTIONAL_PERMISSIONS) {
+    const cached = grantedOptional.get(input.installationId);
+    const known =
+      cached && now.getTime() - cached.at < GRANTED_OPTIONAL_TTL_MS ? cached.optional : undefined;
+    const candidates = known
+      ? [known, ...OPTIONAL_PERMISSIONS.slice(OPTIONAL_PERMISSIONS.indexOf(known) + 1)]
+      : OPTIONAL_PERMISSIONS;
+    const probedAt = known && cached ? cached.at : now.getTime();
+    for (const optional of candidates) {
       response = await request({ ...INSTALLATION_PERMISSIONS, ...optional });
-      if (response.status === 201) grantedOptional.set(input.installationId, optional);
+      if (response.status === 201)
+        grantedOptional.set(input.installationId, { optional, at: probedAt });
       if (response.status !== 422 && response.status !== 403) break;
     }
-    if (known && response.status !== 201) grantedOptional.delete(input.installationId);
+    if (response.status !== 201) grantedOptional.delete(input.installationId);
   }
   if (response.status !== 201) throw mintFailure(response);
-  return assertScopedToken(response.body, input.owner, input.repo, now, input.access);
+  const minted = assertScopedToken(response.body, input.owner, input.repo, now, input.access);
+  rememberInstallationToken(minted.token, input.installationId, minted.expiresAt.getTime());
+  return minted;
 }
 
 function mintFailure(response: GitHubResponse): GitHubTokenError {

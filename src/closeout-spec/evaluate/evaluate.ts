@@ -341,6 +341,7 @@ function retryTally(
   const failedHeads = new Set<string>();
   const repeatHeads = new Map<string, Set<string>>();
   const tally: RetryTally = { retry, failed: 0, repeats: new Map(), latest: new Set() };
+  let latestAttempt: number | undefined;
   for (const record of records) {
     if (record.itemId !== item.id || record.policyDigest !== digest) continue;
     if (retry.scope === "task") {
@@ -367,12 +368,19 @@ function retryTally(
           heads.add(record.head);
           repeatHeads.set(key, heads);
         }
-        tally.latest = keys;
+        if (
+          record.head === request.head &&
+          (latestAttempt === undefined || record.attempt > latestAttempt)
+        ) {
+          tally.latest = keys;
+          latestAttempt = record.attempt;
+        }
       }
     }
   }
   tally.failed = failedHeads.size;
   for (const [key, heads] of repeatHeads) tally.repeats.set(key, heads.size);
+  if (latestAttempt === undefined) tally.latest = new Set(repeatHeads.keys());
   return tally;
 }
 
@@ -415,7 +423,7 @@ export function retryBlock(
  * the evidence cannot be counted.
  */
 export function attemptsLeft(
-  item: ResolvedItem,
+  item: Judged,
   retry: RetryPolicy | undefined,
   digest: string,
   records: readonly EvidenceRecord[],
@@ -601,6 +609,8 @@ function judgeCommand(
     return row(item, "invalid", "command evidence does not match the policy argv", attempt);
   }
   const judged = applyExec(item, record.exec, allowDirty, attempt);
+  if (judged.state !== "passed" && record.ci)
+    return row(item, judged.state, ciMessage(record.ci), attempt);
   if (judged.state !== "passed") return judged;
   if (record.ci) return row(item, "passed", ciMessage(record.ci), attempt);
   if (record.turn) return row(item, "passed", turnMessage(record.turn.at), attempt);

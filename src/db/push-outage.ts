@@ -45,11 +45,6 @@ export function* listPushOutagesSteps(q: Q): Steps<PushOutage[]> {
   );
 }
 
-/** Every repository in a push outage, the oldest outage first. */
-export async function listPushOutages(store: Db): Promise<PushOutage[]> {
-  return store.run((q) => listPushOutagesSteps(q));
-}
-
 type PushOutageRefusal = {
   repository: string;
   error: string;
@@ -109,15 +104,6 @@ export function* takePushOutageProbeSteps(q: Q, repository: string, jobId: numbe
   );
 }
 
-/** Makes `jobId` the probe of the outage, as when the probe's item stopped. */
-export async function takePushOutageProbe(
-  store: Db,
-  repository: string,
-  jobId: number,
-): Promise<void> {
-  await store.run((q) => takePushOutageProbeSteps(q, repository, jobId));
-}
-
 export function* setPushOutageQuestionSteps(q: Q, repository: string, questionId: string | null) {
   const { pushOutage } = q.t;
   yield* q.exec(
@@ -125,24 +111,11 @@ export function* setPushOutageQuestionSteps(q: Q, repository: string, questionId
   );
 }
 
-export async function setPushOutageQuestion(
-  store: Db,
-  repository: string,
-  questionId: string | null,
-): Promise<void> {
-  await store.run((q) => setPushOutageQuestionSteps(q, repository, questionId));
-}
-
 export function* endPushOutageSteps(q: Q, repository: string): Steps<PushOutage | null> {
   const { pushOutage } = q.t;
   const current = yield* getPushOutageSteps(q, repository);
   if (current) yield* q.exec(q.orm.delete(pushOutage).where(eq(pushOutage.repository, repository)));
   return current;
-}
-
-/** Ends the outage. Returns the row it removed, or null when there was none. */
-export async function endPushOutage(store: Db, repository: string): Promise<PushOutage | null> {
-  return store.run((q) => endPushOutageSteps(q, repository));
 }
 
 /** Merge jobs parked on the outage run by `now`, when the outage ends. */
@@ -156,16 +129,8 @@ export function* releasePushOutageJobsSteps(q: Q, repository: string, now: numbe
         and(
           eq(job.queue, JOB_KIND.merge),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "pushOutage"), repository),
+          eq(jsonField(job.payload, "pushOutage"), repository),
         ),
       ),
   );
-}
-
-export async function releasePushOutageJobs(
-  store: Db,
-  repository: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => releasePushOutageJobsSteps(q, repository, now));
 }

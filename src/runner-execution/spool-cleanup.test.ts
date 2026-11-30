@@ -86,3 +86,37 @@ test.skipIf(!nonRootLinux)("removing a finished job takes its blob pack with it"
   removeRunnerJob(spool, UNKNOWN);
   expect(() => removeRunnerJob(spool, "../escape")).toThrow();
 });
+
+test.skipIf(!nonRootLinux)(
+  "the startup sweep removes agent logs of unknown executions older than 24 hours",
+  async () => {
+    const spool = spoolRoot();
+    const logs = join(spool.root, "..", "agent");
+    mkdirSync(logs);
+    const log = (name: string, ageHours: number) => {
+      const path = join(logs, name);
+      writeFileSync(path, "worker output\n");
+      const at = new Date(NOW - ageHours * HOUR);
+      utimesSync(path, at, at);
+      return path;
+    };
+    const orphan = log(`${UNKNOWN}.log`, 25);
+    const running = log(`${HELD}.log`, 25);
+    const recent = log(`${RECENT}.log`, 1);
+    const env = log(`${UNKNOWN}.env`, 25);
+    const foreign = log("not-an-execution.log", 25);
+    await createRunnerSpoolCleaner({
+      spool,
+      agentLogs: logs,
+      holds: () => new Set([HELD]),
+      now: () => NOW,
+    }).sweep();
+    expect(existsSync(orphan)).toBe(false);
+    expect([running, recent, env, foreign].map((path) => existsSync(path))).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+  },
+);

@@ -557,7 +557,6 @@ async function startScenario(input: {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const enrollment = { name: "fixture", csr: (await createRunnerKey(join(root, "client"))).csr };
@@ -571,7 +570,6 @@ async function startScenario(input: {
     ).token,
   });
   await exec(sql`UPDATE runner SET status='active' WHERE id=${runnerId}`);
-  await exec(sql`INSERT INTO runner_policy(runner_id) VALUES(${runnerId})`);
   await exec(
     sql`INSERT INTO runner_host_status(runner_id,runner_version,reported_at) VALUES(${runnerId},${CURRENT_RUNNER_RELEASE},${now})`,
   );

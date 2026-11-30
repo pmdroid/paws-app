@@ -1,6 +1,5 @@
 import { cancelOpenJobs } from "./jobs";
 import { describe, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
 import { sql } from "drizzle-orm";
 import { FakeClock, systemClock } from "../core";
 import { activeHostOperations, sampleHostOperations } from "../host-operation";
@@ -301,6 +300,31 @@ test("an idle loop claims once per ceiling and sleeps until the earliest run_at"
   await close();
 });
 
+test("a job enqueued through another handle on the same database wakes an idle loop", async () => {
+  const { db, close } = await tempStore();
+  const orm = new Proxy(db.orm, {
+    get: (target, key) => (key === "$client" ? {} : Reflect.get(target, key, target)),
+  });
+  const unlistened: Db = { ...db, orm };
+  const loop = new JobLoop({ ...unlistened }, systemClock, { pollMs: 60_000 });
+  let started = false;
+  loop.register("work", () => {
+    started = true;
+  });
+  let sleeping = false;
+  const controller = new AbortController();
+  const running = loop.run(controller.signal, (_ms, signal) => {
+    sleeping = true;
+    return new Promise((resolve) => signal?.addEventListener("abort", () => resolve()));
+  });
+  await waitFor(() => sleeping, { what: "the loop to sleep" });
+  await enqueueJob(unlistened, { queue: "work", now: Date.now() });
+  await waitFor(() => started, { what: "the enqueued job to start" });
+  controller.abort();
+  await running;
+  await close();
+});
+
 test("a job enqueued after the loop read its next run time wakes it before the poll", async () => {
   const { db, close } = await tempStore();
   let armed = true;
@@ -326,7 +350,7 @@ test("a job enqueued after the loop read its next run time wakes it before the p
       return result;
     },
   } as Db;
-  const loop = new JobLoop(db, systemClock, { pollMs: 60_000, store });
+  const loop = new JobLoop(store, systemClock, { pollMs: 60_000 });
   let started = false;
   loop.register("work", () => {
     started = true;
@@ -344,11 +368,11 @@ test("a job enqueued after the loop read its next run time wakes it before the p
   await close();
 });
 
-test("the job loop backstop is 10 s on Postgres and 1 s on SQLite", async () => {
+test("the job loop backstop is 10 s with LISTEN and 1 s without it", async () => {
   const { db, close } = await tempStore();
   expect(jobIdleClaimMs(db)).toBe(10_000);
-  const sqlite = { orm: { $client: new Database(":memory:") } } as unknown as Db;
-  expect(jobIdleClaimMs(sqlite)).toBe(1_000);
+  const unlistened = { orm: { $client: {} } } as unknown as Db;
+  expect(jobIdleClaimMs(unlistened)).toBe(1_000);
   await close();
 });
 

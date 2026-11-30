@@ -1,5 +1,4 @@
 import type { CloseoutCommandPort } from "../closeout-spec";
-import type { FixRunner } from "./fixer";
 import { decideCloseoutGate, runCloseoutGate, type GateInput } from "./run";
 import type { CodexReviewer } from "./reviewer";
 import type { CandidateIdentity, CloseoutMirror, GateResult } from "./types";
@@ -43,15 +42,11 @@ export type CloseoutGateOptions = {
   /** Implementer identity. The Codex hook must use a different session and model. */
   candidate: CandidateIdentity;
   reviewer: CodexReviewer;
-  fixer: FixRunner;
-  /** Home for `~/.agents/closeout.yaml` when origin/main has no entry. */
-  home?: string;
   policyRoot?: string;
   /** `~/.paws` for the detached command worktree. */
   pawsHome?: string;
   reportDir?: string;
   recorder?: GateInput["recorder"];
-  maxFixAttempts?: number;
   reviewRetryDelaysMs?: readonly number[];
   retryBaseline?: readonly string[];
   bypasses?: GateInput["bypasses"];
@@ -67,8 +62,8 @@ export type CloseoutGateOptions = {
 };
 
 /**
- * Real gate. `run` owns the fix loop (at most two fixes). `attempt` on the
- * input is the caller's 1-based try and is recorded; it does not reset the loop.
+ * Real gate. `run` evaluates once; a rejection is the host's to restart. `attempt` on the
+ * input is the caller's 1-based try and is recorded.
  */
 export function createCloseoutGate(options: CloseoutGateOptions): CloseoutGate {
   const evaluate =
@@ -91,13 +86,10 @@ export function createCloseoutGate(options: CloseoutGateOptions): CloseoutGate {
         head: input.headSha,
         candidate: options.candidate,
         reviewer: options.reviewer,
-        fixer: options.fixer,
-        ...(options.home !== undefined ? { home: options.home } : {}),
         ...(options.policyRoot !== undefined ? { policyRoot: options.policyRoot } : {}),
         ...(options.pawsHome !== undefined ? { pawsHome: options.pawsHome } : {}),
         ...(options.reportDir ? { reportDir: options.reportDir } : {}),
         ...(options.recorder ? { recorder: options.recorder } : {}),
-        ...(options.maxFixAttempts !== undefined ? { maxFixAttempts: options.maxFixAttempts } : {}),
         ...(options.reviewRetryDelaysMs !== undefined
           ? { reviewRetryDelaysMs: options.reviewRetryDelaysMs }
           : {}),

@@ -48,7 +48,6 @@ export type {
   CheckpointPhase,
   Delegation,
   DelegationId,
-  ItemId,
   Run,
   RunId,
   RunKind,
@@ -101,7 +100,6 @@ export {
   awakeCategory,
   countsAwakeTime,
   type AwakeCategory,
-  isInFlightItemState,
   type StartupDecision,
 } from "./recovery";
 export { handoffNote } from "./handoff";
@@ -146,6 +144,7 @@ export {
 } from "./user-facing-error";
 export {
   AgentHungError,
+  RemoteRunTimedOut,
   HANG_ASK_AFTER,
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
@@ -222,15 +221,15 @@ export {
   previewBriefValues,
   renderBriefTemplate,
   renderWorkContext,
-  type BriefValues,
 } from "./brief-template";
 export { renderWorkBrief } from "./render-brief";
 
 export {
-  OUT_OF_MEMORY_MOVE,
   OUT_OF_MEMORY_REASON,
   OUT_OF_MEMORY_RETRY,
   OUT_OF_MEMORY_STOP,
+  RUNNER_MOVE,
+  RUNNER_OVERLOADED_REASON,
 } from "./out-of-memory";
 export {
   quotaSignal,
@@ -239,3 +238,4 @@ export {
   usageLimitNotice,
   type QuotaSignal,
 } from "./quota";
+export { ULID_PATTERN, ulid } from "./ulid";

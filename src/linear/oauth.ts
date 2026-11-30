@@ -1,6 +1,7 @@
 import { LinearHttpError } from "./graphql";
 import {
   clearCredentialRefreshSteps,
+  CredentialUnusableError,
   importCredentialFile,
   readCredentialSteps,
   refreshCredential,
@@ -95,11 +96,17 @@ export function readLinearEnv(source: EnvSource): LinearEnv {
   };
 }
 
+export type LinearClientRead = () => Promise<{
+  clientId: string | null;
+  clientSecret: string | null;
+}>;
+
 export async function createLinearAuth(options: {
   db: Db;
   secretsDir: string;
   clientId: string | null;
   clientSecret: string | null;
+  client?: LinearClientRead;
   bootstrapAccessToken?: string | null;
   bootstrapRefreshToken?: string | null;
   isAuthorized?: () => Promise<boolean>;
@@ -153,14 +160,14 @@ export async function createLinearAuth(options: {
       signal: AbortSignal,
     ): Promise<StoredLinearToken> => {
       await assertAuthorized();
+      const { clientId, clientSecret } = (await options.client?.()) ?? options;
       const saved = await refreshLinearToken({
         refreshToken: token.refreshToken!,
-        clientId: options.clientId,
-        clientSecret: options.clientSecret,
+        clientId,
+        clientSecret,
         fetch: (url, init) => fetchImpl(url, { ...init, signal }),
         now: now(),
       });
-      await assertAuthorized();
       if (saved.refreshToken === null)
         throw new Error("Linear refresh response has no refresh token");
       return saved;
@@ -172,6 +179,7 @@ export async function createLinearAuth(options: {
       write: (q, token) => writeStoredTokenSteps(q, secretsDir, token),
       refresh: rotate,
     }).catch((error: unknown) => {
+      if (!refreshRefused(error)) throw error;
       throw new LinearReconnectError(error instanceof Error ? error.message : String(error), {
         cause: error,
       });
@@ -221,6 +229,16 @@ export class LinearReconnectError extends Error {}
 export function linearNeedsReconnect(error: unknown): boolean {
   for (let current = error; current instanceof Error; current = current.cause)
     if (current instanceof LinearReconnectError) return true;
+  return false;
+}
+
+function refreshRefused(error: unknown): boolean {
+  for (let current = error; current instanceof Error; current = current.cause)
+    if (
+      current instanceof CredentialUnusableError ||
+      (current instanceof LinearHttpError && (current.status === 400 || current.status === 401))
+    )
+      return true;
   return false;
 }
 

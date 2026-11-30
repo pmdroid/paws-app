@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   clearDelegationDependencyScopesSteps,
@@ -23,18 +23,7 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import {
-  describePglite,
-  json,
-  seed,
-  withoutForeignKeys,
-  type PgliteTestDb,
-} from "./pglite-fixtures";
-
-const open: PgliteTestDb[] = [];
-afterEach(async () => {
-  for (const handle of open.splice(0)) await handle.close();
-});
+import { describeSharedPglite, json, seed } from "./pglite-fixtures";
 
 function item(q: Q, id: string, values: Partial<typeof q.t.workItem.$inferInsert> = {}) {
   return q.orm.insert(q.t.workItem).values({
@@ -62,36 +51,35 @@ function dependencySnapshot(q: Q, db: Db, itemId: string) {
   });
 }
 
-async function connected(connect: () => Promise<PgliteTestDb>): Promise<Db> {
-  const handle = await connect();
-  open.push(handle);
-  await withoutForeignKeys(handle.db);
-  await seed(
-    handle.db,
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "acme", linearOrganizationId: "org", name: "Acme", createdAt: 0 }),
-    (q) =>
-      q.orm.insert(q.t.linearSession).values({
-        sessionId: "s1",
-        organizationId: "org",
-        teamId: "team",
-        appUserId: "app",
-        oauthClientId: "client",
-        creatorId: "creator",
-        generation: 3,
-        createdAt: 0,
-      }),
-  );
-  return handle.db;
-}
+const SESSION = {
+  sessionId: "s1",
+  organizationId: "org",
+  teamId: "team",
+  appUserId: "app",
+  oauthClientId: "client",
+  creatorId: "creator",
+  generation: 3,
+  createdAt: 0,
+};
+
+let db: Db;
 
 const targets = (rows: { itemId: string }[]) => rows.map((row) => row.itemId).sort();
 
-describePglite((connect) => {
+describeSharedPglite((store) => {
+  beforeEach(async () => {
+    db = store();
+    await seed(
+      db,
+      (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "acme", linearOrganizationId: "org", name: "Acme", createdAt: 0 }),
+      (q) => q.orm.insert(q.t.linearSession).values(SESSION),
+    );
+  });
+
   test("requests and effects list only the delegation's items", async () => {
-    const db = await connected(connect);
     await seed(
       db,
       (q) => item(q, "b"),
@@ -116,7 +104,6 @@ describePglite((connect) => {
   });
 
   test("a request from another workspace is refused and a matching one replaces the token", async () => {
-    const db = await connected(connect);
     await seed(db, (q) => item(q, "a"));
     await db.run((q) => requestItemReconciliationSteps(q, "a", "acme", "first"));
     expect(await db.run((q) => requestItemReconciliationSteps(q, "a", "other", "no"))).toBe(false);
@@ -129,7 +116,6 @@ describePglite((connect) => {
   });
 
   test("requests and effects are deleted only by their exact token", async () => {
-    const db = await connected(connect);
     await seed(db, (q) => item(q, "a"));
     const effect = { itemId: "a", kind: "removed", token: "e" };
     await db.run(function* (q) {
@@ -150,7 +136,6 @@ describePglite((connect) => {
   });
 
   test("the identity reads the session and prefers the owner as actor", async () => {
-    const db = await connected(connect);
     await seed(
       db,
       (q) =>
@@ -181,7 +166,6 @@ describePglite((connect) => {
   });
 
   test("the identity is null for another workspace, a stopped session or finished work", async () => {
-    const db = await connected(connect);
     await seed(db, (q) => item(q, "a"));
     const read = (workspaceId: string) =>
       db.run((q) => readReconciliationIdentitySteps(q, "a", workspaceId));
@@ -204,7 +188,6 @@ describePglite((connect) => {
   });
 
   test("items come in id order with their specification and brief text", async () => {
-    const db = await connected(connect);
     await seed(
       db,
       (q) => item(q, "b", { brief: json(db, { goal: "b" }) as string }),
@@ -222,7 +205,6 @@ describePglite((connect) => {
   });
 
   test("a specification counts a revision only when its hash changes", async () => {
-    const db = await connected(connect);
     await seed(db, (q) => item(q, "a"));
     const spec = async () => (await db.run((q) => listReconciliationItemsSteps(q, "d1")))[0];
     await db.run((q) => saveItemSpecificationSteps(q, "a", "one"));
@@ -237,7 +219,6 @@ describePglite((connect) => {
   });
 
   test("an item without a specification is recorded absent with the given hash", async () => {
-    const db = await connected(connect);
     await seed(db, (q) => item(q, "a"));
     await db.run((q) => markItemSpecificationAbsentSteps(q, "a", "hash"));
     expect((await db.run((q) => listReconciliationItemsSteps(q, "d1")))[0]).toMatchObject({
@@ -248,7 +229,6 @@ describePglite((connect) => {
   });
 
   test("updating a reconciled item changes its brief, title, identifier and position", async () => {
-    const db = await connected(connect);
     await seed(db, (q) => item(q, "a"));
     await db.run((q) =>
       updateReconciledWorkItemSteps(q, "a", {
@@ -276,7 +256,6 @@ describePglite((connect) => {
   });
 
   test("clearing dependency scopes touches only the delegation's snapshots", async () => {
-    const db = await connected(connect);
     await seed(
       db,
       (q) => item(q, "a"),
@@ -303,7 +282,6 @@ describePglite((connect) => {
   });
 
   test("a delegation is open while any item is unfinished", async () => {
-    const db = await connected(connect);
     await seed(
       db,
       (q) => item(q, "a", { state: "merged" }),
@@ -315,7 +293,6 @@ describePglite((connect) => {
   });
 
   test("changes are counted per delegation and kept apart from what was reconciled", async () => {
-    const db = await connected(connect);
     await seed(db, (q) => item(q, "a"));
     const changes = () => db.run((q) => delegationReconciliationChangesSteps(q, "d1"));
     expect(await changes()).toBe(0);
@@ -332,7 +309,6 @@ describePglite((connect) => {
   });
 
   test("an item is due when never reconciled, changed since, or past the cutoff", async () => {
-    const db = await connected(connect);
     await seed(db, (q) => item(q, "a"));
     const due = (cutoff: number) => db.run((q) => itemReconciliationDueSteps(q, "a", cutoff));
     expect(await due(0)).toBe(true);
@@ -345,7 +321,6 @@ describePglite((connect) => {
   });
 
   test("targets are open items with a live session in a known workspace", async () => {
-    const db = await connected(connect);
     await seed(
       db,
       (q) => item(q, "a"),
@@ -366,7 +341,6 @@ describePglite((connect) => {
   });
 
   test("an issue selects its own delegation, its parent and the delegations it blocks", async () => {
-    const db = await connected(connect);
     await seed(
       db,
       (q) => item(q, "hit"),
@@ -398,7 +372,6 @@ describePglite((connect) => {
   });
 
   test("a removed blocked item's delegation is not selected by its blocker", async () => {
-    const db = await connected(connect);
     await seed(
       db,
       (q) => item(q, "blocked"),
@@ -419,7 +392,6 @@ describePglite((connect) => {
   });
 
   test("relation items narrow by scope and need a snapshot", async () => {
-    const db = await connected(connect);
     await seed(
       db,
       (q) => item(q, "b-held"),

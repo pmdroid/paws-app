@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -482,6 +483,66 @@ test("an agent error keeps provider credentials out of the failure reason", asyn
   expect(reason).not.toContain("sk-abcdefghij");
   expect(reason).not.toContain(key);
   expect(reason).not.toContain("abc.def");
+});
+
+async function thrownTurn(fail: (outputDirectory: string) => Error) {
+  const root = mkdtempSync(join(tmpdir(), "paws-worker-thrown-"));
+  const key = "account-key-0123456789";
+  const workRoot = join(root, "work");
+  const outputDirectory = join(root, "output");
+  const home = join(root, "home");
+  for (const path of [join(workRoot, executionId), outputDirectory, home])
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+  chmodSync(join(workRoot, executionId), 0o770);
+  const accountHome = signInRunnerAccount(home, "claude");
+  mkdirSync(join(accountHome, ".paws"), { recursive: true });
+  writeFileSync(
+    join(accountHome, ".paws", "api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "codex", key }),
+  );
+  const outcome = executeRunnerCommand({
+    job: { executionId, command: command("answer") },
+    outputDirectory,
+    workRoot,
+    home,
+    resultsGid: process.getgid!(),
+    async runAgent() {
+      throw fail(outputDirectory);
+    },
+  }).then(
+    (result) => ({ result }),
+    (error: unknown) => ({ error }),
+  );
+  return { root, key, outputDirectory, outcome: await outcome };
+}
+
+test("a thrown worker failure keeps provider credentials out of result.json", async () => {
+  const thrown = await thrownTurn(
+    () =>
+      new Error(
+        "Candidate attribution rejected: unexpected Co-authored-by: account-key-0123456789",
+      ),
+  );
+  try {
+    const written = readFileSync(join(thrown.outputDirectory, "result.json"), "utf8");
+    expect(written).toContain("Run failed during agent: Commit attribution rejected.");
+    expect(written).not.toContain(thrown.key);
+  } finally {
+    rmSync(thrown.root, { recursive: true, force: true });
+  }
+});
+
+test("a thrown worker failure that cannot write result.json leaves no staging file", async () => {
+  const thrown = await thrownTurn((outputDirectory) => {
+    mkdirSync(join(outputDirectory, "result.json", "taken"), { recursive: true });
+    return new Error("agent crashed");
+  });
+  try {
+    expect(thrown.outcome).toHaveProperty("error");
+    expect(readdirSync(thrown.outputDirectory).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  } finally {
+    rmSync(thrown.root, { recursive: true, force: true });
+  }
 });
 
 test("a recognised provider failure keeps the agent's own message beside its cause", async () => {

@@ -67,6 +67,23 @@ export function* onlineMemberRunnersSteps(q: Q, seenAfter: number) {
   );
 }
 
+export function* runnerLoadSteps(
+  q: Q,
+  runnerId: string,
+): Steps<{ name: string; load1: number; cpuCount: number } | null> {
+  const { runner, runnerHostStatus: host } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ name: runner.name, load1: host.load1, cpuCount: host.cpuCount })
+      .from(runner)
+      .innerJoin(host, eq(host.runnerId, runner.id))
+      .where(eq(runner.id, runnerId)),
+  );
+  return row && row.load1 !== null && row.cpuCount !== null
+    ? { name: row.name, load1: row.load1, cpuCount: row.cpuCount }
+    : null;
+}
+
 export function* largerRunnerIdsSteps(q: Q, runnerId: string): Steps<string[] | null> {
   const { runner, runnerHostStatus: host } = q.t;
   const memory = yield* q.one(
@@ -130,7 +147,7 @@ export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: 
       .select({
         runnerId: w.runnerId,
         workspaceId: w.workspaceId,
-        envelope: jsonText(q, c.envelope),
+        envelope: jsonText(c.envelope),
         cursor: w.consumedSequence,
         generation: w.generation,
       })
@@ -244,8 +261,8 @@ export function* lastRunResultSteps(q: Q, itemId: string) {
       .select({
         runnerId: command.runnerId,
         runId: result.runId,
-        envelope: jsonText(q, command.envelope),
-        payload: jsonText(q, result.payload),
+        envelope: jsonText(command.envelope),
+        payload: jsonText(result.payload),
       })
       .from(result)
       .innerJoin(command, eq(command.id, result.commandId))

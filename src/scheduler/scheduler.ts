@@ -43,6 +43,9 @@ import {
   saveItemHoldsSteps,
   saveQueuePositionsSteps,
   savePinnedSlotsSteps,
+  pinnedHoldsSteps,
+  runnerSlotMoveSteps,
+  saveRunnerSlotMoveSteps,
   type Db,
   noRunnerOffersLine,
   quotaCooldownLine,
@@ -54,6 +57,7 @@ import {
   type ReadinessInputs,
   type RunnerHostRefusal,
   type PinnedSlot,
+  type RunnerSlotMove,
   type JobLoop,
   type Q,
   type Steps,
@@ -73,6 +77,8 @@ import {
 const TICK = JOB_KIND.schedulerTick;
 const RUNNER_SEEN_MS = 60_000;
 const CLOSEOUT_SLOT_WAIT_MS = 30 * 60_000;
+const SLOT_MOVE_WAIT_MS = 30 * 60_000;
+const SLOT_MOVE_EVERY_MS = 60 * 60_000;
 const SKIP_JOURNAL_MS = 60 * 60_000;
 const skipJournaled = new WeakMap<Db, Map<string, number>>();
 type Item = SchedulerItem;
@@ -310,6 +316,7 @@ type TaskSlots = {
   total: number;
   busy: number;
   open: Map<string, number>;
+  capacity: Map<string, number>;
   fix: Map<string, number>;
   openExcluding: (runId: string) => Map<string, number>;
 };
@@ -341,6 +348,7 @@ function* taskSlots(q: Q, now: number): Steps<TaskSlots | null> {
     total,
     busy: total - [...open.values()].reduce((sum, free) => sum + free, 0),
     open,
+    capacity: new Map(runners.map(({ id }) => [id, fleet.get(id)!.capacity])),
     fix: new Map(runners.map((runner) => [runner.id, runner.fixSlots])),
     openExcluding,
   };
@@ -817,6 +825,36 @@ async function admit(
         (item.state === "queued" && held.some((entry) => entry.itemId === item.id))
       )
         running.set(item.turn, (running.get(item.turn) ?? 0) + 1);
+    const moves: string[] = [];
+    const tentative = new Map<
+      string,
+      { previous: RunnerSlotMove | null; from: string; minutes: number }
+    >();
+    const pinnedHolds = slots && options.itemRunners ? yield* pinnedHoldsSteps(q) : null;
+    for (const item of candidates) {
+      const hold = pinnedHolds?.get(item.id);
+      const runId = item.currentRunId;
+      if (!hold?.runnerId || hold.since === null || now - hold.since < SLOT_MOVE_WAIT_MS) continue;
+      if (!runId || item.mergeAt !== null || held.some((entry) => entry.itemId === item.id))
+        continue;
+      const verdicts = yield* verdictsFor(item.id);
+      if (verdicts?.pinnedRunnerId !== hold.runnerId || (yield* openRunner(item.id)) !== null)
+        continue;
+      const previous = yield* runnerSlotMoveSteps(q, item.id);
+      if (previous && now - previous.movedAt < SLOT_MOVE_EVERY_MS) continue;
+      const move = { runId, fromRunnerId: hold.runnerId, movedAt: now };
+      yield* saveRunnerSlotMoveSteps(q, item.id, move);
+      answers.delete(item.id);
+      const to = yield* openRunner(item.id);
+      const target = to ? (yield* verdictsFor(item.id))?.runners.find((r) => r.id === to) : null;
+      if (!target) {
+        yield* saveRunnerSlotMoveSteps(q, item.id, previous);
+        answers.set(item.id, verdicts);
+        continue;
+      }
+      const from = verdicts.runners.find((r) => r.id === hold.runnerId)?.name ?? hold.runnerId;
+      tentative.set(item.id, { previous, from, minutes: Math.floor((now - hold.since) / 60_000) });
+    }
     const cap = options.ownerCap ?? null;
     const waiters: Item[] = [];
     for (const item of candidates) {
@@ -836,23 +874,23 @@ async function admit(
     }
     const admitted: string[] = [];
     const outcomes = new Map<string, string>();
-    const startable = new Map<string, string | null>();
     let memo = { key: "", reasons: new Map<string, string | null>() };
     function* waiterReason(waiter: Item, occupants: readonly Item[]): Steps<string | null> {
       if (admitted.includes(waiter.id)) return null;
       const outcome = outcomes.get(waiter.id);
       if (outcome) return outcome;
-      const key = `${occupants.length}:${admitted.length}:${outcomes.size}`;
+      const key = `${occupants.length}:${admitted.length}:${outcomes.size}:${[
+        ...(slots?.open.values() ?? []),
+      ]}:${[...pinnedQueue]}`;
       if (memo.key !== key) memo = { key, reasons: new Map() };
       if (memo.reasons.has(waiter.id)) return memo.reasons.get(waiter.id)!;
       let reason: string | null = (yield* overlapping(waiter, occupants)) ? "overlap" : null;
-      if (!reason && !startable.has(waiter.id)) {
+      if (!reason) {
         const vm = yield* vmFor(waiter.id);
         const open = vm ? !("wait" in vm) : (yield* openRunner(waiter.id)) !== null;
         const pin = !open && !vm && (yield* verdictsFor(waiter.id))?.pinnedRunnerId;
-        startable.set(waiter.id, open ? null : pin ? "pin" : "slot");
+        reason = open ? null : pin ? "pin" : "slot";
       }
-      reason ??= startable.get(waiter.id) ?? null;
       memo.reasons.set(waiter.id, reason);
       return reason;
     }
@@ -974,7 +1012,33 @@ async function admit(
       held.push(next);
       occupants.push(item);
       admitted.push(item.id);
-      if (!vm) free -= 1 - reused;
+      if (!vm || slots?.open.has(vm.runnerId)) free -= 1 - reused;
+    }
+    for (const [itemId, { previous, from, minutes }] of tentative) {
+      const to = choices.get(itemId);
+      const target = to && answers.get(itemId)?.runners.find((r) => r.id === to)?.name;
+      const item = byId.get(itemId)!;
+      if (!admitted.includes(itemId) || !target) {
+        yield* saveRunnerSlotMoveSteps(q, itemId, previous);
+        answers.delete(itemId);
+        continue;
+      }
+      moves.push(
+        `moved ${item.identifier ?? itemId} from ${from} to ${target} after ${minutes} minutes waiting for a slot`,
+      );
+      if (item.sessionId)
+        yield* enqueueOutboxOnceSteps(q, {
+          target: "linear",
+          op: "activity",
+          orderingKey: item.sessionId,
+          idempotencyKey: `slot-move:${itemId}:${now}`,
+          payload: {
+            sessionId: item.sessionId,
+            kind: "thought",
+            body: `Moving this work from ${from} to ${target}: it waited ${minutes} minutes for a free slot on ${from}. The next turn continues on ${target} from its last checkpoint.`,
+          },
+          now,
+        });
     }
     yield* claimPinned();
     yield* savePinnedSlotsSteps(q, reservedSlots);
@@ -991,6 +1055,12 @@ async function admit(
       if (!verdicts) return "Waiting for placement scope to become available";
       if (!verdicts.runners.length)
         return `No runner can take ${verdicts.repository ?? "this item"}: no paired runners available to its owner`;
+      const pin = verdicts.runners.find(
+        (runner) => runner.id === verdicts.pinnedRunnerId && runner.rejection === null,
+      );
+      const capacity = pin && slots?.capacity.get(pin.id);
+      if (pin && capacity)
+        return `waiting for a free slot on ${pin.name}, where its session runs (${capacity - Math.max(slots!.open.get(pin.id) ?? 0, 0)} of ${capacity} busy)`;
       const quota = quotaCooldownLine(verdicts);
       if (quota) return quota;
       const unoffered = noRunnerOffersLine(verdicts);
@@ -1032,10 +1102,12 @@ async function admit(
         });
     for (const { item, capped } of waiting) {
       const noRunner = capped ? null : yield* noRunnerLine(item.id);
+      const pin = capped ? undefined : (yield* verdictsFor(item.id))?.placementPinnedRunnerId;
       holds.push({
         itemId: item.id,
         reason: capped ? "cap" : "slot",
         blockers: noRunner === null ? [] : [noRunner],
+        ...(pin ? { pinnedRunnerId: pin } : {}),
       });
     }
     for (const [itemId, wait] of vmWaits) holds.push({ itemId, reason: "slot", blockers: [wait] });
@@ -1091,6 +1163,7 @@ async function admit(
       waiting: waiting.map(({ item }) => item.id),
       setup: [...setup],
       changes,
+      moves,
       hostRefusals: hostRefusals(verdicts),
       skips,
     };
@@ -1103,6 +1176,7 @@ async function admit(
     journal(`overlap_waiter_skipped ${pair} waiter_reason=${reason}`);
   }
   for (const [pair, at] of journaled) if (at <= now - SKIP_JOURNAL_MS) journaled.delete(pair);
+  for (const line of result.moves) journal(line);
   if (result.armed) emitJobReady(store);
   if (options.log) for (const line of result.changes) options.log(line);
   await options.onWaiting?.(result.waiting);

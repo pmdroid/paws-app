@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { setJournalSink } from "../src/journal";
 import type { GitHubApp, MintTokenInput } from "../src/github";
-import { AGENT_READ_REFRESH_MS, createAgentReadTokens } from "../src/runner-repository-access";
+import {
+  AGENT_READ_REFRESH_MS,
+  CLOSED_TURNS_KEPT,
+  createAgentReadTokens,
+} from "../src/runner-repository-access";
 
 const HOUR = 60 * 60_000;
 let lines: string[] = [];
@@ -166,4 +170,15 @@ test("closing a turn waits for its pending mint and revokes the late token", asy
   expect(f.revoked).toHaveLength(1);
   expect(await f.tokens.credential("C1")).toBeNull();
   expect(await f.open()).toBe(false);
+});
+
+test("Paws keeps the most recent closed turns fenced and forgets older ones", async () => {
+  const f = fixture();
+  const open = (commandId: string) =>
+    f.tokens.open({ commandId, itemId: "I1", runId: "R1", repository: "acme/monorepo" });
+  for (let index = 0; index <= CLOSED_TURNS_KEPT; index++) await f.tokens.close(`C${index}`);
+  expect(await open(`C${CLOSED_TURNS_KEPT}`)).toBe(false);
+  expect(await open("C1")).toBe(false);
+  expect(f.minted).toEqual([]);
+  expect(await open("C0")).toBe(true);
 });

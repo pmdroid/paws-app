@@ -12,6 +12,7 @@ import {
   listJobs,
   listOutbox,
   markCloseoutAccepted,
+  reachTimeLimit,
   saveCheckpoint,
 } from "../db";
 import { answerSteps, findOpenQuestion } from "../questions";
@@ -125,13 +126,12 @@ async function reply(
   db: Awaited<ReturnType<typeof askedAtTimeLimit>>["db"],
   body: string,
   now: number,
-  asking?: (runId: string) => boolean,
 ) {
   return await db.transaction((q) =>
     answerSteps(
       q,
       { sessionId: "ses", deliveryId: `reply:${body}`, body, answeredBy: "pascal", now },
-      questionEffects(db, { now, ...(asking ? { asking } : {}) }),
+      questionEffects(db, { now }),
     ),
   );
 }
@@ -191,18 +191,6 @@ test("Stop at the time limit ends the task and names the accepted branch", async
       /^Stopped at the time limit, as asked in Linear\. The accepted work is on branch `.+`\.$/,
     ),
   });
-});
-
-test("Continue while the stopped run is still finishing queues one fenced restart", async () => {
-  const { clock, db, item } = await askedAtTimeLimit();
-  const runId = (await getWorkItem(db, item.id))!.currentRunId!;
-  expect((await reply(db, "Continue", clock.now(), (id) => id === runId)).status).toBe("answered");
-  expect(await getWorkItem(db, item.id)).toMatchObject({
-    state: "queued",
-    fixMs: 0,
-    maxAwakeMs: 3 * 60 * MINUTE,
-  });
-  expect((await listJobs(db)).some((job) => job.queue === "run.resume")).toBe(true);
 });
 
 test("the time-limit question for accepted work offers Merge, Continue and Stop", async () => {
@@ -291,6 +279,42 @@ test("Continue after the time limit stopped an agent without an accepted head re
     implementMs: 0,
     maxAwakeMs: 3 * 60 * MINUTE,
   });
+  expect(
+    (await listJobs(db)).find((job) => job.queue === "run.resume" && job.status === "pending"),
+  ).toMatchObject({ payload: { reason: "answer", runId, freshRun: true } });
+});
+
+test("a remote run past its deadline asks the time-limit question, and Continue starts a new run", async () => {
+  const clock = new FakeClock(20_000);
+  const { db, close } = await tempStore();
+  open.push(close);
+  const item = await insertQueuedItem(db, { id: "eng-9", sessionKey: "ses", now: clock.now() });
+  await beginImplementRun(db, item.id, clock.now());
+  await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: item.id }, now: clock.now() });
+  await claimNextJob(db, { now: clock.now(), leaseMs: 60 * MINUTE, queues: [JOB_KIND.resume] });
+  await accrueAwake(db, item.id, clock.mono(), clock.now());
+  clock.advance(20 * MINUTE);
+  expect(await reachTimeLimit(db, item.id, clock.mono(), clock.now())).toMatchObject({
+    asked: true,
+    item: { state: "running", implementMs: 20 * MINUTE },
+  });
+  const request = (await listJobs(db)).find((job) => job.queue === "item.ask")!.payload as {
+    kind: string;
+    body: string;
+    options: string[];
+  };
+  expect(request).toMatchObject({ kind: "time-limit", options: ["Continue", "Stop"] });
+  const runId = (await getWorkItem(db, item.id))!.currentRunId;
+  await db.transaction((q) =>
+    askSteps(q, { itemId: item.id, runId, sessionId: "ses" }, "time-limit", request.body, {
+      options: request.options,
+      now: clock.now(),
+    }),
+  );
+  expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
+  expect((await findOpenQuestion(db, "ses"))?.kind).toBe("time-limit");
+  expect((await reply(db, "Continue", clock.now())).status).toBe("answered");
+  expect(await getWorkItem(db, item.id)).toMatchObject({ state: "queued", implementMs: 0 });
   expect(
     (await listJobs(db)).find((job) => job.queue === "run.resume" && job.status === "pending"),
   ).toMatchObject({ payload: { reason: "answer", runId, freshRun: true } });

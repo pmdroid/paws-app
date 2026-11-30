@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   collectingRetroIdsSteps,
@@ -26,29 +26,12 @@ import {
   type Db,
   type RetroState,
 } from "../src/db";
-import {
-  describePglite,
-  insertWorkItem,
-  jsonValue,
-  seed,
-  withoutForeignKeys,
-  type PgliteTestDb,
-} from "./pglite-fixtures";
+import { describeSharedPglite, insertWorkItem, jsonValue, seed } from "./pglite-fixtures";
 
-const open: PgliteTestDb[] = [];
-afterEach(async () => {
-  for (const handle of open.splice(0)) await handle.close();
-});
+let db: Db;
 
-async function connected(connect: () => Promise<PgliteTestDb>) {
-  const handle = await connect();
-  open.push(handle);
-  await withoutForeignKeys(handle.db);
-  return handle.db;
-}
-
-function settings(db: Db, workspaceId: string, now: number) {
-  return db.transaction((q) =>
+function settings(store: Db, workspaceId: string, now: number) {
+  return store.transaction((q) =>
     saveRetroSettingsRevisionSteps(q, {
       workspaceId,
       prompt: "Review {{digest}}",
@@ -63,8 +46,8 @@ function settings(db: Db, workspaceId: string, now: number) {
   );
 }
 
-async function retro(db: Db, id: string, createdAt: number, state: RetroState, windowEnd = 10) {
-  await db.transaction((q) =>
+async function retro(store: Db, id: string, createdAt: number, state: RetroState, windowEnd = 10) {
+  await store.transaction((q) =>
     createRetroSteps(q, {
       id,
       workspaceId: "ws",
@@ -76,7 +59,7 @@ async function retro(db: Db, id: string, createdAt: number, state: RetroState, w
     }),
   );
   const hash = "0".repeat(64);
-  await db.run((q) =>
+  await store.run((q) =>
     q.exec(
       q.orm
         .update(q.t.retro)
@@ -91,8 +74,8 @@ async function retro(db: Db, id: string, createdAt: number, state: RetroState, w
   );
 }
 
-function dispatch(db: Db, commandId: string, retroId: string, attempt: number) {
-  return db.run((q) =>
+function dispatch(store: Db, commandId: string, retroId: string, attempt: number) {
+  return store.run((q) =>
     recordRetroDispatchSteps(q, {
       commandId,
       retroId,
@@ -109,9 +92,12 @@ function dispatch(db: Db, commandId: string, retroId: string, attempt: number) {
   );
 }
 
-describePglite((connect) => {
+describeSharedPglite((store) => {
+  beforeEach(() => {
+    db = store();
+  });
+
   test("settings revisions list newest first, and workspaces list once each", async () => {
-    const db = await connected(connect);
     await settings(db, "ws", 1);
     await settings(db, "ws", 2);
     await settings(db, "other", 3);
@@ -125,7 +111,6 @@ describePglite((connect) => {
   });
 
   test("retros are found by window, latest creation, state and publication", async () => {
-    const db = await connected(connect);
     await settings(db, "ws", 1);
     await retro(db, "a", 1, "published", 30);
     await retro(db, "b", 2, "published", 20);
@@ -145,7 +130,6 @@ describePglite((connect) => {
   });
 
   test("an occurrence is recorded once and read back", async () => {
-    const db = await connected(connect);
     const occurrence = {
       retroId: "r1",
       workspaceId: "ws",
@@ -178,7 +162,6 @@ describePglite((connect) => {
   });
 
   test("dispatch reads: release reason, latest, previous result and unfinished", async () => {
-    const db = await connected(connect);
     await dispatch(db, "c1", "r1", 1);
     await db.transaction((q) =>
       recordRetroDispatchResultSteps(q, { commandId: "c1", result: { outcome: "x" }, now: 5 }),
@@ -206,7 +189,6 @@ describePglite((connect) => {
   });
 
   test("the dispatcher advances retros to generate and those with unsettled dispatches", async () => {
-    const db = await connected(connect);
     await settings(db, "ws", 1);
     await retro(db, "queued", 1, "queued");
     await retro(db, "failed-for-good", 2, "failed");
@@ -230,7 +212,6 @@ describePglite((connect) => {
   });
 
   test("a runner's identity and work items' session keys", async () => {
-    const db = await connected(connect);
     await seed(db, (q) =>
       q.orm.insert(q.t.runner).values({
         id: "box",

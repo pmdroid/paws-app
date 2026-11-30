@@ -90,7 +90,7 @@ async function acme() {
       profile: { agent: "claude", model: "opus" },
       role: "implementer",
       purpose: "work",
-      onRejected: (runnerId, reason, until) =>
+      onRejected: ({ runnerId, detail: reason, until }) =>
         rejected.push({ runnerId, reason, ...(until === undefined ? {} : { until }) }),
       ...request,
     });
@@ -294,8 +294,8 @@ for (const oauth of [false, true])
       profile: { agent: "claude" },
       role: "implementer",
       purpose: "work",
-      onRejected: (_id, reason) => {
-        rejected.push(reason);
+      onRejected: ({ detail }) => {
+        rejected.push(detail);
       },
     });
     expect(placed.map((r) => r.id).sort()).toEqual(["acme-1", "acme-2"]);
@@ -332,8 +332,8 @@ test("a Claude review with a setup token needs a runner that passes the token to
       profile: { agent: "claude" },
       role,
       purpose: "work",
-      onRejected: (_id, reason) => {
-        rejected.push(reason);
+      onRejected: ({ detail }) => {
+        rejected.push(detail);
       },
     });
     return { placed: placed.map((r) => r.id).sort(), rejected };

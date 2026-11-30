@@ -28,6 +28,7 @@ import {
   createRunnerPlacementBrowser,
   LOAD_HISTORY_MS,
   SESSION_GRACE_MS,
+  type PlacementRefusal,
   type PlacementRequest,
 } from "../src/runner-placement";
 import { recordIssueVmSteps } from "../src/issue-vm";
@@ -102,7 +103,6 @@ function setRunner(db: Db, id: string | undefined, values: RunnerValues) {
 
 type AgentPolicy = {
   quotaState?: string;
-  extraUsage?: number;
   cooldownUntil?: number;
   virtualFinish?: number;
   resolvedModel?: string;
@@ -338,9 +338,9 @@ test("work goes only to runners whose reported repositories include the item's r
     const now = placed.now();
     await recordRunnerRepositories(placed.db, "own", ["acme/paws-app"], now);
     const rejected: [string, string][] = [];
-    expect(await placed.ids({ onRejected: (id, reason) => rejected.push([id, reason]) })).toEqual([
-      "second",
-    ]);
+    expect(
+      await placed.ids({ onRejected: ({ runnerId, detail }) => rejected.push([runnerId, detail]) }),
+    ).toEqual(["second"]);
     expect(rejected).toContainEqual(["own", "repository not allowed in the runner's host config"]);
     await recordRunnerRepositories(placed.db, "own", ["ACME/looky"], now);
     await recordRunnerRepositories(placed.db, "second", null, now);
@@ -368,10 +368,78 @@ test("an item never runs on its owner's runner that hosts issue VMs, and does on
     );
     const rejected: string[] = [];
     expect(
-      await placed.ids({ onRejected: (id, reason) => rejected.push(`${id}: ${reason}`) }),
+      await placed.ids({
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+      }),
     ).toEqual(["second"]);
     expect(rejected).toContain("own: hosts issue VMs only");
     await seed(placed.db, (q) => q.orm.delete(q.t.vmHost).where(eq(q.t.vmHost.runnerId, "own")));
+    expect(await placed.ids()).toEqual(["own", "second"]);
+  } finally {
+    await placed.close();
+  }
+});
+
+test("work skips a runner that reports a pending upgrade, and returns once it stops", async () => {
+  const placed = await placeItem();
+  try {
+    const version = MINIMUM_RUNNER_VERSION.join(".");
+    const report = (upgradingTo?: string) =>
+      recordRunnerHostStatus(
+        placed.db,
+        "own",
+        { runnerVersion: version, ...(upgradingTo ? { upgradingTo } : {}) },
+        placed.now(),
+      );
+    await report("99.0.0");
+    const rejected: string[] = [];
+    expect(
+      await placed.ids({
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+      }),
+    ).toEqual(["second"]);
+    expect(rejected).toContain("own: upgrading to 99.0.0");
+    await report();
+    expect(await placed.ids()).toEqual(["own", "second"]);
+  } finally {
+    await placed.close();
+  }
+});
+
+test("work skips a runner whose /tmp is almost full and names the mount", async () => {
+  const placed = await placeItem();
+  try {
+    const gib = 1024 ** 3;
+    const disk = (mount: string, totalBytes: number, freeBytes: number) => ({
+      mount,
+      totalBytes,
+      freeBytes,
+      totalInodes: 1_000_000,
+      freeInodes: 900_000,
+    });
+    const report = (tmpFree?: number) =>
+      recordRunnerHostStatus(
+        placed.db,
+        "own",
+        {
+          runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+          ...(tmpFree === undefined
+            ? {}
+            : { filesystems: [disk("/", 157 * gib, 91 * gib), disk("/tmp", 8 * gib, tmpFree)] }),
+        },
+        placed.now(),
+      );
+    await report(512 * 1024 ** 2);
+    const rejected: string[] = [];
+    expect(
+      await placed.ids({
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+      }),
+    ).toEqual(["second"]);
+    expect(rejected).toContain("own: /tmp almost full (512 MB free)");
+    await report(6 * gib);
+    expect(await placed.ids()).toEqual(["own", "second"]);
+    await report();
     expect(await placed.ids()).toEqual(["own", "second"]);
   } finally {
     await placed.close();
@@ -399,7 +467,9 @@ test("an item never runs on its project lead's runner without isolation", async 
     );
     const rejected: string[] = [];
     expect(
-      await placed.ids({ onRejected: (id, reason) => rejected.push(`${id}: ${reason}`) }),
+      await placed.ids({
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+      }),
     ).toEqual(["own", "second"]);
     expect(rejected).toContain("lead: not-yours");
   } finally {
@@ -442,12 +512,20 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
       });
     await vm("other", placed.pool, "pool");
     const rejected: string[] = [];
-    const onRejected = (id: string, reason: string) => rejected.push(`${id}: ${reason}`);
+    const onRejected = ({ runnerId, detail }: PlacementRefusal) =>
+      rejected.push(`${runnerId}: ${detail}`);
     expect(await placed.ids({ onRejected })).toEqual(["own", "second", "pool-two"]);
     expect(rejected).toContain("pool: the issue VM of another item");
     await vm("item", placed.owner, "pool-two");
     expect(await placed.ids({ onRejected })).toEqual(["pool-two"]);
     expect(rejected).toContain("own: the item runs only in its own issue VM");
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.issueVm)
+        .set({ state: "failed", deletedAt: Date.now() })
+        .where(eq(q.t.issueVm.itemId, "item")),
+    );
+    expect(await placed.ids()).toEqual(["own", "second", "pool-two"]);
   } finally {
     await placed.close();
   }
@@ -860,7 +938,7 @@ test("a runner low on quota follows runners with quota left, even busier ones", 
 test("a runner with quota left goes before one running on extra usage, which names it", () =>
   withPool(
     async (pool) => {
-      await setAgentPolicy(pool.db, "a", { quotaState: "spent_extra", extraUsage: 1 });
+      await setAgentPolicy(pool.db, "a", { quotaState: "spent_extra" });
       await pool.worked("b", pool.now() - 30 * 60_000, pool.now());
       expect(await pool.ids()).toEqual(["b", "a"]);
       // b is busy and no other runner is free: a, still last, is the only one with a slot.
@@ -902,10 +980,7 @@ test("a runner with quota left goes before one running on extra usage, which nam
 test("a runner the item's owner can't use is never offered, even with quota left", async () => {
   const placed = await placeItem();
   try {
-    await setAgentPolicy(placed.db, ["own", "second"], {
-      quotaState: "spent_extra",
-      extraUsage: 1,
-    });
+    await setAgentPolicy(placed.db, ["own", "second"], { quotaState: "spent_extra" });
     expect(await placed.ids()).toEqual(["own", "second"]);
   } finally {
     await placed.close();
@@ -1116,7 +1191,7 @@ test("placement reports every rejected runner and capacity waits include their r
       await placed.ids({
         role: "reviewer",
         purpose: "prepare",
-        onRejected: (id, reason) => rejected.push(`${id}: ${reason}`),
+        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
       }),
     ).toEqual([]);
     expect(rejected.toSorted()).toEqual([

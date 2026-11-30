@@ -55,6 +55,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     const answered: string[] = [];
     const acknowledged: string[] = [];
     const stopped: string[] = [];
+    const discarded: string[] = [];
     const posted: { runId: string; result: RunnerResult }[] = [];
     const runtime = await openRunnerRuntime({
       root,
@@ -97,6 +98,9 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         },
         async stop(id) {
           stopped.push(id);
+        },
+        discard(id) {
+          discarded.push(id);
         },
         alive: () => true,
       },
@@ -162,6 +166,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       expect(posted.map((entry) => entry.runId)).toEqual(["run-b"]);
       expect(answered.filter((runId) => runId === "run-a")).toEqual(["run-a"]);
       await tickUntil(() => !existsSync(join(spool.root, executions.get("run-b")!)));
+      expect(discarded).toEqual([executions.get("run-b")!]);
       expect(existsSync(join(spool.root, executions.get("run-a")!, "repository-blobs.pack"))).toBe(
         true,
       );
@@ -185,6 +190,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       await runtime.tick();
       expect(posted.map((entry) => entry.runId)).toEqual(["run-b"]);
       expect(posted[0]!.result.executionId).toBe(executions.get("run-b")!);
+      expect(discarded).toEqual([executions.get("run-b")!, executions.get("run-a")!]);
     } finally {
       held.resolve({ answers: [] });
       await runtime.stop();

@@ -5,8 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { AgentSettings } from "../agent-settings";
 import { SETTINGS_PAGES, renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { createQueueSettings, queueProblems, renderQueueSettings } from "./queue-settings";
+import { createTimeLimitSettings } from "./time-limit-settings";
 import { themedMarkup } from "./theme";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const STORED: AgentSettings = {
   defaults: {
@@ -53,6 +54,23 @@ test("the Queue section shows the start timeout in hours", () => {
     expect(queueProblems({ startTimeoutHours })).toEqual([
       "Queue start timeout: enter a whole number of hours from 1 to 720.",
     ]);
+});
+
+test("the Queue section reads the timeout and cap as values, marking defaults", () => {
+  const shown = (queue: AgentSettings["queue"]) => {
+    const html = renderQueueSettings(view(queue));
+    return [...html.matchAll(/data-value>(.*?)<\/span><\/summary>/g)].map(([, value]) =>
+      value!.replace(/<[^>]+>/g, ""),
+    );
+  };
+  expect(shown({ startTimeoutHours: 24, maxRunningPerOwner: null })).toEqual([
+    "24 hours · default",
+    "No cap · default",
+  ]);
+  expect(shown({ startTimeoutHours: 1, maxRunningPerOwner: 3 })).toEqual(["1 hour", "3"]);
+  const html = renderQueueSettings(view({ startTimeoutHours: 24 }));
+  expect(html).not.toMatch(/<details id="queue-[^"]*" [^>]*open/);
+  expect(html).toContain("Paws then fails the item in Linear");
 });
 
 test("desktop: the Queue section offers an optional cap on running items per owner, empty by default", () => {
@@ -108,7 +126,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
@@ -164,4 +182,64 @@ test("an invalid start timeout shows the problem and saves nothing", async () =>
   submit(root);
   await settle();
   expect(requests.map((request) => request.init.method)).toEqual(["GET"]);
+});
+
+test("a non-JSON load failure names the queue settings, and Retry repeats the read", async () => {
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  const working = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
+    requests.push({ url: String(url), init });
+    return new Response("<html>Bad gateway</html>", { status: 502 });
+  }) as typeof fetch;
+  createQueueSettings().mount(root, "http://127.0.0.1:8787");
+  await settle();
+  const alert = root.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toBe("Couldn't load queue settings.Retry");
+  expect(root.innerHTML).not.toContain("Bad gateway");
+  expect(root.querySelector("#queue-settings-form")).toBeNull();
+  globalThis.fetch = working;
+  root.querySelector<HTMLButtonElement>('[data-queue-settings="reload"]')!.click();
+  await settle();
+  expect(requests.map((request) => request.init.method)).toEqual(["GET", "GET"]);
+  expect(root.querySelector<HTMLInputElement>("#queue-start-timeout")!.value).toBe("24");
+});
+
+test("a load failure keeps the server's own message", async () => {
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  globalThis.fetch = (async () =>
+    Response.json(
+      { error: "Settings file is unreadable" },
+      { status: 500 },
+    )) as unknown as typeof fetch;
+  createQueueSettings().mount(root, "http://127.0.0.1:8787");
+  await settle();
+  expect(root.querySelector('[role="alert"] span')!.textContent).toBe(
+    "Couldn't load queue settings. Settings file is unreadable",
+  );
+});
+
+test("a failed queue read leaves the loaded stage limits visible", async () => {
+  globalThis.fetch = (async (url: URL | string) =>
+    String(url).endsWith("/api/settings/time-limits")
+      ? Response.json({
+          configured: true,
+          default: { implementationMinutes: 120, fixesMinutes: 60, closeoutMinutes: 0 },
+        })
+      : new Response("<html>Bad gateway</html>", { status: 502 })) as typeof fetch;
+  window.document.body.innerHTML = renderSettingsPage("limits");
+  const queueRoot = window.document.querySelector("#queue-settings") as unknown as HTMLElement;
+  const limitsRoot = window.document.querySelector(
+    "#time-limit-settings",
+  ) as unknown as HTMLElement;
+  createQueueSettings().mount(queueRoot, "http://127.0.0.1:8787");
+  createTimeLimitSettings().mount(limitsRoot, "http://127.0.0.1:8787");
+  await settle();
+  expect(queueRoot.querySelector('[role="alert"]')!.textContent).toContain(
+    "Couldn't load queue settings.",
+  );
+  expect([...limitsRoot.querySelectorAll("[data-value]")].map((node) => node.textContent)).toEqual([
+    "120 min",
+    "60 min",
+    "Not counted",
+  ]);
 });

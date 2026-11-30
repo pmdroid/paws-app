@@ -8,8 +8,8 @@
  * `git: true` cases are committed, and that commit is both base and head.
  * Validate and decision read `origin/main`, so the harness publishes the
  * commit. Evidence templates may use `$base`, `$head`, `$digest`, and
- * `$version`. A digest case appends a newline to `touch` and the directory
- * digest must change.
+ * `$version`. A digest case appends a newline to `touch`, publishes it, and
+ * the policy digest must change.
  */
 
 import { spawnSync } from "node:child_process";
@@ -24,7 +24,6 @@ import {
   SPEC_COMMIT,
   addReview,
   decision,
-  digest,
   run,
   validate,
   type DecisionDocument,
@@ -140,7 +139,6 @@ describe("closeout conformance", () => {
         "Review the candidate revision.\n",
       );
       const sha = publishFixture(repo);
-      const home = emptyHome(repo);
       const candidate = { session: "implementer", model: "model-a", provider: "codex" };
       const pawsHome = join(temp, "paws");
       mkdirSync(pawsHome);
@@ -151,7 +149,6 @@ describe("closeout conformance", () => {
         gate: "beforePR",
         task: "task-one",
         candidate,
-        home,
         pawsHome,
       });
       expect(ran.decision).toBe("blocked");
@@ -167,7 +164,6 @@ describe("closeout conformance", () => {
         task: "task-one",
         itemId: "adversarial-review",
         candidate,
-        home,
         reviewer: {
           async review() {
             return {
@@ -187,7 +183,6 @@ describe("closeout conformance", () => {
         gate: "beforePR",
         task: "task-one",
         candidate,
-        home,
       });
       expect(decided.decision).toBe("accepted");
       expect(decided.items.find((item) => item.id === "adversarial-review")?.state).toBe("passed");
@@ -214,14 +209,15 @@ async function runCase(name: string): Promise<void> {
   try {
     const repo = join(temp, "repo");
     copyFixture(name, repo);
-    const published = expectFile.git === true || expectFile.check === "validate";
+    const published =
+      expectFile.git === true || expectFile.check === "validate" || expectFile.check === "digest";
     const sha = published ? publishFixture(repo) : "";
     if (expectFile.check === "validate") {
       await checkValidate(name, expectFile, repo);
       return;
     }
     if (expectFile.check === "digest") {
-      checkDigest(name, expectFile, repo);
+      await checkDigest(name, expectFile, repo);
       return;
     }
     if (expectFile.check === "decision") {
@@ -235,7 +231,7 @@ async function runCase(name: string): Promise<void> {
 }
 
 async function checkValidate(name: string, expectFile: ExpectFile, repo: string): Promise<void> {
-  const result = await validate(repo, emptyHome(repo));
+  const result = await validate(repo);
   if (result.ok !== expectFile.ok) {
     const message = result.ok ? "validation succeeded" : result.message;
     throw new Error(`${name}: ${message}`);
@@ -247,17 +243,15 @@ async function checkValidate(name: string, expectFile: ExpectFile, repo: string)
   }
 }
 
-function checkDigest(name: string, expectFile: ExpectFile, repo: string): void {
+async function checkDigest(name: string, expectFile: ExpectFile, repo: string): Promise<void> {
   const touch = expectFile.touch;
   if (touch === undefined) throw new Error(`${name}: digest fixture has no touch`);
-  const before = digest(repo);
+  const before = await validate(repo);
   expect(before.ok).toBe(true);
   if (!before.ok || before.digest === null) throw new Error(`${name}: policy did not load`);
   expect(before.digest.startsWith("sha256:")).toBe(true);
-  const file = join(repo, touch);
-  const text = readFileSync(file, "utf8");
-  writeFileSync(file, `${text}\n`);
-  const after = digest(repo);
+  publishTouch(repo, touch);
+  const after = await validate(repo);
   expect(after.ok).toBe(true);
   if (!after.ok) throw new Error(`${name}: policy did not reload`);
   expect(after.digest).not.toBe(before.digest);
@@ -269,7 +263,7 @@ async function checkDecision(
   repo: string,
   sha: string,
 ): Promise<void> {
-  const loaded = await validate(repo, emptyHome(repo));
+  const loaded = await validate(repo);
   if (!loaded.ok || loaded.digest === null) {
     throw new Error(`${name}: policy did not load${loaded.ok ? "" : `: ${loaded.message}`}`);
   }
@@ -282,7 +276,6 @@ async function checkDecision(
     head,
     gate: "beforePR",
     candidate: candidateOf(expectFile),
-    home: emptyHome(repo),
     trust: { trustReference: true },
   });
   if (expectFile.decision === undefined) throw new Error(`${name}: missing decision`);
@@ -380,7 +373,7 @@ async function crossCheck(bin: string, name: string): Promise<void> {
     copyFixture(name, repo);
     const sha = publishFixture(repo);
     if (expectFile.check === "validate") {
-      const ours = await validate(repo, home);
+      const ours = await validate(repo);
       const ran = reference(bin, repo, home, ["validate", "--json"]);
       const body = json(ran.stdout);
       if (ours.ok) {
@@ -393,21 +386,20 @@ async function crossCheck(bin: string, name: string): Promise<void> {
       return;
     }
     if (expectFile.check === "digest") {
-      const before = digest(repo);
+      const before = await validate(repo);
       const listed = reference(bin, repo, home, ["validate", "--json"]);
       const body = json(listed.stdout);
       expect(before.ok).toBe(true);
       if (before.ok) expect(body.digest).toBe(before.digest);
       const touch = expectFile.touch;
       if (touch === undefined) throw new Error(`${name}: digest fixture has no touch`);
-      const file = join(repo, touch);
-      writeFileSync(file, `${readFileSync(file, "utf8")}\n`);
-      const after = digest(repo);
+      publishTouch(repo, touch);
+      const after = await validate(repo);
       expect(after.ok).toBe(true);
       if (before.ok && after.ok) expect(after.digest).not.toBe(before.digest);
       return;
     }
-    const loaded = await validate(repo, home);
+    const loaded = await validate(repo);
     if (!loaded.ok || loaded.digest === null) throw new Error(`${name}: policy did not load`);
     writeEvidence(repo, expectFile.records ?? [], sha, sha, loaded.digest);
     const candidate = candidateOf(expectFile);
@@ -423,7 +415,6 @@ async function crossCheck(bin: string, name: string): Promise<void> {
       head: sha,
       gate: "beforePR",
       candidate,
-      home,
       trust: { trustReference: true },
     });
     expect(body.decision).toBe(ours.decision);
@@ -490,6 +481,14 @@ function publishFixture(repo: string): string {
   return git(repo, ["rev-parse", "HEAD"]).trim().toLowerCase();
 }
 
+function publishTouch(repo: string, touch: string): void {
+  const file = join(repo, touch);
+  writeFileSync(file, `${readFileSync(file, "utf8")}\n`);
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-m", "touch"]);
+  git(repo, ["push", "origin", "main"]);
+}
+
 function copyFixture(name: string, repo: string): void {
   const source = join(FIXTURES, name, "repo");
   mkdirSync(repo, { recursive: true });
@@ -518,12 +517,6 @@ function git(repo: string, args: string[]): string {
     throw new Error(`${args.join(" ")}\n${result.stdout ?? ""}${result.stderr ?? ""}`);
   }
   return result.stdout ?? "";
-}
-
-function emptyHome(repo: string): string {
-  const home = join(dirname(repo), "home");
-  mkdirSync(home, { recursive: true });
-  return home;
 }
 
 function readExpect(name: string): ExpectFile {

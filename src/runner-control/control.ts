@@ -9,10 +9,10 @@ import {
   emitJobReady,
   enrollRunnerSteps,
   findRunnerEnrollmentSteps,
-  getRunSteps,
   getRunnerSteps,
-  getWorkItemSteps,
   listRunnerOverviewSteps,
+  runSessionKeysSteps,
+  pinnedRunnerBacklogsSteps,
   renewRunnerCertificateSteps,
   requestAllRunnerAgentUpdatesSteps,
   requestRunnerAgentUpdateSteps,
@@ -39,13 +39,12 @@ import {
 import { journalCaught } from "../journal";
 import { realpathSync } from "node:fs";
 import { agentCatalogPackagesSteps } from "../agent-catalog";
-import { validateRunnerRequest, type RunnerAuthority, type RunnerPeer } from "../runner-identity";
+import type { RunnerAuthority, RunnerPeer } from "../runner-identity";
 import { releaseVersionFromPath } from "../runner-protocol";
 
 export function createRunnerControl(options: {
   store: Db;
   authority: RunnerAuthority;
-  certificateRoot: string;
   disconnect(fingerprint: string): void;
   now?: () => number;
   /** Installed Paws release, or null for a source checkout. Read from the release path by default. */
@@ -151,7 +150,6 @@ export function createRunnerControl(options: {
       const tokenHash = workspaceTokenHash(input.token);
       if (!(await store.run((q) => findRunnerEnrollmentSteps(q, tokenHash, now()))))
         throw new RunnerEnrollmentDenied();
-      await validateRunnerRequest(options.certificateRoot, input.csr);
       const certificate = await options.authority.issue(input.csr, undefined, now());
       const at = now();
       const runnerId = workspaceId(at);
@@ -190,22 +188,25 @@ export function createRunnerControl(options: {
       )
         throw new Error("Workspace membership is required.");
       const scope = new Set(sessionIds);
-      const visible = async (runId: string) => {
-        const run = await store.run((q) => getRunSteps(q, runId));
-        const sessionKey = run
-          ? (await store.run((q) => getWorkItemSteps(q, run.itemId)))?.sessionKey
-          : null;
-        return typeof sessionKey === "string" && scope.has(sessionKey);
-      };
       const runners = await store.run((q) =>
         listRunnerOverviewSteps(q, principal.workspaceId, now()),
       );
+      const runIds = runners.flatMap((runner) => runner.running.map((session) => session.runId));
+      const visibleRuns = new Set(
+        (await store.run((q) => runSessionKeysSteps(q, runIds)))
+          .filter((row) => typeof row.sessionKey === "string" && scope.has(row.sessionKey))
+          .map((row) => row.runId),
+      );
+      const pinned = new Map(
+        (await store.run(pinnedRunnerBacklogsSteps)).map((backlog) => [
+          backlog.runnerId,
+          backlog.pinned,
+        ]),
+      );
       const listed = [];
       for (const runner of runners) {
-        const running = [];
-        for (const session of runner.running)
-          if (await visible(session.runId)) running.push(session);
-        listed.push({ ...runner, running });
+        const running = runner.running.filter((session) => visibleRuns.has(session.runId));
+        listed.push({ ...runner, running, pinned: pinned.get(runner.id) ?? 0 });
       }
       return listed;
     },

@@ -24,12 +24,17 @@ export type SecretTable = {
   rows: Map<string, string>;
   files: ReadonlySet<string>;
   write(name: string, ciphertext: string | null, exclusive: boolean): Promise<void>;
+  refresh?(): Promise<void>;
 };
 
 let table: SecretTable | null = null;
 
 export function useSecretTable(next: SecretTable | null): void {
   table = next;
+}
+
+export async function refreshStoredSecrets(): Promise<void> {
+  await table?.refresh?.();
 }
 
 export function storedSecrets(): { name: string; ciphertext: string }[] | null {

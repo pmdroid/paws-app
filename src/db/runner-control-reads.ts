@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, not, or, sql } from "drizzle-orm";
-import type { Q, Steps, Db } from "./db";
+import type { Q, Steps } from "./db";
 import { workspaceMemberUsableWhere } from "./workspace";
 
 export function* liveRunnerSessionsSteps(
@@ -74,8 +74,4 @@ export function* certificateRunnerRevokedSteps(q: Q, fingerprint: string): Steps
       ),
   );
   return row !== undefined;
-}
-
-export async function certificateRunnerRevoked(store: Db, fingerprint: string): Promise<boolean> {
-  return store.run((q) => certificateRunnerRevokedSteps(q, fingerprint));
 }

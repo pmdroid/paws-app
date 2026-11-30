@@ -34,7 +34,7 @@ export function* getCandidatePathsSteps(q: Q, itemId: string, head: string) {
   const { candidateRisk } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ paths: jsonText(q, candidateRisk.changedPaths) })
+      .select({ paths: jsonText(candidateRisk.changedPaths) })
       .from(candidateRisk)
       .where(and(eq(candidateRisk.itemId, itemId), eq(candidateRisk.headSha, head))),
   );
@@ -66,19 +66,11 @@ export function* latestCandidatePathsSteps(q: Q): Steps<Map<string, string[]>> {
     .limit(1);
   const rows = yield* q.all(
     q.orm
-      .select({ itemId: candidateRisk.itemId, paths: jsonText(q, candidateRisk.changedPaths) })
+      .select({ itemId: candidateRisk.itemId, paths: jsonText(candidateRisk.changedPaths) })
       .from(candidateRisk)
       .where(eq(candidateRisk.headSha, sql`(${latest})`)),
   );
   return new Map(rows.map((row) => [row.itemId, JSON.parse(row.paths) as string[]]));
-}
-
-/**
- * The paths of each item's latest candidate, by item id. An item Paws has not published a
- * candidate for has no entry: its files are unknown.
- */
-export async function latestCandidatePaths(store: Db): Promise<Map<string, string[]>> {
-  return store.run((q) => latestCandidatePathsSteps(q));
 }
 
 /**
@@ -89,7 +81,7 @@ function* candidatePathsAtSteps(q: Q, itemId: string, head: string | null, at: n
   const { candidateRisk } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ paths: jsonText(q, candidateRisk.changedPaths) })
+      .select({ paths: jsonText(candidateRisk.changedPaths) })
       .from(candidateRisk)
       .where(
         and(
@@ -108,6 +100,25 @@ function* candidatePathsAtSteps(q: Q, itemId: string, head: string | null, at: n
   return row ? (JSON.parse(row.paths) as string[]) : [];
 }
 
+export type MergedPaths = { at: number; paths: string[] };
+
+export function* mergedPathsSinceSteps(q: Q, since: number): Steps<MergedPaths[]> {
+  const { remoteMergeFact } = q.t;
+  const merges = yield* q.all(
+    q.orm
+      .select({ itemId: remoteMergeFact.itemId, at: remoteMergeFact.confirmedAt })
+      .from(remoteMergeFact)
+      .where(gt(remoteMergeFact.confirmedAt, since)),
+  );
+  const found: MergedPaths[] = [];
+  for (const merge of merges)
+    found.push({
+      at: merge.at,
+      paths: yield* candidatePathsAtSteps(q, merge.itemId, null, merge.at),
+    });
+  return found;
+}
+
 /** Lower-case `owner/repo`, the key hot files and the scheduler compare repositories by. */
 export function repositoryKey(owner: string, repo: string): string {
   return `${owner}/${repo}`.toLowerCase();
@@ -123,9 +134,9 @@ export function* hotFilesSteps(q: Q, now: number, rule: ConflictProneRule): Step
         identifier: workItem.linearIdentifier,
         owner: workItemRepository.owner,
         repo: workItemRepository.repo,
-        files: jsonText(q, rebaseReturn.files),
+        files: jsonText(rebaseReturn.files),
         base: candidateRisk.baseSha,
-        paths: jsonText(q, candidateRisk.changedPaths),
+        paths: jsonText(candidateRisk.changedPaths),
         at: rebaseReturn.recordedAt,
       })
       .from(rebaseReturn)

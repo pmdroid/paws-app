@@ -62,7 +62,6 @@ for (const runner of runners)
         createdAt: now,
         lastSeenAt: now,
       }),
-    (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId: runner.id }),
     (q) =>
       q.orm.insert(q.t.runnerAgentPolicy).values({
         runnerId: runner.id,

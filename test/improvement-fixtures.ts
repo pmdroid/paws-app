@@ -1,19 +1,15 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
 import {
   beginRetroCollection,
   createRetro,
   freezeRetroInput,
-  insertFindingGroup,
-  insertFindingGroupRun,
   insertQueuedItem,
-  listReviewFindings,
   publishRetro,
   putWorkspaceUser,
+  recordImprovementProposal,
   recordRetroEvidence,
-  recordReviewFindings,
   saveRetroSettingsRevision,
   startRetroAttempt,
   syncWorkspaceMember,
@@ -22,11 +18,7 @@ import {
   type Q,
 } from "../src/db";
 import { eq } from "drizzle-orm";
-import {
-  createFakeIssueLookup,
-  createImprovementsHttp,
-  ingestDailyFindings,
-} from "../src/improvements";
+import { createFakeIssueLookup, createImprovementsHttp } from "../src/improvements";
 import { createRetroReviewHttp, retroReaderAccessSteps } from "../src/retros";
 import { type WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -322,48 +314,22 @@ async function publishTwoRepositoryRetro(db: Db, root: string, ids: readonly str
   return { a: byItem["p1"]!, b: byItem["p2"]! };
 }
 
-export async function seedDaily(db: Db) {
-  await recordReviewFindings(db, {
-    itemId: "item-a",
-    repository: A,
-    head: "a".repeat(40),
-    seenAt: END,
-    reviewed: [],
-    findings: ["src/a.ts:1", "src/b.ts:2"].map((location) => ({
-      review: "independent",
-      severity: "P2" as const,
-      location,
-      text: `Problem at ${location}`,
-      bugClass: "timing",
-      why: "pre-existing" as const,
-    })),
-  });
-  const findings = (await listReviewFindings(db)).sort((x, y) => x.id - y.id);
-  const run = randomUUID();
-  await insertFindingGroupRun(db, {
-    id: run,
-    workspaceId: "ws",
-    day: run,
-    startedAt: 1,
-    fingerprint: "x",
-    status: "completed",
-  });
-  const groupId = randomUUID();
-  await insertFindingGroup(db, {
-    id: groupId,
+export async function recordSecondRetroItem(db: Db): Promise<string> {
+  const { improvementId } = await recordImprovementProposal(db, {
     workspaceId: "ws",
     repository: A,
-    teamId: "team-a",
-    title: "Shared fix",
-    summary: "Summary",
-    scope: "src",
-    suggestedIssue: null,
-    memberIds: findings.map((f) => f.id),
-    createdAt: 1,
-    runId: run,
+    source: { kind: "retro_item", key: "r1/p3" },
+    proposal: {
+      title: `Push questions repeat in ${A}`,
+      problem: `People asked how to push again in ${A}.`,
+      proposedChange: "Explain the push recovery.",
+      actionStep: "issue",
+      verificationCriterion: "",
+      evidence: ["retro:r1:ev-a2"],
+    },
+    now: END,
   });
-  await ingestDailyFindings(db, "ws", { now: END });
-  return { groupId, findings };
+  return improvementId;
 }
 
 type Values<T extends keyof Q["t"]> = Q["t"][T] extends { $inferInsert: infer R } ? R : never;

@@ -46,10 +46,6 @@ export function* savePolicyBlockSteps(q: Q, block: PolicyBlock) {
   );
 }
 
-export async function savePolicyBlock(store: Db, block: PolicyBlock): Promise<void> {
-  await store.run((q) => savePolicyBlockSteps(q, block));
-}
-
 /** Oldest first; blocks created in the same millisecond in item order. */
 export function* listOpenPolicyBlocksSteps(q: Q, repository?: string): Steps<PolicyBlock[]> {
   const { closeoutPolicyBlock, question } = q.t;

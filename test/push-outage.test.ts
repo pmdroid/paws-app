@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import type { FakeScript } from "../src/acp/testing/script";
-import { JOB_KIND, systemClock } from "../src/core";
+import { JOB_KIND, journal, setJournalSink, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getPushOutage, listJobs, type Db } from "../src/db";
 import { createFakeGitHub, defaultGitExec, GitCommandError, type GitExec } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
@@ -51,6 +51,10 @@ test("a push GitHub denies to the App holds the candidate push and merges once p
     expect(await getPushOutage(run.db, "pmdroid/paws-demo")).toBeNull();
     expect(run.progress("elicitation"), await run.detail()).toEqual([]);
     expect(run.progress("error"), await run.detail()).toEqual([]);
+    expect(run.journaled.filter((line) => line.startsWith("push outage on "))).toEqual([
+      expect.stringMatching(/^push outage on pmdroid\/paws-demo: /),
+      "push outage on pmdroid/paws-demo ended",
+    ]);
   } finally {
     await run.cleanup();
   }
@@ -98,7 +102,10 @@ async function delegate(refusal: string) {
     return git(args, options);
   };
   let sequence = 0;
+  const journaled: string[] = [];
+  const restoreJournal = setJournalSink((line) => journaled.push(line));
   const orchestrator = attachOrchestrator({
+    journal,
     store: db,
     admission: workspaceAdmission(db),
     jobs,
@@ -137,6 +144,7 @@ async function delegate(refusal: string) {
     tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);
   return {
     db,
+    journaled,
     get refusals() {
       return refusals;
     },
@@ -168,6 +176,7 @@ async function delegate(refusal: string) {
       }),
     async cleanup() {
       await orchestrator.shutdown().catch(() => undefined);
+      restoreJournal();
       await close();
       await layout.cleanup();
     },

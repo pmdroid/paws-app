@@ -4,7 +4,6 @@ import {
   createLinearImprovementIssueLookup,
   type ImprovementLinear,
 } from "./improvement-issues";
-import { join } from "node:path";
 import { IN_FLIGHT_ITEM_STATES, type LinearCommand } from "../core";
 import { sessionHasItemInStates, type Db } from "../db";
 import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
@@ -31,6 +30,7 @@ import {
   type EnvSource,
   type FetchLike,
   type LinearAuth,
+  type LinearClientRead,
 } from "./oauth";
 import {
   CATCH_UP_CURSOR,
@@ -69,10 +69,6 @@ export type OpenLinear = {
   start(): Promise<LinearRunning>;
 };
 
-export function linearTokenPath(secretsDir: string): string {
-  return join(secretsDir, "linear-oauth.json");
-}
-
 /**
  * Build the inbox and tracker. Call `start` to poll Linear.
  */
@@ -94,6 +90,7 @@ export async function openLinear(options: {
   countItemRequest?: (itemId: string, caller: string) => void | Promise<void>;
   budget?: LinearSharedBudget;
   fetch?: FetchLike;
+  client?: LinearClientRead;
 }): Promise<OpenLinear> {
   const stopping = new AbortController();
   const signal = options.signal
@@ -107,6 +104,7 @@ export async function openLinear(options: {
     secretsDir: options.secretsDir,
     clientId: settings.clientId,
     clientSecret: settings.clientSecret,
+    ...(options.client ? { client: options.client } : {}),
     bootstrapAccessToken: settings.accessToken,
     bootstrapRefreshToken: settings.refreshToken,
     isAuthorized: accessAllowed,
@@ -178,7 +176,10 @@ export async function openLinear(options: {
     access:
       client === null
         ? null
-        : createLinearAccessReads(callerClient(client, "task-access"), settings.clientId),
+        : createLinearAccessReads(
+            callerClient(client, "task-access"),
+            options.client ? async () => (await options.client!()).clientId : settings.clientId,
+          ),
     issueLifecycle: client === null ? null : createLinearIssueLifecycle(client, starts),
     usage: async () => ({
       ...ledger.usage(),

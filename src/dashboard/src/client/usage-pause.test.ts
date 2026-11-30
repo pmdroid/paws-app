@@ -11,6 +11,7 @@ import { parseIssueDetailResponse } from "../contract";
 import { createExecutionControls } from "./execution-controls";
 import { render } from "./render";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 function pausedSnapshot(): FullStatus {
   const snapshot = fullStatusFixture();
@@ -133,6 +134,7 @@ describe("run page while the agent waits for its usage limit", () => {
         "/api/execution-controls?itemId=ENG-102",
       ]);
     } finally {
+      await unmountReactRoots();
       globalThis.fetch = realFetch;
       names.forEach((name, index) => {
         (globalThis as Record<string, unknown>)[name] = saved[index];

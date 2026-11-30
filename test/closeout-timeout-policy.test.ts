@@ -65,7 +65,7 @@ test("a saved command result from a looser trusted timeout is run again under th
     const sessionPath = join(root, "closeout-session.json");
     const refreshReport = async () => {
       const session = createCloseoutSession(source, {
-        policy: async () => trustedPolicyFiles(source, root),
+        policy: async () => trustedPolicyFiles(source),
       });
       expect(await session.run("slow")).toStartWith("slow");
       writeSessionCloseout(sessionPath, head, await session.report());
@@ -90,13 +90,6 @@ test("a saved command result from a looser trusted timeout is run again under th
             throw new Error("Unexpected review");
           },
         },
-        fixer: {
-          async applyFix() {
-            throw new Error("Unexpected fix");
-          },
-        },
-        home: root,
-        maxFixAttempts: 0,
         pawsHome: join(root, name),
         ...(commandRunner ? { commandRunner } : {}),
       }).run({ taskId: name, worktree: source, baseSha: base, headSha: head, attempt: 1 });
@@ -157,16 +150,13 @@ test("a command the runner withheld behind a failed check is skipped, and the ga
     const head = commit(source, "Candidate");
 
     const session = createCloseoutSession(source, {
-      policy: async () => trustedPolicyFiles(source, root),
+      policy: async () => trustedPolicyFiles(source),
     });
     expect(await session.run("test")).toStartWith("test not run: fix lint first");
     const report = await session.report();
     const verdict = await createCloseoutGate({
       candidate: { session: "candidate", model: "candidate-model", provider: "fixture" },
       reviewer: { review: () => Promise.reject(new Error("Unexpected review")) },
-      fixer: { applyFix: () => Promise.reject(new Error("Unexpected fix")) },
-      home: root,
-      maxFixAttempts: 0,
       pawsHome: join(root, "paws"),
       commandRunner: {
         async runLogged(request: LoggedCommandRequest) {

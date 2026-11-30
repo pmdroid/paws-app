@@ -95,6 +95,7 @@ export async function withCredential<T>(
       exec: retryGitTransport(
         publicationExec(gitExec, tokenInFile ? { path: tokenPath, token } : undefined),
         options.sleep,
+        (text) => redact(token, text),
       ),
     });
   } finally {

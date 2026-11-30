@@ -9,7 +9,6 @@ import {
   pgSchema,
   recordLinearInstallation,
   saveTaskMode,
-  type PgDb,
   type Q,
 } from "../../src/db";
 import {
@@ -28,7 +27,7 @@ export async function probeDependencySnapshots(
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const postgres = await pgliteServer();
   const connect = () => openPawsStore({ url: postgres.url, pgliteDir: "" });
-  const db = postgres.store as PgDb;
+  const db = postgres.store;
   const change = (update: (q: Q) => PromiseLike<unknown>) => db.run((q) => q.exec(update(q)));
   const tracker = createFakeTracker([
     {

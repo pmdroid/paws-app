@@ -497,7 +497,7 @@ describe("policy errors", () => {
     });
     symlink.put(".agents/skills/look/references/rubric.md", "target", "120000");
     expectBlocked(
-      await loadPolicy({ repo: tempDir(), git: symlink, env: {} }),
+      await loadPolicy({ repo: tempDir(), git: symlink }),
       "repo",
       "skill file is a symlink: .agents/skills/look/references/rubric.md",
     );
@@ -508,7 +508,7 @@ describe("policy errors", () => {
     });
     gitlink.put(".agents/skills/look/asset.bin", "x", "160000");
     expectBlocked(
-      await loadPolicy({ repo: tempDir(), git: gitlink, env: {} }),
+      await loadPolicy({ repo: tempDir(), git: gitlink }),
       "repo",
       "skill path is not a file: .agents/skills/look/asset.bin",
     );
@@ -516,7 +516,7 @@ describe("policy errors", () => {
     const entryLink = createFakeGitReader();
     entryLink.put(PUBLIC_POLICY_PATH, 'specVersion: "0.1"\n', "120000");
     expectBlocked(
-      await loadPolicy({ repo: tempDir(), git: entryLink, env: {} }),
+      await loadPolicy({ repo: tempDir(), git: entryLink }),
       "repo",
       "policy path is not a file: .agents/closeout.yaml",
     );
@@ -526,7 +526,7 @@ describe("policy errors", () => {
     const listed = createFakeGitReader({ [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\n' });
     listed.listError = "fatal: not a git repository";
     expectBlocked(
-      await loadPolicy({ repo: tempDir(), git: listed, env: {} }),
+      await loadPolicy({ repo: tempDir(), git: listed }),
       "repo",
       "could not read the policy file",
     );
@@ -534,7 +534,7 @@ describe("policy errors", () => {
     const reader = createFakeGitReader({ [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\n' });
     reader.readError = "fatal: bad object";
     expectBlocked(
-      await loadPolicy({ repo: tempDir(), git: reader, env: {} }),
+      await loadPolicy({ repo: tempDir(), git: reader }),
       "repo",
       "could not read the policy file",
     );
@@ -651,8 +651,8 @@ ${commandItem("mid")}
 
     const git = createFakeGitReader(files);
     const repo = tempDir();
-    const again = await loadPolicy({ repo, git, env: {} });
-    const twice = await loadPolicy({ repo, git, env: {} });
+    const again = await loadPolicy({ repo, git });
+    const twice = await loadPolicy({ repo, git });
     expect(present(again).digest).toBe(first.digest);
     expect(present(twice).digest).toBe(first.digest);
   });
@@ -668,7 +668,7 @@ ${commandItem("mid")}
     };
     const git = createFakeGitReader(files);
     const repo = tempDir();
-    const before = present(await loadPolicy({ repo, git, env: {} }));
+    const before = present(await loadPolicy({ repo, git }));
     expect(before.files.map((file) => file.path)).toEqual([
       ".agents/closeout.yaml",
       ".agents/skills/adversarial-review/.keep",
@@ -683,7 +683,7 @@ ${commandItem("mid")}
     ]);
 
     git.put(".agents/skills/adversarial-review/references/rubric.md", `${rubric}\n`);
-    const after = present(await loadPolicy({ repo, git, env: {} }));
+    const after = present(await loadPolicy({ repo, git }));
     expect(after.digest).not.toBe(before.digest);
     expect(after.files.find((file) => file.path.endsWith("references/rubric.md"))?.sha256).toBe(
       sha256(`${rubric}\n`),
@@ -737,7 +737,7 @@ ${commandItem("mid")}
   test("an executable policy file still loads", async () => {
     const git = createFakeGitReader();
     git.put(PUBLIC_POLICY_PATH, commandPolicy("typecheck"), "100755");
-    const policy = present(await loadPolicy({ repo: tempDir(), git, env: {} }));
+    const policy = present(await loadPolicy({ repo: tempDir(), git }));
     expect(policy.items.map((item) => item.id)).toEqual(["typecheck"]);
   });
 });
@@ -754,7 +754,7 @@ describe("origin/main source", () => {
     writeRepoFile(repo, PUBLIC_POLICY_PATH, commandPolicy("local-only"));
     writeRepoFile(repo, ".agents/skills/look/SKILL.md", "local skill\n");
 
-    const first = present(await loadPolicy({ repo, git, env: {} }));
+    const first = present(await loadPolicy({ repo, git }));
     expect(first.source).toBe("repo");
     expect(first.entryPath).toBe(".agents/closeout.yaml");
     expect(first.items.map((item) => item.id)).toEqual(["look"]);
@@ -764,21 +764,19 @@ describe("origin/main source", () => {
 
     writeRepoFile(repo, PUBLIC_POLICY_PATH, commandPolicy("changed-again"));
     writeRepoFile(repo, ".agents/skills/look/SKILL.md", "still local\n");
-    const second = present(await loadPolicy({ repo, git, env: {} }));
+    const second = present(await loadPolicy({ repo, git }));
     expect(second.digest).toBe(first.digest);
 
     git.put(".agents/skills/look/SKILL.md", "remote skill changed\n");
-    const third = present(await loadPolicy({ repo, git, env: {} }));
+    const third = present(await loadPolicy({ repo, git }));
     expect(third.digest).not.toBe(first.digest);
   });
 
-  test("a mismatching second answer blocks and does not read the global file", async () => {
-    const home = tempDir();
-    writeRepoFile(home, PUBLIC_POLICY_PATH, commandPolicy("global-check"));
+  test("a mismatching second answer blocks", async () => {
     const git = createFakeGitReader({ [PUBLIC_POLICY_PATH]: commandPolicy("remote-check") });
     git.remoteStdout = `${"b".repeat(40)}\trefs/heads/main\n`;
     const repo = tempDir();
-    const result = await loadPolicy({ repo, git, home, env: {} });
+    const result = await loadPolicy({ repo, git });
     expectBlocked(
       result,
       "repo",
@@ -790,22 +788,16 @@ describe("origin/main source", () => {
   });
 
   test("an empty second answer and a failed fetch or ls-remote block", async () => {
-    const home = tempDir();
-    writeRepoFile(home, PUBLIC_POLICY_PATH, commandPolicy("global-check"));
     const repo = tempDir();
 
     const mismatch = createFakeGitReader({ [PUBLIC_POLICY_PATH]: commandPolicy("remote-check") });
     mismatch.remoteStdout = "";
-    expectBlocked(
-      await loadPolicy({ repo, git: mismatch, home, env: {} }),
-      "repo",
-      "origin/main is unavailable",
-    );
+    expectBlocked(await loadPolicy({ repo, git: mismatch }), "repo", "origin/main is unavailable");
 
     const fetchFailed = createFakeGitReader();
     fetchFailed.fetchError = "fatal: 'origin' does not appear to be a git repository";
     expectBlocked(
-      await loadPolicy({ repo, git: fetchFailed, home, env: {} }),
+      await loadPolicy({ repo, git: fetchFailed }),
       "repo",
       "origin/main is unavailable: fatal: 'origin' does not appear to be a git repository",
     );
@@ -814,7 +806,7 @@ describe("origin/main source", () => {
     const fetchQuiet = createFakeGitReader();
     fetchQuiet.fetchError = "";
     expectBlocked(
-      await loadPolicy({ repo, git: fetchQuiet, home, env: {} }),
+      await loadPolicy({ repo, git: fetchQuiet }),
       "repo",
       "origin/main is unavailable",
     );
@@ -822,7 +814,7 @@ describe("origin/main source", () => {
     const remoteFailed = createFakeGitReader();
     remoteFailed.remoteError = "fatal: Could not read from remote repository.";
     expectBlocked(
-      await loadPolicy({ repo, git: remoteFailed, home, env: {} }),
+      await loadPolicy({ repo, git: remoteFailed }),
       "repo",
       "origin/main is unavailable: fatal: Could not read from remote repository.",
     );
@@ -831,18 +823,14 @@ describe("origin/main source", () => {
   test("uppercase ls-remote output confirms the fetched commit", async () => {
     const git = createFakeGitReader({ [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\n' });
     git.remoteStdout = `${"A".repeat(40)}\trefs/heads/main\n`;
-    const policy = present(await loadPolicy({ repo: tempDir(), git, env: {} }));
+    const policy = present(await loadPolicy({ repo: tempDir(), git }));
     expect(policy.source).toBe("repo");
   });
 
   test("a committed empty policy is still a policy", async () => {
-    const home = tempDir();
-    writeRepoFile(home, PUBLIC_POLICY_PATH, commandPolicy("global-check"));
     const result = await loadPolicy({
       repo: tempDir(),
       git: createFakeGitReader({ [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\n' }),
-      home,
-      env: {},
     });
     const policy = present(result);
     expect(policy.source).toBe("repo");
@@ -850,45 +838,29 @@ describe("origin/main source", () => {
     expect(result.ok && result.warnings).toEqual([]);
   });
 
-  test("a broken remote policy does not fall back to the home file", async () => {
-    const home = tempDir();
-    writeRepoFile(home, PUBLIC_POLICY_PATH, commandPolicy("global-check"));
+  test("a broken remote policy blocks", async () => {
     const result = await loadPolicy({
       repo: tempDir(),
       git: createFakeGitReader({
         [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\nspecVersion: "0.1"\n',
       }),
-      home,
-      env: {},
     });
     expectBlocked(result, "repo", ".agents/closeout.yaml: duplicated mapping key");
   });
 
-  test("a home policy file is ignored when origin/main has no policy", async () => {
-    const home = tempDir();
-    writeRepoFile(home, PUBLIC_POLICY_PATH, commandPolicy("home-check"));
-    const absent = {
-      ok: true as const,
+  test("origin/main without a policy loads the absent policy", async () => {
+    expect(await loadPolicy({ repo: tempDir(), git: createFakeGitReader() })).toEqual({
+      ok: true,
       warnings: [],
       policy: {
-        source: "none" as const,
+        source: "none",
         digest: null,
         entryPath: null,
         setup: [],
         items: [],
         files: [],
       },
-    };
-    expect(
-      await loadPolicy({ repo: tempDir(), git: createFakeGitReader(), home, env: {} }),
-    ).toEqual(absent);
-    writeRepoFile(home, PUBLIC_POLICY_PATH, 'specVersion: "0.9"\n');
-    expect(
-      await loadPolicy({ repo: tempDir(), git: createFakeGitReader(), home, env: {} }),
-    ).toEqual(absent);
-    expect(await loadPolicy({ repo: tempDir(), git: createFakeGitReader(), env: {} })).toEqual(
-      absent,
-    );
+    });
     expect(NO_CLOSEOUT_POLICY).toBe("no closeout policy");
   });
 });
@@ -900,7 +872,7 @@ async function origin(files: Record<string, string>): Promise<{
 }> {
   const git = createFakeGitReader(files);
   const repo = tempDir();
-  return { git, repo, result: await loadPolicy({ repo, git, env: {} }) };
+  return { git, repo, result: await loadPolicy({ repo, git }) };
 }
 
 function present(result: PolicyLoadOutcome): ResolvedPolicyPresent {
@@ -910,11 +882,7 @@ function present(result: PolicyLoadOutcome): ResolvedPolicyPresent {
   return result.policy;
 }
 
-function expectBlocked(
-  result: PolicyLoadOutcome,
-  source: "repo" | "global",
-  message: string,
-): void {
+function expectBlocked(result: PolicyLoadOutcome, source: "repo", message: string): void {
   expect(result).toMatchObject({ ok: false, source, message });
 }
 

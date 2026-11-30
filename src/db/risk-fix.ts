@@ -1,6 +1,5 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { type Q, type Db } from "./db";
-import { jsonValue, parsedJson } from "./json-text";
 import type { riskFix } from "./schema-pg";
 
 /**
@@ -25,8 +24,8 @@ export function* saveRiskFixSteps(q: Q, fix: RiskFix) {
   const values = {
     approvedHead: fix.approvedHead,
     approvedQuestionId: fix.approvedQuestionId,
-    changed: jsonValue(q, fix.changed),
-    paths: jsonValue(q, fix.paths),
+    changed: fix.changed,
+    paths: fix.paths,
     recordedAt: fix.recordedAt,
   };
   yield* q.exec(
@@ -94,19 +93,14 @@ export function* latestRiskFixesSteps(q: Q, itemIds: readonly string[]) {
   return latest;
 }
 
-/** The most recently recorded fix of the item. */
-export async function latestRiskFix(store: Db, itemId: string): Promise<RiskFix | null> {
-  return store.run((q) => latestRiskFixSteps(q, itemId));
-}
-
 function fromRow(q: Q, row: Row): RiskFix {
   return {
     itemId: row.itemId,
     head: row.headSha,
     approvedHead: row.approvedHead,
     approvedQuestionId: row.approvedQuestionId,
-    changed: parsedJson<string[]>(q, row.changed),
-    paths: parsedJson<string[]>(q, row.paths),
+    changed: row.changed as string[],
+    paths: row.paths as string[],
     recordedAt: row.recordedAt,
   };
 }

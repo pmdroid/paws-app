@@ -7,7 +7,7 @@ import {
   timeLimitDraft,
   type TimeLimitSettings,
 } from "./time-limit-settings";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const DEFAULTS: TimeLimitSettings = {
   configured: false,
@@ -15,6 +15,7 @@ const DEFAULTS: TimeLimitSettings = {
 };
 const view = (data: TimeLimitSettings) => ({
   draft: timeLimitDraft(data),
+  settings: data,
   busy: null,
   error: null,
   saved: false,
@@ -38,6 +39,15 @@ test("the section shows the defaults and the not-counted state", () => {
     expect(html).not.toContain(`name="time-default-${stage}" `);
   }
   expect(html).toContain("Fix rounds");
+  expect(
+    html
+      .match(/data-value>[^]*?<\/span><\/summary>/g)
+      ?.map((value) => value.replace(/<[^>]+>|data-value>/g, "")),
+  ).toEqual(["180 min · default", "Not counted · default", "Not counted · default"]);
+  expect(html).not.toContain(
+    '<details id="time-default-implementation-edit" class="border-t border-border" open',
+  );
+  expect(html).toContain("Paws asks a person whether to continue");
   expect(html).not.toContain("project");
   expect(html).not.toContain("Workspace default");
 });
@@ -67,7 +77,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
@@ -101,6 +111,28 @@ test("editing and saving calls the Settings API with the right values", async ()
   expect(root.innerHTML).toContain("Saved");
 });
 
+test("configured limits read as values, and choosing minutes for a stage reveals only its input", async () => {
+  globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
+    requests.push({ url: String(url), init });
+    return Response.json({
+      configured: true,
+      default: { implementationMinutes: 120, fixesMinutes: 0, closeoutMinutes: 0 },
+    });
+  }) as typeof fetch;
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  window.document.body.appendChild(root as never);
+  createTimeLimitSettings().mount(root, "http://127.0.0.1:8787");
+  await settle();
+  const values = () => [...root.querySelectorAll("[data-value]")].map((node) => node.textContent);
+  expect(values()).toEqual(["120 min", "Not counted", "Not counted"]);
+  root.querySelector<HTMLDetailsElement>("#time-default-fixes-edit")!.open = true;
+  setValue(root, "time-default-fixes-mode", "limit");
+  expect(root.querySelector<HTMLDetailsElement>("#time-default-fixes-edit")!.open).toBe(true);
+  expect(root.querySelector('[name="time-default-fixes"]')).not.toBeNull();
+  expect(root.querySelector('[name="time-default-closeout"]')).toBeNull();
+  expect(values()).toEqual(["120 min", "Not counted", "Not counted"]);
+});
+
 test("invalid minutes show the error next to the field and save nothing", async () => {
   const root = window.document.createElement("div") as unknown as HTMLElement;
   createTimeLimitSettings().mount(root, "http://127.0.0.1:8787");
@@ -115,5 +147,8 @@ test("invalid minutes show the error next to the field and save nothing", async 
   expect(input.getAttribute("aria-invalid")).toBe("true");
   expect(root.querySelector("#time-default-implementation-error")!.textContent).toBe(
     "Enter whole minutes from 1 to 10080.",
+  );
+  expect(root.querySelector<HTMLDetailsElement>("#time-default-implementation-edit")!.open).toBe(
+    true,
   );
 });

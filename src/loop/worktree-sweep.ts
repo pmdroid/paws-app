@@ -95,7 +95,9 @@ async function lastTouched(
 ): Promise<number | null> {
   let modified: number;
   try {
-    modified = statSync(path).mtimeMs;
+    const stats = statSync(path, { throwIfNoEntry: false });
+    if (!stats) return null;
+    modified = stats.mtimeMs;
   } catch (caughtError2) {
     journalCaught(
       caughtError2,

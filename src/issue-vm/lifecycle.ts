@@ -1,6 +1,8 @@
 import {
   errorText,
+  getWorkItemSteps,
   issueVmByIdSteps,
+  issueVmProviderIdSteps,
   latestItemIssueVmSteps,
   lockIssueVmSteps,
   moveIssueVmSteps,
@@ -16,7 +18,12 @@ import {
 import { journal } from "../journal";
 import { issueVmAdmissionSteps, issueVmWakeAdmissionSteps } from "./admission";
 import type { IssueVmAdmission } from "./admission";
-import { followIssueVmSpendSteps, recordIssueVmSteps } from "./records";
+import {
+  followIssueVmSpendSteps,
+  recordIssueVmSteps,
+  revokeIssueVmRunnerSteps,
+  setIssueVmStateSteps,
+} from "./records";
 
 export const ISSUE_VM_DEADLINE_MS: Record<IssueVmOperation, number> = {
   create: 15 * 60_000,
@@ -24,6 +31,7 @@ export const ISSUE_VM_DEADLINE_MS: Record<IssueVmOperation, number> = {
   sleep: 60_000,
 };
 export const ISSUE_VM_RECONCILE_MS = 60_000;
+const ISSUE_VM_PRESENCE_EVERY_MS = 10 * 60_000;
 const MAX_STEPS = 6;
 const MAX_FAILURE = 500;
 
@@ -37,6 +45,7 @@ export type IssueVmDriver = {
   sleep(name: string, call: IssueVmCall): Promise<void>;
   delete(name: string, call: IssueVmCall): Promise<void>;
   reconcile(name: string, call: IssueVmCall): Promise<IssueVmFound>;
+  present?(name: string, call: IssueVmCall): Promise<boolean>;
 };
 
 export type IssueVmRequest = {
@@ -61,7 +70,7 @@ const live = (vm: IssueVm, ready = false): IssueVmReadiness => ({ ok: true, vm, 
 
 export function* requestIssueVmAwakeSteps(q: Q, input: IssueVmRequest) {
   const latest = yield* latestItemIssueVmSteps(q, input.itemId);
-  if (latest?.state === "failed")
+  if (latest?.state === "failed" && latest.deletedAt === null)
     return { ok: false, reason: "failed", vm: latest } as IssueVmReadiness;
   if (latest?.state === "deleting") return live(latest);
   if (latest === null || !LIVE.includes(latest.state)) {
@@ -90,7 +99,7 @@ export function* requestIssueVmAsleepSteps(q: Q, input: { itemId: string }) {
 export type IssueVmLifecycleOptions = {
   drivers: Partial<Record<IssueVmProvider, IssueVmDriver>>;
   now?: () => number;
-  deadlineMs?: Partial<Record<IssueVmOperation | "reconcile", number>>;
+  deadlineMs?: Partial<Record<IssueVmOperation | "reconcile" | "presence", number>>;
 };
 
 export type IssueVmLifecycle = { sweep(): Promise<void> };
@@ -124,8 +133,10 @@ export function createIssueVmLifecycle(
   const limits = {
     ...ISSUE_VM_DEADLINE_MS,
     reconcile: ISSUE_VM_RECONCILE_MS,
+    presence: ISSUE_VM_PRESENCE_EVERY_MS,
     ...options.deadlineMs,
   };
+  const checkedAt = new Map<string, number>();
 
   function ignored(vm: IssueVm, op: string, reason: string) {
     journal(`issue_vm_result_ignored vm=${vm.id} op=${op} generation=${vm.generation} ${reason}`);
@@ -176,12 +187,16 @@ export function createIssueVmLifecycle(
     return moved;
   }
 
-  const unknown = (vm: IssueVm, failure: string) =>
-    move(
+  function stopped(vm: IssueVm, set: IssueVmMove, failure: string) {
+    const reason = failure.slice(0, MAX_FAILURE);
+    return move(
       vm,
-      { state: "unknown", failure: failure.slice(0, MAX_FAILURE) },
-      `op=${vm.operation} reason=${JSON.stringify(failure.slice(0, MAX_FAILURE))}`,
+      { ...set, failure: reason },
+      `op=${vm.operation} reason=${JSON.stringify(reason)}`,
     );
+  }
+
+  const unknown = (vm: IssueVm, failure: string) => stopped(vm, { state: "unknown" }, failure);
 
   async function settle(vm: IssueVm, op: IssueVmOperation) {
     const at = now();
@@ -211,7 +226,11 @@ export function createIssueVmLifecycle(
       if (result === TIMED_OUT) await unknown(begun, MISSED[op]);
       else await settle(begun, op);
     } catch (error) {
-      await unknown(begun, errorText(error));
+      const set: IssueVmMove =
+        op === "create"
+          ? { state: "failed", operation: null, deadlineAt: null }
+          : { state: "unknown" };
+      await stopped(begun, set, errorText(error));
     }
   }
 
@@ -233,6 +252,36 @@ export function createIssueVmLifecycle(
     return move(vm, { ...set, operation: null, deadlineAt: null }, `found=${found}`);
   }
 
+  async function present(vm: IssueVm, driver: IssueVmDriver) {
+    const at = now();
+    if (driver.present === undefined || vm.operation !== null) return true;
+    if (!["awake", "asleep"].includes(vm.state)) return true;
+    if (at - (checkedAt.get(vm.id) ?? -Infinity) < limits.presence) return true;
+    checkedAt.set(vm.id, at);
+    if ((await store.run((q) => issueVmProviderIdSteps(q, vm.id))) === null) return true;
+    try {
+      const found = await bounded(vm, "present", limits.reconcile, (call) =>
+        driver.present!(vm.id, call),
+      );
+      if (found === TIMED_OUT) throw new Error(`${vm.provider} did not answer in time`);
+      if (found) return true;
+    } catch (error) {
+      journal(
+        `issue_vm_presence_failed vm=${vm.id} provider=${vm.provider} error=${JSON.stringify(errorText(error))}`,
+      );
+      return true;
+    }
+    const goneAt = now();
+    const item = await store.transaction(function* (q) {
+      const change = yield* setIssueVmStateSteps(q, { id: vm.id, state: "deleted", now: goneAt });
+      if (!change.ok) return null;
+      yield* revokeIssueVmRunnerSteps(q, vm, goneAt);
+      return (yield* getWorkItemSteps(q, vm.itemId))?.linearIdentifier ?? vm.itemId;
+    });
+    if (item !== null) journal(`issue VM ${vm.id} for ${item} is gone at ${vm.provider}`);
+    return false;
+  }
+
   async function step(id: string) {
     const vm = await store.run((q) => issueVmByIdSteps(q, id));
     if (vm === null || !LIVE.includes(vm.state)) return false;
@@ -243,6 +292,14 @@ export function createIssueVmLifecycle(
       if (now() < (vm.deadlineAt ?? 0)) return false;
       return unknown(vm, MISSED[vm.operation]);
     }
+    if (!(await present(vm, driver))) return false;
+    if (
+      vm.runnerId === null &&
+      vm.provider !== "host" &&
+      vm.state !== "creating" &&
+      now() > vm.createdAt + limits.create
+    )
+      return stopped(vm, { state: "failed" }, "The VM did not enroll a runner before its deadline");
     const op = nextOperation(vm);
     if (op === null) return false;
     await perform(vm, driver, op);
@@ -260,6 +317,7 @@ export function createIssueVmLifecycle(
   return {
     async sweep() {
       const ids = await store.run((q) => sweptIssueVmIdsSteps(q));
+      for (const id of checkedAt.keys()) if (!ids.includes(id)) checkedAt.delete(id);
       await Promise.all(ids.map(advance));
     },
   };

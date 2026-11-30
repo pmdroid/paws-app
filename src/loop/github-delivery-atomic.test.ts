@@ -16,7 +16,6 @@ import {
   recordPullReview,
   type Db,
   type Job,
-  type PgDb,
 } from "../db";
 import { githubDeliveryRows, seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -102,7 +101,7 @@ async function setup() {
   return { db, close, delivery };
 }
 
-const exec = (db: Db, statement: string) => (db as PgDb).orm.execute(sql.raw(statement));
+const exec = (db: Db, statement: string) => db.orm.execute(sql.raw(statement));
 
 async function failAt(db: Db, message: string, point: string) {
   const [on, when] = point.split(" WHEN ");
@@ -181,7 +180,7 @@ for (const [name, point, kind] of failures) {
       );
       expect(
         (await listJobs(db)).filter((j) => j.queue === JOB_KIND.merge).map((j) => j.runAt),
-      ).toEqual(kind === "push" ? [90_000, 90_000] : [1_000, 1_000]);
+      ).toEqual([1_000, 1_000]);
       const committed = await listJobs(db);
       expect(await acceptGitHubDelivery(db, delivery(kind!), 2_000)).toBe(false);
       expect(await listJobs(db)).toEqual(committed);

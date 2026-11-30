@@ -55,13 +55,15 @@ type Fault =
   | "preparation-usage-limit"
   | "linear-503"
   | "restarted"
+  | "restarted-again"
   | "silent-live"
   | "silent-unconfirmed"
   | "silent-hung"
   | "silent-hung-checkpoint"
   | "silent-hung-always"
   | "below-minimum-finish"
-  | "below-minimum-expired";
+  | "below-minimum-expired"
+  | "deadline";
 
 const RUN_LOST = "The runner lost this run after it restarted; continuing from the branch.";
 const SILENT_RUN_MS = 300;
@@ -122,6 +124,19 @@ test("a run whose runner restarted without it is lost on the next heartbeat and 
     result.detail,
   ).toEqual([RUN_LOST]);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
+}, 60_000);
+
+test("a retry whose runner restarts again after failover gave up says the runner lost the run again", async () => {
+  const result = await runRemoteFault("restarted-again");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.retries, result.detail).toEqual([1]);
+  expect(result.faultedAttempts, result.detail).toBe(4);
+  expect(
+    result.thoughts.filter((body) => body.includes(RUN_LOST)),
+    result.detail,
+  ).toEqual([RUN_LOST, RUN_LOST]);
+  expect(result.runs, result.detail).toEqual(["implement:lost", "implement:ended"]);
 }, 60_000);
 
 test("a silent run that the runner still reports as live is not recovered", async () => {
@@ -302,6 +317,19 @@ test("a run on a runner below the minimum version is released after its limit an
   expect(result.runs, result.detail).toEqual(["implement:lost", "implement:ended"]);
 }, 60_000);
 
+test("a run that passes its deadline asks the time-limit question instead of failing", async () => {
+  const result = await runRemoteFault("deadline");
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.faultedAttempts, result.detail).toBe(1);
+  expect(
+    result.questions.map(({ kind, reason }) => ({ kind, reason })),
+    result.detail,
+  ).toEqual([{ kind: "time-limit", reason: "time_limit" }]);
+  expect(result.runs, result.detail).toEqual(["implement:ended"]);
+  expect(result.stopCheckpoint, result.detail).toBe(true);
+}, 60_000);
+
 async function runRemoteFault(fault: Fault) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-faults-"));
   const source = join(root, "source");
@@ -381,7 +409,6 @@ async function runRemoteFault(fault: Fault) {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const enrollment = {
@@ -401,7 +428,6 @@ async function runRemoteFault(fault: Fault) {
   });
   await db.run(function* (q) {
     yield* runnerRow(q, { status: "active" });
-    yield* q.exec(q.orm.insert(q.t.runnerPolicy).values({ runnerId }));
     for (const agent of ["claude", "codex"])
       yield* q.exec(q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent }));
   });
@@ -439,11 +465,17 @@ async function runRemoteFault(fault: Fault) {
     outdated: null as boolean | null,
     hungStopped: null as boolean | null,
     checkpointSha: null as string | null,
+    stopCheckpoint: null as boolean | null,
     recovered: null as { restore: string | undefined; prompt: string } | null,
   };
   // The work this fake runner names in its heartbeat, for faults where the runner reports it.
   const reporting =
-    fault === "restarted" || fault === "silent-live" || fault === "below-minimum-expired" || hung;
+    fault === "restarted" ||
+    fault === "restarted-again" ||
+    fault === "silent-live" ||
+    fault === "below-minimum-expired" ||
+    fault === "deadline" ||
+    hung;
   const live = new Map<
     string,
     {
@@ -571,7 +603,8 @@ async function runRemoteFault(fault: Fault) {
             return backend.forItem(itemId)({
               ...options,
               networkGit: git,
-              ...(fault === "below-minimum-expired" && runner.faultedAttempts === 0
+              ...((fault === "below-minimum-expired" || fault === "deadline") &&
+              runner.faultedAttempts === 0
                 ? { timeoutMs: 1_500 }
                 : {}),
             });
@@ -842,6 +875,26 @@ async function runRemoteFault(fault: Fault) {
             ...receipt(command),
             models: [{ id: "fixture-implement-model", name: "Fixture" }],
           });
+        if (command.type === "checkpoint" && fault === "deadline") {
+          const running = [...live.values()].find((entry) => entry.command.runId === command.runId);
+          runner.stopCheckpoint = running !== undefined;
+          if (running)
+            await work.event({
+              runnerId,
+              runId: command.runId,
+              generation: command.generation,
+              sequence: 1,
+              token: (
+                await work.issueGrant({
+                  runnerId,
+                  runId: command.runId,
+                  commandId: running.command.id,
+                  generation: command.generation,
+                })
+              ).token,
+              event: { type: "checkpoint", reason: "stop" },
+            });
+        }
         if (command.type !== "run") continue;
         if (fault === "fenced" && runner.faulty) {
           runner.faultedAttempts++;
@@ -853,7 +906,10 @@ async function runRemoteFault(fault: Fault) {
           );
           continue;
         }
-        if (fault === "restarted" && runner.faulty) {
+        if (
+          (fault === "restarted" && runner.faulty) ||
+          (fault === "restarted-again" && runner.faultedAttempts < 4)
+        ) {
           // The runner ran the command for a while, then restarted and came back without it.
           runner.faultedAttempts++;
           runner.faulty = false;
@@ -904,6 +960,12 @@ async function runRemoteFault(fault: Fault) {
           runner.stale = true;
           await expireLease(command.runId, 120_000, 60_000);
           unreachable = { command, since: Date.now() };
+          continue;
+        }
+        if (fault === "deadline" && runner.faulty) {
+          runner.faultedAttempts++;
+          runner.faulty = false;
+          live.set(command.id, { command, at: Date.now(), stuck: true });
           continue;
         }
         if (fault.startsWith("below-minimum") && runner.faulty) {
@@ -1006,6 +1068,7 @@ async function runRemoteFault(fault: Fault) {
       outdated: runner.outdated,
       hungStopped: runner.hungStopped,
       checkpointSha: runner.checkpointSha,
+      stopCheckpoint: runner.stopCheckpoint,
       recovered: runner.recovered,
       questions: await db.run((q) =>
         q.all(

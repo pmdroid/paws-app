@@ -69,6 +69,7 @@ import {
   type RunnerStorageReport,
   type RunnerAgentUser,
   type RunnerHostStatus,
+  type RunnerFilesystem,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
   type RunnerRetroCommand,
@@ -118,6 +119,7 @@ import {
   type PairedState,
 } from "./state";
 import { downloadRunnerInputs } from "./inputs";
+import { pendingPackageUpgrade } from "./host";
 import {
   httpsOrigin,
   isIdentityRejected,
@@ -167,6 +169,15 @@ class CredentialUnavailable extends Error {}
 const RETIRED_RECEIPT_RETENTION_MS = 24 * 60 * 60_000;
 const RETIRED_PRUNE_INTERVAL_MS = 10 * 60_000;
 const IDENTITY_REJECTED_RETRY_MS = 60_000;
+const HEARTBEAT_SHAPE_RETRY_MS = 10 * 60_000;
+
+function heartbeatFields(attempt: unknown): Set<string> {
+  const entries = Object.entries(attempt as Record<string, unknown>);
+  const fields = new Set(entries.filter(([, value]) => value !== undefined).map(([key]) => key));
+  const skills = (attempt as { skills?: { waiting?: unknown }[] }).skills;
+  if (skills?.some((skill) => skill.waiting !== undefined)) fields.add("skills.waiting");
+  return fields;
+}
 
 export type RunnerDaemonOptions = {
   root: string;
@@ -178,9 +189,11 @@ export type RunnerDaemonOptions = {
   concurrency?: number;
   conversationConcurrency?: number;
   agentUser?: RunnerAgentUser;
+  packageManifest?: string;
   now?: () => number;
   /** Host metrics sent with every heartbeat. */
   sampleHost?: () => RunnerHostStatus;
+  sampleFilesystems?: () => RunnerFilesystem[];
   accountBindings?: () => RunnerAccountCapability["bindings"];
   agentCredentials?: RunnerAgentCredentialStore;
   credentialStore?: string;
@@ -216,6 +229,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   let observedAt = 0;
   let belowMinimum = false;
   let rejection: { error: RunnerRequestError; attemptAt: number } | null = null;
+  let refusedFields: string[][] = [];
+  let refusedAt = 0;
   if (
     state &&
     (state.controlPlaneUrl !== origins.controlPlaneUrl ||
@@ -624,6 +639,16 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     if (!files) return;
     const running = new Set(live.map(({ runId, generation }) => `${runId}:${generation}`));
     const waiting = (id: string) => {
+      const retro = q
+        .select()
+        .from(pendingRetroCommand)
+        .where(eq(pendingRetroCommand.id, id))
+        .get();
+      if (retro)
+        return (
+          retro.delivered === 0 &&
+          RunnerRetroCommandSchema.parse(JSON.parse(retro.payload)).expiresAt > now()
+        );
       const row = q.select().from(pendingCommand).where(eq(pendingCommand.id, id)).get();
       if (!row) return false;
       if (row.acknowledged !== 2) return true;
@@ -882,6 +907,15 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   }
   const retroPath = (id: string, action: string) =>
     `/v1/retro-commands/${encodeURIComponent(id)}/${action}`;
+  function forgetCredentials() {
+    for (const row of q.select().from(agentCredential).all()) {
+      options.agentCredentials?.remove(
+        { accountId: row.accountId, bindingId: row.bindingId },
+        row.agent as RunnerCodingAgent,
+      );
+      q.delete(agentCredential).where(eq(agentCredential.bindingId, row.bindingId)).run();
+    }
+  }
   async function forgetCommands() {
     await store.transaction(function* (tx) {
       yield* tx.exec(q.delete(pendingCommand));
@@ -916,6 +950,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     capacity: () => applied,
     belowMinimum: () => belowMinimum,
+    filesystems: () => options.sampleFilesystems?.() ?? [],
     ceiling: () => ceiling,
     conversationCapacity: () => conversations ?? 0,
     pendingCommands,
@@ -927,6 +962,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (current && (token === "" || !(await identityRefused()))) return status();
       const parsedName = runnerName.parse(name);
       const parsedToken = EnrollmentTokenSchema.parse(token);
+      if (previous) forgetCredentials();
       if (current) {
         retireIdentity(options.root, now());
         await forgetCommands();
@@ -1030,21 +1066,43 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         attempts.unshift({ ...(attempts[0] as object), conversationConcurrency: conversations });
       if (body.healthFailure !== undefined)
         attempts.splice(
-          1,
+          0,
           attempts.length,
-          ...attempts.map((attempt) => {
+          ...attempts.flatMap((attempt) => {
             const { healthFailure: _, ...rest } = attempt as { healthFailure?: unknown };
-            return rest;
+            return [attempt, rest];
           }),
         );
+      const upgradingTo =
+        options.packageManifest && body.runnerVersion
+          ? pendingPackageUpgrade(body.runnerVersion, options.packageManifest)
+          : undefined;
+      if (upgradingTo) attempts.unshift({ ...(attempts[0] as object), upgradingTo });
+      const filesystems = options.sampleFilesystems?.();
+      if (filesystems?.length) attempts.unshift({ ...(attempts[0] as object), filesystems });
+      if (refusedFields.length && now() - refusedAt >= HEARTBEAT_SHAPE_RETRY_MS) refusedFields = [];
+      const shapes = attempts.filter(
+        (attempt, index) =>
+          index === attempts.length - 1 ||
+          !refusedFields.some((fields) =>
+            fields.every((field) => heartbeatFields(attempt).has(field)),
+          ),
+      );
+      const tried: Set<string>[] = [];
       let reply: unknown;
-      for (const [index, attempt] of attempts.entries()) {
+      for (const [index, attempt] of shapes.entries()) {
         try {
           reply = await authenticated("/v1/heartbeat", "POST", attempt);
+          const accepted = heartbeatFields(attempt);
+          const learned = tried
+            .map((fields) => [...fields].filter((field) => !accepted.has(field)))
+            .filter((fields) => fields.length > 0);
+          if (learned.length && !refusedFields.length) refusedAt = now();
+          refusedFields.push(...learned);
           break;
         } catch (error) {
           if (
-            index === attempts.length - 1 ||
+            index === shapes.length - 1 ||
             isIdentityRejected(error) ||
             !(error instanceof RunnerRequestError) ||
             error.status !== 403 ||
@@ -1052,6 +1110,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           )
             throw error;
           journalCaught(error, "daemon.heartbeat.authenticated", null);
+          tried.push(heartbeatFields(attempt));
         }
       }
       const response = RunnerHeartbeatSchema.parse(reply);

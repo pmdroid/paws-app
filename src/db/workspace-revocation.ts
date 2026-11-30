@@ -235,10 +235,3 @@ export function* listWorkspaceMemberSummariesSteps(
   }
   return summaries;
 }
-
-export async function listWorkspaceMemberSummaries(
-  store: Db,
-  workspaceId: string,
-): Promise<WorkspaceMemberSummary[]> {
-  return store.run((q) => listWorkspaceMemberSummariesSteps(q, workspaceId));
-}

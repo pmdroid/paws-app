@@ -3,17 +3,17 @@
  *
  * Public surface is the frozen types, the spec pin (`SPEC_VERSION`,
  * `SPEC_COMMIT`), and the operations the gate calls: `validate`, `run`,
- * `addReview`, `decision`, and `digest`.
+ * `addReview` and `decision`.
  */
 
 export { SPEC_COMMIT, SPEC_VERSION } from "./types";
 
 export type {
-  Artifact,
   CandidateIdentity,
   CiCheckConclusion,
   CiProvenance,
   CiResult,
+  CiSource,
   TurnPass,
   CarriedPass,
   CommandExec,
@@ -95,13 +95,10 @@ export { scrubText } from "./run/scrub";
 export {
   addReview,
   approvalRules,
+  broadTestCheck,
   ciMappings,
   decision,
-  digest,
-  candidatePolicyDigest,
   candidatePolicyDigests,
-  policyCheckPaths,
-  policyFixBudget,
   mainFixBudget,
   mainNarrowAfterLines,
   mainRerun,
@@ -127,7 +124,6 @@ export {
   useGitReader,
   trustedChangedPaths,
   trustedOriginMain,
-  trustedRootFiles,
   trustedRootFilesAt,
   trustedKnownMain,
   validate,
@@ -138,8 +134,6 @@ export { coversAnyPath, type SinceRun } from "./since";
 export { CARRIED_PREFIX, carriedMessage, POLICY_VALID_ID } from "./evaluate/evaluate";
 export { POLICY_SCHEMA_SUMMARY } from "./policy/schema-summary";
 export { approvalsAtHead, fixChangedPaths, samePatch } from "./published";
-export { previewAccept } from "./preview";
-export type { PreviewAccept, PreviewAcceptInput } from "./preview";
 export {
   decodePolicyFiles,
   encodePolicyFiles,
@@ -151,7 +145,6 @@ export type {
   AddReviewInput,
   AddReviewResult,
   DecisionInput,
-  DigestResult,
   PolicyDigests,
   PolicyUnreadable,
   ReviewIntake,
@@ -161,23 +154,13 @@ export type {
   PolicySummaryCheck,
 } from "./facade";
 
-export {
-  earlierFindings,
-  isPreExisting,
-  loadReviewMaterial,
-  parseChangedLines,
-  parseLocation,
-  renderEarlierFindings,
-  renderReviewPrompt,
-} from "./review/index";
-export type { ChangedLines, FindingLocation, ReviewMaterial } from "./review/index";
+export { earlierFindings, isPreExisting, parseChangedLines, parseLocation } from "./review/index";
+export type { ChangedLines, FindingLocation } from "./review/index";
 export {
   createFakeReviewCommandRunner,
   createReviewCommandRunner,
-  createReviewer,
   FINDING_FORMAT,
   findingsJsonSchema,
-  formatFixFeedback,
   parseFindings,
   parseReviewEvents,
   reaskArgv,
@@ -188,9 +171,6 @@ export {
   runReviewCommand,
 } from "./review/index";
 export type {
-  FeedbackRecord,
-  InvalidReview,
-  RecordedReview,
   FakeReviewCommandRunner,
   ReviewCommandAgent,
   ReviewCommandOptions,
@@ -199,8 +179,6 @@ export type {
   ReviewCommandRequest,
   ReviewCommandResult,
   ReviewCommandRunner,
-  ReviewerOptions,
-  ReviewRunResult,
 } from "./review/index";
 
 export type { PawsCommandRunner, LoggedCommandRequest } from "./run/exec";

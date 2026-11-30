@@ -85,7 +85,6 @@ export async function probeRunnerRepositoryAccess(
   const control = createRunnerControl({
     store: db,
     authority,
-    certificateRoot: authorityRoot,
     now: () => now,
     disconnect() {},
   });

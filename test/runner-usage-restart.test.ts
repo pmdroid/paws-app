@@ -23,7 +23,6 @@ import {
   recordLinearInstallation,
   resumeUsagePauseNow,
   syncWorkspaceMember,
-  type PgDb,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
@@ -187,7 +186,7 @@ async function usageLimitScenario(
   const { db, close } = await tempStore();
   type Rows = Record<string, unknown>[];
   const rows = async (query: SQL) => {
-    const result = (await (db as PgDb).orm.execute(query)) as Rows | { rows: Rows };
+    const result = (await db.orm.execute(query)) as Rows | { rows: Rows };
     return Array.isArray(result) ? result : result.rows;
   };
   const exec = rows;
@@ -212,7 +211,6 @@ async function usageLimitScenario(
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const enrollment = {
@@ -229,7 +227,6 @@ async function usageLimitScenario(
     ).token,
   });
   await exec(sql`UPDATE runner SET status='active' WHERE id=${runnerId}`);
-  await exec(sql`INSERT INTO runner_policy(runner_id) VALUES(${runnerId})`);
   await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},'claude')`);
   if (switchProfiles)
     await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},'codex')`);
@@ -267,7 +264,6 @@ async function usageLimitScenario(
       await exec(
         sql`INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) VALUES(${id},${otherWorkspace.id},${otherUser},${id},'active',${now},${now})`,
       );
-      await exec(sql`INSERT INTO runner_policy(runner_id) VALUES(${id})`);
       await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${id},'claude')`);
     }
     foreignAccount = async (id) => {

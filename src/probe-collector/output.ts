@@ -128,15 +128,13 @@ export async function validateProposal(
   const root = mkdtempSync(join(tmpdir(), "paws-probes-validate-"));
   try {
     const repo = join(root, "repo");
-    const home = join(root, "home");
     mkdirSync(join(repo, ".agents"), { recursive: true });
-    mkdirSync(home);
     writeFileSync(join(repo, ".agents", "closeout.yaml"), `specVersion: "0.1"\n${yaml}`);
     for (const [probe, text] of scripts) {
       mkdirSync(dirname(join(repo, probe)), { recursive: true });
       writeFileSync(join(repo, probe), text);
     }
-    const result = await validate(repo, home, repo);
+    const result = await validate(repo, repo);
     return result.ok ? null : result.message;
   } finally {
     rmSync(root, { recursive: true, force: true });

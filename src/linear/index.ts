@@ -102,7 +102,13 @@ export {
   writeStoredToken,
   writeStoredTokenSteps,
 } from "./oauth";
-export type { FetchLike, LinearAuth, LinearEnv, StoredLinearToken } from "./oauth";
+export type {
+  FetchLike,
+  LinearAuth,
+  LinearClientRead,
+  LinearEnv,
+  StoredLinearToken,
+} from "./oauth";
 export {
   LOW_BUDGET_FRACTION,
   POLL_DUE_CURSOR,
@@ -120,7 +126,7 @@ export {
 } from "./poller";
 export type { CatchUpPoller, PollSignals, Sleeper } from "./poller";
 export { REDELEGATION_CHECK_DELAY_MS, checkRedelegation } from "./redelegation";
-export { linearTokenPath, openLinear, sessionHasItemInFlight } from "./runtime";
+export { openLinear, sessionHasItemInFlight } from "./runtime";
 export type { LinearRunning, OpenLinear } from "./runtime";
 export { createLinearTracker } from "./tracker";
 export { subIssueDescription, subIssueId, type SubIssueRequest } from "./sub-issues";
@@ -167,13 +173,12 @@ export type {
 } from "./types";
 export {
   TIMESTAMP_WINDOW_MS,
-  checkLinearSignature,
   handleLinearWebhook,
   lastVerifiedWebhookMs,
   parseAgentEvent,
   webhookVerificationFailures,
 } from "./webhook";
-export type { LinearWebhookDeps, SignatureCheck, SignatureInput } from "./webhook";
+export type { LinearWebhookDeps, SignatureCheck } from "./webhook";
 export { createSessionStarter } from "./start-session";
 export { createLinearProjectScopeReads, projectOverviewText } from "./project-scope";
 export type {
@@ -201,7 +206,6 @@ export {
   parseLinearIssueProjectChange,
   parseLinearUserChange,
   parseLinearSessionInstallation,
-  matchesLinearInstallation,
 } from "./administration";
 export type {
   LinearAdministration,

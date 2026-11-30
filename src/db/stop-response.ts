@@ -37,13 +37,6 @@ export function* getItemBranchStateSteps(q: Q, itemId: string): Steps<ItemBranch
   return row ?? null;
 }
 
-export async function getItemBranchState(
-  store: Db,
-  itemId: string,
-): Promise<ItemBranchState | null> {
-  return store.run((q) => getItemBranchStateSteps(q, itemId));
-}
-
 export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): Steps<void> {
   const { itemPullRequest } = q.t;
   const { published, ...row } = pull;
@@ -147,6 +140,12 @@ export function* withOpenFindingsSteps(q: Q, itemId: string, body: string): Step
 
 type StopOptions = { reason?: boolean; pullClosing?: boolean };
 
+/**
+ * "Stopped. Branch paws/pas-1 has 2 commits; PR #12 stays open. Re-delegate to continue."
+ * `lead` names why the work ended; the rest is the branch and pull request as Paws last saw them.
+ * A `reason` from elsewhere (issue closed, access denied) replaces the lead, drops the
+ * re-delegate hint and names the branch only when something is left on it.
+ */
 export function* stoppedResponseSteps(
   q: Q,
   item: WorkItemRecord,
@@ -174,21 +173,6 @@ export function* stoppedResponseSteps(
   return options.reason ? text : `${text} Re-delegate to continue.`;
 }
 
-/**
- * "Stopped. Branch paws/pas-1 has 2 commits; PR #12 stays open. Re-delegate to continue."
- * `lead` names why the work ended; the rest is the branch and pull request as Paws last saw them.
- * A `reason` from elsewhere (issue closed, access denied) replaces the lead, drops the
- * re-delegate hint and names the branch only when something is left on it.
- */
-export async function stoppedResponse(
-  store: Db,
-  item: WorkItemRecord,
-  lead: string,
-  options: StopOptions = {},
-): Promise<string> {
-  return store.run((q) => stoppedResponseSteps(q, item, lead, options));
-}
-
 type EndedSession = {
   sessionId: string;
   generation: number;
@@ -204,6 +188,10 @@ function payloadField(q: Q, key: "plan" | "identifier") {
   return { text: sql`(${payload}->>${field})`, type: sql`jsonb_typeof(${payload}->${field})` };
 }
 
+/**
+ * Title and plan for a session that ended without merging: unfinished plan steps become
+ * canceled and the title reads "<identifier>: <outcome>". Delivered with the stop response.
+ */
 export function* enqueueEndedSessionFaceSteps(q: Q, input: EndedSession): Steps<void> {
   const { outbox } = q.t;
   const identifier = input.item.linearIdentifier;
@@ -247,12 +235,4 @@ export function* enqueueEndedSessionFaceSteps(q: Q, input: EndedSession): Steps<
     },
     now: input.now,
   });
-}
-
-/**
- * Title and plan for a session that ended without merging: unfinished plan steps become
- * canceled and the title reads "<identifier>: <outcome>". Delivered with the stop response.
- */
-export async function enqueueEndedSessionFace(store: Db, input: EndedSession): Promise<void> {
-  await store.transaction((q) => enqueueEndedSessionFaceSteps(q, input));
 }

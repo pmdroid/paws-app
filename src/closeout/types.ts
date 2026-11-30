@@ -4,9 +4,6 @@
  * `src/closeout-spec`. This module does not load the policy file.
  */
 
-/** Orchestrator fix budget from QM-06. Separate from the policy retry limit. */
-export const MAX_FIX_ATTEMPTS = 3;
-
 export const CLOSEOUT_GATE = "beforePR" as const;
 
 export type CloseoutGateName = typeof CLOSEOUT_GATE;

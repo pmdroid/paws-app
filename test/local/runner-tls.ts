@@ -417,6 +417,30 @@ export async function probeRunnerTls(root: string, observe: Observe): Promise<vo
       body: Buffer.alloc(1024 * 1024 + 1),
     });
     observe("oversized authenticated request is stopped before command handling", true, oversized);
+    const routeCaps: Record<string, unknown> = {};
+    for (const [path, limit] of [
+      ["/v1/agent-credentials", 1_310_720],
+      ["/v1/repository-commands/command/result", 1_200_000],
+    ] as const) {
+      const fits = await call({
+        cert: renewed.pem,
+        key,
+        ca: replacedServer.cert,
+        path,
+        body: Buffer.alloc(limit),
+      });
+      assert.equal(fits.status, 200);
+      assert.equal((accepted.at(-1) as { path: string }).path, path);
+      const over = await denied({
+        cert: renewed.pem,
+        key,
+        ca: replacedServer.cert,
+        path,
+        body: Buffer.alloc(limit + 1),
+      });
+      routeCaps[path] = { fits: fits.status, over };
+    }
+    observe("routes with a larger body cap reach their handler up to that cap", true, routeCaps);
     const bodyAgent = new Agent({
       keepAlive: true,
       maxSockets: 1,

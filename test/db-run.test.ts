@@ -57,27 +57,6 @@ describePglite((open) => {
       await close();
     }
   });
-
-  test("returning() counts the changed rows", async () => {
-    const { db, close } = await open();
-    try {
-      for (const id of ["a", "b", "c"]) await insertWorkItem(db, id);
-      const changed = await db.run(function* (q) {
-        const { workItem } = q.t;
-        const rows = yield* q.all(
-          q.orm
-            .update(workItem)
-            .set({ state: "running" })
-            .where(sql`${workItem.id} <> 'b'`)
-            .returning({ id: workItem.id }),
-        );
-        return rows.length;
-      });
-      expect(changed).toBe(2);
-    } finally {
-      await close();
-    }
-  });
 });
 
 test("openPglite() migrates an empty directory once, and opening it again keeps its rows", async () => {

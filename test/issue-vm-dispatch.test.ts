@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  issueVmsInUseSteps,
   listItemHolds,
   saveIssueVmSpendSettingsSteps,
   schedulerRunnerSlotsSteps,
@@ -15,10 +16,17 @@ import {
   createIssueVmDrivers,
   createIssueVmSweep,
   issueVmPlacementSteps,
+  markIssueVmAwakeSteps,
   recordIssueVmSteps,
   type IssueVmDrivers,
 } from "../src/issue-vm";
-import { createFakeBoat, createFakeBootstrap, createFakeInstaBox } from "../src/provisioning";
+import { setJournalSink } from "../src/journal";
+import {
+  createFakeBoat,
+  createFakeBootstrap,
+  createFakeInstaBox,
+  ProvisioningError,
+} from "../src/provisioning";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -147,6 +155,27 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
 });
 
+const member = (db: Db) =>
+  seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.workspaceUser).values({
+        id: "owner",
+        linearUserId: "owner",
+        name: "Owner",
+        email: "o@example.invalid",
+      }),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values({
+        workspaceId: "ws",
+        userId: "owner",
+        role: "member",
+        source: "linear",
+        active: 1,
+        checkedAt: 0,
+      }),
+  );
+
 const spendSettings = (db: Db, changes: Partial<IssueVmSpendSettings>) =>
   db.run((q) =>
     saveIssueVmSpendSettingsSteps(q, {
@@ -177,25 +206,7 @@ test.each([
   "with a boat key, hourly price %s, an item creates a boat issue VM and runs on it",
   async (_, boatSnapshot) => {
     const db = await world();
-    await seed(
-      db,
-      (q) =>
-        q.orm.insert(q.t.workspaceUser).values({
-          id: "owner",
-          linearUserId: "owner",
-          name: "Owner",
-          email: "o@example.invalid",
-        }),
-      (q) =>
-        q.orm.insert(q.t.workspaceMember).values({
-          workspaceId: "ws",
-          userId: "owner",
-          role: "member",
-          source: "linear",
-          active: 1,
-          checkedAt: 0,
-        }),
-    );
+    await member(db);
     await spendSettings(db, {
       boatHourlyUsd: 1,
       instaboxHourlyUsd: 1,
@@ -223,6 +234,55 @@ test.each([
     expect(placed.map((row) => row.runnerId)).toEqual([`runner-${name}`]);
   },
 );
+
+async function failedSetup() {
+  const db = await world();
+  await member(db);
+  await spendSettings(db, { boatHourlyUsd: 1, boatSnapshot: "paws-base" });
+  const bootstrap = createFakeBootstrap();
+  bootstrap.fail("startInstall", "the runner package could not be downloaded");
+  const options = cloud(bootstrap);
+  const drivers = createIssueVmDrivers(db, undefined, options);
+  const sweep = createIssueVmSweep(db, { drivers });
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  closers.push(async () => restore());
+  expect(await tick(db, drivers)).toEqual([]);
+  await sweep();
+  const [failed, ...others] = await vms(db);
+  expect(others).toEqual([]);
+  expect(failed).toMatchObject({ state: "failed", runnerId: null, operation: null });
+  expect(failed!.failure).toContain("the runner package could not be downloaded");
+  expect(failed!.deletedAt).not.toBeNull();
+  expect(options.boat.sandboxes.has(`paws-${failed!.id.toLowerCase()}`)).toBe(false);
+  expect(lines.some((line) => line.startsWith(`issue_vm_failed vm=${failed!.id}`))).toBe(true);
+  expect(lines.some((line) => line.startsWith("issue_vm_replaced"))).toBe(false);
+  const inUse = await db.run((q) =>
+    issueVmsInUseSteps(q, { workspaceId: "ws", memberUserId: "owner" }),
+  );
+  expect(inUse).toBe(0);
+  return { db, drivers, sweep };
+}
+
+test("a boat issue VM whose install fails is failed and deleted, frees its quota, and placement gives the item another VM", async () => {
+  const { db, drivers, sweep } = await failedSetup();
+  expect(await tick(db, drivers)).toEqual([]);
+  expect(await listItemHolds(db)).toEqual(hold("Waiting for its issue VM to be created"));
+  await sweep();
+  const [, next, ...others] = await vms(db);
+  expect(others).toEqual([]);
+  expect(next).toMatchObject({ state: "awake", itemId: "PAS-1", runnerId: expect.any(String) });
+  expect(await tick(db, drivers)).toEqual(["PAS-1"]);
+  const placed = await db.run((q) => schedulerRunnerSlotsSteps(q, Date.now()));
+  expect(placed.map((row) => row.runnerId)).toEqual([next!.runnerId]);
+});
+
+test("after a failed issue VM setup, an item with no usable VM provider runs on a normal runner", async () => {
+  const { db, drivers } = await failedSetup();
+  await spendSettings(db, { boatHourlyUsd: null });
+  expect(await tick(db, drivers)).toEqual(["PAS-1"]);
+  expect(await vms(db)).toHaveLength(1);
+});
 
 test("an item whose owner is over their issue VM budget waits with the reason", async () => {
   const db = await world();
@@ -255,4 +315,89 @@ test("with every configured VM host paused or offline, the item waits instead of
     expect(await listItemHolds(db)).toEqual(hold("Waiting for a VM host to come online"));
   }
   expect(await vms(db)).toEqual([]);
+});
+
+async function cloudVm(provider: "boat" | "instabox") {
+  const db = await world();
+  await member(db);
+  await spendSettings(db, provider === "boat" ? { boatHourlyUsd: 1 } : { instaboxHourlyUsd: 1 });
+  const options = cloud();
+  const drivers = createIssueVmDrivers(db, undefined, options);
+  const clock = { at: Date.now() };
+  const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  closers.push(async () => restore());
+  await tick(db, drivers);
+  await sweep();
+  const [vm] = await vms(db);
+  expect(vm).toMatchObject({ provider, state: "awake", runnerId: expect.any(String) });
+  const name = `paws-${vm!.id.toLowerCase()}`;
+  const machines = provider === "boat" ? options.boat.sandboxes : options.instaBox.machines;
+  return { db, drivers, options, sweep, clock, lines, vm: vm!, name, machines };
+}
+
+test.each(["boat", "instabox"] as const)(
+  "an issue VM %s no longer has is marked deleted, and its item is placed again",
+  async (provider) => {
+    const { db, drivers, sweep, clock, lines, vm, name, machines } = await cloudVm(provider);
+    machines.delete(name);
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({ state: "awake" });
+    clock.at += 10 * 60_000;
+    await sweep();
+    const [gone] = await vms(db);
+    expect(gone).toMatchObject({ id: vm.id, state: "deleted", deletedAt: clock.at });
+    expect(lines).toContain(`issue VM ${vm.id} for PAS-1 is gone at ${provider}`);
+    await spendSettings(db, { boatHourlyUsd: null, instaboxHourlyUsd: null });
+    expect(await tick(db, drivers)).toEqual(["PAS-1"]);
+  },
+);
+
+test.each(["boat", "instabox"] as const)(
+  "a %s error leaves the issue VM awake and is journaled",
+  async (provider) => {
+    const { db, options, sweep, clock, lines, vm } = await cloudVm(provider);
+    const fail = async (): Promise<never> => {
+      throw new ProvisioningError("getVm", "unknown", `${provider} failed with HTTP 500`, 500);
+    };
+    if (provider === "boat") options.boat.getVm = fail;
+    else options.instaBox.getVm = fail;
+    clock.at += 10 * 60_000;
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({ id: vm.id, state: "awake", deletedAt: null });
+    expect(lines.some((line) => line.startsWith(`issue_vm_presence_failed vm=${vm.id}`))).toBe(
+      true,
+    );
+  },
+);
+
+test("an awake issue VM that never enrolled a runner is failed after the create deadline", async () => {
+  const db = await world();
+  await member(db);
+  await spendSettings(db, { boatHourlyUsd: 1 });
+  const clock = { at: Date.now() };
+  const id = await db.transaction(function* (q) {
+    const vm = yield* recordIssueVmSteps(q, {
+      workspaceId: "ws",
+      itemId: "PAS-1",
+      memberUserId: "owner",
+      provider: "boat",
+      now: clock.at,
+    });
+    yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
+    return vm;
+  });
+  const drivers = createIssueVmDrivers(db, undefined, cloud());
+  const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
+  clock.at += 15 * 60_000;
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ id, state: "awake" });
+  clock.at += 1;
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({
+    id,
+    state: "failed",
+    failure: "The VM did not enroll a runner before its deadline",
+  });
 });

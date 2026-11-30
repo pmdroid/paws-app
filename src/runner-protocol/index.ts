@@ -148,10 +148,16 @@ export { RUNNER_TOKEN_MAX_LENGTH, RunnerTokenSchema, isRunnerToken } from "./tok
 
 export {
   RunnerHostStatusSchema,
+  RunnerReleaseVersionSchema,
   RUNNER_AGENT_USERS,
   type RunnerAgentUser,
   RunnerStrayProcessSchema,
+  RunnerFilesystemSchema,
+  RunnerFilesystemsSchema,
+  filesystemAlmostFull,
+  type RunnerFilesystem,
   miseVersionFromOutput,
+  pendingUpgradeVersion,
   releaseVersionFromPath,
   type RunnerHostStatus,
   type RunnerStrayProcess,

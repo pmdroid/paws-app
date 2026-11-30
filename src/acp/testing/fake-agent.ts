@@ -329,7 +329,7 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       send({
         jsonrpc: "2.0",
         method: "session/update",
-        params: { sessionId, update: step.update },
+        params: { sessionId, update: (fastOn && step.fastUpdate) || step.update },
       });
       if (step.delayMs) await Bun.sleep(step.delayMs);
       continue;

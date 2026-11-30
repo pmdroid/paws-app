@@ -22,6 +22,7 @@ import {
   runnerHasCapacity,
   syncWorkspaceMember,
   type Db,
+  type Job,
 } from "../src/db";
 import { findOpenQuestion, handoffNote } from "../src/questions";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
@@ -231,6 +232,29 @@ test("an answer that arrives before the asking turn ends resumes once after the 
   }
 }, 90_000);
 
+test("an answer's resume claimed while the asking turn still runs waits without spending an attempt", async () => {
+  const fixture = await askOnce("parquet", { claimDuringTurn: true });
+  try {
+    const item = (await listWorkItems(fixture.db))[0]!;
+    expect(fixture.claimedDuringTurn).toHaveLength(1);
+    expect(fixture.claimedDuringTurn[0]).toMatchObject({
+      status: "pending",
+      attempts: 0,
+      lastError: null,
+    });
+    const resume = (await listJobs(fixture.db)).find((job) => job.queue === JOB_KIND.resume)!;
+    expect(resume).toMatchObject({ status: "pending", attempts: 0 });
+    expect(resume.runAt).toBeLessThanOrEqual(Date.now());
+    expect((await getRun(fixture.db, item.currentRunId!))?.status).toBe("ended");
+    await drive(fixture, ["verifying", "merge_queue", "merged"]);
+    expect(fixture.prompts.some((prompt) => prompt.includes("Answer: parquet"))).toBe(true);
+  } finally {
+    await fixture.orchestrator.shutdown();
+    await fixture.close();
+    await fixture.layout.cleanup();
+  }
+}, 90_000);
+
 test("a resume after a restart repeats no Linear read the first run already made", async () => {
   const fixture = await askOnce();
   let orchestrator = fixture.orchestrator;
@@ -255,7 +279,10 @@ test("a resume after a restart repeats no Linear read the first run already made
   }
 }, 90_000);
 
-async function askOnce(answerDuringTurn?: string): Promise<{
+async function askOnce(
+  answerDuringTurn?: string,
+  { claimDuringTurn = false }: { claimDuringTurn?: boolean } = {},
+): Promise<{
   layout: { pawsRoot: string; cleanup: () => Promise<void> };
   db: Db;
   close: () => Promise<void>;
@@ -267,6 +294,7 @@ async function askOnce(answerDuringTurn?: string): Promise<{
   resumeHeads: string[];
   runnerId: string;
   resumeJobsDuringTurn: number[];
+  claimedDuringTurn: Job[];
   reads: string[];
   restart: () => Promise<{ jobs: JobLoop; orchestrator: ReturnType<typeof attachOrchestrator> }>;
 }> {
@@ -320,11 +348,12 @@ async function askOnce(answerDuringTurn?: string): Promise<{
       expect(readFileSync(path.join(input.worktree, "after-question.txt"), "utf8")).toBe(
         "also-kept\n",
       );
-      expect(
-        execFileSync("git", ["-C", input.worktree, "status", "--porcelain"], {
-          encoding: "utf8",
-        }),
-      ).toBe("");
+      if (!claimDuringTurn)
+        expect(
+          execFileSync("git", ["-C", input.worktree, "status", "--porcelain"], {
+            encoding: "utf8",
+          }),
+        ).toBe("");
     }
     const steps =
       input.purpose === "review"
@@ -345,16 +374,13 @@ async function askOnce(answerDuringTurn?: string): Promise<{
                 path: path.join(input.worktree, "during-question.txt"),
                 content: "kept\n",
               },
+              ...(claimDuringTurn ? [afterQuestion(input.worktree)] : []),
               {
                 type: "ask_team",
                 question: "Include archived rows?",
                 options: ["yes", "no"],
               },
-              {
-                type: "fs_write",
-                path: path.join(input.worktree, "after-question.txt"),
-                content: "also-kept\n",
-              },
+              ...(claimDuringTurn ? [] : [afterQuestion(input.worktree)]),
               { type: "end", stopReason: "end_turn" },
             ]
           : input.purpose === "implement"
@@ -388,11 +414,21 @@ async function askOnce(answerDuringTurn?: string): Promise<{
     };
   };
   const resumeJobsDuringTurn: number[] = [];
+  const claimedDuringTurn: Job[] = [];
   let answered: Promise<void> = Promise.resolve();
   if (answerDuringTurn) {
     const ask = tracker.askQuestion.bind(tracker);
     tracker.askQuestion = async (question, options) => {
       await ask(question, options);
+      if (claimDuringTurn) {
+        await orchestrator.onLinearEvent(prompted(answerDuringTurn));
+        await workspaceDispatchPg(db, { now: Date.now() });
+        await jobs.tick([JOB_KIND.resume]);
+        claimedDuringTurn.push(
+          ...(await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume),
+        );
+        return;
+      }
       setImmediate(() => {
         answered = orchestrator.onLinearEvent(prompted(answerDuringTurn)).then(async () => {
           resumeJobsDuringTurn.push(
@@ -427,7 +463,7 @@ async function askOnce(answerDuringTurn?: string): Promise<{
   const orchestrator = attach(jobs, outbox);
   await orchestrator.onLinearEvent(created());
   const running = jobs.tick();
-  const runnerId = leaseActiveRun(db);
+  const runnerId = claimDuringTurn ? Promise.resolve("") : leaseActiveRun(db);
   await running;
   await answered;
   return {
@@ -442,6 +478,7 @@ async function askOnce(answerDuringTurn?: string): Promise<{
     resumeHeads,
     runnerId: await runnerId,
     resumeJobsDuringTurn,
+    claimedDuringTurn,
     reads,
     restart: async () => {
       await orchestrator.shutdown();
@@ -451,6 +488,14 @@ async function askOnce(answerDuringTurn?: string): Promise<{
         orchestrator: attach(restarted, new OutboxDispatcher(db, systemClock)),
       };
     },
+  };
+}
+
+function afterQuestion(worktree: string) {
+  return {
+    type: "fs_write",
+    path: path.join(worktree, "after-question.txt"),
+    content: "also-kept\n",
   };
 }
 

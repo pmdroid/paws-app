@@ -1,7 +1,7 @@
 import { Orchestrator } from "./orchestrator";
 import { RiskDisplayReader } from "./risk-display";
 import { pullRequestReadyResponse } from "./pull-request-response";
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { eq, like, sql } from "drizzle-orm";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -31,7 +31,6 @@ import {
   listCloseoutProgress,
   saveCheckpoint,
   type Db,
-  type PgDb,
 } from "../db";
 import { findOpenQuestion, LINK_ASK_REMINDER_MS } from "../questions";
 import { saveSchedulingContextSteps } from "../scheduler";
@@ -123,9 +122,18 @@ beforeAll(() => {
 
 afterAll(() => rmSync(repo, { recursive: true, force: true }));
 
+const open: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of open.splice(0)) await close();
+});
+
 /** Closeout accepted high-risk head S, its pull request is open, and the lane holds it. */
 async function held(head = heads.s, base = heads.base) {
-  const { db, close } = await tempStore();
+  const store = await tempStore();
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= store.close());
+  open.push(close);
+  const { db } = store;
   const item = await insertQueuedItem(db, {
     id: "ENG-106",
     sessionKey: "ses_1",
@@ -179,7 +187,7 @@ async function held(head = heads.s, base = heads.base) {
   return { db, close, itemId: item.id };
 }
 
-const exec = (db: Db, statement: ReturnType<typeof sql>) => (db as PgDb).orm.execute(statement);
+const exec = (db: Db, statement: ReturnType<typeof sql>) => db.orm.execute(statement);
 
 function rowsOf<T>(result: unknown): T[] {
   return (Array.isArray(result) ? result : (result as { rows: T[] }).rows) as T[];

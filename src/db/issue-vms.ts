@@ -13,9 +13,8 @@ import {
   notInArray,
   or,
 } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q } from "./db";
-import { ulid } from "./ulid";
 
 export const ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "instabox", "host"] as const;
 export type IssueVmProvider = (typeof ISSUE_VM_PROVIDERS)[number];
@@ -411,6 +410,14 @@ export function* openIssueVmAwakeSteps(
 ) {
   const row = { id: ulid(now), issueVmId, startedAt: now, hourlyUsd };
   yield* q.exec(q.orm.insert(q.t.issueVmAwake).values(row).onConflictDoNothing());
+}
+
+export function* issueVmWasAwakeSteps(q: Q, issueVmId: string) {
+  const { issueVmAwake: a } = q.t;
+  const row = yield* q.one(
+    q.orm.select({ id: a.id }).from(a).where(eq(a.issueVmId, issueVmId)).limit(1),
+  );
+  return row !== undefined && row !== null;
 }
 
 export function* closeIssueVmAwakeSteps(q: Q, input: { issueVmId: string; now: number }) {

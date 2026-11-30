@@ -13,7 +13,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 export type ImprovementIssueSyncStatus = "available" | "missing" | "unauthorized" | "unavailable";
 
@@ -44,13 +44,6 @@ export function* improvementIssueSyncSteps(
         delegated: row.delegated === null ? null : row.delegated === 1,
       }
     : null;
-}
-
-export async function improvementIssueSync(
-  store: Db,
-  improvementId: string,
-): Promise<ImprovementIssueSync | null> {
-  return store.run((q) => improvementIssueSyncSteps(q, improvementId));
 }
 
 type IssueSyncInput = {
@@ -124,13 +117,6 @@ export function* followThroughCandidatesSteps(
   return rows.map((row) => ({ ...row, issueId: row.issueId! }));
 }
 
-export async function followThroughCandidates(
-  store: Db,
-  limit: number,
-): Promise<{ id: string; workspaceId: string; issueId: string }[]> {
-  return store.run((q) => followThroughCandidatesSteps(q, limit));
-}
-
 export function* markImprovementCheckedSteps(
   q: Q,
   improvementId: string,
@@ -146,14 +132,6 @@ export function* markImprovementCheckedSteps(
         set: { checkedAt: sql`excluded.checked_at` },
       }),
   );
-}
-
-export async function markImprovementChecked(
-  store: Db,
-  improvementId: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => markImprovementCheckedSteps(q, improvementId, now));
 }
 
 export type ImprovementDelegationState = "requested" | "started" | "existing" | "failed";
@@ -183,13 +161,6 @@ export function* improvementDelegationSteps(
     q.orm.select().from(delegation).where(eq(delegation.improvementId, improvementId)),
   );
   return row ? delegationFromRow(row) : null;
-}
-
-export async function improvementDelegation(
-  store: Db,
-  improvementId: string,
-): Promise<ImprovementDelegation | null> {
-  return store.run((q) => improvementDelegationSteps(q, improvementId));
 }
 
 type DelegationClaim = {
@@ -285,13 +256,6 @@ export function* settleImprovementDelegationSteps(
   return rows.length === 1;
 }
 
-export async function settleImprovementDelegation(
-  store: Db,
-  input: DelegationSettlement,
-): Promise<boolean> {
-  return store.run((q) => settleImprovementDelegationSteps(q, input));
-}
-
 type OtherDelegationQuery = { improvementId: string; issueId: string; now: number };
 
 export function* otherDelegationForIssueSteps(
@@ -333,13 +297,6 @@ export function* otherDelegationForIssueSteps(
   return row ? delegationFromRow(row) : null;
 }
 
-export async function otherDelegationForIssue(
-  store: Db,
-  input: OtherDelegationQuery,
-): Promise<ImprovementDelegation | null> {
-  return store.run((q) => otherDelegationForIssueSteps(q, input));
-}
-
 export function* bumpImprovementVersionSteps(q: Q, improvementId: string): Steps<void> {
   const { improvement } = q.t;
   yield* q.exec(
@@ -348,10 +305,6 @@ export function* bumpImprovementVersionSteps(q: Q, improvementId: string): Steps
       .set({ version: sql`${improvement.version} + 1` })
       .where(eq(improvement.id, improvementId)),
   );
-}
-
-export async function bumpImprovementVersion(store: Db, improvementId: string): Promise<void> {
-  await store.run((q) => bumpImprovementVersionSteps(q, improvementId));
 }
 
 export function* expiredImprovementDelegationsSteps(
@@ -366,13 +319,6 @@ export function* expiredImprovementDelegationsSteps(
       .where(and(eq(delegation.state, "requested"), lte(delegation.leaseExpiresAt, now))),
   );
   return rows.map(delegationFromRow);
-}
-
-export async function expiredImprovementDelegations(
-  store: Db,
-  now: number,
-): Promise<ImprovementDelegation[]> {
-  return store.run((q) => expiredImprovementDelegationsSteps(q, now));
 }
 
 export type ImprovementActionKind =
@@ -427,20 +373,13 @@ export function* recordImprovementActionSteps(q: Q, input: ActionInput): Steps<n
       improvementId: input.improvementId,
       action: input.action,
       version,
-      prior: jsonValue(q, input.prior),
-      detail: jsonValue(q, input.detail),
+      prior: input.prior,
+      detail: input.detail,
       actor: input.actor,
       at: input.now,
     }),
   );
   return version;
-}
-
-export async function recordImprovementAction(
-  store: Db,
-  input: ActionInput,
-): Promise<number | null> {
-  return store.transaction((q) => recordImprovementActionSteps(q, input));
 }
 
 export function* listImprovementActionsSteps(
@@ -455,8 +394,8 @@ export function* listImprovementActionsSteps(
         improvementId: action.improvementId,
         action: action.action,
         version: action.version,
-        prior: jsonText(q, action.prior),
-        detail: jsonText(q, action.detail),
+        prior: jsonText(action.prior),
+        detail: jsonText(action.detail),
         actor: action.actor,
         at: action.at,
       })
@@ -500,13 +439,6 @@ export function* annotateImprovementCriterionSteps(q: Q, input: CriterionInput):
       at: input.now,
     }),
   );
-}
-
-export async function annotateImprovementCriterion(
-  store: Db,
-  input: CriterionInput,
-): Promise<void> {
-  await store.run((q) => annotateImprovementCriterionSteps(q, input));
 }
 
 type ReturnToReview = { improvementId: string; version: number; actor: string; now: number };
@@ -572,10 +504,6 @@ export function* returnImprovementToReviewSteps(q: Q, input: ReturnToReview): St
       at: input.now,
     }),
   );
-}
-
-export async function returnImprovementToReview(store: Db, input: ReturnToReview): Promise<void> {
-  await store.transaction((q) => returnImprovementToReviewSteps(q, input));
 }
 
 export type IssueWork = {
@@ -682,13 +610,6 @@ export function* improvementWorkBindingSteps(
   return row ?? null;
 }
 
-export async function improvementWorkBinding(
-  store: Db,
-  improvementId: string,
-): Promise<ImprovementWorkBinding | null> {
-  return store.run((q) => improvementWorkBindingSteps(q, improvementId));
-}
-
 type BoundImprovement = { id: string; issueId: string; repository: string };
 
 export function* boundImprovementWorkSteps(
@@ -709,13 +630,6 @@ export function* boundImprovementWorkSteps(
     ).limit(1),
   );
   return row ? workFromRow(row) : null;
-}
-
-export async function boundImprovementWork(
-  store: Db,
-  improvement: BoundImprovement,
-): Promise<IssueWork | null> {
-  return store.run((q) => boundImprovementWorkSteps(q, improvement));
 }
 
 type IssueWorkQuery = {
@@ -747,10 +661,6 @@ export function* newestIssueWorkSteps(q: Q, input: IssueWorkQuery): Steps<IssueW
       .limit(1),
   );
   return row ? workFromRow(row) : null;
-}
-
-export async function newestIssueWork(store: Db, input: IssueWorkQuery): Promise<IssueWork | null> {
-  return store.run((q) => newestIssueWorkSteps(q, input));
 }
 
 type WorkBindingInput = {
@@ -790,10 +700,6 @@ export function* bindImprovementWorkSteps(q: Q, input: WorkBindingInput): Steps<
   return rows.length === 1;
 }
 
-export async function bindImprovementWork(store: Db, input: WorkBindingInput): Promise<boolean> {
-  return store.run((q) => bindImprovementWorkSteps(q, input));
-}
-
 export type CloseoutStepResult = {
   progressId: string;
   stepId: string;
@@ -830,12 +736,4 @@ export function* closeoutStepResultSteps(
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function closeoutStepResult(
-  store: Db,
-  progressId: string,
-  stepId: string,
-): Promise<CloseoutStepResult | null> {
-  return store.run((q) => closeoutStepResultSteps(q, progressId, stepId));
 }

@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
-import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { type Q, type Steps } from "./db";
+import { jsonText } from "./json-text";
 
 export type VisualReviewRow = {
   question_id: string;
@@ -37,7 +37,7 @@ function rowColumns(q: Q) {
     question_id: v.questionId,
     item_id: v.itemId,
     check_id: v.checkId,
-    evidence_ids: jsonText(q, v.evidenceIds),
+    evidence_ids: jsonText(v.evidenceIds),
     created_at: v.createdAt,
     kind: v.kind,
     outcome: v.outcome,
@@ -45,7 +45,7 @@ function rowColumns(q: Q) {
     answered_at: v.answeredAt,
     feedback: v.feedback,
     head_commit: v.headCommit,
-    carried: jsonText(q, v.carried) as SQL<string | null>,
+    carried: jsonText(v.carried) as SQL<string | null>,
   };
 }
 
@@ -65,20 +65,16 @@ export function* insertVisualReviewRowSteps(q: Q, row: NewVisualReviewRow) {
       questionId: row.questionId,
       itemId: row.itemId,
       checkId: row.checkId,
-      evidenceIds: jsonValue(q, row.evidenceIds),
+      evidenceIds: row.evidenceIds,
       createdAt: row.createdAt,
       ...(row.kind === undefined ? {} : { kind: row.kind }),
       headCommit: row.headCommit ?? null,
-      carried: row.carried === undefined ? null : jsonValue(q, row.carried),
+      carried: row.carried === undefined ? null : row.carried,
       ...(row.outcome === undefined
         ? {}
         : { outcome: row.outcome, answeredBy: row.answeredBy, answeredAt: row.answeredAt }),
     }),
   );
-}
-
-export async function insertVisualReviewRow(store: Db, row: NewVisualReviewRow): Promise<void> {
-  await store.run((q) => insertVisualReviewRowSteps(q, row));
 }
 
 export function* visualReviewRowSteps(
@@ -89,13 +85,6 @@ export function* visualReviewRowSteps(
   return (yield* q.one(q.orm.select(rowColumns(q)).from(v).where(eq(v.questionId, questionId)))) as
     | VisualReviewRow
     | undefined;
-}
-
-export async function visualReviewRow(
-  store: Db,
-  questionId: string,
-): Promise<VisualReviewRow | undefined> {
-  return store.run((q) => visualReviewRowSteps(q, questionId));
 }
 
 export function* approvedVisualReviewRowsSteps(
@@ -119,14 +108,6 @@ export function* approvedVisualReviewRowsSteps(
       )
       .orderBy(...answeredFirst(q, "ASC")),
   )) as VisualReviewRow[];
-}
-
-export async function approvedVisualReviewRows(
-  store: Db,
-  itemId: string,
-  checkId: string,
-): Promise<VisualReviewRow[]> {
-  return store.run((q) => approvedVisualReviewRowsSteps(q, itemId, checkId));
 }
 
 export function* recordVisualReviewAnswerRowSteps(
@@ -155,20 +136,6 @@ export function* recordVisualReviewAnswerRowSteps(
   );
 }
 
-export async function recordVisualReviewAnswerRow(
-  store: Db,
-  questionId: string,
-  answer: {
-    outcome: string;
-    answeredBy: string;
-    now: number;
-    feedback?: string;
-    headCommit?: string;
-  },
-): Promise<void> {
-  await store.run((q) => recordVisualReviewAnswerRowSteps(q, questionId, answer));
-}
-
 export function* markVisualReviewRowStaleSteps(q: Q, questionId: string) {
   const v = q.t.visualReview;
   yield* q.exec(
@@ -177,10 +144,6 @@ export function* markVisualReviewRowStaleSteps(q: Q, questionId: string) {
       .set({ outcome: "stale" })
       .where(and(eq(v.questionId, questionId), eq(v.outcome, "accepted"))),
   );
-}
-
-export async function markVisualReviewRowStale(store: Db, questionId: string): Promise<void> {
-  await store.run((q) => markVisualReviewRowStaleSteps(q, questionId));
 }
 
 export function* itemVisualReviewRowsSteps(
@@ -205,15 +168,6 @@ export function* itemVisualReviewRowsSteps(
   )) as VisualReviewRow[];
 }
 
-export async function itemVisualReviewRows(
-  store: Db,
-  itemId: string,
-  outcomes: readonly string[],
-  reviewsOnly: boolean,
-): Promise<VisualReviewRow[]> {
-  return store.run((q) => itemVisualReviewRowsSteps(q, itemId, outcomes, reviewsOnly));
-}
-
 export function* visualReviewRoundCountsSteps(q: Q, itemId: string, checkId: string) {
   const v = q.t.visualReview;
   const rows = yield* q.all(
@@ -227,14 +181,6 @@ export function* visualReviewRoundCountsSteps(q: Q, itemId: string, checkId: str
       .length,
     continued: rows.filter((row) => row.kind === "continue" && row.outcome === "continued").length,
   };
-}
-
-export async function visualReviewRoundCounts(
-  store: Db,
-  itemId: string,
-  checkId: string,
-): Promise<{ changes: number; continued: number }> {
-  return store.run((q) => visualReviewRoundCountsSteps(q, itemId, checkId));
 }
 
 export function* lastVisualReviewFeedbackRowSteps(q: Q, itemId: string, checkId: string) {
@@ -255,12 +201,4 @@ export function* lastVisualReviewFeedbackRowSteps(q: Q, itemId: string, checkId:
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function lastVisualReviewFeedbackRow(
-  store: Db,
-  itemId: string,
-  checkId: string,
-): Promise<{ questionId: string; feedback: string | null } | null> {
-  return store.run((q) => lastVisualReviewFeedbackRowSteps(q, itemId, checkId));
 }

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createStorageSettings } from "./storage-settings";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 test("connection checks display body failures at HTTP 200 and allow a successful retry", async () => {
   const window = new Window({ url: "http://127.0.0.1:8787/dashboard/settings/storage" });
@@ -34,7 +35,7 @@ test("connection checks display body failures at HTTP 200 and allow a successful
     expect(root.querySelector('[role="alert"]')).toBeNull();
     expect(root.textContent).toContain("Connection OK.");
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];
@@ -101,7 +102,49 @@ test("a storage field set by the environment is read-only and the save leaves it
       },
     ]);
   } finally {
+    await unmountReactRoots();
+    globalThis.fetch = realFetch;
+    globals.forEach((name, index) => {
+      (globalThis as Record<string, unknown>)[name] = saved[index];
+    });
+    await window.happyDOM.close();
+  }
+});
+
+test("the destination and retention read as one line and the editor opens on Edit", async () => {
+  const window = new Window({ url: "http://127.0.0.1:8787/dashboard/settings/storage" });
+  const globals = ["window", "document", "Element", "HTMLElement", "Event"] as const;
+  const saved = globals.map((name) => globalThis[name]);
+  const realFetch = globalThis.fetch;
+  let days = 14;
+  try {
+    for (const name of globals)
+      (globalThis as Record<string, unknown>)[name] =
+        name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+    globalThis.fetch = (async (_url: URL | string, init?: RequestInit) => {
+      if (init?.method === "PUT") days = JSON.parse(String(init.body)).closeoutLogRetentionDays;
+      return Response.json({ kind: "local", source: "settings", closeoutLogRetentionDays: days });
+    }) as typeof fetch;
+    const root = window.document.createElement("div") as unknown as HTMLElement;
+    window.document.body.appendChild(root as never);
+    createStorageSettings().mount(root, "http://127.0.0.1:8787");
     await settleReactWork();
+    const summary = () => root.querySelector("#storage-summary")?.textContent;
+    const editor = () => root.querySelector<HTMLDetailsElement>("#storage-edit")!;
+    expect(summary()).toBe("Local · 14 days");
+    expect(root.querySelector("h2")?.textContent).not.toBe("Storage");
+    expect(editor().open).toBe(false);
+    editor().open = true;
+    root.querySelector<HTMLInputElement>("#storage-days")!.value = "0";
+    root
+      .querySelector<HTMLFormElement>("#storage-form")!
+      .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+    await settleReactWork();
+    expect(summary()).toBe("Local · Keep forever");
+    expect(editor().open).toBe(false);
+    expect(root.textContent).toContain("Storage settings saved.");
+  } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];

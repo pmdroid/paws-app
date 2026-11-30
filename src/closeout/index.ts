@@ -2,7 +2,6 @@ export {
   CARRIED_PREFIX,
   carriedMessage,
   coversAnyPath,
-  candidatePolicyDigest,
   candidatePolicyDigests,
   credentialSecrets,
   FINDING_FORMAT,
@@ -14,17 +13,16 @@ export {
   type PolicyDigests,
 } from "../closeout-spec";
 export {
+  broadTestCheck,
   ciMappings,
   fixAttemptLimit,
   fixesLeft,
-  policyFixBudget,
   mainFixBudget,
   mainNarrowAfterLines,
   mainRerun,
   mainTestCheckIds,
   type RerunCommand,
   DEFAULT_NARROW_AFTER_LINES,
-  policyCheckPaths,
   approvalsAtHead,
   fixChangedPaths,
   samePatch,
@@ -33,7 +31,6 @@ export {
   useGitReader,
   trustedChangedPaths,
   trustedOriginMain,
-  trustedRootFiles,
   trustedRootFilesAt,
   trustedKnownMain,
   visualReviewRequirements,
@@ -44,13 +41,11 @@ export type { FakeCloseoutGate } from "./fake";
 export { awaitsVisualReview, createCloseoutGate } from "./gate";
 export type { CloseoutDecision, CloseoutGate, CloseoutRunInput, CloseoutVerdict } from "./gate";
 export type { CloseoutGateOptions } from "./gate";
-export type { FixRequest, FixResult, FixRunner } from "./fixer";
 export type { VerdictRecorder } from "./report";
 export { writeVerdictReport } from "./report";
 export type { CodexReviewer, ReviewRequest, ReviewResult } from "./reviewer";
 export {
   evaluateCandidate,
-  evidenceOnly,
   evidencePath,
   PolicyFetchError,
   readReviewRounds,
@@ -77,6 +72,7 @@ export {
 export type { EvaluateInput, Evaluation, GateInput } from "./run";
 export type {
   CiResult,
+  CiSource,
   TurnPass,
   CarriedPass,
   RerunPolicy,
@@ -101,7 +97,6 @@ export {
   reviewFindingLines,
   reviewFindingText,
 } from "./summary";
-export { MAX_FIX_ATTEMPTS } from "./types";
 export type {
   CandidateIdentity,
   DecisionDocument,

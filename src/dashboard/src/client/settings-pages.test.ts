@@ -16,7 +16,7 @@ import {
   settingsSearchPath,
 } from "./settings-pages";
 import { createSkillSettings, type SkillListing } from "./skills";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 import { initializeWorkspaceAccess } from "./workspace";
 
 const MOVED = ["brief-settings", "skill-settings", "hook-settings"];
@@ -238,7 +238,7 @@ test("Workspace pages show only once the session says admin", async () => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
@@ -257,6 +257,8 @@ test("the brief, skills and hooks load and save from Agent instructions", async 
     { method: "GET", path: "/api/settings/skills" },
     { method: "GET", path: "/api/settings/hooks" },
   ]);
+  expect(root("brief-settings").textContent).toContain("Customized for this workspace");
+  expect(root("brief-settings").querySelector("#brief-editor [data-brief='reset']")).not.toBeNull();
   requests = [];
   for (const button of ['[data-brief="save"]', '[data-skill="remove"]', '[data-hook="remove"]']) {
     (window.document.querySelector(button) as unknown as HTMLButtonElement).click();
@@ -267,4 +269,50 @@ test("the brief, skills and hooks load and save from Agent instructions", async 
     { method: "POST", path: "/api/settings/skills" },
     { method: "POST", path: "/api/settings/hooks" },
   ]);
+});
+
+test("Agent instructions leads with the brief source and keeps Hooks usable when Skills fail to load", async () => {
+  const posts: unknown[] = [];
+  globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    if (init.method === "POST") posts.push(JSON.parse(String(init.body)));
+    if (path.endsWith("/skills"))
+      return Response.json({ error: "Skills could not be read" }, { status: 503 });
+    return Response.json(path.endsWith("/brief") ? { ...BRIEF, template: null } : HOOKS);
+  }) as typeof fetch;
+  window.document.body.innerHTML = renderSettingsPage("brief");
+  const root = (id: string) => window.document.querySelector(`#${id}`) as unknown as HTMLElement;
+  createBriefSettings().mount(root("brief-settings"), ENGINE);
+  createSkillSettings().mount(root("skill-settings"), ENGINE);
+  createHookSettings().mount(root("hook-settings"), ENGINE);
+  const until = async (done: () => boolean) => {
+    while (!done()) await settle();
+  };
+  await until(() => !!root("hook-settings").querySelector("#hook-add"));
+  await until(() => !!root("skill-settings").querySelector('[role="alert"]'));
+  await until(() => !!root("brief-settings").querySelector("#brief-editor"));
+  const brief = root("brief-settings");
+  expect(brief.textContent).toContain("Built-in default");
+  expect(brief.querySelector<HTMLDetailsElement>("#brief-editor")!.open).toBe(false);
+  expect(brief.querySelector('[data-brief="reset"]')).toBeNull();
+  expect(root("skill-settings").textContent).toContain("Skills could not be read");
+  const hooks = root("hook-settings");
+  hooks.querySelector<HTMLDetailsElement>("#hook-add")!.open = true;
+  hooks.querySelector<HTMLInputElement>("#hook-command")!.value = "bun run lint";
+  hooks
+    .querySelector("#hook-add-form")!
+    .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+  await until(() => posts.length > 0 && !hooks.querySelector('[role="status"]'));
+  expect(posts).toEqual([
+    {
+      action: "add",
+      event: "after_edit",
+      command: "bun run lint",
+      matcher: "",
+      timeoutSeconds: "60",
+      skill: "",
+      agents: ["claude"],
+    },
+  ]);
+  expect(hooks.querySelector<HTMLDetailsElement>("#hook-add")!.open).toBe(false);
 });

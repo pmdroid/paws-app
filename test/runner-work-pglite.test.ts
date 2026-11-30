@@ -36,6 +36,24 @@ async function connected(connect: () => Promise<PgliteTestDb>) {
 }
 
 describePglite((connect) => {
+  test("an item's open work is its newest run on a runner that is not revoked", async () => {
+    const db = await connected(connect);
+    await seedRunner(db, "gone", { revokedAt: 1 });
+    await seedRunner(db, "box");
+    await seedRun(db, "run-1", "item");
+    await seedRun(db, "run-2", "item");
+    await seedRun(db, "run-3", "item");
+    await seedWork(db, "run-3", "gone");
+    await seedWork(db, "run-1", "box");
+    await seedWork(db, "run-2", "box", { generation: 2 });
+    expect(await db.run((q) => itemOpenRunnerWorkSteps(q, "item"))).toEqual({
+      runId: "run-2",
+      runnerId: "box",
+      workspaceId: "acme",
+      generation: 2,
+    });
+  });
+
   test("an item's open work, its command and its cancel requests", async () => {
     const db = await connected(connect);
     await seedRunner(db, "box", { lastSeenAt: 50, liveReportedAt: 40 });

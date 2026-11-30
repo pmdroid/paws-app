@@ -4,6 +4,7 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from 
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { createRunnerHostSampler, EnrollmentTokenSchema, openRunnerDaemon } from "../runner-daemon";
+import { sampleRunnerFilesystems } from "../runner-daemon";
 import {
   ExecutionIdSchema,
   ISSUE_VM_MARKER,
@@ -375,7 +376,10 @@ export async function runRunnerCli(
       root: "/var/lib/paws-runner",
       ...config,
       concurrency: runnerConcurrency(config.concurrency, hostResources, error),
+      packageManifest: "/usr/lib/paws-runner-package/manifest.json",
       log: error,
+      sampleFilesystems: () =>
+        sampleRunnerFilesystems([RUNNER_WORK_ROOT, "/tmp", "/dev/shm", "/var/lib/paws-agent"]),
       sampleHost: () => {
         const sandbox = helperSandboxFailure({
           name: config.agentUser === "paws-agent" ? "paws-agent" : "paws-runner",

@@ -1,6 +1,6 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { type Q, type Db } from "./db";
-import { jsonValue, parsedJson } from "./json-text";
+import type { ciRound as ciRoundTable } from "./schema-pg";
 
 export type CiRoundCheck = {
   /** Non-optional check unfinished when the CI collection window expired. */
@@ -43,7 +43,7 @@ export function* recordCiRoundSteps(q: Q, round: CiRound) {
         next: round.next,
         fix: round.fix,
         fixLimit: round.fixLimit,
-        checks: jsonValue(q, round.checks),
+        checks: round.checks,
         recordedAt: round.recordedAt,
       })
       .onConflictDoUpdate({
@@ -64,26 +64,42 @@ export async function recordCiRound(store: Db, round: CiRound): Promise<void> {
   await store.run((q) => recordCiRoundSteps(q, round));
 }
 
-/** Oldest first. */
-export function* listCiRoundsSteps(q: Q, itemId?: string) {
-  const { ciRound } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select()
-      .from(ciRound)
-      .where(itemId === undefined ? undefined : eq(ciRound.itemId, itemId))
-      .orderBy(asc(ciRound.recordedAt), ...[asc(ciRound.itemId), asc(ciRound.head)]),
-  );
-  return rows.map((row): CiRound => ({
+function ciRoundOf(q: Q, row: typeof ciRoundTable.$inferSelect): CiRound {
+  return {
     itemId: row.itemId,
     head: row.head,
     runId: row.runId,
     next: row.next as CiRound["next"],
     fix: row.fix,
     fixLimit: row.fixLimit,
-    checks: parsedJson<CiRoundCheck[]>(q, row.checks),
+    checks: row.checks as CiRoundCheck[],
     recordedAt: row.recordedAt,
-  }));
+  };
+}
+
+function orderedCiRounds(q: Q, where: SQL | undefined) {
+  const { ciRound } = q.t;
+  return q.orm
+    .select()
+    .from(ciRound)
+    .where(where)
+    .orderBy(asc(ciRound.recordedAt), ...[asc(ciRound.itemId), asc(ciRound.head)]);
+}
+
+/** Oldest first. */
+export function* listCiRoundsSteps(q: Q, itemId?: string) {
+  const rows = yield* q.all(
+    orderedCiRounds(q, itemId === undefined ? undefined : eq(q.t.ciRound.itemId, itemId)),
+  );
+  return rows.map((row) => ciRoundOf(q, row));
+}
+
+export function* listCiRoundsForItemsSteps(q: Q, itemIds: readonly string[]) {
+  const found = new Map<string, CiRound[]>();
+  if (itemIds.length === 0) return found;
+  for (const row of yield* q.all(orderedCiRounds(q, inArray(q.t.ciRound.itemId, [...itemIds]))))
+    found.set(row.itemId, [...(found.get(row.itemId) ?? []), ciRoundOf(q, row)]);
+  return found;
 }
 
 export async function listCiRounds(store: Db, itemId?: string): Promise<CiRound[]> {

@@ -26,6 +26,8 @@ import type { RunnerWork } from "../runner-work";
 /** Past the runner's limit: polling and delivery of its checkpoint. */
 const DELIVERY_GRACE_MS = 30_000;
 
+export const STOP_CHECKPOINT_WINDOW_MS = RUNNER_CHECKPOINT_LIMIT_MS + DELIVERY_GRACE_MS;
+
 /** Item states in which a stop ended the work, so the saved commit is worth a line in Linear. */
 const STOPPED = new Set(["failed", "paused", "awaiting_input", "cancelled", "manual"]);
 

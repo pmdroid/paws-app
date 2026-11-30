@@ -1,6 +1,7 @@
 import { assetPath, compiled } from "../assets";
 import { pathToFileURL } from "node:url";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 async function pgliteOptions() {
@@ -30,9 +31,9 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { PG_MIGRATIONS_FOLDER } from "./migrate";
 import * as pgSchema from "./schema-pg";
 import { refuseOlderDatabase } from "./db-check";
-import { postgresDb, type PgDb } from "./db";
+import { postgresDb, type Db } from "./db";
 
-const runtimeOptions = await pgliteOptions();
+let runtimeOptions: ReturnType<typeof pgliteOptions> | undefined;
 
 export type PostgresDb = BunSQLDatabase<typeof pgSchema> & { $client: SQL };
 
@@ -72,24 +73,75 @@ function alive(pid: number): boolean {
   }
 }
 
+const heldLocks = new Set<string>();
+
+function stale(pid: number, path: string): boolean {
+  return pid > 0 && (pid === process.pid ? !heldLocks.has(path) : !alive(pid));
+}
+
+function linked(written: string, path: string): boolean {
+  try {
+    linkSync(written, path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return false;
+  }
+}
+
+function holderOf(path: string): number | null {
+  try {
+    return Number(readFileSync(path, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return null;
+  }
+}
+
+function removeStale(dir: string, path: string, holder: number, written: string): void {
+  const claim = `${path}.claim`;
+  if (!linked(written, claim)) {
+    const claimant = holderOf(claim);
+    if (claimant === null || !stale(claimant, claim))
+      throw new PgliteInUseError(dir, claimant ?? holder);
+    removeStale(dir, claim, claimant, written);
+    if (!linked(written, claim)) throw new PgliteInUseError(dir, holder);
+  }
+  try {
+    const current = holderOf(path);
+    if (current !== null && current !== holder) throw new PgliteInUseError(dir, current);
+    rmSync(path, { force: true });
+  } finally {
+    rmSync(claim, { force: true });
+  }
+}
+
 function lockPglite(dir: string): () => void {
-  const lock = `${dir}.lock`;
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-      return () => rmSync(lock, { force: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  const lock = resolve(`${dir}.lock`);
+  const written = `${lock}.${process.pid}`;
+  writeFileSync(written, String(process.pid), { mode: 0o600 });
+  try {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (linked(written, lock)) {
+        heldLocks.add(lock);
+        return () => {
+          heldLocks.delete(lock);
+          rmSync(lock, { force: true });
+        };
+      }
+      const holder = holderOf(lock);
+      if (holder === null) continue;
+      if (!stale(holder, lock)) throw new PgliteInUseError(dir, holder);
+      removeStale(dir, lock, holder, written);
     }
-    const holder = existsSync(lock) ? Number(readFileSync(lock, "utf8")) : 0;
-    if (attempt > 0 || (holder > 0 && holder !== process.pid && alive(holder)))
-      throw new PgliteInUseError(dir, holder);
-    rmSync(lock, { force: true });
+    throw new PgliteInUseError(dir, holderOf(lock) ?? 0);
+  } finally {
+    rmSync(written, { force: true });
   }
 }
 
 export async function openPglite(dir: string): Promise<PgliteDb> {
-  const client = new PGlite(dir, runtimeOptions);
+  const client = new PGlite(dir, await (runtimeOptions ??= pgliteOptions()));
   const db = drizzlePglite({ client, schema: pgSchema });
   try {
     await migrateOwnPglite(db);
@@ -100,7 +152,7 @@ export async function openPglite(dir: string): Promise<PgliteDb> {
   return db;
 }
 
-export type PawsStore = { store: PgDb; close(): Promise<void> };
+export type PawsStore = { store: Db; close(): Promise<void> };
 
 export async function openPawsStore(input: {
   url: string | null;

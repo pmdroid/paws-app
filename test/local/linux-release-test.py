@@ -19,6 +19,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+import urllib.error
 from unittest import mock
 from types import SimpleNamespace
 
@@ -533,6 +534,33 @@ def integrity(content):
     return "sha512-" + base64.b64encode(hashlib.sha512(content).digest()).decode()
 
 
+def fake_agent_host(version):
+    return f"#!/bin/sh\necho 'grok {version} [unified]'\n".encode()
+
+
+def grok_unified_pin(version, content=None):
+    digest = hashlib.sha256(content or fake_agent_host(version)).hexdigest()
+    return {"version": version, "platforms": {name: {"url": f"{release.GROK_UNIFIED_FEEDS[0]}/agent-host-{version}-{name}", "sha256": digest} for name in release.GROK_UNIFIED_PLATFORMS}}
+
+
+class FakeFeed:
+    def __init__(self):
+        self.objects = {}
+        self.requests = []
+
+    def publish(self, version, content=None):
+        for feed in release.GROK_UNIFIED_FEEDS:
+            for name in release.GROK_UNIFIED_PLATFORMS:
+                self.objects[f"{feed}/agent-host-{version}-{name}"] = content or fake_agent_host(version)
+
+    def __call__(self, url, timeout):
+        self.requests.append(url)
+        content = self.objects.get(url)
+        if content is None or isinstance(content, Exception):
+            raise content or urllib.error.URLError(f"{url}: 404")
+        return io.BytesIO(content)
+
+
 class FakeRegistry:
     """npm registry on 127.0.0.1 serving packuments and tarballs; `served` can be swapped to tamper a tarball."""
 
@@ -600,7 +628,7 @@ class AgentInstallation(unittest.TestCase):
                 workspace = cls.root / f"lock-{agent}-{version}"
                 workspace.mkdir()
                 agents[agent] = generator.agent_entry(BUN, agent, version, workspace, registry=cls.registry.url)
-            cls.manifests[version] = json.dumps({"format": 1, "agents": agents}, indent=2)
+            cls.manifests[version] = json.dumps({"format": 1, "agents": agents, "grokUnified": grok_unified_pin(version)}, indent=2)
         cls.original = dict(cls.registry.served)
 
     @classmethod
@@ -619,6 +647,10 @@ class AgentInstallation(unittest.TestCase):
         self.installer.root_directory = lambda path, mode=0o755: path.mkdir(parents=True, exist_ok=True)
         self.installer.STATE = self.work / "state"
         self.installer.STATE.mkdir(mode=0o700)
+        self.feed = FakeFeed()
+        for version in ("1.0.0", "2.0.0"):
+            self.feed.publish(version)
+        self.installer.open_feed = self.feed
 
     def manifest(self, version):
         return release.parse_agent_manifest(self.manifests[version])
@@ -713,6 +745,11 @@ class AgentInstallation(unittest.TestCase):
             lambda manifest: manifest["agents"]["grok"]["lockfile"].__setitem__("trustedDependencies", ["@xai-official/grok"]),
             lambda manifest: manifest["agents"]["claude"].__setitem__("version", "2.0.0"),
             lambda manifest: manifest["agents"].pop("grok"),
+            lambda manifest: manifest.pop("grokUnified"),
+            lambda manifest: manifest["grokUnified"]["platforms"].pop("linux-aarch64"),
+            lambda manifest: manifest["grokUnified"]["platforms"]["linux-x86_64"].update(url="https://example.com/agent-host-1.0.0-linux-x86_64"),
+            lambda manifest: manifest["grokUnified"]["platforms"]["linux-x86_64"].update(sha256="A" * 64),
+            lambda manifest: manifest["grokUnified"].update(version="2.0.0"),
         )
         for index, change in enumerate(changes):
             with self.subTest(index=index):
@@ -773,6 +810,58 @@ class AgentInstallation(unittest.TestCase):
         self.assertEqual(statuses["claude"], {"version": "2.0.0", "status": "kept"})
         for agent in ("claude", "codex", "grok"):
             self.assertEqual(self.current(agent), "2.0.0")
+
+    def test_the_unified_grok_build_installs_under_its_own_versioned_path_beside_the_npm_grok(self):
+        self.install("1.0.0")
+        self.installer.activate_agents(self.manifest("1.0.0"), self.base)
+        folder = self.base / "agents/grok-unified"
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["1.0.0"])
+        binary = folder / "1.0.0/agent-host"
+        self.assertEqual(binary.read_bytes(), fake_agent_host("1.0.0"))
+        self.assertEqual(stat.S_IMODE(binary.stat().st_mode), 0o755)
+        self.assertEqual(sorted(path.name for path in (folder / "1.0.0").iterdir()), ["agent-host"])
+        self.assertEqual(self.feed.requests, [f"{release.GROK_UNIFIED_FEEDS[0]}/agent-host-1.0.0-linux-{TRIPLE}"])
+        self.assertEqual(self.current("grok"), "1.0.0")
+        self.assertTrue((self.base / "agents/grok/1.0.0/node_modules/@xai-official/grok/bin/grok").is_file())
+        self.assertFalse((self.base / "bin/agent-host").exists() or (self.base / "bin/agent").exists())
+        self.assertEqual(list(self.base.rglob("config.toml")), [])
+        process, answer = self.session("grok", "--no-auto-update", "agent", "stdio")
+        self.assertEqual(answer["result"]["name"], "grok")
+        self.assertEqual(answer["result"]["argv"], ["--no-auto-update", "agent", "stdio"])
+        self.finish(process)
+
+    def test_the_unified_grok_build_falls_back_to_the_storage_feed(self):
+        primary = f"{release.GROK_UNIFIED_FEEDS[0]}/agent-host-1.0.0-linux-{TRIPLE}"
+        self.feed.objects[primary] = urllib.error.URLError("unreachable")
+        self.install("1.0.0")
+        self.assertEqual(self.feed.requests, [primary, f"{release.GROK_UNIFIED_FEEDS[1]}/agent-host-1.0.0-linux-{TRIPLE}"])
+        self.assertEqual((self.base / "agents/grok-unified/1.0.0/agent-host").read_bytes(), fake_agent_host("1.0.0"))
+
+    def test_a_unified_grok_build_whose_sha256_does_not_match_is_refused_before_it_is_put_in_place(self):
+        self.install("1.0.0")
+        self.feed.publish("2.0.0", b"tampered agent-host")
+        with self.assertRaisesRegex(self.installer.AgentInstallError, r"Coding agent grok-unified 2\.0\.0 was not installed: .*sha256 [0-9a-f]{64}, not the pinned") as raised:
+            self.install("2.0.0")
+        self.assertEqual(raised.exception.agent, "grok-unified")
+        self.assertEqual(sorted(path.name for path in (self.base / "agents/grok-unified").iterdir()), ["1.0.0"])
+        self.feed.objects = {}
+        with self.assertRaisesRegex(self.installer.AgentInstallError, "could not download agent-host-2.0.0"):
+            self.install("2.0.0")
+        self.assertEqual(sorted(path.name for path in (self.base / "agents/grok-unified").iterdir()), ["1.0.0"])
+
+    def test_the_manifest_writer_pins_the_sha256_the_unified_feed_publishes(self):
+        digest = hashlib.sha256(b"agent-host").hexdigest()
+        requested = []
+        def opener(url, timeout):
+            requested.append(url)
+            if url.startswith(release.GROK_UNIFIED_FEEDS[0]) and url.endswith("x86_64.sha256"):
+                raise urllib.error.URLError("unreachable")
+            return io.BytesIO(f"{digest}  {url.rsplit('/', 1)[1].removesuffix('.sha256')}\n".encode())
+        entry = release.grok_unified_entry("2.0.5", opener)
+        self.assertEqual(entry, {"version": "2.0.5", "platforms": {name: {"url": f"https://x.ai/cli/unified/agent-host-2.0.5-{name}", "sha256": digest} for name in ("linux-aarch64", "linux-x86_64")}})
+        self.assertEqual(requested, ["https://x.ai/cli/unified/agent-host-2.0.5-linux-aarch64.sha256", "https://x.ai/cli/unified/agent-host-2.0.5-linux-x86_64.sha256", "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/agent-host-2.0.5-linux-x86_64.sha256"])
+        with self.assertRaisesRegex(ValueError, "not a sha256 line"):
+            release.grok_unified_entry("2.0.5", lambda url, timeout: io.BytesIO(f"{digest}  agent-host-2.0.4-linux-aarch64\n".encode()))
 
     def test_newer_compares_exact_versions(self):
         self.assertTrue(self.installer.newer("0.99.1", "0.88.0"))
@@ -1883,6 +1972,7 @@ class RunnerUpgrade(unittest.TestCase):
             mock.patch.object(installer, "lock_install", lambda: os.open(self.state / "install.lock", os.O_RDWR | os.O_CREAT, 0o600)),
             mock.patch.object(installer, "lock_agents", lambda: os.open(self.state / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)),
             mock.patch.object(installer, "prerequisites", lambda: None),
+            mock.patch.object(installer, "asset_target", lambda name: self.root / "etc/systemd/system" / name),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.2.3", "platform": "linux-x64", "artifactSha256": "0" * 64}, self.artifact, "key")),
             mock.patch.object(installer.release, "verify_mise", lambda content, platform: None),
             mock.patch.object(installer.release, "command", self.systemctl),
@@ -1968,26 +2058,98 @@ class RunnerUpgrade(unittest.TestCase):
                 self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
                 agent_bin.rmdir() if agent_bin.is_dir() and not agent_bin.is_symlink() else agent_bin.unlink()
 
+    def apply(self, run, sleep=lambda seconds: None):
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches(lambda artifact: {"agents": {}}):
+                stack.enter_context(patch)
+            self.installer.apply_pending_configure(run, sleep)
+
+    def applying(self, environments, during=lambda: None):
+        def run(env):
+            environments.append(env[self.installer.DOCKER_ACCESS_ENV])
+            with mock.patch.dict(os.environ, env):
+                self.configure(lambda artifact: during() or {"agents": {}})
+        return run
+
     def test_configure_with_an_active_execution_finishes_and_applies_once_the_last_execution_ends(self):
         marker = self.state / "configure-pending.json"
         self.systemctl.active = b"paws-agent@01K00000000000000000000000.service loaded active running\n"
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
             self.assertEqual(self.configure(lambda artifact: {"agents": {}}), {"installed": False, "pending": True})
-        self.assertEqual(json.loads(marker.read_text()), {"docker": "grant"})
-        self.assertEqual(self.systemctl.calls[1:], [("start", "--no-block", "--", "paws-runner-agents.service")])
+        record = json.loads(marker.read_text())
+        self.assertRegex(record.pop("id"), "^[0-9A-HJKMNP-TV-Z]{26}$")
+        self.assertEqual(record, {"version": "1.2.3", "docker": "grant"})
+        self.assertEqual(self.systemctl.calls[1:], [("daemon-reload",), ("enable", "--", "paws-runner-agents.path"), ("restart", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
+        self.assertEqual((self.root / "etc/systemd/system/paws-runner-agents.path").read_bytes(), b"synthetic reviewed release file")
+        unit = pathlib.Path(sys.argv[1]).with_name("paws-runner-agents.path").read_text().splitlines()
+        self.assertIn(f"PathChanged={self.installer.pending_configure()}", unit)
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         environments = []
-        def run(env):
-            environments.append(env[self.installer.DOCKER_ACCESS_ENV])
-            with mock.patch.dict(os.environ, env):
-                self.configure(lambda artifact: {"agents": {}})
         def sleep(seconds):
             self.systemctl.active = b""
-        with mock.patch.object(self.installer, "STATE", self.state), mock.patch.object(self.installer.release, "command", self.systemctl):
-            self.installer.apply_pending_configure(run, sleep)
+        self.apply(self.applying(environments), sleep)
         self.assertEqual(environments, ["grant"])
         self.assertFalse(marker.exists())
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
+
+    def test_a_pending_configure_an_older_installer_wrote_is_applied(self):
+        (self.state / "configure-pending.json").write_text(json.dumps({"docker": "deny"}))
+        environments = []
+        self.apply(self.applying(environments))
+        self.assertEqual(environments, ["deny"])
+        self.assertFalse((self.state / "configure-pending.json").exists())
+        self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
+
+    def test_a_newer_pending_configure_written_during_an_apply_survives_its_cleanup_and_applies_next(self):
+        marker = self.state / "configure-pending.json"
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches(None):
+                stack.enter_context(patch)
+            self.installer.defer_configure("grant", "1.2.3", b"unit")
+        first = json.loads(marker.read_text())["id"]
+        newer = []
+        def during():
+            if not newer:
+                self.installer.defer_configure("deny", "1.2.4", b"unit")
+                newer.append(json.loads(marker.read_text())["id"])
+        environments = []
+        def run(env):
+            if not newer:
+                self.assertEqual(env[self.installer.CONFIGURE_OPERATION_ENV], first)
+                return self.applying(environments, during)(env)
+            self.assertEqual((env[self.installer.CONFIGURE_OPERATION_ENV], json.loads(marker.read_text())["version"]), (newer[0], "1.2.4"))
+            environments.append(env[self.installer.DOCKER_ACCESS_ENV])
+        self.apply(run)
+        self.assertEqual(environments, ["grant", "deny"])
+        self.assertFalse(marker.exists())
+
+    def test_a_configure_from_an_older_loop_claims_the_pending_record_only_for_its_docker_choice(self):
+        with mock.patch.object(self.installer, "STATE", self.state):
+            (self.state / "configure-pending.json").write_text(json.dumps({"id": "01K00000000000000000000001", "docker": "deny"}))
+            older_loop = {self.installer.DOCKER_ACCESS_ENV: "grant"}
+            self.assertEqual(self.installer.applying_configure(older_loop), "")
+            self.assertEqual(self.installer.applying_configure({self.installer.DOCKER_ACCESS_ENV: "deny"}), "01K00000000000000000000001")
+            self.assertEqual(self.installer.applying_configure({**older_loop, "DPKG_MAINTSCRIPT_NAME": "postinst"}), "01K00000000000000000000001")
+
+    def test_an_interrupted_pending_configure_write_leaves_the_previous_record_whole(self):
+        marker = self.state / "configure-pending.json"
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches(None):
+                stack.enter_context(patch)
+            self.installer.defer_configure("grant", "1.2.3", b"unit")
+            previous = marker.read_bytes()
+            replace = os.replace
+            def interrupted(source, target):
+                if pathlib.Path(target) == marker:
+                    raise KeyboardInterrupt
+                replace(source, target)
+            with mock.patch.object(self.installer.os, "replace", interrupted), self.assertRaises(KeyboardInterrupt):
+                self.installer.defer_configure("deny", "1.2.4", b"unit")
+            self.assertEqual(marker.read_bytes(), previous)
+            self.assertEqual(self.installer.read_pending_configure()["docker"], "grant")
+            self.installer.defer_configure("deny", "1.2.4", b"unit")
+        self.assertEqual({key: value for key, value in json.loads(marker.read_text()).items() if key != "id"}, {"version": "1.2.4", "docker": "deny"})
+        self.assertEqual(sorted(path.name for path in self.state.iterdir() if path.name.startswith(".paws-")), [])
 
     def test_an_execution_that_starts_before_the_stop_defers_configure_and_leaves_the_runner_running(self):
         def prepare_agents(artifact):
@@ -1996,8 +2158,8 @@ class RunnerUpgrade(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
             self.assertEqual(self.configure(prepare_agents), {"installed": False, "pending": True})
         self.assertNotIn("stop", self.systemctl.verbs())
-        self.assertEqual(self.systemctl.calls[-1], ("start", "--no-block", "--", "paws-runner-agents.service"))
-        self.assertEqual(json.loads((self.state / "configure-pending.json").read_text()), {"docker": "grant"})
+        self.assertEqual(self.systemctl.calls[-4:], [("daemon-reload",), ("enable", "--", "paws-runner-agents.path"), ("restart", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
+        self.assertEqual(json.loads((self.state / "configure-pending.json").read_text())["docker"], "grant")
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         self.assertFalse((self.state / "release.json").exists())
 
@@ -2014,8 +2176,7 @@ class RunnerUpgrade(unittest.TestCase):
         self.configure(lambda artifact: {"agents": {}})
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
         self.assertFalse((self.state / "configure-pending.json").exists())
-        with mock.patch.object(self.installer, "STATE", self.state):
-            self.installer.apply_pending_configure(lambda env: self.fail("nothing is pending"), lambda seconds: self.fail("nothing should wait"))
+        self.apply(lambda env: self.fail("nothing is pending"), lambda seconds: self.fail("nothing should wait"))
 
     def test_a_failing_agent_preparation_leaves_the_runner_running_on_its_release(self):
         def prepare_agents(artifact):

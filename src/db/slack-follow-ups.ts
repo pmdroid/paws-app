@@ -5,7 +5,7 @@ import { jsonField } from "./json-text";
 import { getWorkItemSteps } from "./items";
 import { getItemPullRequestSteps } from "./stop-response";
 import { lockSlackStatusSteps } from "./slack-threads";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 const MEMBER_LIMIT = 10;
 const LIFETIME_MS = 24 * 60 * 60_000;
@@ -176,7 +176,7 @@ export function* claimDueSlackFollowUpsSteps(
         .where(
           and(
             eq(table.status, "pending"),
-            or(lte(table.dueAt, now), eq(jsonField(tx, table.trigger, "type"), "work")),
+            or(lte(table.dueAt, now), eq(jsonField(table.trigger, "type"), "work")),
           ),
         )
         .orderBy(asc(table.createdAt), asc(table.id))

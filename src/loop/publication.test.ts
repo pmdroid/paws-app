@@ -401,3 +401,54 @@ test("an observed successful merge remains truthful when Stop races its response
   ).rejects.toThrow();
   expect(f.requests).toHaveLength(1);
 });
+
+test("only tokens, pushes, pull request writes and merges read the publication state again", async () => {
+  const reads: boolean[] = [];
+  const asserts: string[] = [];
+  const guarded = guardGitHubPublication({
+    repository: { owner: "owner", repo: "repo", remoteUrl: "https://github.com/owner/repo.git" },
+    github: {
+      appId: "unused",
+      installationId: "unused",
+      privateKeyPem: "unused",
+      client: createFetchGitHubClient(async () => Response.json({ ok: true })),
+      tokenProvider: { mode: "token", tokenFor: async () => "synthetic-token" },
+    },
+    signal: new AbortController().signal,
+    gitExec: async () => ({ stdout: "", stderr: "" }),
+    onCleanupFailure: () => {},
+    isCurrent: async (fresh) => {
+      reads.push(fresh === true);
+      return true;
+    },
+    async assert(purpose, merging, fresh) {
+      asserts.push(`${purpose}:${merging === true}:${fresh === true}`);
+    },
+  });
+  const request = (method: "GET" | "POST" | "PUT", path: string, query?: string) =>
+    guarded.client.request({
+      method,
+      path,
+      token: "synthetic-token",
+      ...(query ? { body: { query } } : {}),
+    });
+  await guarded.tokenProvider!.tokenFor("push");
+  await guarded.gitExec(["fetch", "origin"], { cwd: "/unused", env: {} });
+  await request("GET", "/pulls/1");
+  await request("POST", "/graphql", "query MergeReadiness { viewer { login } }");
+  expect(reads.filter(Boolean)).toHaveLength(2);
+  await guarded.gitExec(["push", "origin", "HEAD"], { cwd: "/unused", env: {} });
+  await request("POST", "/pulls");
+  await request("POST", "/graphql", "mutation EnqueuePullRequest { x }");
+  await request("PUT", "/pulls/1/merge");
+  expect(asserts).toEqual([
+    "push:false:false",
+    "push:false:true",
+    "pr:false:false",
+    "push:false:true",
+    "pr:false:true",
+    "merge:true:true",
+    "merge:true:true",
+  ]);
+  expect(reads.filter(Boolean)).toHaveLength(10);
+});

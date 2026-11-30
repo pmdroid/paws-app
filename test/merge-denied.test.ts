@@ -3,7 +3,7 @@ import { JOB_KIND } from "../src/core";
 import { emitJobReady, getWorkItem, listJobs, mergeCallInFlight } from "../src/db";
 import { questionEffects } from "../src/loop";
 import { answerSteps, findOpenQuestion } from "../src/questions";
-import { mergeHarnessPg, type MergeHarnessPg } from "../src/merge/advance-harness";
+import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "../src/merge/advance-harness";
 import { tempStore } from "./pglite";
 import { RETRY_MERGE } from "../src/merge";
 
@@ -133,6 +133,50 @@ describe("a merge GitHub refuses", () => {
     expect(await h.remoteHead(item.id)).not.toBe(item.accepted);
     expect(await h.pass(item.id)).toEqual({ kind: "merged" });
     expect(await agentJobs(h)).toEqual([]);
+  });
+
+  test("a required check that is still queued waits for CI on the same head, then merges without asking", async () => {
+    const h = (harness = await mergeHarnessPg(await tempStore()));
+    const item = await h.addItem("ACME-7");
+    h.state.mergeDenial = async () => {
+      h.state.mergeDenial = null;
+      h.state.ci = pendingCi;
+      return {
+        status: 405,
+        body: {
+          message: "Repository rule violations found",
+          errors: [{ message: 'Required status check "lint, format, types, test" is queued.' }],
+        },
+      };
+    };
+    expect(await h.pass(item.id)).toMatchObject({
+      kind: "wait",
+      reason: "ci",
+      head: item.accepted,
+    });
+    expect((await getWorkItem(h.db, item.id))?.state).toBe("merge_queue");
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "ci" });
+    h.state.ci = () => undefined;
+    expect(await h.pass(item.id)).toEqual({ kind: "merged" });
+    expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([item.accepted]);
+    expect(await findOpenQuestion(h.db, `ses-${item.id}`)).toBeNull();
+    expect(await agentJobs(h)).toEqual([]);
+  });
+
+  test("a required check that is failing still asks with Retry merge", async () => {
+    const h = (harness = await mergeHarnessPg(await tempStore()));
+    const item = await h.addItem("ACME-8");
+    h.state.mergeDenial = async () => ({
+      status: 405,
+      body: {
+        message: "Repository rule violations found",
+        errors: [{ message: 'Required status check "lint, format, types, test" is failing.' }],
+      },
+    });
+    expect(await h.pass(item.id)).toEqual({ kind: "asked" });
+    const question = (await findOpenQuestion(h.db, `ses-${item.id}`))!;
+    expect(question.options).toEqual([RETRY_MERGE]);
+    expect(question.body).toContain("is failing");
   });
 
   test("a 403 keeps failing the item", async () => {

@@ -1,0 +1,1 @@
+ALTER TABLE "runner_host_status" ADD COLUMN "upgrading_to" text;

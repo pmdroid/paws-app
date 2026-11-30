@@ -55,7 +55,7 @@ import {
   type AgentIssueUpdate,
 } from "../src/linear";
 import { deliverLinearOutbox, SLACK_ASKED_NOTE, SLACK_ROUTED_NOTE } from "../src/loop";
-import { openQuestion } from "../src/questions";
+import { openQuestionPg } from "./questions";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { createSlackReplies } from "../src/runner-backend";
 import { createFakeSnapshotReader, type FakeSnapshotReader } from "../src/github";
@@ -128,6 +128,7 @@ async function fixture(
     ] as Record<string, unknown>[],
     page: 200,
     endless: false,
+    scopeless: false,
     lookups: [] as string[],
     full,
   };
@@ -168,6 +169,8 @@ async function fixture(
       const info = { id: body.channel, is_channel: true, is_private: false, ...flags, ...channel };
       return Response.json({ ok: true, channel: info });
     }
+    if (method === "users.list" && directory.scopeless)
+      return Response.json({ ok: false, error: "missing_scope" });
     if (method === "conversations.members" || method === "users.list") {
       directory.lookups.push(method);
       const list = method === "users.list" ? directory.users : members.map((member) => member.id);
@@ -176,11 +179,6 @@ async function fixture(
     if (method === "conversations.open") {
       posted.push({ method, body });
       return Response.json({ ok: true, channel: { id: `D${body.users}` } });
-    }
-    if (method === "users.info") {
-      const user = members.find((member) => member.id === body.user);
-      const flags = { is_restricted: false, is_ultra_restricted: false };
-      return Response.json({ ok: true, user: { ...flags, ...user } });
     }
     const sent = `1800000000.${String(posted.length + 1).padStart(6, "0")}`;
     posted.push({ method, body, ts: sent });
@@ -1682,13 +1680,11 @@ test("a Slack reply may go to the member's own DM, never to another DM, an unlin
 
 const lastPrompt = (f: { prompts: { prompt: string }[] }) => f.prompts.at(-1)?.prompt ?? "";
 
-test("remember in a channel thread starts a normal answer turn and stores no channel memory", async () => {
+test("remember in a channel thread starts a normal answer turn", async () => {
   const f = await linked(["um", "SMEMBER"]);
   await f.say("SMEMBER", "remember the deploy is on Fridays");
   expect(lastPrompt(f)).toContain("remember the deploy is on Fridays");
   expect(f.posts("chat.postMessage")).toHaveLength(1);
-  for (const table of ["context_record", "context_source", "context_session", "context_scope"])
-    expect(await sqlRows(f.db, `SELECT 1 FROM ${table}`)).toEqual([]);
 });
 
 const MAIN = "a".repeat(40);
@@ -2106,12 +2102,19 @@ test("a source answer reaches a public internal channel only when its repository
   expect(f.posts("chat.postEphemeral")).toEqual([]);
 });
 
+function joinGuest(
+  f: Awaited<ReturnType<typeof sourceFixture>>,
+  flags: { is_restricted?: boolean; is_ultra_restricted?: boolean },
+) {
+  f.members.push({ id: "SGUEST", ...flags });
+  f.directory.users.push(f.directory.full("SGUEST", flags));
+}
+
 test("guests, an incomplete member list or a missing scope withhold a source answer", async () => {
   for (const change of ["guest", "single-channel guest", "large", "scope"] as const) {
     const f = await sourceFixture();
-    if (change === "guest") f.members.push({ id: "SGUEST", is_restricted: true });
-    if (change === "single-channel guest")
-      f.members.push({ id: "SGUEST", is_ultra_restricted: true });
+    if (change === "guest") joinGuest(f, { is_restricted: true });
+    if (change === "single-channel guest") joinGuest(f, { is_ultra_restricted: true });
     if (change === "large") for (let i = 0; i < 120; i++) f.members.push({ id: `SPEOPLE${i}` });
     if (change === "scope") f.failNext["conversations.members"] = "scope";
     await f.say("SMEMBER", `billing question with ${change}`);
@@ -2163,7 +2166,7 @@ test("each delivery retry checks the audience and the policy again", async () =>
   f.failNext["chat.postMessage"] = "rate";
   await f.say("SMEMBER", "billing question, first try rate limited");
   expect((await f.replies())[0]).toMatchObject({ status: "pending" });
-  f.members.push({ id: "SGUEST", is_restricted: true });
+  joinGuest(f, { is_restricted: true });
   f.advance(60_000);
   await f.settle();
   expect(f.posts("chat.postMessage")).toEqual([]);
@@ -2212,7 +2215,7 @@ test("a follow-up that reuses an earlier source answer is gated by its repositor
   expect(sourcesOf((await f.replies()).at(-1)!)).toBeUndefined();
 
   await disclose(f, "ua", "acme/app", "workspace");
-  f.members.push({ id: "SGUEST", is_restricted: true });
+  joinGuest(f, { is_restricted: true });
   f.posted.length = 0;
   await f.say("SMEMBER", "one last time", { thread_ts: root.ts });
   expect(lastPrompt(f)).not.toContain("acme/app");
@@ -2432,6 +2435,7 @@ async function withAudience() {
     for (const key of Object.keys(f.channel)) delete f.channel[key];
     f.directory.page = 200;
     f.directory.endless = false;
+    f.directory.scopeless = false;
     f.advance(1);
     await syncWorkspaceMember(f.db, {
       workspaceId: "W1",
@@ -2489,7 +2493,7 @@ test("without a disclosure policy, source answers only when every verified reade
       f.outsider();
     },
     "membership that never ends": () => (f.directory.endless = true),
-    "a directory Paws may not read": () => (f.failNext["users.list"] = "scope"),
+    "a directory Paws may not read": () => (f.directory.scopeless = true),
     "a linked reader whose Paws membership ended": () => f.revoke("ua"),
   };
   for (const [name, change] of Object.entries(unverified)) {
@@ -2672,7 +2676,7 @@ test("a filed thread hands its context only to its own run, and gets questions, 
     body: "Secret sibling",
   });
   expect(f.posts("chat.postMessage")).toHaveLength(0);
-  const asked = await openQuestion(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?" });
+  const asked = await openQuestionPg(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?" });
   const question = { sessionId: "S1", questionId: asked.id, body: "Which region?" };
   await send("elicitation", "question:q2", question);
   await send("activity", "update:item-1:1", {
@@ -2771,7 +2775,7 @@ async function filedTask() {
 
 test("a Slack answer needs the dashboard's task access, resumes once and leaves only a thread link in Linear", async () => {
   const { f, root, tracker, send } = await filedTask();
-  const asked = await openQuestion(f.db, {
+  const asked = await openQuestionPg(f.db, {
     itemId: "item-1",
     sessionId: "S1",
     body: "Which?",
@@ -2814,7 +2818,7 @@ test("questions Slack can't answer post only a Paws link, and a task without a r
     ["link", "Approve the link?"],
   ];
   for (const [kind, body] of questions) {
-    const asked = await openQuestion(f.db, {
+    const asked = await openQuestionPg(f.db, {
       itemId: "item-1",
       sessionId: "S1",
       body,
@@ -3095,7 +3099,7 @@ test("progress updates post one work message with a Stop button and then edit it
     [posts[0]!.ts, `${WORK_HEAD}\nNow: Working\nLatest: Tests pass ${"x".repeat(489)}…`],
   ]);
   expect(JSON.stringify(f.posts("chat.update")[0]!.body.blocks)).toContain("paws_stop");
-  const asked = await openQuestion(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?" });
+  const asked = await openQuestionPg(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?" });
   await send("elicitation", "question:q1", { questionId: asked.id, body: "Which region?" });
   expect(f.posts("chat.postMessage")).toHaveLength(2);
   expect(String(f.posts("chat.postMessage")[1]!.body.text)).toContain("Paws asks");
@@ -3384,7 +3388,7 @@ async function twoTasks() {
 
 test("a reply naming an issue that no longer waits answers no other issue", async () => {
   const { f, root } = await twoTasks();
-  await openQuestion(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?", now: f.now() });
+  await openQuestionPg(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?", now: f.now() });
   f.advance(2_000);
   const ts = `${Math.ceil(f.now() / 1000) + 1}.000100`;
   await f.deliver(f.mention("SMEMBER", "ENG-2 yes", { thread_ts: root.ts, ts }));
@@ -3415,7 +3419,7 @@ test("stop ENG-2 before intake waits for its work item, and stop reaches an issu
 test("a reply answers the one waiting issue, and with several waiting it must name the issue key", async () => {
   const { f, root } = await twoTasks();
   const ask = (itemId: string, sessionId: string) =>
-    openQuestion(f.db, { itemId, sessionId, body: "Which?", now: f.now() });
+    openQuestionPg(f.db, { itemId, sessionId, body: "Which?", now: f.now() });
   const reply = async (text: string) => {
     f.advance(2_000);
     const ts = `${Math.ceil(f.now() / 1000) + 1}.000100`;

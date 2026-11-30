@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import {
   createInboxStore,
   handleLinearWebhook,
-  matchesLinearInstallation,
   parseAgentEvent,
   parseLinearAdministration,
   parseLinearSessionInstallation,
@@ -70,16 +69,6 @@ describe("Linear administration event normalization", () => {
       kind: "revoked",
       createdAtMs: at,
     });
-    expect(matchesLinearInstallation(revoked, scope)).toBe(true);
-    expect(
-      matchesLinearInstallation(revoked, { ...scope, appUserId: "second-installation-user" }),
-    ).toBe(true);
-    expect(matchesLinearInstallation(revoked, { ...scope, oauthClientId: "other-client" })).toBe(
-      false,
-    );
-    expect(
-      matchesLinearInstallation(revoked, { ...scope, organizationId: "other-organization" }),
-    ).toBe(false);
   });
 
   test.each([
@@ -103,9 +92,6 @@ describe("Linear administration event normalization", () => {
       teamId: "team",
       actorId: "human",
     });
-    expect(matchesLinearInstallation(parsed, { ...scope, appUserId: "other-app-user" })).toBe(
-      false,
-    );
   });
 
   test("unassignment remains a notification instead of credential revocation", () => {

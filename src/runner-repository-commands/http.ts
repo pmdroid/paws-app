@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { jsonResponse, readBoundedJson } from "../webhook-body";
 import type { Db } from "../db";
 import { journalCaught } from "../journal";
 import { RunnerRepositoryCommandResultSchema } from "../runner-protocol";
@@ -18,32 +19,20 @@ export function createRepositoryCommandsHttp(options: { store: Db; now?: () => n
       if (request.method !== "POST") throw new Error("POST is required.");
       const commandId = id.parse(decodeURIComponent(path[1]!));
       if (path[2] === "grant") {
-        z.strictObject({}).parse(await body(request, 4096));
-        return json(
+        z.strictObject({}).parse(await readBoundedJson(request, 4096));
+        return jsonResponse(
           await issueRepositoryCommandGrant(options.store, { runnerId, commandId }, now()),
         );
       }
       const result = RunnerRepositoryCommandResultSchema.parse(
-        await body(request, RESULT_BODY_LIMIT),
+        await readBoundedJson(request, RESULT_BODY_LIMIT),
       );
-      return json(
+      return jsonResponse(
         await recordRepositoryCommandResult(options.store, { runnerId, commandId, result }, now()),
       );
     } catch (error) {
       journalCaught(error, "runner-repository-commands.http", null);
-      return json({ error: "Repository command request is denied or invalid." }, 403);
+      return jsonResponse({ error: "Repository command request is denied or invalid." }, 403);
     }
   };
-}
-
-async function body(request: Request, limit: number): Promise<unknown> {
-  if (request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json")
-    throw new Error("JSON is required.");
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > limit) throw new Error("Repository command input is too large.");
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-
-function json(value: unknown, status = 200) {
-  return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }

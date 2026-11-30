@@ -2,8 +2,7 @@
  * Closeout draft 0.1 policy loader.
  *
  * QM-35 wires this module into the closeout-spec facade. Callers import this
- * index. The loader reads policy bytes through {@link GitReader} and, when the
- * remote entry is absent, from the home directory.
+ * index. The loader reads policy bytes through {@link GitReader}.
  */
 
 export { canonicalJson, policyCanonicalJson, recheckDigest } from "./canonical";

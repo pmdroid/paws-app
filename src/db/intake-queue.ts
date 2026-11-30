@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
+import { jsonField } from "./json-text";
 
 export type IntakeQueueEntry = {
   sessionId: string | null;
@@ -12,25 +13,20 @@ export type IntakeQueueEntry = {
   lastError: string | null;
 };
 
-function jsonText(q: Q, json: SQL, path: readonly string[]): SQL {
-  return sql`(${json} #>> ${`{${path.join(",")}}`})`;
-}
-
 export function* listIntakeQueueSteps(q: Q) {
   const { inboxEvent: e, workItem } = q.t;
   const w = alias(workItem, "w");
   const latest = alias(workItem, "latest");
-  const payload = sql`${e.payload}`;
   const rows = yield* q.all(
     q.orm
       .select({
         sessionId: e.sessionId,
-        issue: sql<string>`COALESCE(${jsonText(q, payload, ["agentSession", "issue", "identifier"])},
-          ${jsonText(q, payload, ["identifier"])},
+        issue: sql<string>`COALESCE(${jsonField(e.payload, "agentSession", "issue", "identifier")},
+          ${jsonField(e.payload, "identifier")},
           ${w.linearIdentifier}, ${e.issueId}, ${e.sessionId}, ${e.dedupeKey})`,
         title: sql<
           string | null
-        >`COALESCE(${jsonText(q, payload, ["agentSession", "issue", "title"])}, ${w.title})`,
+        >`COALESCE(${jsonField(e.payload, "agentSession", "issue", "title")}, ${w.title})`,
         receivedAt: e.receivedAt,
         attempts: e.attempts,
         nextAttemptAt: e.nextAttemptAt,
@@ -59,8 +55,4 @@ export function* listIntakeQueueSteps(q: Q) {
       .orderBy(asc(e.receivedAt), asc(e.dedupeKey)),
   );
   return rows as IntakeQueueEntry[];
-}
-
-export async function listIntakeQueue(store: Db): Promise<IntakeQueueEntry[]> {
-  return store.run((q) => listIntakeQueueSteps(q));
 }

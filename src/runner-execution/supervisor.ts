@@ -34,6 +34,7 @@ import {
   agentUnit,
   agentUnitFailure,
   removeAgentEnv,
+  removeAgentLog,
   RUNNER_AGENT_ENV_ROOT,
   runnerSystemctl,
   writeAgentEnv,
@@ -341,6 +342,7 @@ export function createDirectWorkerSupervisor(options: {
         return "";
       }
     },
+    discard: (executionId) => removeAgentLog(agentEnvRoot, executionId),
     async stop(executionId) {
       const worker = recorded(executionId);
       if (asAgentFor(executionId)) {
@@ -430,27 +432,52 @@ export function createDirectWorkerSupervisor(options: {
       }
       throw error;
     }
-    if (!resume) {
-      const user = openSync(
-        userPath(executionId),
-        constants.O_CREAT | constants.O_TRUNC | constants.O_WRONLY | constants.O_NOFOLLOW,
+    function discard() {
+      try {
+        unlinkSync(path);
+      } catch (unlinkError) {
+        if ((unlinkError as NodeJS.ErrnoException).code !== "ENOENT") throw unlinkError;
+        journalCaught(
+          unlinkError,
+          "supervisor.admit.unlinkSync",
+          null,
+          "optional file may be absent",
+        );
+      }
+      syncDirectory(options.stateRoot);
+    }
+    let asAgent: boolean;
+    let log: number;
+    try {
+      if (!resume) {
+        const user = openSync(
+          userPath(executionId),
+          constants.O_CREAT | constants.O_TRUNC | constants.O_WRONLY | constants.O_NOFOLLOW,
+          0o600,
+        );
+        try {
+          writeSync(user, `${configured}\n`);
+          fsyncSync(user);
+        } finally {
+          closeSync(user);
+        }
+      }
+      asAgent = asAgentFor(executionId);
+      log = openSync(
+        logPath(executionId),
+        constants.O_CREAT | constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW,
         0o600,
       );
+    } catch (error) {
       try {
-        writeSync(user, `${configured}\n`);
-        fsyncSync(user);
+        discard();
       } finally {
-        closeSync(user);
+        closeSync(fd);
       }
+      throw error;
     }
-    const asAgent = asAgentFor(executionId);
     let child: ReturnType<typeof launch> | undefined;
     let unit = false;
-    const log = openSync(
-      logPath(executionId),
-      constants.O_CREAT | constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW,
-      0o600,
-    );
     try {
       if (home && options.spool && options.results && recordedHome(executionId)) {
         holdRunnerAccountHome(
@@ -547,18 +574,7 @@ export function createDirectWorkerSupervisor(options: {
       child.unref();
       return { alreadyAdmitted: false };
     } catch (error) {
-      try {
-        unlinkSync(path);
-      } catch (unlinkError) {
-        if ((unlinkError as NodeJS.ErrnoException).code !== "ENOENT") throw unlinkError;
-        journalCaught(
-          unlinkError,
-          "supervisor.admit.unlinkSync",
-          null,
-          "optional file may be absent",
-        );
-      }
-      syncDirectory(options.stateRoot);
+      discard();
       if (unit) await stopUnit(executionId);
       else if (child?.pid !== undefined) killRecorded(child.pid);
       release(executionId);

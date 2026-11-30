@@ -1,8 +1,7 @@
 import { and, asc, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
 import type { TaskMode, WorkItemState } from "../core";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 import type { ManagedBlockerItem } from "./item-dependencies";
-import { jsonValue, parsedJson } from "./json-text";
 
 export type ParentDelegationRow<Edge> = {
   delegationId: string;
@@ -12,16 +11,6 @@ export type ParentDelegationRow<Edge> = {
   ownerUserId: string;
   edges: Edge[];
   stoppedAt: number | null;
-};
-
-export type ParentSubIssueRow = {
-  parentDelegationId: string;
-  issueId: string;
-  identifier: string;
-  title: string;
-  url: string | null;
-  sessionId: string | null;
-  delegationId: string | null;
 };
 
 function subColumns(q: Q) {
@@ -56,14 +45,7 @@ export function* readParentDelegationSteps<Edge>(
       .from(p)
       .where(eq(p.delegationId, delegationId)),
   );
-  return row ? { ...row, edges: parsedJson<Edge[]>(q, row.edges) } : null;
-}
-
-export async function readParentDelegation<Edge>(
-  store: Db,
-  delegationId: string,
-): Promise<ParentDelegationRow<Edge> | null> {
-  return store.run((q) => readParentDelegationSteps(q, delegationId));
+  return row ? { ...row, edges: row.edges as Edge[] } : null;
 }
 
 export function* listParentSubIssuesSteps(q: Q, parentDelegationId: string) {
@@ -77,13 +59,6 @@ export function* listParentSubIssuesSteps(q: Q, parentDelegationId: string) {
   );
 }
 
-export async function listParentSubIssues(
-  store: Db,
-  parentDelegationId: string,
-): Promise<ParentSubIssueRow[]> {
-  return store.run((q) => listParentSubIssuesSteps(q, parentDelegationId));
-}
-
 export function* parentSubIssueForSessionSteps(q: Q, sessionId: string) {
   const { parentDelegationIssue: c } = q.t;
   return (
@@ -94,13 +69,6 @@ export function* parentSubIssueForSessionSteps(q: Q, sessionId: string) {
         .where(and(eq(c.sessionId, sessionId), isNull(c.releasedAt))),
     )) ?? null
   );
-}
-
-export async function parentSubIssueForSession(
-  store: Db,
-  sessionId: string,
-): Promise<ParentSubIssueRow | null> {
-  return store.run((q) => parentSubIssueForSessionSteps(q, sessionId));
 }
 
 export function* activeParentSubIssueSteps(q: Q, issueId: string, organizationId: string) {
@@ -122,14 +90,6 @@ export function* activeParentSubIssueSteps(q: Q, issueId: string, organizationId
   );
 }
 
-export async function activeParentSubIssue(
-  store: Db,
-  issueId: string,
-  organizationId: string,
-): Promise<ParentSubIssueRow | null> {
-  return store.run((q) => activeParentSubIssueSteps(q, issueId, organizationId));
-}
-
 export function* parentSubIssueActiveSteps(q: Q, workspaceId: string, issueId: string) {
   const { parentDelegationIssue: c } = q.t;
   const row = yield* q.one(
@@ -139,14 +99,6 @@ export function* parentSubIssueActiveSteps(q: Q, workspaceId: string, issueId: s
       .where(and(eq(c.workspaceId, workspaceId), eq(c.issueId, issueId), isNull(c.releasedAt))),
   );
   return row !== undefined;
-}
-
-export async function parentSubIssueActive(
-  store: Db,
-  workspaceId: string,
-  issueId: string,
-): Promise<boolean> {
-  return store.run((q) => parentSubIssueActiveSteps(q, workspaceId, issueId));
 }
 
 export function* parentSubIssueIdentifierSteps(
@@ -162,14 +114,6 @@ export function* parentSubIssueIdentifierSteps(
       .where(and(eq(c.parentDelegationId, parentDelegationId), eq(c.issueId, issueId))),
   );
   return row?.identifier;
-}
-
-export async function parentSubIssueIdentifier(
-  store: Db,
-  parentDelegationId: string,
-  issueId: string,
-): Promise<string | undefined> {
-  return store.run((q) => parentSubIssueIdentifierSteps(q, parentDelegationId, issueId));
 }
 
 export function* parentDelegationActiveSteps(q: Q, workspaceId: string, parentIssueId: string) {
@@ -189,14 +133,6 @@ export function* parentDelegationActiveSteps(q: Q, workspaceId: string, parentIs
   return row !== undefined;
 }
 
-export async function parentDelegationActive(
-  store: Db,
-  workspaceId: string,
-  parentIssueId: string,
-): Promise<boolean> {
-  return store.run((q) => parentDelegationActiveSteps(q, workspaceId, parentIssueId));
-}
-
 export function* listActiveParentDelegationIdsSteps(q: Q) {
   const { parentDelegation: p } = q.t;
   const rows = yield* q.all(
@@ -207,10 +143,6 @@ export function* listActiveParentDelegationIdsSteps(q: Q) {
       .orderBy(asc(p.createdAt)),
   );
   return rows.map((row) => row.id);
-}
-
-export async function listActiveParentDelegationIds(store: Db): Promise<string[]> {
-  return store.run((q) => listActiveParentDelegationIdsSteps(q));
 }
 
 type NewParentDelegation<Edge> = {
@@ -228,14 +160,8 @@ type NewParentDelegation<Edge> = {
 
 export function* insertParentDelegationSteps<Edge>(q: Q, parent: NewParentDelegation<Edge>) {
   yield* q.exec(
-    q.orm
-      .insert(q.t.parentDelegation)
-      .values({ ...parent, edges: jsonValue(q, parent.edges) as Edge[] }),
+    q.orm.insert(q.t.parentDelegation).values({ ...parent, edges: parent.edges as Edge[] }),
   );
-}
-
-export async function insertParentDelegation<Edge>(store: Db, parent: NewParentDelegation<Edge>) {
-  return store.run((q) => insertParentDelegationSteps(q, parent));
 }
 
 type NewParentSubIssue = {
@@ -250,10 +176,6 @@ type NewParentSubIssue = {
 
 export function* insertParentSubIssueSteps(q: Q, sub: NewParentSubIssue) {
   yield* q.exec(q.orm.insert(q.t.parentDelegationIssue).values(sub));
-}
-
-export async function insertParentSubIssue(store: Db, sub: NewParentSubIssue): Promise<void> {
-  await store.run((q) => insertParentSubIssueSteps(q, sub));
 }
 
 export function* claimParentSubIssueSessionSteps(
@@ -280,17 +202,6 @@ export function* claimParentSubIssueSessionSteps(
   return rows.length;
 }
 
-export async function claimParentSubIssueSession(
-  store: Db,
-  parentDelegationId: string,
-  issueId: string,
-  sessionId: string,
-): Promise<number> {
-  return store.run((q) =>
-    claimParentSubIssueSessionSteps(q, parentDelegationId, issueId, sessionId),
-  );
-}
-
 export function* moveParentSubIssueSessionSteps(
   q: Q,
   move: { parentDelegationId: string; issueId: string; from: string; to: string },
@@ -310,24 +221,9 @@ export function* moveParentSubIssueSessionSteps(
   );
 }
 
-export async function moveParentSubIssueSession(
-  store: Db,
-  move: { parentDelegationId: string; issueId: string; from: string; to: string },
-): Promise<void> {
-  await store.run((q) => moveParentSubIssueSessionSteps(q, move));
-}
-
 export function* setParentSubIssueDelegationSteps(q: Q, sessionId: string, delegationId: string) {
   const { parentDelegationIssue: c } = q.t;
   yield* q.exec(q.orm.update(c).set({ delegationId }).where(eq(c.sessionId, sessionId)));
-}
-
-export async function setParentSubIssueDelegation(
-  store: Db,
-  sessionId: string,
-  delegationId: string,
-): Promise<void> {
-  await store.run((q) => setParentSubIssueDelegationSteps(q, sessionId, delegationId));
 }
 
 export function* setParentDelegationErrorSteps(
@@ -337,14 +233,6 @@ export function* setParentDelegationErrorSteps(
 ) {
   const { parentDelegation: p } = q.t;
   yield* q.exec(q.orm.update(p).set({ lastError }).where(eq(p.delegationId, delegationId)));
-}
-
-export async function setParentDelegationError(
-  store: Db,
-  delegationId: string,
-  lastError: string | null,
-): Promise<void> {
-  await store.run((q) => setParentDelegationErrorSteps(q, delegationId, lastError));
 }
 
 export function* listIssueBlockerItemsSteps(q: Q, workspaceId: string, issueId: string) {
@@ -379,14 +267,6 @@ export function* listIssueBlockerItemsSteps(q: Q, workspaceId: string, issueId: 
   }));
 }
 
-export async function listIssueBlockerItems(
-  store: Db,
-  workspaceId: string,
-  issueId: string,
-): Promise<ManagedBlockerItem[]> {
-  return store.run((q) => listIssueBlockerItemsSteps(q, workspaceId, issueId));
-}
-
 export function* workspaceIssueHasOpenItemSteps(q: Q, workspaceId: string, issueId: string) {
   const { linearSession, workItem, workspace } = q.t;
   const row = yield* q.one(
@@ -407,14 +287,6 @@ export function* workspaceIssueHasOpenItemSteps(q: Q, workspaceId: string, issue
   return row !== undefined;
 }
 
-export async function workspaceIssueHasOpenItem(
-  store: Db,
-  workspaceId: string,
-  issueId: string,
-): Promise<boolean> {
-  return store.run((q) => workspaceIssueHasOpenItemSteps(q, workspaceId, issueId));
-}
-
 export function* delegationHasLiveItemSteps(q: Q, delegationId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
@@ -431,10 +303,6 @@ export function* delegationHasLiveItemSteps(q: Q, delegationId: string) {
   return row !== undefined;
 }
 
-export async function delegationHasLiveItem(store: Db, delegationId: string): Promise<boolean> {
-  return store.run((q) => delegationHasLiveItemSteps(q, delegationId));
-}
-
 export function* listFailedDelegationItemIdsSteps(q: Q, delegationId: string) {
   const { workItem } = q.t;
   const rows = yield* q.all(
@@ -446,18 +314,7 @@ export function* listFailedDelegationItemIdsSteps(q: Q, delegationId: string) {
   return rows.map((row) => row.id);
 }
 
-export async function listFailedDelegationItemIds(
-  store: Db,
-  delegationId: string,
-): Promise<string[]> {
-  return store.run((q) => listFailedDelegationItemIdsSteps(q, delegationId));
-}
-
 export function* setItemOwnerSteps(q: Q, itemId: string, ownerUserId: string) {
   const { workItem } = q.t;
   yield* q.exec(q.orm.update(workItem).set({ ownerUserId }).where(eq(workItem.id, itemId)));
-}
-
-export async function setItemOwner(store: Db, itemId: string, ownerUserId: string): Promise<void> {
-  await store.run((q) => setItemOwnerSteps(q, itemId, ownerUserId));
 }

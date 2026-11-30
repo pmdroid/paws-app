@@ -1,12 +1,9 @@
 import { and, eq, gt } from "drizzle-orm";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { createWorktree, ensureBareMirror, git, worktreePath } from "../src/acp";
 import {
   beginImplementRun,
-  saveRunCommitPolicy,
   bindLinearSessionTask,
   enqueueJob,
   ensureLinearSession,
@@ -19,17 +16,9 @@ import { startPaws } from "../src/index";
 import { tempHome, storeHomeLinearToken, withHomeStore } from "./helpers";
 import { pgliteServer } from "./pglite";
 
-/** App mode commits WIP only under a run commit policy. */
-const APP_POLICY = {
-  bot: { appId: "1", login: "paws-test[bot]", id: 1 },
-  credit: null,
-};
-
-describe("shutdown WIP", () => {
-  test("stop commits WIP on the item branch before the run is recoverable", async () => {
+describe("shutdown", () => {
+  test("stop leaves a running item recoverable", async () => {
     const home = tempHome();
-    await seedWorktree(home, "ENG-21");
-    await writeFile(join(worktreePath(home, "ENG-21"), "notes.txt"), "dirty\n");
     const paws = await startPaws({
       PAWS_HOME: home,
       PAWS_PORT: "0",
@@ -40,35 +29,21 @@ describe("shutdown WIP", () => {
       branchName: "paws/eng-21",
       now: Date.now(),
     });
-    await saveRunCommitPolicy(
-      paws.store,
-      (
-        await beginImplementRun(paws.store, "ENG-21", Date.now(), {
-          phase: "running",
-          wipCommit: "wip",
-          turn: 1,
-        })
-      ).run.id,
-      APP_POLICY,
-    );
+    await beginImplementRun(paws.store, "ENG-21", Date.now(), {
+      phase: "running",
+      wipCommit: "wip",
+      turn: 1,
+    });
     await paws.stop();
 
-    expect(
-      (await git(["-C", worktreePath(home, "ENG-21"), "log", "-1", "--format=%s"])).trim(),
-    ).toBe("wip: shutdown");
-    expect(
-      (await git(["-C", worktreePath(home, "ENG-21"), "branch", "--show-current"])).trim(),
-    ).toBe("paws/eng-21");
     expect((await withHomeStore(home, (store) => getWorkItem(store, "ENG-21")))?.state).toBe(
       "recovering",
     );
   }, 20_000);
 
-  test("without a Linear workspace a start job launches nothing and stop still commits recoverable WIP", async () => {
+  test("without a Linear workspace a start job launches nothing and stop still leaves running work recoverable", async () => {
     const home = tempHome();
     const evidence = join(home, "owned-agent.jsonl");
-    await seedWorktree(home, "ENG-21");
-    await writeFile(join(worktreePath(home, "ENG-21"), "notes.txt"), "dirty\n");
     const previous = process.env.PAWS_CLAUDE_ACP;
     process.env.PAWS_CLAUDE_ACP = [
       process.execPath,
@@ -205,23 +180,11 @@ describe("shutdown WIP", () => {
       expect(existsSync(evidence)).toBe(false);
       expect(existsSync(`${evidence}.descendant`)).toBe(false);
       await insertQueuedItem(paws.store, { id: "ENG-21", branchName: "paws/eng-21" });
-      await saveRunCommitPolicy(
-        paws.store,
-        (
-          await beginImplementRun(paws.store, "ENG-21", Date.now(), {
-            phase: "running",
-            turn: 1,
-          })
-        ).run.id,
-        APP_POLICY,
-      );
+      await beginImplementRun(paws.store, "ENG-21", Date.now(), { phase: "running", turn: 1 });
       const stopping = paws.stop();
       expect(paws.stop()).toBe(stopping);
       await stopping;
       await expect(getWorkItem(paws.store, answer.id)).rejects.toThrow();
-      expect(
-        (await git(["-C", worktreePath(home, "ENG-21"), "log", "-1", "--format=%s"])).trim(),
-      ).toBe("wip: shutdown");
       await withHomeStore(home, async (store) => {
         expect((await getWorkItem(store, "ENG-21"))?.state).toBe("recovering");
         expect((await getWorkItem(store, answer.id))?.state).toBe("queued");
@@ -234,10 +197,8 @@ describe("shutdown WIP", () => {
     }
   }, 15_000);
 
-  test("SIGTERM commits the same WIP before exit", async () => {
+  test("SIGTERM leaves a running item recoverable before exit", async () => {
     const home = tempHome();
-    await seedWorktree(home, "ENG-21");
-    await writeFile(join(worktreePath(home, "ENG-21"), "notes.txt"), "dirty\n");
     const server = await pgliteServer();
     const env = { ...childEnv(home), PAWS_DATABASE_URL: server.url };
     const proc = Bun.spawn(["bun", "src/index.ts"], {
@@ -254,11 +215,7 @@ describe("shutdown WIP", () => {
         branchName: "paws/eng-21",
         now: Date.now(),
       });
-      await saveRunCommitPolicy(
-        db,
-        (await beginImplementRun(db, "ENG-21", Date.now(), { phase: "running", turn: 1 })).run.id,
-        APP_POLICY,
-      );
+      await beginImplementRun(db, "ENG-21", Date.now(), { phase: "running", turn: 1 });
       proc.kill("SIGTERM");
       const code = await Promise.race([
         proc.exited,
@@ -267,9 +224,6 @@ describe("shutdown WIP", () => {
         }),
       ]);
       expect(code).toBe(0);
-      expect(
-        (await git(["-C", worktreePath(home, "ENG-21"), "log", "-1", "--format=%s"])).trim(),
-      ).toBe("wip: shutdown");
       expect((await getWorkItem(db, "ENG-21"))?.state).toBe("recovering");
     } finally {
       proc.kill();
@@ -277,27 +231,6 @@ describe("shutdown WIP", () => {
     }
   }, 30_000);
 });
-
-async function seedWorktree(home: string, itemId: string): Promise<void> {
-  const source = join(home, "source");
-  await mkdir(source, { recursive: true });
-  await git(["init", "-b", "main"], { cwd: source });
-  await writeFile(join(source, "README.md"), "hello\n");
-  await git(["-C", source, "add", "README.md"]);
-  await git([
-    "-C",
-    source,
-    "-c",
-    "user.email=test@example.com",
-    "-c",
-    "user.name=Test",
-    "commit",
-    "-m",
-    "init",
-  ]);
-  await ensureBareMirror({ remoteUrl: source, owner: "acme", repo: "demo", pawsRoot: home });
-  await createWorktree({ owner: "acme", repo: "demo", itemId, pawsRoot: home });
-}
 
 function childEnv(home: string): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {

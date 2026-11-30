@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { createFakeGitHub } from "../src/github";
 import type { RunnerCommand } from "../src/runner-protocol";
-import { createRunnerRepositoryAccess } from "../src/runner-repository-access";
-import type { RunnerWork } from "../src/runner-work";
+import { createRunnerRepositoryAccess, REMEMBERED_RUNS } from "../src/runner-repository-access";
+import { RunnerWorkFencedError, type RunnerWork } from "../src/runner-work";
 
 const commit = "b".repeat(40);
 
@@ -85,4 +85,52 @@ test("a request without repository is served for the run's own repository", asyn
     remoteUrl: "https://github.com/fixture/repository.git",
     branch: null,
   });
+});
+
+test("an ended run's added repositories are forgotten once many runs have added one", async () => {
+  const github = createFakeGitHub();
+  const ended = new Set<string>();
+  const command = {
+    id: "command",
+    type: "run",
+    repository: {
+      owner: "fixture",
+      repo: "repository",
+      remoteUrl: "https://github.com/fixture/repository.git",
+      baseSha: "a".repeat(40),
+    },
+  } as unknown as RunnerCommand;
+  const work = {
+    authorizeAsync: async () => ({ command, branch: "paws/fixture" }),
+    currentAsync: async (runId: string) => {
+      if (ended.has(runId)) throw new RunnerWorkFencedError("Runner work is unavailable.");
+      return { command };
+    },
+  } as unknown as RunnerWork;
+  const endpoint = createRunnerRepositoryAccess({
+    github,
+    work,
+    installationForRepository: async () => "1",
+    granted: async () => ({ commit }),
+  });
+  const request = async (runId: string, repository: string) =>
+    (await endpoint(
+      new Request(`https://paws.invalid/v1/runs/${runId}/repository-credential`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${"t".repeat(43)}`,
+        },
+        body: JSON.stringify({ generation: 1, access: "read", repository }),
+      }),
+      "runner",
+    ))!.status;
+  for (const runId of ["live", "ended"])
+    for (const name of ["one", "two", "three", "four", "five"])
+      expect(await request(runId, `acme/${name}`)).toBe(200);
+  ended.add("ended");
+  for (let index = 0; index < REMEMBERED_RUNS; index++)
+    expect(await request(`run-${index}`, "acme/one")).toBe(200);
+  expect(await request("live", "acme/six")).toBe(403);
+  expect(await request("ended", "acme/six")).toBe(200);
 });

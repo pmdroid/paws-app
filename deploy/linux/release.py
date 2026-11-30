@@ -81,6 +81,12 @@ AGENT_DROPPED = {
     "opencode": (),
 }
 AGENT_MANIFEST_LIMIT = 8_388_608
+GROK_UNIFIED_FEEDS = ("https://x.ai/cli/unified", "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified")
+GROK_UNIFIED_PLATFORMS = ("linux-aarch64", "linux-x86_64")
+GROK_UNIFIED_FOLDER = "grok-unified"
+GROK_UNIFIED_BINARY = "agent-host"
+GROK_UNIFIED_LIMIT = 1_073_741_824
+SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 INTEGRITY = re.compile(r"sha512-[A-Za-z0-9+/]{86}==\Z")
 PACKAGE_PATH = re.compile(r"(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*(?:/(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*)*\Z")
 EXACT_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?\Z")
@@ -388,14 +394,52 @@ def check_agent_entry(agent, entry):
 def parse_agent_manifest(content):
     """Check agents.json: every package the lockfile can install is listed with its exact version and sha512."""
     manifest = json.loads(content, object_pairs_hook=unique_object)
-    if not isinstance(manifest, dict) or set(manifest) != {"format", "agents"} or manifest["format"] != 1 or type(manifest["format"]) is not int:
+    if not isinstance(manifest, dict) or set(manifest) != {"format", "agents", "grokUnified"} or manifest["format"] != 1 or type(manifest["format"]) is not int:
         raise ValueError("Invalid agent manifest")
     agents = manifest["agents"]
     if not isinstance(agents, dict) or set(agents) != set(AGENT_PACKAGES):
         raise ValueError("The agent manifest must list exactly the claude, codex, grok and opencode agents")
     for agent, entry in agents.items():
         check_agent_entry(agent, entry)
+    check_grok_unified(manifest["grokUnified"])
     return manifest
+
+
+def grok_unified_object(version, platform_name):
+    return f"{GROK_UNIFIED_BINARY}-{version}-{platform_name}"
+
+
+def check_grok_unified(entry):
+    if not isinstance(entry, dict) or set(entry) != {"version", "platforms"} or not isinstance(entry["version"], str) or len(entry["version"]) > 64 or not EXACT_VERSION.fullmatch(entry["version"]):
+        raise ValueError("Invalid unified Grok Build pin")
+    platforms = entry["platforms"]
+    if not isinstance(platforms, dict) or set(platforms) != set(GROK_UNIFIED_PLATFORMS):
+        raise ValueError("The unified Grok Build pin must list exactly linux-aarch64 and linux-x86_64")
+    for name, pin in platforms.items():
+        if not isinstance(pin, dict) or set(pin) != {"url", "sha256"} or pin["url"] != f"{GROK_UNIFIED_FEEDS[0]}/{grok_unified_object(entry['version'], name)}" or not isinstance(pin["sha256"], str) or not SHA256.fullmatch(pin["sha256"]):
+            raise ValueError(f"Invalid unified Grok Build pin for {name}")
+    return entry
+
+
+def published_sha256(version, platform_name, opener=urllib.request.urlopen):
+    name = grok_unified_object(version, platform_name)
+    failures = []
+    for feed in GROK_UNIFIED_FEEDS:
+        try:
+            with opener(f"{feed}/{name}.sha256", timeout=60) as response:
+                content = response.read(4097).decode("ascii", errors="replace").split()
+        except OSError as error:
+            failures.append(f"{feed}: {error}")
+            continue
+        if len(content) != 2 or content[1] != name or not SHA256.fullmatch(content[0]):
+            raise ValueError(f"{feed}/{name}.sha256 is not a sha256 line for {name}")
+        return content[0]
+    raise ValueError(f"Could not read {name}.sha256: {'; '.join(failures)}")
+
+
+def grok_unified_entry(version, opener=urllib.request.urlopen):
+    entry = {"version": version, "platforms": {name: {"url": f"{GROK_UNIFIED_FEEDS[0]}/{grok_unified_object(version, name)}", "sha256": published_sha256(version, name, opener)} for name in GROK_UNIFIED_PLATFORMS}}
+    return check_grok_unified(entry)
 
 
 def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=None):

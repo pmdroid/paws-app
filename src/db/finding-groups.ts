@@ -1,7 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import { workspaceMemberUsableWhere } from "./workspace";
-import { jsonValue, parsedJson } from "./json-text";
 
 export type FindingGroup = {
   id: string;
@@ -196,13 +195,6 @@ export function* findingGroupSourcesSteps(q: Q, workspaceId: string): Steps<Find
   );
 }
 
-export async function findingGroupSources(
-  store: Db,
-  workspaceId: string,
-): Promise<FindingGroupSource[]> {
-  return store.run((q) => findingGroupSourcesSteps(q, workspaceId));
-}
-
 export function* findingGroupingAdminsSteps(
   q: Q,
   workspaceId: string,
@@ -221,13 +213,6 @@ export function* findingGroupingAdminsSteps(
       )
       .orderBy(workspaceMember.userId),
   );
-}
-
-export async function findingGroupingAdmins(
-  store: Db,
-  workspaceId: string,
-): Promise<{ userId: string }[]> {
-  return store.run((q) => findingGroupingAdminsSteps(q, workspaceId));
 }
 
 /** An expired command cannot return evidence after a coordinator restart. */
@@ -311,13 +296,6 @@ export function* lastCompletedFindingGroupRunSteps(
   return row ?? null;
 }
 
-export async function lastCompletedFindingGroupRun(
-  store: Db,
-  workspaceId: string,
-): Promise<FindingGroupRunCursor | null> {
-  return store.run((q) => lastCompletedFindingGroupRunSteps(q, workspaceId));
-}
-
 export function* findingGroupRunExistsForDaySteps(
   q: Q,
   workspaceId: string,
@@ -339,10 +317,6 @@ export function* insertFindingGroupRunSteps(q: Q, row: NewFindingGroupRun): Step
   yield* q.exec(q.orm.insert(q.t.findingGroupRun).values(row));
 }
 
-export async function insertFindingGroupRun(store: Db, row: NewFindingGroupRun): Promise<void> {
-  await store.run((q) => insertFindingGroupRunSteps(q, row));
-}
-
 export function* setFindingGroupRunFingerprintSteps(
   q: Q,
   runId: string,
@@ -350,14 +324,6 @@ export function* setFindingGroupRunFingerprintSteps(
 ): Steps<void> {
   const { findingGroupRun: run } = q.t;
   yield* q.exec(q.orm.update(run).set({ fingerprint }).where(eq(run.id, runId)));
-}
-
-export async function setFindingGroupRunFingerprint(
-  store: Db,
-  runId: string,
-  fingerprint: string,
-): Promise<void> {
-  await store.run((q) => setFindingGroupRunFingerprintSteps(q, runId, fingerprint));
 }
 
 export function* findingGroupRunIsRunningSteps(q: Q, runId: string): Steps<boolean> {
@@ -369,10 +335,6 @@ export function* findingGroupRunIsRunningSteps(q: Q, runId: string): Steps<boole
       .where(and(eq(run.id, runId), eq(run.status, "running"))),
   );
   return row !== undefined;
-}
-
-export async function findingGroupRunIsRunning(store: Db, runId: string): Promise<boolean> {
-  return store.run((q) => findingGroupRunIsRunningSteps(q, runId));
 }
 
 function untouchedGroups(q: Q, workspaceId: string) {
@@ -405,21 +367,8 @@ export function* dropProcessedFindingGroupMembersSteps(
   );
 }
 
-export async function dropProcessedFindingGroupMembers(
-  store: Db,
-  workspaceId: string,
-  processed: readonly number[],
-  current: readonly number[],
-): Promise<void> {
-  await store.run((q) => dropProcessedFindingGroupMembersSteps(q, workspaceId, processed, current));
-}
-
 export function* deleteUntouchedFindingGroupsSteps(q: Q, workspaceId: string): Steps<void> {
   yield* q.exec(q.orm.delete(q.t.findingGroup).where(untouchedGroups(q, workspaceId)));
-}
-
-export async function deleteUntouchedFindingGroups(store: Db, workspaceId: string): Promise<void> {
-  await store.run((q) => deleteUntouchedFindingGroupsSteps(q, workspaceId));
 }
 
 /** The finding IDs that open groups hold, flattened across the groups. */
@@ -431,11 +380,7 @@ export function* heldFindingGroupMembersSteps(q: Q, workspaceId: string): Steps<
       .from(group)
       .where(and(eq(group.workspaceId, workspaceId), eq(group.status, "open"))),
   );
-  return rows.flatMap((row) => parsedJson<number[]>(q, row.ids));
-}
-
-export async function heldFindingGroupMembers(store: Db, workspaceId: string): Promise<number[]> {
-  return store.run((q) => heldFindingGroupMembersSteps(q, workspaceId));
+  return rows.flatMap((row) => row.ids as number[]);
 }
 
 export type NewFindingGroup = {
@@ -453,13 +398,7 @@ export type NewFindingGroup = {
 };
 
 export function* insertFindingGroupSteps(q: Q, row: NewFindingGroup): Steps<void> {
-  yield* q.exec(
-    q.orm.insert(q.t.findingGroup).values({ ...row, memberIds: jsonValue(q, row.memberIds) }),
-  );
-}
-
-export async function insertFindingGroup(store: Db, row: NewFindingGroup): Promise<void> {
-  await store.run((q) => insertFindingGroupSteps(q, row));
+  yield* q.exec(q.orm.insert(q.t.findingGroup).values({ ...row, memberIds: row.memberIds }));
 }
 
 type FindingGroupRunResult = {
@@ -487,14 +426,6 @@ export function* completeFindingGroupRunSteps(
   return rows.length === 1;
 }
 
-export async function completeFindingGroupRun(
-  store: Db,
-  runId: string,
-  result: FindingGroupRunResult,
-): Promise<boolean> {
-  return store.run((q) => completeFindingGroupRunSteps(q, runId, result));
-}
-
 export function* failFindingGroupRunSteps(
   q: Q,
   runId: string,
@@ -510,15 +441,6 @@ export function* failFindingGroupRunSteps(
   );
 }
 
-export async function failFindingGroupRun(
-  store: Db,
-  runId: string,
-  finishedAt: number,
-  error: string,
-): Promise<void> {
-  await store.run((q) => failFindingGroupRunSteps(q, runId, finishedAt, error));
-}
-
 type GroupAction = NonNullable<FindingGroup["action"]>;
 
 export function* claimFindingGroupActionSteps(
@@ -531,7 +453,7 @@ export function* claimFindingGroupActionSteps(
   const claimed = yield* q.all(
     q.orm
       .update(g)
-      .set({ action, memberIds: jsonValue(q, members) })
+      .set({ action, memberIds: members })
       .where(and(eq(g.id, id), eq(g.status, "open"), or(isNull(g.action), eq(g.action, action))))
       .returning({ id: g.id }),
   );
@@ -570,10 +492,6 @@ export function* closeFindingGroupSteps(q: Q, input: FindingGroupClose) {
       })
       .where(eq(g.id, input.id)),
   );
-}
-
-export async function closeFindingGroup(store: Db, input: FindingGroupClose): Promise<void> {
-  await store.run((q) => closeFindingGroupSteps(q, input));
 }
 
 export function* releaseFindingGroupActionSteps(q: Q, id: string, action: GroupAction) {

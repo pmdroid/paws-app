@@ -5,14 +5,14 @@ import { renderMarkup } from "./theme";
 export async function initializeGitHubAppSetup(
   root: HTMLElement,
   csrfToken: string,
-  proceed: () => void,
+  proceed: (sources?: FieldSources) => void,
 ) {
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
   section.className = "settings-section";
   section.textContent = "Checking GitHub App…";
   section.dataset.settingsPage = "integrations";
-  root.append(section);
+  root.insertBefore(section, root.querySelector("#workspace-slack-integration"));
   async function load() {
     const response = await fetch("/api/workspaces/github-app", { cache: "no-store" });
     if (!response.ok) throw new Error("GitHub setup could not be checked. Try again.");
@@ -33,12 +33,13 @@ export async function initializeGitHubAppSetup(
     const pemVariable = variable("privateKeyPem");
     if (data.configured) {
       section.remove();
-      proceed();
+      proceed(data.sources);
       return;
     }
+    const collapsed = data.canManage && !root.matches("[data-setup-github]");
     renderMarkup(
       section,
-      `<div><h2>Configure the GitHub App</h2><p class="sub">Enter the credentials from your GitHub App settings.</p></div><div class="settings-account w-full"><p>Webhook URL: <code class="break-all">${esc(data.webhookUrl)}</code></p><details><summary>Required permissions and events</summary><ul>${Object.entries(
+      `<div><h2>Configure the GitHub App</h2><p class="sub">Enter the credentials from your GitHub App settings.</p></div><div class="settings-account w-full">${collapsed ? '<div class="row"><span class="pill warn">Not configured</span><button class="btn primary" type="button" data-github-app-setup-toggle aria-controls="workspace-github-app-setup" aria-expanded="false">Set up GitHub App</button></div>' : ""}<div id="workspace-github-app-setup" class="flex w-full min-w-0 flex-col items-start gap-4"${collapsed ? " hidden" : ""}><p>Webhook URL: <code class="break-all">${esc(data.webhookUrl)}</code></p><details><summary>Required permissions and events</summary><ul>${Object.entries(
         data.permissions,
       )
         .map(([name, access]) => `<li>${esc(name)}: ${esc(access)}</li>`)
@@ -54,8 +55,13 @@ export async function initializeGitHubAppSetup(
       <p role="alert" data-error></p><button class="btn primary" type="submit">Save GitHub App</button>
     </form>`
           : "<p>Ask a workspace admin to configure the GitHub App.</p>"
-      }</div>`,
+      }</div></div>`,
     );
+    section.querySelector("[data-github-app-setup-toggle]")?.addEventListener("click", (event) => {
+      const panel = section.querySelector<HTMLElement>("#workspace-github-app-setup")!;
+      panel.hidden = !panel.hidden;
+      (event.currentTarget as HTMLElement).setAttribute("aria-expanded", String(!panel.hidden));
+    });
     const form = section.querySelector("form");
     if (!form) return;
     const pem = form.elements.namedItem("privateKeyPem") as HTMLTextAreaElement;

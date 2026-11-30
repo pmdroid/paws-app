@@ -1,9 +1,12 @@
 import { journalCaught } from "../journal";
-import { readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   RunnerHostStatusSchema,
+  RunnerFilesystemSchema,
+  type RunnerFilesystem,
   miseVersionFromOutput,
+  pendingUpgradeVersion,
   releaseVersionFromPath,
   type RunnerHostStatus,
   type RunnerStrayProcess,
@@ -75,6 +78,39 @@ export function createRunnerHostSampler(options: RunnerHostSamplerOptions) {
   };
 }
 
+export function sampleRunnerFilesystems(
+  paths: readonly string[],
+  procRoot = "/proc",
+): RunnerFilesystem[] {
+  const mounts = (attempt(() => readFileSync(join(procRoot, "self", "mountinfo"), "utf8")) ?? "")
+    .split("\n")
+    .flatMap((line) => line.split(" ")[4] ?? [])
+    .map((mount) =>
+      mount.replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8))),
+    );
+  const found = new Map<string, RunnerFilesystem>();
+  for (const path of paths) {
+    const real = existsSync(path) ? attempt(() => realpathSync(path)) : undefined;
+    if (!real) continue;
+    const mount =
+      mounts
+        .filter((m) => real === m || real.startsWith(m.endsWith("/") ? m : `${m}/`))
+        .reduce((a, b) => (b.length > a.length ? b : a), "") || real;
+    const disk = found.has(mount) ? undefined : attempt(() => statfsSync(real));
+    const filesystem = RunnerFilesystemSchema.safeParse(
+      disk && {
+        mount,
+        totalBytes: Number(disk.blocks) * Number(disk.bsize),
+        freeBytes: Number(disk.bavail) * Number(disk.bsize),
+        totalInodes: Number(disk.files),
+        freeInodes: Number(disk.ffree),
+      },
+    );
+    if (filesystem.success) found.set(mount, filesystem.data);
+  }
+  return [...found.values()];
+}
+
 /**
  * Runs `mise --version` once per resolved binary, in the background so a heartbeat never waits
  * on it. Until the answer arrives, and when there is no mise, the version is undefined. A failed
@@ -109,6 +145,12 @@ export function createMiseVersionProbe(spawn: typeof Bun.spawn = Bun.spawn) {
     });
     return undefined;
   };
+}
+
+export function pendingPackageUpgrade(running: string, manifest: string): string | undefined {
+  if (!existsSync(manifest)) return undefined;
+  const parsed = attempt(() => JSON.parse(readFileSync(manifest, "utf8")));
+  return pendingUpgradeVersion(running, parsed) ?? undefined;
 }
 
 /** Linux reports process times in USER_HZ, which is 100 on every supported architecture. */

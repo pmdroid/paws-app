@@ -1,10 +1,13 @@
 import { journalCaught } from "../journal";
+import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { join } from "node:path";
 import { z } from "zod";
 import {
   RunnerAccountCapabilitySchema,
   RunnerAgentCredentialUploadSchema,
   RunnerHostStatusSchema,
+  RunnerFilesystemsSchema,
+  RunnerReleaseVersionSchema,
   RunnerTerminationSchema,
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
@@ -19,7 +22,10 @@ import { runnerFailureStatus } from "./failure";
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const empty = z.strictObject({});
+const WORK_BODY_LIMIT = 73_728;
 const heartbeat = RunnerHostStatusSchema.extend({
+  upgradingTo: RunnerReleaseVersionSchema.optional(),
+  filesystems: RunnerFilesystemsSchema.optional(),
   terminated: z.array(RunnerTerminationSchema).max(64).optional(),
   capacity: z.number().int().min(1).max(16).optional(),
   ceiling: z.number().int().min(1).max(16).optional(),
@@ -54,7 +60,7 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
     const path = new URL(request.url).pathname;
     try {
       if (path === "/v1/commands" && request.method === "GET")
-        return json({ commands: await work.commands(runnerId) });
+        return jsonResponse({ commands: await work.commands(runnerId) });
       if (path === "/v1/heartbeat" && request.method === "POST") {
         const {
           capacity,
@@ -69,8 +75,8 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
           accounts,
           conversationConcurrency,
           ...host
-        } = heartbeat.parse(await body(request));
-        return json(
+        } = heartbeat.parse(await readBoundedJson(request, WORK_BODY_LIMIT));
+        return jsonResponse(
           await work.heartbeat(
             runnerId,
             capacity ?? 1,
@@ -90,13 +96,15 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
       }
       if (path === "/v1/agent-credentials/current" && request.method === "POST") {
         const input = RunnerAgentCredentialUploadSchema.pick({ accountId: true }).parse(
-          await body(request),
+          await readBoundedJson(request, WORK_BODY_LIMIT),
         );
-        return json(await work.currentCredential(runnerId, input.accountId));
+        return jsonResponse(await work.currentCredential(runnerId, input.accountId));
       }
       if (path === "/v1/agent-credentials" && request.method === "POST") {
-        const upload = RunnerAgentCredentialUploadSchema.parse(await body(request, 1_310_720));
-        return json({ result: await work.storeCredential(runnerId, upload) });
+        const upload = RunnerAgentCredentialUploadSchema.parse(
+          await readBoundedJson(request, 1_310_720),
+        );
+        return jsonResponse({ result: await work.storeCredential(runnerId, upload) });
       }
       const download = /^\/v1\/skills\/([^/]+)\/([^/]+)$/.exec(path);
       if (download && request.method === "GET" && options.skillsRoot) {
@@ -106,21 +114,21 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
           RunnerSkillSchema.shape.version.parse(decodeURIComponent(download[2]!)),
         );
         const file = Bun.file(join(options.skillsRoot, skill.name, skill.version, "skill.tar.gz"));
-        if (!(await file.exists())) return json({ error: "Skill bundle is missing." }, 404);
+        if (!(await file.exists())) return jsonResponse({ error: "Skill bundle is missing." }, 404);
         return new Response(file, {
           headers: { "content-type": "application/gzip", "cache-control": "no-store" },
         });
       }
       const acknowledgment = /^\/v1\/commands\/([^/]+)\/ack$/.exec(path);
       if (acknowledgment && request.method === "POST") {
-        empty.parse(await body(request));
+        empty.parse(await readBoundedJson(request, WORK_BODY_LIMIT));
         await work.acknowledge(runnerId, id.parse(decodeURIComponent(acknowledgment[1]!)));
-        return json({ ok: true });
+        return jsonResponse({ ok: true });
       }
       const permission = /^\/v1\/runs\/([^/]+)\/grant$/.exec(path);
       if (permission && request.method === "POST") {
-        const input = grant.parse(await body(request));
-        return json(
+        const input = grant.parse(await readBoundedJson(request, WORK_BODY_LIMIT));
+        return jsonResponse(
           await work.issueGrant({
             ...input,
             runnerId,
@@ -131,61 +139,21 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
       if (path === "/v1/events" && request.method === "POST") {
         const authorization = request.headers.get("authorization");
         if (!authorization || !/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization))
-          return json({ error: "A run grant is required." }, 403);
-        const input = event.parse(await body(request, 1_048_576));
-        return json(await work.event({ ...input, runnerId, token: authorization.slice(7) }));
+          return jsonResponse({ error: "A run grant is required." }, 403);
+        const input = event.parse(await readBoundedJson(request, 1_048_576));
+        return jsonResponse(
+          await work.event({ ...input, runnerId, token: authorization.slice(7) }),
+        );
       }
       return null;
     } catch (error) {
       journalCaught(error, "http.createRunnerWorkHttp.json", null);
       const status = runnerFailureStatus(error);
-      if (status === 409) return json({ error: "Runner work is fenced.", code: "fenced" }, 409);
-      if (status === 503) return json({ error: "Paws is busy. Retry the request." }, 503);
-      const denied = json({ error: "Runner work request is denied or invalid." }, 403);
+      if (status === 409)
+        return jsonResponse({ error: "Runner work is fenced.", code: "fenced" }, 409);
+      if (status === 503) return jsonResponse({ error: "Paws is busy. Retry the request." }, 503);
+      const denied = jsonResponse({ error: "Runner work request is denied or invalid." }, 403);
       return withRejectedFields(denied, error);
     }
   };
-}
-
-async function body(request: Request, limit = 73_728) {
-  if (request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json")
-    throw new Error("JSON is required.");
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("JSON is required");
-  const timeout = AbortSignal.timeout(10_000);
-  const cancel = () =>
-    void reader.cancel().catch((caughtError1) => {
-      journalCaught(caughtError1, "http.body.cancel", null);
-      return undefined;
-    });
-  timeout.addEventListener("abort", cancel, { once: true });
-  request.signal.addEventListener("abort", cancel, { once: true });
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      timeout.throwIfAborted();
-      request.signal.throwIfAborted();
-      const part = await reader.read();
-      if (part.done) break;
-      bytes += part.value.byteLength;
-      if (bytes > limit) throw new Error("Runner work input is too large");
-      chunks.push(part.value);
-    }
-    timeout.throwIfAborted();
-    request.signal.throwIfAborted();
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } finally {
-    timeout.removeEventListener("abort", cancel);
-    request.signal.removeEventListener("abort", cancel);
-    await reader.cancel().catch((caughtError2) => {
-      journalCaught(caughtError2, "http.body.cancel", null);
-      return undefined;
-    });
-    reader.releaseLock();
-  }
-}
-
-function json(value: unknown, status = 200) {
-  return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }

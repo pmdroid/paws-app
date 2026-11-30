@@ -36,7 +36,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture() {
+async function fixture(names = ["agentbox"]) {
   const root = mkdtempSync(join(tmpdir(), "paws-prepare-lane-"));
   roots.push(root);
   const { db: store, close } = await tempStore();
@@ -65,26 +65,29 @@ async function fixture() {
   const control = createRunnerControl({
     store,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
-  const enrollment = { name: "agentbox", csr: (await createRunnerKey(join(root, "agentbox"))).csr };
-  const { runnerId } = await control.enroll({
-    ...enrollment,
-    token: (
-      await control.createEnrollment(
-        { workspaceId: workspace.id, userId, role: "admin", authenticatedAt: clock, teamIds: [] },
-        enrollment,
-      )
-    ).token,
-  });
-  await seed(
-    store,
-    (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
-    (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId }),
-    (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent: "codex" }),
-    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId, capacity: 2 }),
-  );
+  const runnerIds: string[] = [];
+  for (const name of names) {
+    const enrollment = { name, csr: (await createRunnerKey(join(root, name))).csr };
+    const { runnerId: id } = await control.enroll({
+      ...enrollment,
+      token: (
+        await control.createEnrollment(
+          { workspaceId: workspace.id, userId, role: "admin", authenticatedAt: clock, teamIds: [] },
+          enrollment,
+        )
+      ).token,
+    });
+    runnerIds.push(id);
+    await seed(
+      store,
+      (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, id)),
+      (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: id, agent: "codex" }),
+      (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: id, capacity: 2 }),
+    );
+  }
+  const runnerId = runnerIds[0]!;
   await boundPlacementAccounts(store);
   const work = createRunnerWork({
     store,
@@ -109,7 +112,7 @@ async function fixture() {
       throw new Error("This fixture does not return a candidate");
     },
   });
-  await work.heartbeat(runnerId, 1);
+  for (const id of runnerIds) await work.heartbeat(id, 1);
   const sessionId = "acme-session";
   const record = await insertQueuedItem(store, { id: "acme-1", now: clock, sessionKey: sessionId });
   const { run } = await beginImplementRun(store, record.id, clock);
@@ -145,16 +148,14 @@ async function fixture() {
         throw new Error("Preparation does not reach Git");
       },
     });
-  const probeId = async () => {
+  const probeId = async (on = runnerId) => {
     for (const until = performance.now() + 5_000; performance.now() < until; await Bun.sleep(5)) {
       const [row] = await store.run((q) =>
         q.all(
           q.orm
             .select({ id: q.t.runnerCommand.id })
             .from(q.t.runnerCommand)
-            .where(
-              and(eq(q.t.runnerCommand.runnerId, runnerId), eq(q.t.runnerCommand.kind, "probe")),
-            ),
+            .where(and(eq(q.t.runnerCommand.runnerId, on), eq(q.t.runnerCommand.kind, "probe"))),
         ),
       );
       if (row) return row.id;
@@ -184,10 +185,10 @@ async function fixture() {
       await Bun.sleep(20);
     }
   };
-  const finish = async (commandId: string) => {
-    await work.heartbeat(runnerId, 1);
-    await work.acknowledge(runnerId, commandId);
-    await health.submit(runnerId, {
+  const finish = async (commandId: string, on = runnerId, identified = true) => {
+    await work.heartbeat(on, 1);
+    await work.acknowledge(on, commandId);
+    await health.submit(on, {
       executionId: workspaceId(),
       commandId,
       role: "implementer",
@@ -196,10 +197,10 @@ async function fixture() {
       cancelled: false,
       authRequired: false,
       agentExited: true,
-      identity: { provider: "openai", model: "model", session: "s" },
+      ...(identified ? { identity: { provider: "openai", model: "model", session: "s" } } : {}),
     });
   };
-  return { prepare, probeId, busyLane, freeLane, pass, finish };
+  return { prepare, probeId, busyLane, freeLane, pass, finish, runnerIds };
 }
 
 test("waiting behind a busy helper lane does not count toward the preparation timeout", async () => {
@@ -224,4 +225,38 @@ test("preparation that runs past the timeout with the helper lane free still tim
   await f.probeId();
   await f.pass(130_000);
   await expect(preparing).rejects.toBeInstanceOf(RemotePreparationTimeout);
+});
+
+async function nextProbe(f: Awaited<ReturnType<typeof fixture>>, after: readonly string[]) {
+  const runnerId = await Promise.any(
+    f.runnerIds.filter((id) => !after.includes(id)).map((id) => f.probeId(id).then(() => id)),
+  );
+  return { runnerId, probe: await f.probeId(runnerId) };
+}
+
+test("preparation without a session model on one runner is retried on another", async () => {
+  const f = await fixture(["agentbox", "hetzner-02"]);
+  const preparing = f.prepare();
+  const missed = await nextProbe(f, []);
+  await f.finish(missed.probe, missed.runnerId, false);
+  const retried = await nextProbe(f, [missed.runnerId]);
+  await f.finish(retried.probe, retried.runnerId);
+  const result = await preparing;
+  expect(result.identity?.model).toBe("model");
+});
+
+test("preparation without a session model on every runner names each runner and agent", async () => {
+  const f = await fixture(["agentbox", "hetzner-02"]);
+  const preparing = f.prepare();
+  void preparing.catch(() => undefined);
+  const missed = await nextProbe(f, []);
+  await f.finish(missed.probe, missed.runnerId, false);
+  const again = await nextProbe(f, [missed.runnerId]);
+  await f.finish(again.probe, again.runnerId, false);
+  const error = await preparing.then(
+    () => null,
+    (failure: unknown) => failure as Error,
+  );
+  for (const name of ["agentbox", "hetzner-02"])
+    expect(error?.message).toContain(`${name} (codex, model) reported no session model: end_turn`);
 });

@@ -86,7 +86,6 @@ const SLEEPING_TESTS = new Set([
   "evidence-resources.test.ts",
   "first-delegation-budget.test.ts",
   "github-delivery-merge.test.ts",
-  "github-e2e.test.ts",
   "github-hosted-connect.test.ts",
   "http-request-metrics.test.ts",
   "instances.test.ts",

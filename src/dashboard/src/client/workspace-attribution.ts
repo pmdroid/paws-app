@@ -9,7 +9,7 @@ export function initializeWorkspaceAttribution(root: HTMLElement, csrfToken: str
   section.className = "settings-section";
   renderMarkup(
     section,
-    '<div><h2>GitHub credit</h2><p class="sub">Link GitHub to credit you on commits and pull requests.</p></div><div class="settings-account"><p role="status">Loading your attribution…</p><form><label class="field"><span><input type="checkbox" name="consent" required /> I consent to public commit and pull request credit using my verified GitHub identity.</span></label><button class="btn" type="submit" disabled>Link GitHub identity</button></form><label class="field" data-as-member hidden><span><input type="checkbox" name="pullRequestsAsMember" /> Open pull requests as me. Paws keeps your GitHub authorization to open them for you.</span></label><button class="btn" type="button" data-revoke hidden>Revoke attribution consent</button><button class="btn" type="button" data-refresh>Refresh attribution</button></div>',
+    '<div><h2>GitHub credit</h2><p class="sub">Link GitHub to credit you on commits and pull requests.</p></div><div class="settings-account"><p role="status">Loading your attribution…</p><form hidden><label class="field"><span><input type="checkbox" name="consent" required /> I consent to public commit and pull request credit using my verified GitHub identity.</span></label><button class="btn" type="submit" disabled>Link GitHub identity</button></form><label class="field" data-as-member hidden><span><input type="checkbox" name="pullRequestsAsMember" /> Open pull requests as me. Paws keeps your GitHub authorization to open them for you.</span></label><button class="btn" type="button" data-revoke hidden>Revoke attribution consent</button><button class="btn" type="button" data-refresh>Refresh attribution</button></div>',
   );
   root.append(section);
   const feedback = section.querySelector<HTMLElement>('[role="status"]')!;
@@ -53,14 +53,15 @@ export function initializeWorkspaceAttribution(root: HTMLElement, csrfToken: str
     refresh.disabled = true;
     try {
       const data = await request("GET");
+      canLink = data.configured !== false;
       feedback.textContent = data.identity
         ? `Public attribution is enabled for @${data.identity.login}.`
-        : data.configured === false
-          ? "Ask the Paws operator to configure the GitHub App on the server, then restart Paws."
-          : "No verified GitHub attribution. Select the consent checkbox to link your account.";
-      form.hidden = Boolean(data.identity);
+        : canLink
+          ? "Not linked."
+          : "Ask the Paws operator to configure the GitHub App on the server, then restart Paws.";
+      form.hidden = Boolean(data.identity) || !canLink;
       revoke.hidden = !data.identity;
-      canLink = data.configured !== false;
+      refresh.hidden = !form.hidden;
       connect.disabled = !canLink || !consent.checked;
       asMemberField.hidden = data.pullRequestsAsMember?.available !== true;
       if (data.identity) form.after(asMemberField);
@@ -68,6 +69,8 @@ export function initializeWorkspaceAttribution(root: HTMLElement, csrfToken: str
       asMember.checked = data.pullRequestsAsMember?.enabled === true;
     } catch (error) {
       journalCaught(error, "workspace-attribution.load.request", null);
+      form.hidden = true;
+      refresh.hidden = false;
       feedback.textContent =
         error instanceof Error
           ? error.message
