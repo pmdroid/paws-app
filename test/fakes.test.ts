@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createFakeCloseoutGate } from "../src/closeout";
 import { createFakeGitHub } from "../src/github";
-import { createFakeQuestionChannel } from "../src/questions";
 
 describe("fakes", () => {
-  test("closeout, github, and questions record calls", async () => {
+  test("closeout and github record calls", async () => {
     const gate = createFakeCloseoutGate("rejected");
     const verdict = await gate.run({
       taskId: "ENG-1",
@@ -36,18 +35,5 @@ describe("fakes", () => {
     });
     expect(merged.merged).toBe(true);
     expect(github.opened).toHaveLength(1);
-
-    const questions = createFakeQuestionChannel();
-    const asked = await questions.ask({
-      itemId: "item-1",
-      title: "Rows",
-      body: "Include archived?",
-    });
-    await questions.deliverAnswer({
-      questionId: asked.questionId,
-      answer: "no",
-      answeredBy: "pascal",
-    });
-    expect(questions.answers[0]?.answeredBy).toBe("pascal");
   });
 });

@@ -8,12 +8,11 @@ import {
   handleSlackWebhook,
   loginSlack,
   readSlackApp,
-  readSlackToken,
   SLACK_BOT_SCOPES,
 } from "../src/slack";
-import { saveSecret, writeCredential } from "../src/credentials";
+import { readCredential, saveSecret, writeCredential } from "../src/credentials";
 import { startServer } from "../src/server";
-import { listJobs } from "../src/db";
+import { listJobs, type Db } from "../src/db";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
@@ -27,6 +26,10 @@ async function database() {
   const { db, close } = await tempStore();
   stores.push(close);
   return db;
+}
+async function readSlackToken(db: Db, dir: string) {
+  const text = await readCredential(db, join(dir, "secrets"), "slack");
+  return text === null ? null : JSON.parse(text);
 }
 function home(): string {
   const value = tempHome();
