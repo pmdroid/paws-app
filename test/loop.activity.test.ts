@@ -7,26 +7,18 @@ import {
   type ProgressUpdate,
 } from "../src/linear";
 import {
-  FIRST_ACTIVITY_MS,
   KEEPALIVE_MS,
   LINEAR_STALE_MS,
   activityFromAcpEvent,
   createAcpActivityReporter,
   deliverLinearOutbox,
-  shouldKeepAlive,
-  shouldPostFirstActivity,
 } from "../src/loop";
 import type { OutboxRow } from "../src/db";
 
 describe("activity mapping", () => {
-  test("posts a first activity within 10s and a keepalive inside Linear's stale window", () => {
-    expect(FIRST_ACTIVITY_MS).toBeLessThanOrEqual(10_000);
+  test("posts a keepalive inside Linear's stale window", () => {
     expect(KEEPALIVE_MS).toBeGreaterThan(0);
     expect(KEEPALIVE_MS).toBeLessThan(LINEAR_STALE_MS);
-    expect(shouldPostFirstActivity(false, FIRST_ACTIVITY_MS)).toBe(true);
-    expect(shouldPostFirstActivity(true, FIRST_ACTIVITY_MS)).toBe(false);
-    expect(shouldKeepAlive(KEEPALIVE_MS - 1)).toBe(false);
-    expect(shouldKeepAlive(KEEPALIVE_MS)).toBe(true);
   });
 
   test("keeps reasoning and agent narration out of Linear", () => {

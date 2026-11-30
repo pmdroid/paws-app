@@ -95,15 +95,13 @@ export function* dueVisualReviewSteps(
 export type VisualReviewCarryPlan = {
   /** Files that look the same as one a person accepted. */
   carried: VisualReviewCarry[];
-  /** Changed files with the approved version to show beside them. */
-  approved: Map<string, string>;
 };
 
 /**
  * Matches each file to the latest file a person accepted with the same check
  * and display name. Same bytes, or pixels within tolerance, carry the
- * approval over. A changed file keeps its approved version for the question.
- * A file with no accepted predecessor is asked. Reads files, so call outside a transaction.
+ * approval over. A changed file, or one with no accepted predecessor, is asked.
+ * Reads files, so call outside a transaction.
  */
 export async function planVisualReviewCarry(
   store: Db,
@@ -112,7 +110,7 @@ export async function planVisualReviewCarry(
   evidenceIds: readonly string[],
   storage: EvidenceStorage | undefined,
 ): Promise<VisualReviewCarryPlan> {
-  const plan: VisualReviewCarryPlan = { carried: [], approved: new Map() };
+  const plan: VisualReviewCarryPlan = { carried: [] };
   const origins = await store.run((q) => humanApprovedScreensSteps(q, itemId, checkId));
   const approved: ((typeof origins)[number] & { row: StoredEvidence })[] = [];
   for (const origin of origins) {
@@ -138,9 +136,7 @@ export async function planVisualReviewCarry(
       (await looksTheSame(store, storage, seen.id, row.id))
     ) {
       plan.carried.push({ ...origin, evidenceId: id, match: "similar" });
-      continue;
     }
-    plan.approved.set(id, seen.id);
   }
   return plan;
 }

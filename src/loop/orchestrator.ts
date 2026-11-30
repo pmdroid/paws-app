@@ -336,6 +336,7 @@ import {
   retryNote,
   transientRetryDelayMs,
   RunnerCommandRejectedError,
+  isInFlightItemState,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -731,7 +732,6 @@ import {
 } from "../merge";
 import {
   createAcpActivityReporter,
-  FIRST_ACTIVITY_MS,
   KEEPALIVE_MS,
   LIVE_LINE_MS,
   publicToolText,
@@ -1177,10 +1177,6 @@ export class Orchestrator {
 
   setTracker(tracker: TrackerAdapter | null): void {
     this.tracker = tracker;
-  }
-
-  setCatchUp(catchUp: () => Promise<void>): void {
-    this.catchUpFn = catchUp;
   }
 
   agentAlive = (runId: string): boolean => this.live.has(runId);
@@ -4192,22 +4188,7 @@ export class Orchestrator {
     const profiles = await this.profileSnapshot(run.id);
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
-    let posted = true;
     const sessionProgress = await this.sessionProgress(item);
-    const first = setTimeout(() => {
-      if (posted) return;
-      const working = `Working on ${item.linearIdentifier}.`;
-      void this.postWhileReporting(
-        item,
-        "thought",
-        function* (q) {
-          return sessionProgress ? yield* sessionProgress.steps.keepalive(q, working) : working;
-        },
-        `${run.id}:first`,
-        { ephemeral: true },
-        () => (posted = true),
-      ).then((allowed) => (allowed ? this.flush() : undefined));
-    }, FIRST_ACTIVITY_MS);
     const keepAlive = setInterval(() => {
       if (this.live.get(run.id) !== live) return;
       const progress = live.progress;
@@ -4219,7 +4200,6 @@ export class Orchestrator {
         ];
       }).then((allowed) => (allowed ? this.flush() : undefined));
     }, KEEPALIVE_MS);
-    first.unref?.();
     keepAlive.unref?.();
     const askTeam = this.askHook(item, run.id);
     let liveTool: ActionDetails | null = null;
@@ -4239,7 +4219,6 @@ export class Orchestrator {
         body,
         this.activityKey(item.id, `${run.id}:live`),
         { ephemeral: true, action: details },
-        () => (posted = true),
       ).then((allowed) => (allowed ? this.flush() : undefined));
     };
     const activity = createAcpActivityReporter(
@@ -4251,7 +4230,6 @@ export class Orchestrator {
           update.body,
           this.activityKey(item.id, `${run.id}:acp`, origin),
           update,
-          () => (posted = true),
         );
       },
       (steps) => {
@@ -4708,7 +4686,6 @@ export class Orchestrator {
       );
     } finally {
       activity.flush();
-      clearTimeout(first);
       clearTimeout(liveTimer);
       clearInterval(keepAlive);
       await this.releaseAskedRun(run.id);
@@ -5311,21 +5288,6 @@ export class Orchestrator {
         },
       );
     };
-    const activity = createAcpActivityReporter(
-      (update, origin) => {
-        if (deps.signal?.aborted || update.kind === "elicitation") return;
-        void this.postWhileReporting(
-          item,
-          update.kind,
-          update.body,
-          this.activityKey(item.id, `${key}:acp`, origin),
-          update,
-        );
-      },
-      (steps) => {
-        if (!deps.signal?.aborted) this.reportPlan(item, sessionProgress, steps);
-      },
-    );
     const onCandidate = deps.onCandidate;
     deps.onCandidate = async (identity) => {
       if (deps.signal?.aborted) return;
@@ -5426,7 +5388,6 @@ export class Orchestrator {
       runnerChecks.clear();
       return await gate.run(request);
     } finally {
-      activity.flush();
       if (live) live.progress = null;
       await publishing?.settled();
       await this.pushCloseoutEvidence(item);
@@ -10073,7 +10034,7 @@ export class Orchestrator {
   private *assignSessionSteps(q: Q, delegationId: string, sessionId: string): Steps<void> {
     const items = yield* this.delegationItemsSteps(q, delegationId);
     const item =
-      items.find((entry) => inFlight(entry.state)) ??
+      items.find((entry) => isInFlightItemState(entry.state)) ??
       items.find((entry) => entry.state === "queued");
     if (item) yield* activateLinearItemSteps(q, sessionId, item.id);
   }
@@ -12041,14 +12002,6 @@ export class Orchestrator {
     return session;
   }
 
-  private delegationSession(items: readonly WorkItemRecord[]): string | null {
-    for (const item of items) {
-      const session = this.activitySession(item);
-      if (session !== null) return session;
-    }
-    return null;
-  }
-
   private async candidateForItem(
     item: WorkItemRecord,
     commits?: { base: string; head: string },
@@ -13380,17 +13333,6 @@ type Deferred<T> = T | ((q: Q) => Steps<T>);
 
 function* deferredSteps<T>(q: Q, value: Deferred<T>): Steps<T> {
   return typeof value === "function" ? yield* (value as (q: Q) => Steps<T>)(q) : value;
-}
-
-function inFlight(state: WorkItemRecord["state"]): boolean {
-  return (
-    state === "running" ||
-    state === "verifying" ||
-    state === "recovering" ||
-    state === "awaiting_input" ||
-    state === "paused" ||
-    state === "merge_queue"
-  );
 }
 
 function withAcceptedBranch(text: string, item: WorkItemRecord): string {

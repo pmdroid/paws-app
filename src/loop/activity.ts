@@ -3,9 +3,6 @@ import type { AcpEvent, AcpEventOrigin } from "../acp";
 import type { ActionDetails, ActivityKind, ProgressUpdate, SessionPlanStep } from "../linear";
 import { scrubText } from "../closeout";
 
-/** Backup post when a run has produced no Linear activity yet. */
-export const FIRST_ACTIVITY_MS = 10_000;
-
 /**
  * Keepalive cadence. Linear marks an agent session stale after 30 minutes
  * without an activity, so this stays under that window with room for delivery lag.
@@ -19,14 +16,6 @@ type AcpActivity = Omit<ProgressUpdate, "sessionId">;
 
 /** The runner event an activity came from, and which part of it when the body is split. */
 export type ActivityOrigin = AcpEventOrigin & { part: number };
-
-export function shouldPostFirstActivity(alreadyPosted: boolean, elapsedMs: number): boolean {
-  return !alreadyPosted && elapsedMs >= FIRST_ACTIVITY_MS;
-}
-
-export function shouldKeepAlive(sinceLastActivityMs: number): boolean {
-  return sinceLastActivityMs >= KEEPALIVE_MS;
-}
 
 export function activityFromAcpEvent(event: AcpEvent): AcpActivity | null {
   switch (event.type) {

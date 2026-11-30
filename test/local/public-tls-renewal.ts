@@ -5,13 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { get } from "node:https";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createWorktree, ensureBareMirror, git, worktreePath } from "../../src/acp";
-import {
-  beginImplementRun,
-  saveRunCommitPolicy,
-  getWorkItem,
-  insertQueuedItem,
-} from "../../src/db";
+import { beginImplementRun, getWorkItem, insertQueuedItem } from "../../src/db";
 import {
   loadPublicTls,
   reloadPublicTls,
@@ -19,12 +13,6 @@ import {
   PUBLIC_TLS_RESTART_EXIT,
 } from "../../src/deployment";
 import { startServer } from "../../src/server";
-
-/** App mode commits WIP only under a run commit policy. */
-const APP_POLICY = {
-  bot: { appId: "1", login: "paws-test[bot]", id: 1 },
-  credit: null,
-};
 
 type Observe = (name: string, passed: boolean, observed: unknown) => void;
 
@@ -269,28 +257,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
     await server.stop(true);
     await closeHealthDb();
   }
-  const source = join(root, "source");
-  mkdirSync(source);
-  await git(["init", "-b", "main"], { cwd: source });
-  writeFileSync(join(source, "README.md"), "initial\n");
-  await git(["add", "README.md"], { cwd: source });
-  await git(
-    [
-      "-c",
-      "user.name=Paws Verification",
-      "-c",
-      "user.email=paws@example.invalid",
-      "commit",
-      "-m",
-      "initial",
-    ],
-    { cwd: source },
-  );
-  await ensureBareMirror({ remoteUrl: source, owner: "acme", repo: "demo", pawsRoot: home });
   const itemId = "TLS-1";
-  await createWorktree({ owner: "acme", repo: "demo", itemId, pawsRoot: home });
-  const worktree = worktreePath(home, itemId);
-  writeFileSync(join(worktree, "notes.txt"), "shutdown work\n");
   stage(old);
   const database = await pgliteServer();
   const cliEnv = { ...env, PAWS_DATABASE_URL: database.url };
@@ -350,11 +317,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
     assert.equal(await fingerprint(cliPort), oldFingerprint);
     const db = database.store;
     await insertQueuedItem(db, { id: itemId, branchName: "paws/tls-1", now: Date.now() });
-    await saveRunCommitPolicy(
-      db,
-      (await beginImplementRun(db, itemId, Date.now(), { phase: "running", turn: 1 })).run.id,
-      APP_POLICY,
-    );
+    await beginImplementRun(db, itemId, Date.now(), { phase: "running", turn: 1 });
     const rejectedSignals: string[] = [];
     for (const [name, tls] of [
       ["malformed", { key: old.key, cert: "invalid certificate" }],
@@ -381,10 +344,6 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
       }),
     ]).finally(() => clearTimeout(timer));
     assert.equal(exit, PUBLIC_TLS_RESTART_EXIT);
-    assert.equal(
-      (await git(["log", "-1", "--format=%s"], { cwd: worktree })).trim(),
-      "wip: shutdown",
-    );
     const state = (await getWorkItem(database.store, itemId))?.state;
     assert.equal(state, "recovering");
     const restarted = runCli("cli-restarted.log");

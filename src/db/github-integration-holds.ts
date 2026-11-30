@@ -21,13 +21,6 @@ export function* githubIntegrationHoldStatusSteps(q: Q, questionId: string): Ste
   return row?.status ?? null;
 }
 
-export async function githubIntegrationHoldStatus(
-  store: Db,
-  questionId: string,
-): Promise<string | null> {
-  return store.run((q) => githubIntegrationHoldStatusSteps(q, questionId));
-}
-
 export function* setGithubIntegrationHoldStatusSteps(
   q: Q,
   match: { itemId: string } | { questionId: string },
