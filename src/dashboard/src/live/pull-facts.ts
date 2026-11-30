@@ -3,7 +3,7 @@ import {
   getItemBranchStateSteps,
   getPublishedHeadSteps,
   getPullRequestTextSteps,
-  listCiRoundsSteps,
+  listCiRoundsForItemsSteps,
   listConfirmedRemoteMergesSteps,
   listItemPullRequestsSteps,
   listWorkItemRepositoriesSteps,
@@ -35,10 +35,10 @@ export async function pullFactsFor(
         title: (yield* getPullRequestTextSteps(q, id))?.title ?? null,
         head: yield* getPublishedHeadSteps(q, id),
         branch: yield* getItemBranchStateSteps(q, id),
-        rounds: yield* listCiRoundsSteps(q, id),
       });
     return {
       each,
+      rounds: yield* listCiRoundsForItemsSteps(q, ids),
       pulls: new Map((yield* listItemPullRequestsSteps(q, ids)).map((row) => [row.itemId, row])),
       merges: yield* listConfirmedRemoteMergesSteps(q, ids),
       repositories: yield* listWorkItemRepositoriesSteps(q, ids),
@@ -46,7 +46,8 @@ export async function pullFactsFor(
   });
   const facts = new Map<string, PullFacts>();
   for (const [index, record] of records.entries()) {
-    const { id, title, head, branch, rounds } = reads.each[index]!;
+    const { id, title, head, branch } = reads.each[index]!;
+    const rounds = reads.rounds.get(id) ?? [];
     const pull = reads.pulls.get(id);
     const merge = reads.merges.get(id);
     const repository = reads.repositories.get(id);

@@ -1,4 +1,4 @@
-import { and, desc, eq, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { jsonItemId } from "./jobs";
 import { journal } from "./journal";
@@ -51,10 +51,18 @@ export async function listDeadDeliveries(store: Db, itemId: string): Promise<Dea
 }
 
 export function* listDeadDeliveriesSteps(q: Q, itemId: string) {
+  return (yield* listDeadDeliveriesForItemsSteps(q, [itemId])).get(itemId) ?? [];
+}
+
+export function* listDeadDeliveriesForItemsSteps(q: Q, itemIds: readonly string[]) {
+  const found = new Map<string, DeadDelivery[]>();
+  if (itemIds.length === 0) return found;
   const { outbox, job } = q.t;
+  const ids = [...itemIds];
   const outboxRows = (yield* q.all(
     q.orm
       .select({
+        itemId: outboxItem(),
         id: outbox.id,
         name: sql<string>`${outbox.target} || '.' || ${outbox.op}`,
         error: outbox.error,
@@ -62,17 +70,16 @@ export function* listDeadDeliveriesSteps(q: Q, itemId: string) {
         createdAt: outbox.createdAt,
       })
       .from(outbox)
-      .where(and(eq(outbox.status, "dead"), sql`${outboxItem()} = ${itemId}`))
+      .where(and(eq(outbox.status, "dead"), inArray(outboxItem(), ids)))
       .orderBy(outbox.id),
-  )).map((row): DeadDelivery => ({
-    kind: "outbox",
-    ...row,
-    at: row.createdAt,
-    retryable: true,
+  )).map(({ itemId, ...row }) => ({
+    itemId,
+    dead: { kind: "outbox", ...row, at: row.createdAt, retryable: true } satisfies DeadDelivery,
   }));
   const jobs = (yield* q.all(
     q.orm
       .select({
+        itemId: jsonItemId(q, sql`${job.payload}`),
         id: job.id,
         queue: job.queue,
         lastError: job.lastError,
@@ -82,19 +89,26 @@ export function* listDeadDeliveriesSteps(q: Q, itemId: string) {
         current: sql<number>`CASE WHEN ${jobCurrent(q)} THEN 1 ELSE 0 END`,
       })
       .from(job)
-      .where(and(eq(job.status, "dead"), eq(jsonItemId(q, sql`${job.payload}`), itemId)))
+      .where(and(eq(job.status, "dead"), inArray(jsonItemId(q, sql`${job.payload}`), ids)))
       .orderBy(job.id),
-  )).map((row): DeadDelivery => ({
-    kind: "job",
-    id: row.id,
-    name: row.queue,
-    error: row.lastError,
-    attempts: row.attempts,
-    createdAt: row.createdAt,
-    at: row.finishedAt ?? row.createdAt,
-    retryable: Number(row.current) === 1,
+  )).map((row) => ({
+    itemId: row.itemId,
+    dead: {
+      kind: "job",
+      id: row.id,
+      name: row.queue,
+      error: row.lastError,
+      attempts: row.attempts,
+      createdAt: row.createdAt,
+      at: row.finishedAt ?? row.createdAt,
+      retryable: Number(row.current) === 1,
+    } satisfies DeadDelivery,
   }));
-  return [...outboxRows, ...jobs].sort((left, right) => left.at - right.at || left.id - right.id);
+  for (const { itemId, dead } of [...outboxRows, ...jobs])
+    if (itemId !== null) found.set(itemId, [...(found.get(itemId) ?? []), dead]);
+  for (const rows of found.values())
+    rows.sort((left, right) => left.at - right.at || left.id - right.id);
+  return found;
 }
 
 /** The work item a dead row or job belongs to, or null when it is not dead or has no item. */
