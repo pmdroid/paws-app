@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   clearDelegationDependencyScopesSteps,
@@ -23,13 +23,7 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import {
-  describePglite,
-  json,
-  seed,
-  withoutForeignKeys,
-  type PgliteTestDb,
-} from "./pglite-fixtures";
+import { describeSharedPglite, json, seed } from "./pglite-fixtures";
 
 function item(q: Q, id: string, values: Partial<typeof q.t.workItem.$inferInsert> = {}) {
   return q.orm.insert(q.t.workItem).values({
@@ -68,42 +62,22 @@ const SESSION = {
   createdAt: 0,
 };
 
-let handle: PgliteTestDb;
 let db: Db;
 
 const targets = (rows: { itemId: string }[]) => rows.map((row) => row.itemId).sort();
 
-describePglite((connect) => {
-  beforeAll(async () => {
-    handle = await connect();
-    db = handle.db;
-    await withoutForeignKeys(db);
-    await seed(db, (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "acme", linearOrganizationId: "org", name: "Acme", createdAt: 0 }),
+describeSharedPglite((store) => {
+  beforeEach(async () => {
+    db = store();
+    await seed(
+      db,
+      (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "acme", linearOrganizationId: "org", name: "Acme", createdAt: 0 }),
+      (q) => q.orm.insert(q.t.linearSession).values(SESSION),
     );
   });
-  afterAll(() => handle.close());
-  beforeEach(() =>
-    db.run(function* (q) {
-      const { t } = q;
-      for (const table of [
-        t.workItem,
-        t.workItemSpecification,
-        t.itemReconciliationRequest,
-        t.itemReconciliationEffect,
-        t.itemDependencySnapshot,
-        t.delegationReconciliation,
-        t.itemHold,
-        t.taskBlock,
-        t.workspaceUser,
-        t.linearSession,
-      ])
-        yield* q.exec(q.orm.delete(table));
-      yield* q.exec(q.orm.insert(t.linearSession).values(SESSION));
-    }),
-  );
 
   test("requests and effects list only the delegation's items", async () => {
     await seed(

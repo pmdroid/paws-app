@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,13 +32,11 @@ import {
   type Db,
   type RetroItemInput,
 } from "../src/db";
-import { describePglite, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
-import { clearRetroTables } from "./retro-tables";
+import { describeSharedPglite } from "./pglite-fixtures";
 
 const REPO = "pmdroid/paws-app";
 const OTHER = "pmdroid/other";
 
-let handle: PgliteTestDb;
 let db: Db;
 const roots: string[] = [];
 afterEach(() => {
@@ -138,14 +136,10 @@ function publish(store: Db, retroId: string, attempt: number, items = [item], ow
   );
 }
 
-describePglite((connect) => {
-  beforeAll(async () => {
-    handle = await connect();
-    db = handle.db;
-    await withoutForeignKeys(db);
+describeSharedPglite((store) => {
+  beforeEach(() => {
+    db = store();
   });
-  afterAll(() => handle.close());
-  beforeEach(() => clearRetroTables(db));
 
   test("settings revisions number per workspace and keep their JSON", async () => {
     expect((await settings(db)).revision).toBe(1);
