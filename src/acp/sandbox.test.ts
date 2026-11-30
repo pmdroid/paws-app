@@ -53,7 +53,7 @@ async function inUnit(script: (paths: Paths) => string, writable?: string) {
   const child = Bun.spawn([launch.command, ...launch.args], { env: launch.env, stdout: "pipe" });
   const output = await new Response(child.stdout).text();
   await child.exited;
-  launch.cleanup();
+  await launch.cleanup();
   server.stop(true);
   return { output, paths };
 }
@@ -211,7 +211,7 @@ test.skipIf(!sandbox)(
     void child.stdin.write("go\n");
     await child.stdin.end();
     await child.exited;
-    launch.cleanup();
+    await launch.cleanup();
     expect(child.exitCode).toBe(0);
     expect(output).toContain(`seeded ${value}`);
     expect(output).toMatch(/^account SQLITE_(READONLY|CANTOPEN)/m);
@@ -246,6 +246,24 @@ test("an OpenCode helper unit keeps its data in a private tmpfs and never gets t
     "access-1",
   );
   expect(launch.args.slice(-2)).toEqual(["/usr/bin/opencode", "acp"]);
+});
+
+test("a helper unit's cleanup stops the unit without blocking the event loop", async () => {
+  const root = mkdtempSync(join(homedir(), ".paws-sandbox-"));
+  roots.push(root);
+  mkdirSync(join(root, "home", ".codex", "sessions"), { recursive: true });
+  const launch = sandboxedLaunch({
+    agent: "codex",
+    command: "/usr/bin/codex",
+    args: [],
+    env: { PATH: "/usr/bin:/bin" },
+    cwd: root,
+    scratch: root,
+    home: join(root, "home"),
+  });
+  const stopping = launch.cleanup();
+  expect(stopping).toBeInstanceOf(Promise);
+  await stopping;
 });
 
 test.skipIf(!sandbox)(

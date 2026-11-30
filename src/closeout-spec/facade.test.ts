@@ -1,9 +1,23 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGitReader, mainFixBudget, mainNarrowAfterLines } from "./facade";
+import { waitFor } from "../../test/wait-for";
+import {
+  candidatePolicyDigests,
+  createGitReader,
+  mainFixBudget,
+  mainNarrowAfterLines,
+} from "./facade";
 
 const temps: string[] = [];
 
@@ -109,6 +123,59 @@ test("fetchOriginMain reads its own ref when another fetch runs before the read"
   chmodSync(join(bin, "git"), 0o755);
   const git = createGitReader({ env: { ...process.env, PATH: `${bin}:${path}` } });
   expect(await git.fetchOriginMain(repo)).toEqual({ ok: true, commit: head });
+});
+
+function originWithPolicy(root: string, policy: string) {
+  const repo = join(root, "repo");
+  const run = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
+  run("init", "-q", "--bare", "-b", "main", join(root, "origin.git"));
+  run("clone", "-q", join(root, "origin.git"), repo);
+  mkdirSync(join(repo, ".agents"));
+  writeFileSync(join(repo, ".agents", "closeout.yaml"), policy);
+  run("-C", repo, "add", ".");
+  run("-C", repo, "-c", "user.name=A", "-c", "user.email=a@b.c", "commit", "-qm", "policy");
+  run("-C", repo, "push", "-q", "origin", "HEAD:main");
+  return { repo, head: run("-C", repo, "rev-parse", "HEAD") };
+}
+
+async function withGatedGit<T>(root: string, command: string, body: () => Promise<T>) {
+  const bin = join(root, "bin");
+  const started = join(root, "started");
+  const release = join(root, "release");
+  mkdirSync(bin);
+  const path = process.env.PATH ?? "";
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh\nif [ "$1" = ${command} ]; then touch ${started}; while [ ! -f ${release} ]; do sleep 0.01; done; fi\nPATH="${path}" exec git "$@"\n`,
+  );
+  chmodSync(join(bin, "git"), 0o755);
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    const pending = body();
+    await waitFor(() => existsSync(started), { what: `git ${command} to start` });
+    writeFileSync(release, "");
+    return await pending;
+  } finally {
+    process.env.PATH = path;
+  }
+}
+
+test("fetchOriginMain keeps the event loop running while it reads the fetched commit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-fetch-read-"));
+  temps.push(root);
+  const { repo, head } = originWithPolicy(root, "items: []\n");
+  const fetched = await withGatedGit(root, "rev-parse", () =>
+    createGitReader().fetchOriginMain(repo),
+  );
+  expect(fetched).toEqual({ ok: true, commit: head });
+});
+
+test("candidatePolicyDigests keeps the event loop running while it finds the commit that broke the policy", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-policy-log-"));
+  temps.push(root);
+  const { repo, head } = originWithPolicy(root, "rules:\n  - id: no-probe\n");
+  const digests = await withGatedGit(root, "log", () => candidatePolicyDigests(repo));
+  expect(digests).toMatchObject({ ok: false, main: head, commit: head });
 });
 
 test("mainFixBudget reads the policy at the local origin/main without a fetch", () => {

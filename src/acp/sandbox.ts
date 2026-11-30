@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -107,11 +107,16 @@ export function sandboxedLaunch(input: {
       ...command,
     ],
     env: launchEnv,
-    cleanup() {
-      spawnSync("/usr/bin/systemctl", ["--user", "stop", unit], {
-        env: { PATH: "/usr/bin:/bin", XDG_RUNTIME_DIR: runtimeDirectory() },
-        timeout: 30_000,
-      });
+    async cleanup() {
+      try {
+        await Bun.spawn(["/usr/bin/systemctl", "--user", "stop", unit], {
+          env: { PATH: "/usr/bin:/bin", XDG_RUNTIME_DIR: runtimeDirectory() },
+          stdio: ["ignore", "ignore", "ignore"],
+          timeout: 30_000,
+        }).exited;
+      } catch (error) {
+        journalCaught(error, "sandbox.cleanup.stop", null, "systemctl could not start");
+      }
     },
   };
 }
