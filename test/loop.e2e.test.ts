@@ -3143,8 +3143,8 @@ test("a Closeout policy without a review check never starts the reviewer", async
   expect(result.reviewerLaunches, result.detail).toBe(0);
 }, 120_000);
 
-test("CI green on the first round merges without a fix round", async () => {
-  const result = await runCiFix({ failRounds: 0 });
+test("CI green on the first round merges without a fix round, and no open findings and normal risk add no section and no line", async () => {
+  const result = await runCiFix({ failRounds: 0, publicUrl: "https://paws.example" });
   expect(result.state, result.detail).toBe("merged");
   expect(result.implementRuns).toBe(1);
   expect(result.lines).toEqual([]);
@@ -3158,6 +3158,10 @@ test("CI green on the first round merges without a fix round", async () => {
     result.detail,
   ).toEqual([]);
   expect(result.questions).toEqual([]);
+  expect(result.pullBodies[0]).not.toContain("Open findings");
+  const responses = result.activities.filter((activity) => activity.kind === "response");
+  expect(responses[0]!.body).toEndWith("Risk: normal — no high-risk path changed");
+  expect(responses[1]!.body).toMatch(/^Merged #\d+ into main at [0-9a-f]+\. ENG-94 is Done\.$/);
 }, 120_000);
 
 test("a reply with guidance after the last CI fix attempt starts one more fix round", async () => {
@@ -5141,15 +5145,6 @@ test("without a public URL the open findings say where to check them, with no li
   const responses = result.activities.filter((activity) => activity.kind === "response");
   expect(responses[0]!.body).toEndWith(`\n\n${line}`);
   expect(responses[1]!.body).toEndWith(`is Done.\n\n${line}`);
-}, 120_000);
-
-test("no open findings and normal risk add no section and no line", async () => {
-  const result = await runCiFix({ failRounds: 0, publicUrl: "https://paws.example" });
-  expect(result.state, result.detail).toBe("merged");
-  expect(result.pullBodies[0]).not.toContain("Open findings");
-  const responses = result.activities.filter((activity) => activity.kind === "response");
-  expect(responses[0]!.body).toEndWith("Risk: normal — no high-risk path changed");
-  expect(responses[1]!.body).toMatch(/^Merged #\d+ into main at [0-9a-f]+\. ENG-94 is Done\.$/);
 }, 120_000);
 
 test("the PR response lists the follow-ups the item's agent filed", async () => {
