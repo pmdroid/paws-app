@@ -65,7 +65,6 @@ async function fixture(names = ["agentbox"]) {
   const control = createRunnerControl({
     store,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const runnerIds: string[] = [];

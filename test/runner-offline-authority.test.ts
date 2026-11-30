@@ -83,7 +83,6 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
     now: pawsNow,
   });

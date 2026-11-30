@@ -76,7 +76,6 @@ async function setup() {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
     now,
   });

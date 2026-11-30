@@ -149,7 +149,6 @@ export async function openRunnerCoordinator(options: {
   const control = createRunnerControl({
     store: options.db,
     authority,
-    certificateRoot: options.root,
     disconnect: (fingerprint) => listener?.revoke(fingerprint),
     now: options.now,
   });

@@ -557,7 +557,6 @@ async function startScenario(input: {
   const control = createRunnerControl({
     store: db,
     authority: await initializeRunnerAuthority(issuer),
-    certificateRoot: issuer,
     disconnect() {},
   });
   const enrollment = { name: "fixture", csr: (await createRunnerKey(join(root, "client"))).csr };

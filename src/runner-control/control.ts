@@ -46,7 +46,6 @@ import { releaseVersionFromPath } from "../runner-protocol";
 export function createRunnerControl(options: {
   store: Db;
   authority: RunnerAuthority;
-  certificateRoot: string;
   disconnect(fingerprint: string): void;
   now?: () => number;
   /** Installed Paws release, or null for a source checkout. Read from the release path by default. */

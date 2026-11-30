@@ -73,7 +73,6 @@ export async function probeRunnerInputs(
   const control = createRunnerControl({
     store: db,
     authority,
-    certificateRoot: authorityRoot,
     disconnect() {},
     now: () => now,
   });

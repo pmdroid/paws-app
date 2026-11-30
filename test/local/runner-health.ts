@@ -80,7 +80,6 @@ export async function probeRunnerHealth(
   const control = createRunnerControl({
     store: db,
     authority,
-    certificateRoot: authorityRoot,
     disconnect: (fingerprint) => listener?.revoke(fingerprint),
     now: () => now,
   });
