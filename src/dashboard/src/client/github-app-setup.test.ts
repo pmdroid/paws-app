@@ -31,7 +31,13 @@ test("a GitHub App field set by the environment is read-only and the save leaves
   try {
     const root = window.document.createElement("div") as unknown as HTMLElement;
     await initializeGitHubAppSetup(root, "csrf", () => {});
-    const form = root.querySelector("form")!;
+    const panel = root.querySelector<HTMLElement>("#workspace-github-app-setup")!;
+    const toggle = root.querySelector<HTMLButtonElement>("[data-github-app-setup-toggle]")!;
+    expect(panel.hidden).toBe(true);
+    toggle.click();
+    expect(panel.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const form = panel.querySelector("form")!;
     const field = (name: string) =>
       form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!;
     expect(field("privateKeyPem").readOnly).toBe(true);
@@ -51,6 +57,38 @@ test("a GitHub App field set by the environment is read-only and the save leaves
       { appId: "123", clientId: "synthetic-client", clientSecret: "synthetic-secret" },
     ]);
   } finally {
+    globalThis.fetch = realFetch;
+    names.forEach((name, index) => (globals[name] = saved[index]));
+    await window.happyDOM.close();
+  }
+});
+
+test("the setup screen shows the GitHub App form without Set up GitHub App", async () => {
+  const window = new Window({ url: "https://paws.example/dashboard" });
+  const globals = globalThis as Record<string, unknown>;
+  const names = ["window", "document", "HTMLElement"];
+  const saved = names.map((name) => globals[name]);
+  for (const name of names)
+    globals[name] =
+      name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    Response.json({
+      configured: false,
+      canManage: true,
+      webhookUrl: "https://paws.example/webhooks/github",
+      permissions: {},
+      events: [],
+    })) as unknown as typeof fetch;
+  try {
+    const root = window.document.createElement("div") as unknown as HTMLElement;
+    root.setAttribute("data-setup-github", "");
+    await initializeGitHubAppSetup(root, "csrf", () => {});
+    expect(root.querySelector("[data-github-app-setup-toggle]")).toBeNull();
+    expect(root.querySelector<HTMLElement>("#workspace-github-app-setup")!.hidden).toBe(false);
+    expect(root.querySelector('input[name="appId"]')).not.toBeNull();
+  } finally {
+    await settleReactWork();
     globalThis.fetch = realFetch;
     names.forEach((name, index) => (globals[name] = saved[index]));
     await window.happyDOM.close();
