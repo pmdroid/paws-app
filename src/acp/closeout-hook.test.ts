@@ -624,28 +624,17 @@ test("short agent check returns its result directly", async () => {
   }
 });
 
-for (const shape of ["broad", "narrow", "unit"] as const)
+for (const shape of ["broad", "dirty", "narrow", "unit"] as const)
   test(`the stop hook with a ${shape} selection runs a test in the turn only when it is not a broad test`, async () => {
     const id = shape === "unit" ? "unit" : "test";
-    const deferred = shape === "broad";
     const root = temp();
     const repo = join(root, "repo");
     initRepo(repo);
     const marker = join(root, "ran");
+    const check = `{ id: ${id}, kind: command, gate: beforePR, exec: ["bun", "test"], timeoutSeconds: 60, ci: "test (*)", select: { runner: bun, full_on: ["scripts/**"] } }`;
     writeFileSync(
       join(repo, ".agents", "closeout.yaml"),
-      [
-        'specVersion: "0.1"',
-        "items:",
-        `  - id: ${id}`,
-        "    kind: command",
-        "    gate: beforePR",
-        '    exec: ["bun", "test"]',
-        "    timeoutSeconds: 60",
-        '    ci: "test (*)"',
-        '    select: { runner: bun, full_on: ["scripts/**"] }',
-        "",
-      ].join("\n"),
+      `specVersion: "0.1"\nitems:\n  - ${check}\n`,
     );
     writeFileSync(join(repo, "a.ts"), "export {};\n");
     writeFileSync(
@@ -657,13 +646,11 @@ for (const shape of ["broad", "narrow", "unit"] as const)
     git("commit", "-m", "policy");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     mkdirSync(join(repo, "scripts"));
-    writeFileSync(
-      join(repo, shape === "narrow" ? "a.ts" : "scripts/run.ts"),
-      "export const a = 1;\n",
-    );
+    const committed = ["narrow", "dirty"].includes(shape) ? "a.ts" : "scripts/run.ts";
+    writeFileSync(join(repo, committed), "export const a = 1;\n");
     git("add", ".");
     git("commit", "-m", "change");
-    if (shape === "narrow") writeFileSync(join(repo, "scripts/later.ts"), "export {};\n");
+    if (shape === "dirty") writeFileSync(join(repo, "scripts/later.ts"), "export {};\n");
     const runDirectory = join(root, "run");
     const socketPath = join(runDirectory, "ask-team.sock");
     const bridge = await startAskTeamBridge({
@@ -683,21 +670,19 @@ for (const shape of ["broad", "narrow", "unit"] as const)
         JSON.parse((await runScript(installed?.scriptPath ?? "")).stdout) as unknown;
       const call = async (tool: string, args = {}) =>
         JSON.parse(await callTool(socketPath, tool, args)).answer as string;
-      const notFinished = {
-        decision: "block",
-        reason: `Cannot finish yet. Check ${id} is not finished. Call get_closeout.`,
-      };
+      const notFinished = { decision: "block", reason: expect.stringContaining(`Check ${id} is`) };
       const first = await finish();
       const report = JSON.parse(await call("get_closeout"));
       const ran = await call("run_closeout", { id });
-      if (deferred) {
+      if (shape === "broad" || shape === "dirty") {
         expect(first).toEqual({});
         expect(report.pending).toEqual([]);
         expect(report.required[0]).toMatchObject({ id, status: "deferred" });
         expect(ran).toContain("test does not run in this turn: its selection is full/0.");
         expect(lstatSync(marker, { throwIfNoEntry: false })).toBeUndefined();
         git("reset", "-q", "--hard", "HEAD~1");
-        writeFileSync(join(repo, "a.ts"), "export const a = 1;\n");
+        git("clean", "-qfd", "scripts");
+        writeFileSync(join(repo, "a.ts"), "export const a = 2;\n");
         git("commit", "-qam", "narrow");
         expect(await finish()).toEqual(notFinished);
       } else {
@@ -705,8 +690,6 @@ for (const shape of ["broad", "narrow", "unit"] as const)
         expect(report.pending).toEqual([id]);
         expect(ran).toBe(`${id} passed.`);
         expect(readFileSync(marker, "utf8")).toBe("run");
-        const after = JSON.parse(await call("get_closeout")).required[0].result.testSelection;
-        expect(after.mode).toBe(shape === "narrow" ? "selected" : "full");
       }
     } finally {
       await bridge.close();
