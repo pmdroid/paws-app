@@ -176,7 +176,7 @@ export function* lastOutboxSequenceSteps(q: Q, prefix: string) {
 export function* getOutboxSteps(q: Q, id: number) {
   const { outbox } = q.t;
   const row = yield* q.one(q.orm.select().from(outbox).where(eq(outbox.id, id)));
-  return row === undefined ? null : mapOutbox(row);
+  return row === undefined ? null : mapOutbox(q, row);
 }
 
 export async function listOutbox(store: Db, orderingKey?: string): Promise<OutboxRow[]> {
@@ -192,7 +192,7 @@ export function* listOutboxSteps(q: Q, orderingKey?: string) {
       .where(orderingKey === undefined ? undefined : eq(outbox.orderingKey, orderingKey))
       .orderBy(asc(outbox.id)),
   );
-  return rows.map((row) => mapOutbox(row));
+  return rows.map((row) => mapOutbox(q, row));
 }
 
 export function* listOutboxForKeysSteps(q: Q, orderingKeys: readonly string[]) {
@@ -205,7 +205,7 @@ export function* listOutboxForKeysSteps(q: Q, orderingKeys: readonly string[]) {
       .where(inArray(outbox.orderingKey, [...orderingKeys]))
       .orderBy(asc(outbox.id)),
   );
-  return rows.map((row) => mapOutbox(row));
+  return rows.map((row) => mapOutbox(q, row));
 }
 
 /**
@@ -306,7 +306,9 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
       )
       .returning(),
   );
-  return rows.sort((a, b) => a.priority - b.priority || a.id - b.id).map((row) => mapOutbox(row));
+  return rows
+    .sort((a, b) => a.priority - b.priority || a.id - b.id)
+    .map((row) => mapOutbox(q, row));
 }
 
 export async function isOutboxCurrent(store: Db, row: OutboxRow): Promise<boolean> {
@@ -695,7 +697,7 @@ export function* coalesceOutboxSteps(
         ),
       )
       .orderBy(asc(outbox.id)),
-  )).map((other) => mapOutbox(other));
+  )).map((other) => mapOutbox(q, other));
   const merged = session
     ? others.filter((other) => other.op.startsWith("linear.session.") && mergeableSession(other))
     : followingThoughts(row, others);
@@ -771,7 +773,7 @@ export function* attachSessionUpdatesSteps(q: Q, id: number, now: number) {
       .orderBy(asc(outbox.id))
       .for("update"),
   ))
-    .map((session) => mapOutbox(session))
+    .map((session) => mapOutbox(q, session))
     .filter(mergeableSession);
   if (sessions.length === 0) return;
   const merged = JSON.stringify(mergeSessionPayloads(sessions));
@@ -1228,7 +1230,7 @@ function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
   return { generation: row?.generation ?? 0, stopped: row?.stopped === 1 };
 }
 
-function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
+function mapOutbox(q: Q, row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
   return {
     delivery: row.deliveryKind as OutboxDelivery,
     generation: row.deliveryGeneration,
