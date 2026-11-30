@@ -679,6 +679,26 @@ export function* hasOpenItemJobSteps(q: Q, queue: string, itemId: string, except
   return row !== undefined;
 }
 
+export function* newerItemJobPayloadsSteps(q: Q, queue: string, itemId: string, jobId: number) {
+  const { job, workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ payload: jsonText(job.payload) })
+      .from(job)
+      .innerJoin(workItem, eq(workItem.id, jobItemId(q)))
+      .where(
+        and(
+          gt(job.id, jobId),
+          eq(job.queue, queue),
+          inArray(job.status, ["pending", "running"]),
+          eq(jobItemId(q), itemId),
+          or(isNull(job.itemVersion), eq(job.itemVersion, workItem.version)),
+        ),
+      ),
+  );
+  return rows.map((row) => JSON.parse(row.payload) as Record<string, unknown>);
+}
+
 export function* cancelItemPendingJobsSteps(q: Q, itemId: string, now: number) {
   const { job } = q.t;
   yield* q.exec(

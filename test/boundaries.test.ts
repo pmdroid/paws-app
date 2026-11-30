@@ -257,6 +257,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "notebook",
     "credentials",
     "runner-protocol",
+    "metrics",
   ],
   doctor: [
     "onboarding",
