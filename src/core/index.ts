@@ -101,7 +101,6 @@ export {
   awakeCategory,
   countsAwakeTime,
   type AwakeCategory,
-  isInFlightItemState,
   type StartupDecision,
 } from "./recovery";
 export { handoffNote } from "./handoff";
