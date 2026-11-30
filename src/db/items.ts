@@ -427,10 +427,8 @@ export function* listWorkItemEventRowsForItemsSteps(q: Q, itemIds: readonly stri
       .where(lte(ranked.rank, limit))
       .orderBy(asc(workItemEvent.id)),
   );
-  return Map.groupBy(
-    rows.map((row) => row.event as WorkItemEventRow),
-    (row) => row.itemId,
-  );
+  const events = rows.map((row) => row.event as WorkItemEventRow);
+  return Map.groupBy(events, (row) => row.itemId);
 }
 
 export function* configureWorkItemSteps(
@@ -1162,17 +1160,10 @@ export async function heldHandoffs(store: Db, itemId: string): Promise<HeldHando
 /** Marks held handoffs as carried by a later restart, so none reaches the agent twice. */
 export function* markHandoffsCarriedSteps(q: Q, held: readonly HeldHandoff[]) {
   const { job } = q.t;
-  if (held.length === 0) return;
+  const ids = held.map((entry) => entry.jobId);
+  if (ids.length === 0) return;
   yield* q.exec(
-    q.orm
-      .update(job)
-      .set({ lastError: "time_limit_carried" })
-      .where(
-        inArray(
-          job.id,
-          held.map((entry) => entry.jobId),
-        ),
-      ),
+    q.orm.update(job).set({ lastError: "time_limit_carried" }).where(inArray(job.id, ids)),
   );
 }
 

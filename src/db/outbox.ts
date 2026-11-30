@@ -327,7 +327,8 @@ export function* isOutboxCurrentSteps(q: Q, row: OutboxRow) {
 
 /** The ids of the claimed rows that are still current, read in one statement. */
 export function* currentOutboxIdsSteps(q: Q, rows: readonly OutboxRow[]) {
-  if (rows.length === 0) return new Set<number>();
+  const ids = rows.map((row) => row.id);
+  if (ids.length === 0) return new Set<number>();
   const { outbox, outboxSessionFence: fence } = q.t;
   const found = yield* q.all(
     q.orm
@@ -347,12 +348,7 @@ export function* currentOutboxIdsSteps(q: Q, rows: readonly OutboxRow[]) {
         fence,
         and(eq(fence.target, outbox.target), eq(fence.orderingKey, outbox.orderingKey)),
       )
-      .where(
-        inArray(
-          outbox.id,
-          rows.map((row) => row.id),
-        ),
-      ),
+      .where(inArray(outbox.id, ids)),
   );
   const claimed = new Map(rows.map((row) => [row.id, row]));
   const current = found.filter((now) => {

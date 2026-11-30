@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   advanceOutboxSessionSteps,
@@ -13,10 +12,9 @@ import {
   reviewerFaultHoldsSteps,
   type Db,
   type HeldHandoff,
-  type Q,
 } from "../src/db";
-import { pgliteDb, sqlRun, tempStore } from "./pglite";
-import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
+import { pgliteDb, sqlRows, sqlRun, tempStore } from "./pglite";
+import { insertWorkItem, withoutForeignKeys } from "./pglite-fixtures";
 import { queriesDuring } from "./query-log";
 import { waitFor } from "./wait-for";
 
@@ -56,22 +54,11 @@ test("event history reads at most the limit of rows per item", async () => {
   const db = await store();
   await insertWorkItem(db, "a");
   await insertWorkItem(db, "b");
-  await seed(
+  await sqlRun(
     db,
-    ...["a", "b"].flatMap((itemId) =>
-      [1, 2, 3, 4, 5].map(
-        (version) => (q: Q) =>
-          q.orm.insert(q.t.workItemEvent).values({
-            itemId,
-            version,
-            at: version,
-            fromState: "queued",
-            toState: "running",
-            event: "start",
-            kind: "transition",
-          }),
-      ),
-    ),
+    `INSERT INTO work_item_event (item_id, version, at, from_state, to_state, event, kind)
+     SELECT i, v, v, 'queued', 'running', 'start', 'transition'
+     FROM unnest(ARRAY['a', 'b']) i, generate_series(1, 5) v`,
   );
   let fetched = 0;
   const history = await db.run((q) =>
@@ -123,108 +110,61 @@ test("carried handoffs are marked in one statement", async () => {
       jobId: await insertJob(db, { itemId: "a", handoff }, "cancelled", JOB_KIND.resume),
       handoff,
     });
-  const other = await insertJob(db, { itemId: "a", handoff: "four" }, "cancelled", JOB_KIND.resume);
+  await insertJob(db, { itemId: "a", handoff: "four" }, "cancelled", JOB_KIND.resume);
   expect(await statements(db, () => db.run((q) => markHandoffsCarriedSteps(q, held)))).toBe(1);
   expect(await statements(db, () => db.run((q) => markHandoffsCarriedSteps(q, [])))).toBe(0);
-  const errors = await db.run((q) =>
-    q.all(q.orm.select({ id: q.t.job.id, lastError: q.t.job.lastError }).from(q.t.job)),
+  const errors = await sqlRows<{ last_error: string }>(
+    db,
+    "SELECT last_error FROM job ORDER BY id",
   );
-  expect(new Map(errors.map((row) => [row.id, row.lastError]))).toEqual(
-    new Map([
-      ...held.map((entry) => [entry.jobId, "time_limit_carried"] as const),
-      [other, "time_limit"],
-    ]),
-  );
+  expect(errors.map((row) => row.last_error)).toEqual([
+    ...held.map(() => "time_limit_carried"),
+    "time_limit",
+  ]);
 });
 
 test("a stall extends every live lease, command and grant in a fixed number of statements", async () => {
-  const startedAt = 1_000_000;
   const counts: number[] = [];
   for (const size of [1, 4]) {
     const db = await store();
     await withoutForeignKeys(db);
-    const runs = Array.from({ length: size }, (_, index) => `run-${index}`);
-    await seed(
+    const live = `FROM generate_series(1, ${size}) n`;
+    await sqlRun(
       db,
-      ...runs.flatMap((runId, index) => [
-        (q: Q) =>
-          q.orm.insert(q.t.runnerWork).values({
-            runId,
-            runnerId: "runner-1",
-            workspaceId: "ws-1",
-            generation: 2,
-            runnerFence: 0,
-            commandId: `cmd-${runId}`,
-            leaseUntil: startedAt + 10 * index,
-          }),
-        (q: Q) =>
-          q.orm.insert(q.t.runnerCommand).values({
-            id: `cmd-${runId}`,
-            runnerId: "runner-1",
-            runId,
-            generation: 2,
-            kind: "run",
-            envelope: {},
-            expiresAt: startedAt + 5,
-          }),
-        (q: Q) =>
-          q.orm.insert(q.t.runnerWorkGrant).values([
-            { tokenHash: `live-${runId}`, runId, generation: 2, expiresAt: startedAt + 5 },
-            { tokenHash: `old-${runId}`, runId, generation: 1, expiresAt: startedAt + 5 },
-          ]),
-      ]),
-      (q) =>
-        q.orm.insert(q.t.runnerWork).values({
-          runId: "ended",
-          runnerId: "runner-1",
-          workspaceId: "ws-1",
-          generation: 1,
-          runnerFence: 0,
-          commandId: "cmd-ended",
-          leaseUntil: startedAt,
-          endedAt: startedAt,
-        }),
+      `INSERT INTO runner_work (run_id, runner_id, workspace_id, generation, runner_fence, command_id, lease_until, ended_at)
+       SELECT 'run-' || n, 'r', 'w', 2, 0, 'cmd-' || n, 1000 + 10 * n, NULL ${live}
+       UNION ALL SELECT 'run-0', 'r', 'w', 1, 0, 'cmd-0', 1000, 1000`,
+    );
+    await sqlRun(
+      db,
+      `INSERT INTO runner_command (id, runner_id, run_id, kind, envelope, expires_at)
+       SELECT 'cmd-' || n, 'r', 'run-' || n, 'run', '{}', 1005 FROM generate_series(0, ${size}) n`,
+    );
+    await sqlRun(
+      db,
+      `INSERT INTO runner_work_grant (token_hash, run_id, generation, expires_at)
+       SELECT g || '-' || n, 'run-' || n, g, 1005 ${live}, generate_series(1, 2) g`,
     );
     counts.push(
-      await statements(db, () =>
-        db.transaction((q) => extendStalledRunnerWorkSteps(q, startedAt, 100)),
-      ),
+      await statements(db, () => db.transaction((q) => extendStalledRunnerWorkSteps(q, 1000, 100))),
     );
-    const leases = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({ runId: q.t.runnerWork.runId, until: q.t.runnerWork.leaseUntil })
-          .from(q.t.runnerWork),
-      ),
-    );
-    expect(new Map(leases.map((row) => [row.runId, row.until]))).toEqual(
-      new Map([
-        ...runs.map((runId, index) => [runId, startedAt + 10 * index + 100] as const),
-        ["ended", startedAt],
-      ]),
-    );
-    const commands = await db.run((q) =>
-      q.all(q.orm.select({ expiresAt: q.t.runnerCommand.expiresAt }).from(q.t.runnerCommand)),
-    );
-    expect(commands.map((row) => row.expiresAt)).toEqual(runs.map(() => startedAt + 105));
-    const grants = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({ expiresAt: q.t.runnerWorkGrant.expiresAt })
-          .from(q.t.runnerWorkGrant)
-          .where(eq(q.t.runnerWorkGrant.generation, 1)),
-      ),
-    );
-    expect(grants.map((row) => row.expiresAt)).toEqual(runs.map(() => startedAt + 5));
-    const live = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({ expiresAt: q.t.runnerWorkGrant.expiresAt })
-          .from(q.t.runnerWorkGrant)
-          .where(eq(q.t.runnerWorkGrant.generation, 2)),
-      ),
-    );
-    expect(live.map((row) => row.expiresAt)).toEqual(runs.map(() => startedAt + 105));
+    const read = (query: string) =>
+      sqlRows<{ id: string; at: number }>(db, `${query} ORDER BY id`).then((rows) =>
+        rows.map((row) => `${row.id}=${row.at}`),
+      );
+    const runs = Array.from({ length: size }, (_, index) => index + 1);
+    expect(await read("SELECT run_id id, lease_until::int at FROM runner_work")).toEqual([
+      "run-0=1000",
+      ...runs.map((n) => `run-${n}=${1100 + 10 * n}`),
+    ]);
+    expect(await read("SELECT id, expires_at::int at FROM runner_command")).toEqual([
+      "cmd-0=1005",
+      ...runs.map((n) => `cmd-${n}=1105`),
+    ]);
+    expect(await read("SELECT token_hash id, expires_at::int at FROM runner_work_grant")).toEqual([
+      ...runs.map((n) => `1-${n}=1005`),
+      ...runs.map((n) => `2-${n}=1105`),
+    ]);
   }
   expect(counts[1]).toBe(counts[0]!);
 });
@@ -235,15 +175,9 @@ test("a claim checks every delivery in flight in one statement and aborts only f
   for (const size of [1, 4]) {
     const db = await store();
     const sessions = Array.from({ length: size }, (_, index) => `ses-${index}`);
-    for (const session of sessions)
-      await enqueueOutbox(db, {
-        target: "linear",
-        op: "activity",
-        orderingKey: session,
-        idempotencyKey: `activity:${session}`,
-        payload: { kind: "thought", body: session },
-        now: 0,
-      });
+    const row = { target: "linear", op: "activity", now: 0 } as const;
+    for (const key of sessions)
+      await enqueueOutbox(db, { ...row, orderingKey: key, idempotencyKey: key });
     const release = Promise.withResolvers<void>();
     const aborted = new Set<string>();
     const started = new Set<string>();

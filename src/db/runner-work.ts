@@ -1119,6 +1119,8 @@ export function* extendStalledRunnerWorkSteps(q: Q, startedAt: number, lagMs: nu
       .where(and(isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(startedAt)))),
   );
   if (rows.length === 0) return;
+  const runIds = rows.map((row) => row.runId);
+  const commandIds = rows.map((row) => row.commandId);
   const until = sql.join(
     rows.map((row) => sql`WHEN ${row.runId} THEN ${row.leaseUntil + lagMs}::bigint`),
     sql` `,
@@ -1127,26 +1129,13 @@ export function* extendStalledRunnerWorkSteps(q: Q, startedAt: number, lagMs: nu
     q.orm
       .update(w)
       .set({ leaseUntil: sql`GREATEST(${w.leaseUntil}, CASE ${w.runId} ${until} END)` })
-      .where(
-        inArray(
-          w.runId,
-          rows.map((row) => row.runId),
-        ),
-      ),
+      .where(inArray(w.runId, runIds)),
   );
   yield* q.exec(
     q.orm
       .update(c)
       .set({ expiresAt: sql`${c.expiresAt} + ${lagMs}` })
-      .where(
-        and(
-          inArray(
-            c.id,
-            rows.map((row) => row.commandId),
-          ),
-          gt(c.expiresAt, startedAt),
-        ),
-      ),
+      .where(and(inArray(c.id, commandIds), gt(c.expiresAt, startedAt))),
   );
   yield* q.exec(
     q.orm
