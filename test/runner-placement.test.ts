@@ -378,6 +378,30 @@ test("an item never runs on its owner's runner that hosts issue VMs, and does on
   }
 });
 
+test("work skips a runner that reports a pending upgrade, and returns once it stops", async () => {
+  const placed = await placeItem();
+  try {
+    const version = MINIMUM_RUNNER_VERSION.join(".");
+    const report = (upgradingTo?: string) =>
+      recordRunnerHostStatus(
+        placed.db,
+        "own",
+        { runnerVersion: version, ...(upgradingTo ? { upgradingTo } : {}) },
+        placed.now(),
+      );
+    await report("99.0.0");
+    const rejected: string[] = [];
+    expect(
+      await placed.ids({ onRejected: (id, reason) => rejected.push(`${id}: ${reason}`) }),
+    ).toEqual(["second"]);
+    expect(rejected).toContain("own: upgrading to 99.0.0");
+    await report();
+    expect(await placed.ids()).toEqual(["own", "second"]);
+  } finally {
+    await placed.close();
+  }
+});
+
 test("runner placement resolves its item through session_key alone", async () => {
   const placed = await placeItem(false);
   try {

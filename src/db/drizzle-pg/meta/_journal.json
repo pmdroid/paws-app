@@ -463,6 +463,13 @@
       "when": 1796001059182,
       "tag": "0065_reject_daily_finding_improvements",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796002502639,
+      "tag": "0066_runner_host_upgrading_to",
+      "breakpoints": true
     }
   ]
 }

@@ -99,6 +99,7 @@ export type RunnerHostSample = {
   osId?: string;
   osVersion?: string;
   runnerVersion?: string;
+  upgradingTo?: string;
   miseVersion?: string;
   /** Absent when the runner does not report them. */
   strayProcesses?: RunnerStrayProcess[];
@@ -258,6 +259,7 @@ export function* recordRunnerHostStatusSteps(
     osId: sample.osId ?? null,
     osVersion: sample.osVersion ?? null,
     runnerVersion: sample.runnerVersion ?? null,
+    upgradingTo: sample.upgradingTo ?? null,
     miseVersion: sample.miseVersion ?? null,
     strayProcesses: sample.strayProcesses ? JSON.stringify(sample.strayProcesses) : null,
     agentUser: sample.agentUser ?? null,
@@ -1030,6 +1032,17 @@ export function* runnerHostVersionSteps(q: Q, runnerId: string) {
       .where(eq(runnerHostStatus.runnerId, runnerId)),
   );
   return row?.version ?? null;
+}
+
+export function* runnerUpgradingToSteps(q: Q, runnerId: string) {
+  const { runnerHostStatus } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ upgradingTo: runnerHostStatus.upgradingTo })
+      .from(runnerHostStatus)
+      .where(eq(runnerHostStatus.runnerId, runnerId)),
+  );
+  return row?.upgradingTo ?? null;
 }
 
 export function* runnerCpuPercentSteps(q: Q, runnerId: string, since: number) {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +46,7 @@ async function withControlPlane(
     heartbeats: Record<string, unknown>[];
   }) => Promise<void>,
   sampleHost?: () => RunnerHostStatus,
+  packageManifest?: string,
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-control-plane-level-"));
   const authority = await initializeRunnerAuthority(join(root, "issuer"));
@@ -97,7 +98,8 @@ async function withControlPlane(
       if (path === "/v1/heartbeat") {
         const body = (await request.json()) as Record<string, unknown>;
         heartbeats.push(body);
-        if ("healthFailure" in body) return Response.json({ error: "denied" }, { status: 403 });
+        if ("healthFailure" in body || "upgradingTo" in body)
+          return Response.json({ error: "denied" }, { status: 403 });
         return Response.json({ leases: [], fenced: [], protocolLevel: plane.level });
       }
       if (path === "/v1/helper-commands") {
@@ -124,6 +126,7 @@ async function withControlPlane(
     runnerApiUrl: `https://localhost:${listener.port}`,
     serverCa: server.cert,
     ...(sampleHost ? { sampleHost } : {}),
+    ...(packageManifest ? { packageManifest } : {}),
   });
   const plane = { daemon, accepted, logged, level, heartbeats };
   try {
@@ -159,6 +162,34 @@ test("a heartbeat a Paws without health reporting refuses is sent again without 
     },
     () => ({ runnerVersion: "1.4.0", healthFailure: failure }),
   );
+}, 30_000);
+
+test("a heartbeat reports a newer unpacked runner package, and drops it for a Paws that refuses it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "paws-package-manifest-"));
+  const manifest = join(dir, "manifest.json");
+  try {
+    await withControlPlane(
+      CONTROL_PLANE_PROTOCOL_LEVEL,
+      async ({ daemon, heartbeats }) => {
+        const sent = async (content?: string) => {
+          if (content !== undefined) writeFileSync(manifest, content);
+          heartbeats.length = 0;
+          await daemon.heartbeat();
+          return heartbeats.map((body) => body.upgradingTo);
+        };
+        expect(await sent()).toEqual([undefined]);
+        expect(await sent('{"format":1,"version":"1.4.1"}')).toEqual(["1.4.1", undefined]);
+        expect(await sent('{"format":1,"version":"1.10.0"}')).toEqual(["1.10.0", undefined]);
+        expect(heartbeats[1]).toMatchObject({ runnerVersion: "1.4.0" });
+        for (const same of ['{"format":1,"version":"1.4.0"}', '{"version":"1.3.9"}', "{}", "x"])
+          expect(await sent(same)).toEqual([undefined]);
+      },
+      () => ({ runnerVersion: "1.4.0" }),
+      manifest,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }, 30_000);
 
 test("a runner below the control plane's level says so after a heartbeat, in either deploy order", async () => {

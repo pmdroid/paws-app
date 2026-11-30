@@ -1,9 +1,10 @@
 import { journalCaught } from "../journal";
-import { readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   RunnerHostStatusSchema,
   miseVersionFromOutput,
+  pendingUpgradeVersion,
   releaseVersionFromPath,
   type RunnerHostStatus,
   type RunnerStrayProcess,
@@ -109,6 +110,12 @@ export function createMiseVersionProbe(spawn: typeof Bun.spawn = Bun.spawn) {
     });
     return undefined;
   };
+}
+
+export function pendingPackageUpgrade(running: string, manifest: string): string | undefined {
+  if (!existsSync(manifest)) return undefined;
+  const parsed = attempt(() => JSON.parse(readFileSync(manifest, "utf8")));
+  return pendingUpgradeVersion(running, parsed) ?? undefined;
 }
 
 /** Linux reports process times in USER_HZ, which is 100 on every supported architecture. */
