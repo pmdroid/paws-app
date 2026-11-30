@@ -175,10 +175,6 @@ export function* listLinkAsksSteps(q: Q, itemId: string) {
   return rows.map(mapLinkAsk);
 }
 
-export async function listLinkAsks(store: Db, itemId: string): Promise<LinkAsk[]> {
-  return store.run((q) => listLinkAsksSteps(q, itemId));
-}
-
 type LinkAskDecisionInput = {
   decision: LinkAskDecision;
   note: string | null;

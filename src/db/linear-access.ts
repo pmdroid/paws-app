@@ -47,13 +47,6 @@ export function* recordLinearNotificationSteps(q: Q, input: LinearNotification):
   return yield* recordEventSteps(q, notificationKey(input), input.createdAtMs);
 }
 
-export async function recordLinearNotification(
-  store: Db,
-  input: LinearNotification,
-): Promise<boolean> {
-  return store.run((q) => recordLinearNotificationSteps(q, input));
-}
-
 function notificationKey(input: LinearNotification): string {
   validate(input.organizationId, input.oauthClientId, input.appUserId, input.notificationId);
   validateTime(input.createdAtMs);
@@ -80,10 +73,6 @@ export function* dropLinearSessionDeliveriesSteps(q: Q, sessionId: string): Step
         ),
       ),
   );
-}
-
-export async function dropLinearSessionDeliveries(store: Db, sessionId: string): Promise<void> {
-  await store.run((q) => dropLinearSessionDeliveriesSteps(q, sessionId));
 }
 
 type LinearInstallationObservation = LinearInstallationScope & {
@@ -311,13 +300,6 @@ export function* listLinearInstallationSessionsSteps(
   );
 }
 
-export async function listLinearInstallationSessions(
-  store: Db,
-  scope: LinearInstallationSessionsScope,
-): Promise<string[]> {
-  return store.run((q) => listLinearInstallationSessionsSteps(q, scope));
-}
-
 type LinearInstallationPermissions = { canAccessAllPublicTeams: boolean; observedAtMs: number };
 
 export function* getLinearInstallationPermissionsSteps(
@@ -481,13 +463,6 @@ export function* getLinearTeamAccessSteps(
       ),
   );
   return team === undefined ? "unknown" : team.allowed === 0 ? "removed" : "allowed";
-}
-
-export async function getLinearTeamAccess(
-  store: Db,
-  input: LinearInstallationScope & { teamId: string },
-): Promise<LinearTeamAccess> {
-  return store.run((q) => getLinearTeamAccessSteps(q, input));
 }
 
 type LinearAppIdentity = { oauthClientId: string | null; appUserId: string | null };

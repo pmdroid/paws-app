@@ -1,5 +1,5 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 import { getOutboxSteps, type OutboxRow } from "./outbox";
 
 export function* prepareLinearActivitySteps(q: Q, message: OutboxRow) {
@@ -36,8 +36,4 @@ export function* prepareLinearActivitySteps(q: Q, message: OutboxRow) {
   );
   if (rows.length !== 1) throw new Error("The Linear activity changed before delivery");
   return (yield* getOutboxSteps(q, message.id))!;
-}
-
-export async function prepareLinearActivity(store: Db, message: OutboxRow): Promise<OutboxRow> {
-  return store.run((q) => prepareLinearActivitySteps(q, message));
 }
