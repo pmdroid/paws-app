@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { startPaws } from "../src/index";
 import {
   TIMESTAMP_WINDOW_MS,
-  checkLinearSignature,
   handleLinearWebhook,
   isPawsStop,
   sessionCreatedKey,
@@ -38,12 +37,12 @@ describe("linear webhooks", () => {
     );
     expect(forged.status).toBe(401);
     expect(await store.listUnhandled()).toHaveLength(0);
-    expect(
-      checkLinearSignature({ signature: null, secret: SECRET, rawBody: body, timestampMs: now }),
-    ).toEqual({
-      ok: false,
-      reason: "missing_signature",
+    const unsigned = await handleLinearWebhook(signedRequest(body, SECRET, "del-1", ""), SECRET, {
+      store,
+      now: () => now,
     });
+    expect(unsigned.status).toBe(401);
+    expect(await unsigned.json()).toEqual({ ok: false, reason: "missing_signature" });
     await close();
   });
 
