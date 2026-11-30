@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { jsonItemId } from "./jobs";
+import { jsonField } from "./json-text";
 import { journal } from "./journal";
 import {
   DEFAULT_OUTBOX_MAX_ATTEMPTS,
@@ -29,10 +30,6 @@ export type DeadDelivery = {
 };
 
 export type DeadDeliveryRef = { kind: "outbox" | "job"; id: number };
-
-function jsonField(q: Q, column: AnyColumn, key: string): SQL<string | null> {
-  return sql`(${column}->>${key})`;
-}
 
 /** A job is current while the item still has the version the job was captured at. */
 function jobCurrent(q: Q): SQL {

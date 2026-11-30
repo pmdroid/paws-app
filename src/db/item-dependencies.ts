@@ -63,14 +63,6 @@ export type ManagedBlockerItem = {
   repository?: string | null;
 };
 
-function jsonText(q: Q, value: unknown): string {
-  return JSON.stringify(value);
-}
-
-function jsonValue(q: Q, text: string): string {
-  return JSON.parse(text) as string;
-}
-
 export function* itemSpecificationPresentSteps(q: Q, itemId: string) {
   const { workItem, workItemSpecification } = q.t;
   const row = yield* q.one(
@@ -162,7 +154,7 @@ export function* listDependencyScopesSteps(q: Q, itemIds: readonly string[]) {
   );
   return new Map(
     rows.map(({ workspaceId, ...row }) => {
-      const scope = { ...row, brief: row.brief === null ? null : jsonText(q, row.brief) };
+      const scope = { ...row, brief: row.brief === null ? null : JSON.stringify(row.brief) };
       return [row.id, { workspaceId, scope: scope as DependencyItem & DependencyIdentity }];
     }),
   );
@@ -202,7 +194,7 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
     ...row,
     state: row.state as WorkItemState,
     mode: row.mode as TaskMode | null,
-    brief: row.brief === null ? null : jsonText(q, row.brief),
+    brief: row.brief === null ? null : JSON.stringify(row.brief),
   }));
 }
 
@@ -388,10 +380,10 @@ export function* saveDependencySnapshotSteps(q: Q, snapshot: NewDependencySnapsh
         itemId: snapshot.itemId,
         workspaceId: snapshot.workspaceId,
         generation: snapshot.generation,
-        scope: jsonValue(q, snapshot.scope),
-        linearStates: jsonValue(q, snapshot.linearStates),
-        linearIdentifiers: jsonValue(q, snapshot.linearIdentifiers),
-        externalEvidence: jsonValue(q, snapshot.externalEvidence ?? "{}"),
+        scope: JSON.parse(snapshot.scope),
+        linearStates: JSON.parse(snapshot.linearStates),
+        linearIdentifiers: JSON.parse(snapshot.linearIdentifiers),
+        externalEvidence: JSON.parse(snapshot.externalEvidence ?? "{}"),
       })
       .onConflictDoUpdate({
         target: itemDependencySnapshot.itemId,
@@ -483,7 +475,7 @@ export function* listDelegationExternalEvidenceSteps(
       )
       .orderBy(asc(itemDependencySnapshot.generation), asc(workItem.position), asc(workItem.id)),
   );
-  return rows.map((row) => jsonText(q, row.evidence));
+  return rows.map((row) => JSON.stringify(row.evidence));
 }
 
 export async function listDelegationExternalEvidence(

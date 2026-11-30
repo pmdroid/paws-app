@@ -59,10 +59,6 @@ const PROGRESS_SQL = (row: string) =>
     AND ${row}.op = 'activity'
     AND COALESCE(${jsonText(`${row}.payload`, "kind")},'') IN ('thought','action'))`;
 
-function payloadOut(q: Q, stored: unknown): unknown {
-  return stored;
-}
-
 export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop" | "status";
 
 export type NewOutbox = {
@@ -180,7 +176,7 @@ export function* lastOutboxSequenceSteps(q: Q, prefix: string) {
 export function* getOutboxSteps(q: Q, id: number) {
   const { outbox } = q.t;
   const row = yield* q.one(q.orm.select().from(outbox).where(eq(outbox.id, id)));
-  return row === undefined ? null : mapOutbox(q, row);
+  return row === undefined ? null : mapOutbox(row);
 }
 
 export async function listOutbox(store: Db, orderingKey?: string): Promise<OutboxRow[]> {
@@ -196,7 +192,7 @@ export function* listOutboxSteps(q: Q, orderingKey?: string) {
       .where(orderingKey === undefined ? undefined : eq(outbox.orderingKey, orderingKey))
       .orderBy(asc(outbox.id)),
   );
-  return rows.map((row) => mapOutbox(q, row));
+  return rows.map((row) => mapOutbox(row));
 }
 
 export function* listOutboxForKeysSteps(q: Q, orderingKeys: readonly string[]) {
@@ -209,7 +205,7 @@ export function* listOutboxForKeysSteps(q: Q, orderingKeys: readonly string[]) {
       .where(inArray(outbox.orderingKey, [...orderingKeys]))
       .orderBy(asc(outbox.id)),
   );
-  return rows.map((row) => mapOutbox(q, row));
+  return rows.map((row) => mapOutbox(row));
 }
 
 /**
@@ -251,8 +247,6 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
           sql`, `,
         )}))`
       : sql``;
-  // SQLite's CROSS JOIN keeps the planner's join order; Postgres has no CROSS JOIN … ON.
-  const join = sql.raw("JOIN");
   const heads = sql`WITH ranked AS (
        SELECT o.id, ROW_NUMBER() OVER (
          PARTITION BY o.target, COALESCE('key:' || o.ordering_key, 'row:' || o.id)
@@ -275,7 +269,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
          ${throttled}
      ), eligible AS (
        SELECT o.*
-       FROM ranked r ${join} outbox o ON r.id=o.id
+       FROM ranked r JOIN outbox o ON r.id=o.id
        WHERE r.position=1 AND o.status='pending' AND o.not_before<=${now}
          AND (o.locked_until IS NULL OR o.locked_until<=${now})
          AND (o.target<>'linear' OR NOT EXISTS(
@@ -312,9 +306,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
       )
       .returning(),
   );
-  return rows
-    .sort((a, b) => a.priority - b.priority || a.id - b.id)
-    .map((row) => mapOutbox(q, row));
+  return rows.sort((a, b) => a.priority - b.priority || a.id - b.id).map((row) => mapOutbox(row));
 }
 
 export async function isOutboxCurrent(store: Db, row: OutboxRow): Promise<boolean> {
@@ -703,7 +695,7 @@ export function* coalesceOutboxSteps(
         ),
       )
       .orderBy(asc(outbox.id)),
-  )).map((other) => mapOutbox(q, other));
+  )).map((other) => mapOutbox(other));
   const merged = session
     ? others.filter((other) => other.op.startsWith("linear.session.") && mergeableSession(other))
     : followingThoughts(row, others);
@@ -779,7 +771,7 @@ export function* attachSessionUpdatesSteps(q: Q, id: number, now: number) {
       .orderBy(asc(outbox.id))
       .for("update"),
   ))
-    .map((session) => mapOutbox(q, session))
+    .map((session) => mapOutbox(session))
     .filter(mergeableSession);
   if (sessions.length === 0) return;
   const merged = JSON.stringify(mergeSessionPayloads(sessions));
@@ -1172,7 +1164,7 @@ function* repeatedThoughtSteps(q: Q, row: NewOutbox, generation: number) {
       .limit(1),
   );
   if (last === undefined) return null;
-  const stored = payloadOut(q, last.payload) as {
+  const stored = last.payload as {
     kind?: unknown;
     body?: unknown;
     ephemeral?: unknown;
@@ -1236,7 +1228,7 @@ function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
   return { generation: row?.generation ?? 0, stopped: row?.stopped === 1 };
 }
 
-function mapOutbox(q: Q, row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
+function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
   return {
     delivery: row.deliveryKind as OutboxDelivery,
     generation: row.deliveryGeneration,
@@ -1245,7 +1237,7 @@ function mapOutbox(q: Q, row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
     op: row.op,
     orderingKey: row.orderingKey,
     idempotencyKey: row.idempotencyKey,
-    payload: payloadOut(q, row.payload),
+    payload: row.payload,
     priority: row.priority,
     notBefore: row.notBefore,
     attempts: row.attempts,

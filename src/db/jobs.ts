@@ -29,7 +29,7 @@ import {
 } from "../core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { journal } from "./journal";
-import { jsonField, jsonText } from "./json-text";
+import { jsonField, jsonFromText, jsonText } from "./json-text";
 
 export const JOB_STATUSES = ["pending", "running", "done", "dead", "cancelled"] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
@@ -90,15 +90,6 @@ export function jsonItemId(q: Q, json: SQL): SQL<string | null> {
 
 function jobItemId(q: Q): SQL<string | null> {
   return jsonItemId(q, drizzleSql`${q.t.job.payload}`);
-}
-
-/** The JSON text bound as a parameter, cast to jsonb on Postgres. */
-function jsonParam(q: Q, text: string): SQL {
-  return drizzleSql`${text}::text::jsonb`;
-}
-
-function payloadValue(q: Q, payload: unknown): string {
-  return payload as string;
 }
 
 export function itemVersionOf(q: Q, payload: SQL): SQL<number | null> {
@@ -254,13 +245,13 @@ function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
   const insert = q.orm.insert(job).values({
     queue: input.queue,
     jobKey: input.jobKey ?? null,
-    payload: payloadValue(q, payload),
+    payload,
     priority: input.priority ?? 5,
     runAt: input.runAt ?? now,
     maxAttempts: input.maxAttempts ?? 10,
     createdAt: now,
     recurringEveryMs: input.recurringEveryMs ?? null,
-    itemVersion: itemVersionOf(q, jsonParam(q, JSON.stringify(payload))),
+    itemVersion: itemVersionOf(q, jsonFromText(q, JSON.stringify(payload))),
   });
   const row = yield* q.one(
     (skipDuplicateKey ? insert.onConflictDoNothing({ target: job.jobKey }) : insert).returning({
@@ -339,10 +330,10 @@ export function* reenqueueJobSteps(
       .update(job)
       .set({
         status: "pending",
-        payload: payloadValue(q, next),
+        payload: next,
         attempts: 0,
         runAt: input.runAt ?? now,
-        itemVersion: itemVersionOf(q, jsonParam(q, JSON.stringify(next))),
+        itemVersion: itemVersionOf(q, jsonFromText(q, JSON.stringify(next))),
         activationId: drizzleSql`nextval('job_activation_seq')`,
         priority: input.priority ?? 5,
         maxAttempts: input.maxAttempts ?? 10,
@@ -788,7 +779,7 @@ export function* parkLeasedJobSteps(
         attempts: Math.max(0, input.attempts),
         lockedBy: null,
         lockedUntil: null,
-        payload: input.payload === undefined ? undefined : payloadValue(q, input.payload),
+        payload: input.payload,
         itemVersion: itemVersionOf(q, drizzleSql`${q.t.job.payload}`),
       },
       gt(q.t.job.lockedUntil, input.now),
@@ -820,7 +811,7 @@ export function* retryLeasedJobSteps(
       lockedBy: null,
       lockedUntil: null,
       lastError: error,
-      ...(payload === undefined ? {} : { payload: payloadValue(q, payload) }),
+      ...(payload === undefined ? {} : { payload }),
       itemVersion: itemVersionOf(q, drizzleSql`${q.t.job.payload}`),
     })) > 0
   );
