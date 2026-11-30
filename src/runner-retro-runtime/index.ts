@@ -1,7 +1,7 @@
 import { journalCaught } from "../journal";
 import { chmodSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { ulid } from "../core";
 import { openDatabase } from "../runner-journal";
 import { eq, inArray, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
@@ -51,18 +51,6 @@ export const RUNNER_RETRO_RUNTIME_TIMING = {
   inputTimeoutMs: 120_000,
   outcomeGraceMs: 120_000,
 } as const;
-
-function executionId(now: number) {
-  const bytes = randomBytes(16);
-  bytes.writeUIntBE(now, 0, 6);
-  let value = BigInt(`0x${bytes.toString("hex")}`);
-  let result = "";
-  for (let index = 0; index < 26; index++) {
-    result = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[Number(value & 31n)] + result;
-    value >>= 5n;
-  }
-  return result;
-}
 
 const settled = (error: unknown) =>
   error instanceof RunnerRequestError && error.status >= 400 && error.status < 500;
@@ -241,7 +229,7 @@ export async function openRunnerRetroRuntime(options: {
   }
 
   async function admit(command: RunnerRetroCommand) {
-    const id = executionId(now());
+    const id = ulid(now());
     q.insert(retroExecution)
       .values({ id, commandId: command.id, payload: JSON.stringify(command), phase: "preparing" })
       .run();

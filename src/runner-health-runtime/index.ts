@@ -2,7 +2,7 @@ import { journalCaught, journalRejection } from "../journal";
 import { chmodSync, mkdirSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { ulid } from "../core";
 import { z } from "zod";
 import { openDatabase, readRunnerToolRequests, type RunnerToolRequest } from "../runner-journal";
 import { publishRunnerAnswer } from "../runner-answers";
@@ -92,18 +92,6 @@ const helperWorker = z.object({
   startWork: RunnerHelperResultSchema.shape.startWork,
   probe: RunnerHelperResultSchema.shape.probe,
 });
-
-function executionId(now: number) {
-  const bytes = randomBytes(16);
-  bytes.writeUIntBE(now, 0, 6);
-  let value = BigInt(`0x${bytes.toString("hex")}`);
-  let result = "";
-  for (let index = 0; index < 26; index++) {
-    result = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[Number(value & 31n)] + result;
-    value >>= 5n;
-  }
-  return result;
-}
 
 export async function openRunnerHealthRuntime(options: {
   root: string;
@@ -642,7 +630,7 @@ export async function openRunnerHealthRuntime(options: {
         await options.daemon.acknowledgeCommand(command.id);
         continue;
       }
-      const id = executionId(now());
+      const id = ulid(now());
       q.insert(healthExecution)
         .values({ id, commandId: command.id, payload: JSON.stringify(command), phase: "preparing" })
         .run();

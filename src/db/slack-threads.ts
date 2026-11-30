@@ -4,7 +4,7 @@ import { jsonField } from "./json-text";
 import { getLinearSessionSteps } from "./linear-sessions";
 import { readSettingSteps } from "./settings";
 import { workspaceForOrganizationSteps } from "./workspace";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 import { getWorkItemSteps } from "./items";
 import { getWorkItemRepositorySteps } from "./repositories";
 import { listRepositoryCandidatesSteps } from "./repository-catalog";

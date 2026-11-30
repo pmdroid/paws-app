@@ -16,7 +16,7 @@ import {
   type EvidenceObjects,
   type EvidenceStorage,
 } from "./objects";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type CloseoutOutput = { stdout: string; stderr: string };
 

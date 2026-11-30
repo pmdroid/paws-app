@@ -5,7 +5,7 @@ import { and, desc, eq, inArray, max, notInArray, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import { recordImprovementProposalSteps, type ImprovementActionStep } from "./improvements";
 import type * as pgSchema from "./schema-pg";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export type RetroState =
   | "collecting"

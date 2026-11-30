@@ -1,4 +1,5 @@
-import { randomBytes, createHash } from "node:crypto";
+import { createHash } from "node:crypto";
+import { ulid } from "../core";
 import { chmodSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Changes } from "bun:sqlite";
@@ -132,18 +133,6 @@ export function readRunnerToolRequests(
     offset = end + 1;
   }
   return { requests, repositories, offset };
-}
-
-function executionId(now: number): string {
-  const bytes = randomBytes(16);
-  bytes.writeUIntBE(now, 0, 6);
-  let value = BigInt(`0x${bytes.toString("hex")}`);
-  let result = "";
-  for (let i = 0; i < 26; i++) {
-    result = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[Number(value & 31n)] + result;
-    value >>= 5n;
-  }
-  return result;
 }
 
 export type TerminalExecution = {
@@ -566,7 +555,7 @@ export function openExecutionJournal(root: string) {
           throw new Error("Persisted command changed");
         return null;
       }
-      const id = executionId(now);
+      const id = ulid(now);
       orm
         .insert(execution)
         .values({ id, commandId: command.id, payload: JSON.stringify(parsed), phase: "preparing" })

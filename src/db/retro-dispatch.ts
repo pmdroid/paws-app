@@ -14,7 +14,7 @@ import {
 } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import type * as pgSchema from "./schema-pg";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 
 export const newRetroCommandId = (now: number): string => ulid(now);
 

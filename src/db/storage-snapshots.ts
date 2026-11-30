@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, isNull, ne, notExists, notInArray } from "drizzle-orm";
 import type { Q, Steps } from "./db";
-import { ulid } from "./ulid";
+import { ulid } from "../core";
 import { workspaceMemberUsableWhere } from "./workspace";
 
 export const STORAGE_SNAPSHOTS_KEPT = 30;
