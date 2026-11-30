@@ -112,10 +112,6 @@ export function* getArtifactSteps(q: Q, id: string) {
   return row ?? null;
 }
 
-export async function getArtifact(store: Db, id: string): Promise<StoredArtifact | null> {
-  return store.run((q) => getArtifactSteps(q, id));
-}
-
 export function* beginArtifactAttemptSteps(q: Q, itemId: string, identityHash: string) {
   const { linearArtifactAttempt } = q.t;
   const row = yield* q.one(
@@ -214,14 +210,6 @@ export function* requestArtifactAttachmentSteps(q: Q, itemId: string, identityHa
   );
 }
 
-export async function requestArtifactAttachment(
-  store: Db,
-  itemId: string,
-  identityHash: string,
-): Promise<void> {
-  await store.run((q) => requestArtifactAttachmentSteps(q, itemId, identityHash));
-}
-
 export function* artifactAttachmentRequestedSteps(q: Q, itemId: string, identityHash: string) {
   const { linearArtifactAttempt } = q.t;
   const row = yield* q.one(
@@ -231,14 +219,6 @@ export function* artifactAttachmentRequestedSteps(q: Q, itemId: string, identity
       .where(attempt(q, itemId, identityHash)),
   );
   return row?.requested === 1;
-}
-
-export async function artifactAttachmentRequested(
-  store: Db,
-  itemId: string,
-  identityHash: string,
-): Promise<boolean> {
-  return store.run((q) => artifactAttachmentRequestedSteps(q, itemId, identityHash));
 }
 
 function attempt(q: Q, itemId: string, identityHash: string) {
