@@ -79,9 +79,13 @@ export function createRemoteHandover(options: {
       return { ...row, after, deadline: at + RUNNER_HANDOVER_LIMIT_MS + DELIVERY_GRACE_MS };
     });
     if (!request) return { status: "not_running" };
+    let after = request.after;
     let deadline = request.deadline;
     while (now() < deadline) {
       signal?.throwIfAborted();
+      const ended = await store.run((q) =>
+        runnerWorkEndedSteps(q, request.runId, request.generation),
+      );
       const stored = await store.run((q) =>
         runnerResultPayloadSteps(q, request.runId, request.generation),
       );
@@ -89,31 +93,34 @@ export function createRemoteHandover(options: {
       if (result?.handoverFailure) return { status: "failed", reason: result.handoverFailure };
       if (result && !result.handedOver) return { status: "finished" };
       // The attempt ends the work once it has imported the WIP commit, or once it failed to.
-      if (
-        result &&
-        (await store.run((q) => runnerWorkEndedSteps(q, request.runId, request.generation)))
-      ) {
+      if (result && ended) {
         const wipCommit = result.candidateSha ?? null;
         return wipCommit === null ||
           (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint?.wipCommit === wipCommit
           ? { status: "handed_over", wipCommit }
           : { status: "unanswered" };
       }
-      const events = result
-        ? []
-        : (
-            await store.run(function* (q) {
-              const opened: RunnerEvent[] = [];
-              for (const row of yield* runnerEventsAfterSteps(q, {
-                runId: request.runId,
-                generation: request.generation,
-                after: request.after,
-                types: ["handover", "handover_interrupted"],
-              }))
-                opened.push(yield* work.openEventSteps(q, row));
-              return opened;
-            })
-          ).filter((event) => event.type === "handover" || event.type === "handover_interrupted");
+      if (ended) return { status: "unanswered" };
+      const read = result
+        ? { opened: [] as RunnerEvent[], last: after }
+        : await store.run(function* (q) {
+            const opened: RunnerEvent[] = [];
+            let last = after;
+            for (const row of yield* runnerEventsAfterSteps(q, {
+              runId: request.runId,
+              generation: request.generation,
+              after,
+              types: ["handover", "handover_interrupted"],
+            })) {
+              opened.push(yield* work.openEventSteps(q, row));
+              last = row.sequence;
+            }
+            return { opened, last };
+          });
+      after = read.last;
+      const events = read.opened.filter(
+        (event) => event.type === "handover" || event.type === "handover_interrupted",
+      );
       const failure = events.find(
         (event): event is Extract<RunnerEvent, { type: "handover" }> =>
           event.type === "handover" && !event.handedOver,
