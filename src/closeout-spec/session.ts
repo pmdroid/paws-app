@@ -2,6 +2,8 @@ import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { anyPathMatches, pathsMatch } from "./policy/paths";
 import { loadMemoryPolicy, type TreePolicy } from "./policy/resolve";
@@ -38,6 +40,7 @@ import type {
   TestSelect,
 } from "./types";
 import {
+  broadTestSelection,
   failedTestsText,
   fittedTests,
   runTestCheck,
@@ -222,6 +225,7 @@ type Prepared =
       rules: ListedRule[];
       published: PublishedEvidence[];
       deferred: Deferred;
+      toCi: string | undefined;
       policyChanged: boolean;
     };
 
@@ -261,6 +265,7 @@ export function createCloseoutSession(
   };
   const inFlight = new Set<Promise<string>>();
   const failedOn: FailedOn = new Map();
+  let toCi: { key: string; selection: string | undefined } | undefined;
 
   const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
     const run = chain.then(work, work);
@@ -325,6 +330,11 @@ export function createCloseoutSession(
         )
       : [];
     const required = select(policy, paths);
+    if (toCi?.key !== next)
+      toCi = {
+        key: next,
+        selection: await toCiOf(workspace, policy, required, head, memory, options),
+      };
     return {
       kind: "ready",
       policy,
@@ -332,6 +342,7 @@ export function createCloseoutSession(
       rules: selectRules(policy.rules, paths),
       published,
       deferred: await deferredOf(workspace, policy, required, options.focus),
+      toCi: toCi.selection,
       policyChanged: changesPolicyInput(policy, paths),
     };
   };
@@ -434,6 +445,7 @@ export function createCloseoutSession(
             rules: selectRules(prepared.policy.rules, current.paths),
             published: [],
             deferred: await deferredOf(workspace, prepared.policy, required, options.focus),
+            toCi: toCi?.key === current.fingerprint ? toCi.selection : undefined,
             policyChanged: changesPolicyInput(prepared.policy, current.paths),
           };
         }
@@ -643,6 +655,7 @@ function reportOf(prepared: Prepared, memory: Map<string, ItemMemory>): Record<s
   const scope = prepared.policy.retry?.scope ?? null;
   const { deferred } = prepared;
   const deferredNow = (item: Listed) => {
+    if (ciNow(prepared, memory, item)) return true;
     if (!deferred?.ids.has(item.id)) return false;
     const now = statusOf(memory.get(item.id), item.kind === "setup" ? 2 : max);
     return now === "missing" || now === "stale";
@@ -695,7 +708,7 @@ function reportOf(prepared: Prepared, memory: Map<string, ItemMemory>): Record<s
         : {}),
       retry_scope: scope,
       different_model: item.differentModel,
-      ...(deferred && deferredNow(item)
+      ...(deferred && !ciNow(prepared, memory, item) && deferredNow(item)
         ? { note: `passed on ${deferred.head.slice(0, 12)}; Closeout reruns it at the end` }
         : {}),
       ...(waiting(item) ? { detail: `not run: fix ${blocker} first` } : {}),
@@ -925,6 +938,7 @@ function isDeferred(
   memory: Map<string, ItemMemory>,
   item: Listed,
 ): boolean {
+  if (ciNow(prepared, memory, item)) return true;
   if (!prepared.deferred?.ids.has(item.id)) return false;
   const now = statusOf(memory.get(item.id), maxAttempts(prepared.policy));
   return now === "missing" || now === "stale";
@@ -977,6 +991,8 @@ async function runId(
   if (statusOf(memory.get(item.id), item.kind === "setup" ? 2 : max) === "exhausted") {
     return `Check ${id} is exhausted. Stop retrying and report the blocker.`;
   }
+  if (ciNow(prepared, memory, item))
+    return `${id} does not run in this turn: its selection is ${prepared.toCi}. Paws takes it from the candidate's CI run, or runs it after the turn. You may finish.`;
   const digest = policy.digest;
   const tracked = (step: Listed, limit: number | null, stop?: Halt) =>
     once(step.id, async () => {
@@ -1223,6 +1239,63 @@ async function execute(
   const problem = result.code !== 0 ? (tests?.problem ?? "") : "";
   const parts = [failed, tests?.note, problem, failedTestsText(failedTests), result.output.trim()];
   return { ok: false, failed: true, text: parts.filter(Boolean).join("\n") };
+}
+
+function ciNow(
+  prepared: Extract<Prepared, { kind: "ready" }>,
+  memory: Map<string, ItemMemory>,
+  item: Listed,
+): boolean {
+  const max = maxAttempts(prepared.policy);
+  return item.id === "test" && prepared.toCi !== undefined && runnable(memory.get(item.id), max);
+}
+
+async function toCiOf(
+  workspace: string,
+  policy: TreePolicy,
+  required: readonly Listed[],
+  head: string,
+  memory: Map<string, ItemMemory>,
+  options: CloseoutSessionOptions,
+): Promise<string | undefined> {
+  const item = policy.items.find((entry) => entry.id === "test");
+  if (!required.some((entry) => entry.id === "test") || item?.kind !== "command") return undefined;
+  if ("supported" in item || item.ci === undefined || item.select === undefined) return undefined;
+  if (!runnable(memory.get("test"), maxAttempts(policy))) return undefined;
+  const since = options.focus?.since !== undefined && options.focus.policyDigest === policy.digest;
+  const base = since ? options.focus?.head : await comparisonBase(workspace);
+  if (base === undefined) return undefined;
+  const tree = await worktreeHead(workspace, head);
+  for (const at of tree ? [head, tree] : [head]) {
+    const test = await broadTestSelection({
+      item: { ...item, select: item.select },
+      cwd: workspace,
+      base,
+      head: at,
+      env: commandEnv({ runtimeBinPaths: options.runtimeBinPaths, basePath: options.basePath }),
+    });
+    if (test?.broad) return test.selection;
+  }
+  return undefined;
+}
+
+async function worktreeHead(workspace: string, head: string): Promise<string | undefined> {
+  const dir = await mkdtemp(join(tmpdir(), "paws-closeout-tree-"));
+  const env = { ...commandEnv(), GIT_INDEX_FILE: join(dir, "index") };
+  const out = async (args: string[]) => {
+    const ran = await git(workspace, args, env);
+    return ran.ok ? ran.stdout.toString("utf8").trim() : undefined;
+  };
+  try {
+    if ((await out(["read-tree", head])) === undefined) return undefined;
+    if ((await out(["add", "-A"])) === undefined) return undefined;
+    const tree = await out(["write-tree"]);
+    if (!tree || tree === (await out(["rev-parse", `${head}^{tree}`]))) return undefined;
+    const as = ["-c", "user.name=Paws", "-c", "user.email=paws@localhost"];
+    return await out([...as, "commit-tree", tree, "-p", head, "-m", "working tree"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 async function deferredOf(

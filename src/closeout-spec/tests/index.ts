@@ -11,7 +11,7 @@ export {
   storedTestSelection,
 } from "./format";
 export { parseJunit } from "./junit";
-export { planTestSelection, runTestCheck, type TestCheckResult, type TestExecuted } from "./run";
+export { broadTestSelection, runTestCheck, type TestCheckResult, type TestExecuted } from "./run";
 export type {
   FailedTest,
   StoredFailedTests,

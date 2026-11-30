@@ -50,7 +50,7 @@ import { withRetryLock } from "./run/lock";
 import type { CloseoutProgress } from "./run/progress";
 import { runCloseoutCommands, type CloseoutCommandPort } from "./run/run";
 import { withSince, type SinceRun } from "./since";
-import { planTestSelection } from "./tests";
+import { broadTestSelection } from "./tests";
 import {
   SPEC_VERSION,
   type CandidateIdentity,
@@ -446,8 +446,6 @@ export async function ciMappings(
   );
 }
 
-const BROAD_TEST_FILES = 120;
-
 export async function broadTestCheck(input: {
   id: string;
   repo: string;
@@ -462,17 +460,14 @@ export async function broadTestCheck(input: {
   const item = loaded.policy.items.find((entry) => entry.id === input.id);
   if (item?.kind !== "command" || "supported" in item || item.gate !== "beforePR") return none;
   if (item.ci === undefined || item.select === undefined || !input.covers(item.ci)) return none;
-  const selection = await planTestSelection({
+  const selection = await broadTestSelection({
     item: { ...item, select: item.select },
     cwd: input.repo,
     base: input.base,
     head: input.head,
     env: scrubCommandEnv(),
   });
-  if (!selection) return none;
-  if (selection.mode === "full") return { broad: true, selection: "full/0" };
-  const count = Math.max(selection.targets.length, selection.affected ?? 0);
-  return { broad: count > BROAD_TEST_FILES, selection: `selected/${count}` };
+  return selection ?? none;
 }
 
 /** Evidence requirements with `approval: human`, from the same trusted policy as Closeout. */

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -344,6 +344,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
   const gitExec = defaultGitExec();
   const client = githubClient(layout.bare, createFakeGitHub());
   const runs: FakeCiRun[] = [];
+  const results: string[] = [];
   const ciRuns = createFakeCiRuns(runs);
   const orchestrator = attachOrchestrator({
     store: db,
@@ -404,10 +405,22 @@ async function pushedCandidate(mode: Selection): Promise<void> {
               files
                 ? { ...writeOk(input.worktree, ""), path: path.join(input.worktree, "a.ts") }
                 : writeOk(input.worktree),
+              {
+                type: "terminal" as const,
+                command: "sh",
+                args: [
+                  "-c",
+                  "git add -A && git -c user.name=t -c user.email=t@t commit -qm change",
+                ],
+                cwd: input.worktree,
+              },
+              { type: "run_closeout" as const, id: "test" },
               { type: "end" as const },
             ]
           : emptyReview().steps;
       const scriptPath = path.join(layout.root, `refused-${input.purpose}-${Date.now()}.json`);
+      const result = input.purpose === "implement" ? `${scriptPath}.result` : "";
+      if (result) results.push(result);
       writeFileSync(
         scriptPath,
         JSON.stringify({
@@ -415,7 +428,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
           steps,
         }),
       );
-      return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
+      return { command: process.execPath, args: [fakeAgent, result, scriptPath], env: process.env };
     },
   });
   try {
@@ -429,8 +442,12 @@ async function pushedCandidate(mode: Selection): Promise<void> {
       },
       { timeoutMs: 120_000, what: "ENG-8 to settle" },
     );
-    const detail = JSON.stringify({ ran, journal, slotFree });
+    const turn = results.map((file) => JSON.parse(readFileSync(file, "utf8")).closeouts);
+    const detail = JSON.stringify({ ran, journal, slotFree, turn });
     expect(await stateOfPg(db, "ENG-8"), detail).toBe("merged");
+    expect(turn[0]?.[0], detail).toStartWith(
+      mode === "narrow" ? "test passed." : "test does not run in this turn",
+    );
     expect(slotFree, detail).toEqual(mode === "late" ? [false, true, false] : slotFree);
     const waits = journal.filter((line) => line.includes("waits for CI to run test"));
     expect(waits, detail).toHaveLength(pushed ? 1 : 0);
@@ -446,7 +463,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
     expect(
       ran.some((entry) => entry.startsWith("test@")),
       detail,
-    ).toBe(ci !== "passed");
+    ).toBe(ci !== "passed" && mode !== "narrow");
     expect(await ciTip(layout.bare), detail).toBe(pushed ? runs[0]!.head_sha : "");
     const skipped = journal.filter((line) => line.includes("paws-ci skipped"));
     expect(skipped, detail).toEqual(
