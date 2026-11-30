@@ -86,7 +86,7 @@ async function summarize(
     journalCaught(error, "closeout-summary.mirrorPath", null);
     return { repository, readAt: now, error: NOT_FETCHED_MESSAGE };
   }
-  const main = diskMirrorMain(path);
+  const main = await diskMirrorMain(path);
   const key = JSON.stringify([path, main.ok ? main.commit : null, policyRoot ?? null]);
   const cached = cache.get(key);
   if (cached && now >= cached.readAt && now - cached.readAt < CACHE_MS) return cached;

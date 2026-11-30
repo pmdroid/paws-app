@@ -194,8 +194,10 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     mainPolicy: null as MainPolicyUnreadable | null,
     policyHolds: [] as { id: string; repository: string; message: string }[],
     policyLoads: [] as string[],
-    mergeResultPolicy: (_worktree: string, _heads: { base: string; head: string }) =>
-      undefined as MergeResultPolicyError | undefined,
+    mergeResultPolicy: async (
+      _worktree: string,
+      _heads: { base: string; head: string },
+    ): Promise<MergeResultPolicyError | undefined> => undefined,
     ciFixAttempts: 3,
     feedbackWait: DEFAULT_PULL_FEEDBACK_WAIT as PullFeedbackWait,
     ciReads: [] as string[],

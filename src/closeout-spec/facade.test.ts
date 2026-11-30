@@ -15,8 +15,10 @@ import { waitFor } from "../../test/wait-for";
 import {
   candidatePolicyDigests,
   createGitReader,
+  diskMirrorMain,
   mainFixBudget,
   mainNarrowAfterLines,
+  mergeResultPolicyError,
 } from "./facade";
 
 const temps: string[] = [];
@@ -146,7 +148,7 @@ async function withGatedGit<T>(root: string, command: string, body: () => Promis
   const path = process.env.PATH ?? "";
   writeFileSync(
     join(bin, "git"),
-    `#!/bin/sh\nif [ "$1" = ${command} ]; then touch ${started}; while [ ! -f ${release} ]; do sleep 0.01; done; fi\nPATH="${path}" exec git "$@"\n`,
+    `#!/bin/sh\ncase " $* " in *" ${command} "*) touch ${started}; while [ ! -f ${release} ]; do sleep 0.01; done;; esac\nPATH="${path}" exec git "$@"\n`,
   );
   chmodSync(join(bin, "git"), 0o755);
   process.env.PATH = `${bin}:${path}`;
@@ -178,7 +180,52 @@ test("candidatePolicyDigests keeps the event loop running while it finds the com
   expect(digests).toMatchObject({ ok: false, main: head, commit: head });
 });
 
-test("mainFixBudget reads the policy at the local origin/main without a fetch", () => {
+test("listBlobs and readBlob keep the event loop running while git reads the policy", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-blob-read-"));
+  temps.push(root);
+  const policy = 'specVersion: "0.1"\nitems: []\n';
+  const { repo, head } = originWithPolicy(root, policy);
+  const reader = createGitReader();
+  const listed = await withGatedGit(root, "ls-tree", () =>
+    reader.listBlobs(repo, head, ".agents/closeout.yaml"),
+  );
+  expect(listed.ok && listed.blobs.map((blob) => blob.path)).toEqual([".agents/closeout.yaml"]);
+  const object = listed.ok ? (listed.blobs[0]?.object ?? "") : "";
+  rmSync(join(root, "bin"), { recursive: true });
+  rmSync(join(root, "started"));
+  rmSync(join(root, "release"));
+  const read = await withGatedGit(root, "cat-file", () => reader.readBlob(repo, object));
+  expect(read.ok && new TextDecoder().decode(read.bytes)).toBe(policy);
+});
+
+test("diskMirrorMain keeps the event loop running while it reads origin/main", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-mirror-main-"));
+  temps.push(root);
+  const { repo, head } = originWithPolicy(root, 'specVersion: "0.1"\nitems: []\n');
+  expect(await withGatedGit(root, "rev-parse", () => diskMirrorMain(repo))).toEqual({
+    ok: true,
+    commit: head,
+  });
+});
+
+test("mergeResultPolicyError keeps the event loop running while git builds the merge result", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-merge-result-"));
+  temps.push(root);
+  const { repo, head: base } = originWithPolicy(root, 'specVersion: "0.1"\nitems: []\n');
+  const run = (...args: string[]) =>
+    execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" })
+      .toString()
+      .trim();
+  writeFileSync(join(repo, ".agents", "closeout.yaml"), 'specVersion: "0.1"\nitems:\n  - id: x\n');
+  run("-c", "user.name=A", "-c", "user.email=a@b.c", "commit", "-qam", "break the policy");
+  const head = run("rev-parse", "HEAD");
+  const error = await withGatedGit(root, "merge-tree", () =>
+    mergeResultPolicyError(repo, base, head),
+  );
+  expect(error).toContain(".agents/closeout.yaml");
+});
+
+test("mainFixBudget reads the policy at the local origin/main without a fetch", async () => {
   const repo = mkdtempSync(join(tmpdir(), "paws-fix-budget-"));
   temps.push(repo);
   const run = (...args: string[]) =>
@@ -194,13 +241,13 @@ test("mainFixBudget reads the policy at the local origin/main without a fetch", 
   );
   run("add", ".");
   run("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qm", "policy");
-  expect(mainFixBudget(repo)).toBeNull();
+  expect(await mainFixBudget(repo)).toBeNull();
   run("update-ref", "refs/remotes/origin/main", run("rev-parse", "HEAD"));
-  expect(mainFixBudget(repo)).toBe(7);
-  expect(mainNarrowAfterLines(repo)).toBe(800);
+  expect(await mainFixBudget(repo)).toBe(7);
+  expect(await mainNarrowAfterLines(repo)).toBe(800);
 });
 
-test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size check off", () => {
+test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size check off", async () => {
   const policy = join(mkdtempSync(join(tmpdir(), "paws-narrow-policy-")), "policy");
   temps.push(policy);
   mkdirSync(join(policy, ".agents"), { recursive: true });
@@ -210,9 +257,9 @@ test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size 
       `specVersion: "0.1"\nretry:\n  scope: task\n${retry}items: []\n`,
     );
   write("  narrow_after_lines: 400\n");
-  expect(mainNarrowAfterLines("unused", policy)).toBe(400);
+  expect(await mainNarrowAfterLines("unused", policy)).toBe(400);
   write("  narrow_after_lines: 0\n");
-  expect(mainNarrowAfterLines("unused", policy)).toBe(0);
+  expect(await mainNarrowAfterLines("unused", policy)).toBe(0);
   write("");
-  expect(mainNarrowAfterLines("unused", policy)).toBe(800);
+  expect(await mainNarrowAfterLines("unused", policy)).toBe(800);
 });

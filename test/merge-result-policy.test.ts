@@ -37,13 +37,13 @@ describe("advanceMerge when the pull request changes the Closeout policy", () =>
     options: Parameters<typeof mergeHarnessPg>[1] = { settings: { mainMoved: "ci" } },
   ): Promise<{ h: MergeHarnessPg; item: HarnessItem }> {
     const h = (harness = await mergeHarnessPg(await tempStore(), options));
-    h.state.mergeResultPolicy = (worktree, heads) => {
-      const error = mergeResultPolicyError(worktree, heads.base, heads.head);
+    h.state.mergeResultPolicy = async (worktree, heads) => {
+      const error = await mergeResultPolicyError(worktree, heads.base, heads.head);
       return error === undefined ? undefined : { error, reference: POLICY_SCHEMA_SUMMARY };
     };
     await h.moveMain(skill("acme-review"), "# Acme review\n");
     const item = await h.addItem("ENG-1", { file: ".agents/closeout.yaml", content: reviewPolicy });
-    expect(mergeResultPolicyError(item.worktree, item.base, item.accepted)).toBeUndefined();
+    expect(await mergeResultPolicyError(item.worktree, item.base, item.accepted)).toBeUndefined();
     return { h, item };
   }
 
@@ -113,7 +113,7 @@ describe("advanceMerge when the pull request changes the Closeout policy", () =>
   test("a merge result git cannot build stops the merge instead of passing", async () => {
     const { h, item } = await policyChange();
     const blob = await h.git(item.worktree, "rev-parse", "HEAD:.agents/closeout.yaml");
-    expect(() => mergeResultPolicyError(item.worktree, item.base, blob)).toThrow(
+    await expect(mergeResultPolicyError(item.worktree, item.base, blob)).rejects.toThrow(
       "could not build the merge result",
     );
   });

@@ -10,7 +10,6 @@ import { journalCaught } from "../journal";
  */
 
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { lstatSync, statSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -49,6 +48,7 @@ import {
   changedLineRanges,
   changedLines,
   changedPaths as diffPaths,
+  DIFF_OUTPUT_BYTES,
   git,
   resolveCommit,
   spawnArgv,
@@ -247,19 +247,25 @@ function oneFetchAt<T>(repo: string, body: () => Promise<T>): Promise<T> {
 }
 
 const localGitReader: Pick<GitReader, "listBlobs" | "readBlob"> = {
-  listBlobs(repo, commit, prefix) {
-    const listed = gitSync(
+  async listBlobs(repo, commit, prefix) {
+    const listed = await git(
       repo,
       ["-c", "core.quotepath=false", "ls-tree", "-r", "-z", commit, "--", prefix],
-      GIT_TIMEOUT_MS,
+      definedEnv(process.env),
+      DIFF_OUTPUT_BYTES,
     );
     if (!listed.ok) return { ok: false, stderr: listed.stderr };
     const blobs = parseLsTree(listed.stdout);
     if (blobs === undefined) return { ok: false, stderr: "could not read the policy file" };
     return { ok: true, blobs };
   },
-  readBlob(repo, object) {
-    const read = gitSync(repo, ["cat-file", "blob", object], GIT_TIMEOUT_MS);
+  async readBlob(repo, object) {
+    const read = await git(
+      repo,
+      ["cat-file", "blob", object],
+      definedEnv(process.env),
+      DIFF_OUTPUT_BYTES,
+    );
     if (!read.ok) return { ok: false, stderr: read.stderr };
     return { ok: true, bytes: new Uint8Array(read.stdout) };
   },
@@ -315,9 +321,9 @@ export async function trustedOriginMain(
   return confirmedOriginMain({ repo, git: gitReader });
 }
 
-export function trustedMirrorMain(
+export async function trustedMirrorMain(
   repo: string,
-): { ok: true; commit: string } | { ok: false; message: string; absent?: true } {
+): Promise<{ ok: true; commit: string } | { ok: false; message: string; absent?: true }> {
   if (gitReader.mainCommit) {
     const commit = gitReader.mainCommit(repo);
     return commit ? { ok: true, commit } : { ok: false, message: `${repo} has no main read yet` };
@@ -325,15 +331,15 @@ export function trustedMirrorMain(
   return diskMirrorMain(repo);
 }
 
-export function diskMirrorMain(
+export async function diskMirrorMain(
   repo: string,
-): { ok: true; commit: string } | { ok: false; message: string; absent?: true } {
+): Promise<{ ok: true; commit: string } | { ok: false; message: string; absent?: true }> {
   if (!statSync(repo, { throwIfNoEntry: false })?.isDirectory())
     return { ok: false, message: `${repo} is not cloned`, absent: true };
-  const head = gitSync(
+  const head = await git(
     repo,
     ["rev-parse", "--verify", "--end-of-options", "refs/remotes/origin/main^{commit}"],
-    GIT_TIMEOUT_MS,
+    definedEnv(process.env),
   );
   if (!head.ok) return { ok: false, message: `${repo} has no origin/main` };
   return { ok: true, commit: head.stdout.toString("utf8").trim().toLowerCase() };
@@ -388,7 +394,7 @@ export async function policySummary(
   home?: string,
   policyRoot?: string,
 ): Promise<PolicySummary> {
-  const main = diskMirrorMain(repo);
+  const main = await diskMirrorMain(repo);
   if (!main.ok) return { ok: false, message: NOT_FETCHED_MESSAGE };
   const { commit } = main;
   const loaded = await loadPolicy({
@@ -519,11 +525,13 @@ export async function broadTestCheck(input: {
  * objects only, so a settings page can ask without a network round trip. Reviews are left out:
  * the review checkout follows the same exclusions as the checks.
  */
-export function policyCheckPaths(
+export async function policyCheckPaths(
   repo: string,
   commit: string,
-): { ok: true; checks: Array<{ id: string; paths: string[] }> } | { ok: false; message: string } {
-  const loaded = loadCommitPolicy({ repo, git: gitReader }, commit);
+): Promise<
+  { ok: true; checks: Array<{ id: string; paths: string[] }> } | { ok: false; message: string }
+> {
+  const loaded = await loadCommitPolicy({ repo, git: gitReader }, commit);
   if (!loaded.ok) return loaded;
   if (loaded.policy === null) return { ok: true, checks: [] };
   const checks = [...loaded.policy.setup, ...loaded.policy.items].flatMap((item) => {
@@ -593,20 +601,26 @@ export async function policyFixBudget(
   return loaded.policy.source === "none" ? 3 : (loaded.policy.retry?.fix_rounds_per_item ?? 3);
 }
 
-export function mainFixBudget(repo: string, policyRoot?: string): number | null {
-  const retry = mainRetry(repo, policyRoot);
+export async function mainFixBudget(repo: string, policyRoot?: string): Promise<number | null> {
+  const retry = await mainRetry(repo, policyRoot);
   return retry === null ? null : (retry?.fix_rounds_per_item ?? 3);
 }
 
 export const DEFAULT_NARROW_AFTER_LINES = 800;
 
-export function mainNarrowAfterLines(repo: string, policyRoot?: string): number | null {
-  const retry = mainRetry(repo, policyRoot);
+export async function mainNarrowAfterLines(
+  repo: string,
+  policyRoot?: string,
+): Promise<number | null> {
+  const retry = await mainRetry(repo, policyRoot);
   return retry === null ? null : (retry?.narrow_after_lines ?? DEFAULT_NARROW_AFTER_LINES);
 }
 
-function mainRetry(repo: string, policyRoot?: string): RetryPolicy | undefined | null {
-  const policy = mainPolicy(repo, policyRoot);
+async function mainRetry(
+  repo: string,
+  policyRoot?: string,
+): Promise<RetryPolicy | undefined | null> {
+  const policy = await mainPolicy(repo, policyRoot);
   return policy === null ? null : policy?.retry;
 }
 
@@ -618,11 +632,11 @@ export type RerunCommand = {
   except?: string[];
 };
 
-export function mainRerun(
+export async function mainRerun(
   repo: string,
   policyRoot?: string,
-): { digest: string; rerun?: RerunPolicy; commands: RerunCommand[] } | null {
-  const policy = mainPolicy(repo, policyRoot);
+): Promise<{ digest: string; rerun?: RerunPolicy; commands: RerunCommand[] } | null> {
+  const policy = await mainPolicy(repo, policyRoot);
   if (!policy) return null;
   return {
     digest: policy.digest,
@@ -643,21 +657,22 @@ export function mainRerun(
   };
 }
 
-function mainPolicy(
+async function mainPolicy(
   repo: string,
   policyRoot?: string,
-):
+): Promise<
   | { digest: string; retry?: RetryPolicy; rerun?: RerunPolicy; items: ResolvedRequirement[] }
   | undefined
-  | null {
+  | null
+> {
   if (policyRoot !== undefined) {
     const local = loadLocalPolicy(policyRoot);
     if (!local.ok) return null;
     return local.policy.source === "none" ? undefined : local.policy;
   }
-  const main = trustedMirrorMain(repo);
+  const main = await trustedMirrorMain(repo);
   if (!main.ok) return null;
-  const loaded = loadCommitPolicy({ repo, git: gitReader }, main.commit);
+  const loaded = await loadCommitPolicy({ repo, git: gitReader }, main.commit);
   if (!loaded.ok) return null;
   return loaded.policy ?? undefined;
 }
@@ -1264,30 +1279,35 @@ async function candidatePolicyError(
   return candidate.ok ? undefined : candidate.message;
 }
 
-export function mergeResultPolicyError(
+export async function mergeResultPolicyError(
   repo: string,
   base: string,
   head: string,
-): string | undefined {
-  const main = loadCommitPolicy({ repo, git: gitReader }, base);
-  const diff = gitSync(
+): Promise<string | undefined> {
+  const main = await loadCommitPolicy({ repo, git: gitReader }, base);
+  const diff = await git(
     repo,
     ["diff", "--name-only", "--no-renames", "-z", `${base}...${head}`, "--"],
-    GIT_TIMEOUT_MS,
+    definedEnv(process.env),
+    DIFF_OUTPUT_BYTES,
   );
   const paths = diff.ok ? splitNul(diff.stdout).flatMap((name) => utf8(name) ?? []) : undefined;
   if (main.ok && paths && !changesPolicyInput(main.policy ?? { files: [], items: [] }, paths))
     return undefined;
-  const merged = gitSync(repo, ["merge-tree", "--write-tree", base, head], GIT_TIMEOUT_MS);
-  const conflicted =
-    !merged.ok && merged.status === 1 && /^[0-9a-f]{40,64}\n/.test(merged.stdout ?? "");
-  if (conflicted) return undefined;
-  if (!merged.ok)
+  const merged = await spawnArgv(
+    ["git", "merge-tree", "--write-tree", base, head],
+    repo,
+    { ...definedEnv(process.env), GIT_TERMINAL_PROMPT: "0" },
+    GIT_TIMEOUT_MS / 1000,
+  );
+  const built = merged.started && !merged.timedOut;
+  if (built && merged.exitCode === 1 && /^[0-9a-f]{40,64}\n/.test(merged.stdout)) return undefined;
+  if (!built || merged.exitCode !== 0)
     throw new Error(
       `could not build the merge result of ${head.slice(0, 7)} into ${base.slice(0, 7)} (git merge-tree --write-tree needs git 2.38 or newer): ${merged.stderr.trim()}`,
     );
-  const tree = merged.stdout.toString("utf8").trim();
-  const loaded = loadCommitPolicy({ repo, git: gitReader }, tree);
+  const tree = merged.stdout.trim();
+  const loaded = await loadCommitPolicy({ repo, git: gitReader }, tree);
   return loaded.ok ? undefined : loaded.message;
 }
 
@@ -1598,28 +1618,6 @@ function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(
     Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
-}
-
-function gitSync(
-  repo: string,
-  args: string[],
-  timeout: number,
-):
-  | { ok: true; stdout: Buffer }
-  | { ok: false; stderr: string; status?: number | null; stdout?: string } {
-  const result = spawnSync("git", args, {
-    cwd: repo,
-    timeout,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-  });
-  if (result.error) {
-    const message = result.error instanceof Error ? result.error.message : String(result.error);
-    return { ok: false, stderr: message };
-  }
-  const stderr = result.stderr?.toString("utf8") ?? "";
-  if (result.status !== 0)
-    return { ok: false, stderr, status: result.status, stdout: result.stdout?.toString("utf8") };
-  return { ok: true, stdout: result.stdout ?? Buffer.alloc(0) };
 }
 
 function parseLsTree(bytes: Buffer): GitBlob[] | undefined {
