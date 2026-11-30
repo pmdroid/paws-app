@@ -3,8 +3,6 @@ import { type Db, type Q, type Steps } from "./db";
 import type { WorkItemRecord } from "./items";
 import { ulid } from "./ulid";
 
-const REASONS = "ci review conflict findings suggested follow_up";
-export const FIX_RECORD_REASONS = REASONS.split(" ") as readonly FixReason[];
 export type FixReason = "ci" | "review" | "conflict" | "findings" | "suggested" | "follow_up";
 
 export type FixOutcome = "fixed" | "not_fixed" | "asked" | "abandoned";

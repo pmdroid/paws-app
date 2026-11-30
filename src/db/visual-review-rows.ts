@@ -179,10 +179,6 @@ export function* markVisualReviewRowStaleSteps(q: Q, questionId: string) {
   );
 }
 
-export async function markVisualReviewRowStale(store: Db, questionId: string): Promise<void> {
-  await store.run((q) => markVisualReviewRowStaleSteps(q, questionId));
-}
-
 export function* itemVisualReviewRowsSteps(
   q: Q,
   itemId: string,
