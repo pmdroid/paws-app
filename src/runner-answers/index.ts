@@ -83,22 +83,6 @@ export function removeRunnerGitHubRead(
     rmSync(`${answers}/${runnerGitHubReadId(sequence)}`, { recursive: true, force: true });
 }
 
-export function removeRunnerAnswers(spool: RunnerSpool, executionId: string): void {
-  if (process.getuid?.() !== spool.runnerUid) throw new Error("Only the runner may remove answers");
-  try {
-    const directory = `${runnerJobDirectory(spool, executionId)}/answers`;
-    rmSync(directory, { recursive: true, force: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    journalCaught(
-      error,
-      "runner-answers.removeRunnerAnswers.runnerJobDirectory",
-      null,
-      "optional file may be absent",
-    );
-  }
-}
-
 function openAnswers(spool: RunnerSpool, executionId: string, create: boolean): number {
   const directory = `${runnerJobDirectory(spool, executionId)}/answers`;
   if (create) {
