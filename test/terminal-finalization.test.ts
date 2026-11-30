@@ -18,6 +18,7 @@ import {
   insertQueuedItem,
   insertRun,
   listOutbox,
+  markRun,
   recordConfirmedRemoteMerge,
   saveTaskMode,
   setCurrentRun,
@@ -122,6 +123,17 @@ test("a delayed failure cannot fail the run that superseded it", async () => {
   expect((await getRun(db, run.id))?.status).toBe("active");
   expect((await getRun(db, next.id))?.status).toBe("active");
   expect(await listOutbox(db, "session")).toEqual([]);
+});
+
+test("a failure in the merge queue leaves a run that already ended as ended", async () => {
+  const db = await store();
+  const { item, run } = await runningTask(db);
+  await enterMergeQueue(db, item.id, { phase: "merge_queue" });
+  await markRun(db, run.id, "ended", 2);
+  const merging = (await getWorkItem(db, item.id))!;
+  expect(await failWorkItem(db, merging, "merge_error", "The merge failed.", 3)).toBe(true);
+  expect((await getWorkItem(db, item.id))?.state).toBe("failed");
+  expect(await getRun(db, run.id)).toMatchObject({ status: "ended", updatedAt: 2 });
 });
 
 test("a delayed failure leaves a cancelled task cancelled", async () => {
