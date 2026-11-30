@@ -715,6 +715,32 @@ export function* extendJobLeaseSteps(q: Q, job: Job, now: number, leaseMs: numbe
   return (yield* updateLeasedSteps(q, job, { lockedUntil: now + leaseMs })) > 0;
 }
 
+export function* extendJobLeasesSteps(q: Q, leases: readonly Job[], now: number, leaseMs: number) {
+  if (leases.length === 0) return [];
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(job)
+      .set({ lockedUntil: now + leaseMs })
+      .where(
+        and(
+          eq(job.status, "running"),
+          or(
+            ...leases.map((lease) =>
+              and(
+                eq(job.id, lease.id),
+                eq(job.lockedBy, lease.lockedBy ?? drizzleSql`NULL`),
+                eq(job.activationId, lease.activationId),
+              ),
+            ),
+          ),
+        ),
+      )
+      .returning({ id: job.id }),
+  );
+  return rows.map((row) => row.id);
+}
+
 export function extendJobLease(
   store: Db,
   job: Job,
