@@ -1197,7 +1197,7 @@ try {
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("list", { name: "Workspace pages" })
       .getByRole("link");
-    await expect(submenu).toHaveCount(16);
+    await expect(submenu).toHaveCount(15);
     await expect(submenu.and(admin.locator('[aria-current="page"]'))).toHaveText("Agents");
     await admin.screenshot({
       path: join(out, `workspace-submenu-${width}.png`),
@@ -1410,7 +1410,6 @@ try {
       for (const [path, initial] of [
         ["github-access", { agentRead: true, mirrors: false }],
         ["closeout", { projects: { "pmdroid/paws-app": { policyRoot: "/srv/paws/policy" } } }],
-        ["linear-comments", { agents: ["app_kyoto"] }],
       ] as const) {
         let saved: unknown = initial;
         await viewer.route(`**/api/settings/${path}`, async (route) => {
@@ -1439,39 +1438,38 @@ try {
         });
       });
     }
-    for (const [name, heading] of [
-      ["repositories", "Repositories"],
-      ["linear", "Linear"],
-    ] as const) {
-      await visit(admin, width, `settings-${name}`, `/dashboard/workspace/${name}`, heading);
-      await expect(admin.locator(`#${name}-settings [role="alert"]`)).toHaveCount(0);
-      if (name === "repositories") {
-        await admin.getByLabel("Use local mirrors").check();
-        await admin.getByRole("button", { name: "Save GitHub access" }).click();
-        await expect(
-          admin.getByText("Restart Paws for Closeout policy reads to use the new mirrors setting."),
-        ).toBeVisible();
-        await expect(admin.getByRole("button", { name: "Add description" })).toHaveCount(1);
-        await expect(admin.locator("#description-0")).toHaveCount(0);
-        await admin.locator('[data-description-edit="0"]').click();
-        await admin.locator("#description-0").fill("Paws runs delegated Linear issues.");
-        await admin.getByRole("button", { name: "Save description" }).first().click();
-        await expect(admin.getByText("Written by an admin")).toBeVisible();
-      } else {
-        await admin.getByLabel("Agents", { exact: true }).fill("app_kyoto\napp_reviewer");
-        await admin.getByRole("button", { name: "Save settings", exact: true }).click();
-        await expect(admin.getByText("Settings saved.", { exact: true })).toBeVisible();
-      }
-      await admin.screenshot({ path: join(out, `settings-${name}-${width}.png`), fullPage: true });
-      await visit(
-        page,
-        width,
-        `settings-${name}-member`,
-        `/dashboard/workspace/${name}`,
-        "Your account",
-      );
-      await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
-    }
+    await visit(
+      admin,
+      width,
+      "settings-repositories",
+      "/dashboard/workspace/repositories",
+      "Repositories",
+    );
+    await expect(admin.locator('#repositories-settings [role="alert"]')).toHaveCount(0);
+    await expect(admin.getByText("Comment agents")).toHaveCount(0);
+    await admin.getByLabel("Use local mirrors").check();
+    await admin.getByRole("button", { name: "Save GitHub access" }).click();
+    await expect(
+      admin.getByText("Restart Paws for Closeout policy reads to use the new mirrors setting."),
+    ).toBeVisible();
+    await expect(admin.getByRole("button", { name: "Add description" })).toHaveCount(1);
+    await expect(admin.locator("#description-0")).toHaveCount(0);
+    await admin.locator('[data-description-edit="0"]').click();
+    await admin.locator("#description-0").fill("Paws runs delegated Linear issues.");
+    await admin.getByRole("button", { name: "Save description" }).first().click();
+    await expect(admin.getByText("Written by an admin")).toBeVisible();
+    await admin.screenshot({
+      path: join(out, `settings-repositories-${width}.png`),
+      fullPage: true,
+    });
+    await visit(
+      page,
+      width,
+      "settings-repositories-member",
+      "/dashboard/workspace/repositories",
+      "Your account",
+    );
+    await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
     const commit = "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345";
     await admin.route("**/api/settings/closeout-summary", (route) =>
       route.fulfill({
