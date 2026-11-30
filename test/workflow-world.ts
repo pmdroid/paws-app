@@ -34,7 +34,6 @@ import {
   saveCheckpoint,
   type Job,
   type Db,
-  type PgDb,
   type WorkItemRecord,
 } from "../src/db";
 import { askSteps } from "../src/loop";
@@ -88,7 +87,7 @@ const MERGING: Checkpoint = { phase: "merge_queue", baseSha: "base", wipCommit: 
 
 const { job: jobRow, question, runnerWork, workItem } = pgSchema;
 
-const orm = (db: Db) => (db as PgDb).orm;
+const orm = (db: Db) => db.orm;
 
 const itemOf = sql`${jobRow.payload}->>'itemId'`;
 

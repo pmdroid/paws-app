@@ -16,7 +16,6 @@ import {
   recordPullReview,
   type Db,
   type Job,
-  type PgDb,
 } from "../db";
 import { githubDeliveryRows, seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -102,7 +101,7 @@ async function setup() {
   return { db, close, delivery };
 }
 
-const exec = (db: Db, statement: string) => (db as PgDb).orm.execute(sql.raw(statement));
+const exec = (db: Db, statement: string) => db.orm.execute(sql.raw(statement));
 
 async function failAt(db: Db, message: string, point: string) {
   const [on, when] = point.split(" WHEN ");

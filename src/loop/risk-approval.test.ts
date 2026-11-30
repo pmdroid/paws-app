@@ -31,7 +31,6 @@ import {
   listCloseoutProgress,
   saveCheckpoint,
   type Db,
-  type PgDb,
 } from "../db";
 import { findOpenQuestion, LINK_ASK_REMINDER_MS } from "../questions";
 import { saveSchedulingContextSteps } from "../scheduler";
@@ -179,7 +178,7 @@ async function held(head = heads.s, base = heads.base) {
   return { db, close, itemId: item.id };
 }
 
-const exec = (db: Db, statement: ReturnType<typeof sql>) => (db as PgDb).orm.execute(statement);
+const exec = (db: Db, statement: ReturnType<typeof sql>) => db.orm.execute(statement);
 
 function rowsOf<T>(result: unknown): T[] {
   return (Array.isArray(result) ? result : (result as { rows: T[] }).rows) as T[];

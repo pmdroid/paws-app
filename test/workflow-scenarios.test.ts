@@ -30,7 +30,7 @@ import {
   bindWorkItemRepository,
   pgSchema,
   type Job,
-  type PgDb,
+  type Db,
 } from "../src/db";
 import { acceptGitHubDelivery, worktreeBranch } from "../src/loop";
 import { mergeAcceptedWork } from "../src/loop/accepted-work";
@@ -86,7 +86,7 @@ describe("combined recovery scenarios", () => {
       const resume = (await liveExecution(w, id)).find((job) => job.status === "pending")!;
       expect(resume.payload).toMatchObject({ reason: "process_restart", handoff: "first failure" });
 
-      await (w.db as PgDb).orm
+      await w.db.orm
         .update(pgSchema.job)
         .set({ status: "done", finishedAt: w.now })
         .where(eq(pgSchema.job.id, resume.id));
@@ -364,7 +364,7 @@ async function runnerWorld() {
     tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(w.db, "org", w.now)),
     now: w.now,
   });
-  const { orm } = w.db as PgDb;
+  const { orm } = w.db;
   await orm.insert(pgSchema.runner).values({
     id: "box",
     workspaceId: workspace.id,

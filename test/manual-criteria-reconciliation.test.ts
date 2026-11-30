@@ -15,7 +15,6 @@ import {
   listJobs,
   recordLinearInstallation,
   type Db,
-  type PgDb,
 } from "../src/db";
 import { createItemReconciler, intakeDelegatedIssue } from "../src/intake";
 import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
@@ -33,7 +32,7 @@ import { seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
-const execute = (db: Db, query: SQL) => (db as PgDb).orm.execute(query);
+const execute = (db: Db, query: SQL) => db.orm.execute(query);
 
 const jobsFor = async (db: Db, itemId: string, queue?: string) =>
   (await listJobs(db)).filter(

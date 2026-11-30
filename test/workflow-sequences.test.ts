@@ -7,7 +7,7 @@ import {
   completeJob,
   getWorkItem,
   pgSchema,
-  type PgDb,
+  type Db,
 } from "../src/db";
 import { questionEffects } from "../src/loop";
 import { answerPg } from "./questions";
@@ -176,7 +176,7 @@ async function apply(w: World, sequence: Sequence, action: Action): Promise<void
     case "reconnect": {
       const item = (await getWorkItem(w.db, id(action.item)))!;
       const { runnerWork } = pgSchema;
-      const [open] = await (w.db as PgDb).orm
+      const [open] = await w.db.orm
         .select({ generation: runnerWork.generation })
         .from(runnerWork)
         .where(and(eq(runnerWork.runId, item.currentRunId ?? ""), isNull(runnerWork.endedAt)));

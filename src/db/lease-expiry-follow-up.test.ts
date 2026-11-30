@@ -20,7 +20,6 @@ import {
   saveCheckpoint,
   setCurrentRun,
   type Db,
-  type PgDb,
 } from "./index";
 import { seed, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -289,7 +288,7 @@ describe("follow-up after an expired runner lease", () => {
 
   test("state, cleanup and the follow-up commit together", async () => {
     const { db, run } = await leased();
-    const exec = (statement: string) => (db as PgDb).orm.execute(sql.raw(statement));
+    const exec = (statement: string) => db.orm.execute(sql.raw(statement));
     await exec("SET session_replication_role = origin");
     await exec(
       "CREATE FUNCTION fail_follow_up() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'follow-up refused'; END $$ LANGUAGE plpgsql",

@@ -31,7 +31,7 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { PG_MIGRATIONS_FOLDER } from "./migrate";
 import * as pgSchema from "./schema-pg";
 import { refuseOlderDatabase } from "./db-check";
-import { postgresDb, type PgDb } from "./db";
+import { postgresDb, type Db } from "./db";
 
 let runtimeOptions: ReturnType<typeof pgliteOptions> | undefined;
 
@@ -152,7 +152,7 @@ export async function openPglite(dir: string): Promise<PgliteDb> {
   return db;
 }
 
-export type PawsStore = { store: PgDb; close(): Promise<void> };
+export type PawsStore = { store: Db; close(): Promise<void> };
 
 export async function openPawsStore(input: {
   url: string | null;
