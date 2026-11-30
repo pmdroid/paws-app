@@ -234,7 +234,7 @@ export async function changedLines(
     .filter((line) => line.length > 0)
     .reduce((total, line) => {
       const [added, removed] = line.split("\t");
-      return total + (Number(added) || 1) + (Number(removed) || 0);
+      return total + (added === "0" ? 0 : Number(added) || 1) + (Number(removed) || 0);
     }, 0);
 }
 
@@ -355,7 +355,13 @@ export function spawnArgv(
 
     child.once("error", (error) => {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "EACCES" || code === "EPERM" || code === "ENOTDIR") {
+      if (
+        child.pid === undefined ||
+        code === "ENOENT" ||
+        code === "EACCES" ||
+        code === "EPERM" ||
+        code === "ENOTDIR"
+      ) {
         child.stdout?.destroy();
         child.stderr?.destroy();
         finish(notStarted(errorText(error)));
@@ -416,7 +422,7 @@ function collectText(
   onText: (text: string, truncated: boolean) => void,
 ): Promise<{ text: string; bytes: Buffer; truncated: boolean }> {
   return new Promise((resolve) => {
-    if (stream === null) {
+    if (!stream) {
       resolve({ text: "", bytes: Buffer.alloc(0), truncated: false });
       return;
     }
@@ -482,7 +488,7 @@ function collect(
   cap: number,
 ): Promise<{ text: string; bytes: Buffer; truncated: boolean }> {
   return new Promise((resolve) => {
-    if (stream === null) {
+    if (!stream) {
       resolve({ text: "", bytes: Buffer.alloc(0), truncated: false });
       return;
     }
