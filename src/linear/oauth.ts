@@ -4,7 +4,6 @@ import {
   clearCredentialRefreshSteps,
   importCredentialFile,
   readCredentialSteps,
-  rearmCredentialRefreshSteps,
   refreshCredential,
   writeCredentialSteps,
 } from "../credentials";
@@ -139,7 +138,6 @@ export async function createLinearAuth(options: {
   };
   let pending: Promise<string> | null = null;
   let held: StoredLinearToken | null = null;
-  let unsaved: { from: StoredLinearToken; to: StoredLinearToken } | null = null;
   const fresh = (token: StoredLinearToken | null) =>
     token !== null && token.expiresAtMs - REFRESH_SKEW_MS > now();
 
@@ -157,80 +155,39 @@ export async function createLinearAuth(options: {
     if ((await readToken())?.refreshToken == null) {
       throw new LinearReconnectError("Linear access token expired and no refresh token is stored");
     }
-    let rotated = false;
-    let refused: unknown = null;
     let transient: unknown = null;
     const rotate = async (
       token: StoredLinearToken,
       signal: AbortSignal,
     ): Promise<StoredLinearToken> => {
-      rotated = true;
-      try {
-        await assertAuthorized();
-        if (
-          unsaved !== null &&
-          unsaved.from.accessToken === token.accessToken &&
-          unsaved.from.refreshToken === token.refreshToken
-        )
-          return unsaved.to;
-        const { clientId, clientSecret } = (await options.client?.()) ?? options;
-        const saved = await refreshLinearToken({
-          refreshToken: token.refreshToken!,
-          clientId,
-          clientSecret,
-          fetch: (url, init) => fetchImpl(url, { ...init, signal }),
-          now: now(),
-        });
-        await assertAuthorized();
-        if (saved.refreshToken === null)
-          throw new Error("Linear refresh response has no refresh token");
-        unsaved = { from: token, to: saved };
-        return saved;
-      } catch (error) {
+      await assertAuthorized();
+      const { clientId, clientSecret } = (await options.client?.()) ?? options;
+      const saved = await refreshLinearToken({
+        refreshToken: token.refreshToken!,
+        clientId,
+        clientSecret,
+        fetch: (url, init) => fetchImpl(url, { ...init, signal }),
+        now: now(),
+      }).catch((error: unknown) => {
         if (isTransient(error)) transient = error;
-        else refused = error;
-        throw error;
-      }
-    };
-    let failed: unknown = null;
-    const noted = <T>(work: Promise<T>) =>
-      work.catch((error: unknown) => {
-        failed ??= error;
         throw error;
       });
-    const tracked: Db = {
-      orm: db.orm,
-      run: (body) => noted(db.run(body)),
-      transaction: (body) => noted(db.transaction(body)),
+      await assertAuthorized();
+      if (saved.refreshToken === null)
+        throw new Error("Linear refresh response has no refresh token");
+      return saved;
     };
-    const attempt = () =>
-      refreshCredential({
-        db: tracked,
-        identity: "linear",
-        read: (q) => readStoredTokenSteps(q, secretsDir),
-        write: (q, token) => writeStoredTokenSteps(q, secretsDir, token),
-        refresh: rotate,
-      });
-    const unrefreshable = () =>
-      readToken().then(
-        (token) => token?.refreshToken == null,
-        (error: unknown) => !isTransient(error),
-      );
-    const saved = await attempt()
-      .catch(async (error: unknown) => {
-        const current = await readToken();
-        if (rotated || current?.refreshToken == null) throw error;
-        const refreshToken = current.refreshToken;
-        await db.run((q) => rearmCredentialRefreshSteps(q, "linear", refreshToken));
-        return attempt();
-      })
-      .catch(async (error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        if (refused !== null || (await unrefreshable()))
-          throw new LinearReconnectError(message, { cause: error });
-        throw new Error(message, { cause: transient ?? failed ?? error });
-      });
-    unsaved = null;
+    const saved = await refreshCredential({
+      db,
+      identity: "linear",
+      read: (q) => readStoredTokenSteps(q, secretsDir),
+      write: (q, token) => writeStoredTokenSteps(q, secretsDir, token),
+      refresh: rotate,
+    }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      if (transient !== null) throw new Error(message, { cause: transient });
+      throw new LinearReconnectError(message, { cause: error });
+    });
     await assertAuthorized();
     held = saved;
     return saved.accessToken;

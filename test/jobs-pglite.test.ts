@@ -203,36 +203,6 @@ describePglite((open) => {
       }));
   }
 
-  test("re-arming a finished job leaves it alone when another worker claims it first", async () =>
-    withDb(open, async (db) => {
-      const job = { queue: "oauth.refresh.x", jobKey: "oauth.refresh.x", now: 0 };
-      const { id } = await db.transaction((q) => reenqueueJobSteps(q, job));
-      const first = (await claim(db, 0, [job.queue]))!;
-      expect(await db.run((q) => completeJobSteps(q, first, 1))).toBe(true);
-      let raced = false;
-      const result = await db.transaction(function* (q) {
-        const racing = {
-          ...q,
-          *one<R>(query: PromiseLike<R[]>) {
-            const row = yield* q.one(query);
-            if (!raced) {
-              raced = true;
-              yield* q.exec(
-                q.orm
-                  .update(q.t.job)
-                  .set({ status: "running", lockedBy: "other", lockedUntil: 10_000 })
-                  .where(eq(q.t.job.id, id)),
-              );
-            }
-            return row;
-          },
-        };
-        return yield* reenqueueJobSteps(racing, { ...job, now: 2 });
-      });
-      expect(result).toEqual({ id, pending: false, armed: false });
-      expect(await getJob(db, id)).toMatchObject({ status: "running", lockedBy: "other" });
-    }));
-
   test("blocked due starts do not hide delayed wakeups", async () =>
     withDb(open, async (db) => {
       await enqueue(db, { queue: "item.start", payload: { itemId: "blocked" }, now: 0 });
