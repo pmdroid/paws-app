@@ -331,10 +331,6 @@ export function* activeRunnerIdsSteps(q: Q, now: number) {
   return rows.map((row) => row.id);
 }
 
-export async function activeRunnerIds(store: Db, now: number): Promise<string[]> {
-  return store.run((q) => activeRunnerIdsSteps(q, now));
-}
-
 export function* slotWaitRunnersSteps(
   q: Q,
   runId: string,
@@ -603,13 +599,6 @@ export function* setRunnerConcurrencySteps(q: Q, input: RunnerConcurrencyInput) 
   });
 }
 
-export async function setRunnerConcurrency(
-  store: Db,
-  input: RunnerConcurrencyInput,
-): Promise<void> {
-  await store.transaction((q) => setRunnerConcurrencySteps(q, input));
-}
-
 /** A runner slot the scheduler reserved for an item resuming on its pinned runner. */
 export type PinnedSlot = { runnerId: string; order: number };
 
@@ -656,13 +645,6 @@ export function* savePinnedSlotsSteps(q: Q, slots: ReadonlyMap<number, PinnedSlo
         ),
     );
   }
-}
-
-export async function savePinnedSlots(
-  store: Db,
-  slots: ReadonlyMap<number, PinnedSlot>,
-): Promise<void> {
-  await store.run((q) => savePinnedSlotsSteps(q, slots));
 }
 
 /** Releases the item's reservation once its run is placed. */
@@ -768,10 +750,6 @@ export function* runTeardownOwnerSteps(q: Q, runId: string) {
       .where(and(eq(w.runId, runId), teardownUnresolved)),
   );
   return row?.runnerId ?? null;
-}
-
-export async function runTeardownOwner(store: Db, runId: string): Promise<string | null> {
-  return store.run((q) => runTeardownOwnerSteps(q, runId));
 }
 
 /** The conversation slots a runner offers. */
@@ -906,19 +884,6 @@ export function* runnerHelperAcknowledgedSteps(q: Q, id: string) {
   return row?.acknowledgedAt != null;
 }
 
-export async function openSessionHelper(
-  store: Db,
-  sessionId: string,
-  generation: number,
-  now: number,
-) {
-  return store.run((q) => openSessionHelperSteps(q, sessionId, generation, now));
-}
-
-export async function runnerHelperAcknowledged(store: Db, id: string): Promise<boolean> {
-  return store.run((q) => runnerHelperAcknowledgedSteps(q, id));
-}
-
 /** Foreground session helpers fence unfinished maintenance work before taking its slot.
  * The runner renews helper authority before continuing, so the old turn is stopped before the next helper starts. */
 export function* yieldFindingGroupHelpersSteps(q: Q, runnerId: string, now: number) {
@@ -974,14 +939,6 @@ export function* yieldFindingGroupHelpersSteps(q: Q, runnerId: string, now: numb
   }
 }
 
-export async function yieldFindingGroupHelpers(
-  store: Db,
-  runnerId: string,
-  now: number,
-): Promise<void> {
-  await store.transaction((q) => yieldFindingGroupHelpersSteps(q, runnerId, now));
-}
-
 export function* runnerConversationLaneSteps(
   q: Q,
   runnerId: string,
@@ -991,14 +948,6 @@ export function* runnerConversationLaneSteps(
   return (yield* runnerHelperAvailabilitySteps(q, runnerId, now, true, true)).available
     ? "free"
     : "full";
-}
-
-export async function runnerConversationLane(
-  store: Db,
-  runnerId: string,
-  now: number,
-): Promise<"closed" | "full" | "free"> {
-  return store.run((q) => runnerConversationLaneSteps(q, runnerId, now));
 }
 
 export function* unfinishedConversationHelpersSteps(q: Q) {
@@ -1015,10 +964,6 @@ export function* unfinishedConversationHelpersSteps(q: Q) {
       .from(runnerHelper)
       .where(and(eq(runnerHelper.purpose, "conversation"), isNull(runnerHelper.endedAt))),
   );
-}
-
-export async function unfinishedConversationHelpers(store: Db) {
-  return store.run((q) => unfinishedConversationHelpersSteps(q));
 }
 
 export function* conversationsInUseSteps(

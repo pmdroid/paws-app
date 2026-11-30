@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 
 type RepositoryCommandSettlement =
   | { state: "pending" | "delivered" }
@@ -38,14 +38,6 @@ export function* repositoryCommandSettlementSteps(
   return { state: "expired" };
 }
 
-export async function repositoryCommandSettlement(
-  store: Db,
-  id: string,
-  at: number,
-): Promise<RepositoryCommandSettlement | null> {
-  return store.run((q) => repositoryCommandSettlementSteps(q, id, at));
-}
-
 export type RepositoryCommandRow = {
   id: string;
   runnerId: string;
@@ -77,13 +69,6 @@ export function* repositoryCommandRowSteps(q: Q, id: string): Steps<RepositoryCo
   return (row as RepositoryCommandRow | undefined) ?? null;
 }
 
-export async function repositoryCommandRow(
-  store: Db,
-  id: string,
-): Promise<RepositoryCommandRow | null> {
-  return store.run((q) => repositoryCommandRowSteps(q, id));
-}
-
 /** Expires every open command whose deadline has passed and returns their ids. */
 export function* expireDueRepositoryCommandsSteps(q: Q, at: number): Steps<string[]> {
   const command = q.t.runnerRepositoryCommand;
@@ -95,10 +80,6 @@ export function* expireDueRepositoryCommandsSteps(q: Q, at: number): Steps<strin
       .returning({ id: command.id }),
   );
   return rows.map((row) => row.id);
-}
-
-export async function expireDueRepositoryCommands(store: Db, at: number): Promise<string[]> {
-  return store.run((q) => expireDueRepositoryCommandsSteps(q, at));
 }
 
 /** At a command's deadline: an open command expires, and any command loses its grant. */
@@ -117,10 +98,6 @@ export function* expireRepositoryCommandSteps(q: Q, id: string): Steps<string | 
   return row?.state ?? null;
 }
 
-export async function expireRepositoryCommand(store: Db, id: string): Promise<string | null> {
-  return store.run((q) => expireRepositoryCommandSteps(q, id));
-}
-
 /** Expires the command if it is still open, and says whether it was. */
 export function* cancelOpenRepositoryCommandSteps(q: Q, id: string): Steps<boolean> {
   const command = q.t.runnerRepositoryCommand;
@@ -134,10 +111,6 @@ export function* cancelOpenRepositoryCommandSteps(q: Q, id: string): Steps<boole
   return rows.length > 0;
 }
 
-export async function cancelOpenRepositoryCommand(store: Db, id: string): Promise<boolean> {
-  return store.run((q) => cancelOpenRepositoryCommandSteps(q, id));
-}
-
 type NewRepositoryCommand = {
   id: string;
   runnerId: string;
@@ -149,10 +122,6 @@ type NewRepositoryCommand = {
 
 export function* insertRepositoryCommandSteps(q: Q, row: NewRepositoryCommand) {
   yield* q.exec(q.orm.insert(q.t.runnerRepositoryCommand).values({ ...row, state: "pending" }));
-}
-
-export async function insertRepositoryCommand(store: Db, row: NewRepositoryCommand): Promise<void> {
-  await store.run((q) => insertRepositoryCommandSteps(q, row));
 }
 
 export function* pendingRepositoryCommandsSteps(
@@ -178,28 +147,11 @@ export function* pendingRepositoryCommandsSteps(
   );
 }
 
-export async function pendingRepositoryCommands(
-  store: Db,
-  runnerId: string,
-  at: number,
-  limit: number,
-): Promise<{ id: string; payload: string }[]> {
-  return store.run((q) => pendingRepositoryCommandsSteps(q, runnerId, at, limit));
-}
-
 export function* markRepositoryCommandDeliveredSteps(q: Q, id: string, at: number) {
   const command = q.t.runnerRepositoryCommand;
   yield* q.exec(
     q.orm.update(command).set({ state: "delivered", deliveredAt: at }).where(eq(command.id, id)),
   );
-}
-
-export async function markRepositoryCommandDelivered(
-  store: Db,
-  id: string,
-  at: number,
-): Promise<void> {
-  await store.run((q) => markRepositoryCommandDeliveredSteps(q, id, at));
 }
 
 export function* setRepositoryCommandGrantSteps(
@@ -212,15 +164,6 @@ export function* setRepositoryCommandGrantSteps(
   yield* q.exec(q.orm.update(command).set({ grantHash, grantExpiresAt }).where(eq(command.id, id)));
 }
 
-export async function setRepositoryCommandGrant(
-  store: Db,
-  id: string,
-  grantHash: string,
-  grantExpiresAt: number,
-): Promise<void> {
-  await store.run((q) => setRepositoryCommandGrantSteps(q, id, grantHash, grantExpiresAt));
-}
-
 export function* completeRepositoryCommandSteps(q: Q, id: string, result: string, at: number) {
   const command = q.t.runnerRepositoryCommand;
   yield* q.exec(
@@ -229,15 +172,6 @@ export function* completeRepositoryCommandSteps(q: Q, id: string, result: string
       .set({ state: "done", result, doneAt: at, grantHash: null })
       .where(eq(command.id, id)),
   );
-}
-
-export async function completeRepositoryCommand(
-  store: Db,
-  id: string,
-  result: string,
-  at: number,
-): Promise<void> {
-  await store.run((q) => completeRepositoryCommandSteps(q, id, result, at));
 }
 
 /** Whether the command belongs to this runner and has left the pending state. */
@@ -254,12 +188,4 @@ export function* repositoryCommandReachedRunnerSteps(
       .where(and(eq(command.id, id), eq(command.runnerId, runnerId), ne(command.state, "pending"))),
   );
   return row !== undefined;
-}
-
-export async function repositoryCommandReachedRunner(
-  store: Db,
-  id: string,
-  runnerId: string,
-): Promise<boolean> {
-  return store.run((q) => repositoryCommandReachedRunnerSteps(q, id, runnerId));
 }

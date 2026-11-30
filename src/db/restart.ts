@@ -171,14 +171,6 @@ export function* restartsSinceHumanTurnSteps(q: Q, itemId: string, prefix: strin
   return row!.count;
 }
 
-export async function restartsSinceHumanTurn(
-  store: Db,
-  itemId: string,
-  prefix: string,
-): Promise<number> {
-  return store.run((q) => restartsSinceHumanTurnSteps(q, itemId, prefix));
-}
-
 /** Latest human retry window, ordered by activation rather than reusable row id. */
 export async function latestHumanTurn(store: Db, itemId: string): Promise<number> {
   return store.run((q) => latestHumanTurnSteps(q, itemId));

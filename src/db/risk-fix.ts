@@ -93,11 +93,6 @@ export function* latestRiskFixesSteps(q: Q, itemIds: readonly string[]) {
   return latest;
 }
 
-/** The most recently recorded fix of the item. */
-export async function latestRiskFix(store: Db, itemId: string): Promise<RiskFix | null> {
-  return store.run((q) => latestRiskFixSteps(q, itemId));
-}
-
 function fromRow(q: Q, row: Row): RiskFix {
   return {
     itemId: row.itemId,

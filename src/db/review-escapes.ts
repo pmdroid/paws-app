@@ -120,10 +120,6 @@ export function* openReviewEscapesSteps(q: Q, itemId: string): Steps<ReviewEscap
   return rows.map((row) => mapRow(q, row));
 }
 
-export async function openReviewEscapes(store: Db, itemId: string): Promise<ReviewEscapeRecord[]> {
-  return store.run((q) => openReviewEscapesSteps(q, itemId));
-}
-
 type ReviewEscapeSettlement = {
   fixHead: string;
   files: readonly string[];
