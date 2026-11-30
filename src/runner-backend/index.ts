@@ -2992,6 +2992,7 @@ export function createRemoteAgentRunner(options: {
           );
         } finally {
           if (runId) readers.delete(runId);
+          toldLost.delete(itemId);
         }
       };
     },

@@ -55,6 +55,7 @@ type Fault =
   | "preparation-usage-limit"
   | "linear-503"
   | "restarted"
+  | "restarted-again"
   | "silent-live"
   | "silent-unconfirmed"
   | "silent-hung"
@@ -122,6 +123,19 @@ test("a run whose runner restarted without it is lost on the next heartbeat and 
     result.detail,
   ).toEqual([RUN_LOST]);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
+}, 60_000);
+
+test("a retry whose runner restarts again after failover gave up says the runner lost the run again", async () => {
+  const result = await runRemoteFault("restarted-again");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.retries, result.detail).toEqual([1]);
+  expect(result.faultedAttempts, result.detail).toBe(4);
+  expect(
+    result.thoughts.filter((body) => body.includes(RUN_LOST)),
+    result.detail,
+  ).toEqual([RUN_LOST, RUN_LOST]);
+  expect(result.runs, result.detail).toEqual(["implement:lost", "implement:ended"]);
 }, 60_000);
 
 test("a silent run that the runner still reports as live is not recovered", async () => {
@@ -443,7 +457,11 @@ async function runRemoteFault(fault: Fault) {
   };
   // The work this fake runner names in its heartbeat, for faults where the runner reports it.
   const reporting =
-    fault === "restarted" || fault === "silent-live" || fault === "below-minimum-expired" || hung;
+    fault === "restarted" ||
+    fault === "restarted-again" ||
+    fault === "silent-live" ||
+    fault === "below-minimum-expired" ||
+    hung;
   const live = new Map<
     string,
     {
@@ -853,7 +871,10 @@ async function runRemoteFault(fault: Fault) {
           );
           continue;
         }
-        if (fault === "restarted" && runner.faulty) {
+        if (
+          (fault === "restarted" && runner.faulty) ||
+          (fault === "restarted-again" && runner.faultedAttempts < 4)
+        ) {
           // The runner ran the command for a while, then restarted and came back without it.
           runner.faultedAttempts++;
           runner.faulty = false;
