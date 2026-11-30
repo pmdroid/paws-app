@@ -670,13 +670,6 @@ export type ImprovementCriterion = {
   at: number;
 };
 
-export async function listImprovementCriteria(
-  store: Db,
-  improvementId: string,
-): Promise<ImprovementCriterion[]> {
-  return store.run((q) => listImprovementCriteriaSteps(q, improvementId));
-}
-
 export function* listImprovementCriteriaSteps(q: Q, improvementId: string) {
   const { improvementCriterion } = q.t;
   return yield* q.all(

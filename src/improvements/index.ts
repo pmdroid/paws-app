@@ -1,15 +1,8 @@
 export { dailyFindingKey, ingestDailyFindings, type DailyIngestResult } from "./daily";
-export {
-  inboxCounts,
-  listInboxItemsSteps,
-  type ImprovementAccess,
-  type InboxCounts,
-  type InboxItem,
-} from "./inbox";
+export { type InboxCounts, type InboxItem } from "./inbox";
 export {
   createFakeIssueLookup,
   decideInboxItem,
-  improvementDetail,
   listImprovementPage,
   memberRepositoriesSteps,
   retryInboxDelivery,
