@@ -26,7 +26,7 @@ import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const basis = expect.any(String);
-const chosenAt = expect.any(Number);
+const profilesAt = expect.any(Number);
 
 const oldProfiles = {
   implementer: { agent: "claude", model: "old" },
@@ -58,7 +58,7 @@ type StoredProfile = {
   profileLabels?: unknown;
   settingsSwitch?: unknown;
   basis?: unknown;
-  chosenAt?: unknown;
+  profilesAt?: unknown;
   candidate?: unknown;
 };
 
@@ -249,7 +249,7 @@ test("a retry resolves profiles from Settings, not the previous run's snapshot",
   const next = await internals.ensureRun((await getWorkItem(f.db, failed.item.id))!);
   expect(next.id).not.toBe(failed.run.id);
   expect((await getWorkItem(f.db, failed.item.id))!.currentRunId).toBe(next.id);
-  expect(await internals.readProfileSnapshot(next.id)).toEqual({ profiles, basis, chosenAt });
+  expect(await internals.readProfileSnapshot(next.id)).toEqual({ profiles, basis, profilesAt });
   // Reading the failed run's legacy file stored it, so another instance reads the same profile.
   expect(await f.db.run((q) => getRunProfileSteps(q, failed.run.id))).toEqual({
     profiles: oldProfiles,
@@ -267,7 +267,7 @@ test("a pending agent switch announcement carries to a retry's new run", async (
       profiles?: unknown;
       settingsSwitch?: unknown;
       basis?: unknown;
-      chosenAt?: unknown;
+      profilesAt?: unknown;
     } | null>;
   };
   const pending = (await internals.readProfileSnapshot(waiting.run.id))!.settingsSwitch;
@@ -279,7 +279,7 @@ test("a pending agent switch announcement carries to a retry's new run", async (
     profiles,
     settingsSwitch: pending,
     basis,
-    chosenAt,
+    profilesAt,
   });
   // Settings moved back to the original agent: there is no switch left to announce.
   await writeAgentSettings(f.root, { defaults: oldProfiles });
@@ -288,7 +288,7 @@ test("a pending agent switch announcement carries to a retry's new run", async (
   expect(await internals.readProfileSnapshot(back.id)).toEqual({
     profiles: oldProfiles,
     basis,
-    chosenAt,
+    profilesAt,
   });
 });
 
@@ -303,6 +303,7 @@ test("model-only changes preserve candidate and do not announce an agent switch"
     profiles: { ...oldProfiles, implementer: { agent: "claude", model: "new" } },
     candidate: waiting.candidate,
     basis,
+    profilesAt,
   });
 });
 

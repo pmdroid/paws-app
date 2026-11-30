@@ -9419,7 +9419,7 @@ export class Orchestrator {
       defaultRoles,
       settingsSwitch,
       basis: this.agentSettingsKey(),
-      chosenAt: this.now(),
+      profilesAt: this.now(),
     });
     await this.store.run((q) => setCurrentRunSteps(q, item.id, run.id));
     return run;
@@ -9488,7 +9488,11 @@ export class Orchestrator {
       resolved = resolveAgentProfiles(config, saved.profileLabels);
     }
     const problems = resolved.labelProblems ?? [];
-    if (answered || problems.length > 0) saved.profiles = withoutLabelProblems(resolved);
+    if (answered || problems.length > 0) {
+      saved.profiles = withoutLabelProblems(resolved);
+      saved.basis = this.agentSettingsKey();
+      saved.profilesAt = this.now();
+    }
     if (problems.length > 0) {
       const body = profileLabelQuestion(
         problems,
@@ -12096,7 +12100,7 @@ export class Orchestrator {
     const changedAt = this.settingsChangedAt;
     return this.applyAgentSettingsToWaiting(
       (saved) =>
-        saved.basis === key || (changedAt !== undefined && (saved.chosenAt ?? 0) <= changedAt),
+        saved.basis === key || (changedAt !== undefined && (saved.profilesAt ?? 0) <= changedAt),
     );
   }
 
@@ -12119,7 +12123,13 @@ export class Orchestrator {
         previousAgent !== profiles.implementer.agent
           ? { id: randomUUID(), previousAgent }
           : undefined;
-      await this.saveProfileSnapshot(run.id, { ...saved, profiles, settingsSwitch, basis });
+      await this.saveProfileSnapshot(run.id, {
+        ...saved,
+        profiles,
+        settingsSwitch,
+        basis,
+        profilesAt: now,
+      });
       changedRuns += 1;
       const reviewers = (entry: AgentProfiles) => [entry.reviewer, entry.reviewerFallback];
       if (!Bun.deepEquals(reviewers(saved.profiles), reviewers(profiles)))
@@ -12172,7 +12182,7 @@ export class Orchestrator {
     if (saved) return saved.profiles;
     const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
     const now = this.now();
-    const snapshot: ProfileSnapshot = { profiles, basis: this.agentSettingsKey(), chosenAt: now };
+    const snapshot: ProfileSnapshot = { profiles, basis: this.agentSettingsKey(), profilesAt: now };
     const kept = await this.store.run(function* (q) {
       yield* insertRunProfileIfMissingSteps(q, runId, snapshot, now);
       return (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
@@ -13463,7 +13473,7 @@ type ProfileSnapshot = {
   candidate?: AgentIdentity;
   settingsSwitch?: { id: string; previousAgent: AgentProfile["agent"] };
   basis?: string | null;
-  chosenAt?: number;
+  profilesAt?: number;
 };
 
 const USE_THE_DEFAULT = "Use the default";

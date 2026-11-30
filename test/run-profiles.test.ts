@@ -72,6 +72,7 @@ type Internals = {
   profileSnapshot(runId: string): Promise<unknown>;
   candidateFor(runId: string): Promise<unknown>;
   reconcileWaitingProfiles(): Promise<number>;
+  applyAgentSettingsToWaiting(): Promise<number>;
 };
 
 function worker(db: Db, root: string, now = 1000): Internals {
@@ -125,6 +126,28 @@ test("after a local settings change, later reconciliations keep runs another wor
   );
   expect(await a.reconcileWaitingProfiles()).toBe(0);
   expect(await a.profileSnapshot(run.id)).toEqual(changed);
+});
+
+test("an earlier local settings change never replaces profiles another worker decided later", async () => {
+  const db = await store();
+  const [one, two] = [home(), home()];
+  await writeAgentSettings(one, { defaults: first });
+  await writeAgentSettings(two, { defaults: changed });
+  const a = worker(db, one);
+  const chosen = await insertQueuedItem(db, { id: "item-1", now: 1000 });
+  const run = await a.ensureRun((await getWorkItem(db, chosen.id))!);
+  const legacy = await runFor(db, "item-2");
+  await db.run((q) => insertRunProfileIfMissingSteps(q, legacy.id, { profiles: first }, 1000));
+  for (const id of [chosen.id, legacy.itemId])
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, id)),
+    );
+  const edited = { ...first, implementer: { agent: "claude", model: "edited" } } as const;
+  await writeAgentSettings(one, { defaults: edited });
+  expect(await a.reconcileWaitingProfiles()).toBe(2);
+  expect(await worker(db, two, 2000).applyAgentSettingsToWaiting()).toBe(2);
+  expect(await a.reconcileWaitingProfiles()).toBe(0);
+  for (const id of [run.id, legacy.id]) expect(await a.profileSnapshot(id)).toEqual(changed);
 });
 
 test("a legacy snapshot is stored as written and keeps its settings change on resume", async () => {
