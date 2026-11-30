@@ -216,17 +216,9 @@ function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint): Steps<v
   yield* q.exec(q.orm.update(q.t.run).set({ checkpoint }).where(eq(q.t.run.id, id)));
 }
 
-export function* pinRunCheckoutSteps(
-  q: Q,
-  id: string,
-  resolve: () => NonNullable<Checkpoint["checkout"]>,
-): Steps<NonNullable<Checkpoint["checkout"]>> {
+export function* getRunCheckoutSteps(q: Q, id: string): Steps<NonNullable<Checkpoint["checkout"]>> {
   const stored = yield* getRunSteps(q, id);
-  if (!stored) return resolve();
-  if (stored.checkpoint?.checkout) return stored.checkpoint.checkout;
-  const checkout = resolve();
-  yield* saveCheckpointSteps(q, id, { ...(stored.checkpoint ?? { phase: "running" }), checkout });
-  return checkout;
+  return stored?.checkpoint?.checkout ?? { agent: [], checks: [] };
 }
 
 export function* getItemRunCommitPolicySteps(
