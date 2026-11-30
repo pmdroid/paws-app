@@ -1191,6 +1191,18 @@ try {
     await visit(admin, width, "settings-agents", "/dashboard/workspace/agents", "Agents");
     await expect(admin.locator("#preset-0-name")).toHaveValue("Opus");
     await expect(admin.locator("#preset-1-name")).toHaveValue("Codex");
+    if (width === 1440) {
+      await expect(admin.getByText("Edit implementer", { exact: true })).toBeInViewport();
+      await expect(admin.getByRole("button", { name: "Add preset", exact: true })).toBeInViewport();
+    }
+    await admin.screenshot({ path: join(out, `settings-agents-summary-${width}.png`) });
+    const presetEditor = admin.locator("#preset-0-editor > summary");
+    await presetEditor.click();
+    await expect(admin.locator("#preset-0-reviewer-model")).toBeVisible();
+    await expect(admin.locator("#preset-1-name")).toBeHidden();
+    await admin.screenshot({ path: join(out, `settings-agents-preset-${width}.png`) });
+    await presetEditor.click();
+    await expect(admin.locator("#preset-0-reviewer-model")).toBeHidden();
     await expect(admin.locator(".settings-nav")).toHaveCount(0);
     if (width <= 390) await admin.getByRole("button", { name: "Open navigation" }).click();
     const submenu = (width <= 390 ? admin.getByRole("dialog") : admin)
