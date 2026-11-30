@@ -17,7 +17,7 @@ import {
   parentIssueIdSql,
   parentTaskKeySql,
 } from "../core";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 
 export type ReconciliationRequest = { itemId: string; token: string };
@@ -66,13 +66,6 @@ export function* listItemReconciliationRequestsSteps(
   );
 }
 
-export async function listItemReconciliationRequests(
-  store: Db,
-  delegationId: string,
-): Promise<ReconciliationRequest[]> {
-  return store.run((q) => listItemReconciliationRequestsSteps(q, delegationId));
-}
-
 export function* readReconciliationIdentitySteps(
   q: Q,
   itemId: string,
@@ -113,14 +106,6 @@ export function* readReconciliationIdentitySteps(
   return (row as ReconciliationIdentity | undefined) ?? null;
 }
 
-export async function readReconciliationIdentity(
-  store: Db,
-  itemId: string,
-  workspaceId: string,
-): Promise<ReconciliationIdentity | null> {
-  return store.run((q) => readReconciliationIdentitySteps(q, itemId, workspaceId));
-}
-
 export function* listReconciliationItemsSteps(
   q: Q,
   delegationId: string,
@@ -144,26 +129,12 @@ export function* listReconciliationItemsSteps(
   return rows as ReconciliationItem[];
 }
 
-export async function listReconciliationItems(
-  store: Db,
-  delegationId: string,
-): Promise<ReconciliationItem[]> {
-  return store.run((q) => listReconciliationItemsSteps(q, delegationId));
-}
-
 export function* delegationReconciliationChangesSteps(q: Q, delegationId: string): Steps<number> {
   const { delegationReconciliation: r } = q.t;
   const row = yield* q.one(
     q.orm.select({ changes: r.changes }).from(r).where(eq(r.delegationId, delegationId)),
   );
   return row?.changes ?? 0;
-}
-
-export async function delegationReconciliationChanges(
-  store: Db,
-  delegationId: string,
-): Promise<number> {
-  return store.run((q) => delegationReconciliationChangesSteps(q, delegationId));
 }
 
 export function* markItemSpecificationAbsentSteps(q: Q, itemId: string, hash: string): Steps<void> {
@@ -174,14 +145,6 @@ export function* markItemSpecificationAbsentSteps(q: Q, itemId: string, hash: st
       .values({ itemId, hash, revision: 1, present: 0 })
       .onConflictDoUpdate({ target: p.itemId, set: { present: 0 } }),
   );
-}
-
-export async function markItemSpecificationAbsent(
-  store: Db,
-  itemId: string,
-  hash: string,
-): Promise<void> {
-  await store.run((q) => markItemSpecificationAbsentSteps(q, itemId, hash));
 }
 
 export function* saveItemSpecificationSteps(q: Q, itemId: string, hash: string): Steps<void> {
@@ -199,14 +162,6 @@ export function* saveItemSpecificationSteps(q: Q, itemId: string, hash: string):
         },
       }),
   );
-}
-
-export async function saveItemSpecification(
-  store: Db,
-  itemId: string,
-  hash: string,
-): Promise<void> {
-  await store.run((q) => saveItemSpecificationSteps(q, itemId, hash));
 }
 
 type ReconciledItemFields = {
@@ -230,14 +185,6 @@ export function* updateReconciledWorkItemSteps(
   );
 }
 
-export async function updateReconciledWorkItem(
-  store: Db,
-  itemId: string,
-  fields: ReconciledItemFields,
-): Promise<void> {
-  await store.run((q) => updateReconciledWorkItemSteps(q, itemId, fields));
-}
-
 export function* clearDelegationDependencyScopesSteps(q: Q, delegationId: string): Steps<void> {
   const { itemDependencySnapshot: d, workItem } = q.t;
   yield* q.exec(
@@ -256,13 +203,6 @@ export function* clearDelegationDependencyScopesSteps(q: Q, delegationId: string
   );
 }
 
-export async function clearDelegationDependencyScopes(
-  store: Db,
-  delegationId: string,
-): Promise<void> {
-  await store.run((q) => clearDelegationDependencyScopesSteps(q, delegationId));
-}
-
 export function* saveItemReconciliationEffectSteps(
   q: Q,
   effect: ReconciliationEffect,
@@ -274,13 +214,6 @@ export function* saveItemReconciliationEffectSteps(
       .values(effect)
       .onConflictDoUpdate({ target: [e.itemId, e.kind], set: { token: sql`excluded.token` } }),
   );
-}
-
-export async function saveItemReconciliationEffect(
-  store: Db,
-  effect: ReconciliationEffect,
-): Promise<void> {
-  await store.run((q) => saveItemReconciliationEffectSteps(q, effect));
 }
 
 export function* listItemReconciliationEffectsSteps(
@@ -295,13 +228,6 @@ export function* listItemReconciliationEffectsSteps(
       .innerJoin(workItem, eq(workItem.id, e.itemId))
       .where(eq(workItem.delegationId, delegationId)),
   );
-}
-
-export async function listItemReconciliationEffects(
-  store: Db,
-  delegationId: string,
-): Promise<ReconciliationEffect[]> {
-  return store.run((q) => listItemReconciliationEffectsSteps(q, delegationId));
 }
 
 export function* delegationHasOpenItemSteps(q: Q, delegationId: string): Steps<boolean> {
@@ -319,10 +245,6 @@ export function* delegationHasOpenItemSteps(q: Q, delegationId: string): Steps<b
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function delegationHasOpenItem(store: Db, delegationId: string): Promise<boolean> {
-  return store.run((q) => delegationHasOpenItemSteps(q, delegationId));
 }
 
 export function* recordDelegationReconciledSteps(
@@ -346,17 +268,6 @@ export function* recordDelegationReconciledSteps(
   );
 }
 
-export async function recordDelegationReconciled(
-  store: Db,
-  delegationId: string,
-  reconciledChanges: number,
-  reconciledAt: number,
-): Promise<void> {
-  await store.run((q) =>
-    recordDelegationReconciledSteps(q, delegationId, reconciledChanges, reconciledAt),
-  );
-}
-
 export function* deleteItemReconciliationRequestSteps(
   q: Q,
   itemId: string,
@@ -371,15 +282,6 @@ export function* deleteItemReconciliationRequestSteps(
   );
 }
 
-export async function deleteItemReconciliationRequest(
-  store: Db,
-  itemId: string,
-  workspaceId: string,
-  token: string,
-): Promise<void> {
-  await store.run((q) => deleteItemReconciliationRequestSteps(q, itemId, workspaceId, token));
-}
-
 export function* deleteItemReconciliationEffectSteps(
   q: Q,
   effect: ReconciliationEffect,
@@ -390,13 +292,6 @@ export function* deleteItemReconciliationEffectSteps(
       .delete(e)
       .where(and(eq(e.itemId, effect.itemId), eq(e.kind, effect.kind), eq(e.token, effect.token))),
   );
-}
-
-export async function deleteItemReconciliationEffect(
-  store: Db,
-  effect: ReconciliationEffect,
-): Promise<void> {
-  await store.run((q) => deleteItemReconciliationEffectSteps(q, effect));
 }
 
 /** False when the item already has a request from another workspace. */
@@ -419,15 +314,6 @@ export function* requestItemReconciliationSteps(
       .returning({ itemId: r.itemId }),
   );
   return accepted.length > 0;
-}
-
-export async function requestItemReconciliation(
-  store: Db,
-  itemId: string,
-  workspaceId: string,
-  token: string,
-): Promise<boolean> {
-  return store.run((q) => requestItemReconciliationSteps(q, itemId, workspaceId, token));
 }
 
 type ChangedIssue = {
@@ -473,13 +359,6 @@ export function* listReconciliationTargetsSteps(
   );
 }
 
-export async function listReconciliationTargets(
-  store: Db,
-  issue?: ChangedIssue,
-): Promise<ReconciliationTarget[]> {
-  return store.run((q) => listReconciliationTargetsSteps(q, issue));
-}
-
 export function* countDelegationReconciliationChangeSteps(q: Q, itemId: string): Steps<void> {
   const { delegationReconciliation: r, workItem } = q.t;
   const item = yield* q.one(
@@ -495,13 +374,6 @@ export function* countDelegationReconciliationChangeSteps(q: Q, itemId: string):
       .values({ delegationId: item.delegationId, changes: 1 })
       .onConflictDoUpdate({ target: r.delegationId, set: { changes: sql`${r.changes}+1` } }),
   );
-}
-
-export async function countDelegationReconciliationChange(
-  store: Db,
-  itemId: string,
-): Promise<void> {
-  await store.run((q) => countDelegationReconciliationChangeSteps(q, itemId));
 }
 
 /** A delegation is due when it was never reconciled, changed since, or last ran by `cutoff`. */
@@ -524,14 +396,6 @@ export function* itemReconciliationDueSteps(q: Q, itemId: string, cutoff: number
       ),
   );
   return row !== undefined;
-}
-
-export async function itemReconciliationDue(
-  store: Db,
-  itemId: string,
-  cutoff: number,
-): Promise<boolean> {
-  return store.run((q) => itemReconciliationDueSteps(q, itemId, cutoff));
 }
 
 type RelationItemFilter = { blockedOnly: boolean; itemId?: string };
@@ -575,11 +439,4 @@ export function* listRelationItemsSteps(q: Q, filter: RelationItemFilter): Steps
       )
       .orderBy(asc(i.id)),
   );
-}
-
-export async function listRelationItems(
-  store: Db,
-  filter: RelationItemFilter,
-): Promise<RelationItem[]> {
-  return store.run((q) => listRelationItemsSteps(q, filter));
 }
