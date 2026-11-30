@@ -64,6 +64,50 @@ describe("dashboard resource cache", () => {
     expect(builds).toBe(1);
   });
 
+  test("a build that takes longer than a second is not started again while it runs", async () => {
+    let now = 0;
+    let builds = 0;
+    const ready = Promise.withResolvers<void>();
+    const resourceCache = createResourceCache({ now: () => now });
+    const source = {};
+    const build = async () => {
+      const built = (builds += 1);
+      await ready.promise;
+      return { value: built };
+    };
+    const slow = resourceCache.get(source, "reader", build);
+    now += RESOURCE_REUSE_MS * 3;
+    const late = resourceCache.get(source, "reader", build);
+    ready.resolve();
+    expect(await Promise.all([slow, late])).toEqual([{ value: 1 }, { value: 1 }]);
+    expect(builds).toBe(1);
+    now += RESOURCE_REUSE_MS - 1;
+    await resourceCache.get(source, "reader", build);
+    expect(builds).toBe(1);
+    now += 1;
+    await resourceCache.get(source, "reader", build);
+    expect(builds).toBe(2);
+  });
+
+  test("a poll does not walk every other reader's entry", () => {
+    const resourceCache = createResourceCache({ now: () => 0 });
+    const source = {};
+    const prototype = Map.prototype as unknown as Record<symbol, () => unknown>;
+    const iterate = prototype[Symbol.iterator]!;
+    let walks = 0;
+    prototype[Symbol.iterator] = function (this: Map<unknown, unknown>) {
+      walks += 1;
+      return iterate.call(this);
+    };
+    try {
+      for (let reader = 0; reader < 100; reader += 1)
+        void resourceCache.get(source, `reader-${reader}`, async () => ({ value: reader }));
+    } finally {
+      prototype[Symbol.iterator] = iterate;
+    }
+    expect(walks).toBeLessThanOrEqual(1);
+  });
+
   test("each reader gets its own payload, and a failed build is not reused", async () => {
     let builds = 0;
     let fail = true;
