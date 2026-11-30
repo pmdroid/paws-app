@@ -16,13 +16,8 @@ import {
 } from "../src/db";
 import { createFakeTracker, parseAgentEvent } from "../src/linear";
 import { attachOrchestrator, deliverLinearOutbox } from "../src/loop";
-import {
-  QUESTION_ANSWER_PATH,
-  getQuestion,
-  handleQuestionAnswer,
-  openLinkAsk,
-  openQuestion,
-} from "../src/questions";
+import { QUESTION_ANSWER_PATH, getQuestion, handleQuestionAnswer } from "../src/questions";
+import { openLinkAskPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -35,7 +30,7 @@ async function setup(active = true) {
   const item = await insertQueuedItem(db, { id: "PAS-1003", sessionKey: "ses_1", title: "Policy" });
   await beginImplementRun(db, item.id, NOW - 10);
   await applyWorkItemEvent(db, item.id, "blocking_question");
-  const question = await openQuestion(db, {
+  const question = await openQuestionPg(db, {
     itemId: item.id,
     sessionId: "ses_1",
     body: "Which way?",
@@ -179,7 +174,7 @@ test("a link ask is answered on the issue page", async () => {
   const { db, close, question, submit } = await setup();
   try {
     await answerQuestion(db, question.id);
-    const { question: link } = await openLinkAsk(db, {
+    const { question: link } = await openLinkAskPg(db, {
       asker: { itemId: "PAS-1003", runId: null, sessionId: "ses_1" },
       kind: "risk",
       head: "7f65200aa",

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { like } from "drizzle-orm";
 import { insertQueuedItem, putWorkspaceUser, syncWorkspaceMember } from "../db";
-import { openLinkAsk } from "./link-ask";
+import { openLinkAskSteps } from "./link-ask";
 import { handleLinkAskAnswer, LINK_ASK_ANSWER_PATH, type LinkAskAnswer } from "./link-ask-route";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -30,15 +30,17 @@ async function setup(active = true, kind: "risk" | "bypass" | "rule" = "risk") {
     teamIds: [],
     now: NOW,
   });
-  const { question } = await openLinkAsk(db, {
-    asker: { itemId: "PAS-633", runId: null, sessionId: "ses_1" },
-    kind,
-    head: "7f65200aa",
-    link: "https://paws.example/status/issues/PAS-633#risk",
-    detail: "High-risk paths changed: src/auth/session.ts.",
-    answerers: ["lead"],
-    now: NOW,
-  });
+  const { question } = await db.transaction((q) =>
+    openLinkAskSteps(q, {
+      asker: { itemId: "PAS-633", runId: null, sessionId: "ses_1" },
+      kind,
+      head: "7f65200aa",
+      link: "https://paws.example/status/issues/PAS-633#risk",
+      detail: "High-risk paths changed: src/auth/session.ts.",
+      answerers: ["lead"],
+      now: NOW,
+    }),
+  );
   const calls: Parameters<LinkAskAnswer>[0][] = [];
   return { db, questionId: question.id, calls };
 }
@@ -199,15 +201,17 @@ test("a bypass approval sends each selected check with its reason", async () => 
 
 test("a rounds ask takes Stop without a note and refuses Approve", async () => {
   const { db, calls } = await setup();
-  const { question } = await openLinkAsk(db, {
-    asker: { itemId: "PAS-633", runId: null, sessionId: "ses_1" },
-    kind: "rounds",
-    head: "4b317d5aa",
-    link: "https://paws.example/status/issues/PAS-633#review-rounds",
-    detail: "The independent review failed 4 rounds.",
-    answerers: ["linear-1"],
-    now: NOW,
-  });
+  const { question } = await db.transaction((q) =>
+    openLinkAskSteps(q, {
+      asker: { itemId: "PAS-633", runId: null, sessionId: "ses_1" },
+      kind: "rounds",
+      head: "4b317d5aa",
+      link: "https://paws.example/status/issues/PAS-633#review-rounds",
+      detail: "The independent review failed 4 rounds.",
+      answerers: ["linear-1"],
+      now: NOW,
+    }),
+  );
   const options = {
     store: db,
     principal: { workspaceId: "ws", userId: "user-1" },

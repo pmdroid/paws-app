@@ -14,9 +14,11 @@ import {
   findOpenQuestion,
   getQuestion,
   getVisualReview,
-  openVisualReviewSteps,
+  insertVisualReviewSteps,
   visualReviewContinueQuestion,
   VISUAL_REVIEW_CONTINUE_OPTIONS,
+  VISUAL_REVIEW_OPTIONS,
+  VISUAL_REVIEW_QUESTION,
   VISUAL_REVIEW_ROUNDS,
 } from "../questions";
 import { askSteps } from "./operations";
@@ -74,18 +76,24 @@ test("a Paws without an https dashboard link asks nothing in Linear and says why
 /** A review question Linear asked with options before the link ask, still open. */
 async function askedBefore() {
   const { db, itemId, runId } = await verifying();
-  const { question } = await db.transaction((q) =>
-    openVisualReviewSteps(q, {
-      ask: (reads, asker, ...rest) => askSteps(reads, { ...asker, pending: true }, ...rest),
+  const { question } = await db.transaction(function* (q) {
+    const asked = yield* askSteps(
+      q,
+      { itemId, runId, sessionId: "ses_1", pending: true },
+      "visual-review",
+      VISUAL_REVIEW_QUESTION,
+      { options: [...VISUAL_REVIEW_OPTIONS], now: NOW },
+    );
+    yield* insertVisualReviewSteps(q, {
+      questionId: asked.question.id,
       itemId,
-      runId,
-      sessionId: "ses_1",
       checkId: "visual-proof",
       evidenceIds: ["ev-1", "ev-2"],
       headCommit: "head",
       now: NOW,
-    }),
-  );
+    });
+    return asked;
+  });
   return { db, itemId, question };
 }
 

@@ -50,7 +50,6 @@ import {
   findOpenQuestion,
   getQuestion,
   getVisualReview,
-  openQuestion,
   rejectedEvidenceIdsSteps,
   visualReviewContinueQuestion,
   VISUAL_REVIEW_ANSWERERS,
@@ -58,6 +57,7 @@ import {
   VISUAL_REVIEW_REMINDER_MS,
   visualReviewCarriedNote,
 } from "../src/questions";
+import { openQuestionPg } from "./questions";
 import { saveSchedulingContextSteps } from "../src/scheduler";
 import { githubClient } from "./e2e-harness";
 import { screenshotPng, type Rect } from "./png";
@@ -520,7 +520,7 @@ test("retry on a task Closeout blocked for an uncovered file asks a new review r
         .delete(q.t.job)
         .where(and(eq(q.t.job.queue, JOB_KIND.resume), isNull(q.t.job.finishedAt))),
     );
-    const blocked = await openQuestion(f.db, {
+    const blocked = await openQuestionPg(f.db, {
       itemId: item.id,
       sessionId: "ses_1",
       body: "Closeout needs your help.",

@@ -8,7 +8,7 @@ import {
   pendingAnswerHandoffsSteps,
   unacknowledgedRunnerHelpersSteps,
 } from "../src/db";
-import { openQuestion } from "../src/questions";
+import { openQuestionPg } from "./questions";
 import {
   describePglite,
   insertWorkItem,
@@ -34,7 +34,7 @@ describePglite((connect) => {
     await insertWorkItem(db, "item");
     const ids: string[] = [];
     for (const body of ["first", "second"]) {
-      const asked = await openQuestion(db, { itemId: "item", sessionId: "ses", body, now: 10 });
+      const asked = await openQuestionPg(db, { itemId: "item", sessionId: "ses", body, now: 10 });
       expect(asked.id).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
       ids.push(asked.id);
       const answer = { answer: body, answeredBy: "ann", answeredAt: 20, answerEventKey: body };

@@ -4,6 +4,8 @@ import {
   answerSteps,
   askSteps,
   cancelItemQuestionsSteps,
+  openLinkAskSteps,
+  openQuestionSteps,
   type AnswerEffects,
   type AnswerOutcome,
   type Asked,
@@ -17,6 +19,17 @@ type AskArgs = Parameters<typeof askSteps> extends [unknown, unknown, ...infer R
 
 export function askPg(db: Db, asker: QuestionAsker, ...args: AskArgs): Promise<Asked> {
   return db.transaction((q) => askSteps(q, asker, ...args));
+}
+
+export function openQuestionPg(
+  db: Db,
+  input: Parameters<typeof openQuestionSteps>[1],
+): Promise<StoredQuestion> {
+  return db.run((q) => openQuestionSteps(q, input));
+}
+
+export function openLinkAskPg(db: Db, input: Parameters<typeof openLinkAskSteps>[1]) {
+  return db.transaction((q) => openLinkAskSteps(q, input));
 }
 
 export async function answerPg(

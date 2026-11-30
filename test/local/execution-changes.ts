@@ -17,7 +17,7 @@ import {
 } from "../../src/db";
 import { createFakeTracker } from "../../src/linear";
 import { Orchestrator, type ExecutionChanges } from "../../src/loop";
-import { openQuestion } from "../../src/questions";
+import { openQuestionPg } from "../questions";
 import type { RunAgentOptions, RunAgentResult } from "../../src/acp";
 import { workspaceAdmission } from "../fake-workspace";
 import { tempStore } from "../pglite";
@@ -156,7 +156,7 @@ export async function probeExecutionChanges(
       jobKey: "old-approval",
       now: clock.now(),
     });
-    const question = await openQuestion(db, {
+    const question = await openQuestionPg(db, {
       itemId: "criteria-1",
       sessionId: "criteria-session",
       body: "Old criteria signoff?",
