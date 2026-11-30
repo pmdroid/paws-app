@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -129,17 +129,19 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
     const mapped = `${links.replace("exit(0)", "exit(1)")}    ci: "test (*)"\n`;
     const later = await seed(path.join(root, "later"), POLICY.replace(links, mapped));
     const ci = Promise.withResolvers<CiResult | null>();
+    const wait = mock(() => ci.promise);
     const lint = await runCloseoutGate({
       ...input,
       worktree: later.dir,
       base: later.base,
-      fromCi: [{ id: "test", later: ci.promise }],
+      fromCi: [{ id: "test", later: wait }],
     });
     expect(lint.decision?.items.find((item) => item.id === "links")?.message).toBe(
       "command exited 1",
     );
     expect(lint.outcome).not.toBe("accepted");
     expect(lint.decision?.items.find((item) => item.id === "test")?.state).not.toBe("passed");
+    expect(wait).not.toHaveBeenCalled();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

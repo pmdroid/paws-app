@@ -57,6 +57,8 @@ import {
   listLinearActivitySnapshotsSteps,
   listPendingLinearTurnsSteps,
   markJobAwakeWait,
+  clearCiWait,
+  recordLocalTestSteps,
   markLinearActivitiesListedSteps,
   pausedStoppedSessionItemSteps,
   recentRepositoryNamesSteps,
@@ -875,7 +877,7 @@ export type OrchestratorOptions = {
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   /** Reads the review requirements from the trusted Closeout policy. Tests pass a fake. */
   reviewRequirements?: typeof reviewRequirements;
-  /** How often a merge-queue re-check reads CI while it waits for it, and for how long. */
+  /** How often a merge-queue re-check or a deferred `test` reads CI while it waits, and how long. */
   ciRecheckWait?: { pollMs: number; maxWaitMs: number };
   tracker?: TrackerAdapter | null;
   linearTaskModes?: boolean;
@@ -7585,32 +7587,48 @@ export class Orchestrator {
     const { owner, repo } = ci.repository;
     const short = head.slice(0, 7);
     const signal = await this.signalForItem(item.id);
-    this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run test at ${short}`);
-    const later = testFromCandidateCi({
-      id: TEST_CHECK,
-      read: async () => {
-        await this.assertJobCurrent(item.id);
-        return candidateCiResult({
-          client: ci.github.client,
-          owner,
-          repo,
-          sha: head,
-          ...this.gitHubCredentials(ci.github),
-        }).catch((error: unknown) => ({
-          state: "unusable" as const,
-          reason: error instanceof Error ? error.message : String(error),
-        }));
-      },
-      runUrl: (run) => `https://github.com/${owner}/${repo}/actions/runs/${run}`,
-      sleep: (ms) => delay(ms, undefined, signal ? { signal } : {}),
-      now: () => this.now(),
-    }).then((test) => {
+    const later = async () => {
+      const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+      if (current?.checkpoint?.localTestHead === head) return null;
+      this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run test at ${short}`);
+      const job = this.leasedJobs.get(item.id);
+      const clock = this.options.clock ?? systemClock;
+      const mark = async () => {
+        if (job) await markJobAwakeWait(this.store, job, true, clock.mono(), clock.now(), "ci");
+      };
+      await mark();
+      const test = await testFromCandidateCi({
+        id: TEST_CHECK,
+        read: async () => {
+          await this.assertJobCurrent(item.id);
+          return candidateCiResult({
+            client: ci.github.client,
+            owner,
+            repo,
+            sha: head,
+            ...this.gitHubCredentials(ci.github),
+          }).catch((error: unknown) => ({
+            state: "unusable" as const,
+            reason: error instanceof Error ? error.message : String(error),
+          }));
+        },
+        runUrl: (run) => `https://github.com/${owner}/${repo}/actions/runs/${run}`,
+        sleep: async (ms) => {
+          await mark();
+          await delay(ms, undefined, signal ? { signal } : {});
+        },
+        now: () => this.now(),
+        ...(this.options.ciRecheckWait ?? {}),
+      });
       this.options.journal?.(
         `item ${item.linearIdentifier} test at ${short} from CI: ${test.kind === "local" ? `runs locally, ${test.reason}` : `read ${test.ci.run}`}`,
       );
-      return test.kind === "ci" ? test.ci : null;
-    });
-    later.catch((error: unknown) => journalCaught(error, "orchestrator.candidateTest", item.id));
+      if (!this.options.remoteExecution)
+        await clearCiWait(this.store, item.id, clock.mono(), clock.now());
+      if (test.kind === "ci") return test.ci;
+      await this.store.run((q) => recordLocalTestSteps(q, item.id, head));
+      return null;
+    };
     return { id: TEST_CHECK, later };
   }
 

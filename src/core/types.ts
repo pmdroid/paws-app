@@ -65,4 +65,5 @@ export type Checkpoint = {
   restartFrom?: { tip: string } | "main";
   hangs?: { runnerId: string; at: number }[];
   adoptedPatchIds?: string[];
+  localTestHead?: string;
 };

@@ -6,11 +6,22 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, spyOn, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { worktreePath } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
 import * as closeoutCommands from "../src/closeout-spec/run/exec";
-import { systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, getWorkItem, listJobs, listWorkItems } from "../src/db";
+import { RunnerCapacityWait, systemClock } from "../src/core";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  getWorkItem,
+  listJobs,
+  listWorkItems,
+  putWorkspaceUser,
+  runnerSlotFree,
+  syncWorkspaceMember,
+  type Db,
+} from "../src/db";
 import {
   CI_TEST_SHARDS,
   createFakeCiRuns,
@@ -35,6 +46,7 @@ import {
   writeOk,
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
+import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -267,13 +279,29 @@ test.each(["refused", "full", "over", "narrow", "unwritable"] as const)(
   180_000,
 );
 
-async function pushedCandidate(
-  selection: "refused" | "full" | "over" | "narrow" | "unwritable",
-): Promise<void> {
-  const refused = selection === "refused";
-  const unwritable = selection === "unwritable";
-  const files = { full: 0, refused: 0, over: 121, narrow: 30, unwritable: 0 }[selection];
-  const pushed = selection === "full" || selection === "over";
+test(
+  "a deferred test frees the runner slot while CI runs and takes it back to run test locally",
+  () => pushedCandidate("late"),
+  180_000,
+);
+
+test(
+  "a local test parked for a runner slot runs locally when its job comes back, without waiting for CI again",
+  () => pushedCandidate("parked"),
+  180_000,
+);
+
+type Selection = "refused" | "full" | "over" | "narrow" | "unwritable" | "late" | "parked";
+
+async function pushedCandidate(mode: Selection): Promise<void> {
+  const refused = mode === "refused";
+  const unwritable = mode === "unwritable";
+  const files = { full: 0, refused: 0, over: 121, narrow: 30, unwritable: 0, late: 0, parked: 0 }[
+    mode
+  ];
+  const pushed = ["full", "over", "late", "parked"].includes(mode);
+  const ci = mode === "late" || mode === "parked" ? "late" : pushed ? "passed" : mode;
+  const marks: Promise<unknown>[] = [];
   const layout = await repoLayout("paws-ci-refused-");
   const tests = Object.fromEntries(
     Array.from({ length: files }, (_, i) => [
@@ -296,6 +324,7 @@ async function pushedCandidate(
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
   const ran: string[] = [];
+  const slotFree: boolean[] = [];
   const realCommands = closeoutCommands.createCommandRunner;
   const commands = spyOn(closeoutCommands, "createCommandRunner").mockImplementation((options) => {
     const runner = realCommands(options);
@@ -303,6 +332,10 @@ async function pushedCandidate(
       ...runner,
       async runLogged(request) {
         ran.push(`${request.itemId}@${request.expectedHead}`);
+        if (request.itemId === "test" && ci === "late")
+          slotFree.push(await runnerSlotFree(db, ["box"], Date.now()));
+        if (request.itemId === "test" && mode === "parked" && ran.length === 1)
+          throw new RunnerCapacityWait(["box"]);
         return runner.runLogged(request);
       },
     };
@@ -322,11 +355,18 @@ async function pushedCandidate(
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
+    placementPollMs: 10,
     journal: (line) => journal.push(line),
+    ciRecheckWait: { pollMs: 20, maxWaitMs: ci === "late" ? 2_000 : 60_000 },
     publicationGitExec: async (args, options) => {
       if (refused && args.some((arg) => arg.includes("refs/heads/paws-ci/")))
         throw new Error("push refused");
-      return gitExec(args, options);
+      const result = await gitExec(args, options);
+      if (ci === "late" && !slotFree.length && args.some((arg) => arg.includes("paws-ci/"))) {
+        await occupySlot(db, (await listWorkItems(db))[0]!.currentRunId!);
+        slotFree.push(await runnerSlotFree(db, ["box"], Date.now()));
+      }
+      return result;
     },
     githubForRepository: () => ({
       appId: "1",
@@ -343,7 +383,10 @@ async function pushedCandidate(
           if (unwritable && JSON.stringify(req.body ?? null).includes('"actions":"write"'))
             return { status: 422, body: { message: "permissions not granted" } };
           const sha = /head_sha=(\w+)/.exec(req.path)?.[1];
-          if (sha && !runs.some((run) => run.head_sha === sha)) {
+          if (sha && !runs.some((run) => run.head_sha === sha) && ci === "late") {
+            runs.push({ id: 41, head_sha: sha, head_branch: "paws-ci/ENG-8", status: "queued" });
+            slotFree.push(await runnerSlotFree(db, ["box"], Date.now()));
+          } else if (sha && !runs.some((run) => run.head_sha === sha)) {
             const shards = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
             const receipt = { sha, run_id: 41, run_attempt: 1, jobs: shards };
             runs.push({ id: 41, head_sha: sha, head_branch: "paws-ci/ENG-8", receipt });
@@ -353,6 +396,8 @@ async function pushedCandidate(
       },
     }),
     launch(input) {
+      if (input.purpose === "review")
+        marks.push(listJobs(db).then((all) => all.map((job) => job.payload)));
       const steps =
         input.purpose === "implement"
           ? [
@@ -384,29 +429,93 @@ async function pushedCandidate(
       },
       { timeoutMs: 120_000, what: "ENG-8 to settle" },
     );
-    const detail = JSON.stringify({ ran, journal });
+    const detail = JSON.stringify({ ran, journal, slotFree });
     expect(await stateOfPg(db, "ENG-8"), detail).toBe("merged");
+    expect(slotFree, detail).toEqual(mode === "late" ? [false, true, false] : slotFree);
+    const waits = journal.filter((line) => line.includes("waits for CI to run test"));
+    expect(waits, detail).toHaveLength(pushed ? 1 : 0);
+    if (mode === "parked")
+      expect(
+        ran.filter((entry) => entry.startsWith("test@")),
+        detail,
+      ).toHaveLength(2);
+    if (ci === "passed")
+      expect(JSON.stringify(await Promise.all(marks)), detail).not.toContain('"kind":"ci"');
     const failed = journal.filter((line) => line.includes("ci_candidate_push_failed"));
     expect(failed, detail).toHaveLength(refused ? 1 : 0);
     expect(
       ran.some((entry) => entry.startsWith("test@")),
       detail,
-    ).toBe(!pushed);
+    ).toBe(ci !== "passed");
     expect(await ciTip(layout.bare), detail).toBe(pushed ? runs[0]!.head_sha : "");
     const skipped = journal.filter((line) => line.includes("paws-ci skipped"));
     expect(skipped, detail).toEqual(
-      selection === "narrow" ? ["item ENG-8 paws-ci skipped: selection selected/30"] : [],
+      mode === "narrow" ? ["item ENG-8 paws-ci skipped: selection selected/30"] : [],
     );
     const held = journal.filter((line) => line.includes("not pushed: run 9 of an older candidate"));
     expect(held, detail).toHaveLength(unwritable ? 1 : 0);
     const message = await git(layout.bare, ["log", "-1", "--format=%B", "main"]);
-    if (pushed) expect(message, detail).toContain(`passed attempt 1 — from CI run ${RUNS}/41:`);
+    if (ci === "late")
+      expect(journal, detail).toContain(
+        `item ENG-8 test at ${runs[0]!.head_sha.slice(0, 7)} from CI: runs locally, CI did not finish in time`,
+      );
+    if (ci === "passed")
+      expect(message, detail).toContain(`passed attempt 1 — from CI run ${RUNS}/41:`);
   } finally {
     commands.mockRestore();
     await orchestrator.shutdown().catch(() => undefined);
     await close();
     await layout.cleanup();
   }
+}
+
+async function occupySlot(db: Db, runId: string): Promise<void> {
+  const ownerUserId = await putWorkspaceUser(db, {
+    id: "slot-owner",
+    linearUserId: "slot-owner-linear",
+    name: "Owner",
+    email: "owner@example.invalid",
+  });
+  await seed(db, (q) =>
+    q.orm
+      .insert(q.t.workspace)
+      .values({ id: "ws-slot", linearOrganizationId: "org-slot", name: "Slot", createdAt: 0 }),
+  );
+  await syncWorkspaceMember(db, {
+    workspaceId: "ws-slot",
+    userId: ownerUserId,
+    role: "admin",
+    active: true,
+    teamIds: [],
+    now: 0,
+  });
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.runner).values({
+        id: "box",
+        workspaceId: "ws-slot",
+        ownerUserId,
+        name: "box",
+        status: "active",
+        createdAt: 0,
+        lastSeenAt: Date.now(),
+      }),
+    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "box", capacity: 1 }),
+    (q) =>
+      q.orm.insert(q.t.runnerWork).values({
+        runId,
+        runnerId: "box",
+        workspaceId: "ws-slot",
+        generation: 1,
+        runnerFence: 0,
+        commandId: "cmd-checks",
+        leaseUntil: 0,
+        endedAt: 1,
+        teardownConfirmedAt: 1,
+      }),
+    (q) => q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, runId)),
+  );
 }
 
 async function commitPolicy(

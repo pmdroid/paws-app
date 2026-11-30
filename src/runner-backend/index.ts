@@ -52,6 +52,7 @@ import {
   endAgentWait,
   pinnedSlotsReservedSteps,
   releasePinnedSlotSteps,
+  clearCiWaitSteps,
   recordFallbackAttemptSteps,
   runnerCommandAcknowledgedBySteps,
   runnerHasCapacitySteps,
@@ -687,6 +688,7 @@ export function createRemoteAgentRunner(options: {
             );
           else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId);
           yield* releasePinnedSlotSteps(q, itemId);
+          yield* clearCiWaitSteps(q, itemId, mono(), now());
           return null;
         });
         if (taken) {

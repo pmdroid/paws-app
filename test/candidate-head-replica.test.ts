@@ -79,7 +79,7 @@ function instance(input: {
   const pawsRoot = path.join(input.root, input.name);
   const home = path.join(input.root, `${input.name}-home`);
   const db = postgresDb(input.shared);
-  const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
+  const clock: Clock = { now: () => Date.now(), mono: () => Math.floor(performance.now()) };
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
   const tracker = createFakeTracker([

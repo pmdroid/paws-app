@@ -126,7 +126,7 @@ export type CloseoutRunInput = {
   /**
    * Command checks whose result comes from CI at `head`. Each is recorded with its CI run instead
    * of running, failed when a check did not succeed. Setup steps, rules and other commands run.
-   * A `later` result is awaited after every other command ran; `null` runs the check here.
+   * A `later` result is started after every other command ran; `null` runs the check here.
    */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -350,7 +350,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           );
           continue;
         }
-        const ci = action.kind === "later" ? await action.later : null;
+        const ci = action.kind === "later" ? await action.later() : null;
         if (ci) {
           const ordinal = ordinalOf(actions, action.item.id);
           await recordFromCi(input, action.item, ci, base, head, records, identity, ordinal);
@@ -433,7 +433,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
 type Action =
   | { kind: "run"; item: Runnable }
   | { kind: "ci"; item: Runnable; ci: CiResult }
-  | { kind: "later"; item: Runnable; later: Promise<CiResult | null> }
+  | { kind: "later"; item: Runnable; later: () => Promise<CiResult | null> }
   | { kind: "turn"; item: Runnable; pass: TurnPass }
   | { kind: "carried"; item: Runnable; pass: CarriedPass }
   | { kind: "rule"; item: Runnable; rule: ResolvedRule }
