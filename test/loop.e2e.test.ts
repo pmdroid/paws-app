@@ -917,8 +917,10 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
+  const fixPrompts: string[] = [];
   let scripts = 0;
   const launch: AgentLaunch = (input) => {
+    if (input.purpose === "fix") fixPrompts.push(input.prompt);
     scripts += 1;
     const scriptPath = path.join(layout.root, `demo-script-${scripts}.json`);
     writeFileSync(
@@ -943,7 +945,6 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    publicationGitExec,
     githubForRepository: () => ({
       appId: "",
       installationId: "",
@@ -1014,9 +1015,18 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
       "Fixes ENG-4",
     ]);
     expect(github.opened[0]?.body).toContain("Fix attempts: 0");
+    expect(fixPrompts.some((prompt) => prompt.includes("P1") && prompt.includes("failOn"))).toBe(
+      true,
+    );
+    const history = await readFile(
+      path.join(layout.pawsRoot, "runs", await taskPath(db, "ENG-2"), "closeout-history.jsonl"),
+      "utf8",
+    );
+    expect(history).toContain("failOn P1");
     expect(github.merged).toHaveLength(3);
     expect(apiPaths.some((apiPath) => apiPath.endsWith("/access_tokens"))).toBe(false);
     expect(apiPaths.some((apiPath) => apiPath.includes("webhook"))).toBe(false);
+    expect(github.minted).toHaveLength(0);
     expect(tracker.progress.some((update) => update.body.includes("Epic complete"))).toBe(false);
   } finally {
     stop = true;
@@ -4245,15 +4255,33 @@ async function commitOnMain(bare: string, content: string, file = "ok.txt"): Pro
   }
 }
 
+const EXPORT_P1: Finding = {
+  severity: "P1",
+  location: "src/export.ts",
+  explanation: "export drops every row",
+  evidence: "the seeded test fails until the fix lands",
+};
+
 function demoScript(input: {
   purpose: string;
   itemId: string;
   worktree: string;
   prompt: string;
 }): FakeScript {
-  if (input.purpose === "review") return emptyReview();
+  if (input.purpose === "review") {
+    const unfixed = !existsSync(path.join(input.worktree, "fixed.txt"));
+    return /^ENG-2(-|$)/.test(input.itemId) && unfixed
+      ? { steps: reviewReporting([EXPORT_P1]) }
+      : emptyReview();
+  }
   if (input.purpose === "fix") {
-    return { steps: [writeOk(input.worktree), { type: "end", stopReason: "end_turn" }] };
+    return {
+      steps: [
+        { type: "fs_write", path: path.join(input.worktree, "fixed.txt"), content: "fixed\n" },
+        writeOk(input.worktree),
+        { type: "end", stopReason: "end_turn" },
+      ],
+    };
   }
   if (/^ENG-4(-|$)/.test(input.itemId)) {
     if (input.prompt.includes("Handoff from the previous session.")) {
