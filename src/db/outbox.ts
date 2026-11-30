@@ -9,6 +9,7 @@ import {
   ilike,
   inArray,
   isNull,
+  like,
   lt,
   lte,
   ne,
@@ -321,17 +322,51 @@ export async function isOutboxCurrent(store: Db, row: OutboxRow): Promise<boolea
 }
 
 export function* isOutboxCurrentSteps(q: Q, row: OutboxRow) {
-  const current = yield* getOutboxSteps(q, row.id);
-  if (
-    !current ||
-    current.status !== "pending" ||
-    current.attempts !== row.attempts ||
-    current.lockedBy !== row.lockedBy
-  )
-    return false;
-  if (current.orderingKey === null) return true;
-  const fence = yield* getFenceSteps(q, current.target, current.orderingKey);
-  return current.generation === fence.generation && (!fence.stopped || current.delivery === "stop");
+  return (yield* currentOutboxIdsSteps(q, [row])).has(row.id);
+}
+
+/** The ids of the claimed rows that are still current, read in one statement. */
+export function* currentOutboxIdsSteps(q: Q, rows: readonly OutboxRow[]) {
+  const ids = rows.map((row) => row.id);
+  if (ids.length === 0) return new Set<number>();
+  const { outbox, outboxSessionFence: fence } = q.t;
+  const found = yield* q.all(
+    q.orm
+      .select({
+        id: outbox.id,
+        status: outbox.status,
+        attempts: outbox.attempts,
+        lockedBy: outbox.lockedBy,
+        orderingKey: outbox.orderingKey,
+        generation: outbox.deliveryGeneration,
+        delivery: outbox.deliveryKind,
+        fenceGeneration: fence.generation,
+        stopped: fence.stopped,
+      })
+      .from(outbox)
+      .leftJoin(
+        fence,
+        and(eq(fence.target, outbox.target), eq(fence.orderingKey, outbox.orderingKey)),
+      )
+      .where(inArray(outbox.id, ids)),
+  );
+  const claimed = new Map(rows.map((row) => [row.id, row]));
+  const current = found.filter((now) => {
+    const row = claimed.get(now.id);
+    if (
+      row === undefined ||
+      now.status !== "pending" ||
+      now.attempts !== row.attempts ||
+      now.lockedBy !== row.lockedBy
+    )
+      return false;
+    if (now.orderingKey === null) return true;
+    return (
+      now.generation === (now.fenceGeneration ?? 0) &&
+      (now.stopped !== 1 || now.delivery === "stop")
+    );
+  });
+  return new Set(current.map((now) => now.id));
 }
 
 export async function advanceOutboxSession(
@@ -1313,7 +1348,7 @@ export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
       .where(
         and(
           eq(outbox.target, "linear"),
-          sql`substr(${outbox.idempotencyKey}, 1, ${prefix.length}) = ${prefix}`,
+          like(outbox.idempotencyKey, `${prefix.replace(/[\\%_]/g, "\\$&")}%`),
           ne(outbox.status, "dropped"),
         ),
       )

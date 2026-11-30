@@ -1118,24 +1118,36 @@ export function* extendStalledRunnerWorkSteps(q: Q, startedAt: number, lagMs: nu
       .from(w)
       .where(and(isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(startedAt)))),
   );
-  for (const row of rows) {
-    yield* extendRunnerWorkLeaseSteps(q, row.runId, row.leaseUntil + lagMs);
-    yield* q.exec(
-      q.orm
-        .update(c)
-        .set({ expiresAt: sql`${c.expiresAt} + ${lagMs}` })
-        .where(and(eq(c.id, row.commandId), gt(c.expiresAt, startedAt))),
-    );
-
-    yield* q.exec(
-      q.orm
-        .update(g)
-        .set({ expiresAt: sql`${g.expiresAt} + ${lagMs}` })
-        .where(
-          and(eq(g.runId, row.runId), eq(g.generation, row.generation), gt(g.expiresAt, startedAt)),
+  if (rows.length === 0) return;
+  const runIds = rows.map((row) => row.runId);
+  const commandIds = rows.map((row) => row.commandId);
+  const until = sql.join(
+    rows.map((row) => sql`WHEN ${row.runId} THEN ${row.leaseUntil + lagMs}::bigint`),
+    sql` `,
+  );
+  yield* q.exec(
+    q.orm
+      .update(w)
+      .set({ leaseUntil: sql`GREATEST(${w.leaseUntil}, CASE ${w.runId} ${until} END)` })
+      .where(inArray(w.runId, runIds)),
+  );
+  yield* q.exec(
+    q.orm
+      .update(c)
+      .set({ expiresAt: sql`${c.expiresAt} + ${lagMs}` })
+      .where(and(inArray(c.id, commandIds), gt(c.expiresAt, startedAt))),
+  );
+  yield* q.exec(
+    q.orm
+      .update(g)
+      .set({ expiresAt: sql`${g.expiresAt} + ${lagMs}` })
+      .where(
+        and(
+          or(...rows.map((row) => and(eq(g.runId, row.runId), eq(g.generation, row.generation)))),
+          gt(g.expiresAt, startedAt),
         ),
-    );
-  }
+      ),
+  );
 }
 
 export function* setRunnerWorkConsumedSequenceSteps(
