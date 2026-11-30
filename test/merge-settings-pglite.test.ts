@@ -5,34 +5,34 @@ import { describePglite, insertWorkItem } from "./pglite-fixtures";
 import { pgliteDb } from "./pglite";
 
 describePglite((open) => {
-  test("a task keeps the merge settings it resolved first", async () => {
+  test("each main_moved mode round-trips, and a task keeps the merge settings it resolved first", async () => {
     const { db, close } = await open();
     try {
-      await insertWorkItem(db, "item");
-      expect(await db.run((q) => getTaskMergeSettingsSteps(q, "item"))).toBeNull();
-      const first = { order: "queue", mainMoved: "ci", resolved: { order: "default" } } as const;
-      await db.run((q) => keepTaskMergeSettingsSteps(q, "item", first, 10));
-      await db.run((q) =>
-        keepTaskMergeSettingsSteps(q, "item", { ...first, order: "ci-green", resolved: {} }, 20),
+      const settings = MAIN_MOVED.map(
+        (mainMoved) =>
+          [
+            `item-${mainMoved}`,
+            { order: "queue", mainMoved, resolved: { order: "default" } },
+          ] as const,
       );
-      expect(await db.run((q) => getTaskMergeSettingsSteps(q, "item"))).toEqual(first);
+      for (const [itemId] of settings) await insertWorkItem(db, itemId);
+      expect(await db.run((q) => getTaskMergeSettingsSteps(q, "item-ci"))).toBeNull();
+      for (const [itemId, kept] of settings)
+        await db.run((q) => keepTaskMergeSettingsSteps(q, itemId, kept, 10));
+      await db.run((q) =>
+        keepTaskMergeSettingsSteps(
+          q,
+          "item-ci",
+          { order: "ci-green", mainMoved: "closeout", resolved: {} },
+          20,
+        ),
+      );
+      for (const [itemId, kept] of settings)
+        expect(await db.run((q) => getTaskMergeSettingsSteps(q, itemId))).toEqual(kept);
     } finally {
       await close();
     }
   });
-
-  for (const mainMoved of MAIN_MOVED)
-    test(`a task can start with main_moved = "${mainMoved}"`, async () => {
-      const { db, close } = await open();
-      try {
-        await insertWorkItem(db, "item");
-        const settings = { order: "queue", mainMoved, resolved: {} } as const;
-        await db.run((q) => keepTaskMergeSettingsSteps(q, "item", settings, 10));
-        expect(await db.run((q) => getTaskMergeSettingsSteps(q, "item"))).toEqual(settings);
-      } finally {
-        await close();
-      }
-    });
 });
 
 function quotedValues(definition: string): string[] {
