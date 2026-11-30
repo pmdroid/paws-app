@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { readBoundedJson } from "../webhook-body";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -333,7 +334,7 @@ export function createRunnerArtifactStore(options: {
           request.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json"
         )
           throw new Error("Artifact grant and JSON are required");
-        const chunk = RunnerArtifactChunkSchema.parse(await body(request));
+        const chunk = RunnerArtifactChunkSchema.parse(await readBoundedJson(request, 737_280));
         return Response.json(
           await api.upload({
             runnerId,
@@ -364,40 +365,3 @@ export function createRunnerArtifactStore(options: {
   return api;
 }
 export type RunnerArtifactStore = ReturnType<typeof createRunnerArtifactStore>;
-
-async function body(request: Request) {
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("JSON is required");
-  const timeout = AbortSignal.timeout(10_000);
-  const cancel = () =>
-    void reader.cancel().catch((caughtError1) => {
-      journalCaught(caughtError1, "runner-artifacts.body.cancel", null);
-      return undefined;
-    });
-  timeout.addEventListener("abort", cancel, { once: true });
-  request.signal.addEventListener("abort", cancel, { once: true });
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      timeout.throwIfAborted();
-      request.signal.throwIfAborted();
-      const part = await reader.read();
-      if (part.done) break;
-      bytes += part.value.byteLength;
-      if (bytes > 737_280) throw new Error("Runner artifact request is too large");
-      chunks.push(part.value);
-    }
-    timeout.throwIfAborted();
-    request.signal.throwIfAborted();
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } finally {
-    timeout.removeEventListener("abort", cancel);
-    request.signal.removeEventListener("abort", cancel);
-    await reader.cancel().catch((caughtError2) => {
-      journalCaught(caughtError2, "runner-artifacts.body.cancel", null);
-      return undefined;
-    });
-    reader.releaseLock();
-  }
-}

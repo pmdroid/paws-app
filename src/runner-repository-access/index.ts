@@ -1,4 +1,5 @@
 import { journal, journalCaught } from "../journal";
+import { readBoundedJson } from "../webhook-body";
 import { z } from "zod";
 import {
   MAX_TOKEN_TTL_MS,
@@ -51,9 +52,7 @@ async function credentialRequest(request: Request) {
     return null;
   const authorization = request.headers.get("authorization");
   if (!authorization || !/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization)) return null;
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > 4096) return null;
-  return { token: authorization.slice(7), body: JSON.parse(new TextDecoder().decode(bytes)) };
+  return { token: authorization.slice(7), body: await readBoundedJson(request, 4096) };
 }
 
 function usableCredential(credential: InstallationToken, repository: string, checkedAt: number) {

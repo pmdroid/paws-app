@@ -218,7 +218,7 @@ const routes: Route[] = [
   },
 ];
 
-function request(route: Route, body: string, headers: Record<string, string> = {}) {
+function post(route: Route, body: string, headers: Record<string, string> = {}) {
   return new Request(`https://paws.example${route.path}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...route.headers, ...headers },
@@ -250,23 +250,21 @@ const expected = ([status, error]: Answer) => ({
 describe("runner routes refuse unreadable bodies with their own answer", () => {
   test.each(routes.map((route) => [route.name, route] as const))("%s", async (_name, route) => {
     const body = overLimit(route.limit);
-    expect(await answer(await route.handle(request(route, body)))).toEqual(
-      expected(route.oversize),
-    );
+    expect(await answer(await route.handle(post(route, body)))).toEqual(expected(route.oversize));
     expect(
       await answer(
         await route.handle(
-          request(route, body, { "content-length": String(Buffer.byteLength(body)) }),
+          post(route, body, { "content-length": String(Buffer.byteLength(body)) }),
         ),
       ),
     ).toEqual(expected(route.oversize));
-    expect(await answer(await route.handle(request(route, "{")))).toEqual(expected(route.invalid));
+    expect(await answer(await route.handle(post(route, "{")))).toEqual(expected(route.invalid));
   });
 });
 
 test("runner-control refuses a malformed content length before reading", async () => {
   for (const route of routes.filter((entry) => entry.name.startsWith("runner-control"))) {
-    const response = await route.handle(request(route, "{}", { "content-length": "2x" }));
+    const response = await route.handle(post(route, "{}", { "content-length": "2x" }));
     expect(await answer(response)).toEqual(expected(route.oversize));
   }
 });

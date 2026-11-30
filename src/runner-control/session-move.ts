@@ -1,3 +1,4 @@
+import { jsonResponse } from "../webhook-body";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
@@ -150,11 +151,14 @@ export function createRunnerSessionMoves(options: {
       return moving;
     });
     if (decision === "denied")
-      return json({ error: "Only workspace admins can move running work." }, 403);
+      return jsonResponse({ error: "Only workspace admins can move running work." }, 403);
     if (decision === "not_draining")
-      return json({ error: "Drain this runner before moving all of its running work." }, 409);
+      return jsonResponse(
+        { error: "Drain this runner before moving all of its running work." },
+        409,
+      );
     for (const session of decision) start(session.runId, runnerId, session.itemId);
-    return json({ ok: true, moving: decision.length }, 202);
+    return jsonResponse({ ok: true, moving: decision.length }, 202);
   }
   return {
     async fetch(httpRequest: Request, principal: WorkspacePrincipal): Promise<Response | null> {
@@ -162,7 +166,7 @@ export function createRunnerSessionMoves(options: {
       const all = MOVE_ALL_PATH.exec(path);
       const match = all ? null : MOVE_PATH.exec(path);
       if (!all && !match) return null;
-      if (httpRequest.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (httpRequest.method !== "POST") return jsonResponse({ error: "Use POST." }, 405);
       if (all) return moveAll(all[1]!, principal);
       const [, runnerId, runId] = match as unknown as [string, string, string];
       const at = now();
@@ -181,26 +185,22 @@ export function createRunnerSessionMoves(options: {
         return session;
       });
       if (decision === "denied")
-        return json({ error: "Only workspace admins can move running work." }, 403);
+        return jsonResponse({ error: "Only workspace admins can move running work." }, 403);
       if (decision === "gone")
-        return json(
+        return jsonResponse(
           {
             error:
               "This session is not running on this runner now. Sessions in Closeout move once they run again.",
           },
           409,
         );
-      if (decision === "moving") return json({ ok: true, moving: true }, 202);
+      if (decision === "moving") return jsonResponse({ ok: true, moving: true }, 202);
       start(runId, runnerId, decision.itemId);
-      return json({ ok: true, moving: true }, 202);
+      return jsonResponse({ ok: true, moving: true }, 202);
     },
     /** Waits for every handover the route started, as tests and shutdown do. */
     async settled() {
       while (pending.size) await Promise.allSettled([...pending]);
     },
   };
-}
-
-function json(value: unknown, status = 200): Response {
-  return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
