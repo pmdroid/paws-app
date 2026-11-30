@@ -167,10 +167,8 @@ export type { ChangedLines, FindingLocation } from "./review/index";
 export {
   createFakeReviewCommandRunner,
   createReviewCommandRunner,
-  createReviewer,
   FINDING_FORMAT,
   findingsJsonSchema,
-  formatFixFeedback,
   parseFindings,
   parseReviewEvents,
   reaskArgv,
@@ -181,9 +179,6 @@ export {
   runReviewCommand,
 } from "./review/index";
 export type {
-  FeedbackRecord,
-  InvalidReview,
-  RecordedReview,
   FakeReviewCommandRunner,
   ReviewCommandAgent,
   ReviewCommandOptions,
@@ -192,8 +187,6 @@ export type {
   ReviewCommandRequest,
   ReviewCommandResult,
   ReviewCommandRunner,
-  ReviewerOptions,
-  ReviewRunResult,
 } from "./review/index";
 
 export type { PawsCommandRunner, LoggedCommandRequest } from "./run/exec";
