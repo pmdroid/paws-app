@@ -240,7 +240,6 @@
     "test/runner-runtimes-pglite.test.ts": 5085,
     "test/runner-codex-session.test.ts": 5082,
     "test/agent-closeout-pglite.test.ts": 5007,
-    "test/task-blocks-pglite.test.ts": 4924,
     "test/task-requests-pglite.test.ts": 4875,
     "test/cli-github-app.test.ts": 4833,
     "test/closeout-run.test.ts": 4830,
