@@ -334,7 +334,7 @@ export function* reenqueueJobSteps(
     };
   const now = input.now ?? Date.now();
   const next = payload ?? {};
-  yield* q.exec(
+  const rearmed = yield* q.all(
     q.orm
       .update(job)
       .set({
@@ -352,8 +352,13 @@ export function* reenqueueJobSteps(
         lastError: null,
         finishedAt: null,
       })
-      .where(eq(job.id, previous.id)),
+      .where(and(eq(job.id, previous.id), eq(job.status, previous.status)))
+      .returning({ id: job.id }),
   );
+  if (rearmed.length === 0) {
+    const current = yield* findByKeySteps(q, input.jobKey);
+    return { id: previous.id, pending: current?.status === "pending", armed: false };
+  }
   return { id: previous.id, pending: true, armed: true };
 }
 
