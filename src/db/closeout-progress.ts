@@ -606,13 +606,30 @@ export async function listCloseoutProgress(store: Db): Promise<CloseoutProgressR
   return store.run((q) => listCloseoutProgressSteps(q));
 }
 
-export function* listCloseoutProgressSteps(q: Q) {
+export function* listCloseoutProgressSteps(q: Q, itemIds?: readonly string[]) {
+  if (itemIds?.length === 0) return [];
   const { closeoutProgress, closeoutStep } = q.t;
   const runs = yield* q.all(
-    q.orm.select().from(closeoutProgress).orderBy(closeoutProgress.updatedAt, closeoutProgress.id),
+    q.orm
+      .select()
+      .from(closeoutProgress)
+      .where(itemIds === undefined ? undefined : inArray(closeoutProgress.itemId, [...itemIds]))
+      .orderBy(closeoutProgress.updatedAt, closeoutProgress.id),
   );
+  if (itemIds !== undefined && runs.length === 0) return [];
   const steps = yield* q.all(
-    q.orm.select().from(closeoutStep).orderBy(closeoutStep.ordinal, closeoutStep.stepId),
+    q.orm
+      .select()
+      .from(closeoutStep)
+      .where(
+        itemIds === undefined
+          ? undefined
+          : inArray(
+              closeoutStep.progressId,
+              runs.map((run) => run.id),
+            ),
+      )
+      .orderBy(closeoutStep.ordinal, closeoutStep.stepId),
   );
   return runs.map((run) =>
     progressRecord(

@@ -418,8 +418,16 @@ export function* jobRunAtByKeySteps(q: Q, jobKey: string) {
   return row?.runAt ?? null;
 }
 
-export function* listJobsSteps(q: Q) {
-  const rows = yield* q.all(q.orm.select().from(q.t.job).orderBy(q.t.job.id));
+export function* listJobsSteps(q: Q, jobKeys?: readonly string[]) {
+  if (jobKeys?.length === 0) return [];
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select()
+      .from(job)
+      .where(jobKeys === undefined ? undefined : inArray(job.jobKey, [...jobKeys]))
+      .orderBy(job.id),
+  );
   return rows.map((row) => mapJob(q, row));
 }
 
