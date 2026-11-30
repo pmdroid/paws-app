@@ -113,7 +113,7 @@ function codeSpan(text: string): string {
   return `${fence}${pad}${line}${pad}${fence}`;
 }
 
-function* evidenceLines(q: Q, content: FrozenContent): Steps<string[]> {
+function* evidenceLines(q: Q, improvement: Improvement, content: FrozenContent): Steps<string[]> {
   const counts = new Map<string, number>();
   const byRetro = new Map<string, Map<string, string>>();
   for (const ref of content.evidence) {
@@ -137,6 +137,7 @@ function* evidenceLines(q: Q, content: FrozenContent): Steps<string[]> {
 }
 
 function* area(q: Q, improvement: Improvement, content: FrozenContent): Steps<string | null> {
+  if (content.sourceKind !== "retro_item") return null;
   for (const key of content.sourceKeys) {
     const item = (yield* listRetroItemsSteps(q, key.split("/")[0] ?? "")).find(
       (entry) => entry.improvementId === improvement.id,
@@ -157,10 +158,10 @@ function* improvementIssueBody(
     ? ((yield* workspaceMemberSteps(q, improvement.workspaceId, improvement.reviewedBy))?.name ??
       null)
     : null;
-  const evidence = yield* evidenceLines(q, content);
+  const evidence = yield* evidenceLines(q, improvement, content);
   return [
     `**Repository:** ${codeSpan(content.repository)}${where ? ` · **Area:** ${codeSpan(where)}` : ""}`,
-    `**Source:** Weekly retro · **Action step:** ${STEP[content.actionStep] ?? content.actionStep}`,
+    `**Source:** ${content.sourceKind === "retro_item" ? "Weekly retro" : "Daily review findings"} · **Action step:** ${STEP[content.actionStep] ?? content.actionStep}`,
     "## Problem",
     content.problem,
     "## Remaining work",
@@ -181,9 +182,9 @@ function* improvementEvidenceComment(
   content: FrozenContent,
   sourceUrl: string,
 ): Steps<string> {
-  const evidence = yield* evidenceLines(q, content);
+  const evidence = yield* evidenceLines(q, improvement, content);
   return [
-    `New evidence for this issue from a Paws weekly retro (${codeSpan(content.repository)}).`,
+    `New evidence for this issue from a Paws ${content.sourceKind === "retro_item" ? "weekly retro" : "daily review"} (${codeSpan(content.repository)}).`,
     `**${content.title}**`,
     content.problem,
     `**Verification criterion:** ${content.verificationCriterion ?? "Not recorded."}`,
@@ -240,20 +241,25 @@ async function deliverOne(
   const base = { deliveryId: claimed.id, attempt, owner: ctx.owner };
   let uncertain = claimed.remoteId !== null;
 
-  const settle = (settlement: Parameters<typeof settleImprovementDeliverySteps>[1]) =>
-    store.transaction((q) => settleImprovementDeliverySteps(q, settlement));
   const succeed = async (remote: { id: string; identifier?: string; url?: string | null }) => {
-    await settle({
-      ...base,
-      outcome: "succeeded",
-      remote: {
-        id: remote.id,
-        ...(remote.identifier ? { identifier: remote.identifier } : {}),
-        ...(remote.url ? { url: remote.url } : {}),
-      },
-      now: ctx.now(),
+    const now = ctx.now();
+    await store.transaction(function* (q) {
+      yield* q.transaction((tx) =>
+        settleImprovementDeliverySteps(tx, {
+          ...base,
+          outcome: "succeeded",
+          remote: {
+            id: remote.id,
+            ...(remote.identifier ? { identifier: remote.identifier } : {}),
+            ...(remote.url ? { url: remote.url } : {}),
+          },
+          now,
+        }),
+      );
     });
   };
+  const settle = (settlement: Parameters<typeof settleImprovementDeliverySteps>[1]) =>
+    store.transaction((q) => settleImprovementDeliverySteps(q, settlement));
   const block = async (blocked: ImprovementDeliveryBlock, error: string) => {
     await settle({
       ...base,
@@ -333,7 +339,7 @@ async function deliverOne(
       teamId: claimed.targetTeamId!,
       title: content.title,
       description,
-      label: IMPROVEMENT_ISSUE_LABELS.retro_item,
+      label: IMPROVEMENT_ISSUE_LABELS[content.sourceKind] ?? IMPROVEMENT_ISSUE_LABELS.retro_item,
     });
     if (!created.ok) {
       if (created.failure !== "unknown" && claimed.remoteId === null) uncertain = false;
