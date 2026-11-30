@@ -1,3 +1,4 @@
+import type { SerialMergeResult } from "../github";
 import type { StoredQuestion } from "../questions";
 
 export const RETRY_MERGE = "Retry merge";
@@ -11,6 +12,16 @@ export function retriesMerge(question: Pick<StoredQuestion, "options" | "answer"
   return (
     question.options.includes(RETRY_MERGE) &&
     (answer === "retry" || answer === RETRY_MERGE.toLowerCase())
+  );
+}
+
+export function refusedForPendingCheck(
+  result: Pick<SerialMergeResult, "outcome" | "status" | "reason"> | null,
+): boolean {
+  return (
+    result?.outcome === "merge_denied" &&
+    result.status === 405 &&
+    /required status check "[^"]*" is (?:queued|in progress|expected)/i.test(result.reason ?? "")
   );
 }
 
