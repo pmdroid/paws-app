@@ -34,6 +34,7 @@ import {
   agentUnit,
   agentUnitFailure,
   removeAgentEnv,
+  removeAgentLog,
   RUNNER_AGENT_ENV_ROOT,
   runnerSystemctl,
   writeAgentEnv,
@@ -341,6 +342,7 @@ export function createDirectWorkerSupervisor(options: {
         return "";
       }
     },
+    discard: (executionId) => removeAgentLog(agentEnvRoot, executionId),
     async stop(executionId) {
       const worker = recorded(executionId);
       if (asAgentFor(executionId)) {

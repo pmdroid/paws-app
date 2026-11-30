@@ -260,6 +260,10 @@ test('"paws-agent" starts the unit with an environment file and stops it through
   await supervisor.stop(id);
   expect(existsSync(envFile)).toBe(false);
   expect(launched).toEqual([]);
+  expect(existsSync(join(root, `${id}.log`))).toBe(true);
+  supervisor.discard!(id);
+  expect(existsSync(join(root, `${id}.log`))).toBe(false);
+  supervisor.discard!(id);
 });
 
 test("a failing systemctl start fails the run naming the setting, without a direct spawn", async () => {

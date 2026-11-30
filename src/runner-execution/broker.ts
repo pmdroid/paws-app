@@ -4,6 +4,7 @@ export interface RunnerBrokerClient {
   stop(executionId: string): Promise<void>;
   alive?(executionId: string): boolean;
   log?(executionId: string): string;
+  discard?(executionId: string): void;
   exitStatus?(executionId: string): Promise<string | undefined>;
   unitResult?(executionId: string): Promise<string | undefined>;
   resume?(executionId: string): Promise<void>;

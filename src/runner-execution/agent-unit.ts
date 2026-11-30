@@ -75,16 +75,22 @@ export function writeAgentEnv(
   }
 }
 
-export function removeAgentEnv(root: string, executionId: string): void {
+function removeAgentFile(path: string, site: string): void {
   try {
-    unlinkSync(agentEnvPath(root, executionId));
+    unlinkSync(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    journalCaught(
-      error,
-      "agent-unit.removeAgentEnv.unlinkSync",
-      null,
-      "optional file may be absent",
-    );
+    journalCaught(error, site, null, "optional file may be absent");
   }
+}
+
+export function removeAgentEnv(root: string, executionId: string): void {
+  removeAgentFile(agentEnvPath(root, executionId), "agent-unit.removeAgentEnv.unlinkSync");
+}
+
+export function removeAgentLog(root: string, executionId: string): void {
+  removeAgentFile(
+    join(root, `${ExecutionIdSchema.parse(executionId)}.log`),
+    "agent-unit.removeAgentLog.unlinkSync",
+  );
 }

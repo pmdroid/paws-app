@@ -639,6 +639,7 @@ export async function openRunnerRuntime(options: {
       return;
     try {
       removeRunnerJob(options.spool, execution.id);
+      broker.discard?.(execution.id);
     } catch (error) {
       journalCaught(error, "runner-runtime.releaseJob", execution.command.itemId);
     }
