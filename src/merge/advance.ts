@@ -246,11 +246,10 @@ export async function advanceMerge(
   const outside = await mergedOutsideLane(store, item, caps);
   if (outside) return outside;
   const gates = await store.run(function* (q) {
-    return {
-      inFlight: yield* mergeCallInFlightSteps(q, item.id),
-      feedback: yield* feedbackPendingSteps(q, item.id),
-      blockers: yield* caps.dependencyHold(q, item.id),
-    };
+    const inFlight = yield* mergeCallInFlightSteps(q, item.id);
+    const feedback = !inFlight && (yield* feedbackPendingSteps(q, item.id));
+    const blockers = inFlight || feedback ? null : yield* caps.dependencyHold(q, item.id);
+    return { inFlight, feedback, blockers };
   });
   if (gates.inFlight) {
     await reverifyAfterRestart(store, item, input.jobId, caps.now());
