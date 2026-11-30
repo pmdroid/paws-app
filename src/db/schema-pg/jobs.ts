@@ -23,7 +23,6 @@ export const job = pgTable(
     finishedAt: bigint("finished_at", { mode: "number" }),
     recurringEveryMs: bigint("recurring_every_ms", { mode: "number" }),
     fireCount: bigint("fire_count", { mode: "number" }).default(0).notNull(),
-    lane: text().default("default").notNull(),
     itemVersion: bigint("item_version", { mode: "number" }),
     activationId: bigint("activation_id", { mode: "number" })
       .default(sql`nextval('job_activation_seq')`)

@@ -136,7 +136,6 @@ async function runItem(wrap: (fixture: Fixture) => RunnerPlacement) {
   await seed(
     db,
     (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
-    (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId: runnerId }),
     (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: runnerId, agent: "claude" }),
   );
 

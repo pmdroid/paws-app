@@ -239,7 +239,6 @@ async function runRecovering(input: {
         .update(q.t.runner)
         .set({ status: "active", lastSeenAt: Date.now() })
         .where(eq(q.t.runner.id, runnerId)),
-    (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId }),
     (q) =>
       q.orm.insert(q.t.runnerAgentPolicy).values([
         { runnerId, agent: "claude" },

@@ -277,21 +277,6 @@ export const runnerHelper = pgTable(
   ],
 );
 
-export const runnerPolicy = pgTable(
-  "runner_policy",
-  {
-    runnerId: text("runner_id")
-      .primaryKey()
-      .references(() => runner.id),
-    hostOwner: text("host_owner").default("unknown").notNull(),
-    fallback: integer().default(0).notNull(),
-  },
-  () => [
-    check("runner_policy_check_1", sql`host_owner IN ('member','workspace','unknown')`),
-    check("runner_policy_check_3", sql`fallback IN (0,1)`),
-  ],
-);
-
 export const runnerCapacity = pgTable(
   "runner_capacity",
   {
@@ -678,9 +663,6 @@ export const runnerLogin = pgTable(
     agent: text().notNull(),
     state: text().notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
-    terminal: text().default("").notNull(),
-    authorization: text(),
-    inputId: text("input_id"),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
     bindingId: text("binding_id").references(() => agentAccountBinding.id),
   },
@@ -749,7 +731,6 @@ export const runnerAgentPolicy = pgTable(
     resolvedModel: text("resolved_model"),
     lastUsedAt: bigint("last_used_at", { mode: "number" }).default(0).notNull(),
     virtualFinish: doublePrecision("virtual_finish").default(0).notNull(),
-    extraUsage: integer("extra_usage").default(0).notNull(),
   },
   (table) => [
     primaryKey({
@@ -761,7 +742,6 @@ export const runnerAgentPolicy = pgTable(
       "runner_agent_policy_check_4",
       sql`quota_state IN ('ok','low','exhausted','spent_extra')`,
     ),
-    check("runner_agent_policy_check_5", sql`extra_usage IN (0,1)`),
   ],
 );
 

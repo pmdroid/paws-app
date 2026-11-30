@@ -87,10 +87,8 @@ async function fixture() {
         )
       ).token,
     });
-    await seed(
-      store,
-      (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
-      (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId: runnerId }),
+    await seed(store, (q) =>
+      q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
     );
     if (ready)
       await seed(store, (q) =>

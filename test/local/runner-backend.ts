@@ -2470,13 +2470,10 @@ export async function probeRunnerBackend(
     const observedFailures: string[] = [];
     const failoverItem = await item();
     for (const [index, id] of hostIds.entries()) {
-      await seed(
-        db,
-        (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId: id }),
-        (q) =>
-          q.orm
-            .insert(q.t.runnerAgentPolicy)
-            .values({ runnerId: id, agent: "codex", virtualFinish: index * 10 }),
+      await seed(db, (q) =>
+        q.orm
+          .insert(q.t.runnerAgentPolicy)
+          .values({ runnerId: id, agent: "codex", virtualFinish: index * 10 }),
       );
     }
     await bindFixtureAccounts(db);

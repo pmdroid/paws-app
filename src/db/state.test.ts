@@ -60,7 +60,7 @@ async function harness() {
 const updateItem = (
   db: Db,
   id: string,
-  set: { sessionKey?: null; recoveryAttempts?: number; turnCount?: number; maxTurns?: number },
+  set: { sessionKey?: null; recoveryAttempts?: number; turnCount?: number },
 ) => seed(db, (q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, id)));
 
 const finishJobs = (db: Db, queue: string, now: number) =>
@@ -638,11 +638,11 @@ describe("restart recovery", () => {
 });
 
 describe("hard caps", () => {
-  test("stored turn columns from older installs do not cap work", async () => {
+  test("a stored turn count from older installs does not cap work", async () => {
     const { db, clock } = await harness();
     const item = await insertQueuedItem(db, { maxAwakeMs: 1_000, now: clock.now() });
     await beginImplementRun(db, item.id, clock.now());
-    await updateItem(db, item.id, { turnCount: 100, maxTurns: 1 });
+    await updateItem(db, item.id, { turnCount: 100 });
     await accrueAwake(db, item.id, clock.mono(), clock.now(), undefined, true);
     clock.advance(400);
     expect(
