@@ -155,39 +155,55 @@ export async function createLinearAuth(options: {
     if ((await readToken())?.refreshToken == null) {
       throw new LinearReconnectError("Linear access token expired and no refresh token is stored");
     }
+    let rotated = false;
+    let refused: unknown = null;
     let transient: unknown = null;
     const rotate = async (
       token: StoredLinearToken,
       signal: AbortSignal,
     ): Promise<StoredLinearToken> => {
-      await assertAuthorized();
-      const { clientId, clientSecret } = (await options.client?.()) ?? options;
-      const saved = await refreshLinearToken({
-        refreshToken: token.refreshToken!,
-        clientId,
-        clientSecret,
-        fetch: (url, init) => fetchImpl(url, { ...init, signal }),
-        now: now(),
-      }).catch((error: unknown) => {
+      rotated = true;
+      try {
+        await assertAuthorized();
+        const { clientId, clientSecret } = (await options.client?.()) ?? options;
+        const saved = await refreshLinearToken({
+          refreshToken: token.refreshToken!,
+          clientId,
+          clientSecret,
+          fetch: (url, init) => fetchImpl(url, { ...init, signal }),
+          now: now(),
+        });
+        await assertAuthorized();
+        if (saved.refreshToken === null)
+          throw new Error("Linear refresh response has no refresh token");
+        return saved;
+      } catch (error) {
         if (isTransient(error)) transient = error;
+        else refused = error;
         throw error;
-      });
-      await assertAuthorized();
-      if (saved.refreshToken === null)
-        throw new Error("Linear refresh response has no refresh token");
-      return saved;
+      }
     };
-    const saved = await refreshCredential({
-      db,
-      identity: "linear",
-      read: (q) => readStoredTokenSteps(q, secretsDir),
-      write: (q, token) => writeStoredTokenSteps(q, secretsDir, token),
-      refresh: rotate,
-    }).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      if (transient !== null) throw new Error(message, { cause: transient });
-      throw new LinearReconnectError(message, { cause: error });
-    });
+    const attempt = () =>
+      refreshCredential({
+        db,
+        identity: "linear",
+        read: (q) => readStoredTokenSteps(q, secretsDir),
+        write: (q, token) => writeStoredTokenSteps(q, secretsDir, token),
+        refresh: rotate,
+      });
+    const unrefreshable = async () => (await readToken())?.refreshToken == null;
+    const saved = await attempt()
+      .catch(async (error: unknown) => {
+        if (rotated || (await unrefreshable())) throw error;
+        await db.run(clearLinearRefreshSteps);
+        return attempt();
+      })
+      .catch(async (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (refused !== null || (await unrefreshable()))
+          throw new LinearReconnectError(message, { cause: error });
+        throw new Error(message, { cause: transient ?? error });
+      });
     await assertAuthorized();
     held = saved;
     return saved.accessToken;

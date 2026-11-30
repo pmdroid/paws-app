@@ -180,6 +180,69 @@ describe("linear oauth", () => {
     }
   });
 
+  test("a transient database failure during a refresh stays retryable", async () => {
+    const store = await tempStore();
+    let down = false;
+    const db = new Proxy(store.db, {
+      get(target, key) {
+        if (down && key === "transaction")
+          return async () => {
+            throw Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
+          };
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    try {
+      const auth = await createLinearAuth({
+        db,
+        secretsDir: join(tempHome(), "secrets"),
+        clientId: "client-1",
+        clientSecret: "secret-1",
+        bootstrapAccessToken: "access-1",
+        bootstrapRefreshToken: "refresh-1",
+        fetch: async () =>
+          Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 }),
+        now: () => 1_000,
+      });
+      down = true;
+      const failure = await auth.ensureFresh().catch((error: unknown) => error);
+      expect([linearNeedsReconnect(failure), isTransient(failure)]).toEqual([false, true]);
+      down = false;
+      expect(await auth.ensureFresh()).toBe("access-2");
+    } finally {
+      await store.close();
+    }
+  });
+
+  test("a refresh job exhausted by an outage retries once Linear answers again", async () => {
+    const store = await tempStore();
+    const answers: (() => Response)[] = [
+      () => new Response("unavailable", { status: 503 }),
+      () =>
+        Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 }),
+    ];
+    try {
+      const auth = await createLinearAuth({
+        db: store.db,
+        secretsDir: join(tempHome(), "secrets"),
+        clientId: "client-1",
+        clientSecret: "secret-1",
+        bootstrapAccessToken: "access-1",
+        bootstrapRefreshToken: "refresh-1",
+        fetch: async () => answers.shift()!(),
+        now: () => 1_000,
+      });
+      const outage = await auth.ensureFresh().catch((error: unknown) => error);
+      expect(linearNeedsReconnect(outage)).toBe(false);
+      await store.db.run((q) => q.exec(q.orm.update(q.t.job).set({ status: "dead" })));
+      expect(await auth.ensureFresh()).toBe("access-2");
+      expect(answers).toHaveLength(0);
+    } finally {
+      await store.close();
+    }
+  });
+
   test("exchanges an authorization code without echoing the token on failure", async () => {
     const token = await exchangeLinearCode({
       clientId: "client-1",
