@@ -47,8 +47,8 @@ export function* listCloseoutRecoveriesSteps(q: Q, itemId: string): Steps<Closeo
         base: recovery.base,
         head: recovery.head,
         policyDigest: recovery.policyDigest,
-        failedChecks: jsonText(q, recovery.failedChecks),
-        retryBaseline: jsonText(q, recovery.retryBaseline),
+        failedChecks: jsonText(recovery.failedChecks),
+        retryBaseline: jsonText(recovery.retryBaseline),
         summary: recovery.summary,
         answer: asked.answer,
         answeredBy: asked.answeredBy,
@@ -80,7 +80,7 @@ export function* getCloseoutRecoverySteps(q: Q, questionId: string) {
       .select({
         head: r.head,
         policyDigest: r.policyDigest,
-        failedChecks: jsonText(q, r.failedChecks),
+        failedChecks: jsonText(r.failedChecks),
       })
       .from(r)
       .where(eq(r.questionId, questionId)),

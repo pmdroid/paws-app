@@ -43,7 +43,7 @@ export function* pendingAnswerHandoffsSteps(
       .select({
         id: question.id,
         body: question.body,
-        options: jsonText(q, question.options),
+        options: jsonText(question.options),
         answer: question.answer,
       })
       .from(question)

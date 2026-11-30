@@ -34,11 +34,11 @@ function* pinsSteps(q: Q, name?: string) {
     q.orm
       .select({
         name: agentSkill.name,
-        source: jsonText(q, agentSkill.source),
+        source: jsonText(agentSkill.source),
         version: agentSkill.version,
         sha256: agentSkill.sha256,
         sizeBytes: agentSkill.sizeBytes,
-        agents: jsonText(q, agentSkill.agents),
+        agents: jsonText(agentSkill.agents),
         createdAt: agentSkill.createdAt,
         updatedAt: agentSkill.updatedAt,
         removedAt: agentSkill.removedAt,

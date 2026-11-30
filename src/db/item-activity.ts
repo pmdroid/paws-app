@@ -48,7 +48,7 @@ export function* itemActivityFactsForItemsSteps(
   const jobs = yield* q.all(
     q.orm
       .select({
-        itemId: jsonField(q, job.payload, "itemId"),
+        itemId: jsonField(job.payload, "itemId"),
         status: job.status,
         lockedUntil: job.lockedUntil,
         lockedBy: job.lockedBy,
@@ -58,7 +58,7 @@ export function* itemActivityFactsForItemsSteps(
       .from(job)
       .where(
         and(
-          inArray(jsonField(q, job.payload, "itemId"), itemIds),
+          inArray(jsonField(job.payload, "itemId"), itemIds),
           inArray(job.status, ["pending", "running"]),
           or(
             inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify]),

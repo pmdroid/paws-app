@@ -228,7 +228,7 @@ export function* wakeUsageLimitWaitsSteps(q: Q, agent: string, now: number) {
         and(
           eq(job.status, "pending"),
           inArray(job.queue, [JOB_KIND.resume, JOB_KIND.reverify]),
-          eq(jsonField(q, job.payload, "usageLimitAgent"), agent),
+          eq(jsonField(job.payload, "usageLimitAgent"), agent),
           gt(job.runAt, now),
         ),
       ),

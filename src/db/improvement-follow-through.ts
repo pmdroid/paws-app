@@ -455,8 +455,8 @@ export function* listImprovementActionsSteps(
         improvementId: action.improvementId,
         action: action.action,
         version: action.version,
-        prior: jsonText(q, action.prior),
-        detail: jsonText(q, action.detail),
+        prior: jsonText(action.prior),
+        detail: jsonText(action.detail),
         actor: action.actor,
         at: action.at,
       })

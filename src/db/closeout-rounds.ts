@@ -47,7 +47,7 @@ export function* listCloseoutRoundsSteps(q: Q, itemId?: string): Steps<CloseoutR
       .select({
         itemId: closeoutRound.itemId,
         head: closeoutRound.head,
-        retryBaseline: jsonText(q, closeoutRound.retryBaseline),
+        retryBaseline: jsonText(closeoutRound.retryBaseline),
         startedAt: closeoutRound.startedAt,
       })
       .from(closeoutRound)
@@ -94,7 +94,7 @@ export function* humanRetryBaselineSteps(q: Q, itemId: string) {
   const { closeoutRetryWindow: window } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ baseline: jsonText(q, window.retryBaseline) })
+      .select({ baseline: jsonText(window.retryBaseline) })
       .from(window)
       .where(eq(window.itemId, itemId))
       .orderBy(desc(window.activationId))

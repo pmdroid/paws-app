@@ -153,7 +153,7 @@ export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLine
       .select({
         id: workItem.id,
         identifier: workItem.linearIdentifier,
-        checkpoint: jsonText(q, run.checkpoint),
+        checkpoint: jsonText(run.checkpoint),
       })
       .from(taskBlock)
       .innerJoin(workItem, sql`${workItem.id} = (${latest})`)

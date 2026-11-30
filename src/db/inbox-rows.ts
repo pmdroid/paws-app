@@ -46,7 +46,7 @@ function rowColumns(q: Q) {
     body: e.body,
     signal: e.signal,
     updated_at_ms: e.updatedAtMs,
-    payload: jsonText(q, e.payload),
+    payload: jsonText(e.payload),
     handled: e.handled,
   };
 }
@@ -63,7 +63,7 @@ export function* insertInboxEventSteps(q: Q, row: NewInboxEvent): Steps<boolean>
   const inserted = yield* q.all(
     q.orm
       .insert(e)
-      .values({ ...row, payload: jsonFromText(q, row.payload), handled: 0 })
+      .values({ ...row, payload: jsonFromText(row.payload), handled: 0 })
       .onConflictDoNothing()
       .returning({ dedupeKey: e.dedupeKey }),
   );
@@ -165,7 +165,7 @@ export function* commitInboxEventSteps(
       .insert(e)
       .values({
         ...row,
-        payload: jsonFromText(q, row.payload),
+        payload: jsonFromText(row.payload),
         handled: survivor ? 1 : 0,
         mergedInto: survivor?.dedupeKey ?? null,
       })
@@ -181,7 +181,7 @@ export function* commitInboxEventSteps(
           .update(e)
           .set({
             ...foldColumns(q, row),
-            payload: jsonFromText(q, row.payload),
+            payload: jsonFromText(row.payload),
             source: row.source,
             deliveryId: row.deliveryId,
           })
@@ -201,7 +201,7 @@ function* foldIntoSteps(q: Q, row: NewInboxEvent, survivor: string) {
       .update(e)
       .set({
         ...foldColumns(q, row),
-        payload: sql`${e.payload} || ${jsonFromText(q, row.payload)}`,
+        payload: sql`${e.payload} || ${jsonFromText(row.payload)}`,
       })
       .where(and(eq(e.dedupeKey, survivor), eq(e.handled, 0))),
   );
@@ -358,21 +358,18 @@ export function* pruneHandledInboxEventsSteps(q: Q, cutoff: number, limit: numbe
         eq(e.action, "other"),
         lt(e.receivedAt, cutoff),
         or(
-          sql`COALESCE(${jsonField(q, e.payload, "type")}, '') <> 'Issue'`,
+          sql`COALESCE(${jsonField(e.payload, "type")}, '') <> 'Issue'`,
           exists(
             q.orm
               .select({ one: sql`1` })
               .from(newer)
               .where(
                 and(
-                  eq(jsonField(q, newer.payload, "type"), "Issue"),
+                  eq(jsonField(newer.payload, "type"), "Issue"),
+                  eq(jsonField(newer.payload, "data", "id"), jsonField(e.payload, "data", "id")),
                   eq(
-                    jsonField(q, newer.payload, "data", "id"),
-                    jsonField(q, e.payload, "data", "id"),
-                  ),
-                  eq(
-                    jsonField(q, newer.payload, "organizationId"),
-                    jsonField(q, e.payload, "organizationId"),
+                    jsonField(newer.payload, "organizationId"),
+                    jsonField(e.payload, "organizationId"),
                   ),
                   sql`(${newer.updatedAtMs}, ${newer.receivedAt}) > (${e.updatedAtMs}, ${e.receivedAt})`,
                 ),

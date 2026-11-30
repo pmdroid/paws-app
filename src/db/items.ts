@@ -16,13 +16,11 @@ import {
   ne,
   or,
   sql,
-  type AnyColumn,
-  type SQL,
 } from "drizzle-orm";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
-import { jsonField as jsonPath } from "./json-text";
+import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
 import {
   awakeCategory,
@@ -790,7 +788,7 @@ export function* markJobAwakeWaitSteps(
   if (!itemId) return false;
   const table = q.t.job;
   const { jobReady } = yield* accrueAwakeSteps(q, itemId, mono, now);
-  const kind = jsonPath(q, table.payload, "awakeWait", "kind");
+  const kind = jsonField(table.payload, "awakeWait", "kind");
   if (waiting) {
     const marked = sql`jsonb_set(${table.payload}, '{awakeWait}',
             jsonb_build_object('kind', ${reason}::text, 'worker', ${table.lockedBy}, 'attempt', ${table.attempts}))`;
@@ -819,9 +817,9 @@ export function* markJobAwakeWaitSteps(
           and(
             eq(table.id, job.id),
             eq(kind, reason),
-            eq(jsonPath(q, table.payload, "awakeWait", "worker"), job.lockedBy ?? sql`NULL`),
+            eq(jsonField(table.payload, "awakeWait", "worker"), job.lockedBy ?? sql`NULL`),
             // Postgres reads the JSON field as text, SQLite as the stored integer.
-            eq(jsonPath(q, table.payload, "awakeWait", "attempt"), String(job.attempts)),
+            eq(jsonField(table.payload, "awakeWait", "attempt"), String(job.attempts)),
           ),
         ),
     );
@@ -848,9 +846,9 @@ export async function markJobAwakeWait(
 export function* clearCiWaitSteps(q: Q, itemId: string, mono: number, now: number) {
   const table = q.t.job;
   const marked = and(
-    eq(jsonPath(q, table.payload, "itemId"), itemId),
+    eq(jsonField(table.payload, "itemId"), itemId),
     eq(table.status, "running"),
-    eq(jsonPath(q, table.payload, "awakeWait", "kind"), "ci"),
+    eq(jsonField(table.payload, "awakeWait", "kind"), "ci"),
   );
   if (!(yield* q.one(q.orm.select({ id: table.id }).from(table).where(marked).limit(1))))
     return false;
@@ -962,7 +960,7 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
       .from(job)
       .where(
         and(
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
           inArray(job.status, ["pending", "running"]),
           ne(job.id, exceptJobId),
           advancingQueue(q),
@@ -1046,7 +1044,7 @@ function* enforceCapsSteps(q: Q, id: string, stage: TimeStage, now: number): Ste
         and(
           eq(job.queue, "item.ask"),
           inArray(job.status, ["pending", "running"]),
-          eq(jsonField(q, job.payload, "itemId"), id),
+          eq(jsonField(job.payload, "itemId"), id),
         ),
       )
       .limit(1),
@@ -1147,7 +1145,7 @@ function* cancelAgentJobsSteps(q: Q, itemId: string, now: number, closeout: bool
         and(
           inArray(job.status, ["pending", "running"]),
           inArray(job.queue, queues),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
         ),
       ),
   );
@@ -1164,14 +1162,14 @@ export function* heldHandoffsSteps(q: Q, itemId: string) {
   const { job } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ id: job.id, handoff: jsonValueAt(q, job.payload, "handoff") })
+      .select({ id: job.id, handoff: jsonField(job.payload, "handoff") })
       .from(job)
       .where(
         and(
           eq(job.queue, JOB_KIND.resume),
           eq(job.status, "cancelled"),
           eq(job.lastError, "time_limit"),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
         ),
       )
       .orderBy(asc(job.id)),
@@ -1424,7 +1422,7 @@ export function* cancelAdvancingJobsSteps(q: Q, itemId: string, reason: string, 
       .where(
         and(
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
           advancingQueue(q),
         ),
       ),
@@ -1566,7 +1564,7 @@ const REVIEWER_ALERT = "reviewer-fault:";
 
 export function* reviewerFaultHoldsSteps(q: Q, reviewer: string) {
   const { job } = q.t;
-  const itemId = jsonField(q, job.payload, "itemId");
+  const itemId = jsonField(job.payload, "itemId");
   const rows = yield* q.all(
     q.orm
       .select({ itemId: sql<string>`${itemId}` })
@@ -1575,7 +1573,7 @@ export function* reviewerFaultHoldsSteps(q: Q, reviewer: string) {
         and(
           eq(job.queue, JOB_KIND.reverify),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "reviewerFault"), reviewer),
+          eq(jsonField(job.payload, "reviewerFault"), reviewer),
         ),
       )
       .groupBy(itemId)
@@ -1628,8 +1626,8 @@ export function* releaseReviewerFaultHoldsSteps(q: Q, itemId: string, now: numbe
         and(
           eq(job.queue, JOB_KIND.reverify),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
-          isNotNull(jsonField(q, job.payload, "reviewerFault")),
+          eq(jsonField(job.payload, "itemId"), itemId),
+          isNotNull(jsonField(job.payload, "reviewerFault")),
         ),
       )
       .returning({ id: job.id }),
@@ -1800,14 +1798,6 @@ function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): Work
     currentRunId: row.currentRunId,
     brief: row.brief as WorkBrief | null,
   };
-}
-
-function jsonField(q: Q, column: AnyColumn, key: string): SQL {
-  return sql`${column}->>${sql.raw(`'${key}'`)}`;
-}
-
-function jsonValueAt(q: Q, column: AnyColumn, key: string): SQL<unknown> {
-  return sql`${column}->${sql.raw(`'${key}'`)}`;
 }
 
 export function* itemDelegationIdSteps(q: Q, itemId: string) {

@@ -37,7 +37,7 @@ function rowColumns(q: Q) {
     question_id: v.questionId,
     item_id: v.itemId,
     check_id: v.checkId,
-    evidence_ids: jsonText(q, v.evidenceIds),
+    evidence_ids: jsonText(v.evidenceIds),
     created_at: v.createdAt,
     kind: v.kind,
     outcome: v.outcome,
@@ -45,7 +45,7 @@ function rowColumns(q: Q) {
     answered_at: v.answeredAt,
     feedback: v.feedback,
     head_commit: v.headCommit,
-    carried: jsonText(q, v.carried) as SQL<string | null>,
+    carried: jsonText(v.carried) as SQL<string | null>,
   };
 }
 
