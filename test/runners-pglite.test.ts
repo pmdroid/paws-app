@@ -34,6 +34,7 @@ import {
   jsonValue,
   type PgliteTestDb,
 } from "./pglite-fixtures";
+import { countingStore } from "./query-count";
 import { insertRunnerSteps } from "./runner-dialect-seed";
 
 const handles: PgliteTestDb[] = [];
@@ -386,6 +387,58 @@ describePglite((connect) => {
       identifier: "item-run-1",
       title: "item-run-1",
     });
+  });
+
+  test("listing runners checks every running session's Linear session in one read", async () => {
+    const db = await open();
+    const { store, measure } = countingStore(db);
+    const control = createRunnerControl({
+      store,
+      disconnect() {},
+      now: () => NOW,
+      authority: {
+        certificate: "authority",
+        fingerprint: "authority",
+        async issue() {
+          throw new Error("No certificate is issued here.");
+        },
+      },
+    });
+    const sessions = function* (q: Q, runs: readonly string[], sessionKey: string | null) {
+      for (const runId of runs) {
+        yield* insertWorkSteps(q, runId);
+        yield* q.exec(
+          q.orm
+            .update(q.t.workItem)
+            .set({ sessionKey })
+            .where(eq(q.t.workItem.id, `item-${runId}`)),
+        );
+      }
+    };
+    await db.run(function* (q) {
+      yield* insertRunnerSteps(q, "box");
+      yield* q.exec(q.orm.insert(q.t.linearSession).values({ sessionId: "s", createdAt: 0 }));
+      yield* sessions(q, ["run-1"], "s");
+      yield* sessions(q, ["run-2"], null);
+    });
+    const principal = {
+      workspaceId: "acme",
+      userId: "owner",
+      role: "admin" as const,
+      authenticatedAt: NOW,
+      teamIds: [],
+    };
+    let listed: Awaited<ReturnType<typeof control.list>> = [];
+    const list = () =>
+      measure(async () => {
+        listed = await control.list(principal, ["s"]);
+      });
+    const few = await list();
+    expect(listed[0]!.running.map((session) => session.runId)).toEqual(["run-1"]);
+    await db.run((q) => sessions(q, ["run-3", "run-4", "run-5", "run-6"], "s"));
+    expect(await list()).toEqual(few);
+    expect(listed[0]!.running.map((session) => session.runId)).not.toContain("run-2");
+    expect(listed[0]!.running).toHaveLength(5);
   });
 
   test("an older usage report never replaces a newer one", async () => {

@@ -146,9 +146,17 @@ async function channelGuests(
     cursor = typeof next === "string" ? next : "";
   } while (cursor);
   if (!members.length) return "unknown";
+  const users = await pages<Record<string, unknown>>(
+    call,
+    "users.list",
+    {},
+    "members",
+    signal,
+  ).catch(unknown);
+  if (!users) return "unknown";
+  const byId = new Map(users.map((user) => [user?.id, user]));
   for (const user of members) {
-    const data = await call("users.info", { user }, signal).catch(unknown);
-    const u = (data?.user ?? null) as Record<string, unknown> | null;
+    const u = byId.get(user) ?? null;
     if (u?.id !== user) return "unknown";
     if (u.is_restricted !== false || u.is_ultra_restricted !== false) {
       if (u.is_restricted === true || u.is_ultra_restricted === true) return "present";

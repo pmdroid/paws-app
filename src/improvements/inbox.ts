@@ -1,4 +1,5 @@
 import {
+  getImprovementSteps,
   listImprovementProposalsSteps,
   listImprovementsSteps,
   listRetroEvidenceSteps,
@@ -63,7 +64,11 @@ function issueOf(improvement: Improvement): KnownIssue | null {
   return null;
 }
 
-export function* listInboxItemsSteps(q: Q, access: ImprovementAccess): Steps<InboxItem[]> {
+export function* listInboxItemsSteps(
+  q: Q,
+  access: ImprovementAccess,
+  improvementId?: string,
+): Steps<InboxItem[]> {
   const evidence = new Map<string, Map<string, string>>();
   function* retroEvidenceSteps(retroId: string) {
     if (!evidence.has(retroId))
@@ -76,7 +81,13 @@ export function* listInboxItemsSteps(q: Q, access: ImprovementAccess): Steps<Inb
     return evidence.get(retroId)!;
   }
   const result: InboxItem[] = [];
-  for (const improvement of yield* listImprovementsSteps(q, access.workspaceId)) {
+  const improvements =
+    improvementId === undefined
+      ? yield* listImprovementsSteps(q, access.workspaceId)
+      : [yield* getImprovementSteps(q, improvementId)].filter(
+          (found): found is Improvement => found?.workspaceId === access.workspaceId,
+        );
+  for (const improvement of improvements) {
     if (!allowedRepository(access, improvement.repository)) continue;
     const proposals = yield* listImprovementProposalsSteps(q, improvement.id);
     const proposal = proposals.at(-1);

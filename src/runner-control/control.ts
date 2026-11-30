@@ -9,10 +9,9 @@ import {
   emitJobReady,
   enrollRunnerSteps,
   findRunnerEnrollmentSteps,
-  getRunSteps,
   getRunnerSteps,
-  getWorkItemSteps,
   listRunnerOverviewSteps,
+  runSessionKeysSteps,
   pinnedRunnerBacklogsSteps,
   renewRunnerCertificateSteps,
   requestAllRunnerAgentUpdatesSteps,
@@ -189,15 +188,14 @@ export function createRunnerControl(options: {
       )
         throw new Error("Workspace membership is required.");
       const scope = new Set(sessionIds);
-      const visible = async (runId: string) => {
-        const run = await store.run((q) => getRunSteps(q, runId));
-        const sessionKey = run
-          ? (await store.run((q) => getWorkItemSteps(q, run.itemId)))?.sessionKey
-          : null;
-        return typeof sessionKey === "string" && scope.has(sessionKey);
-      };
       const runners = await store.run((q) =>
         listRunnerOverviewSteps(q, principal.workspaceId, now()),
+      );
+      const runIds = runners.flatMap((runner) => runner.running.map((session) => session.runId));
+      const visibleRuns = new Set(
+        (await store.run((q) => runSessionKeysSteps(q, runIds)))
+          .filter((row) => typeof row.sessionKey === "string" && scope.has(row.sessionKey))
+          .map((row) => row.runId),
       );
       const pinned = new Map(
         (await store.run(pinnedRunnerBacklogsSteps)).map((backlog) => [
@@ -207,9 +205,7 @@ export function createRunnerControl(options: {
       );
       const listed = [];
       for (const runner of runners) {
-        const running = [];
-        for (const session of runner.running)
-          if (await visible(session.runId)) running.push(session);
+        const running = runner.running.filter((session) => visibleRuns.has(session.runId));
         listed.push({ ...runner, running, pinned: pinned.get(runner.id) ?? 0 });
       }
       return listed;

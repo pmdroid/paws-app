@@ -1871,6 +1871,18 @@ export function* workItemSessionKeysSteps(q: Q, ids: readonly string[]) {
   );
 }
 
+export function* runSessionKeysSteps(q: Q, runIds: readonly string[]) {
+  if (runIds.length === 0) return [];
+  const { run, workItem } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ runId: run.id, sessionKey: workItem.sessionKey })
+      .from(run)
+      .innerJoin(workItem, eq(workItem.id, run.itemId))
+      .where(inArray(run.id, [...runIds])),
+  );
+}
+
 export type WakeRecord = { fromWall: number; toWall: number; sleptMs: number; now: number };
 
 export function* recordWakeSteps(q: Q, input: WakeRecord) {

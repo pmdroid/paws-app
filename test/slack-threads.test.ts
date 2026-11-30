@@ -128,6 +128,7 @@ async function fixture(
     ] as Record<string, unknown>[],
     page: 200,
     endless: false,
+    scopeless: false,
     lookups: [] as string[],
     full,
   };
@@ -168,6 +169,8 @@ async function fixture(
       const info = { id: body.channel, is_channel: true, is_private: false, ...flags, ...channel };
       return Response.json({ ok: true, channel: info });
     }
+    if (method === "users.list" && directory.scopeless)
+      return Response.json({ ok: false, error: "missing_scope" });
     if (method === "conversations.members" || method === "users.list") {
       directory.lookups.push(method);
       const list = method === "users.list" ? directory.users : members.map((member) => member.id);
@@ -176,11 +179,6 @@ async function fixture(
     if (method === "conversations.open") {
       posted.push({ method, body });
       return Response.json({ ok: true, channel: { id: `D${body.users}` } });
-    }
-    if (method === "users.info") {
-      const user = members.find((member) => member.id === body.user);
-      const flags = { is_restricted: false, is_ultra_restricted: false };
-      return Response.json({ ok: true, user: { ...flags, ...user } });
     }
     const sent = `1800000000.${String(posted.length + 1).padStart(6, "0")}`;
     posted.push({ method, body, ts: sent });
@@ -2104,12 +2102,19 @@ test("a source answer reaches a public internal channel only when its repository
   expect(f.posts("chat.postEphemeral")).toEqual([]);
 });
 
+function joinGuest(
+  f: Awaited<ReturnType<typeof sourceFixture>>,
+  flags: { is_restricted?: boolean; is_ultra_restricted?: boolean },
+) {
+  f.members.push({ id: "SGUEST", ...flags });
+  f.directory.users.push(f.directory.full("SGUEST", flags));
+}
+
 test("guests, an incomplete member list or a missing scope withhold a source answer", async () => {
   for (const change of ["guest", "single-channel guest", "large", "scope"] as const) {
     const f = await sourceFixture();
-    if (change === "guest") f.members.push({ id: "SGUEST", is_restricted: true });
-    if (change === "single-channel guest")
-      f.members.push({ id: "SGUEST", is_ultra_restricted: true });
+    if (change === "guest") joinGuest(f, { is_restricted: true });
+    if (change === "single-channel guest") joinGuest(f, { is_ultra_restricted: true });
     if (change === "large") for (let i = 0; i < 120; i++) f.members.push({ id: `SPEOPLE${i}` });
     if (change === "scope") f.failNext["conversations.members"] = "scope";
     await f.say("SMEMBER", `billing question with ${change}`);
@@ -2161,7 +2166,7 @@ test("each delivery retry checks the audience and the policy again", async () =>
   f.failNext["chat.postMessage"] = "rate";
   await f.say("SMEMBER", "billing question, first try rate limited");
   expect((await f.replies())[0]).toMatchObject({ status: "pending" });
-  f.members.push({ id: "SGUEST", is_restricted: true });
+  joinGuest(f, { is_restricted: true });
   f.advance(60_000);
   await f.settle();
   expect(f.posts("chat.postMessage")).toEqual([]);
@@ -2210,7 +2215,7 @@ test("a follow-up that reuses an earlier source answer is gated by its repositor
   expect(sourcesOf((await f.replies()).at(-1)!)).toBeUndefined();
 
   await disclose(f, "ua", "acme/app", "workspace");
-  f.members.push({ id: "SGUEST", is_restricted: true });
+  joinGuest(f, { is_restricted: true });
   f.posted.length = 0;
   await f.say("SMEMBER", "one last time", { thread_ts: root.ts });
   expect(lastPrompt(f)).not.toContain("acme/app");
@@ -2430,6 +2435,7 @@ async function withAudience() {
     for (const key of Object.keys(f.channel)) delete f.channel[key];
     f.directory.page = 200;
     f.directory.endless = false;
+    f.directory.scopeless = false;
     f.advance(1);
     await syncWorkspaceMember(f.db, {
       workspaceId: "W1",
@@ -2487,7 +2493,7 @@ test("without a disclosure policy, source answers only when every verified reade
       f.outsider();
     },
     "membership that never ends": () => (f.directory.endless = true),
-    "a directory Paws may not read": () => (f.failNext["users.list"] = "scope"),
+    "a directory Paws may not read": () => (f.directory.scopeless = true),
     "a linked reader whose Paws membership ended": () => f.revoke("ua"),
   };
   for (const [name, change] of Object.entries(unverified)) {
