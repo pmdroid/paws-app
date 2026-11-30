@@ -1033,6 +1033,7 @@ type MergeRun = {
   jobId: number;
   publicationCandidate?: { sha: string; baseSha: string };
   signal?: AbortSignal;
+  repository?: Promise<RepositoryBinding | null>;
 };
 
 const LINEAR_ACCESS_CHANGED: IntakeDecision = {
@@ -1056,6 +1057,7 @@ export class Orchestrator {
   /** Temporary errors thrown while the agent was being prepared, before it started. */
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
+  private readonly itemIdentifiers = new Map<string, string>();
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
   private readonly live = new Map<string, LiveOperation>();
@@ -2090,8 +2092,14 @@ export class Orchestrator {
 
   private async forItem<T>(payload: unknown, run: () => T | Promise<T>): Promise<T> {
     const itemId = readString(payload, "itemId");
+    const known = itemId ? this.itemIdentifiers.get(itemId) : undefined;
+    if (itemId && known !== undefined) return linearItem(known, run, itemId);
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
-    if (item) return linearItem(item.linearIdentifier, run, item.id);
+    if (item) {
+      if (this.itemIdentifiers.size >= 1_000) this.itemIdentifiers.clear();
+      this.itemIdentifiers.set(item.id, item.linearIdentifier);
+      return linearItem(item.linearIdentifier, run, item.id);
+    }
     // A write for a session that has no item yet, such as a first delegation's sign-in action.
     const identifier = readString(payload, "linearIdentifier");
     return identifier ? linearItem(identifier, run) : run();
@@ -6728,6 +6736,7 @@ export class Orchestrator {
     const run: MergeRun = { payload, jobId };
     let policy: MergeSettings | undefined;
     const mergePolicy = () => (policy ??= this.readMergePolicy());
+    let settings: Promise<TaskMergeSettings> | undefined;
     // The lane calls this again after async publication checks, so keep digest reads fresh.
     const policyDigests = (item: WorkItemRecord, worktree: string) => {
       return this.candidatePolicy(item, worktree);
@@ -6738,9 +6747,9 @@ export class Orchestrator {
       {
         ...this.orderCapabilities(itemId),
         publish: (item) => this.publishForMerge(item, run),
-        openPull: (item) => this.openPullForMerge(item),
+        openPull: (item) => this.openPullForMerge(item, run),
         ...(this.options.runnerRebase ? { runnerRebase: this.options.runnerRebase } : {}),
-        settings: (item, signal) => this.mergeSettingsFor(item, signal, mergePolicy),
+        settings: (item, signal) => (settings ??= this.mergeSettingsFor(item, signal, mergePolicy)),
         policyDigests,
         holdForPolicy: (item, repository, unreadable) =>
           holdForPolicyOutage(this.store, {
@@ -6801,7 +6810,7 @@ export class Orchestrator {
           await this.flush(published.signal);
           return { kind: "asked" };
         },
-        mergedOutsideLane: (item) => this.mergedOutsideLane(item),
+        mergedOutsideLane: (item) => this.mergedOutsideLane(item, run),
         rerunCi: (item, pullNumber, reason) => this.rerunCi(item, pullNumber, reason),
         completed: () => this.dispatch(),
       },
@@ -6833,9 +6842,10 @@ export class Orchestrator {
   /** The merge of the item's pull request when a person merged it on GitHub, outside the lane. */
   private async mergedOutsideLane(
     item: WorkItemRecord,
+    run?: MergeRun,
   ): Promise<Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt"> | null | "unknown"> {
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
-    const repository = pull ? await this.repositoryForItem(item) : null;
+    const repository = pull ? await this.mergeRepository(item, run) : null;
     const github = repository ? this.githubForRepository(repository) : null;
     if (!pull) {
       if (await this.store.run((q) => mergeCallInFlightSteps(q, item.id)))
@@ -6885,9 +6895,14 @@ export class Orchestrator {
     yield* activateLinearItemSteps(q, sessionId, item.id);
   }
 
-  private async openPullForMerge(item: WorkItemRecord): Promise<MergePull | null> {
+  private mergeRepository(item: WorkItemRecord, run?: MergeRun): Promise<RepositoryBinding | null> {
+    if (!run) return this.repositoryForItem(item);
+    return (run.repository ??= this.repositoryForItem(item));
+  }
+
+  private async openPullForMerge(item: WorkItemRecord, run: MergeRun): Promise<MergePull | null> {
     const accepted = item.acceptedHead;
-    const repository = await this.repositoryForItem(item);
+    const repository = await this.mergeRepository(item, run);
     const github = repository ? this.githubForRepository(repository) : null;
     if (accepted === null || !repository || !github) return null;
     const open = await this.store.run(function* (q) {
@@ -6907,7 +6922,7 @@ export class Orchestrator {
     run: MergeRun,
   ): Promise<MergePublication | MergeStep> {
     await this.reconcileForMerge(item, run);
-    const repository = await this.repositoryForItem(item);
+    const repository = await this.mergeRepository(item, run);
     const configuredGitHub = repository === null ? null : this.githubForRepository(repository);
     if (
       repository === null ||
@@ -6981,8 +6996,12 @@ export class Orchestrator {
     const { repo: worktree, ref } = await this.itemHead(item);
     const summary = readString(run.payload, "summary") ?? "Closeout accepted.";
     const policy = await this.commitPolicy(item);
-    if (await this.stopped(item.id)) return { kind: "obsolete" };
-    if (!(await this.store.run((q) => artifactPublicationReadySteps(q, item.id))))
+    const stoppedSteps = (q: Q) => this.stoppedSteps(q, item.id);
+    const ready = await this.store.run(function* (q) {
+      return (yield* stoppedSteps(q)) ? null : yield* artifactPublicationReadySteps(q, item.id);
+    });
+    if (ready === null) return { kind: "obsolete" };
+    if (!ready)
       return {
         kind: "failed",
         reason: "artifact_upload",
@@ -6994,6 +7013,7 @@ export class Orchestrator {
       repository,
       run.publicationCandidate,
       live.controller.signal,
+      ref,
     );
     if (await this.stopped(item.id)) return { kind: "obsolete" };
     await this.pullCloseoutEvidence(item);
@@ -7036,13 +7056,20 @@ export class Orchestrator {
         );
         return null;
       });
-    if (await this.stopped(item.id)) return { kind: "obsolete" };
+    const facts = await this.store.run(function* (q) {
+      if (yield* stoppedSteps(q)) return null;
+      return {
+        pull: yield* getItemPullRequestSteps(q, item.id),
+        head: yield* getPublishedHeadSteps(q, item.id),
+        draft: yield* getPullRequestDraftSteps(q, item.id),
+        reviewer: (yield* getItemRunCommitPolicySteps(q, item.id))?.credit?.login,
+      };
+    });
+    if (facts === null) return { kind: "obsolete" };
     const newPublication =
-      candidateHead === null ||
-      (await this.store.run((q) => getItemPullRequestSteps(q, item.id))) === null ||
-      (await this.store.run((q) => getPublishedHeadSteps(q, item.id))) !== candidateHead;
+      candidateHead === null || facts.pull === null || facts.head !== candidateHead;
     if (newPublication) await (await this.sessionProgress(item))?.phase("publishing");
-    const draft = await this.store.run((q) => getPullRequestDraftSteps(q, item.id));
+    const draft = facts.draft;
     const screenshots = await pullRequestScreenshots({
       db: this.store,
       itemId: item.id,
@@ -7078,7 +7105,7 @@ export class Orchestrator {
       .filter(Boolean)
       .join("\n\n");
     const title = draft?.title ?? item.title;
-    const member = (await this.store.run((q) => getItemPullRequestSteps(q, item.id)))
+    const member = facts.pull
       ? null
       : await this.options.pullRequestMember?.(item).catch((caught: unknown) => {
           journalCaught(caught, "orchestrator.pullRequestMember", item.id, "opening as Paws");
@@ -7098,8 +7125,7 @@ export class Orchestrator {
       repo: repository.repo,
       title,
       ...(draft ? { description: draft.body } : {}),
-      reviewer: (await this.store.run((q) => getItemRunCommitPolicySteps(q, item.id)))?.credit
-        ?.login,
+      reviewer: facts.reviewer,
       ...(member ? { member } : {}),
       client: github.client,
       gitExec: github.gitExec,
@@ -7125,31 +7151,32 @@ export class Orchestrator {
       live.controller.signal,
       run.publicationCandidate,
     );
-    if (await this.stopped(item.id)) return { kind: "obsolete" };
-    if ((await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input")
-      return { kind: "obsolete" };
+    const obsolete = await this.store.run(function* (q) {
+      return (
+        (yield* stoppedSteps(q)) ||
+        (yield* getWorkItemSteps(q, item.id))?.state === "awaiting_input"
+      );
+    });
+    if (obsolete) return { kind: "obsolete" };
     if (!published.published)
       return { kind: "failed", reason: "publish", message: published.reason };
-    if (newPublication)
-      await this.store.run((q) =>
-        recordItemCandidateSteps(q, {
+    const now = () => this.now();
+    await this.store.run(function* (q) {
+      if (newPublication)
+        yield* recordItemCandidateSteps(q, {
           itemId: item.id,
           sha: published.head,
           branch: item.branchName,
-          recordedAt: this.now(),
-        }),
-      );
-    await this.store.run((q) =>
-      recordItemPullRequestSteps(q, {
+          recordedAt: now(),
+        });
+      yield* recordItemPullRequestSteps(q, {
         itemId: item.id,
         pullNumber: published.pull.number,
         pullUrl: published.pull.url ?? null,
-        openedAt: this.now(),
+        openedAt: now(),
         published: { head: published.head, line: openLine },
-      }),
-    );
-    await this.store.run((q) =>
-      savePullRequestTextSteps(
+      });
+      yield* savePullRequestTextSteps(
         q,
         item.id,
         {
@@ -7161,9 +7188,9 @@ export class Orchestrator {
           }),
           evidence: published.pull.evidence ?? evidence,
         },
-        this.now(),
-      ),
-    );
+        now(),
+      );
+    });
     if (risk?.tier === "high")
       await this.riskDisplayReader.remember(
         item.id,
@@ -7172,10 +7199,13 @@ export class Orchestrator {
       );
     await this.postReviewReplies(item, github, repository, published.pull.number, published.head);
     const sessionKey = item.sessionKey;
-    const generation = sessionKey
-      ? await this.store.run((q) => getLinearSessionGenerationSteps(q, sessionKey))
-      : 0;
-    const runs = await this.store.run((q) => listRunsSteps(q, item.id));
+    const { generation, runs, filed } = await this.store.run(function* (q) {
+      return {
+        generation: sessionKey ? yield* getLinearSessionGenerationSteps(q, sessionKey) : 0,
+        runs: yield* listRunsSteps(q, item.id),
+        filed: yield* itemFiledIssuesSteps(q, item.id),
+      };
+    });
     const sessionDone = (await readSessionDone(this.store)).sessionDone;
     await this.post(
       item,
@@ -7186,7 +7216,7 @@ export class Orchestrator {
         pull: published.pull,
         risk,
         openLine,
-        filed: await this.store.run((q) => itemFiledIssuesSteps(q, item.id)),
+        filed,
         summary: runs.findLast((stored) => stored.checkpoint?.resultBody?.trim())?.checkpoint
           ?.resultBody,
         riskApproval: async () =>
@@ -7248,9 +7278,10 @@ export class Orchestrator {
     repository: RepositoryBinding,
     candidate: { sha: string; baseSha: string } | undefined,
     signal: AbortSignal,
+    ref: string,
   ): Promise<RiskClassification | null> {
     try {
-      return await this.classifyHeadRisk(item, worktree, repository, candidate);
+      return await this.classifyHeadRisk(item, worktree, repository, candidate, ref);
     } catch (error) {
       signal.throwIfAborted();
       if (isTransient(error)) throw error;
@@ -7264,9 +7295,9 @@ export class Orchestrator {
     worktree: string,
     repository: RepositoryBinding,
     candidate: { sha: string; baseSha: string } | undefined,
+    ref: string,
   ): Promise<RiskClassification> {
     const run = (args: string[]) => git(["-C", worktree, ...args]);
-    const { ref } = await this.itemHead(item);
     const range = this.storedCandidates() ? await this.storedCandidateRange(item, ref) : null;
     const head = range?.head ?? (await run(["rev-parse", ref])).trim();
     const base =
@@ -7432,11 +7463,17 @@ export class Orchestrator {
   }
 
   private async ciRepository(item: WorkItemRecord, worktree?: string) {
-    const repository = await this.repositoryForItem(item);
+    const closeoutHome = (q: Q) => this.closeoutHomeSteps(q, item);
+    const itemHead = (q: Q) => this.itemHeadSteps(q, item);
+    const { repository, home, policyRoot, repo } = await this.store.run(function* (q) {
+      return {
+        repository: yield* getWorkItemRepositorySteps(q, item.id),
+        ...(yield* closeoutHome(q)),
+        repo: worktree ?? (yield* itemHead(q)).repo,
+      };
+    });
     const github = repository && this.githubForRepository(repository);
     if (!repository || !github) return null;
-    const { home, policyRoot } = await this.closeoutHome(item);
-    const repo = worktree ?? (await this.itemHead(item)).repo;
     if (!this.storedCandidates() && !existsSync(repo)) return null;
     if ((await ciMappings(repo, home, policyRoot)).length === 0) return null;
     return { repository, github };
@@ -7575,15 +7612,19 @@ export class Orchestrator {
 
   private async settleMerge(payload: unknown, step: MergeStep): Promise<void> {
     if (step.kind !== "failed" && step.kind !== "merged") return;
-    const item = await this.store.run((q) =>
-      getWorkItemSteps(q, readString(payload, "itemId") ?? ""),
-    );
+    const itemId = readString(payload, "itemId") ?? "";
+    const { item, repository } = await this.store.run(function* (q) {
+      const current = yield* getWorkItemSteps(q, itemId);
+      return {
+        item: current,
+        repository: current && (yield* getWorkItemRepositorySteps(q, itemId)),
+      };
+    });
     if (!item) return;
     if (step.kind === "failed") {
       await this.fail(item, step.reason, step.message);
       return;
     }
-    const repository = await this.repositoryForItem(item);
     if (repository) await this.completeMerge(item, repository);
   }
 
@@ -7623,6 +7664,7 @@ export class Orchestrator {
       ask: askSteps,
       now: () => this.now(),
       stopped: () => this.stopped(itemId),
+      stoppedSteps: (q) => this.stoppedSteps(q, itemId),
       session: (item) => this.activitySession(item),
       fetchMain: (item) => this.fetchUpstreamMain(item),
       ciFixAttempts: (item) => this.fixRoundLimit(item),
@@ -10115,12 +10157,17 @@ export class Orchestrator {
   }
 
   private async beginLive(itemId: string, key: string) {
-    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    const sessionId = item === null ? null : this.activitySession(item);
-    const generation =
-      sessionId === null
-        ? 0
-        : await this.store.run((q) => getLinearSessionGenerationSteps(q, sessionId));
+    const session = (current: WorkItemRecord | null) =>
+      current === null ? null : this.activitySession(current);
+    const { item, sessionId, generation } = await this.store.run(function* (q) {
+      const current = yield* getWorkItemSteps(q, itemId);
+      const id = session(current);
+      return {
+        item: current,
+        sessionId: id,
+        generation: id === null ? 0 : yield* getLinearSessionGenerationSteps(q, id),
+      };
+    });
     if (this.live.has(key)) await this.releaseStaleOperations([key]);
     if (this.live.has(key)) throw new Error("Run already has an owned live operation");
     const authority = this.jobContexts.get(itemId);
@@ -11026,14 +11073,13 @@ export class Orchestrator {
   }
 
   private async loadProjectOverview(itemId: string, signal: AbortSignal): Promise<void> {
-    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    const item = await this.store.run(function* (q) {
+      const current = yield* getWorkItemSteps(q, itemId);
+      const read = current && (yield* getTaskLinearReadSteps(q, itemId, "project_overview"));
+      return read === undefined ? current : null;
+    });
     const tracker = this.options.tracker;
-    if (
-      !item ||
-      (await this.store.run((q) => getTaskLinearReadSteps(q, itemId, "project_overview"))) !==
-        undefined
-    )
-      return;
+    if (!item) return;
     if (
       tracker?.issueMergeContext &&
       !(await this.store.run((q) => getTaskMergeSettingsSteps(q, itemId)))
@@ -12765,8 +12811,12 @@ export class Orchestrator {
     tip?: string,
   ): Promise<void> {
     if (this.storedCandidates()) return;
-    const repository = await this.repositoryForItem(item);
-    const sha = tip ?? (await this.store.run((q) => getItemCandidateSteps(q, item.id)))?.sha;
+    const { repository, sha } = await this.store.run(function* (q) {
+      return {
+        repository: yield* getWorkItemRepositorySteps(q, item.id),
+        sha: tip ?? (yield* getItemCandidateSteps(q, item.id))?.sha,
+      };
+    });
     if (!this.options.remoteExecution || !repository || !sha) return;
     const owned = signal ?? AbortSignal.timeout(120_000);
     const networkGit = await this.repositoryGit(item, repository, owned, "read");

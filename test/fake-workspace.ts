@@ -26,11 +26,12 @@ type Session = {
 export function workspaceAdmission(store: Db, options: AdmissionOptions = {}): ItemAdmission {
   const admission = createAdmission({ db: store, ...options });
   const joined =
-    <R>(check: (id: string) => Promise<R>, byItem: boolean) =>
-    async (id: string): Promise<R> => {
-      await store.run((q) => joinFakeWorkspaceSteps(q, id, byItem));
-      return check(id);
-    };
+    <R>(check: (q: Q, id: string) => Steps<R>, byItem: boolean) =>
+    (id: string): Promise<R> =>
+      store.run(function* (q) {
+        yield* joinFakeWorkspaceSteps(q, id, byItem);
+        return yield* check(q, id);
+      });
   const joinedSteps = <R>(
     check: (q: Q, id: string, inputs?: ReadinessInputs) => Steps<R>,
     byItem: boolean,
@@ -40,9 +41,9 @@ export function workspaceAdmission(store: Db, options: AdmissionOptions = {}): I
       return yield* check(q, id, inputs);
     };
   return {
-    canDispatchDelegation: joined(admission.canDispatchDelegation, false),
-    canStart: joined(admission.canStart, true),
-    canMerge: joined(admission.canMerge, true),
+    canDispatchDelegation: joined(admission.steps.canDispatchDelegation, false),
+    canStart: joined(admission.steps.canStart, true),
+    canMerge: joined(admission.steps.canMerge, true),
     steps: {
       canDispatchDelegation: joinedSteps(admission.steps.canDispatchDelegation, false),
       canStart: joinedSteps(admission.steps.canStart, true),
