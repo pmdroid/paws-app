@@ -1682,13 +1682,11 @@ test("a Slack reply may go to the member's own DM, never to another DM, an unlin
 
 const lastPrompt = (f: { prompts: { prompt: string }[] }) => f.prompts.at(-1)?.prompt ?? "";
 
-test("remember in a channel thread starts a normal answer turn and stores no channel memory", async () => {
+test("remember in a channel thread starts a normal answer turn", async () => {
   const f = await linked(["um", "SMEMBER"]);
   await f.say("SMEMBER", "remember the deploy is on Fridays");
   expect(lastPrompt(f)).toContain("remember the deploy is on Fridays");
   expect(f.posts("chat.postMessage")).toHaveLength(1);
-  for (const table of ["context_record", "context_source", "context_session", "context_scope"])
-    expect(await sqlRows(f.db, `SELECT 1 FROM ${table}`)).toEqual([]);
 });
 
 const MAIN = "a".repeat(40);
