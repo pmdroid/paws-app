@@ -624,8 +624,10 @@ test("short agent check returns its result directly", async () => {
   }
 });
 
-for (const broad of [true, false])
-  test(`the stop hook ${broad ? "ends the turn without running a broad test" : "still asks for a narrow test"}`, async () => {
+for (const shape of ["broad", "narrow", "unit"] as const)
+  test(`the stop hook with a ${shape} selection runs a test in the turn only when it is not a broad test`, async () => {
+    const id = shape === "unit" ? "unit" : "test";
+    const deferred = shape === "broad";
     const root = temp();
     const repo = join(root, "repo");
     initRepo(repo);
@@ -635,7 +637,7 @@ for (const broad of [true, false])
       [
         'specVersion: "0.1"',
         "items:",
-        "  - id: test",
+        `  - id: ${id}`,
         "    kind: command",
         "    gate: beforePR",
         '    exec: ["bun", "test"]',
@@ -655,14 +657,18 @@ for (const broad of [true, false])
     git("commit", "-m", "policy");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     mkdirSync(join(repo, "scripts"));
-    writeFileSync(join(repo, broad ? "scripts/run.ts" : "a.ts"), "export const a = 1;\n");
+    writeFileSync(
+      join(repo, shape === "narrow" ? "a.ts" : "scripts/run.ts"),
+      "export const a = 1;\n",
+    );
     git("add", ".");
     git("commit", "-m", "change");
+    if (shape === "narrow") writeFileSync(join(repo, "scripts/later.ts"), "export {};\n");
     const runDirectory = join(root, "run");
     const socketPath = join(runDirectory, "ask-team.sock");
     const bridge = await startAskTeamBridge({
       socketPath,
-      context: { itemId: "ENG-1", runId: "broad", role: "implementer", worktreePath: repo },
+      context: { itemId: "ENG-1", runId: shape, role: "implementer", worktreePath: repo },
       commandGuard: { hostAccess: true, worktree: repo, home: root, pawsRoot: root },
       signal: new AbortController().signal,
     });
@@ -673,29 +679,34 @@ for (const broad of [true, false])
         socketPath,
         sourceEnv: {},
       });
-      const finish = JSON.parse((await runScript(installed?.scriptPath ?? "")).stdout) as unknown;
+      const finish = async () =>
+        JSON.parse((await runScript(installed?.scriptPath ?? "")).stdout) as unknown;
       const call = async (tool: string, args = {}) =>
         JSON.parse(await callTool(socketPath, tool, args)).answer as string;
-      const report = JSON.parse(await call("get_closeout")) as {
-        required: { id: string; status: string; note?: string }[];
-        pending: string[];
+      const notFinished = {
+        decision: "block",
+        reason: `Cannot finish yet. Check ${id} is not finished. Call get_closeout.`,
       };
-      const ran = await call("run_closeout", { id: "test" });
-      if (broad) {
-        expect(finish).toEqual({});
+      const first = await finish();
+      const report = JSON.parse(await call("get_closeout"));
+      const ran = await call("run_closeout", { id });
+      if (deferred) {
+        expect(first).toEqual({});
         expect(report.pending).toEqual([]);
-        expect(report.required[0]).toMatchObject({ id: "test", status: "deferred" });
-        expect(report.required[0]?.note).toContain("selection full/0");
+        expect(report.required[0]).toMatchObject({ id, status: "deferred" });
         expect(ran).toContain("test does not run in this turn: its selection is full/0.");
         expect(lstatSync(marker, { throwIfNoEntry: false })).toBeUndefined();
+        git("reset", "-q", "--hard", "HEAD~1");
+        writeFileSync(join(repo, "a.ts"), "export const a = 1;\n");
+        git("commit", "-qam", "narrow");
+        expect(await finish()).toEqual(notFinished);
       } else {
-        expect(finish).toEqual({
-          decision: "block",
-          reason: "Cannot finish yet. Check test is not finished. Call get_closeout.",
-        });
-        expect(report.pending).toEqual(["test"]);
-        expect(ran).toBe("test passed.");
+        expect(first).toEqual(notFinished);
+        expect(report.pending).toEqual([id]);
+        expect(ran).toBe(`${id} passed.`);
         expect(readFileSync(marker, "utf8")).toBe("run");
+        const after = JSON.parse(await call("get_closeout")).required[0].result.testSelection;
+        expect(after.mode).toBe(shape === "narrow" ? "selected" : "full");
       }
     } finally {
       await bridge.close();

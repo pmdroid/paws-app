@@ -440,6 +440,7 @@ export function createCloseoutSession(
             rules: selectRules(prepared.policy.rules, current.paths),
             published: [],
             deferred: await deferredOf(workspace, prepared.policy, required, options.focus),
+            toCi: toCi?.key === current.fingerprint ? toCi.ids : new Map(),
             policyChanged: changesPolicyInput(prepared.policy, current.paths),
           };
         }
@@ -1261,7 +1262,7 @@ async function toCiOf(
   if (base === undefined) return found;
   for (const { id } of required) {
     const item = policy.items.find((entry) => entry.id === id);
-    if (item?.kind !== "command" || "supported" in item) continue;
+    if (id !== "test" || item?.kind !== "command" || "supported" in item) continue;
     if (item.ci === undefined || item.select === undefined) continue;
     if (!runnable(memory.get(id), maxAttempts(policy))) continue;
     const test = await broadTestSelection({
