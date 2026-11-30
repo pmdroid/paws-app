@@ -50,7 +50,7 @@ function conflictSummary(rerun: Rerun | null): string {
   const run = conflict.run ? conflict.run.map(code).join(" ") : "Every check";
   return conflict.reviews
     ? run
-    : `${run} <span class="text-muted-foreground" data-reviews-skipped>· reviews skipped</span>`;
+    : `${run} <span class="text-muted-foreground" data-reviews-skipped>· reviews skipped for low-risk fixes to reviewed files</span>`;
 }
 
 function ciSummary(rerun: Rerun | null): string {

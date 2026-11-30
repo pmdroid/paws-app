@@ -100,7 +100,7 @@ test("the page shows a card per repository from the summary alone", async () => 
   const policy = [...web.querySelectorAll("[data-closeout-policy] dd")].map((dd) => dd.textContent);
   expect(policy).toEqual([
     ".agents/closeout.yaml at main 0123456",
-    "lint · reviews skipped",
+    "lint · reviews skipped for low-risk fixes to reviewed files",
     "The failed job's check",
     "test by test file, up to 120",
   ]);
