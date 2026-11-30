@@ -10,6 +10,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lte,
   max,
   min,
   ne,
@@ -408,17 +409,28 @@ export async function listWorkItemEventRows(
 
 export function* listWorkItemEventRowsForItemsSteps(q: Q, itemIds: readonly string[], limit = 200) {
   const { workItemEvent } = q.t;
+  const ranked = q.orm
+    .select({
+      id: workItemEvent.id,
+      rank: sql<number>`row_number() over (partition by ${workItemEvent.itemId} order by ${workItemEvent.id} desc)`.as(
+        "rank",
+      ),
+    })
+    .from(workItemEvent)
+    .where(inArray(workItemEvent.itemId, [...itemIds]))
+    .as("ranked");
   const rows = yield* q.all(
     q.orm
-      .select()
+      .select({ event: workItemEvent })
       .from(workItemEvent)
-      .where(inArray(workItemEvent.itemId, [...itemIds]))
+      .innerJoin(ranked, eq(ranked.id, workItemEvent.id))
+      .where(lte(ranked.rank, limit))
       .orderBy(asc(workItemEvent.id)),
   );
-  const history = new Map<string, WorkItemEventRow[]>();
-  for (const [itemId, item] of Map.groupBy(rows as WorkItemEventRow[], (row) => row.itemId))
-    history.set(itemId, item.slice(-limit));
-  return history;
+  return Map.groupBy(
+    rows.map((row) => row.event as WorkItemEventRow),
+    (row) => row.itemId,
+  );
 }
 
 export function* configureWorkItemSteps(
@@ -1150,10 +1162,18 @@ export async function heldHandoffs(store: Db, itemId: string): Promise<HeldHando
 /** Marks held handoffs as carried by a later restart, so none reaches the agent twice. */
 export function* markHandoffsCarriedSteps(q: Q, held: readonly HeldHandoff[]) {
   const { job } = q.t;
-  for (const entry of held)
-    yield* q.exec(
-      q.orm.update(job).set({ lastError: "time_limit_carried" }).where(eq(job.id, entry.jobId)),
-    );
+  if (held.length === 0) return;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ lastError: "time_limit_carried" })
+      .where(
+        inArray(
+          job.id,
+          held.map((entry) => entry.jobId),
+        ),
+      ),
+  );
 }
 
 export async function markHandoffsCarried(store: Db, held: readonly HeldHandoff[]): Promise<void> {
@@ -1540,12 +1560,11 @@ export function* reviewerFaultHoldsSteps(q: Q, reviewer: string) {
       .groupBy(itemId)
       .orderBy(min(job.id)),
   );
-  const items: WorkItemRecord[] = [];
-  for (const row of rows) {
-    const item = yield* getWorkItemSteps(q, row.itemId);
-    if (item !== null) items.push(item);
-  }
-  return items;
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.itemId);
+  const found = yield* q.all(selectItems(q).where(inArray(q.t.workItem.id, ids)));
+  const byId = new Map(found.map((row) => [row.item.id, mapItem(row)]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
 }
 
 export async function reviewerFaultHolds(store: Db, reviewer: string): Promise<WorkItemRecord[]> {

@@ -6,6 +6,7 @@ import {
   claimOutboxHeadsSteps,
   coalesceOutbox,
   completeOutboxSteps,
+  currentOutboxIdsSteps,
   isOutboxCurrentSteps,
   onOutboxReady,
   retryOutbox,
@@ -110,9 +111,13 @@ export class OutboxDispatcher {
     for (const settle of [...this.settlements.values()]) await settle();
     if ((this.handler === null && this.targets.size === 0) || this.options.claims === false)
       return [];
-    for (const { row, controller } of [...this.active.values()]) {
-      if (!(await this.store.run((q) => isOutboxCurrentSteps(q, row))))
-        controller.abort(new Error("Delivery superseded by a session fence."));
+    const active = [...this.active.values()];
+    if (active.length > 0) {
+      const rows = active.map(({ row }) => row);
+      const current = await this.store.run((q) => currentOutboxIdsSteps(q, rows));
+      for (const { row, controller } of active)
+        if (!current.has(row.id))
+          controller.abort(new Error("Delivery superseded by a session fence."));
     }
     const options = {
       blockedKeys: [...this.active.values()].flatMap(({ row }) =>
