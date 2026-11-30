@@ -41,7 +41,7 @@ async function broad(tests: number, change: Record<string, string>, items = TEST
   const base = commit(repo, files);
   const head = commit(repo, change);
   const covers = (ci: string) => ci === "test (*)";
-  return broadTestCheck({ id: "test", repo, policyRoot, base, head, covers });
+  return (await broadTestCheck({ id: "test", repo, policyRoot, base, head, covers })).broad;
 }
 
 test("a 30-file selection is not broad; a full suite, 121 files or 121 before over_max is", async () => {

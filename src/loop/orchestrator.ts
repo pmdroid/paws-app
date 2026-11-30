@@ -4761,7 +4761,7 @@ export class Orchestrator {
         wipCommit: head,
       }),
     );
-    const ciCandidate = await this.pushCiCandidate(verifying, worktree, head);
+    const ciCandidate = await this.pushCiCandidate(verifying, worktree, base, head);
     await this.evaluateHead(verifying, worktree, base, head, candidate, {
       fromTurn,
       ciCandidate,
@@ -4859,7 +4859,7 @@ export class Orchestrator {
     const fromCi = ci?.kind === "check" ? ci.fromCi : [];
     const test =
       ci === null && options.ciCandidate
-        ? await this.candidateTest(item, worktree, base, head, options.fromTurn ?? [])
+        ? await this.candidateTest(item, worktree, head, options.fromTurn ?? [])
         : null;
     const fromCiFix = options.ci
       ? await this.ciFixCarried(item, worktree, head, options.ci, options.fromTurn ?? [])
@@ -7439,10 +7439,32 @@ export class Orchestrator {
     return { repository, github };
   }
 
-  private async pushCiCandidate(item: WorkItemRecord, worktree: string, head: string) {
+  private async pushCiCandidate(
+    item: WorkItemRecord,
+    worktree: string,
+    base: string,
+    head: string,
+  ) {
     try {
       const ci = await this.ciRepository(item, worktree);
       if (!ci) return false;
+      const covers = (pattern: string) =>
+        CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
+      const home = await this.closeoutHome(item);
+      const test = await broadTestCheck({
+        id: TEST_CHECK,
+        repo: worktree,
+        base,
+        head,
+        covers,
+        ...home,
+      });
+      if (!test.broad) {
+        this.options.journal?.(
+          `item ${item.linearIdentifier} paws-ci skipped: selection ${test.selection}`,
+        );
+        return false;
+      }
       const at = await this.itemHead(item);
       const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
@@ -7480,18 +7502,12 @@ export class Orchestrator {
   private async candidateTest(
     item: WorkItemRecord,
     worktree: string,
-    base: string,
     head: string,
     fromTurn: readonly TurnPass[],
   ): Promise<CiSource | null> {
     const ci = await this.ciRepository(item, worktree);
     if (!ci || fromTurn.some((pass) => pass.id === TEST_CHECK && pass.head === head)) return null;
     const { owner, repo } = ci.repository;
-    const covers = (pattern: string) =>
-      CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
-    const home = await this.closeoutHome(item);
-    if (!(await broadTestCheck({ id: TEST_CHECK, repo: worktree, base, head, covers, ...home })))
-      return null;
     const short = head.slice(0, 7);
     const signal = await this.signalForItem(item.id);
     this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run test at ${short}`);

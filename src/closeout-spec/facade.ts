@@ -493,12 +493,13 @@ export async function broadTestCheck(input: {
   covers: (ci: string) => boolean;
   home?: string;
   policyRoot?: string;
-}): Promise<boolean> {
+}): Promise<{ broad: boolean; selection: string }> {
+  const none = { broad: false, selection: "none/0" };
   const loaded = await loadOrigin(input.repo, input.home, input.policyRoot);
-  if (!loaded.ok) return false;
+  if (!loaded.ok) return none;
   const item = loaded.policy.items.find((entry) => entry.id === input.id);
-  if (item?.kind !== "command" || "supported" in item || item.gate !== "beforePR") return false;
-  if (item.ci === undefined || item.select === undefined || !input.covers(item.ci)) return false;
+  if (item?.kind !== "command" || "supported" in item || item.gate !== "beforePR") return none;
+  if (item.ci === undefined || item.select === undefined || !input.covers(item.ci)) return none;
   const selection = await planTestSelection({
     item: { ...item, select: item.select },
     cwd: input.repo,
@@ -506,9 +507,10 @@ export async function broadTestCheck(input: {
     head: input.head,
     env: scrubCommandEnv(),
   });
-  if (!selection) return false;
-  if (selection.mode === "full") return true;
-  return Math.max(selection.targets.length, selection.affected ?? 0) > BROAD_TEST_FILES;
+  if (!selection) return none;
+  if (selection.mode === "full") return { broad: true, selection: "full/0" };
+  const count = Math.max(selection.targets.length, selection.affected ?? 0);
+  return { broad: count > BROAD_TEST_FILES, selection: `selected/${count}` };
 }
 
 /**
