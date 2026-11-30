@@ -62,14 +62,7 @@ export const WORK_ITEM_EVENTS = [
 export type WorkItemEvent = (typeof WORK_ITEM_EVENTS)[number];
 
 /** Epic states. Budget hold is a flag on the row, not a state. */
-export const DELEGATION_STATES = [
-  "planning",
-  "awaiting_plan_approval",
-  "running",
-  "stalled",
-  "done",
-  "cancelled",
-] as const;
+export const DELEGATION_STATES = ["planning", "running", "stalled", "done", "cancelled"] as const;
 
 export type DelegationState = (typeof DELEGATION_STATES)[number];
 
