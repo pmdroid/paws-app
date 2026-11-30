@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scrubCommandEnv } from "./env";
-import { changedLineRanges, git } from "./exec";
+import { changedLineRanges, changedLines, git } from "./exec";
 
 let repo: string;
 
@@ -54,4 +54,62 @@ test("a git read past its stdout cap fails instead of returning a partial diff",
   const read = await git(repo, ["diff", "--unified=0", base, head], scrubCommandEnv(), 1024);
   expect(read.ok).toBe(false);
   expect(read.truncated).toBe(true);
+});
+
+test("a deletion-only file counts only its removed lines", async () => {
+  run("init", "-q", "-b", "main");
+  const body = Array.from({ length: 10 }, (_, n) => `line ${n}`).join("\n");
+  for (const name of ["a.txt", "b.txt", "c.txt"]) writeFileSync(path.join(repo, name), `${body}\n`);
+  const base = commit("init");
+  const kept = Array.from({ length: 5 }, (_, n) => `line ${n}`).join("\n");
+  for (const name of ["a.txt", "b.txt", "c.txt"]) writeFileSync(path.join(repo, name), `${kept}\n`);
+  const head = commit("task: delete lines");
+  expect(await changedLines(repo, base, head, scrubCommandEnv())).toBe(15);
+});
+
+test("a binary file still counts as one changed line", async () => {
+  run("init", "-q", "-b", "main");
+  writeFileSync(path.join(repo, "blob.bin"), Buffer.from([0, 1, 2, 3]));
+  const base = commit("init");
+  writeFileSync(path.join(repo, "blob.bin"), Buffer.from([0, 4, 5, 6, 7]));
+  const head = commit("task: change the blob");
+  expect(await changedLines(repo, base, head, scrubCommandEnv())).toBe(1);
+});
+
+test("a spawn that fails for lack of file descriptors settles as not started", async () => {
+  const exec = path.join(import.meta.dir, "exec.ts");
+  const script = `
+    import { closeSync, openSync } from "node:fs";
+    import { spawnArgv } from ${JSON.stringify(exec)};
+    const held = [];
+    try { for (;;) held.push(openSync("/dev/null", "r")); } catch {}
+    const results = [];
+    for (let free = 0; free < 8; free++) {
+      const spawned = await spawnArgv(["true"], ${JSON.stringify(repo)}, {}, 30);
+      results.push({ started: spawned.started, exitCode: spawned.exitCode, stderr: spawned.stderr });
+      closeSync(held.pop());
+    }
+    console.log(JSON.stringify(results));
+  `;
+  const child = Bun.spawn(
+    ["sh", "-c", 'ulimit -n 256 && exec "$0" -e "$1"', process.execPath, script],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [stdout, stderr] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect(stderr).toBe("");
+  const results = JSON.parse(stdout.trim()) as Array<{
+    started: boolean;
+    exitCode: number | null;
+    stderr: string;
+  }>;
+  for (const result of results) {
+    if (result.started) expect(result.exitCode).toBe(0);
+    else expect(result.stderr).toContain("EMFILE");
+  }
+  expect(results.some((result) => result.stderr.includes("posix_spawn"))).toBe(true);
+  expect(results.at(-1)?.started).toBe(true);
 });
