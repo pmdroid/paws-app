@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { apiLevel, createPerformance, formatMs, lagLevel } from "./performance";
+import { apiLevel, createPerformance, formatMs, lagLevel, renderPerformance } from "./performance";
 import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
 
@@ -85,8 +85,9 @@ test("renders every section from fixture data, refetches on a new range and show
     for (const name of ["work", "responsiveness", "queues", "services"])
       expect(root.querySelector(`[data-perf-section="${name}"]`)).not.toBeNull();
     expect(root.querySelectorAll("[data-perf-tile]").length).toBe(4);
-    expect(root.querySelectorAll("[data-perf-chart]").length).toBe(4);
-    expect(root.querySelectorAll("[data-perf-chart] details").length).toBe(4);
+    expect(root.querySelectorAll("[data-perf-chart]").length).toBe(5);
+    expect(root.querySelectorAll("[data-perf-chart] details").length).toBe(5);
+    expect(root.querySelector("[data-perf-callers] h4")?.textContent).toBe("pulls");
     const stageRows = [...root.querySelectorAll('[data-perf-section="work"] tr')];
     expect(stageRows.find((row) => row.textContent?.startsWith("Waiting"))?.textContent).toBe(
       "Waiting for a person0 ms",
@@ -280,6 +281,78 @@ test("leads a partial range with its slow issues and lists what has no data once
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];
     });
+    await window.happyDOM.close();
+  }
+});
+
+test("charts GitHub requests per minute for each caller on one scale beside the budget", async () => {
+  const window = new Window();
+  try {
+    const to = Date.UTC(2026, 10, 30, 7, 0, 30);
+    const from = to - 3_600_000;
+    const minute = (offset: number) => Math.floor(to / 60_000) * 60_000 - offset * 60_000;
+    const calls = (labels: Record<string, string>, counts: [number, number][]) => ({
+      name: "github.call",
+      labels: { installation: "171413222", resource: "core", status_class: "2xx", ...labels },
+      points: counts.map(([offset, count]) => ({ ...point(minute(offset), 100), count })),
+    });
+    const html = renderPerformance({
+      range: "1h",
+      loading: false,
+      error: null,
+      data: {
+        ...{ from, to, items: [], checks: [] },
+        series: [
+          calls({ caller: "merge" }, [
+            [3, 40],
+            [2, 60],
+          ]),
+          calls({ caller: "merge", status_class: "4xx" }, [[2, 20]]),
+          calls({ caller: "ci-recheck" }, [[2, 30]]),
+          calls({ caller: "checks" }, [[1, 9]]),
+          calls({ caller: "release" }, [[1, 5]]),
+          calls({ caller: "<b>pulls</b>" }, [[1, 4]]),
+          calls({ caller: "graphql" }, [[0, 3]]),
+          calls({ caller: "pulls.merge" }, [[0, 2]]),
+          {
+            name: "github.rate_remaining",
+            labels: { installation: "171413222", resource: "core" },
+            points: [point(minute(3), 0, 400), point(minute(2), 0, 300)],
+          },
+        ],
+      },
+    });
+    const root = window.document.createElement("div");
+    root.innerHTML = html;
+    const services = root.querySelector('[data-perf-section="services"]')!;
+    const headings = [...services.querySelectorAll("h3")].map((node) => node.textContent);
+    expect(headings.slice(0, 3)).toEqual([
+      "GitHub",
+      "Lowest GitHub budget left",
+      "GitHub requests per minute, by caller",
+    ]);
+    const charts = [...services.querySelectorAll("[data-perf-callers] [data-perf-chart]")];
+    expect(charts.map((chart) => chart.querySelector("h4")?.textContent)).toEqual([
+      "merge",
+      "ci-recheck",
+      "checks",
+      "release",
+      "<b>pulls</b>",
+      "Other callers (2)",
+    ]);
+    expect(services.querySelector("[data-perf-callers] b")).toBeNull();
+    expect(charts.map((chart) => chart.querySelector(".between .sub")?.textContent)).toEqual(
+      Array(6).fill("80"),
+    );
+    const rows = (index: number) =>
+      [...charts[index]!.querySelectorAll("tbody tr")].map((row) =>
+        [...row.querySelectorAll("td")].map((cell) => cell.textContent).join(" "),
+      );
+    expect(rows(0).length).toBe(61);
+    expect(rows(0).slice(-4)).toEqual(["06:57 40", "06:58 80", "06:59 0", "07:00 0"]);
+    expect(rows(5).slice(-2)).toEqual(["06:59 0", "07:00 5"]);
+    expect(charts[0]!.querySelectorAll("circle title")[58]?.textContent).toBe("06:58 UTC: 80");
+  } finally {
     await window.happyDOM.close();
   }
 });

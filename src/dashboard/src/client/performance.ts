@@ -186,9 +186,14 @@ function lineChart(
   points: { at: number; v: number }[],
   data: Data,
   shown: (v: number) => string,
-  warnAt?: number,
+  {
+    warnAt,
+    top: shared,
+    heading = "h3",
+    height = 160,
+  }: { warnAt?: number; top?: number; heading?: string; height?: number } = {},
 ): string {
-  const top = Math.max(...points.map((point) => point.v), warnAt ? warnAt * 1.2 : 0) || 1;
+  const top = shared || Math.max(...points.map((point) => point.v), warnAt ? warnAt * 1.2 : 0) || 1;
   const x = (at: number) => ((at - data.from) / (data.to - data.from)) * 600;
   const y = (v: number) => 150 - (v / top) * 140;
   const path = points
@@ -210,7 +215,35 @@ function lineChart(
         `<tr><td class="mono">${clockLabel(point.at, data.to - data.from)}</td><td class="mono">${shown(point.v)}</td></tr>`,
     )
     .join("");
-  return `<figure class="col m-0" data-perf-chart><h3>${title}</h3><div class="between"><span class="sub mono">${shown(top)}</span>${warnAt === undefined ? "" : `<span class="sub">Dashed: warning at ${shown(warnAt)}</span>`}</div><svg viewBox="0 0 600 160" width="100%" height="160" preserveAspectRatio="none" class="overflow-visible"><line x1="0" x2="600" y1="150" y2="150" class="stroke-border" stroke-width="1" vector-effect="non-scaling-stroke"></line>${warn}<polyline points="${path}" fill="none" class="stroke-foreground" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline>${marks}</svg><div class="between"><span class="sub mono">${clockLabel(data.from, data.to - data.from)}</span><span class="sub mono">${clockLabel(data.to, data.to - data.from)} UTC</span></div><details><summary>Table view</summary><div class="overflow-x-auto [&_td]:[overflow-wrap:normal]"><table class="run-table"><thead><tr><th>Time (UTC)</th><th>${title}</th></tr></thead><tbody>${rows}</tbody></table></div></details></figure>`;
+  return `<figure class="col m-0" data-perf-chart><${heading}>${title}</${heading}><div class="between"><span class="sub mono">${shown(top)}</span>${warnAt === undefined ? "" : `<span class="sub">Dashed: warning at ${shown(warnAt)}</span>`}</div><svg viewBox="0 0 600 160" width="100%" height="${height}" preserveAspectRatio="none" class="overflow-visible"><line x1="0" x2="600" y1="150" y2="150" class="stroke-border" stroke-width="1" vector-effect="non-scaling-stroke"></line>${warn}<polyline points="${path}" fill="none" class="stroke-foreground" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polyline>${marks}</svg><div class="between"><span class="sub mono">${clockLabel(data.from, data.to - data.from)}</span><span class="sub mono">${clockLabel(data.to, data.to - data.from)} UTC</span></div><details><summary>Table view</summary><div class="overflow-x-auto [&_td]:[overflow-wrap:normal]"><table class="run-table"><thead><tr><th>Time (UTC)</th><th>${title}</th></tr></thead><tbody>${rows}</tbody></table></div></details></figure>`;
+}
+
+function callerCounts(series: Series[], data: Data, stepMs: number, top = 5) {
+  const start = Math.floor(data.from / stepMs) * stepMs;
+  const empty = Array.from({ length: Math.max(0, Math.floor((data.to - start) / stepMs) + 1) });
+  const counts = [...groups(series, "caller")].map(([caller, entries]) => {
+    const byTime = new Map(empty.map((_, index) => [start + index * stepMs, 0]));
+    for (const point of entries.flatMap((entry) => entry.points))
+      byTime.set(point.at, (byTime.get(point.at) ?? 0) + point.count);
+    return { caller, byTime, total: sum([...byTime.values()]) };
+  });
+  counts.sort((a, b) => b.total - a.total || a.caller.localeCompare(b.caller));
+  const shown = counts.length > top + 1 ? counts.slice(0, top) : counts;
+  const rest = counts.slice(shown.length);
+  if (rest.length) {
+    const byTime = new Map<number, number>();
+    for (const entry of rest)
+      for (const [at, count] of entry.byTime) byTime.set(at, (byTime.get(at) ?? 0) + count);
+    shown.push({
+      caller: `Other callers (${rest.length})`,
+      byTime,
+      total: sum([...byTime.values()]),
+    });
+  }
+  return shown.map(({ caller, byTime }) => ({
+    caller,
+    points: [...byTime].sort(([a], [b]) => a - b).map(([at, v]) => ({ at, v })),
+  }));
 }
 
 function bar(value: number, top: number, level: Level | null): string {
@@ -441,7 +474,7 @@ export function renderPerformance(view: {
   const responsivenessBody = [
     lagSummary ? `<p class="sub">${lagSummary}.</p>` : "",
     when(lagPoints.length > 0, "event-loop lag", () =>
-      lineChart("Event-loop lag p95", lagPoints, data, formatMs, 100),
+      lineChart("Event-loop lag p95", lagPoints, data, formatMs, { warnAt: 100 }),
     ),
     when(cpu.length > 0, "process CPU", () => lineChart("Process CPU", cpu, data, percent)),
     when(memory.length > 0, "memory", () => lineChart("Memory (RSS)", memory, data, megabytes)),
@@ -493,6 +526,21 @@ export function renderPerformance(view: {
     const rows = callRows(named(data, `${metric}.call`), "caller");
     const left = remaining(`${metric}.rate_remaining`);
     const budget = metric === "github" ? lowest("github.rate_remaining") : [];
+    const callers =
+      metric === "github" ? callerCounts(named(data, "github.call"), data, stepMs) : [];
+    const peak = Math.max(0, ...callers.flatMap((entry) => entry.points.map((point) => point.v)));
+    const per = stepMs === 60_000 ? "minute" : "hour";
+    const perCaller = callers.length
+      ? `<h3>GitHub requests per ${per}, by caller</h3><div class="grid grid-cols-2 gap-3 xl:grid-cols-3" data-perf-callers>${callers
+          .map((entry) =>
+            lineChart(esc(entry.caller), entry.points, data, (v) => String(Math.round(v)), {
+              top: peak,
+              heading: "h4",
+              height: 96,
+            }),
+          )
+          .join("")}</div>`
+      : "";
     const parts =
       (left === null
         ? ""
@@ -500,6 +548,7 @@ export function renderPerformance(view: {
       (budget.length
         ? lineChart("Lowest GitHub budget left", budget, data, (v) => String(Math.round(v)))
         : "") +
+      perCaller +
       when(rows.length > 0, `${title} calls`, () => table(callHead, rows));
     if (left === null) missing.add(`${title} rate limit`);
     return parts ? `<h3>${title}</h3>${parts}` : "";
