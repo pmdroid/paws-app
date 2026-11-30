@@ -2,14 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import {
   applyWorkItemEvent,
   beginImplementRun,
-  getWorkItem,
   insertQueuedItem,
-  listWorkItemFacts,
   recordCiRerun,
 } from "../../../db";
 import { parseIssueDetailResponse } from "../contract";
-import { handleStatusRequest } from "../engine";
-import { historyOf } from "./provider";
+import { handleStatusRequest } from "../server/handler";
 import { tempStore } from "../../../../test/pglite";
 
 const open: (() => Promise<void>)[] = [];
@@ -31,17 +28,6 @@ test("the timeline shows the agent's CI re-run with its reason and run id", asyn
     reason,
     at: Date.now() + 1,
   });
-  const record = (await getWorkItem(db, "item"))!;
-  const facts = new Map((await listWorkItemFacts(db)).map((fact) => [fact.itemId, fact]));
-  const { timeline } = await historyOf(db, record, facts, Date.now() + 2);
-  expect(timeline?.at(-1)).toMatchObject({
-    kind: "ci_rerun",
-    from: "running",
-    to: "running",
-    reason,
-    actor: "agent",
-    runIds: [41474224082],
-  });
   await applyWorkItemEvent(db, "item", "turn_ended");
   const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues/item"), {
     store: db,
@@ -50,5 +36,11 @@ test("the timeline shows the agent's CI re-run with its reason and run id", asyn
   const body = parseIssueDetailResponse(await response!.json());
   if (!body.ok) throw new Error(body.error);
   const item = body.response.issue;
-  expect(item?.timeline?.find((entry) => entry.kind === "ci_rerun")?.runIds).toEqual([41474224082]);
+  expect(item?.timeline?.find((entry) => entry.kind === "ci_rerun")).toMatchObject({
+    from: "running",
+    to: "running",
+    reason,
+    actor: "agent",
+    runIds: [41474224082],
+  });
 });

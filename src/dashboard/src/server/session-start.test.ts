@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { handleStatusRequest } from "../engine";
+import { handleStatusRequest } from "./handler";
 import { parseLinearSessionTarget } from "../session-start";
 
 const comment = "bac3f259-220f-4671-a193-42c764c92f23";

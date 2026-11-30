@@ -91,7 +91,6 @@ import {
   LINEAR_WEBHOOK_FIX,
   linearRequestsByItemSteps,
   linearWebhookWarningSteps,
-  listCiRerunsSteps,
   listCiRoundsForItemsSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutProgressSteps,
@@ -111,7 +110,6 @@ import {
   listQueuePositions,
   listRunsSteps,
   listTaskBlocksSteps,
-  listWorkItemEventRowsSteps,
   listWorkItemFactsSteps,
   listWorkItemsByStatesSteps,
   openQuestionKindsSteps,
@@ -1528,21 +1526,10 @@ const TIMELINE_LIMIT = 200;
 export const HISTORY_LIMIT = 100_000;
 
 /**
- * The item's state changes from `work_item_event` with its agent's CI re-runs, oldest first,
- * omitted while it has none, and the time it spent in each state since it was created, up to
- * `now` while it is open. A re-run shows the state the item was in when it was requested.
+ * The item's state changes with its agent's CI re-runs, oldest first, omitted while it has
+ * none, and the time it spent in each state since it was created, up to `now` while it is
+ * open. A re-run shows the state the item was in when it was requested.
  */
-export async function historyOf(
-  store: Db,
-  record: WorkItemRecord,
-  facts: ReadonlyMap<string, WorkItemFact>,
-  now: number,
-): Promise<{ timeline?: StatusItemEvent[]; stateTimes?: StatusStateTimes }> {
-  const rows = await store.run((q) => listWorkItemEventRowsSteps(q, record.id, HISTORY_LIMIT));
-  const reruns = await store.run((q) => listCiRerunsSteps(q, record.id));
-  return historyFrom(record, facts, now, rows, reruns);
-}
-
 export function historyFrom(
   record: WorkItemRecord,
   facts: ReadonlyMap<string, WorkItemFact>,

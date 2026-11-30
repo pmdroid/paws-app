@@ -187,7 +187,7 @@ export async function handleStatusRequest(
   if (pathname === QUESTIONS_API_PATH || pathname.startsWith(`${QUESTIONS_API_PATH}/`))
     return questionsResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname.startsWith(`${ALIAS_API_PATH}/`))
-    return aliasResponse(request, providerFor(options), pathname);
+    return aliasResponse(request, liveProvider(options), pathname);
   if (pathname === MERGE_QUEUE_API_PATH)
     return mergeQueueResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname === EVIDENCE_RESOURCE_PATH || pathname.startsWith(`${EVIDENCE_RESOURCE_PATH}/`))
@@ -200,62 +200,9 @@ export async function handleStatusRequest(
   return null;
 }
 
-/** HTML for `GET /dashboard`, including the fallback when the static build is missing. */
-export function statusResponse(): Response {
-  return pageResponse(new Request(`http://127.0.0.1${DASHBOARD_PATH}`), defaultStaticDir());
-}
-
-export function startStatusServer(options?: {
-  port?: number;
-  hostname?: string;
-  provider?: StatusProvider;
-  store?: Db;
-  staticDir?: string | null;
-  env?: Record<string, string | undefined>;
-  closeoutHome?: string;
-  evidenceRoot?: string;
-}): ReturnType<typeof Bun.serve> {
-  const hostname = options?.hostname ?? "127.0.0.1";
-  const port = options?.port ?? 8787;
-  const provider = liveProvider(options);
-  const staticDir = options && "staticDir" in options ? options.staticDir : defaultStaticDir();
-  const env = options?.env;
-  return Bun.serve({
-    hostname,
-    port,
-    async fetch(request) {
-      const response = await handleStatusRequest(request, {
-        provider,
-        ...(options?.store ? { store: options.store } : {}),
-        staticDir: staticDir ?? null,
-        ...(env ? { env } : {}),
-        ...(options?.closeoutHome ? { closeoutHome: options.closeoutHome } : {}),
-        ...(options?.evidenceRoot ? { evidenceRoot: options.evidenceRoot } : {}),
-      });
-      if (response) return response;
-      return text("Not found", 404);
-    },
-  });
-}
-
-/** The serving process is the dashboard's only data source. */
-export function providerFor(options: StatusServerOptions): StatusProvider {
-  return liveProvider(options);
-}
-
-function liveProvider(options?: {
-  sessionIds?: readonly string[];
-  provider?: StatusProvider;
-  store?: Db;
-  env?: Record<string, string | undefined>;
-  closeoutHome?: string;
-  linearUsage?: LiveStatusOptions["linearUsage"];
-  riskApproval?: LiveStatusOptions["riskApproval"];
-  closeoutOutput?: LiveStatusOptions["closeoutOutput"];
-  now?: LiveStatusOptions["now"];
-}): StatusProvider {
-  if (options?.provider) return options.provider;
-  if (options?.store) {
+function liveProvider(options: StatusServerOptions): StatusProvider {
+  if (options.provider) return options.provider;
+  if (options.store) {
     return createLiveStatusProvider(options.store, {
       ...(options.sessionIds === undefined ? {} : { sessionIds: options.sessionIds }),
       ...(options.env ? { env: options.env } : {}),
@@ -406,7 +353,7 @@ async function issuesResponse(
     return new Response(null, { status: 204, headers: { ...CORS } });
   if (request.method !== "GET" && request.method !== "HEAD")
     return json({ error: "Method not allowed" }, 405);
-  const provider = providerFor(options);
+  const provider = liveProvider(options);
   const source = options.provider ?? options.store ?? EMPTY_SOURCE;
   const rest = new URL(request.url).pathname.slice(ISSUES_API_PATH.length + 1);
   try {
@@ -458,7 +405,7 @@ async function overviewResponse(
     return new Response(null, { status: 204, headers: { ...CORS } });
   if (request.method !== "GET" && request.method !== "HEAD")
     return json({ error: "Method not allowed" }, 405);
-  const provider = providerFor(options);
+  const provider = liveProvider(options);
   if (provider.overview === undefined) return json({ error: "Not found" }, 404);
   const read = provider.overview.bind(provider);
   try {
@@ -488,7 +435,7 @@ async function mergeQueueResponse(
     return new Response(null, { status: 204, headers: { ...CORS } });
   if (request.method !== "GET" && request.method !== "HEAD")
     return json({ error: "Method not allowed" }, 405);
-  const provider = providerFor(options);
+  const provider = liveProvider(options);
   if (provider.mergeQueue === undefined) return json({ error: "Not found" }, 404);
   const read = provider.mergeQueue.bind(provider);
   try {
@@ -518,7 +465,7 @@ async function questionsResponse(
     return new Response(null, { status: 204, headers: { ...CORS } });
   if (request.method !== "GET" && request.method !== "HEAD")
     return json({ error: "Method not allowed" }, 405);
-  const provider = providerFor(options);
+  const provider = liveProvider(options);
   const source = options.provider ?? options.store ?? EMPTY_SOURCE;
   const rest = new URL(request.url).pathname.slice(QUESTIONS_API_PATH.length + 1);
   try {
@@ -570,7 +517,7 @@ async function evidenceResponse(
     return new Response(null, { status: 204, headers: { ...CORS } });
   if (request.method !== "GET" && request.method !== "HEAD")
     return json({ error: "Method not allowed" }, 405);
-  const provider = providerFor(options);
+  const provider = liveProvider(options);
   const source = options.provider ?? options.store ?? EMPTY_SOURCE;
   const rest = new URL(request.url).pathname.slice(EVIDENCE_RESOURCE_PATH.length);
   try {

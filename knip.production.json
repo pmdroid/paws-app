@@ -9,7 +9,6 @@
   "src/dashboard/src/client/react-roots.ts": "no issue yet",
   "src/dashboard/src/client/settle-react.ts": "PAS-2826",
   "src/dashboard/src/client/transcript.tsx": "no issue yet",
-  "src/dashboard/src/engine.ts": "PAS-2826",
   "src/dashboard/test/fixtures.ts": "no issue yet",
   "src/dashboard/test/issue-records.ts": "no issue yet",
   "src/merge/advance-harness.ts": "no issue yet",
