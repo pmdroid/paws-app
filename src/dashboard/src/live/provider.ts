@@ -99,6 +99,7 @@ import {
   listDeadDeliveriesSteps,
   listIntakeQueueSteps,
   listItemHoldsSteps,
+  listJobsForItemsSteps,
   listJobsSteps,
   listLastWorkItemEventTimesSteps,
   listMergeQueuesSteps,
@@ -699,19 +700,40 @@ async function readCheckLog(
   request: CheckLogRequest,
   options: LiveStatusOptions,
 ): Promise<CheckOutput | null> {
-  const { scope } = await readIssueScope(store, options, request.itemId, true);
-
-  if (scope.items.length === 0) return null;
+  const records = (
+    await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
+  ).filter((record) => publicId(record) === request.itemId && visibleTo(options, record));
+  if (records.length === 0) return null;
+  const ids = records.map((record) => record.id);
+  const facts = new Map(
+    (await store.run((q) => listWorkItemFactsSteps(q, ids))).map((fact) => [fact.itemId, fact]),
+  );
+  records.sort((left, right) => compareNewest(left, right, facts));
+  const env = options.env ?? process.env;
   if (request.ci) {
-    const round = scope.ciRounds.find(
+    const round = (await ciRoundsFor(store, records, env)).find(
       (entry) => entry.itemId === request.itemId && entry.round === request.attempt,
     );
     const index = /^[1-9]\d*$/.test(request.checkId) ? Number(request.checkId) - 1 : -1;
     const check = round?.checks[index];
     return check?.logTail == null ? null : { stdout: check.logTail, stderr: "" };
   }
+  const reads = await store.run(function* (q) {
+    const rounds: CloseoutRound[] = [];
+    for (const id of ids) rounds.push(...(yield* listCloseoutRoundsSteps(q, id)));
+    return {
+      jobs: yield* listJobsForItemsSteps(q, ids),
+      progress: yield* listCloseoutProgressSteps(q, ids),
+      rounds,
+    };
+  });
+  const rows = await outboxForRecords(store, records);
+  const progress = await withStepOutputs(reads.progress, new Set(ids), options.closeoutOutput);
+  const nowMs = (options.now?.() ?? new Date()).getTime();
   // A verdict without recorded attempts is one attempt, as the issue page shows it.
-  const verdict = scope.verdicts.find((entry) => entry.itemId === request.itemId);
+  const verdict = records
+    .flatMap((record) => verdictFor(record, rows, reads.jobs, progress, reads.rounds, nowMs, env))
+    .at(0);
   if (!verdict) return null;
   const attempts: Array<Pick<StatusCloseoutAttempt, "number" | "checks">> = verdict.attempts?.length
     ? verdict.attempts
@@ -1017,11 +1039,16 @@ async function readIssueScope(
       current: null,
     };
   const rows = await readerOutbox(store, options);
-  const jobs = await store.run(listJobsSteps);
+  const ids = records.map((record) => record.id);
+  const jobs = await store.run((q) => listJobsForItemsSteps(q, ids));
   const itemsByIssue = latestByLinearIssue(visible, facts);
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const env = options.env ?? process.env;
-  const runs = await runsFor(records, rows, generatedAt, store, options.pawsHome ?? env.PAWS_HOME);
+  const storedRuns = new Map<string, StoredRun[]>();
+  for (const run of await store.run((q) => listRunsForItemsSteps(q, ids)))
+    storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
+  const pawsHome = issuesOnly ? undefined : (options.pawsHome ?? env.PAWS_HOME);
+  const runs = await runsFor(records, storedRuns, rows, generatedAt, store, pawsHome);
   const queue = new Map((await listQueuePositions(store)).map((entry) => [entry.itemId, entry]));
   const queues = await store.run((q) => listMergeQueuesSteps(q));
   const merging = mergePlaces(queues, visible);
@@ -1032,9 +1059,6 @@ async function readIssueScope(
   const asked = new Map<string, string>();
   for (const question of openQuestions)
     if (!asked.has(question.itemId)) asked.set(question.itemId, questionLine(question.body));
-  const storedRuns = new Map<string, StoredRun[]>();
-  for (const run of await store.run((q) => listRunsSteps(q)))
-    storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
   const reads = await store.run((q) => itemReadsSteps(q, records, itemsByIssue, now.getTime()));
   const items: StatusItem[] = [];
   for (const record of records) {
@@ -1719,16 +1743,13 @@ function githubQueueOf(job: Job | undefined): StatusGitHubQueue | undefined {
 
 async function runsFor(
   records: readonly WorkItemRecord[],
+  attempts: ReadonlyMap<string, readonly StoredRun[]>,
   rows: readonly OutboxRow[],
   generatedAt: string,
   store: Db,
   pawsHome: string | undefined,
 ): Promise<StatusRun[]> {
   const byItem = new Map(records.map((record) => [record.id, record]));
-  const attempts = new Map<string, StoredRun[]>();
-  for (const stored of await store.run((q) => listRunsSteps(q)))
-    if (byItem.has(stored.itemId))
-      attempts.set(stored.itemId, [...(attempts.get(stored.itemId) ?? []), stored]);
   const activityRows = indexActivityRows(rows);
   const currents = new Map(
     [...attempts].map(([itemId, stored]) => [

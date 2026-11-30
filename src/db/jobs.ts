@@ -435,6 +435,19 @@ export async function listJobs(store: Db): Promise<Job[]> {
   return store.run(listJobsSteps);
 }
 
+export function* listJobsForItemsSteps(q: Q, itemIds: readonly string[]) {
+  if (itemIds.length === 0) return [];
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select()
+      .from(job)
+      .where(inArray(jobItemId(q), [...new Set(itemIds)]))
+      .orderBy(job.id),
+  );
+  return rows.map((row) => mapJob(q, row));
+}
+
 export function* listMergeJobsForItemsSteps(q: Q, itemIds: readonly string[]) {
   if (itemIds.length === 0) return [];
   const { job } = q.t;
