@@ -12,6 +12,7 @@ import {
 import { handleFindingsRequest, type FindingsResponse } from "../src/dashboard";
 import { seed as write } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { queriesDuring } from "./query-log";
 
 const URL_BASE = "http://127.0.0.1:8787/api/findings";
 
@@ -199,6 +200,25 @@ test("an inactive member cannot change a finding", async () => {
   try {
     const [first] = (await list(db)).findings;
     expect((await post(db, { id: first!.id, action: "dismiss", reason: "no" }))!.status).toBe(403);
+  } finally {
+    await close();
+  }
+});
+
+test("the list reads the findings once, and a change reads only the finding it changes", async () => {
+  const { db, close } = await seed();
+  try {
+    const findingReads = (queries: string[]) =>
+      queries.filter((query) => /from "review_finding"(?!_)/.test(query));
+    const listed = await queriesDuring(db, () => list(db, "?repository=acme/platform&path=src"));
+    expect(findingReads(listed)).toHaveLength(1);
+    const [first] = (await list(db)).findings;
+    const changed = await queriesDuring(db, async () => {
+      const response = await post(db, { id: first!.id, action: "dismiss", reason: "Known." });
+      expect(response!.status).toBe(200);
+    });
+    for (const query of findingReads(changed))
+      expect(query).toMatch(/ where "review_finding"\."id" = /);
   } finally {
     await close();
   }
