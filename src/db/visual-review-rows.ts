@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 export type VisualReviewRow = {
   question_id: string;
@@ -65,11 +65,11 @@ export function* insertVisualReviewRowSteps(q: Q, row: NewVisualReviewRow) {
       questionId: row.questionId,
       itemId: row.itemId,
       checkId: row.checkId,
-      evidenceIds: jsonValue(q, row.evidenceIds),
+      evidenceIds: row.evidenceIds,
       createdAt: row.createdAt,
       ...(row.kind === undefined ? {} : { kind: row.kind }),
       headCommit: row.headCommit ?? null,
-      carried: row.carried === undefined ? null : jsonValue(q, row.carried),
+      carried: row.carried === undefined ? null : row.carried,
       ...(row.outcome === undefined
         ? {}
         : { outcome: row.outcome, answeredBy: row.answeredBy, answeredAt: row.answeredAt }),

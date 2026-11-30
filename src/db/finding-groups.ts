@@ -1,7 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import { workspaceMemberUsableWhere } from "./workspace";
-import { jsonValue, parsedJson } from "./json-text";
 
 export type FindingGroup = {
   id: string;
@@ -431,7 +430,7 @@ export function* heldFindingGroupMembersSteps(q: Q, workspaceId: string): Steps<
       .from(group)
       .where(and(eq(group.workspaceId, workspaceId), eq(group.status, "open"))),
   );
-  return rows.flatMap((row) => parsedJson<number[]>(q, row.ids));
+  return rows.flatMap((row) => row.ids as number[]);
 }
 
 export async function heldFindingGroupMembers(store: Db, workspaceId: string): Promise<number[]> {
@@ -453,9 +452,7 @@ export type NewFindingGroup = {
 };
 
 export function* insertFindingGroupSteps(q: Q, row: NewFindingGroup): Steps<void> {
-  yield* q.exec(
-    q.orm.insert(q.t.findingGroup).values({ ...row, memberIds: jsonValue(q, row.memberIds) }),
-  );
+  yield* q.exec(q.orm.insert(q.t.findingGroup).values({ ...row, memberIds: row.memberIds }));
 }
 
 export async function insertFindingGroup(store: Db, row: NewFindingGroup): Promise<void> {
@@ -531,7 +528,7 @@ export function* claimFindingGroupActionSteps(
   const claimed = yield* q.all(
     q.orm
       .update(g)
-      .set({ action, memberIds: jsonValue(q, members) })
+      .set({ action, memberIds: members })
       .where(and(eq(g.id, id), eq(g.status, "open"), or(isNull(g.action), eq(g.action, action))))
       .returning({ id: g.id }),
   );

@@ -1,7 +1,6 @@
 import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
 import type { CiRoundCheck } from "./ci-rounds";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonValue, parsedJson } from "./json-text";
 import { emitJobReady } from "./jobs";
 import { gatherPullFeedbackSteps, type PullFeedbackWait } from "./pull-comments";
 
@@ -44,8 +43,8 @@ export function* recordPullCiFailureSteps(
   const values = {
     pullNumber: failure.pullNumber,
     itemVersion: failure.itemVersion,
-    failedChecks: jsonValue(q, failure.failedChecks),
-    checks: jsonValue(q, failure.checks),
+    failedChecks: failure.failedChecks,
+    checks: failure.checks,
   };
   if (
     existing !== undefined &&
@@ -230,8 +229,8 @@ function mapRow(q: Q, row: Row): PullCiFailureRecord {
     head: row.head,
     pullNumber: row.pullNumber,
     itemVersion: row.itemVersion,
-    failedChecks: parsedJson<PullCiFailedCheck[]>(q, row.failedChecks),
-    checks: parsedJson<CiRoundCheck[]>(q, row.checks),
+    failedChecks: row.failedChecks as PullCiFailedCheck[],
+    checks: row.checks as CiRoundCheck[],
     observedAt: row.observedAt,
     handledAt: row.handledAt,
     outcome: row.outcome as PullCiOutcome | null,
@@ -251,8 +250,8 @@ export function* laneCiFailureTimeSteps(
       .insert(t)
       .values({
         ...failure,
-        failedChecks: jsonValue(q, failure.failedChecks),
-        checks: jsonValue(q, failure.checks),
+        failedChecks: failure.failedChecks,
+        checks: failure.checks,
         laneFirstFailureAt: first,
         handledAt: failure.observedAt,
         outcome: "cleared",

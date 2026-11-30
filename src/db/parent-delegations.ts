@@ -2,7 +2,6 @@ import { and, asc, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm"
 import type { TaskMode, WorkItemState } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import type { ManagedBlockerItem } from "./item-dependencies";
-import { jsonValue, parsedJson } from "./json-text";
 
 export type ParentDelegationRow<Edge> = {
   delegationId: string;
@@ -56,7 +55,7 @@ export function* readParentDelegationSteps<Edge>(
       .from(p)
       .where(eq(p.delegationId, delegationId)),
   );
-  return row ? { ...row, edges: parsedJson<Edge[]>(q, row.edges) } : null;
+  return row ? { ...row, edges: row.edges as Edge[] } : null;
 }
 
 export async function readParentDelegation<Edge>(
@@ -228,9 +227,7 @@ type NewParentDelegation<Edge> = {
 
 export function* insertParentDelegationSteps<Edge>(q: Q, parent: NewParentDelegation<Edge>) {
   yield* q.exec(
-    q.orm
-      .insert(q.t.parentDelegation)
-      .values({ ...parent, edges: jsonValue(q, parent.edges) as Edge[] }),
+    q.orm.insert(q.t.parentDelegation).values({ ...parent, edges: parent.edges as Edge[] }),
   );
 }
 

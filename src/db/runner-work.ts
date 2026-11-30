@@ -14,7 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonFromText, jsonText, jsonValue } from "./json-text";
+import { jsonFromText, jsonText } from "./json-text";
 import { laneHelperSql, runnerSignInWaitingSteps } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 
@@ -684,7 +684,7 @@ export function* insertRunnerCommandSteps(q: Q, command: NewRunnerCommand): Step
   yield* q.exec(
     q.orm.insert(q.t.runnerCommand).values({
       ...command,
-      envelope: jsonValue(q, command.envelope),
+      envelope: command.envelope,
     }),
   );
 }

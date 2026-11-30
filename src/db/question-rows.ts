@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 export type QuestionRow = {
   id: string;
@@ -61,7 +61,7 @@ export function* insertQuestionRowSteps(q: Q, row: NewQuestionRow) {
   yield* q.exec(
     q.orm
       .insert(q.t.question)
-      .values({ ...row, options: row.options === null ? null : jsonValue(q, row.options) }),
+      .values({ ...row, options: row.options === null ? null : row.options }),
   );
 }
 
@@ -252,7 +252,7 @@ export function* amendQuestionRowSteps(
   yield* q.exec(
     q.orm
       .update(question)
-      .set({ context: amended.context, options: jsonValue(q, amended.options) })
+      .set({ context: amended.context, options: amended.options })
       .where(eq(question.id, id)),
   );
 }

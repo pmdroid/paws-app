@@ -18,7 +18,7 @@ import {
   parentTaskKeySql,
 } from "../core";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonFromText, jsonText, jsonValue } from "./json-text";
+import { jsonFromText, jsonText } from "./json-text";
 
 export type ReconciliationRequest = { itemId: string; token: string };
 
@@ -243,7 +243,7 @@ export function* clearDelegationDependencyScopesSteps(q: Q, delegationId: string
   yield* q.exec(
     q.orm
       .update(d)
-      .set({ scope: jsonValue(q, []) })
+      .set({ scope: [] })
       .where(
         inArray(
           d.itemId,

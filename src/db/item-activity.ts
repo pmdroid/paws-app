@@ -2,7 +2,7 @@ import { and, eq, inArray, like, or } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { runnerCapacityWait } from "./items";
-import { jsonField, parsedJson } from "./json-text";
+import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { usagePausesSteps, type UsagePause } from "./usage-pause";
 
@@ -82,9 +82,9 @@ export function* itemActivityFactsForItemsSteps(
     let slotWait: ItemActivityFacts["slotWait"] = null;
     for (const row of jobs) {
       if (row.itemId !== item.id) continue;
-      const payload = parsedJson<{
+      const payload = row.payload as {
         awakeWait?: { kind?: string; worker?: string; attempt?: number };
-      }>(q, row.payload);
+      };
       const claimed = row.status === "running" && (row.lockedUntil ?? 0) > now;
       const wait = payload.awakeWait;
       const waits =

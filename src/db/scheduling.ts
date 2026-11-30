@@ -3,7 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { JOB_KIND, delegationHasOpenWork, type WorkItemState } from "../core";
 import { type Q, type Db } from "./db";
 import { jsonItemId } from "./jobs";
-import { jsonField, jsonText, jsonValue } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 import { ciWaitingSql, laneHelperSql } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 
@@ -48,7 +48,7 @@ const num = (fragment: SQL) => sql<number>`${fragment}`.mapWith(Number);
 
 export function* saveItemSchedulingSteps(q: Q, row: ItemScheduling) {
   const { workItemScheduling } = q.t;
-  const paths = row.paths === null ? null : jsonValue(q, JSON.parse(row.paths));
+  const paths = row.paths === null ? null : JSON.parse(row.paths);
   yield* q.exec(
     q.orm
       .insert(workItemScheduling)
@@ -158,7 +158,7 @@ export function* saveSchedulerAdmissionSteps(q: Q, row: SchedulerAdmission) {
         projectKey: "*",
         repositoryKey: row.repositoryKey,
         sessionId: row.sessionId,
-        paths: jsonValue(q, []),
+        paths: [],
         hot: 0,
         createdAt: row.now,
       })
@@ -178,10 +178,10 @@ export function* saveSchedulerAdmissionSteps(q: Q, row: SchedulerAdmission) {
         q.orm
           .update(job)
           .set({
-            payload: jsonValue(q, {
+            payload: {
               ...JSON.parse(saved.payload),
               admissionRunnerId: row.runnerId,
-            }),
+            },
           })
           .where(eq(job.id, row.jobId)),
       );
@@ -382,10 +382,10 @@ export function* setSchedulerRunnerSlotSteps(q: Q, itemId: string, runnerId: str
     q.orm
       .update(job)
       .set({
-        payload: jsonValue(q, {
+        payload: {
           ...payload,
           ...(runnerId ? { admissionRunnerId: runnerId } : {}),
-        }),
+        },
       })
       .where(eq(job.id, row.id)),
   );
