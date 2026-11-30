@@ -78,7 +78,7 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
-    await expect(page.locator("#merge-settings-form h2").first()).toHaveText("Merging");
+    await expect(page.locator("#merge-settings-form")).toContainText("Used by every project.");
     for (const gone of ["Workspace default", "Projects", "Issue rules"])
       await expect(page.getByRole("heading", { name: gone, exact: true })).toHaveCount(0);
     await expect(page.locator('#default-order option[value="github-queue"]')).toHaveCount(1);
@@ -134,7 +134,7 @@ try {
     // Without a merge queue in any repository, only a level that already uses it keeps the choice.
     githubQueues = [];
     await page.reload();
-    await expect(page.locator("#merge-settings-form h2").first()).toHaveText("Merging");
+    await expect(page.locator("#merge-settings-form")).toContainText("Used by every project.");
     await expect(page.locator('#default-order option[value="github-queue"]')).toHaveCount(0);
     await page.evaluate(() => scrollTo(0, 0));
     await page.screenshot({
