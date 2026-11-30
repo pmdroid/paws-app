@@ -438,7 +438,7 @@ export function createRunnerPlacement(options: {
         ? yield* latestItemIssueVmSteps(q, input.itemId)
         : null;
     const vmReason = (runnerId: string) =>
-      ownVm && ownVm.state !== "deleted"
+      ownVm && ownVm.state !== "deleted" && !(ownVm.state === "failed" && ownVm.deletedAt !== null)
         ? ownVm.runnerId === runnerId && !["failed", "deleting"].includes(ownVm.state)
           ? null
           : ISSUE_VM_ELSEWHERE
