@@ -183,6 +183,7 @@ export type ServerOptions = {
   workspaceAccess?: WorkspaceAccess | Promise<WorkspaceAccess>;
   /** `POST /api/runner-enrollments`, where a host enrolls itself with a member's token. */
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
+  agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
   runnerControl?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -399,6 +400,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.runnerHostEnrollment
             ? { runnerHostEnrollment: options.runnerHostEnrollment }
             : {}),
+          ...(options.agentAccounts ? { agentAccounts: options.agentAccounts } : {}),
           ...(options.runnerControl ? { runnerControl: options.runnerControl } : {}),
           ...(options.retros ? { retros: options.retros } : {}),
           ...(options.storageUsage ? { storageUsage: options.storageUsage } : {}),
@@ -467,6 +469,7 @@ type Secrets = {
   ip?: string | null;
   workspaceAccess?: WorkspaceAccess | null;
   runnerHostEnrollment?: ServerOptions["runnerHostEnrollment"];
+  agentAccounts?: ServerOptions["agentAccounts"];
   runnerControl?: ServerOptions["runnerControl"];
   retros?: ServerOptions["retros"];
   storageUsage?: ServerOptions["storageUsage"];
@@ -700,6 +703,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           db: store,
           principal: access.principal,
         }))!;
+      if (path.startsWith("/api/runners/agent-accounts") && secrets.agentAccounts !== undefined) {
+        const response = await secrets.agentAccounts(request, access.principal);
+        if (response !== null) return response;
+      }
       if (path.startsWith("/api/runners") && secrets.runnerControl !== undefined) {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;

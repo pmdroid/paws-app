@@ -1799,6 +1799,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 : Promise.all([workspace.access, runnerReady]).then(([access]) => access),
           }
         : {}),
+      agentAccounts: accountManagement,
       ...(runnerConfig === null
         ? {}
         : {
@@ -1814,7 +1815,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               sessionIds: readonly string[],
             ) =>
               (await memberVmHttp(request, principal)) ??
-              (await accountManagement(request, principal)) ??
               (await placementBrowser(request, principal)) ??
               (await sessionMoves?.fetch(request, principal)) ??
               (runner
