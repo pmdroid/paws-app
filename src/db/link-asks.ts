@@ -1,4 +1,4 @@
-import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { jsonText, jsonValue } from "./json-text";
 import type { linkAsk as linkAskTable } from "./schema-pg";
@@ -135,6 +135,14 @@ function selectLinkAsks(q: Q) {
 export function* getLinkAskSteps(q: Q, questionId: string) {
   const row = yield* q.one(selectLinkAsks(q).where(eq(q.t.linkAsk.questionId, questionId)));
   return row === undefined ? null : mapLinkAsk(row);
+}
+
+export function* getLinkAsksSteps(q: Q, questionIds: readonly string[]) {
+  const rows =
+    questionIds.length === 0
+      ? []
+      : yield* q.all(selectLinkAsks(q).where(inArray(q.t.linkAsk.questionId, [...questionIds])));
+  return new Map(rows.map((row) => [row.questionId, mapLinkAsk(row)]));
 }
 
 export async function getLinkAsk(store: Db, questionId: string): Promise<LinkAsk | null> {

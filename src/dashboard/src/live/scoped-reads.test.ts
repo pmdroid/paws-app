@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -102,6 +103,56 @@ async function storeCalls(count: number, read: (db: Db) => Promise<unknown>): Pr
   return store.calls();
 }
 
+async function attempts(count: number): Promise<Db> {
+  const db = await database();
+  for (let index = 1; index <= count; index += 1) {
+    const id = `item-${index}`;
+    await insertQueuedItem(db, { id, sessionKey: `s-${id}`, now: NOW - 10_000 + index });
+    const { run } = await beginImplementRun(db, id, NOW - 9_000 + index);
+    await seed(
+      db,
+      (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            linearIdentifier: "ENG-1",
+            linearIssueId: "lin-ENG-1",
+            ...(index < count ? { state: "cancelled" } : {}),
+          })
+          .where(eq(q.t.workItem.id, id)),
+      (q) =>
+        q.orm.insert(q.t.ciRound).values({
+          itemId: id,
+          head: "b".repeat(40),
+          runId: run.id,
+          next: "agent",
+          fix: 1,
+          fixLimit: 3,
+          checks: [],
+          recordedAt: NOW - 8_000 + index,
+        }),
+      (q) =>
+        q.orm.insert(q.t.outbox).values({
+          target: "linear",
+          op: "activity",
+          idempotencyKey: `dead-${id}`,
+          payload: { itemId: id },
+          status: "dead",
+          createdAt: NOW - 7_000 + index,
+        }),
+      (q) =>
+        q.orm.insert(q.t.job).values({
+          queue: "run.resume",
+          payload: { itemId: id },
+          runAt: NOW - 6_000 + index,
+          status: "dead",
+          createdAt: NOW - 6_000 + index,
+        }),
+    );
+  }
+  return db;
+}
+
 describe("reader-scoped live reads", () => {
   test("the evidence list reads the same store calls with 2 or 20 items", async () => {
     const read = (db: Db) => provider(db).evidence();
@@ -113,6 +164,36 @@ describe("reader-scoped live reads", () => {
     const read = async (db: Db) =>
       expect((await provider(db).question("q-ENG-1"))?.question.id).toBe("q-ENG-1");
     expect(await storeCalls(20, read)).toBe(await storeCalls(2, read));
+  });
+
+  test("the question list reads the same store calls with 2 or 20 open questions", async () => {
+    const read = async (db: Db) => (await provider(db).questions()).questions;
+    expect(await read(await withItems(20))).toHaveLength(20);
+    expect(await storeCalls(20, read)).toBe(await storeCalls(2, read));
+  });
+
+  test("the overview reads the same store calls with 2 or 20 open questions", async () => {
+    const read = async (db: Db) => (await provider(db).overview()).questions;
+    expect(await read(await withItems(20))).toHaveLength(20);
+    expect(await storeCalls(20, read)).toBe(await storeCalls(2, read));
+  });
+
+  test("an issue reads CI rounds and dead deliveries in the same queries for 2 or 20 attempts", async () => {
+    const reads = async (count: number) => {
+      const db = await attempts(count);
+      let detail: Awaited<ReturnType<ReturnType<typeof provider>["issue"]>> = null;
+      const queries = await queriesDuring(db, async () => {
+        detail = await provider(db).issue("ENG-1");
+      });
+      expect(detail!.ciRounds).toHaveLength(count);
+      expect(detail!.dead).toHaveLength(count * 2);
+      return queries.filter(
+        (query) =>
+          /from "ci_round"/.test(query) ||
+          /from "(outbox|job)" where \("(outbox|job)"\."status" = \$1/.test(query),
+      ).length;
+    };
+    expect(await reads(20)).toBe(await reads(2));
   });
 
   test("questions, merge queue and evidence read only the reader's items and outbox rows", async () => {

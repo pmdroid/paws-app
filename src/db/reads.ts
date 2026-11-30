@@ -143,6 +143,26 @@ export function* openQuestionKindSteps(q: Q, id: string) {
   return row?.kind ?? null;
 }
 
+export function* openQuestionKindsSteps(q: Q, ids: readonly string[]) {
+  const { question } = q.t;
+  const rows =
+    ids.length === 0
+      ? []
+      : yield* q.all(
+          q.orm
+            .select({ id: question.id, kind: question.kind })
+            .from(question)
+            .where(
+              and(
+                inArray(question.id, [...ids]),
+                eq(question.status, "open"),
+                isNull(question.cancelledAt),
+              ),
+            ),
+        );
+  return new Map(rows.map((row) => [row.id, row.kind]));
+}
+
 export async function openQuestionKind(store: Db, id: string): Promise<string | null> {
   return store.run((q) => openQuestionKindSteps(q, id));
 }

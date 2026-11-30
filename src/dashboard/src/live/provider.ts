@@ -79,6 +79,7 @@ import {
   latestCandidatePathsSteps,
   getEvidenceSteps,
   getLinkAskSteps,
+  getLinkAsksSteps,
   getRiskFixSteps,
   getRunSteps,
   listTaskMergeSettingsSteps,
@@ -88,15 +89,14 @@ import {
   getWorkItemSteps,
   latestCandidateRiskSteps,
   LINEAR_WEBHOOK_FIX,
-  linearConversationUrlAsync,
   linearRequestsByItemSteps,
   linearWebhookWarningSteps,
   listCiRerunsSteps,
-  listCiRoundsSteps,
+  listCiRoundsForItemsSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutProgressSteps,
   listCloseoutRoundsSteps,
-  listDeadDeliveriesSteps,
+  listDeadDeliveriesForItemsSteps,
   listIntakeQueueSteps,
   listItemHoldsSteps,
   listJobsSteps,
@@ -113,7 +113,7 @@ import {
   listWorkItemEventRowsSteps,
   listWorkItemFactsSteps,
   listWorkItemsByStatesSteps,
-  openQuestionKindSteps,
+  openQuestionKindsSteps,
   resolveDashboardAliasSteps,
   runnerCapacityWait,
   sessionRepositoriesAllowedSteps,
@@ -1170,9 +1170,15 @@ async function deadFor(
   store: Db,
   records: readonly WorkItemRecord[],
 ): Promise<StatusDeadDelivery[]> {
+  const stored = await store.run((q) =>
+    listDeadDeliveriesForItemsSteps(
+      q,
+      records.map((record) => record.id),
+    ),
+  );
   const found: StatusDeadDelivery[] = [];
   for (const record of records)
-    for (const dead of await store.run((q) => listDeadDeliveriesSteps(q, record.id)))
+    for (const dead of stored.get(record.id) ?? [])
       found.push({
         itemId: publicId(record),
         kind: dead.kind,
@@ -1244,25 +1250,28 @@ async function ciRoundsFor(
   records: readonly WorkItemRecord[],
   env: NodeJS.ProcessEnv,
 ): Promise<StatusCiRound[]> {
-  const rounds: StatusCiRound[] = [];
-  for (const record of records)
-    rounds.push(
-      ...(await store.run((q) => listCiRoundsSteps(q, record.id))).map((round, index) => ({
-        itemId: publicId(record),
-        runId: round.runId,
-        round: index + 1,
-        head: round.head,
-        next: round.next,
-        fix: round.fix,
-        fixLimit: round.fixLimit,
-        recordedAt: new Date(round.recordedAt).toISOString(),
-        checks: round.checks.map((check) => ({
-          ...check,
-          logTail: check.logTail === null ? null : redactCloseoutText(check.logTail, env),
-        })),
+  const stored = await store.run((q) =>
+    listCiRoundsForItemsSteps(
+      q,
+      records.map((record) => record.id),
+    ),
+  );
+  return records.flatMap((record) =>
+    (stored.get(record.id) ?? []).map((round, index) => ({
+      itemId: publicId(record),
+      runId: round.runId,
+      round: index + 1,
+      head: round.head,
+      next: round.next,
+      fix: round.fix,
+      fixLimit: round.fixLimit,
+      recordedAt: new Date(round.recordedAt).toISOString(),
+      checks: round.checks.map((check) => ({
+        ...check,
+        logTail: check.logTail === null ? null : redactCloseoutText(check.logTail, env),
       })),
-    );
-  return rounds;
+    })),
+  );
 }
 
 /** Evidence of the visible items only, so a reader without the item's session sees none of it. */
@@ -2017,19 +2026,66 @@ export async function questionsFor(
   openQuestions: readonly OpenQuestionRecord[],
   only?: string,
 ): Promise<StatusQuestion[]> {
-  const questions: StatusQuestion[] = [];
+  const byId = new Map(records.map((record) => [record.id, record]));
+  const asked: { question: OpenQuestionRecord; record: WorkItemRecord }[] = [];
+  const waited: { id: string; session: string; record: WorkItemRecord; row: OutboxRow }[] = [];
   const seen = new Set<string>();
   const coveredItems = new Set<string>();
   for (const question of openQuestions) {
-    const record = records.find((item) => item.id === question.itemId);
+    const record = byId.get(question.itemId);
     if (record === undefined || seen.has(question.id)) continue;
     seen.add(question.id);
     coveredItems.add(record.id);
     if (only !== undefined && question.id !== only) continue;
+    asked.push({ question, record });
+  }
+  const waiting = records.filter((record) => record.state === "awaiting_input");
+  for (const record of waiting) {
+    if (coveredItems.has(record.id)) continue;
+    const session = record.sessionKey;
+    if (session === null || session.length === 0) continue;
+    const row = latest(rows, (candidate) => {
+      if (candidate.op !== "elicitation") return false;
+      if (
+        candidate.orderingKey !== session &&
+        readString(candidate.payload, "sessionId") !== session
+      )
+        return false;
+      return questionId(candidate.idempotencyKey) !== null;
+    });
+    if (row === undefined) continue;
+    const id = questionId(row.idempotencyKey);
+    if (id === null || seen.has(id)) continue;
+    seen.add(id);
+    if (only !== undefined && id !== only) continue;
+    waited.push({ id, session, record, row });
+  }
+  if (asked.length === 0 && waited.length === 0) return [];
+  const ids = asked.map(({ question }) => question.id);
+  const sessions = [
+    ...new Set([
+      ...asked.map(({ question }) => question.sessionId),
+      ...waited.map(({ session }) => session),
+    ]),
+  ];
+  const reads = await store.run(function* (q) {
+    return {
+      asks: yield* getLinkAsksSteps(q, ids),
+      kinds: yield* openQuestionKindsSteps(q, ids),
+      sources: yield* getLinearConversationSourcesSteps(q, sessions),
+    };
+  });
+  const links = (session: string, identifier: string): StatusQuestion["links"] => [
+    {
+      label: "Answer in Linear",
+      href: linearConversationUrl(reads.sources.get(session) ?? null, identifier),
+    },
+  ];
+  const questions: StatusQuestion[] = [];
+  for (const { question, record } of asked) {
     const parsed = parseQuestion(question.body);
-    const linkAsk = await store.run((q) => getLinkAskSteps(q, question.id));
-    const links = await questionLinks(store, question.sessionId, record.linearIdentifier);
-    const answerable = await answerableInPaws(store, question.id);
+    const linkAsk = reads.asks.get(question.id) ?? null;
+    const kind = reads.kinds.get(question.id);
     questions.push({
       id: question.id,
       itemId: publicId(record),
@@ -2064,37 +2120,17 @@ export async function questionsFor(
       recommendedOption: null,
       askedAt: iso(question.createdAt),
       claimedBy: null,
-      links,
-      answerable,
+      links: links(question.sessionId, record.linearIdentifier),
+      answerable: kind !== undefined && PAWS_ANSWER_KINDS.has(kind),
     });
   }
-  const waiting = records.filter((record) => record.state === "awaiting_input");
-  for (const record of waiting) {
-    if (coveredItems.has(record.id)) continue;
-    const session = record.sessionKey;
-    if (session === null || session.length === 0) continue;
-    const row = latest(rows, (candidate) => {
-      if (candidate.op !== "elicitation") return false;
-      if (
-        candidate.orderingKey !== session &&
-        readString(candidate.payload, "sessionId") !== session
-      )
-        return false;
-      return questionId(candidate.idempotencyKey) !== null;
-    });
-    if (row === undefined) continue;
-    const id = questionId(row.idempotencyKey);
-    if (id === null || seen.has(id)) continue;
-    seen.add(id);
-    if (only !== undefined && id !== only) continue;
+  for (const { id, session, record, row } of waited) {
     const parsed = parseQuestion(readString(row.payload, "body") ?? "");
     if (parsed.title.length === 0) continue;
-    const runId = runIdOf(record.currentRunId);
-    const links = await questionLinks(store, session, record.linearIdentifier);
     questions.push({
       id,
       itemId: publicId(record),
-      runId,
+      runId: runIdOf(record.currentRunId),
       title: parsed.title,
       body: parsed.body,
       context: parsed.context,
@@ -2104,7 +2140,7 @@ export async function questionsFor(
       recommendedOption: null,
       askedAt: iso(row.createdAt),
       claimedBy: null,
-      links,
+      links: links(session, record.linearIdentifier),
       answerable: false,
     });
   }
@@ -2123,20 +2159,6 @@ const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "push-outage",
   "policy-outage",
 ]);
-
-async function answerableInPaws(store: Db, id: string): Promise<boolean> {
-  const kind = await store.run((q) => openQuestionKindSteps(q, id));
-  return kind !== null && PAWS_ANSWER_KINDS.has(kind);
-}
-
-async function questionLinks(
-  store: Db,
-  sessionId: string,
-  identifier: string,
-): Promise<StatusQuestion["links"]> {
-  const href = await linearConversationUrlAsync(store, sessionId, identifier);
-  return [{ label: "Answer in Linear", href }];
-}
 
 function verdictFor(
   record: WorkItemRecord,
