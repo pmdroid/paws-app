@@ -5238,6 +5238,7 @@ export class Orchestrator {
     if (runner)
       deps.agentRunner = async (options) => {
         await assertCurrent();
+        if (options.role === "reviewer") this.reviewerStarts.set(item.id, this.now());
         const result = await runner({
           ...options,
           checkoutExclusions,
@@ -5899,21 +5900,18 @@ export class Orchestrator {
     let unoffered: string | null = null;
     for (const profile of reviewerFallback ? [reviewer, reviewerFallback] : [reviewer]) {
       const verdicts = await this.store.run((q) => itemRunners(q, item.id, profile, this.now()));
-      if (!verdicts?.runners.length || verdicts.runners.some((runner) => !runner.rejection))
-        return null;
+      if (!verdicts || verdicts.runners.some((runner) => !runner.rejection)) return null;
+      if (!verdicts.runners.length) codes.push("offline");
       codes.push(...verdicts.runners.map((runner) => runner.code ?? "other"));
       unoffered ??= noRunnerOffersLine(verdicts);
     }
     if (!codes.every((code) => (REVIEWER_WAITS as readonly string[]).includes(code))) return null;
     const wait = REVIEWER_WAITS.find((code) => codes.includes(code))!;
     const since = (job.payload as Record<string, unknown>).verificationWaitSince;
-    if (
-      wait !== "model_not_offered" ||
-      !unoffered ||
-      typeof since !== "number" ||
-      this.now() - since < RUNNER_CAPACITY_WAIT_MS
-    )
-      return wait;
+    const waited = typeof since === "number" && this.now() - since >= RUNNER_CAPACITY_WAIT_MS;
+    if (waited && codes.some((code) => code === "no_free_capacity" || code.startsWith("account")))
+      return null;
+    if (wait !== "model_not_offered" || !unoffered || !waited) return wait;
     const choices = (await this.reviewerModelConflict(item, runId, true))!;
     const body = `${unoffered}, the reviewer model for ${item.linearIdentifier}, and none has for ${RUNNER_CAPACITY_WAIT_MS / 60_000} minutes. ${choices.alternatives.length ? "Pick another reviewer model for this item, or stop." : "Change the reviewer in Settings and choose Retry, or stop."}`;
     return { conflict: choices, body };
@@ -12167,10 +12165,7 @@ export class Orchestrator {
       repository: repository ? `${repository.owner}/${repository.repo}` : undefined,
       pawsRoot: this.options.pawsRoot,
       profiles: () => this.profileSnapshot(runId),
-      checkReviewer: async () => {
-        await this.checkReviewerModel(item, runId);
-        this.reviewerStarts.set(item.id, this.now());
-      },
+      checkReviewer: () => this.checkReviewerModel(item, runId),
       publishArtifact: await this.artifactPublisher(item),
       prepareInputFiles: this.prepareInputFiles(item, runId),
       onCandidate: async (identity) => {
@@ -13775,6 +13770,8 @@ const RECHECK_EMPTY_MS = 60_000;
 const REVIEWER_WAITS = [
   "offline",
   "paused",
+  "no_free_capacity",
+  "account_concurrency_limit",
   "quota_cooldown",
   "model_not_offered",
 ] as const satisfies readonly PlacementRefusalCode[];

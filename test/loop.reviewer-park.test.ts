@@ -16,6 +16,7 @@ import {
   type Db,
   type ItemRunnerVerdicts,
   type Job,
+  type PlacementRefusalCode,
   type Steps,
   type WorkItemRecord,
 } from "../src/db";
@@ -46,7 +47,7 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 type Fixture = {
   db: Db;
   reviewed: (string | null | undefined)[];
-  offered: { model: boolean };
+  offered: { refusal: PlacementRefusalCode | "empty" | null };
   state(): Promise<WorkItemRecord>;
   rechecks(): Promise<number>;
   reverifyJobs(): Promise<Job[]>;
@@ -77,7 +78,7 @@ async function verified(body: (f: Fixture) => Promise<void>) {
     },
     db,
   );
-  const offered = { model: false };
+  const offered: Fixture["offered"] = { refusal: null };
   const attach = (itemRunners: boolean) =>
     attachOrchestrator({
       ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, tracker, retryBaseMs: 10 },
@@ -88,10 +89,11 @@ async function verified(body: (f: Fixture) => Promise<void>) {
         ? {
             // oxlint-disable-next-line require-yield
             itemRunners: function* (_q, _itemId, profile): Steps<ItemRunnerVerdicts> {
-              const code = "model_not_offered" as const;
-              const rejection = offered.model ? null : `codex does not offer ${profile.model}`;
+              const code = offered.refusal === "empty" ? "offline" : (offered.refusal ?? "other");
+              const rejection = offered.refusal && `refused: ${code}`;
               const box = { id: "box", name: "box", rejection, code, hostConfig: null };
-              return { repository: null, agent: profile.agent, runners: [box] };
+              const runners = offered.refusal === "empty" ? [] : [box];
+              return { repository: null, agent: profile.agent, runners };
             },
           }
         : {}),
@@ -142,24 +144,27 @@ async function verified(body: (f: Fixture) => Promise<void>) {
   }
 }
 
-test("a recheck no runner can review parks without a run and starts when a runner offers the model", () =>
-  verified(async (f) => {
-    expect((await f.state()).state).toBe("merge_queue");
-    await f.reattach();
-    const before = await f.rechecks();
-    const jobId = await f.enqueueReverify();
-    await f.drainReverify();
-    const parked = (await f.reverifyJobs()).find((job) => job.id === jobId)!;
-    expect(parked.status).toBe("pending");
-    expect(parked.payload).toMatchObject({ verificationWaitReason: "model_not_offered" });
-    expect(parked.runAt).toBeGreaterThan(Date.now() + 4 * 60_000);
-    expect([await f.rechecks(), f.reviewed.length]).toEqual([before, 1]);
-    f.offered.model = true;
-    await wakeRunnerSlotWaits(f.db, "box", Date.now());
-    await f.drainReverify();
-    expect(await f.rechecks()).toBe(before + 1);
-    expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
-  }));
+for (const refusal of ["model_not_offered", "no_free_capacity", "empty"] as const)
+  test(`a recheck no runner can review (${refusal}) parks without a run and starts once one can`, () =>
+    verified(async (f) => {
+      expect((await f.state()).state).toBe("merge_queue");
+      f.offered.refusal = refusal;
+      await f.reattach();
+      const before = await f.rechecks();
+      const jobId = await f.enqueueReverify();
+      await f.drainReverify();
+      const parked = (await f.reverifyJobs()).find((job) => job.id === jobId)!;
+      expect(parked.status).toBe("pending");
+      const reason = refusal === "empty" ? "offline" : refusal;
+      expect(parked.payload).toMatchObject({ verificationWaitReason: reason });
+      expect(parked.runAt).toBeGreaterThan(Date.now() + 4 * 60_000);
+      expect([await f.rechecks(), f.reviewed.length]).toEqual([before, 1]);
+      f.offered.refusal = null;
+      await wakeRunnerSlotWaits(f.db, "box", Date.now());
+      await f.drainReverify();
+      expect(await f.rechecks()).toBe(before + 1);
+      expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
+    }));
 
 test("two reverify jobs for the same head run once", () =>
   verified(async (f) => {
