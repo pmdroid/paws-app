@@ -26,8 +26,12 @@ type Failure = { ok: false; stderr: string };
 export type GitHubGitReader = {
   fetchOriginMain(repo: string): Promise<{ ok: true; commit: string } | Failure>;
   lsRemoteOriginMain(repo: string): Promise<{ ok: true; stdout: string } | Failure>;
-  listBlobs(repo: string, commit: string, prefix: string): { ok: true; blobs: Entry[] } | Failure;
-  readBlob(repo: string, object: string): { ok: true; bytes: Uint8Array } | Failure;
+  listBlobs(
+    repo: string,
+    commit: string,
+    prefix: string,
+  ): Promise<{ ok: true; blobs: Entry[] } | Failure>;
+  readBlob(repo: string, object: string): Promise<{ ok: true; bytes: Uint8Array } | Failure>;
   fill(repo: string): Promise<boolean>;
   mainCommit(repo: string): string | undefined;
   changedPaths(
@@ -111,7 +115,7 @@ export function createGitHubGitReader(options: {
       if (commit === undefined) return { ok: false, stderr: "refs/heads/main was not read" };
       return { ok: true, stdout: `${commit}\trefs/heads/main\n` };
     },
-    listBlobs(repo, commit, prefix) {
+    async listBlobs(repo, commit, prefix) {
       const tree = trees.get(`${repo}\0${commit}`);
       if (!tree) {
         want(repo).trees.add(commit);
@@ -122,7 +126,7 @@ export function createGitHubGitReader(options: {
         blobs: tree.filter((entry) => entry.path === prefix || entry.path.startsWith(`${prefix}/`)),
       };
     },
-    readBlob(repo, object) {
+    async readBlob(repo, object) {
       const bytes = blobs.get(object);
       if (bytes) return { ok: true, bytes };
       want(repo).blobs.add(object);

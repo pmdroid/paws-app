@@ -160,8 +160,8 @@ test("the GitHub reader loads the same policy as the mirror reader at the same c
   expect(calls.filter((path) => path.includes("/git/trees/"))).toHaveLength(1);
 
   calls.length = 0;
-  expect(loadCommitPolicy({ repo: MIRROR, git }, head)).toEqual(
-    loadCommitPolicy({ repo: work, git: createGitReader() }, head),
+  expect(await loadCommitPolicy({ repo: MIRROR, git }, head)).toEqual(
+    await loadCommitPolicy({ repo: work, git: createGitReader() }, head),
   );
   expect(calls).toEqual([]);
   expect(await loadPolicy({ repo: MIRROR, git, home })).toEqual(fromMirror);
@@ -216,7 +216,7 @@ test("facade reads at a commit hydrate a cold reader", async () => {
   const git = apiReader(client);
   const input = { repo: MIRROR, git };
   expect(await filled(input, () => loadCommitPolicy(input, head))).toEqual(
-    loadCommitPolicy({ repo: work, git: createGitReader() }, head),
+    await loadCommitPolicy({ repo: work, git: createGitReader() }, head),
   );
 });
 
@@ -257,7 +257,7 @@ test("with mirrors off, a policy file changed only on the candidate is read at t
   );
   const error = await viaApi(client, main, candidate);
   expect(error).toContain(".agents/closeout.yaml");
-  expect(error).toBe(mergeResultPolicyError(work, main, candidate));
+  expect(error).toBe(await mergeResultPolicyError(work, main, candidate));
   expect(error?.startsWith(POLICY_CHANGED_ON_BOTH_SIDES)).toBe(false);
 });
 
@@ -267,7 +267,7 @@ test("with mirrors off, a policy file changed only on main is read at main", asy
     { "src/app.ts": "export const candidate = 1;\n" },
   );
   expect(await viaApi(client, main, candidate)).toBeUndefined();
-  expect(mergeResultPolicyError(work, main, candidate)).toBeUndefined();
+  expect(await mergeResultPolicyError(work, main, candidate)).toBeUndefined();
   const notes = execFileSync("git", [
     "-C",
     work,

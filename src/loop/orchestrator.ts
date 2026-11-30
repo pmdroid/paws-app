@@ -4316,7 +4316,7 @@ export class Orchestrator {
         reason: returned?.reason,
         policy:
           returned?.reason === "conflict"
-            ? mainRerun(
+            ? await mainRerun(
                 (await this.itemHead(item)).repo,
                 (await this.closeoutHome(item)).policyRoot,
               )
@@ -4328,7 +4328,7 @@ export class Orchestrator {
         reason: returned?.reason,
         policy:
           returned?.reason === "ci"
-            ? mainRerun(
+            ? await mainRerun(
                 (await this.itemHead(item)).repo,
                 (await this.closeoutHome(item)).policyRoot,
               )
@@ -6457,7 +6457,7 @@ export class Orchestrator {
   private async narrowAfterLines(item: WorkItemRecord): Promise<number> {
     const { policyRoot } = await this.closeoutHome(item);
     return (
-      mainNarrowAfterLines((await this.itemHead(item)).repo, policyRoot) ??
+      (await mainNarrowAfterLines((await this.itemHead(item)).repo, policyRoot)) ??
       DEFAULT_NARROW_AFTER_LINES
     );
   }
@@ -7412,7 +7412,7 @@ export class Orchestrator {
   ): Promise<{ carried?: CarriedPass[]; since: CiSince } | undefined> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return undefined;
-    const policy = mainRerun(
+    const policy = await mainRerun(
       (await this.itemHead(item)).repo,
       (await this.closeoutHome(item)).policyRoot,
     );
@@ -7857,7 +7857,9 @@ export class Orchestrator {
 
   private *fixRoundLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
     const { policyRoot } = yield* this.closeoutHomeSteps(q, item);
-    return mainFixBudget((yield* this.itemHeadSteps(q, item)).repo, policyRoot) ?? 3;
+    const { repo } = yield* this.itemHeadSteps(q, item);
+    const budget = yield* q.one(mainFixBudget(repo, policyRoot).then((value) => [value]));
+    return budget ?? 3;
   }
 
   /**
