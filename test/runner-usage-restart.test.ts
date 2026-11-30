@@ -228,7 +228,6 @@ async function usageLimitScenario(
     ).token,
   });
   await exec(sql`UPDATE runner SET status='active' WHERE id=${runnerId}`);
-  await exec(sql`INSERT INTO runner_policy(runner_id) VALUES(${runnerId})`);
   await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},'claude')`);
   if (switchProfiles)
     await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},'codex')`);
@@ -266,7 +265,6 @@ async function usageLimitScenario(
       await exec(
         sql`INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) VALUES(${id},${otherWorkspace.id},${otherUser},${id},'active',${now},${now})`,
       );
-      await exec(sql`INSERT INTO runner_policy(runner_id) VALUES(${id})`);
       await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${id},'claude')`);
     }
     foreignAccount = async (id) => {

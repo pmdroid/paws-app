@@ -55,7 +55,6 @@ export async function workspaceWithRunners(db: Db) {
           createdAt: NOW,
           lastSeenAt: NOW,
         }),
-      (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId: id }),
       (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: id, agent: "claude" }),
     );
     await recordRunnerCapacity(db, id, slots, undefined, undefined, NOW);

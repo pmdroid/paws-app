@@ -154,7 +154,6 @@ export function* persistStopJobSteps(
         maxAttempts: 10,
         createdAt: command.requestedAt,
         recurringEveryMs: null,
-        lane: "default",
       })
       .onConflictDoNothing(),
   );

@@ -414,7 +414,6 @@ async function runRemoteFault(fault: Fault) {
   });
   await db.run(function* (q) {
     yield* runnerRow(q, { status: "active" });
-    yield* q.exec(q.orm.insert(q.t.runnerPolicy).values({ runnerId }));
     for (const agent of ["claude", "codex"])
       yield* q.exec(q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent }));
   });

@@ -370,7 +370,6 @@ export const workItem = pgTable(
     awakeMs: bigint("awake_ms", { mode: "number" }).default(0).notNull(),
     lastMonoMs: bigint("last_mono_ms", { mode: "number" }),
     turnCount: bigint("turn_count", { mode: "number" }).default(0).notNull(),
-    maxTurns: bigint("max_turns", { mode: "number" }).default(80).notNull(),
     maxAwakeMs: bigint("max_awake_ms", { mode: "number" }).default(2700000).notNull(),
     cancelRequested: bigint("cancel_requested", { mode: "number" }).default(0).notNull(),
     sessionKey: text("session_key"),
