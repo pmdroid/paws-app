@@ -217,7 +217,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "runner-host-metrics": ["db", "metrics", "runner-protocol", "webhook-body"],
   metrics: ["db"],
   telemetry: ["config", "credentials", "db", "journal", "metrics"],
-  "project-context": ["db", "linear"],
+  "project-context": [],
   notebook: ["db", "improvements", "project-context"],
   retros: [
     "journal",
