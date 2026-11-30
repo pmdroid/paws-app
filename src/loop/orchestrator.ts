@@ -337,7 +337,7 @@ import {
   retryNote,
   transientRetryDelayMs,
   RunnerCommandRejectedError,
-  isInFlightItemState,
+  IN_FLIGHT_ITEM_STATES,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -10033,7 +10033,7 @@ export class Orchestrator {
   private *assignSessionSteps(q: Q, delegationId: string, sessionId: string): Steps<void> {
     const items = yield* this.delegationItemsSteps(q, delegationId);
     const item =
-      items.find((entry) => isInFlightItemState(entry.state)) ??
+      items.find((entry) => (IN_FLIGHT_ITEM_STATES as readonly string[]).includes(entry.state)) ??
       items.find((entry) => entry.state === "queued");
     if (item) yield* activateLinearItemSteps(q, sessionId, item.id);
   }
