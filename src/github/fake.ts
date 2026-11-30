@@ -498,14 +498,27 @@ export type FakeCiRun = {
 };
 
 export function createFakeCiRuns(runs: FakeCiRun[] = []) {
+  const cancelled: number[] = [];
   return {
     runs,
+    cancelled,
     respond(request: { method: string; path: string }): GitHubResponse | null {
+      const cancel = /\/actions\/runs\/(\d+)\/cancel$/.exec(request.path);
+      const target = cancel && runs.find((run) => run.id === Number(cancel[1]));
+      if (request.method === "POST" && target) {
+        if (target.status === "completed") return { status: 409, body: {} };
+        Object.assign(target, { status: "completed", conclusion: "cancelled" });
+        cancelled.push(target.id);
+        return { status: 202, body: {} };
+      }
       if (request.method !== "GET") return null;
-      const listed = /\/actions\/workflows\/ci\.yml\/runs\?head_sha=(\w+)/.exec(request.path);
+      const listed = /\/actions\/workflows\/ci\.yml\/runs\?(head_sha|branch)=([^&]+)/.exec(
+        request.path,
+      );
       if (listed) {
+        const value = decodeURIComponent(listed[2]!);
         const workflow_runs = runs
-          .filter((run) => run.head_sha === listed[1])
+          .filter((run) => (listed[1] === "branch" ? run.head_branch : run.head_sha) === value)
           .map((run) => ({
             run_attempt: 1,
             status: "completed",

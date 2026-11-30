@@ -479,6 +479,7 @@ import {
   publishedPullRequestBody,
   storeEvidenceFiles,
   closeStoppedPull,
+  cancelSupersededCiRuns,
   ciBranchForIssue,
   deleteRemoteBranch,
   deleteHiddenRef,
@@ -7548,6 +7549,7 @@ export class Orchestrator {
       const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
         throw new Error(`push failed: ${at.ref} no longer names ${head.slice(0, 7)}`);
+      if (!(await this.cancelSupersededCi(item, ci, head))) return false;
       const push = (expected: string | null) =>
         pushBranch({
           worktree,
@@ -7616,6 +7618,42 @@ export class Orchestrator {
     });
     later.catch((error: unknown) => journalCaught(error, "orchestrator.candidateTest", item.id));
     return { id: TEST_CHECK, later };
+  }
+
+  private async cancelSupersededCi(
+    item: WorkItemRecord,
+    ci: { repository: RepositoryBinding; github: GitHubBinding },
+    head: string,
+  ): Promise<boolean> {
+    const short = head.slice(0, 7);
+    return cancelSupersededCiRuns({
+      client: ci.github.client,
+      owner: ci.repository.owner,
+      repo: ci.repository.repo,
+      branch: ciBranchForIssue(taskBranchKey(item)),
+      sha: head,
+      ...this.gitHubCredentials(ci.github),
+    })
+      .then(({ cancelled, refused }) => {
+        const prefix = `item ${item.linearIdentifier} paws-ci at ${short}`;
+        if (refused) this.options.journal?.(`${prefix} not pushed: ${refused}`);
+        else if (cancelled.length > 0)
+          this.options.journal?.(`${prefix} cancelled superseded runs ${cancelled.join(", ")}`);
+        return refused === undefined;
+      })
+      .catch((error: unknown) => {
+        journalCaught(
+          error,
+          "orchestrator.cancelSupersededCi",
+          item.id,
+          undefined,
+          this.options.journal,
+        );
+        this.options.journal?.(
+          `item ${item.linearIdentifier} paws-ci at ${short} not pushed: older runs could not be checked`,
+        );
+        return false;
+      });
   }
 
   private async deleteCiBranch(itemId: string): Promise<void> {
