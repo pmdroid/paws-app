@@ -1,5 +1,5 @@
 import { and, desc, eq, ne, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 /** Inputs observed by the lane, never an automatic approval. */
 export type RiskAutoContext = {
@@ -41,16 +41,6 @@ export function* saveRiskAutoContextSteps(
   );
 }
 
-/** Keep only the most recently evaluated head; identical polls make no writes. */
-export async function saveRiskAutoContext(
-  store: Db,
-  itemId: string,
-  head: string,
-  context: RiskAutoContext | null,
-): Promise<void> {
-  await store.transaction((q) => saveRiskAutoContextSteps(q, itemId, head, context));
-}
-
 /** An item keeps one row, so ordering by `head` only makes the pick deterministic. */
 export function* getRiskAutoContextSteps(q: Q, itemId: string) {
   const { riskAutoContext } = q.t;
@@ -64,13 +54,6 @@ export function* getRiskAutoContextSteps(q: Q, itemId: string) {
   );
   if (!row) return null;
   return { head: row.head, context: contextOf(row.context) };
-}
-
-export async function getRiskAutoContext(
-  store: Db,
-  itemId: string,
-): Promise<{ head: string; context: RiskAutoContext } | null> {
-  return store.run((q) => getRiskAutoContextSteps(q, itemId));
 }
 
 function contextOf(text: string): RiskAutoContext {

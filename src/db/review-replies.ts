@@ -138,16 +138,6 @@ export function* reportReviewRepliesSteps(
   return stored;
 }
 
-export async function reportReviewReplies(
-  store: Db,
-  itemId: string,
-  reports: ReviewReplyReports,
-  now: number,
-  keepMissing = false,
-): Promise<number> {
-  return store.run((q) => reportReviewRepliesSteps(q, itemId, reports, now, keepMissing));
-}
-
 /** Reported replies on pull request `pullNumber` that Paws has not posted yet. */
 export function* unpostedReviewRepliesSteps(
   q: Q,
@@ -195,13 +185,4 @@ export function* markReviewReplyPostedSteps(
       })
       .where(eq(reviewReply.id, id)),
   );
-}
-
-export async function markReviewReplyPosted(
-  store: Db,
-  id: number,
-  now: number,
-  resolved: boolean,
-): Promise<void> {
-  await store.run((q) => markReviewReplyPostedSteps(q, id, now, resolved));
 }

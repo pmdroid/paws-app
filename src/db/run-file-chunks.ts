@@ -1,5 +1,5 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 
 export type RunFileChunkKind = "transcript" | "agent_session";
 
@@ -53,14 +53,6 @@ export function* runFileChunkSteps(
   return row ?? null;
 }
 
-export async function runFileChunk(
-  store: Db,
-  file: RunFileChunkAddress,
-  offset: number,
-): Promise<RunFileChunkRow | null> {
-  return store.run((q) => runFileChunkSteps(q, file, offset));
-}
-
 export function* listRunFileChunksSteps(q: Q, file: RunFileChunkAddress): Steps<RunFileChunkRow[]> {
   const table = chunkTable(q, file.kind);
   return yield* q.all(
@@ -70,13 +62,6 @@ export function* listRunFileChunksSteps(q: Q, file: RunFileChunkAddress): Steps<
       .where(ofFile(table, file))
       .orderBy(asc(table.offset)),
   );
-}
-
-export async function listRunFileChunks(
-  store: Db,
-  file: RunFileChunkAddress,
-): Promise<RunFileChunkRow[]> {
-  return store.run((q) => listRunFileChunksSteps(q, file));
 }
 
 /** Records a stored chunk and moves the file's size to `end`; the caller holds the transaction. */
@@ -100,15 +85,6 @@ export function* recordRunFileChunkSteps(
   );
 }
 
-export async function recordRunFileChunk(
-  store: Db,
-  file: RunFileChunkAddress,
-  chunk: RunFileChunkRow,
-  end: number,
-): Promise<void> {
-  await store.run((q) => recordRunFileChunkSteps(q, file, chunk, end));
-}
-
 /** Records the key of a chunk stored before encryption, once it is sealed in place. */
 export function* setRunFileChunkKeySteps(
   q: Q,
@@ -130,13 +106,4 @@ export function* setRunFileChunkKeySteps(
         ),
       ),
   );
-}
-
-export async function setRunFileChunkKey(
-  store: Db,
-  file: RunFileChunkAddress,
-  chunk: { offset: number; sha256: string },
-  keyId: string,
-): Promise<void> {
-  await store.run((q) => setRunFileChunkKeySteps(q, file, chunk, keyId));
 }

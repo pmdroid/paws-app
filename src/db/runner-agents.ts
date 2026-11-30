@@ -63,16 +63,6 @@ const name = (agent: string) => NAMES[agent] ?? agent;
 /** How people know an agent, such as "Claude" for `claude`. */
 export const runnerAgentName = name;
 
-/** Replace what the runner reported last, and drop each target it now runs. */
-export async function recordRunnerAgents(
-  store: Db,
-  runnerId: string,
-  agents: readonly RunnerAgentReport[],
-  reportedAt: number,
-): Promise<void> {
-  await store.run((q) => recordRunnerAgentsSteps(q, runnerId, agents, reportedAt));
-}
-
 export function* recordRunnerAgentsSteps(
   q: Q,
   runnerId: string,
@@ -196,14 +186,6 @@ function* blocked(q: Q, target: TargetRecord) {
   if (!row || row.status !== "eligible" || row.integrity !== target.integrity)
     return `Paws no longer offers ${name(target.agent)} ${target.version}${row?.reason ? `: ${row.reason}` : "."}`;
   return null;
-}
-
-/** The targets the heartbeat reply carries: each one the catalog still allows. */
-export async function runnerAgentTargets(
-  store: Db,
-  runnerId: string,
-): Promise<RunnerAgentTargetRow[]> {
-  return store.run((q) => runnerAgentTargetsSteps(q, runnerId));
 }
 
 export function* runnerAgentTargetsSteps(q: Q, runnerId: string) {
@@ -351,10 +333,6 @@ type UpdateRequest = Request & {
   catalogPackages: CatalogPackages;
 };
 
-export async function requestRunnerAgentUpdate(store: Db, input: UpdateRequest): Promise<void> {
-  await store.transaction((q) => requestRunnerAgentUpdateSteps(q, input));
-}
-
 export function* requestRunnerAgentUpdateSteps(q: Q, input: UpdateRequest) {
   yield* activeRunner(q, input.runnerId, input.workspaceId);
   const current = yield* currentVersion(q, input.runnerId, input.agent);
@@ -394,13 +372,6 @@ type UpdateAllRequest = Omit<Request, "id"> & {
   id: () => string;
   catalogPackages: CatalogPackages;
 };
-
-export async function requestAllRunnerAgentUpdates(
-  store: Db,
-  input: UpdateAllRequest,
-): Promise<number> {
-  return store.transaction((q) => requestAllRunnerAgentUpdatesSteps(q, input));
-}
 
 export function* requestAllRunnerAgentUpdatesSteps(q: Q, input: UpdateAllRequest) {
   const { runner, runnerAgent, runnerAgentTarget } = q.t;

@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import type { WorkItemRecord } from "./items";
-import { emitJobReady, reenqueueJobSteps } from "./jobs";
+import { reenqueueJobSteps } from "./jobs";
 import type { restartHold as restartHoldTable } from "./schema-pg";
 
 export const RESTART_QUESTION =
@@ -47,10 +47,6 @@ export function* holdRestartSteps(q: Q, item: WorkItemRecord, now: number): Step
   );
 }
 
-export async function holdRestart(store: Db, item: WorkItemRecord, now: number): Promise<void> {
-  await store.run((q) => holdRestartSteps(q, item, now));
-}
-
 export function* restartQuestionStandsSteps(q: Q, item: WorkItemRecord): Steps<boolean> {
   const { question } = q.t;
   const row = yield* q.one(
@@ -72,10 +68,6 @@ export function* restartQuestionStandsSteps(q: Q, item: WorkItemRecord): Steps<b
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function restartQuestionStands(store: Db, item: WorkItemRecord): Promise<boolean> {
-  return store.run((q) => restartQuestionStandsSteps(q, item));
 }
 
 function payloadText(q: Q, key: "itemId" | "reason") {
@@ -128,14 +120,4 @@ export function* ensureRestartQuestionSteps(
     now,
   });
   return { held: true, armed };
-}
-
-export async function ensureRestartQuestion(
-  store: Db,
-  item: WorkItemRecord,
-  now: number,
-): Promise<boolean> {
-  const { held, armed } = await store.transaction((q) => ensureRestartQuestionSteps(q, item, now));
-  if (armed) emitJobReady(store);
-  return held;
 }
