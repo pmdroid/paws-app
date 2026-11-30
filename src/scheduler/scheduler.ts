@@ -1126,15 +1126,13 @@ async function admit(
         const found = yield* verdictsFor(item.id);
         if (found) verdicts.push(found);
       }
-    yield* q.transaction((tx) =>
-      saveQueuePositionsSteps(
-        tx,
-        line,
-        busy,
-        now,
-        new Map(waiting.flatMap(({ item, capped }) => (capped && cap ? [[item.id, cap]] : []))),
-        waitingFor,
-      ),
+    yield* saveQueuePositionsSteps(
+      q,
+      line,
+      busy,
+      now,
+      new Map(waiting.flatMap(({ item, capped }) => (capped && cap ? [[item.id, cap]] : []))),
+      waitingFor,
     );
     const changes: string[] = [];
     for (const change of yield* saveItemHoldsSteps(q, holds, now)) {

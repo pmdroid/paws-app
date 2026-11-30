@@ -12,14 +12,17 @@ import {
   getWorkItem,
   insertQueuedItem,
   listJobs,
+  listQueuePositions,
+  saveQueuePositions,
   type Db,
 } from "../src/db";
 import { Orchestrator } from "../src/loop";
 import * as scheduler from "../src/scheduler";
 import type { SchedulerOptions } from "../src/scheduler";
 import { seed } from "./pglite-fixtures";
-import { confirmFakeMergePg, workspaceDispatchPg } from "./fake-workspace";
+import { confirmFakeMergePg, workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { countSavepoints } from "./savepoints";
 
 function setState(db: Db, id: string, state: string) {
   return seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
@@ -165,6 +168,23 @@ test("dispatch reports the ready items it left waiting", async () => {
     };
     expect(await workspaceDispatchPg(db, options)).toEqual(["first"]);
     expect(waiting).toEqual(["second"]);
+  } finally {
+    await close();
+  }
+});
+
+test("dispatch rewrites queue positions without a savepoint", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await insertQueuedItem(db, { id: "first", now: 1 });
+    await insertQueuedItem(db, { id: "second", now: 2 });
+    const options = { ownerCap: 1, admission: workspaceAdmission(db) };
+    expect(await scheduler.dispatch(db, { ...options, now: 1000 })).toEqual(["first"]);
+    await saveQueuePositions(db, ["second"], { busy: 1, total: 1 }, 1000);
+    const counted = countSavepoints(db);
+    expect(await scheduler.dispatch(counted.store, { ...options, now: 1001 })).toEqual([]);
+    expect(counted.count()).toBe(0);
+    expect(await listQueuePositions(db)).toEqual([]);
   } finally {
     await close();
   }
