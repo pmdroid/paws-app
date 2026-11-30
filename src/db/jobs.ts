@@ -1191,6 +1191,43 @@ export function* openMergeJobsSteps(q: Q) {
   );
 }
 
+export function* ciWaitingJobsSteps(q: Q) {
+  const { job } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        id: job.id,
+        itemId: jsonField(q, job.payload, "itemId"),
+        head: jsonField(q, job.payload, "ciWake", "head"),
+      })
+      .from(job)
+      .where(
+        and(eq(job.status, "running"), isNotNull(jsonField(q, job.payload, "ciWake", "head"))),
+      ),
+  );
+}
+
+export function* armCiWakeSteps(q: Q, jobId: number, head: string | null) {
+  const { job } = q.t;
+  const payload =
+    head === null
+      ? drizzleSql`${job.payload} - 'ciWake'`
+      : drizzleSql`jsonb_set(${job.payload}, '{ciWake}', jsonb_build_object('head', ${head}::text))`;
+  yield* q.exec(q.orm.update(job).set({ payload }).where(eq(job.id, jobId)));
+}
+
+export function* wakeCiWaitSteps(q: Q, jobId: number, now: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({
+        payload: drizzleSql`jsonb_set(${job.payload}, '{ciWake,wokeAt}', to_jsonb(${now}::bigint))`,
+      })
+      .where(and(eq(job.id, jobId), isNotNull(jsonField(q, job.payload, "ciWake", "head")))),
+  );
+}
+
 export async function openMergeJobs(
   store: Db,
 ): Promise<{ id: number; activationId: number; payload: string }[]> {

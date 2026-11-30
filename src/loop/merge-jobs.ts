@@ -1,6 +1,9 @@
 import { journalCaught } from "../journal";
 import { JOB_KIND, TIME_LIMIT_MERGE } from "../core";
 import {
+  armCiWakeSteps,
+  ciWaitingJobsSteps,
+  getJob,
   githubDeliveryRecordedSteps,
   openMergeJobsSteps,
   applyWorkItemEventSteps,
@@ -21,6 +24,7 @@ import {
   type Q,
   type RunnerCapacityWaitState,
   markCloseoutAcceptedSteps,
+  wakeCiWaitSteps,
   type Db,
 } from "../db";
 import {
@@ -191,18 +195,64 @@ export async function acceptGitHubDelivery(
               `${bound.owner}/${bound.repo}`.toLowerCase() === moved?.repository.toLowerCase());
       if (matches && !waitsForRateLimit(payload, now)) yield* nudgeJobRunAtSteps(q, job.id, now);
     }
+    const woken: number[] = [];
+    for (const waiting of yield* ciWaitingJobsSteps(q)) {
+      const item = waiting.itemId ? yield* getWorkItemSteps(q, waiting.itemId) : null;
+      if (
+        (waiting.head !== null && facts.shas.has(waiting.head)) ||
+        (item !== null && facts.branches.has(worktreeBranch(item)))
+      ) {
+        yield* wakeCiWaitSteps(q, waiting.id, now);
+        woken.push(waiting.id);
+      }
+    }
     return {
       ready: review.enqueued || comment?.enqueued === true || swept || resumed.length > 0,
       outside,
+      woken,
     };
   });
   if (accepted === null) return false;
   if (accepted.ready) emitJobReady(store);
+  for (const jobId of accepted.woken) for (const wake of ciWakes.get(jobId) ?? []) wake();
   if (accepted.outside?.running && followUp)
     await Promise.resolve(
       followUp(accepted.outside.itemId, outsidePushFollowUp(accepted.outside)),
     ).catch((error: unknown) => journalCaught(error, "mergeJobs.outsidePush.followUp", null));
   return true;
+}
+
+export const CI_WAKE_CHECK_MS = 10_000;
+
+const ciWakes = new Map<number, Set<() => void>>();
+
+export async function armCiWake(store: Db, jobId: number, head: string | null): Promise<void> {
+  await store.run((q) => armCiWakeSteps(q, jobId, head));
+}
+
+export async function waitForCiWake(
+  store: Db,
+  jobId: number,
+  head: string,
+  ms: number,
+  sleep: (ms: number, wake: AbortSignal) => Promise<void>,
+): Promise<void> {
+  const woke = new AbortController();
+  const wake = () => woke.abort();
+  const wakes = ciWakes.get(jobId) ?? new Set();
+  ciWakes.set(jobId, wakes.add(wake));
+  try {
+    for (let left = ms; left > 0 && !woke.signal.aborted; left -= CI_WAKE_CHECK_MS) {
+      const job = await getJob(store, jobId);
+      const ciWake = payloadRecord(payloadRecord(job?.payload).ciWake);
+      if (job?.status !== "running" || typeof ciWake.wokeAt === "number") return;
+      await sleep(Math.min(left, CI_WAKE_CHECK_MS), woke.signal);
+    }
+  } finally {
+    wakes.delete(wake);
+    if (wakes.size === 0) ciWakes.delete(jobId);
+    await armCiWake(store, jobId, head);
+  }
 }
 
 /** A push to the default branch, or a pull request merged into it: main's new commit. */

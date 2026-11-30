@@ -634,6 +634,8 @@ import {
   mergeFailureStreak,
   retryMergeLater,
   waitForMergeTurn,
+  armCiWake,
+  waitForCiWake,
   waitForGitHubRateLimit,
   waitForRunnerSlot,
 } from "./merge-jobs";
@@ -5925,42 +5927,44 @@ export class Orchestrator {
     if (mappings.length === 0) return null;
     const signal = await this.signalForItem(item.id);
     const short = head.slice(0, 7);
-    return ciForRecheck({
-      mappings,
-      read: async () => {
-        await this.assertJobCurrent(item.id);
-        return readPullCi({
-          client: github.client,
-          owner: repository.owner,
-          repo: repository.repo,
-          prNumber: pull.pullNumber,
-          head,
-          ...this.gitHubCredentials(github),
-        });
-      },
-      // GitHub runs no CI on a conflicting pull request (PAS-990). One read per poll; only a
-      // conflict on this head counts, so unknown or unreadable keeps waiting.
-      conflicts: async () => {
-        await this.assertJobCurrent(item.id);
-        const read = await readPullMergeable({
-          client: github.client,
-          owner: repository.owner,
-          repo: repository.repo,
-          prNumber: pull.pullNumber,
-          reads: 1,
-          ...this.gitHubCredentials(github),
-          ...(signal ? { signal } : {}),
-        });
-        return conflictsAt(read, head);
-      },
-      sleep: (ms) => this.waitWithoutAwake(item.id, "ci", ms, signal),
-      now: () => this.now(),
-      ...(this.options.ciRecheckWait ?? {}),
-      onWait: (message) =>
-        this.options.journal?.(
-          `item ${item.linearIdentifier} re-check at ${short} waits for CI: ${message}`,
-        ),
-    });
+    return this.withCiWake(item.id, head, () =>
+      ciForRecheck({
+        mappings,
+        read: async () => {
+          await this.assertJobCurrent(item.id);
+          return readPullCi({
+            client: github.client,
+            owner: repository.owner,
+            repo: repository.repo,
+            prNumber: pull.pullNumber,
+            head,
+            ...this.gitHubCredentials(github),
+          });
+        },
+        // GitHub runs no CI on a conflicting pull request (PAS-990). Only a conflict on this
+        // head counts, so unknown or unreadable keeps waiting.
+        conflicts: async () => {
+          await this.assertJobCurrent(item.id);
+          const read = await readPullMergeable({
+            client: github.client,
+            owner: repository.owner,
+            repo: repository.repo,
+            prNumber: pull.pullNumber,
+            ...this.gitHubCredentials(github),
+            ...(signal ? { signal } : {}),
+          });
+          return conflictsAt(read, head);
+        },
+        sleep: (ms) => this.waitWithoutAwake(item.id, "ci", ms, signal),
+        waitForDelivery: (ms) => this.waitForCiDelivery(item.id, head, ms, signal),
+        now: () => this.now(),
+        ...(this.options.ciRecheckWait ?? {}),
+        onWait: (message) =>
+          this.options.journal?.(
+            `item ${item.linearIdentifier} re-check at ${short} waits for CI: ${message}`,
+          ),
+      }),
+    );
   }
 
   /**
@@ -13250,6 +13254,34 @@ export class Orchestrator {
       else await delay(ms, undefined, signal ? { signal } : {});
     } finally {
       if (job) await markJobAwakeWait(this.store, job, false, clock.mono(), clock.now(), reason);
+    }
+  }
+
+  private async waitForCiDelivery(itemId: string, head: string, ms: number, signal?: AbortSignal) {
+    const job = this.leasedJobs.get(itemId);
+    const sleep = (part: number, wake: AbortSignal) =>
+      delay(part, undefined, { signal: signal ? AbortSignal.any([signal, wake]) : wake }).catch(
+        (error: unknown) => {
+          if (signal?.aborted || !wake.aborted) throw error;
+        },
+      );
+    await this.waitWithoutAwake(
+      itemId,
+      "ci",
+      ms,
+      signal,
+      job ? (wait) => waitForCiWake(this.store, job.id, head, wait, sleep) : undefined,
+    );
+  }
+
+  private async withCiWake<T>(itemId: string, head: string, run: () => Promise<T>): Promise<T> {
+    const job = this.leasedJobs.get(itemId);
+    if (!job) return run();
+    await armCiWake(this.store, job.id, head);
+    try {
+      return await run();
+    } finally {
+      await armCiWake(this.store, job.id, null);
     }
   }
 

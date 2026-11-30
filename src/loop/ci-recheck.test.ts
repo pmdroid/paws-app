@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  GitHubHttpError,
   fakeMergeReadiness,
   fakeRequiredChecks,
   readPullCi,
@@ -9,6 +10,7 @@ import {
   type PullMergeable,
 } from "../github";
 import {
+  CI_RECHECK_BACKSTOP_MS,
   CI_RECHECK_WAIT_MS,
   ciForRecheck,
   ciPattern,
@@ -149,6 +151,79 @@ test("CI still pending at the deadline runs the checks", async () => {
   const fake = github([[job("test (0/4)", null, 1)]]);
   expect(await recheck(fake.client).result).toEqual({ kind: "check", fromCi: [] });
   expect(fake.reads()).toBe(6);
+});
+
+function waiting(client: GitHubClient, delivery?: number) {
+  const sleeps: number[] = [];
+  const deliveryWaits: number[] = [];
+  let now = 0;
+  const result = ciForRecheck({
+    mappings: MAPPINGS,
+    read: () =>
+      readPullCi({
+        client,
+        owner: "pmdroid",
+        repo: "paws-app",
+        prNumber: 7,
+        head: HEAD,
+        tokenProvider: { mode: "app", tokenFor: async () => "synthetic-token" },
+      }),
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      now += ms;
+    },
+    waitForDelivery: async (ms) => {
+      deliveryWaits.push(ms);
+      now += Math.min(ms, delivery ?? ms);
+    },
+    now: () => now,
+  });
+  return { result, sleeps, deliveryWaits, elapsed: () => now };
+}
+
+test("with no deliveries, a 45-minute wait reads CI at most 4 times", async () => {
+  const fake = github([[job("test (0/4)", null, 1)]]);
+  const wait = waiting(fake.client);
+  expect(await wait.result).toEqual({ kind: "check", fromCi: [] });
+  expect(fake.reads()).toBeLessThanOrEqual(4);
+  expect(wait.elapsed()).toBe(CI_RECHECK_WAIT_MS);
+  expect(wait.sleeps).toEqual([]);
+});
+
+test("a delivery wakes the wait and CI is read at once", async () => {
+  const fake = github([
+    [job("test (0/4)", null, 1), job(CHECK_JOB, null, 3)],
+    [job("test (0/4)", "SUCCESS", 1), job(CHECK_JOB, "SUCCESS", 3)],
+  ]);
+  const wait = waiting(fake.client, 60_000);
+  expect((await wait.result).kind).toBe("check");
+  expect(fake.reads()).toBe(2);
+  expect(wait.deliveryWaits).toEqual([CI_RECHECK_BACKSTOP_MS]);
+  expect(wait.elapsed()).toBe(60_000);
+});
+
+test("a rate-limited read waits until GitHub's reset before reading again", async () => {
+  const resetAt = 20 * 60_000;
+  const green = github([[job("test (0/4)", "SUCCESS", 1), job(CHECK_JOB, "SUCCESS", 3)]]);
+  let limited = false;
+  const client: GitHubClient = {
+    async request(request) {
+      if (request.path === "/graphql" && !limited) {
+        limited = true;
+        throw new GitHubHttpError({
+          status: 403,
+          body: { message: "API rate limit exceeded" },
+          rateLimitResetAt: resetAt,
+        });
+      }
+      return green.client.request(request);
+    },
+  };
+  const wait = waiting(client);
+  expect((await wait.result).kind).toBe("check");
+  expect(wait.sleeps).toEqual([resetAt]);
+  expect(wait.deliveryWaits).toEqual([]);
+  expect(green.reads()).toBe(1);
 });
 
 test("red CI goes to the CI fix", async () => {
