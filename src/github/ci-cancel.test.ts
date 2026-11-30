@@ -78,3 +78,19 @@ test("a cancel GitHub answers with another status fails instead of counting as c
   );
   await expect(result).rejects.toThrow("GitHub refused to cancel run 1: status 500");
 });
+
+test("a repository without the ci.yml workflow has nothing to cancel, and another listing failure throws", async () => {
+  const listing = (status: number) =>
+    cancelSupersededCiRuns({
+      client: { request: async () => ({ status, body: {} }) },
+      owner: "owner",
+      repo: "repo",
+      branch,
+      sha: newer,
+      tokenProvider: { mode: "app", tokenFor: async () => "token" },
+    });
+  expect(await listing(404)).toEqual({ cancelled: [] });
+  await expect(listing(500)).rejects.toThrow(
+    `GitHub did not list the runs of ${branch}: status 500`,
+  );
+});

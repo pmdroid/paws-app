@@ -40,6 +40,7 @@ export async function cancelSupersededCiRuns(
     `/actions/workflows/ci.yml/runs?branch=${branch}&event=push&per_page=100`,
     await acquireOperationToken(input, "merge"),
   );
+  if (listed.status === 404) return { cancelled: [] };
   const runs = runsSchema.safeParse(listed.body);
   if (listed.status !== 200 || !runs.success)
     throw new Error(`GitHub did not list the runs of ${input.branch}: status ${listed.status}`);
