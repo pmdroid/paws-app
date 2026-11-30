@@ -166,15 +166,6 @@ export function* wakePullReviewsSteps(
   );
 }
 
-export async function wakePullReviews(
-  store: Db,
-  itemId: string,
-  now: number,
-  wait: PullFeedbackWait = DEFAULT_PULL_FEEDBACK_WAIT,
-): Promise<void> {
-  await store.run((q) => wakePullReviewsSteps(q, itemId, now, wait));
-}
-
 export function* settlePullReviewSteps(
   q: Q,
   reviewId: number,
@@ -190,15 +181,6 @@ export function* settlePullReviewSteps(
       .returning({ reviewId: pullReview.reviewId }),
   );
   return rows.length > 0;
-}
-
-export async function settlePullReview(
-  store: Db,
-  reviewId: number,
-  outcome: PullReviewOutcome,
-  now: number,
-): Promise<boolean> {
-  return store.run((q) => settlePullReviewSteps(q, reviewId, outcome, now));
 }
 
 function mapRow(row: Row): PullReviewRecord {
@@ -234,12 +216,4 @@ export function* openItemIdsForRepositorySteps(q: Q, owner: string, repo: string
       .orderBy(desc(workItem.createdAt)),
   );
   return rows.map((row) => row.id);
-}
-
-export async function openItemIdsForRepository(
-  store: Db,
-  owner: string,
-  repo: string,
-): Promise<string[]> {
-  return store.run((q) => openItemIdsForRepositorySteps(q, owner, repo));
 }

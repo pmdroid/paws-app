@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
 export type QuestionRow = {
@@ -65,20 +65,12 @@ export function* insertQuestionRowSteps(q: Q, row: NewQuestionRow) {
   );
 }
 
-export async function insertQuestionRow(store: Db, row: NewQuestionRow): Promise<void> {
-  await store.run((q) => insertQuestionRowSteps(q, row));
-}
-
 export function* questionRowByIdSteps(q: Q, id: string): Steps<QuestionRow | null> {
   const { question } = q.t;
   const row = yield* q.one(
     q.orm.select(questionColumns(q)).from(question).where(eq(question.id, id)),
   );
   return row ?? null;
-}
-
-export async function questionRowById(store: Db, id: string): Promise<QuestionRow | null> {
-  return store.run((q) => questionRowByIdSteps(q, id));
 }
 
 export function* openQuestionRowSteps(q: Q, sessionId: string): Steps<QuestionRow | null> {
@@ -98,10 +90,6 @@ export function* openQuestionRowSteps(q: Q, sessionId: string): Steps<QuestionRo
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function openQuestionRow(store: Db, sessionId: string): Promise<QuestionRow | null> {
-  return store.run((q) => openQuestionRowSteps(q, sessionId));
 }
 
 export function* askedQuestionRowSteps(
@@ -187,13 +175,6 @@ export function* nextQueuedQuestionRowSteps(q: Q, sessionId: string): Steps<Ques
   return row ?? null;
 }
 
-export async function nextQueuedQuestionRow(
-  store: Db,
-  sessionId: string,
-): Promise<QuestionRow | null> {
-  return store.run((q) => nextQueuedQuestionRowSteps(q, sessionId));
-}
-
 export function* questionEventConsumedSteps(q: Q, sessionId: string, eventKey: string) {
   const { question } = q.t;
   const row = yield* q.one(
@@ -203,14 +184,6 @@ export function* questionEventConsumedSteps(q: Q, sessionId: string, eventKey: s
       .where(and(eq(question.sessionId, sessionId), eq(question.answerEventKey, eventKey))),
   );
   return row !== undefined;
-}
-
-export async function questionEventConsumed(
-  store: Db,
-  sessionId: string,
-  eventKey: string,
-): Promise<boolean> {
-  return store.run((q) => questionEventConsumedSteps(q, sessionId, eventKey));
 }
 
 type QueuedScope = { itemId: string } | { sessionId: string };
@@ -234,15 +207,6 @@ export function* cancelQueuedQuestionsSteps(q: Q, scope: QueuedScope, kind: stri
   );
 }
 
-export async function cancelQueuedQuestions(
-  store: Db,
-  scope: QueuedScope,
-  kind: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => cancelQueuedQuestionsSteps(q, scope, kind, now));
-}
-
 export function* amendQuestionRowSteps(
   q: Q,
   id: string,
@@ -255,14 +219,6 @@ export function* amendQuestionRowSteps(
       .set({ context: amended.context, options: amended.options })
       .where(eq(question.id, id)),
   );
-}
-
-export async function amendQuestionRow(
-  store: Db,
-  id: string,
-  amended: { context: string; options: readonly unknown[] },
-): Promise<void> {
-  await store.run((q) => amendQuestionRowSteps(q, id, amended));
 }
 
 type QuestionAnswerRow = {
@@ -284,21 +240,9 @@ export function* markQuestionAnsweredSteps(q: Q, id: string, answer: QuestionAns
   return updated.length > 0;
 }
 
-export async function markQuestionAnswered(
-  store: Db,
-  id: string,
-  answer: QuestionAnswerRow,
-): Promise<boolean> {
-  return store.run((q) => markQuestionAnsweredSteps(q, id, answer));
-}
-
 export function* setQuestionCancelledSteps(q: Q, id: string, now: number) {
   const { question } = q.t;
   yield* q.exec(q.orm.update(question).set({ cancelledAt: now }).where(eq(question.id, id)));
-}
-
-export async function setQuestionCancelled(store: Db, id: string, now: number): Promise<void> {
-  await store.run((q) => setQuestionCancelledSteps(q, id, now));
 }
 
 export function* promoteQuestionRowSteps(q: Q, id: string, now: number) {
@@ -306,10 +250,6 @@ export function* promoteQuestionRowSteps(q: Q, id: string, now: number) {
   yield* q.exec(
     q.orm.update(question).set({ status: "open", createdAt: now }).where(eq(question.id, id)),
   );
-}
-
-export async function promoteQuestionRow(store: Db, id: string, now: number): Promise<void> {
-  await store.run((q) => promoteQuestionRowSteps(q, id, now));
 }
 
 export type ActiveItemQuestion = { id: string; kind: string; sessionId: string };
@@ -328,11 +268,4 @@ export function* activeItemQuestionsSteps(q: Q, itemId: string): Steps<ActiveIte
         ),
       ),
   );
-}
-
-export async function activeItemQuestions(
-  store: Db,
-  itemId: string,
-): Promise<ActiveItemQuestion[]> {
-  return store.run((q) => activeItemQuestionsSteps(q, itemId));
 }

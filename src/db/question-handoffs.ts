@@ -1,5 +1,5 @@
 import { and, asc, eq, isNull, notInArray, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 import { jsonText } from "./json-text";
 
 /** Record the item version that carried the question's answer back; 0 means none will. */
@@ -10,24 +10,12 @@ export function* setQuestionHandoffVersionSteps(q: Q, questionId: string, versio
   );
 }
 
-export async function setQuestionHandoffVersion(
-  store: Db,
-  questionId: string,
-  version: number,
-): Promise<void> {
-  await store.run((q) => setQuestionHandoffVersionSteps(q, questionId, version));
-}
-
 /** Store the answer to a retry question, which no agent turn will read. */
 export function* setRetryAnswerSteps(q: Q, questionId: string, answer: string) {
   const { question } = q.t;
   yield* q.exec(
     q.orm.update(question).set({ answer, handoffVersion: 0 }).where(eq(question.id, questionId)),
   );
-}
-
-export async function setRetryAnswer(store: Db, questionId: string, answer: string): Promise<void> {
-  await store.run((q) => setRetryAnswerSteps(q, questionId, answer));
 }
 
 /** Answered questions on this session no turn has received yet, oldest answer first. */
@@ -61,17 +49,6 @@ export function* pendingAnswerHandoffsSteps(
   );
 }
 
-export async function pendingAnswerHandoffs(
-  store: Db,
-  itemId: string,
-  sessionId: string,
-  excludedKinds: readonly string[],
-): Promise<{ id: string; body: string; options: string | null; answer: string }[]> {
-  return (await store.run((q) =>
-    pendingAnswerHandoffsSteps(q, itemId, sessionId, excludedKinds),
-  )) as { id: string; body: string; options: string | null; answer: string }[];
-}
-
 /** Whether `ask()` recorded this question and it still waits for an answer on the session. */
 export function* askedQuestionOpenSteps(q: Q, sessionId: string, questionId: string) {
   const { question, workItemEvent } = q.t;
@@ -92,12 +69,4 @@ export function* askedQuestionOpenSteps(q: Q, sessionId: string, questionId: str
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function askedQuestionOpen(
-  store: Db,
-  sessionId: string,
-  questionId: string,
-): Promise<boolean> {
-  return store.run((q) => askedQuestionOpenSteps(q, sessionId, questionId));
 }

@@ -1,7 +1,6 @@
 import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
 import type { CiRoundCheck } from "./ci-rounds";
 import { type Q, type Steps, type Db } from "./db";
-import { emitJobReady } from "./jobs";
 import { gatherPullFeedbackSteps, type PullFeedbackWait } from "./pull-comments";
 
 export type PullCiOutcome = "restarted" | "asked" | "dropped" | "cleared";
@@ -93,18 +92,6 @@ export function* recordPullCiFailureSteps(
   return { observation: "recorded" as PullCiObservation, enqueued };
 }
 
-export async function recordPullCiFailure(
-  store: Db,
-  failure: Omit<PullCiFailureRecord, "handledAt" | "outcome">,
-  wait: PullFeedbackWait,
-): Promise<PullCiObservation> {
-  const { observation, enqueued } = await store.run((q) =>
-    recordPullCiFailureSteps(q, failure, wait),
-  );
-  if (enqueued) emitJobReady(store);
-  return observation;
-}
-
 export function* clearPullCiFailuresSteps(q: Q, itemId: string, head: string, now: number) {
   const { pullCiFailure } = q.t;
   yield* settleOtherHeadsSteps(q, itemId, head, now);
@@ -120,15 +107,6 @@ export function* clearPullCiFailuresSteps(q: Q, itemId: string, head: string, no
         ),
       ),
   );
-}
-
-export async function clearPullCiFailures(
-  store: Db,
-  itemId: string,
-  head: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => clearPullCiFailuresSteps(q, itemId, head, now));
 }
 
 export function* pendingPullCiFailuresSteps(q: Q, itemId: string) {
@@ -186,15 +164,6 @@ export function* settlePullCiFailuresSteps(
         .returning({ itemId: pullCiFailure.itemId }),
     )).length;
   return settledCount;
-}
-
-export async function settlePullCiFailures(
-  store: Db,
-  failures: readonly Pick<PullCiFailureRecord, "itemId" | "head">[],
-  outcome: PullCiOutcome,
-  now: number,
-): Promise<number> {
-  return store.run((q) => settlePullCiFailuresSteps(q, failures, outcome, now));
 }
 
 function* settleOtherHeadsSteps(q: Q, itemId: string, head: string, now: number) {
@@ -262,13 +231,6 @@ export function* laneCiFailureTimeSteps(
       }),
   );
   return first;
-}
-
-export async function laneCiFailureTime(
-  store: Db,
-  failure: Omit<PullCiFailureRecord, "handledAt" | "outcome">,
-): Promise<number> {
-  return store.run((q) => laneCiFailureTimeSteps(q, failure));
 }
 
 /** Observing another head invalidates the old collection window. */

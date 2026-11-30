@@ -42,12 +42,3 @@ export function* carriedAcceptForSteps(q: Q, itemId: string, head: string) {
   );
   return row?.acceptedHead ?? null;
 }
-
-/** The accepted head the lane rebased into `head`, or null when `head` is not a carried rebase. */
-export async function carriedAcceptFor(
-  store: Db,
-  itemId: string,
-  head: string,
-): Promise<string | null> {
-  return store.run((q) => carriedAcceptForSteps(q, itemId, head));
-}

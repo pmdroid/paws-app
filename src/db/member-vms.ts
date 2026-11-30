@@ -76,10 +76,6 @@ export function* memberVmByIdSteps(q: Q, id: string) {
   return (row ?? null) as MemberVm | null;
 }
 
-export async function memberVmById(store: Db, id: string): Promise<MemberVm | null> {
-  return store.run((q) => memberVmByIdSteps(q, id));
-}
-
 export function* lockMemberVmsSteps(q: Q, workspaceId: string, userId: string) {
   const key = `member-vm:${workspaceId}:${userId}`;
   yield* q.exec(
@@ -125,10 +121,6 @@ export function* workspaceMemberVmsSteps(q: Q, workspaceId: string) {
   return rows as MemberVm[];
 }
 
-export async function workspaceMemberVms(store: Db, workspaceId: string): Promise<MemberVm[]> {
-  return store.run((q) => workspaceMemberVmsSteps(q, workspaceId));
-}
-
 export function* memberVmNameTakenSteps(q: Q, name: string) {
   const { memberVm: m } = q.t;
   return (yield* q.one(q.orm.select({ id: m.id }).from(m).where(eq(m.vmName, name)))) !== undefined;
@@ -142,10 +134,6 @@ export function* memberVmProviderIdSteps(q: Q, name: string) {
 
 export async function memberVmProviderId(store: Db, name: string): Promise<string | null> {
   return store.run((q) => memberVmProviderIdSteps(q, name));
-}
-
-export async function memberVmNameTaken(store: Db, name: string): Promise<boolean> {
-  return store.run((q) => memberVmNameTakenSteps(q, name));
 }
 
 type NewMemberVm = {
@@ -195,10 +183,6 @@ export function* returnMemberVmToEnrollSteps(q: Q, id: string, now: number) {
   );
 }
 
-export async function returnMemberVmToEnroll(store: Db, id: string, now: number): Promise<void> {
-  await store.run((q) => returnMemberVmToEnrollSteps(q, id, now));
-}
-
 export function* retryMemberVmStepSteps(q: Q, id: string, now: number) {
   const { memberVm: m } = q.t;
   const unenrolled = sql`${m.step}='health' AND ${m.runnerId} IS NULL`;
@@ -216,10 +200,6 @@ export function* retryMemberVmStepSteps(q: Q, id: string, now: number) {
       })
       .where(eq(m.id, id)),
   );
-}
-
-export async function retryMemberVmStep(store: Db, id: string, now: number): Promise<void> {
-  await store.run((q) => retryMemberVmStepSteps(q, id, now));
 }
 
 export function* releaseRevokedMemberVmRunnerSteps(
@@ -249,27 +229,9 @@ export function* releaseRevokedMemberVmRunnerSteps(
   );
 }
 
-export async function releaseRevokedMemberVmRunner(
-  store: Db,
-  workspaceId: string,
-  userId: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => releaseRevokedMemberVmRunnerSteps(q, workspaceId, userId, now));
-}
-
 export function* setMemberVmPoolSteps(q: Q, id: string, pool: string, now: number) {
   const { memberVm: m } = q.t;
   yield* q.exec(q.orm.update(m).set({ pool, updatedAt: now }).where(eq(m.id, id)));
-}
-
-export async function setMemberVmPool(
-  store: Db,
-  id: string,
-  pool: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => setMemberVmPoolSteps(q, id, pool, now));
 }
 
 export type MemberVmStepFields = {
@@ -296,13 +258,6 @@ export function* updateMemberVmStepSteps(
   return rows.length;
 }
 
-export async function updateMemberVmStep(
-  store: Db,
-  input: { id: string; step: string; fields: MemberVmStepFields; now: number },
-): Promise<number> {
-  return store.run((q) => updateMemberVmStepSteps(q, input));
-}
-
 export function* restoreMemberVmCreateRequestSteps(q: Q, id: string, at: number | null) {
   const { memberVm: m } = q.t;
   yield* q.exec(
@@ -311,14 +266,6 @@ export function* restoreMemberVmCreateRequestSteps(q: Q, id: string, at: number 
       .set({ createRequestedAt: at })
       .where(and(eq(m.id, id), eq(m.step, "create"), isNull(m.failure))),
   );
-}
-
-export async function restoreMemberVmCreateRequest(
-  store: Db,
-  id: string,
-  at: number | null,
-): Promise<void> {
-  await store.run((q) => restoreMemberVmCreateRequestSteps(q, id, at));
 }
 
 export function* advanceMemberVmStepSteps(
@@ -337,13 +284,6 @@ export function* advanceMemberVmStepSteps(
   if (to === "ready" && from !== "ready")
     for (const row of rows) yield* enqueueRunnerSetupChecksSteps(q, now, row);
   return rows.length;
-}
-
-export async function advanceMemberVmStep(
-  store: Db,
-  input: { id: string; from: string; to: Exclude<MemberVmStep, "create">; now: number },
-): Promise<number> {
-  return store.run((q) => advanceMemberVmStepSteps(q, input));
 }
 
 export function* failMemberVmStepSteps(
@@ -390,13 +330,6 @@ export function* beginMemberVmDeleteSteps(
   );
 }
 
-export async function beginMemberVmDelete(
-  store: Db,
-  input: { id: string; requestedBy: string; force: number; now: number },
-): Promise<void> {
-  await store.run((q) => beginMemberVmDeleteSteps(q, input));
-}
-
 export function* retryMemberVmDeleteSteps(q: Q, id: string, force: number, now: number) {
   const { memberVm: m } = q.t;
   const greatest = sql`GREATEST`;
@@ -414,15 +347,6 @@ export function* retryMemberVmDeleteSteps(q: Q, id: string, force: number, now: 
   );
 }
 
-export async function retryMemberVmDelete(
-  store: Db,
-  id: string,
-  force: number,
-  now: number,
-): Promise<void> {
-  await store.run((q) => retryMemberVmDeleteSteps(q, id, force, now));
-}
-
 export function* recordMemberVmEnrollmentSteps(
   q: Q,
   input: { tokenHash: string; memberVmId: string; now: number },
@@ -434,11 +358,4 @@ export function* recordMemberVmEnrollmentSteps(
       .values({ tokenHash, memberVmId, createdAt: now })
       .onConflictDoNothing(),
   );
-}
-
-export async function recordMemberVmEnrollment(
-  store: Db,
-  input: { tokenHash: string; memberVmId: string; now: number },
-): Promise<void> {
-  await store.run((q) => recordMemberVmEnrollmentSteps(q, input));
 }

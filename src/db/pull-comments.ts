@@ -310,10 +310,6 @@ export function* commentingAppsSteps(q: Q, owner: string, repo: string) {
   return rows.map((row) => row.login.slice(0, -"[bot]".length));
 }
 
-export async function commentingApps(store: Db, owner: string, repo: string): Promise<string[]> {
-  return store.run((q) => commentingAppsSteps(q, owner, repo));
-}
-
 export function* pullReviewCheckWaitSteps(q: Q, itemId: string) {
   const { job } = q.t;
   const reviewChecks = jsonField(job.payload, "reviewChecks");
@@ -338,13 +334,6 @@ export function* pullReviewCheckWaitSteps(q: Q, itemId: string) {
     : null;
 }
 
-export async function pullReviewCheckWait(
-  store: Db,
-  itemId: string,
-): Promise<ReviewCheckWait | null> {
-  return store.run((q) => pullReviewCheckWaitSteps(q, itemId));
-}
-
 /** The newest item still in flight with this pull request on this repository. */
 export function* openItemIdForPullSteps(q: Q, owner: string, repo: string, pullNumber: number) {
   const { itemPullRequest, workItem, workItemRepository } = q.t;
@@ -366,13 +355,4 @@ export function* openItemIdForPullSteps(q: Q, owner: string, repo: string, pullN
       .limit(1),
   );
   return row?.id ?? null;
-}
-
-export async function openItemIdForPull(
-  store: Db,
-  owner: string,
-  repo: string,
-  pullNumber: number,
-): Promise<string | null> {
-  return store.run((q) => openItemIdForPullSteps(q, owner, repo, pullNumber));
 }
