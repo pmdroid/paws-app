@@ -2,7 +2,6 @@ import {
   listImprovementProposalsSteps,
   listImprovementsSteps,
   listRetroEvidenceSteps,
-  reviewFindingItemsSteps,
   type Improvement,
   type ImprovementProposal,
   type ImprovementSourceKind,
@@ -10,7 +9,6 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { improvementFindingsSteps } from "./daily";
 import { parseRetroEvidenceRef } from "./evidence-ref";
 
 export type ImprovementAccess = {
@@ -29,16 +27,6 @@ export type KnownIssue = {
   origin: "decision";
 };
 
-export type DailyMember = {
-  findingId: number;
-  key: string;
-  status: string;
-  repository: string;
-  path: string;
-  lines: string;
-  lastSeenAt: number;
-};
-
 export type InboxItem = {
   improvement: Improvement;
   sourceKind: ImprovementSourceKind;
@@ -48,7 +36,6 @@ export type InboxItem = {
   lifecycle: InboxLifecycle;
   issue: KnownIssue | null;
   verification: ImprovementVerificationState;
-  members: DailyMember[];
 };
 
 function allowedRepository(access: ImprovementAccess, repository: string): boolean {
@@ -93,54 +80,26 @@ export function* listInboxItemsSteps(q: Q, access: ImprovementAccess): Steps<Inb
     if (!allowedRepository(access, improvement.repository)) continue;
     const proposals = yield* listImprovementProposalsSteps(q, improvement.id);
     const proposal = proposals.at(-1);
-    if (!proposal) continue;
+    if (proposal?.source.kind !== "retro_item") continue;
     const sourceKind = proposal.source.kind;
     const sourceKeys = [...new Set(proposals.map((p) => p.source.key))];
-    let members: DailyMember[] = [];
-    if (sourceKind === "daily_finding") {
-      const findings = yield* improvementFindingsSteps(q, improvement.id);
-      if (findings.length !== sourceKeys.length) continue;
-      const items = yield* reviewFindingItemsSteps(
-        q,
-        findings.map((f) => f.id),
-      );
-      const visible = findings.every(
-        (f) =>
-          allowedRepository(access, f.repository) &&
-          (access.sessionIds === undefined ||
-            (items.get(f.id) ?? []).some(
-              (i) => i.sessionKey !== null && access.sessionIds!.includes(i.sessionKey),
-            )),
-      );
-      if (!visible) continue;
-      members = findings.map((f) => ({
-        findingId: f.id,
-        key: f.key,
-        status: f.status,
-        repository: f.repository,
-        path: f.path,
-        lines: f.lines,
-        lastSeenAt: f.last.at,
-      }));
-    } else {
-      let visible = proposal.evidence.length > 0;
-      for (const ref of proposal.evidence) {
-        if (!visible) break;
-        const parsed = parseRetroEvidenceRef(ref);
-        if (!parsed) {
-          visible = false;
-          break;
-        }
-        const { retroId, evidenceId } = parsed;
-        const repository = (yield* retroEvidenceSteps(retroId)).get(evidenceId);
-        visible =
-          repository !== undefined &&
-          allowedRepository(access, repository) &&
-          (access.retroEvidence === undefined ||
-            (yield* access.retroEvidence(q, retroId))?.has(evidenceId) === true);
+    let visible = proposal.evidence.length > 0;
+    for (const ref of proposal.evidence) {
+      if (!visible) break;
+      const parsed = parseRetroEvidenceRef(ref);
+      if (!parsed) {
+        visible = false;
+        break;
       }
-      if (!visible) continue;
+      const { retroId, evidenceId } = parsed;
+      const repository = (yield* retroEvidenceSteps(retroId)).get(evidenceId);
+      visible =
+        repository !== undefined &&
+        allowedRepository(access, repository) &&
+        (access.retroEvidence === undefined ||
+          (yield* access.retroEvidence(q, retroId))?.has(evidenceId) === true);
     }
+    if (!visible) continue;
     result.push({
       improvement,
       sourceKind,
@@ -150,7 +109,6 @@ export function* listInboxItemsSteps(q: Q, access: ImprovementAccess): Steps<Inb
       lifecycle: lifecycleOf(improvement),
       issue: issueOf(improvement),
       verification: improvement.verificationState,
-      members,
     });
   }
   return result;

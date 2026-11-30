@@ -315,15 +315,6 @@ function destinationTeams(
 }
 
 function* evidenceOfSteps(q: Q, access: ImprovementAccess, item: InboxItem) {
-  if (item.sourceKind === "daily_finding")
-    return item.members.map((member) => ({
-      kind: "review_finding" as const,
-      ref: member.key,
-      repository: member.repository,
-      location: `${member.path}${member.lines ? `:${member.lines}` : ""}`,
-      status: member.status,
-      lastSeenAt: member.lastSeenAt,
-    }));
   const byRetro = new Map<string, Map<string, RetroEvidence>>();
   const evidence = [];
   for (const ref of item.proposal.evidence) {
@@ -380,11 +371,7 @@ export async function improvementDetail(
   }
   return store.run(function* (q) {
     const evidence = yield* evidenceOfSteps(q, reviewer, item);
-    const visibleRefs = new Set(
-      item.sourceKind === "daily_finding"
-        ? item.members.map((member) => `review_finding:${member.key}`)
-        : evidence.map((entry) => entry.ref),
-    );
+    const visibleRefs = new Set(evidence.map((entry) => entry.ref));
     const view = yield* improvementViewSteps(q, item);
     const proposals = yield* listImprovementProposalsSteps(q, improvementId);
     const decisions = yield* listImprovementDecisionsSteps(q, improvementId);
