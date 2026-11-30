@@ -144,7 +144,7 @@ export function* slackThreadContextSteps(
           eq(outbox.target, "slack"),
           eq(outbox.op, "chat.postMessage"),
           eq(outbox.status, "sent"),
-          ...fields.map(([name, value]) => eq(jsonField(q, outbox.payload, name), value)),
+          ...fields.map(([name, value]) => eq(jsonField(outbox.payload, name), value)),
         ),
       )
       .orderBy(asc(outbox.id)),
@@ -199,7 +199,7 @@ export function* slackWorkPendingSteps(
           eq(outbox.target, "slack"),
           eq(outbox.status, "pending"),
           after ? gt(outbox.id, id) : lt(outbox.id, id),
-          eq(jsonField(q, outbox.payload, "work"), issueId),
+          eq(jsonField(outbox.payload, "work"), issueId),
         ),
       )
       .limit(1),
@@ -317,7 +317,7 @@ export function* slackOutboxMarkSteps(q: Q): Steps<number> {
 
 export function* slackMentionTextSteps(q: Q, dedupeKey: string): Steps<string | null> {
   const { inboxEvent } = q.t;
-  const text = jsonField(q, inboxEvent.payload, "mention", "text");
+  const text = jsonField(inboxEvent.payload, "mention", "text");
   const query = q.orm.select({ text }).from(inboxEvent);
   return (yield* q.one(query.where(eq(inboxEvent.dedupeKey, dedupeKey))))?.text ?? null;
 }

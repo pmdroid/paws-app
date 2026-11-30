@@ -195,7 +195,6 @@ export {
   githubSourceRepository,
   readOpenPullHead,
 } from "./pull-head";
-export { inspectPullRequestMerge } from "./blocker-merge";
 export {
   createGitHubGitReader,
   type GitHubBlobCache,

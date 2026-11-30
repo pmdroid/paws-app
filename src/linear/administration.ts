@@ -304,17 +304,6 @@ export function parseLinearUserChange(event: AcceptedLinearEvent): {
   };
 }
 
-export function matchesLinearInstallation(
-  event: LinearAdministration,
-  installation: LinearInstallation,
-): boolean {
-  return (
-    event.organizationId === installation.organizationId &&
-    event.oauthClientId === installation.oauthClientId &&
-    (event.kind === "revoked" || event.appUserId === installation.appUserId)
-  );
-}
-
 function verifiedPayload(event: AcceptedLinearEvent): Record<string, unknown> | null {
   if (event.source !== "webhook" || event.deliveryId === null) return null;
   try {

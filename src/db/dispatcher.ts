@@ -47,14 +47,10 @@ export class OutboxDispatcher {
   private readonly settlements = new Map<number, () => Promise<void>>();
   private readonly wakes = new Set<number>();
   private waker: (() => void) | null = null;
-  /** The async `Db` for converted code: `sqliteDb(db)` unless startup passes one. */
-  readonly store: Db;
-
   constructor(
-    readonly db: Db,
+    readonly store: Db,
     readonly clock: Clock,
     readonly options: {
-      store?: Db;
       workerId?: string;
       claims?: boolean;
       pollMs?: number;
@@ -63,9 +59,7 @@ export class OutboxDispatcher {
       progressIntervalMs?: number;
       observe?: QueueObserver;
     } = {},
-  ) {
-    this.store = options.store ?? db;
-  }
+  ) {}
 
   get pollMs(): number {
     return this.options.pollMs ?? OUTBOX_IDLE_CLAIM_MS;

@@ -2,17 +2,7 @@ import { journalCaught } from "../../journal";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type {
-  Artifact,
-  CandidateIdentity,
-  Finding,
-  ProducerIdentity,
-  ReviewProducer,
-  ReviewRecord,
-  ReviewRequest,
-} from "../types";
-import { SPEC_VERSION } from "../types";
-import { createCandidateCheckout } from "./checkout";
+import type { Finding, ReviewProducer } from "../types";
 import {
   parseReviewEvents,
   reaskArgv,
@@ -25,96 +15,6 @@ import {
 import { findingsJsonSchema, parseFindings, reaskPrompt } from "./findings";
 
 const SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
-
-const DEFAULT_EVALUATOR: ProducerIdentity = { name: "paws", version: "0.1" };
-
-export type ReviewerOptions = {
-  /** Agent whose own review command runs: `codex exec review` or Claude `/code-review`. */
-  agent: ReviewCommandAgent;
-  /** Reviewer profile's model, passed with the command's model flag. */
-  model: string;
-  /** Executable to start. Defaults to `codex` or `claude`. */
-  command?: string;
-  evaluator?: ProducerIdentity;
-  /** Evidence attempt written on the review record. Defaults to 1. */
-  attempt?: number;
-};
-
-export type RecordedReview = {
-  status: "recorded";
-  candidate: CandidateIdentity;
-  producer: ReviewProducer;
-  findings: Finding[];
-  artifacts: Artifact[];
-  record: ReviewRecord;
-};
-
-export type InvalidReview = {
-  status: "invalid";
-  candidate: CandidateIdentity;
-  producer: ReviewProducer;
-  reason: string;
-};
-
-/**
- * A recorded review carries schema-valid findings and does not decide pass or fail.
- * An invalid review is blocked. An empty finding list is not a substitute for it.
- */
-export type ReviewRunResult = RecordedReview | InvalidReview;
-
-/**
- * Closeout {@link ReviewRequest} reviewer on the agent's own review command.
- * The command runs in a detached checkout of `head` and reviews `base..head`
- * with its own rubric and the repository's `AGENTS.md` or `CLAUDE.md`. The policy
- * skill stays in the digest and is not sent. Independence is left for the
- * evaluator. This port records identities and findings.
- */
-export function createReviewer(runner: ReviewCommandRunner, options: ReviewerOptions) {
-  const evaluator = options.evaluator ?? DEFAULT_EVALUATOR;
-  const attempt = options.attempt ?? 1;
-  return {
-    async review(request: ReviewRequest): Promise<ReviewRunResult> {
-      const candidate = passThrough(request.candidate);
-      const blank = blankProducer(options);
-      try {
-        assertCommit(request.base, "base");
-        assertCommit(request.head, "head");
-      } catch (error) {
-        journalCaught(error, "reviewer.review.assertCommit", null);
-        return invalid(candidate, blank, messageOf(error));
-      }
-      let checkout: Awaited<ReturnType<typeof createCandidateCheckout>>;
-      try {
-        checkout = await createCandidateCheckout(
-          request.worktree,
-          request.head,
-          request.checkoutExclusions,
-        );
-      } catch (error) {
-        journalCaught(error, "reviewer.review.createCandidateCheckout", null);
-        return invalid(candidate, blank, messageOf(error));
-      }
-      try {
-        const outcome = await runReviewCommand(runner, {
-          agent: options.agent,
-          ...(options.command !== undefined ? { command: options.command } : {}),
-          model: options.model,
-          base: request.base,
-          head: request.head,
-          cwd: checkout.path,
-        });
-        if (!outcome.ok) return invalid(candidate, outcome.producer, outcome.reason);
-        return recorded(
-          { request, candidate, evaluator, attempt },
-          outcome.producer,
-          outcome.findings,
-        );
-      } finally {
-        await checkout.remove();
-      }
-    },
-  };
-}
 
 export type ReviewCommandOptions = {
   agent: ReviewCommandAgent;
@@ -256,49 +156,6 @@ async function invoke(
   return { ok: true, reply, producer };
 }
 
-function recorded(
-  input: {
-    request: ReviewRequest;
-    candidate: CandidateIdentity;
-    evaluator: ProducerIdentity;
-    attempt: number;
-  },
-  producer: ReviewProducer,
-  findings: Finding[],
-): RecordedReview {
-  const artifacts: Artifact[] = [];
-  const record: ReviewRecord = {
-    specVersion: SPEC_VERSION,
-    recordType: "review",
-    ...(input.candidate.task ? { task: input.candidate.task } : {}),
-    itemId: input.request.item.id,
-    base: input.request.base,
-    head: input.request.head,
-    policyDigest: input.request.policyDigest,
-    attempt: input.attempt,
-    evaluator: input.evaluator,
-    producer,
-    findings,
-    artifacts,
-  };
-  return {
-    status: "recorded",
-    candidate: input.candidate,
-    producer,
-    findings,
-    artifacts,
-    record,
-  };
-}
-
-function invalid(
-  candidate: CandidateIdentity,
-  producer: ReviewProducer,
-  reason: string,
-): InvalidReview {
-  return { status: "invalid", candidate, producer, reason };
-}
-
 function producerOf(
   reply: ReviewCommandReply,
   options: { agent: ReviewCommandAgent; model: string },
@@ -312,15 +169,6 @@ function producerOf(
 
 function blankProducer(options: { agent: ReviewCommandAgent; model: string }): ReviewProducer {
   return { session: "", model: options.model, provider: reviewProvider(options.agent) };
-}
-
-function passThrough(candidate: CandidateIdentity): CandidateIdentity {
-  return {
-    ...(candidate.task !== undefined ? { task: candidate.task } : {}),
-    session: candidate.session,
-    model: candidate.model,
-    provider: candidate.provider,
-  };
 }
 
 function lastLine(text: string): string | undefined {

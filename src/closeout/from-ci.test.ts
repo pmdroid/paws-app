@@ -50,16 +50,10 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
       base: repo.base,
       candidate: { session: "impl", model: "claude", provider: "anthropic" },
       pawsHome: repo.pawsHome,
-      maxFixAttempts: 0,
       reviewer: {
         async review() {
           reviews += 1;
           return { session: "codex", model: "codex", provider: "openai", findings: [] };
-        },
-      },
-      fixer: {
-        async applyFix(): Promise<never> {
-          throw new Error("no fixes");
         },
       },
     };

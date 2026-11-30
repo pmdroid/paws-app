@@ -9,7 +9,6 @@ import {
   defaultBriefTemplate,
   previewBriefValues,
   renderBriefTemplate,
-  type BriefValues,
 } from "../core";
 import type { AgentSettingsOptions } from "./handler";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
@@ -148,8 +147,4 @@ function listing(options: BriefSettingsOptions) {
     defaultTemplate: defaultBriefTemplate(),
     placeholders: BRIEF_PLACEHOLDERS,
   };
-}
-
-export function previewSectionText(values: BriefValues): string {
-  return renderBriefTemplate(defaultBriefTemplate(), values);
 }

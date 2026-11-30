@@ -18,7 +18,7 @@ import {
 import { createExecutionControls } from "../../src/execution-controls";
 import { createLinearMembershipReads } from "../../src/linear";
 import { Orchestrator, type OrchestratorOptions } from "../../src/loop";
-import { openQuestion } from "../../src/questions";
+import { openQuestionPg } from "../questions";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon } from "../../src/runner-daemon";
@@ -199,7 +199,7 @@ async function remoteFixture(
               askTeam: {
                 async ask(request, context) {
                   await applyWorkItemEvent(db, "controlled", "blocking_question");
-                  await openQuestion(db, {
+                  await openQuestionPg(db, {
                     itemId: "controlled",
                     runId,
                     sessionId: "session-controlled",

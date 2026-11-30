@@ -1,6 +1,6 @@
 import { and, asc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 import type { linkAsk as linkAskTable } from "./schema-pg";
 
 /** What a link ask wants a signed-in person to decide on the item page. */
@@ -109,9 +109,9 @@ export function* insertLinkAskSteps(q: Q, input: LinkAskInput) {
       link: input.link,
       title: input.title,
       detail: input.detail,
-      answerers: jsonValue(q, input.answerers),
+      answerers: input.answerers,
       createdAt: input.createdAt,
-      rounds: input.rounds === undefined ? null : jsonValue(q, input.rounds),
+      rounds: input.rounds === undefined ? null : input.rounds,
     }),
   );
   return (yield* getLinkAskSteps(q, input.questionId))!;
@@ -126,8 +126,8 @@ function selectLinkAsks(q: Q) {
   return q.orm
     .select({
       ...getTableColumns(linkAsk),
-      answerers: jsonText(q, linkAsk.answerers),
-      rounds: sql<string | null>`${jsonText(q, linkAsk.rounds)}`,
+      answerers: jsonText(linkAsk.answerers),
+      rounds: sql<string | null>`${jsonText(linkAsk.rounds)}`,
     })
     .from(linkAsk);
 }

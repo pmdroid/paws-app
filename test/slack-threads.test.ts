@@ -55,7 +55,7 @@ import {
   type AgentIssueUpdate,
 } from "../src/linear";
 import { deliverLinearOutbox, SLACK_ASKED_NOTE, SLACK_ROUTED_NOTE } from "../src/loop";
-import { openQuestion } from "../src/questions";
+import { openQuestionPg } from "./questions";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { createSlackReplies } from "../src/runner-backend";
 import { createFakeSnapshotReader, type FakeSnapshotReader } from "../src/github";
@@ -2676,7 +2676,7 @@ test("a filed thread hands its context only to its own run, and gets questions, 
     body: "Secret sibling",
   });
   expect(f.posts("chat.postMessage")).toHaveLength(0);
-  const asked = await openQuestion(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?" });
+  const asked = await openQuestionPg(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?" });
   const question = { sessionId: "S1", questionId: asked.id, body: "Which region?" };
   await send("elicitation", "question:q2", question);
   await send("activity", "update:item-1:1", {
@@ -2775,7 +2775,7 @@ async function filedTask() {
 
 test("a Slack answer needs the dashboard's task access, resumes once and leaves only a thread link in Linear", async () => {
   const { f, root, tracker, send } = await filedTask();
-  const asked = await openQuestion(f.db, {
+  const asked = await openQuestionPg(f.db, {
     itemId: "item-1",
     sessionId: "S1",
     body: "Which?",
@@ -2818,7 +2818,7 @@ test("questions Slack can't answer post only a Paws link, and a task without a r
     ["link", "Approve the link?"],
   ];
   for (const [kind, body] of questions) {
-    const asked = await openQuestion(f.db, {
+    const asked = await openQuestionPg(f.db, {
       itemId: "item-1",
       sessionId: "S1",
       body,
@@ -3099,7 +3099,7 @@ test("progress updates post one work message with a Stop button and then edit it
     [posts[0]!.ts, `${WORK_HEAD}\nNow: Working\nLatest: Tests pass ${"x".repeat(489)}…`],
   ]);
   expect(JSON.stringify(f.posts("chat.update")[0]!.body.blocks)).toContain("paws_stop");
-  const asked = await openQuestion(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?" });
+  const asked = await openQuestionPg(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?" });
   await send("elicitation", "question:q1", { questionId: asked.id, body: "Which region?" });
   expect(f.posts("chat.postMessage")).toHaveLength(2);
   expect(String(f.posts("chat.postMessage")[1]!.body.text)).toContain("Paws asks");
@@ -3388,7 +3388,7 @@ async function twoTasks() {
 
 test("a reply naming an issue that no longer waits answers no other issue", async () => {
   const { f, root } = await twoTasks();
-  await openQuestion(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?", now: f.now() });
+  await openQuestionPg(f.db, { itemId: "item-1", sessionId: "S1", body: "Which?", now: f.now() });
   f.advance(2_000);
   const ts = `${Math.ceil(f.now() / 1000) + 1}.000100`;
   await f.deliver(f.mention("SMEMBER", "ENG-2 yes", { thread_ts: root.ts, ts }));
@@ -3419,7 +3419,7 @@ test("stop ENG-2 before intake waits for its work item, and stop reaches an issu
 test("a reply answers the one waiting issue, and with several waiting it must name the issue key", async () => {
   const { f, root } = await twoTasks();
   const ask = (itemId: string, sessionId: string) =>
-    openQuestion(f.db, { itemId, sessionId, body: "Which?", now: f.now() });
+    openQuestionPg(f.db, { itemId, sessionId, body: "Which?", now: f.now() });
   const reply = async (text: string) => {
     f.advance(2_000);
     const ts = `${Math.ceil(f.now() / 1000) + 1}.000100`;

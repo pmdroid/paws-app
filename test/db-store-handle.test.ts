@@ -33,7 +33,6 @@ test("the job loop and the outbox dispatcher hold the store they are given", asy
   const abort = new AbortController();
   abort.abort();
   const loops = await startLoops({
-    db: store,
     store,
     instanceId: "store",
     role: "web",
@@ -47,8 +46,8 @@ test("the job loop and the outbox dispatcher hold the store they are given", asy
 
 test("the orchestrator holds the store it is given", async () => {
   const { db: store, root } = await database();
-  const jobs = new JobLoop(store, systemClock, { store });
-  const outbox = new OutboxDispatcher(store, systemClock, { store });
+  const jobs = new JobLoop(store, systemClock);
+  const outbox = new OutboxDispatcher(store, systemClock);
   expect(attachOrchestrator({ store, jobs, outbox, pawsRoot: root }).store).toBe(store);
 });
 

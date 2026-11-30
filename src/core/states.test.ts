@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  DELEGATION_STATES,
   IN_FLIGHT_ITEM_STATES,
   WORK_ITEM_STATES,
   holdsExecution,
@@ -55,4 +56,8 @@ test("in-flight states", () => {
     "paused",
     "merge_queue",
   ]);
+});
+
+test("delegation states", () => {
+  expect([...DELEGATION_STATES]).toEqual(["planning", "running", "stalled", "done", "cancelled"]);
 });

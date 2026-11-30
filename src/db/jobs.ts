@@ -29,7 +29,7 @@ import {
 } from "../core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { journal } from "./journal";
-import { jsonField, jsonText } from "./json-text";
+import { jsonField, jsonFromText, jsonText } from "./json-text";
 
 export const JOB_STATUSES = ["pending", "running", "done", "dead", "cancelled"] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
@@ -84,25 +84,16 @@ function jsonTextSql(json: string, key: string): string {
   return `(${json}->>'${key}')`;
 }
 
-export function jsonItemId(q: Q, json: SQL): SQL<string | null> {
+export function jsonItemId(json: SQL): SQL<string | null> {
   return drizzleSql`(${json}->>'itemId')`;
 }
 
 function jobItemId(q: Q): SQL<string | null> {
-  return jsonItemId(q, drizzleSql`${q.t.job.payload}`);
+  return jsonItemId(drizzleSql`${q.t.job.payload}`);
 }
 
-/** The JSON text bound as a parameter, cast to jsonb on Postgres. */
-function jsonParam(q: Q, text: string): SQL {
-  return drizzleSql`${text}::text::jsonb`;
-}
-
-function payloadValue(q: Q, payload: unknown): string {
-  return payload as string;
-}
-
-export function itemVersionOf(q: Q, payload: SQL): SQL<number | null> {
-  return drizzleSql`(SELECT version FROM work_item WHERE id=${jsonItemId(q, payload)})`;
+export function itemVersionOf(payload: SQL): SQL<number | null> {
+  return drizzleSql`(SELECT version FROM work_item WHERE id=${jsonItemId(payload)})`;
 }
 
 function claimable(q: Q, now: number): SQL | undefined {
@@ -254,13 +245,13 @@ function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
   const insert = q.orm.insert(job).values({
     queue: input.queue,
     jobKey: input.jobKey ?? null,
-    payload: payloadValue(q, payload),
+    payload,
     priority: input.priority ?? 5,
     runAt: input.runAt ?? now,
     maxAttempts: input.maxAttempts ?? 10,
     createdAt: now,
     recurringEveryMs: input.recurringEveryMs ?? null,
-    itemVersion: itemVersionOf(q, jsonParam(q, JSON.stringify(payload))),
+    itemVersion: itemVersionOf(jsonFromText(JSON.stringify(payload))),
   });
   const row = yield* q.one(
     (skipDuplicateKey ? insert.onConflictDoNothing({ target: job.jobKey }) : insert).returning({
@@ -339,10 +330,10 @@ export function* reenqueueJobSteps(
       .update(job)
       .set({
         status: "pending",
-        payload: payloadValue(q, next),
+        payload: next,
         attempts: 0,
         runAt: input.runAt ?? now,
-        itemVersion: itemVersionOf(q, jsonParam(q, JSON.stringify(next))),
+        itemVersion: itemVersionOf(jsonFromText(JSON.stringify(next))),
         activationId: drizzleSql`nextval('job_activation_seq')`,
         priority: input.priority ?? 5,
         maxAttempts: input.maxAttempts ?? 10,
@@ -610,7 +601,7 @@ export function* failJobSteps(
       lockedBy: null,
       lockedUntil: null,
       lastError: message,
-      itemVersion: itemVersionOf(q, drizzleSql`${q.t.job.payload}`),
+      itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
     });
     return changed > 0 ? yield* getJobSteps(q, job.id) : null;
   }
@@ -788,8 +779,8 @@ export function* parkLeasedJobSteps(
         attempts: Math.max(0, input.attempts),
         lockedBy: null,
         lockedUntil: null,
-        payload: input.payload === undefined ? undefined : payloadValue(q, input.payload),
-        itemVersion: itemVersionOf(q, drizzleSql`${q.t.job.payload}`),
+        payload: input.payload,
+        itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
       },
       gt(q.t.job.lockedUntil, input.now),
     )) > 0
@@ -820,8 +811,8 @@ export function* retryLeasedJobSteps(
       lockedBy: null,
       lockedUntil: null,
       lastError: error,
-      ...(payload === undefined ? {} : { payload: payloadValue(q, payload) }),
-      itemVersion: itemVersionOf(q, drizzleSql`${q.t.job.payload}`),
+      ...(payload === undefined ? {} : { payload }),
+      itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
     })) > 0
   );
 }
@@ -1103,7 +1094,7 @@ export function* openMemberVmJobSteps(q: Q, queue: string, memberVmId: string) {
         and(
           eq(job.queue, queue),
           inArray(job.status, ["pending", "running"]),
-          eq(jsonField(q, job.payload, "memberVmId"), memberVmId),
+          eq(jsonField(job.payload, "memberVmId"), memberVmId),
         ),
       )
       .limit(1),
@@ -1142,7 +1133,7 @@ export function* cancelMemberVmJobsSteps(q: Q, input: MemberVmJobCancel) {
         and(
           eq(job.queue, input.queue),
           inArray(job.status, [...input.statuses]),
-          eq(jsonField(q, job.payload, "memberVmId"), input.memberVmId),
+          eq(jsonField(job.payload, "memberVmId"), input.memberVmId),
         ),
       ),
   );
@@ -1195,7 +1186,7 @@ export function* latestMergeJobSummarySteps(q: Q, itemId: string) {
   const { job } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ summary: jsonField(q, job.payload, "summary") })
+      .select({ summary: jsonField(job.payload, "summary") })
       .from(job)
       .where(and(eq(job.queue, JOB_KIND.merge), eq(jobItemId(q), itemId)))
       .orderBy(desc(job.id))
@@ -1232,7 +1223,7 @@ export function* openMergeJobsSteps(q: Q) {
   const { job } = q.t;
   return yield* q.all(
     q.orm
-      .select({ id: job.id, activationId: job.activationId, payload: jsonText(q, job.payload) })
+      .select({ id: job.id, activationId: job.activationId, payload: jsonText(job.payload) })
       .from(job)
       .where(and(eq(job.queue, JOB_KIND.merge), inArray(job.status, ["pending", "running"]))),
   );
@@ -1244,13 +1235,11 @@ export function* ciWaitingJobsSteps(q: Q) {
     q.orm
       .select({
         id: job.id,
-        itemId: jsonField(q, job.payload, "itemId"),
-        head: jsonField(q, job.payload, "ciWake", "head"),
+        itemId: jsonField(job.payload, "itemId"),
+        head: jsonField(job.payload, "ciWake", "head"),
       })
       .from(job)
-      .where(
-        and(eq(job.status, "running"), isNotNull(jsonField(q, job.payload, "ciWake", "head"))),
-      ),
+      .where(and(eq(job.status, "running"), isNotNull(jsonField(job.payload, "ciWake", "head")))),
   );
 }
 
@@ -1271,7 +1260,7 @@ export function* wakeCiWaitSteps(q: Q, jobId: number, now: number) {
       .set({
         payload: drizzleSql`jsonb_set(${job.payload}, '{ciWake,wokeAt}', to_jsonb(${now}::bigint))`,
       })
-      .where(and(eq(job.id, jobId), isNotNull(jsonField(q, job.payload, "ciWake", "head")))),
+      .where(and(eq(job.id, jobId), isNotNull(jsonField(job.payload, "ciWake", "head")))),
   );
 }
 

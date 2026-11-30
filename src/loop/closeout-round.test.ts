@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { runCloseoutGate, snapshotRetryBaseline, type FixRunner } from "../closeout";
+import { runCloseoutGate, snapshotRetryBaseline } from "../closeout";
 import { insertQueuedItem, listCloseoutRounds, startCloseoutRound } from "../db";
 import { recoveryOptions } from "./closeout-recovery";
 import { tempStore } from "../../test/pglite";
@@ -55,19 +55,18 @@ test("a re-check of a rebased head retains the spent check budget", async () => 
           throw new Error("no review in this policy");
         },
       },
-      fixer: unhelpfulFixer(dir),
     };
 
-    const first = await runCloseoutGate({ ...input, maxFixAttempts: 1 });
-    expect(first.outcome).toBe("exhausted");
-    expect(first.evaluations).toBe(2);
+    expect((await runCloseoutGate(input)).decision?.items[0]?.state).toBe("failed");
+    await writeFile(path.join(dir, "note.txt"), "fix 1\n");
+    await commit(dir, "fix 1");
+    expect((await runCloseoutGate(input)).decision?.items[0]?.state).toBe("failed");
 
     await writeFile(path.join(dir, "main.txt"), "from main\n");
     const rebased = await commit(dir, "rebased onto main");
-    expect(await runCloseoutGate({ ...input, maxFixAttempts: 5 })).toMatchObject({
-      outcome: "exhausted",
-      evaluations: 1,
-    });
+    const spent = await runCloseoutGate(input);
+    expect(spent).toMatchObject({ outcome: "exhausted", evaluations: 1 });
+    expect(spent.decision?.items[0]?.state).toBe("exhausted");
 
     const baseline = await snapshotRetryBaseline(TASK, pawsHome);
     expect(
@@ -93,7 +92,6 @@ test("a re-check of a rebased head retains the spent check budget", async () => 
     const recheck = await runCloseoutGate({
       ...input,
       ...(await recoveryOptions(db, "item-390")),
-      maxFixAttempts: 5,
     });
     expect(recheck.outcome).toBe("exhausted");
     expect(recheck.evaluations).toBe(1);
@@ -105,15 +103,6 @@ test("a re-check of a rebased head retains the spent check budget", async () => 
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
-
-function unhelpfulFixer(dir: string): FixRunner {
-  return {
-    async applyFix(request) {
-      await writeFile(path.join(dir, "note.txt"), `${request.fixAttempt}\n`);
-      return { ok: true, head: await commit(dir, `fix ${request.fixAttempt}`) };
-    },
-  };
-}
 
 async function commit(dir: string, message: string): Promise<string> {
   await exec("git", ["-C", dir, "add", "."]);

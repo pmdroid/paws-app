@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { jsonItemId } from "./jobs";
+import { jsonField } from "./json-text";
 import { journal } from "./journal";
 import {
   DEFAULT_OUTBOX_MAX_ATTEMPTS,
@@ -30,15 +31,11 @@ export type DeadDelivery = {
 
 export type DeadDeliveryRef = { kind: "outbox" | "job"; id: number };
 
-function jsonField(q: Q, column: AnyColumn, key: string): SQL<string | null> {
-  return sql`(${column}->>${key})`;
-}
-
 /** A job is current while the item still has the version the job was captured at. */
 function jobCurrent(q: Q): SQL {
   const { job, workItem } = q.t;
   return sql`(${job.itemVersion} IS NULL OR ${job.itemVersion} =
-    (SELECT ${workItem.version} FROM ${workItem} WHERE ${workItem.id} = ${jsonItemId(q, sql`${job.payload}`)}))`;
+    (SELECT ${workItem.version} FROM ${workItem} WHERE ${workItem.id} = ${jsonItemId(sql`${job.payload}`)}))`;
 }
 
 function outboxItem(): SQL<string | null> {
@@ -79,7 +76,7 @@ export function* listDeadDeliveriesForItemsSteps(q: Q, itemIds: readonly string[
   const jobs = (yield* q.all(
     q.orm
       .select({
-        itemId: jsonItemId(q, sql`${job.payload}`),
+        itemId: jsonItemId(sql`${job.payload}`),
         id: job.id,
         queue: job.queue,
         lastError: job.lastError,
@@ -89,7 +86,7 @@ export function* listDeadDeliveriesForItemsSteps(q: Q, itemIds: readonly string[
         current: sql<number>`CASE WHEN ${jobCurrent(q)} THEN 1 ELSE 0 END`,
       })
       .from(job)
-      .where(and(eq(job.status, "dead"), inArray(jsonItemId(q, sql`${job.payload}`), ids)))
+      .where(and(eq(job.status, "dead"), inArray(jsonItemId(sql`${job.payload}`), ids)))
       .orderBy(job.id),
   )).map((row) => ({
     itemId: row.itemId,
@@ -128,7 +125,7 @@ export function* deadDeliveryItemIdSteps(q: Q, ref: DeadDeliveryRef) {
         )
       : yield* q.one(
           q.orm
-            .select({ itemId: jsonItemId(q, sql`${job.payload}`) })
+            .select({ itemId: jsonItemId(sql`${job.payload}`) })
             .from(job)
             .where(and(eq(job.id, ref.id), eq(job.status, "dead"))),
         );
@@ -201,7 +198,7 @@ export function* retryDeadDeliverySteps(
               and(
                 eq(job.id, ref.id),
                 eq(job.status, "dead"),
-                eq(jsonItemId(q, sql`${job.payload}`), itemId),
+                eq(jsonItemId(sql`${job.payload}`), itemId),
                 jobCurrent(q),
               ),
             )
@@ -232,7 +229,7 @@ export function* dropDeadElicitationsSteps(q: Q, questionId: string, note: strin
           eq(outbox.target, "linear"),
           eq(outbox.op, "elicitation"),
           eq(outbox.status, "dead"),
-          eq(jsonField(q, outbox.payload, "questionId"), questionId),
+          eq(jsonField(outbox.payload, "questionId"), questionId),
         ),
       )
       .returning({ id: outbox.id }),
@@ -316,7 +313,7 @@ export function* redeliverQuestionSteps(q: Q, questionId: string, now: number) {
         and(
           eq(outbox.target, "linear"),
           eq(outbox.op, "elicitation"),
-          eq(jsonField(q, outbox.payload, "questionId"), questionId),
+          eq(jsonField(outbox.payload, "questionId"), questionId),
         ),
       )
       .orderBy(desc(outbox.id))

@@ -2,11 +2,9 @@ import { journalCaught } from "../journal";
 import type {
   HeldReason,
   ItemState,
-  RunState,
   StatusLink,
   StatusItem,
   StatusQueuePosition,
-  VerdictDecision,
 } from "../contract";
 
 const ITEM_LABEL: Record<ItemState, string> = {
@@ -20,15 +18,6 @@ const ITEM_LABEL: Record<ItemState, string> = {
   completed: "Completed",
   stopped: "Stopped",
   needs_human: "Needs a person",
-};
-
-const RUN_LABEL: Record<RunState, string> = {
-  running: "Running",
-  awaiting_input: "Awaiting input",
-  verifying: "Verifying",
-  paused: "Paused",
-  done: "Done",
-  stopped: "Stopped",
 };
 
 export function esc(value: string): string {
@@ -52,76 +41,6 @@ export function itemLabel(state: ItemState): string {
   return ITEM_LABEL[state];
 }
 
-export function runLabel(state: RunState): string {
-  return RUN_LABEL[state];
-}
-
-export const PHASE_NAMES = ["Implementation", "Closeout", "Waiting to merge", "Complete"] as const;
-
-export function taskPhase(
-  itemState: ItemState | null,
-  runState: RunState,
-  closeoutDecision?: VerdictDecision,
-): { current: number; detail: string } {
-  const recheck =
-    closeoutDecision === "running" &&
-    itemState !== "running" &&
-    itemState !== "queued" &&
-    itemState !== "planning" &&
-    itemState !== "awaiting_input";
-  if (itemState === "completed")
-    return { current: 3, detail: "The requested response is complete." };
-  if (itemState === "merged") return { current: 3, detail: "Merged. This item is complete." };
-  if (recheck) {
-    return {
-      current: 1,
-      detail:
-        "Implementation finished. Closeout is verifying this candidate. The item is not complete.",
-    };
-  }
-  if (closeoutDecision === "blocked") {
-    return {
-      current: 1,
-      detail: "Closeout is blocked and needs a person. The item is not complete.",
-    };
-  }
-  if (closeoutDecision === "exhausted") {
-    return {
-      current: 1,
-      detail: "Closeout stopped after its retry budget. The item is not complete.",
-    };
-  }
-  if (closeoutDecision === "rejected") {
-    return { current: 1, detail: "Closeout checks failed. The item is not complete." };
-  }
-  if (itemState === "merge_queue") {
-    return {
-      current: 2,
-      detail: "Closeout accepted. Waiting to merge. The item is not complete.",
-    };
-  }
-  if (itemState === "needs_human" || itemState === "stopped" || runState === "stopped") {
-    return { current: 1, detail: "Stopped before the item was complete." };
-  }
-  if (itemState === "awaiting_input" || runState === "awaiting_input") {
-    return {
-      current: 0,
-      detail: "The implementing agent is waiting for an answer. The item is not complete.",
-    };
-  }
-  if (itemState === "verifying" || runState === "verifying") {
-    return {
-      current: 1,
-      detail:
-        "Implementation finished. Closeout is verifying this candidate. The item is not complete.",
-    };
-  }
-  return {
-    current: 0,
-    detail: "The implementing agent is still working. The item is not complete.",
-  };
-}
-
 export function durationLabel(ms: number): string {
   if (ms > 0 && ms < 60_000) return `${(ms / 1000).toFixed(1).replace(/\.0$/, "")}s`;
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -133,10 +52,6 @@ export function durationLabel(ms: number): string {
 
 export function statePill(state: string, label: string): string {
   return `<span class="st ${esc(state)}">${esc(label)}</span>`;
-}
-
-export function agentChip(name: string): string {
-  return `<span class="agent">${esc(name)}</span>`;
 }
 
 export function avatar(name: string, small = false): string {

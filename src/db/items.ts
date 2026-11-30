@@ -16,15 +16,12 @@ import {
   ne,
   or,
   sql,
-  type AnyColumn,
-  type SQL,
 } from "drizzle-orm";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
-import { jsonField as jsonPath } from "./json-text";
+import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
-import { readCheckpoint } from "./checkpoint";
 import {
   awakeCategory,
   agentStage,
@@ -504,7 +501,7 @@ export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | 
       : undefined;
   const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
   const saved = checkpoint && { ...checkpoint, adoptedPatchIds, localTestHead };
-  yield* setItemSteps(q, id, { checkpoint: saved === null ? null : jsonValue(q, saved) });
+  yield* setItemSteps(q, id, { checkpoint: saved });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {
@@ -691,6 +688,20 @@ export async function accrueAwake(
   return outcome;
 }
 
+export async function reachTimeLimit(
+  store: Db,
+  id: string,
+  mono: number,
+  now: number,
+): Promise<CapOutcome> {
+  const { outcome, jobReady } = await store.transaction(function* (q) {
+    yield* accrueAwakeTimeSteps(q, id, mono, now);
+    return yield* enforceCapsSteps(q, id, yield* agentTurnStageSteps(q, id), now, true);
+  });
+  if (jobReady) emitJobReady(store);
+  return outcome;
+}
+
 function* refundLostTurnSteps(
   q: Q,
   id: string,
@@ -791,7 +802,7 @@ export function* markJobAwakeWaitSteps(
   if (!itemId) return false;
   const table = q.t.job;
   const { jobReady } = yield* accrueAwakeSteps(q, itemId, mono, now);
-  const kind = jsonPath(q, table.payload, "awakeWait", "kind");
+  const kind = jsonField(table.payload, "awakeWait", "kind");
   if (waiting) {
     const marked = sql`jsonb_set(${table.payload}, '{awakeWait}',
             jsonb_build_object('kind', ${reason}::text, 'worker', ${table.lockedBy}, 'attempt', ${table.attempts}))`;
@@ -820,9 +831,9 @@ export function* markJobAwakeWaitSteps(
           and(
             eq(table.id, job.id),
             eq(kind, reason),
-            eq(jsonPath(q, table.payload, "awakeWait", "worker"), job.lockedBy ?? sql`NULL`),
+            eq(jsonField(table.payload, "awakeWait", "worker"), job.lockedBy ?? sql`NULL`),
             // Postgres reads the JSON field as text, SQLite as the stored integer.
-            eq(jsonPath(q, table.payload, "awakeWait", "attempt"), String(job.attempts)),
+            eq(jsonField(table.payload, "awakeWait", "attempt"), String(job.attempts)),
           ),
         ),
     );
@@ -849,9 +860,9 @@ export async function markJobAwakeWait(
 export function* clearCiWaitSteps(q: Q, itemId: string, mono: number, now: number) {
   const table = q.t.job;
   const marked = and(
-    eq(jsonPath(q, table.payload, "itemId"), itemId),
+    eq(jsonField(table.payload, "itemId"), itemId),
     eq(table.status, "running"),
-    eq(jsonPath(q, table.payload, "awakeWait", "kind"), "ci"),
+    eq(jsonField(table.payload, "awakeWait", "kind"), "ci"),
   );
   if (!(yield* q.one(q.orm.select({ id: table.id }).from(table).where(marked).limit(1))))
     return false;
@@ -963,7 +974,7 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
       .from(job)
       .where(
         and(
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
           inArray(job.status, ["pending", "running"]),
           ne(job.id, exceptJobId),
           advancingQueue(q),
@@ -974,8 +985,7 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
     (row) => row.status === "running" && row.lockedUntil !== null && row.lockedUntil > now,
   );
   const waits = held.filter((row) => {
-    const wait = (jsonRead(row.payload) as { awakeWait?: Record<string, unknown> } | null)
-      ?.awakeWait;
+    const wait = (row.payload as { awakeWait?: Record<string, unknown> } | null)?.awakeWait;
     return (
       typeof wait?.kind === "string" &&
       ["ci", "runner", "backoff"].includes(wait.kind) &&
@@ -1026,11 +1036,17 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
  * publishing and merging, and only a resumed agent stops to ask. Before acceptance, a
  * running agent or Closeout run stops to ask. The cap fails an item only when it cannot ask.
  */
-function* enforceCapsSteps(q: Q, id: string, stage: TimeStage, now: number): Steps<AwakeAccrual> {
+function* enforceCapsSteps(
+  q: Q,
+  id: string,
+  stage: TimeStage,
+  now: number,
+  reached = false,
+): Steps<AwakeAccrual> {
   const { job } = q.t;
   const updated = yield* requireWorkItemSteps(q, id);
   const unchanged = { outcome: { capped: false, item: updated }, jobReady: false };
-  if (!stageReached(updated, stage)) return unchanged;
+  if (!reached && !stageReached(updated, stage)) return unchanged;
   const accepted = updated.acceptedHead !== null;
   if (
     !accepted &&
@@ -1048,7 +1064,7 @@ function* enforceCapsSteps(q: Q, id: string, stage: TimeStage, now: number): Ste
         and(
           eq(job.queue, "item.ask"),
           inArray(job.status, ["pending", "running"]),
-          eq(jsonField(q, job.payload, "itemId"), id),
+          eq(jsonField(job.payload, "itemId"), id),
         ),
       )
       .limit(1),
@@ -1149,7 +1165,7 @@ function* cancelAgentJobsSteps(q: Q, itemId: string, now: number, closeout: bool
         and(
           inArray(job.status, ["pending", "running"]),
           inArray(job.queue, queues),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
         ),
       ),
   );
@@ -1166,14 +1182,14 @@ export function* heldHandoffsSteps(q: Q, itemId: string) {
   const { job } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ id: job.id, handoff: jsonValueAt(q, job.payload, "handoff") })
+      .select({ id: job.id, handoff: jsonField(job.payload, "handoff") })
       .from(job)
       .where(
         and(
           eq(job.queue, JOB_KIND.resume),
           eq(job.status, "cancelled"),
           eq(job.lastError, "time_limit"),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
         ),
       )
       .orderBy(asc(job.id)),
@@ -1426,7 +1442,7 @@ export function* cancelAdvancingJobsSteps(q: Q, itemId: string, reason: string, 
       .where(
         and(
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
           advancingQueue(q),
         ),
       ),
@@ -1446,7 +1462,7 @@ function advancingQueue(q: Q) {
   const { job } = q.t;
   return or(
     inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify, JOB_KIND.merge]),
-    likeText(q, job.queue, `${JOB_KIND.merge}.%`),
+    ilike(job.queue, `${JOB_KIND.merge}.%`),
   );
 }
 
@@ -1568,7 +1584,7 @@ const REVIEWER_ALERT = "reviewer-fault:";
 
 export function* reviewerFaultHoldsSteps(q: Q, reviewer: string) {
   const { job } = q.t;
-  const itemId = jsonField(q, job.payload, "itemId");
+  const itemId = jsonField(job.payload, "itemId");
   const rows = yield* q.all(
     q.orm
       .select({ itemId: sql<string>`${itemId}` })
@@ -1577,7 +1593,7 @@ export function* reviewerFaultHoldsSteps(q: Q, reviewer: string) {
         and(
           eq(job.queue, JOB_KIND.reverify),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "reviewerFault"), reviewer),
+          eq(jsonField(job.payload, "reviewerFault"), reviewer),
         ),
       )
       .groupBy(itemId)
@@ -1602,7 +1618,7 @@ export function* reviewerAlertedSinceSteps(q: Q, reviewer: string, since: number
       .from(outbox)
       .where(
         and(
-          likeText(q, outbox.idempotencyKey, `${REVIEWER_ALERT}${reviewer}:%`),
+          ilike(outbox.idempotencyKey, `${REVIEWER_ALERT}${reviewer}:%`),
           gte(outbox.createdAt, since),
         ),
       )
@@ -1630,8 +1646,8 @@ export function* releaseReviewerFaultHoldsSteps(q: Q, itemId: string, now: numbe
         and(
           eq(job.queue, JOB_KIND.reverify),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
-          isNotNull(jsonField(q, job.payload, "reviewerFault")),
+          eq(jsonField(job.payload, "itemId"), itemId),
+          isNotNull(jsonField(job.payload, "reviewerFault")),
         ),
       )
       .returning({ id: job.id }),
@@ -1706,8 +1722,8 @@ function* commitFailureSteps(
             eq(outbox.orderingKey, sessionId),
             eq(outbox.deliveryGeneration, generation),
             or(
-              likeText(q, outbox.idempotencyKey, "pull-request-ready:%"),
-              likeText(q, outbox.idempotencyKey, "pull-request-opened:%"),
+              ilike(outbox.idempotencyKey, "pull-request-ready:%"),
+              ilike(outbox.idempotencyKey, "pull-request-opened:%"),
             ),
             ne(outbox.status, "dropped"),
           ),
@@ -1781,7 +1797,7 @@ function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): Work
     continuesBranch: continuesBranch ?? null,
     position: row.position,
     version: row.version,
-    checkpoint: row.checkpoint === null ? null : readCheckpoint(jsonText(row.checkpoint)),
+    checkpoint: row.checkpoint as Checkpoint | null,
     recoveryAttempts: row.recoveryAttempts,
     resumedAt: row.resumedAt,
     awakeMs: row.awakeMs,
@@ -1800,32 +1816,8 @@ function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): Work
     cancelRequested: row.cancelRequested === 1,
     sessionKey: row.sessionKey,
     currentRunId: row.currentRunId,
-    brief: row.brief === null ? null : (jsonRead(row.brief) as WorkBrief),
+    brief: row.brief as WorkBrief | null,
   };
-}
-
-function jsonRead(value: unknown): unknown {
-  return typeof value === "string" ? JSON.parse(value) : value;
-}
-
-function jsonText(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value);
-}
-
-function jsonValue(q: Q, value: unknown): unknown {
-  return value;
-}
-
-function jsonField(q: Q, column: AnyColumn, key: string): SQL {
-  return sql`${column}->>${sql.raw(`'${key}'`)}`;
-}
-
-function jsonValueAt(q: Q, column: AnyColumn, key: string): SQL<unknown> {
-  return sql`${column}->${sql.raw(`'${key}'`)}`;
-}
-
-function likeText(q: Q, column: AnyColumn, pattern: string): SQL {
-  return ilike(column, pattern);
 }
 
 export function* itemDelegationIdSteps(q: Q, itemId: string) {

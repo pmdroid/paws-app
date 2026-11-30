@@ -83,7 +83,6 @@ async function fixture(names = ["agentbox"]) {
     await seed(
       store,
       (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, id)),
-      (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId: id }),
       (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: id, agent: "codex" }),
       (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: id, capacity: 2 }),
     );

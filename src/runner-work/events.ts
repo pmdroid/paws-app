@@ -35,8 +35,6 @@ export type StoredRunnerEvent = {
   keyId: string | null;
   payloadSha256: string | null;
 };
-export const RUNNER_EVENT_COLUMNS =
-  "run_id AS runId,generation,sequence,payload,key_id AS keyId,payload_sha256 AS payloadSha256";
 
 type Binding = { runId: string; generation: number; sequence: number; sha256: string };
 

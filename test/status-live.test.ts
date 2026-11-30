@@ -16,7 +16,8 @@ import {
   saveWorkItemLinearProject,
   type Db,
 } from "../src/db";
-import { elicitationBody, openQuestion } from "../src/questions";
+import { elicitationBody } from "../src/questions";
+import { openQuestionPg } from "./questions";
 import {
   parseIssueDetailResponse,
   parseIssueListResponse,
@@ -100,7 +101,7 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
     });
     const open = await getWorkItem(db, waiting.id);
     expect(open?.state).toBe("awaiting_input");
-    const question = await openQuestion(db, {
+    const question = await openQuestionPg(db, {
       itemId: waiting.id,
       runId: parked.run.id,
       sessionId: "ses_1",

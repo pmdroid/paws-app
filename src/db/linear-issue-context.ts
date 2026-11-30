@@ -66,7 +66,7 @@ export function* getLinearIssueContextSteps(q: Q, sessionId: string) {
 /** The team name from the session's newest webhook that carries one. */
 export function* sessionIssueTeamNameSteps(q: Q, sessionId: string) {
   const { inboxEvent } = q.t;
-  const name = jsonField(q, inboxEvent.payload, "agentSession", "issue", "team", "name");
+  const name = jsonField(inboxEvent.payload, "agentSession", "issue", "team", "name");
   const row = yield* q.one(
     q.orm
       .select({ name })

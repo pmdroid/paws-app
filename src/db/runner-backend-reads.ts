@@ -147,7 +147,7 @@ export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: 
       .select({
         runnerId: w.runnerId,
         workspaceId: w.workspaceId,
-        envelope: jsonText(q, c.envelope),
+        envelope: jsonText(c.envelope),
         cursor: w.consumedSequence,
         generation: w.generation,
       })
@@ -261,8 +261,8 @@ export function* lastRunResultSteps(q: Q, itemId: string) {
       .select({
         runnerId: command.runnerId,
         runId: result.runId,
-        envelope: jsonText(q, command.envelope),
-        payload: jsonText(q, result.payload),
+        envelope: jsonText(command.envelope),
+        payload: jsonText(result.payload),
       })
       .from(result)
       .innerJoin(command, eq(command.id, result.commandId))

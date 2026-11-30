@@ -8,7 +8,6 @@ import {
   type LinkAskDecision,
   type LinkAskKind,
   type LinkAskRounds,
-  type Db,
 } from "../db";
 import { askSteps as askQuestionSteps, type QuestionAsker } from "./lifecycle";
 import { getQuestionSteps, type StoredQuestion } from "./store";
@@ -290,13 +289,6 @@ export function* openLinkAskSteps(
   return { question, linkAsk };
 }
 
-export function openLinkAsk(
-  store: Db,
-  input: OpenLinkAsk & { ask?: LinkAskSteps },
-): Promise<{ question: StoredQuestion; linkAsk: LinkAsk }> {
-  return store.transaction((q) => openLinkAskSteps(q, input));
-}
-
 /** Adds the ask's link to the session while it is open. */
 export function* addLinkAskUrlSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
   const shown = linkAskShown(question);
@@ -329,7 +321,7 @@ export function* removeLinkAskUrlSteps(q: Q, questionId: string, now: number): S
 }
 
 function linkAskShown(question: StoredQuestion): { label: string; url: string } | null {
-  // Paws writes this context itself in openLinkAsk.
+  // Paws writes this context itself in openLinkAskSteps.
   const context = JSON.parse(question.context ?? "{}") as { link?: unknown; label?: unknown };
   return typeof context.link === "string" && typeof context.label === "string"
     ? { label: context.label, url: context.link }

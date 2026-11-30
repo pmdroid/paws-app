@@ -252,7 +252,6 @@ const { runnerId } = await control.enroll({
 await seed(
   paws.store,
   (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
-  (q) => q.orm.insert(q.t.runnerPolicy).values({ runnerId }),
   (q) =>
     q.orm.insert(q.t.runnerAgentPolicy).values([
       { runnerId, agent: "claude" },

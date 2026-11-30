@@ -22,7 +22,7 @@ import type { Q, Steps, Db } from "./db";
 import { JOB_KIND } from "../core";
 import { runnerCapacityWait } from "./items";
 import { emitJobReady } from "./jobs";
-import { jsonField, jsonText, jsonValue } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 import { schedulerRunnerSlotsSteps } from "./scheduling";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { auditWorkspaceAccessSteps } from "./workspace";
@@ -378,13 +378,13 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
   const { job } = q.t;
   const parked = yield* q.all(
     q.orm
-      .select({ id: job.id, payload: jsonText(q, job.payload) })
+      .select({ id: job.id, payload: jsonText(job.payload) })
       .from(job)
       .where(
         and(
           eq(job.status, "pending"),
           inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify]),
-          isNotNull(jsonField(q, job.payload, "capacityWait")),
+          isNotNull(jsonField(job.payload, "capacityWait")),
         ),
       ),
   );
@@ -400,7 +400,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
         .update(job)
         .set({
           runAt: now,
-          payload: jsonValue(q, {
+          payload: {
             ...payload,
             capacityWait: {
               ...wait,
@@ -409,7 +409,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
               runnerIds: wait.runnerIds.length ? [...new Set([...wait.runnerIds, runnerId])] : [],
               ...(online ? { online } : {}),
             },
-          }),
+          },
         })
         .where(and(eq(job.id, row.id), eq(job.status, "pending"))),
     );
@@ -616,7 +616,7 @@ export type PinnedSlot = { runnerId: string; order: number };
 const reservingJobs = (q: Q) => inArray(q.t.job.queue, ["run.resume", "run.reverify"]);
 
 /** True when the payload holds a reservation; a JSON null counts as none on both dialects. */
-const holdsPinnedSlot = (q: Q) => isNotNull(jsonField(q, q.t.job.payload, "pinnedSlot"));
+const holdsPinnedSlot = (q: Q) => isNotNull(jsonField(q.t.job.payload, "pinnedSlot"));
 
 const withoutPinnedSlot = (q: Q): SQL => sql`${q.t.job.payload} - 'pinnedSlot'`;
 
@@ -676,7 +676,7 @@ export function* releasePinnedSlotSteps(q: Q, itemId: string) {
         and(
           reservingJobs(q),
           inArray(job.status, ["pending", "running"]),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
+          eq(jsonField(job.payload, "itemId"), itemId),
           holdsPinnedSlot(q),
         ),
       ),
@@ -696,9 +696,9 @@ export function* pinnedSlotsReservedSteps(q: Q, runnerId: string, itemId: string
   const rows = yield* q.all(
     q.orm
       .select({
-        itemId: jsonField(q, job.payload, "itemId"),
-        runnerId: jsonField(q, job.payload, "pinnedSlot", "runnerId"),
-        slotOrder: num(jsonField(q, job.payload, "pinnedSlot", "order")),
+        itemId: jsonField(job.payload, "itemId"),
+        runnerId: jsonField(job.payload, "pinnedSlot", "runnerId"),
+        slotOrder: num(jsonField(job.payload, "pinnedSlot", "order")),
       })
       .from(job)
       .where(
@@ -808,8 +808,8 @@ export function* runnerHelperAvailabilitySteps(
   const rows = yield* q.all(
     q.orm
       .select({
-        envelope: jsonText(q, runnerHelper.envelope),
-        result: jsonText(q, runnerHelper.result) as SQL<string | null>,
+        envelope: jsonText(runnerHelper.envelope),
+        result: jsonText(runnerHelper.result) as SQL<string | null>,
       })
       .from(runnerHelper)
       .where(
@@ -925,7 +925,7 @@ export function* yieldFindingGroupHelpersSteps(q: Q, runnerId: string, now: numb
   const { runnerHelper, runnerExecutionUsage } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ id: runnerHelper.id, envelope: jsonText(q, runnerHelper.envelope) })
+      .select({ id: runnerHelper.id, envelope: jsonText(runnerHelper.envelope) })
       .from(runnerHelper)
       .where(
         and(
@@ -1008,8 +1008,8 @@ export function* unfinishedConversationHelpersSteps(q: Q) {
       .select({
         id: runnerHelper.id,
         sessionId: runnerHelper.sessionId,
-        envelope: jsonText(q, runnerHelper.envelope),
-        result: jsonText(q, runnerHelper.result) as SQL<string | null>,
+        envelope: jsonText(runnerHelper.envelope),
+        result: jsonText(runnerHelper.result) as SQL<string | null>,
         expiresAt: runnerHelper.expiresAt,
       })
       .from(runnerHelper)

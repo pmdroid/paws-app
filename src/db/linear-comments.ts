@@ -419,11 +419,11 @@ export function* commentOpenedAgentSessionSteps(q: Q, issueId: string, commentId
           inArray(inboxEvent.action, ["created", "prompted"]),
           undefined,
           or(
-            eq(jsonField(q, payload, "agentActivity", "sourceCommentId"), commentId),
-            eq(jsonField(q, payload, "agentSession", "sourceCommentId"), commentId),
-            eq(jsonField(q, payload, "agentSession", "commentId"), commentId),
-            eq(jsonField(q, payload, "agentSession", "comment", "id"), commentId),
-            eq(jsonField(q, payload, "sourceCommentId"), commentId),
+            eq(jsonField(payload, "agentActivity", "sourceCommentId"), commentId),
+            eq(jsonField(payload, "agentSession", "sourceCommentId"), commentId),
+            eq(jsonField(payload, "agentSession", "commentId"), commentId),
+            eq(jsonField(payload, "agentSession", "comment", "id"), commentId),
+            eq(jsonField(payload, "sourceCommentId"), commentId),
           ),
         ),
       )

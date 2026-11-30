@@ -165,8 +165,8 @@ export function* mergeStopRequestedSteps(q: Q, itemId: string) {
         and(
           eq(job.queue, JOB_KIND.command),
           inArray(job.status, ["pending", "running"]),
-          eq(jsonField(q, job.payload, "itemId"), itemId),
-          inArray(jsonField(q, job.payload, "type"), ["stop", "cancel"]),
+          eq(jsonField(job.payload, "itemId"), itemId),
+          inArray(jsonField(job.payload, "type"), ["stop", "cancel"]),
         ),
       )
       .limit(1),

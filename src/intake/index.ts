@@ -3,7 +3,6 @@ export type { EarlierBranch, IntakeResult } from "./intake";
 export { orderByBlocks } from "./order";
 export { ulid } from "./ulid";
 export type { OrderNode, OrderResult } from "./order";
-export { listWorkItems } from "./store";
 export { createParentDelegations, PARENT_REFUSAL } from "./parent-delegation";
 export type { ParentSubIssueProgress } from "./parent-delegation";
 export { parentSummaryMessage } from "./parent-summary";

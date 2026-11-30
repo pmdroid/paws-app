@@ -1,6 +1,5 @@
 import { asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { type Q, type Db } from "./db";
-import { jsonValue, parsedJson } from "./json-text";
 import type { ciRound as ciRoundTable } from "./schema-pg";
 
 export type CiRoundCheck = {
@@ -44,7 +43,7 @@ export function* recordCiRoundSteps(q: Q, round: CiRound) {
         next: round.next,
         fix: round.fix,
         fixLimit: round.fixLimit,
-        checks: jsonValue(q, round.checks),
+        checks: round.checks,
         recordedAt: round.recordedAt,
       })
       .onConflictDoUpdate({
@@ -73,7 +72,7 @@ function ciRoundOf(q: Q, row: typeof ciRoundTable.$inferSelect): CiRound {
     next: row.next as CiRound["next"],
     fix: row.fix,
     fixLimit: row.fixLimit,
-    checks: parsedJson<CiRoundCheck[]>(q, row.checks),
+    checks: row.checks as CiRoundCheck[],
     recordedAt: row.recordedAt,
   };
 }

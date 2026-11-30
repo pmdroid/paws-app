@@ -1,7 +1,5 @@
 export { answerer, canAnswer, type AnswerableQuestion, type Answerer } from "./answerers";
-export type { AskTeamInput, QuestionChannel, QuestionOption, TeamAnswer } from "./channel";
-export { createFakeQuestionChannel } from "./fake";
-export type { FakeQuestionChannel } from "./fake";
+export type { QuestionOption } from "./channel";
 export { elicitationBody, handoffNote } from "./note";
 export {
   LINK_ASK_ACTIONS,
@@ -14,7 +12,6 @@ export {
   linkAskReminderBody,
   linkAskTitle,
   reviewRoundsDetail,
-  openLinkAsk,
   openLinkAskSteps,
   removeLinkAskUrlSteps,
   shortCommit,
@@ -51,7 +48,6 @@ export {
   findOpenQuestionSteps,
   getQuestion,
   getQuestionSteps,
-  openQuestion,
   openQuestionSteps,
   questionReplyConsumedSteps,
   type QuestionKind,
@@ -67,10 +63,8 @@ export {
   recordCarriedVisualReviewSteps,
   visualReviewCarriedNote,
   lastVisualReviewFeedbackSteps,
-  markVisualReviewStale,
   markVisualReviewStaleSteps,
   insertVisualReviewSteps,
-  openVisualReviewSteps,
   openVisualReviewContinueSteps,
   parseVisualReviewAnswer,
   recordVisualReviewAnswerSteps,

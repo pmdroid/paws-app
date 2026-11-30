@@ -4,7 +4,6 @@ import {
   insertVisualReviewRowSteps,
   itemVisualReviewRowsSteps,
   lastVisualReviewFeedbackRowSteps,
-  markVisualReviewRowStale,
   markVisualReviewRowStaleSteps,
   recordVisualReviewAnswerRowSteps,
   visualReviewRoundCountsSteps,
@@ -107,41 +106,6 @@ type StepsAsk = (
   body: string,
   input: { options: string[]; context?: string; now: number },
 ) => Steps<{ question: StoredQuestion }>;
-
-type OpenInput = {
-  itemId: string;
-  runId: string | null;
-  sessionId: string;
-  checkId: string;
-  evidenceIds: readonly string[];
-  headCommit: string;
-  now: number;
-  /** Files among `evidenceIds` that are not asked about again. */
-  carried?: readonly VisualReviewCarry[];
-  shown?: VisualReviewShown;
-};
-
-/** Opens the review question and records the files it shows, in the caller's transaction. */
-export function* openVisualReviewSteps(
-  q: Q,
-  input: OpenInput & { ask?: StepsAsk },
-): Steps<{ question: StoredQuestion; review: StoredVisualReview }> {
-  const { question } = yield* (input.ask ?? askSteps)(
-    q,
-    { itemId: input.itemId, runId: input.runId, sessionId: input.sessionId },
-    "visual-review",
-    VISUAL_REVIEW_QUESTION,
-    {
-      options: [...VISUAL_REVIEW_OPTIONS],
-      ...(input.shown ? { context: JSON.stringify(input.shown) } : {}),
-      now: input.now,
-    },
-  );
-  return {
-    question,
-    review: yield* insertVisualReviewSteps(q, { ...input, questionId: question.id }),
-  };
-}
 
 type InsertInput = {
   questionId: string;
@@ -326,10 +290,6 @@ export function* recordVisualReviewAnswerSteps(q: Q, questionId: string, input: 
 
 export function* markVisualReviewStaleSteps(q: Q, questionId: string) {
   yield* markVisualReviewRowStaleSteps(q, questionId);
-}
-
-export async function markVisualReviewStale(store: Db, questionId: string): Promise<void> {
-  await markVisualReviewRowStale(store, questionId);
 }
 
 export function* acceptedVisualReviewsSteps(q: Q, itemId: string) {

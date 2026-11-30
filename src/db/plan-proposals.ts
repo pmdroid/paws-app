@@ -3,7 +3,7 @@ import { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "
 import { type Q, type Steps, type Db } from "./db";
 import { applyWorkItemEventSteps, cancelAdvancingJobsSteps, getWorkItemSteps } from "./items";
 import { markRunSteps } from "./runs";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 import { getTaskModeSteps } from "./tasks";
 
 /** The sub-issues one plan run proposed, keyed by the question that asks to file them. */
@@ -35,7 +35,7 @@ export function* savePlanProposalSteps(q: Q, input: PlanProposalInput): Steps<Pl
       itemId: input.itemId,
       parentIssueId: input.parentIssueId,
       repository: input.repository,
-      drafts: jsonValue(q, drafts),
+      drafts: drafts,
       createdAt: input.now,
     }),
   );
@@ -55,9 +55,9 @@ export function* getPlanProposalSteps(q: Q, questionId: string): Steps<PlanPropo
         itemId: planProposal.itemId,
         parentIssueId: planProposal.parentIssueId,
         repository: planProposal.repository,
-        drafts: jsonText(q, planProposal.drafts),
+        drafts: jsonText(planProposal.drafts),
         createdAt: planProposal.createdAt,
-        filed: jsonText(q, planProposal.filed),
+        filed: jsonText(planProposal.filed),
         filedAt: planProposal.filedAt,
       })
       .from(planProposal)
@@ -86,7 +86,7 @@ export function* recordPlanFiledSteps(
   yield* q.exec(
     q.orm
       .update(planProposal)
-      .set({ filed: jsonValue(q, filed), filedAt: now })
+      .set({ filed: filed, filedAt: now })
       .where(and(eq(planProposal.questionId, questionId), isNull(planProposal.filed))),
   );
   const proposal = yield* getPlanProposalSteps(q, questionId);

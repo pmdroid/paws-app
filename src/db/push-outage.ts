@@ -156,7 +156,7 @@ export function* releasePushOutageJobsSteps(q: Q, repository: string, now: numbe
         and(
           eq(job.queue, JOB_KIND.merge),
           eq(job.status, "pending"),
-          eq(jsonField(q, job.payload, "pushOutage"), repository),
+          eq(jsonField(job.payload, "pushOutage"), repository),
         ),
       ),
   );

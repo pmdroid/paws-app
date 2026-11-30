@@ -1,7 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, min, notInArray, or, sql } from "drizzle-orm";
 import { JOB_KIND, parentIssueIdSql } from "../core";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonValue } from "./json-text";
 
 const DONE_STATES = ["completed", "merged", "cancelled"];
 
@@ -149,13 +148,12 @@ export function* persistStopJobSteps(
       .values({
         queue: JOB_KIND.command,
         jobKey: `cmd:${command.type}:${command.itemId}:${command.requestedAt}`,
-        payload: jsonValue(q, command),
+        payload: command,
         priority: 0,
         runAt: command.requestedAt,
         maxAttempts: 10,
         createdAt: command.requestedAt,
         recurringEveryMs: null,
-        lane: "default",
       })
       .onConflictDoNothing(),
   );

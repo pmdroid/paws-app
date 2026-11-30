@@ -11,7 +11,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type Q, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 
 export const MEMBER_VM_DELETE_STEPS = ["drain", "tailnet", "revoke", "destroy", "clear"] as const;
@@ -65,8 +65,8 @@ function columns(q: Q) {
   const { memberVm: m } = q.t;
   return {
     ...getTableColumns(m),
-    deleteAt: jsonText(q, m.deleteAt) as SQL<string | null>,
-    deleteBlocked: jsonText(q, m.deleteBlocked) as SQL<string | null>,
+    deleteAt: jsonText(m.deleteAt) as SQL<string | null>,
+    deleteBlocked: jsonText(m.deleteBlocked) as SQL<string | null>,
   };
 }
 
@@ -381,7 +381,7 @@ export function* beginMemberVmDeleteSteps(
         deleteRequestedBy: requestedBy,
         deleteForce: force,
         deleteStepStartedAt: now,
-        deleteAt: jsonValue(q, { drain: now }),
+        deleteAt: { drain: now },
         deleteFailure: null,
         deleteBlocked: null,
         updatedAt: now,

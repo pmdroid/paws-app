@@ -6,6 +6,7 @@ import {
   bindWorkItemRepository,
   claimNextJob,
   completeJob,
+  countRebaseReturnsSteps,
   enqueueJob,
   fixRounds,
   getJob,
@@ -14,6 +15,7 @@ import {
   insertQueuedItem,
   jobVersionCurrent,
   latestHumanTurn,
+  latestHumanTurnSteps,
   listRebaseReturns,
   recordRebaseReturn,
   reenqueueJob,
@@ -24,9 +26,13 @@ import {
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
 import { enqueueVerifiedMerge } from "../src/loop";
-import { rebaseReturns } from "../src/merge";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
+
+const rebaseReturns = (db: Db, itemId: string) =>
+  db.run(function* (q) {
+    return yield* countRebaseReturnsSteps(q, itemId, yield* latestHumanTurnSteps(q, itemId));
+  });
 
 const setJobStatus = (db: Db, id: number, status: string) =>
   db.run((q) => q.exec(q.orm.update(q.t.job).set({ status }).where(eq(q.t.job.id, id))));

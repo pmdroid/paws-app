@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { HookAgent, HookEvent, WorkspaceHook } from "../core";
 import { type Q, type Db } from "./db";
-import { jsonValue, parsedJson } from "./json-text";
 
 export function* listHooksSteps(q: Q) {
   const order = q.t.agentHook.id;
@@ -14,7 +13,7 @@ export function* listHooksSteps(q: Q) {
     matcher: row.matcher,
     command: row.command,
     timeoutSeconds: row.timeoutSeconds,
-    agents: parsedJson<HookAgent[]>(q, row.agents),
+    agents: row.agents as HookAgent[],
     skill: row.skill,
   }));
 }
@@ -27,7 +26,7 @@ export function* saveHookSteps(q: Q, hook: WorkspaceHook, now: number) {
       matcher: hook.matcher,
       command: hook.command,
       timeoutSeconds: hook.timeoutSeconds,
-      agents: jsonValue(q, hook.agents),
+      agents: hook.agents,
       skill: hook.skill,
       createdAt: now,
     }),

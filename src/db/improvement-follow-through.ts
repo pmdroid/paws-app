@@ -13,7 +13,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 export type ImprovementIssueSyncStatus = "available" | "missing" | "unauthorized" | "unavailable";
 
@@ -427,8 +427,8 @@ export function* recordImprovementActionSteps(q: Q, input: ActionInput): Steps<n
       improvementId: input.improvementId,
       action: input.action,
       version,
-      prior: jsonValue(q, input.prior),
-      detail: jsonValue(q, input.detail),
+      prior: input.prior,
+      detail: input.detail,
       actor: input.actor,
       at: input.now,
     }),
@@ -455,8 +455,8 @@ export function* listImprovementActionsSteps(
         improvementId: action.improvementId,
         action: action.action,
         version: action.version,
-        prior: jsonText(q, action.prior),
-        detail: jsonText(q, action.detail),
+        prior: jsonText(action.prior),
+        detail: jsonText(action.detail),
         actor: action.actor,
         at: action.at,
       })

@@ -102,7 +102,6 @@ function setRunner(db: Db, id: string | undefined, values: RunnerValues) {
 
 type AgentPolicy = {
   quotaState?: string;
-  extraUsage?: number;
   cooldownUntil?: number;
   virtualFinish?: number;
   resolvedModel?: string;
@@ -891,7 +890,7 @@ test("a runner low on quota follows runners with quota left, even busier ones", 
 test("a runner with quota left goes before one running on extra usage, which names it", () =>
   withPool(
     async (pool) => {
-      await setAgentPolicy(pool.db, "a", { quotaState: "spent_extra", extraUsage: 1 });
+      await setAgentPolicy(pool.db, "a", { quotaState: "spent_extra" });
       await pool.worked("b", pool.now() - 30 * 60_000, pool.now());
       expect(await pool.ids()).toEqual(["b", "a"]);
       // b is busy and no other runner is free: a, still last, is the only one with a slot.
@@ -933,10 +932,7 @@ test("a runner with quota left goes before one running on extra usage, which nam
 test("a runner the item's owner can't use is never offered, even with quota left", async () => {
   const placed = await placeItem();
   try {
-    await setAgentPolicy(placed.db, ["own", "second"], {
-      quotaState: "spent_extra",
-      extraUsage: 1,
-    });
+    await setAgentPolicy(placed.db, ["own", "second"], { quotaState: "spent_extra" });
     expect(await placed.ids()).toEqual(["own", "second"]);
   } finally {
     await placed.close();

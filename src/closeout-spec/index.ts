@@ -3,7 +3,7 @@
  *
  * Public surface is the frozen types, the spec pin (`SPEC_VERSION`,
  * `SPEC_COMMIT`), and the operations the gate calls: `validate`, `run`,
- * `addReview`, `decision`, and `digest`.
+ * `addReview` and `decision`.
  */
 
 export { SPEC_COMMIT, SPEC_VERSION } from "./types";
@@ -98,11 +98,7 @@ export {
   broadTestCheck,
   ciMappings,
   decision,
-  digest,
-  candidatePolicyDigest,
   candidatePolicyDigests,
-  policyCheckPaths,
-  policyFixBudget,
   mainFixBudget,
   mainNarrowAfterLines,
   mainRerun,
@@ -127,7 +123,6 @@ export {
   useGitReader,
   trustedChangedPaths,
   trustedOriginMain,
-  trustedRootFiles,
   trustedRootFilesAt,
   trustedKnownMain,
   validate,
@@ -149,7 +144,6 @@ export type {
   AddReviewInput,
   AddReviewResult,
   DecisionInput,
-  DigestResult,
   PolicyDigests,
   PolicyUnreadable,
   ReviewIntake,
@@ -164,10 +158,8 @@ export type { ChangedLines, FindingLocation } from "./review/index";
 export {
   createFakeReviewCommandRunner,
   createReviewCommandRunner,
-  createReviewer,
   FINDING_FORMAT,
   findingsJsonSchema,
-  formatFixFeedback,
   parseFindings,
   parseReviewEvents,
   reaskArgv,
@@ -178,9 +170,6 @@ export {
   runReviewCommand,
 } from "./review/index";
 export type {
-  FeedbackRecord,
-  InvalidReview,
-  RecordedReview,
   FakeReviewCommandRunner,
   ReviewCommandAgent,
   ReviewCommandOptions,
@@ -189,8 +178,6 @@ export type {
   ReviewCommandRequest,
   ReviewCommandResult,
   ReviewCommandRunner,
-  ReviewerOptions,
-  ReviewRunResult,
 } from "./review/index";
 
 export type { PawsCommandRunner, LoggedCommandRequest } from "./run/exec";

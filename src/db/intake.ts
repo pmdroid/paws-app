@@ -12,7 +12,6 @@ import {
   notExists,
   notInArray,
   sql,
-  type SQL,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
@@ -22,7 +21,7 @@ import {
   type WorkItemState,
 } from "../core";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 
 const FINISHED = ["completed", "merged", "cancelled"];
 
@@ -38,24 +37,19 @@ export type IntakeItemRow = {
   version: number;
 };
 
-function jsonPath(q: Q, json: SQL, path: readonly string[]): SQL {
-  return sql`(${json} #>> ${`{${path.join(",")}}`})`;
-}
-
 export function* readDelegatedIntakeSteps(
   q: Q,
   linearIssueId: string,
   taskKey: string,
 ): Steps<{ delegationId: string; linearIdentifier: string; title: string } | null> {
   const { workItem } = q.t;
-  const brief = sql`${workItem.brief}`;
   return (
     (yield* q.one(
       q.orm
         .select({
           delegationId: workItem.delegationId,
-          linearIdentifier: sql<string>`COALESCE(${jsonPath(q, brief, ["epic", "identifier"])}, ${workItem.linearIdentifier})`,
-          title: sql<string>`COALESCE(${jsonPath(q, brief, ["epic", "title"])}, ${workItem.title})`,
+          linearIdentifier: sql<string>`COALESCE(${jsonField(workItem.brief, "epic", "identifier")}, ${workItem.linearIdentifier})`,
+          title: sql<string>`COALESCE(${jsonField(workItem.brief, "epic", "title")}, ${workItem.title})`,
         })
         .from(workItem)
         .where(
@@ -316,7 +310,7 @@ export function* emptyFailedAttemptsSteps(
               .from(job)
               .where(
                 and(
-                  sql`${jsonPath(q, sql`${job.payload}`, ["itemId"])} = ${item.id}`,
+                  sql`${jsonField(job.payload, "itemId")} = ${item.id}`,
                   inArray(job.status, ["pending", "running"]),
                 ),
               ),
@@ -451,7 +445,7 @@ export function* readPublicationIdentitySteps(
       .select({
         delegationId: i.delegationId,
         workspaceId: w.id,
-        checkpoint: jsonText(q, i.checkpoint),
+        checkpoint: jsonText(i.checkpoint),
         runId: r.id,
         agent: r.agent,
         runKind: r.kind,

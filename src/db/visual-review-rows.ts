@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 export type VisualReviewRow = {
   question_id: string;
@@ -37,7 +37,7 @@ function rowColumns(q: Q) {
     question_id: v.questionId,
     item_id: v.itemId,
     check_id: v.checkId,
-    evidence_ids: jsonText(q, v.evidenceIds),
+    evidence_ids: jsonText(v.evidenceIds),
     created_at: v.createdAt,
     kind: v.kind,
     outcome: v.outcome,
@@ -45,7 +45,7 @@ function rowColumns(q: Q) {
     answered_at: v.answeredAt,
     feedback: v.feedback,
     head_commit: v.headCommit,
-    carried: jsonText(q, v.carried) as SQL<string | null>,
+    carried: jsonText(v.carried) as SQL<string | null>,
   };
 }
 
@@ -65,11 +65,11 @@ export function* insertVisualReviewRowSteps(q: Q, row: NewVisualReviewRow) {
       questionId: row.questionId,
       itemId: row.itemId,
       checkId: row.checkId,
-      evidenceIds: jsonValue(q, row.evidenceIds),
+      evidenceIds: row.evidenceIds,
       createdAt: row.createdAt,
       ...(row.kind === undefined ? {} : { kind: row.kind }),
       headCommit: row.headCommit ?? null,
-      carried: row.carried === undefined ? null : jsonValue(q, row.carried),
+      carried: row.carried === undefined ? null : row.carried,
       ...(row.outcome === undefined
         ? {}
         : { outcome: row.outcome, answeredBy: row.answeredBy, answeredAt: row.answeredAt }),
@@ -177,10 +177,6 @@ export function* markVisualReviewRowStaleSteps(q: Q, questionId: string) {
       .set({ outcome: "stale" })
       .where(and(eq(v.questionId, questionId), eq(v.outcome, "accepted"))),
   );
-}
-
-export async function markVisualReviewRowStale(store: Db, questionId: string): Promise<void> {
-  await store.run((q) => markVisualReviewRowStaleSteps(q, questionId));
 }
 
 export function* itemVisualReviewRowsSteps(

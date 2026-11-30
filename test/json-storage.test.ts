@@ -40,7 +40,7 @@ describePglite((open) => {
       yield* q.exec(
         q.orm
           .update(q.t.job)
-          .set({ payload: jsonFromText(q, JSON.stringify({ b: [2] })) })
+          .set({ payload: jsonFromText(JSON.stringify({ b: [2] })) })
           .where(eq(q.t.job.id, id)),
       );
     });

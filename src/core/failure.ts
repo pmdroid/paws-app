@@ -149,6 +149,13 @@ export class AgentHungError extends Error {
   }
 }
 
+export class RemoteRunTimedOut extends Error {
+  override readonly name = "RemoteRunTimedOut";
+  constructor() {
+    super("Remote run timed out");
+  }
+}
+
 export type RunnerRepositoryRefusal = {
   runnerId: string;
   runnerName: string;

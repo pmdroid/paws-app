@@ -1,6 +1,5 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { type Q, type Db } from "./db";
-import { jsonValue, parsedJson } from "./json-text";
 import type { riskFix } from "./schema-pg";
 
 /**
@@ -25,8 +24,8 @@ export function* saveRiskFixSteps(q: Q, fix: RiskFix) {
   const values = {
     approvedHead: fix.approvedHead,
     approvedQuestionId: fix.approvedQuestionId,
-    changed: jsonValue(q, fix.changed),
-    paths: jsonValue(q, fix.paths),
+    changed: fix.changed,
+    paths: fix.paths,
     recordedAt: fix.recordedAt,
   };
   yield* q.exec(
@@ -105,8 +104,8 @@ function fromRow(q: Q, row: Row): RiskFix {
     head: row.headSha,
     approvedHead: row.approvedHead,
     approvedQuestionId: row.approvedQuestionId,
-    changed: parsedJson<string[]>(q, row.changed),
-    paths: parsedJson<string[]>(q, row.paths),
+    changed: row.changed as string[],
+    paths: row.paths as string[],
     recordedAt: row.recordedAt,
   };
 }

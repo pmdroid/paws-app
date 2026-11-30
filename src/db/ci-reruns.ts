@@ -1,6 +1,5 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
-import { jsonValue, parsedJson } from "./json-text";
 
 export type CiRerun = {
   itemId: string;
@@ -33,7 +32,7 @@ export function* recordCiRerunSteps(q: Q, rerun: CiRerun) {
       .values({
         itemId: rerun.itemId,
         headSha: rerun.head,
-        runIds: jsonValue(q, rerun.runIds),
+        runIds: rerun.runIds,
         reason: rerun.reason,
         at: rerun.at,
       })
@@ -63,7 +62,7 @@ export function* listCiRerunsForItemsSteps(q: Q, itemIds: readonly string[]) {
   const reruns = rows.map((row): CiRerun => ({
     itemId: row.itemId,
     head: row.headSha,
-    runIds: parsedJson<number[]>(q, row.runIds),
+    runIds: row.runIds as number[],
     reason: row.reason,
     at: row.at,
   }));

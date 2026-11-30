@@ -2,7 +2,7 @@ import { and, eq, inArray, like, or } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { runnerCapacityWait } from "./items";
-import { jsonField, parsedJson } from "./json-text";
+import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { usagePausesSteps, type UsagePause } from "./usage-pause";
 
@@ -48,7 +48,7 @@ export function* itemActivityFactsForItemsSteps(
   const jobs = yield* q.all(
     q.orm
       .select({
-        itemId: jsonField(q, job.payload, "itemId"),
+        itemId: jsonField(job.payload, "itemId"),
         status: job.status,
         lockedUntil: job.lockedUntil,
         lockedBy: job.lockedBy,
@@ -58,7 +58,7 @@ export function* itemActivityFactsForItemsSteps(
       .from(job)
       .where(
         and(
-          inArray(jsonField(q, job.payload, "itemId"), itemIds),
+          inArray(jsonField(job.payload, "itemId"), itemIds),
           inArray(job.status, ["pending", "running"]),
           or(
             inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify]),
@@ -82,9 +82,9 @@ export function* itemActivityFactsForItemsSteps(
     let slotWait: ItemActivityFacts["slotWait"] = null;
     for (const row of jobs) {
       if (row.itemId !== item.id) continue;
-      const payload = parsedJson<{
+      const payload = row.payload as {
         awakeWait?: { kind?: string; worker?: string; attempt?: number };
-      }>(q, row.payload);
+      };
       const claimed = row.status === "running" && (row.lockedUntil ?? 0) > now;
       const wait = payload.awakeWait;
       const waits =

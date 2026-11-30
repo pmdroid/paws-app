@@ -5,8 +5,13 @@ import { join } from "node:path";
 import { changeDecision, listDecisions, decisionAnswers } from "../src/decisions";
 import { isNotNull } from "drizzle-orm";
 import { postgresDb, type PgOrm } from "../src/db";
-import { openQuestion } from "../src/questions";
-import { answerPg, askPg, confirmDecisionPg, suggestDecisionsPg } from "./questions";
+import {
+  answerPg,
+  askPg,
+  confirmDecisionPg,
+  suggestDecisionsPg,
+  openQuestionPg,
+} from "./questions";
 import { decisionFixture, probeDecisionMemory } from "./decision-memory-fixture";
 
 function watchReads(orm: PgOrm, inTransaction: boolean, reads: boolean[]): PgOrm {
@@ -73,7 +78,7 @@ test("two concurrent confirmations accept one suggestion once, with every read i
       },
       Date.now(),
     );
-    const pending = await openQuestion(f.db, {
+    const pending = await openQuestionPg(f.db, {
       itemId: "controlled",
       sessionId: "session-controlled",
       body: "Which pagination format?",

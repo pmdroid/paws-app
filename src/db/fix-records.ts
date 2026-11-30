@@ -1,11 +1,8 @@
 import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import type { WorkItemRecord } from "./items";
-import { parsedJson, jsonValue } from "./json-text";
 import { ulid } from "./ulid";
 
-const REASONS = "ci review conflict findings suggested follow_up";
-export const FIX_RECORD_REASONS = REASONS.split(" ") as readonly FixReason[];
 export type FixReason = "ci" | "review" | "conflict" | "findings" | "suggested" | "follow_up";
 
 export type FixOutcome = "fixed" | "not_fixed" | "asked" | "abandoned";
@@ -86,7 +83,7 @@ export function* fixRecordSteps(
       linearIdentifier: item.linearIdentifier,
       repository: repository ? `${repository.owner}/${repository.repo}` : null,
       reason: input.reason,
-      triggers: jsonValue(q, input.triggers),
+      triggers: input.triggers,
       round: (count?.n ?? 0) + 1,
       startedAt: input.now,
       headBefore: input.headBefore,
@@ -187,6 +184,6 @@ function mapRow(q: Q, row: Row): FixRecord {
     ...row,
     reason: row.reason as FixReason,
     outcome: row.outcome as FixOutcome | null,
-    triggers: parsedJson<FixTriggers>(q, row.triggers),
+    triggers: row.triggers as FixTriggers,
   };
 }

@@ -1,6 +1,6 @@
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 /**
  * A fresh Closeout retry budget for one rebased head. Evidence recorded before
@@ -26,7 +26,7 @@ export function* startCloseoutRoundSteps(q: Q, input: CloseoutRound): Steps<bool
       .values({
         itemId: input.itemId,
         head: input.head,
-        retryBaseline: jsonValue(q, input.retryBaseline),
+        retryBaseline: input.retryBaseline,
         startedAt: input.startedAt,
       })
       .onConflictDoNothing()
@@ -47,7 +47,7 @@ export function* listCloseoutRoundsSteps(q: Q, itemId?: string): Steps<CloseoutR
       .select({
         itemId: closeoutRound.itemId,
         head: closeoutRound.head,
-        retryBaseline: jsonText(q, closeoutRound.retryBaseline),
+        retryBaseline: jsonText(closeoutRound.retryBaseline),
         startedAt: closeoutRound.startedAt,
       })
       .from(closeoutRound)
@@ -75,7 +75,7 @@ export function* saveHumanRetryWindowSteps(
         jobId,
         activationId: sql`(SELECT ${job.activationId} FROM ${job} WHERE ${job.id} = ${jobId})`,
         itemId,
-        retryBaseline: jsonValue(q, baseline),
+        retryBaseline: baseline,
       })
       .onConflictDoNothing(),
   );
@@ -94,7 +94,7 @@ export function* humanRetryBaselineSteps(q: Q, itemId: string) {
   const { closeoutRetryWindow: window } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ baseline: jsonText(q, window.retryBaseline) })
+      .select({ baseline: jsonText(window.retryBaseline) })
       .from(window)
       .where(eq(window.itemId, itemId))
       .orderBy(desc(window.activationId))

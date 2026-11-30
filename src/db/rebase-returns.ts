@@ -1,6 +1,6 @@
 import { and, count, eq, gte, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 export type RebaseReturn = {
   itemId: string;
@@ -36,7 +36,7 @@ export function* recordRebaseReturnSteps(q: Q, row: RebaseReturn) {
         candidate: row.candidate,
         reason: row.reason,
         base: row.base ?? null,
-        files: row.files == null ? null : jsonValue(q, row.files),
+        files: row.files == null ? null : row.files,
         recordedAt: row.recordedAt ?? null,
       })
       .onConflictDoNothing({ target: [rebaseReturn.jobId, rebaseReturn.activationId] }),
@@ -80,7 +80,7 @@ export function* listRebaseReturnsSteps(
         jobId: rebaseReturn.jobId,
         reason: rebaseReturn.reason,
         base: rebaseReturn.base,
-        files: jsonText(q, rebaseReturn.files),
+        files: jsonText(rebaseReturn.files),
         recordedAt: rebaseReturn.recordedAt,
       })
       .from(rebaseReturn)

@@ -17,7 +17,12 @@ import {
   handleVisualReviewChanges,
   type VisualReviewChanges,
 } from "../src/evidence";
-import { openVisualReviewSteps } from "../src/questions";
+import {
+  askSteps,
+  insertVisualReviewSteps,
+  VISUAL_REVIEW_OPTIONS,
+  VISUAL_REVIEW_QUESTION,
+} from "../src/questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -51,17 +56,24 @@ async function harness(active = true) {
   const first = await shot("first.png", PNG);
   const second = await shot("second.png", PNG);
   const other = await shot("other.png", PNG);
-  const { question } = await db.transaction((q) =>
-    openVisualReviewSteps(q, {
+  const { question } = await db.transaction(function* (q) {
+    const asked = yield* askSteps(
+      q,
+      { itemId: "item", runId: "run-1", sessionId: "ses_1" },
+      "visual-review",
+      VISUAL_REVIEW_QUESTION,
+      { options: [...VISUAL_REVIEW_OPTIONS], now: 1 },
+    );
+    yield* insertVisualReviewSteps(q, {
+      questionId: asked.question.id,
       itemId: "item",
-      runId: "run-1",
-      sessionId: "ses_1",
       checkId: "visual-proof",
       evidenceIds: [first.id, second.id],
       headCommit: HEAD,
       now: 1,
-    }),
-  );
+    });
+    return asked;
+  });
   const userId = await putWorkspaceUser(db, {
     id: "user-ada",
     linearUserId: "delegator-1",

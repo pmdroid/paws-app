@@ -3,16 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import {
-  addReview,
-  decision,
-  digest,
-  fixesLeft,
-  policyFixBudget,
-  run,
-  validate,
-  type Finding,
-} from "../src/closeout-spec";
+import { addReview, decision, fixesLeft, run, validate, type Finding } from "../src/closeout-spec";
 
 const skill = ".agents/skills/review/SKILL.md";
 const candidate = { session: "implementer", model: "implementer", provider: "fixture" };
@@ -105,7 +96,7 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
   };
 }
 
-test("review caps validate through the origin loader and participate in the draft digest", async () => {
+test("review caps validate through the origin loader", async () => {
   for (const cap of [0, 100001, 2, 3.5, null, "12"]) {
     const fx = fixture(cap);
     try {
@@ -126,12 +117,9 @@ test("review caps validate through the origin loader and participate in the draf
   try {
     const active = await validate(fx.repo);
     expect(active.ok).toBe(true);
-    const before = digest(fx.repo);
     fx.policy.retry.maxFailedReviewAttempts = 13;
     writeFileSync(join(fx.repo, ".agents/closeout.yaml"), JSON.stringify(fx.policy));
-    expect(digest(fx.repo)).not.toEqual(before);
     expect(await validate(fx.repo)).toEqual(active);
-    expect(await policyFixBudget(fx.repo)).toBe(3);
   } finally {
     fx.close();
   }
@@ -305,7 +293,6 @@ test("commands and setup retain the ordinary limit with progress-aware reviews",
 test("policies without retry default to three failed review attempts", async () => {
   const fx = fixture(12, "task", { retry: undefined });
   try {
-    expect(await policyFixBudget(fx.repo)).toBe(3);
     for (let round = 0; round < 3; round += 1) {
       expect((await fx.review([finding("src/same.ts")])).ok).toBe(true);
       expect((await decision(fx.input())).items[0]?.state).toBe(

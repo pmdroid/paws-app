@@ -153,7 +153,7 @@ describe("instances", () => {
     const claims: { job?: string | null; outbox?: string | null } = {};
     const controller = new AbortController();
     const loops = await startLoops({
-      db,
+      store: db,
       instanceId: instance.id,
       signal: controller.signal,
       prepare({ jobs, outbox }) {

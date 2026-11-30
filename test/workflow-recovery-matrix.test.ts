@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import { eq } from "drizzle-orm";
-import { listJobs, pgSchema, type Job, type PgDb } from "../src/db";
+import { listJobs, pgSchema, type Job } from "../src/db";
 import {
   AGENT_QUEUES,
   FIXTURES,
@@ -223,7 +223,7 @@ describe("preserved reproducers for open gaps", () => {
   test.failing(`${ORPHANED_MERGE_CALL} (fix pending; remove .failing when it lands)`, async () => {
     const w = await World.seeded(["merge_inflight"]);
     try {
-      await (w.db as PgDb).orm
+      await w.db.orm
         .update(pgSchema.job)
         .set({ status: "dead", lastError: "attempts exhausted", finishedAt: w.now })
         .where(eq(pgSchema.job.queue, JOB_KIND.merge));

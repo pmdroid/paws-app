@@ -17,7 +17,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
-import { jsonField, jsonFromText, jsonText, jsonValue } from "./json-text";
+import { jsonField, jsonFromText, jsonText } from "./json-text";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 import { endRevokedRunnerAuthoritySteps, runnerLeaseCutoff } from "./runner-lease";
 import { emitJobReady } from "./jobs";
@@ -178,7 +178,7 @@ function* listRunnerSessionsSteps(
   const { closeoutProgress, run, runnerSessionMove: move, runnerWork: work, workItem: item } = q.t;
   const cutoff = runnerLeaseCutoff(now);
   const liveLease = and(isNull(work.endedAt), gt(work.leaseUntil, cutoff));
-  const stage = jsonField(q, item.checkpoint, "phase");
+  const stage = jsonField(item.checkpoint, "phase");
   const progress = aliasedTable(closeoutProgress, "p");
   const latestDecision = q.orm
     .select({ decision: progress.decision })
@@ -658,12 +658,10 @@ export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentReques
       userId: input.userId,
       name: input.name,
       expiresAt: input.expiresAt,
-      adminRepositories:
-        input.adminRepositories === undefined ? null : jsonValue(q, input.adminRepositories),
+      adminRepositories: input.adminRepositories === undefined ? null : input.adminRepositories,
       issueVmId: input.issueVmId ?? null,
       kind: input.kind ?? "personal",
-      vmHostSettings:
-        input.vmHostSettings === undefined ? null : jsonValue(q, input.vmHostSettings),
+      vmHostSettings: input.vmHostSettings === undefined ? null : input.vmHostSettings,
     }),
   );
 }
@@ -705,10 +703,10 @@ export function* findRunnerEnrollmentSteps(
         userId: enrollment.userId,
         name: enrollment.name,
         expiresAt: enrollment.expiresAt,
-        adminRepositories: jsonText(q, enrollment.adminRepositories),
+        adminRepositories: jsonText(enrollment.adminRepositories),
         issueVmId: enrollment.issueVmId,
         kind: enrollment.kind,
-        vmHostSettings: jsonText(q, enrollment.vmHostSettings),
+        vmHostSettings: jsonText(enrollment.vmHostSettings),
       })
       .from(enrollment)
       .innerJoin(
@@ -765,7 +763,7 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
         runnerId: input.runnerId,
         repositories: null,
         reportedAt: 0,
-        adminRepositories: jsonFromText(q, enrollment.adminRepositories),
+        adminRepositories: jsonFromText(enrollment.adminRepositories),
       }),
     );
   yield* insertCertificateSteps(q, input.runnerId, input.certificate);

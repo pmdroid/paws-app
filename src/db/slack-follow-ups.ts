@@ -176,7 +176,7 @@ export function* claimDueSlackFollowUpsSteps(
         .where(
           and(
             eq(table.status, "pending"),
-            or(lte(table.dueAt, now), eq(jsonField(tx, table.trigger, "type"), "work")),
+            or(lte(table.dueAt, now), eq(jsonField(table.trigger, "type"), "work")),
           ),
         )
         .orderBy(asc(table.createdAt), asc(table.id))

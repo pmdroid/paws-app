@@ -120,10 +120,6 @@ function* readSlackTokenSteps(q: Q, home: string): Steps<SlackToken | null> {
   return parseJson<SlackToken>(yield* readCredentialSteps(q, pawsPaths(home).secretsDir, "slack"));
 }
 
-export function readSlackToken(store: Db, home: string): Promise<SlackToken | null> {
-  return store.run((q) => readSlackTokenSteps(q, home));
-}
-
 function writeSlackTokenSteps(q: Q, home: string, token: SlackToken): Steps<boolean> {
   return writeCredentialSteps(q, pawsPaths(home).secretsDir, "slack", JSON.stringify(token));
 }

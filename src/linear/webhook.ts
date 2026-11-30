@@ -29,12 +29,10 @@ export type SignatureCheck =
         | "missing_timestamp";
     };
 
-export type SignatureInput = {
+type SignatureInput = {
   signature: string | null;
   secret: string | null;
   rawBody: string | Uint8Array;
-  timestampMs: number | null;
-  nowMs?: number;
 };
 
 export type LinearWebhookDeps = {
@@ -68,20 +66,7 @@ export async function webhookVerificationFailures(store: InboxStore): Promise<nu
   return (await store.getCursor(WEBHOOK_FAILURES_CURSOR)) ?? 0;
 }
 
-/**
- * HMAC-SHA256 of the raw body, hex-encoded in `Linear-Signature`.
- * `webhookTimestamp` must be within 60 seconds.
- */
-export function checkLinearSignature(input: SignatureInput): SignatureCheck {
-  const signature = checkLinearHmac(input);
-  return signature.ok
-    ? checkLinearTimestamp(input.timestampMs, input.nowMs ?? Date.now())
-    : signature;
-}
-
-function checkLinearHmac(
-  input: Pick<SignatureInput, "signature" | "secret" | "rawBody">,
-): SignatureCheck {
+function checkLinearHmac(input: SignatureInput): SignatureCheck {
   if (input.signature === null || input.signature.length === 0) {
     return { ok: false, reason: "missing_signature" };
   }

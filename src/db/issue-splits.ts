@@ -1,7 +1,7 @@
 import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "../core";
 import type { Q, Steps } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 export type IssueSplitStatus = "asked" | "approved" | "auto" | "rejected" | "edited";
 
@@ -31,7 +31,7 @@ export function* insertIssueSplitSteps(q: Q, input: NewIssueSplit): Steps<IssueS
   yield* q.exec(
     q.orm.insert(q.t.issueSplit).values({
       ...input,
-      drafts: jsonValue(q, validateSubIssueDrafts(input.drafts)),
+      drafts: validateSubIssueDrafts(input.drafts),
     }),
   );
   return (yield* getIssueSplitSteps(q, input.id))!;
@@ -47,7 +47,7 @@ function selectSplits(q: Q) {
       parentIssueId: table.parentIssueId,
       parentIdentifier: table.parentIdentifier,
       repository: table.repository,
-      drafts: jsonText(q, table.drafts),
+      drafts: jsonText(table.drafts),
       questionId: table.questionId,
       status: table.status,
       decidedBy: table.decidedBy,

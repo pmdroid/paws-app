@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 export type QuestionRow = {
   id: string;
@@ -32,7 +32,7 @@ function questionColumns(q: Q) {
     reason: question.reason,
     body: question.body,
     context: question.context,
-    options: jsonText(q, question.options) as SQL<string | null>,
+    options: jsonText(question.options) as SQL<string | null>,
     status: question.status,
     answer: question.answer,
     answeredBy: question.answeredBy,
@@ -61,7 +61,7 @@ export function* insertQuestionRowSteps(q: Q, row: NewQuestionRow) {
   yield* q.exec(
     q.orm
       .insert(q.t.question)
-      .values({ ...row, options: row.options === null ? null : jsonValue(q, row.options) }),
+      .values({ ...row, options: row.options === null ? null : row.options }),
   );
 }
 
@@ -156,7 +156,7 @@ export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string)
   const answered = and(eq(x.itemId, itemId), eq(x.reason, reason), eq(x.status, "answered"));
   const row = yield* q.one(
     q.orm
-      .select({ answer: x.answer, options: jsonText(q, x.options) })
+      .select({ answer: x.answer, options: jsonText(x.options) })
       .from(x)
       .where(answered)
       .orderBy(desc(x.answeredAt))
@@ -252,7 +252,7 @@ export function* amendQuestionRowSteps(
   yield* q.exec(
     q.orm
       .update(question)
-      .set({ context: amended.context, options: jsonValue(q, amended.options) })
+      .set({ context: amended.context, options: amended.options })
       .where(eq(question.id, id)),
   );
 }

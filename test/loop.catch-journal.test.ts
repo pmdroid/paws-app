@@ -17,7 +17,6 @@ import {
   OutboxDispatcher,
   recordConfirmedRemoteMerge,
   type WorkItemRecord,
-  type PgDb,
 } from "../src/db";
 import { sectionSettings } from "./saved-settings";
 import { createFakeTracker } from "../src/linear";
@@ -102,12 +101,12 @@ test("mergeSettingsFor names a refused value and continues on the workspace defa
   const f = await fixture();
   try {
     useMemorySettings(f.root, '[merge]\nmain_moved = "overlap"\n');
-    await (f.db as PgDb).orm.execute(
+    await f.db.orm.execute(
       sql.raw(
         "CREATE FUNCTION refuse() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'CHECK constraint failed: main_moved'; END $$ LANGUAGE plpgsql",
       ),
     );
-    await (f.db as PgDb).orm.execute(
+    await f.db.orm.execute(
       sql.raw(
         "CREATE TRIGGER refuse BEFORE INSERT ON work_item_merge_settings FOR EACH ROW EXECUTE FUNCTION refuse()",
       ),

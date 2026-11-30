@@ -30,7 +30,7 @@ import {
   type RunnerRetroCommand,
 } from "../runner-protocol";
 import { type Q, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { ulid } from "./ulid";
@@ -612,7 +612,7 @@ export function* recordRunnerAccountCapabilitySteps(
   const parsed = RunnerAccountCapabilitySchema.parse(capability);
   const stored = yield* q.one(
     q.orm
-      .select({ protocol: c.protocol, bindings: jsonText(q, c.bindings) })
+      .select({ protocol: c.protocol, bindings: jsonText(c.bindings) })
       .from(c)
       .where(eq(c.runnerId, runnerId)),
   );
@@ -623,7 +623,7 @@ export function* recordRunnerAccountCapabilitySteps(
     return;
   const set = {
     protocol: parsed.protocol,
-    bindings: jsonValue(q, parsed.bindings),
+    bindings: parsed.bindings,
     reportedAt: at,
   };
   yield* q.exec(
@@ -689,7 +689,7 @@ export function* runnerAccountUnsupportedSteps(
   const { runnerAccountCapability: c } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ protocol: c.protocol, bindings: jsonText(q, c.bindings) })
+      .select({ protocol: c.protocol, bindings: jsonText(c.bindings) })
       .from(c)
       .where(eq(c.runnerId, runnerId)),
   );

@@ -10,7 +10,7 @@ import { journalCaught } from "../journal";
  */
 
 import { createHash } from "node:crypto";
-import { lstatSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { attemptsLeft, evaluate, ruleRequirement, type EvaluateRequest } from "./evaluate/evaluate";
@@ -23,7 +23,6 @@ import {
   loadLocalPolicy,
   confirmedOriginMain,
   filled,
-  loadOriginMainRootFiles,
   loadRootFilesAt,
   loadPolicy,
   loadPolicyFiles,
@@ -33,16 +32,10 @@ import {
 } from "./policy/load";
 import type { GitBlob, GitReader } from "./policy/git";
 import { recheckDigest } from "./policy/canonical";
-import {
-  loadHomePolicy,
-  PUBLIC_POLICY_PATH,
-  unknownKeysWarning,
-  type TreePolicy,
-} from "./policy/resolve";
+import { PUBLIC_POLICY_PATH } from "./policy/resolve";
 import { changesPolicyInput } from "./policy/inputs";
 import { isPreExisting, type ChangedLines } from "./review/changed";
 import { earlierFindings } from "./review/earlier";
-import type { RecordedReview, ReviewRunResult } from "./review/reviewer";
 import { scrubCommandEnv, type PullRequestDraft } from "./run/env";
 import {
   changedLineRanges,
@@ -82,7 +75,6 @@ import {
   type RerunPolicy,
   type RetryPolicy,
   type ReviewRecord,
-  type ReviewRequest,
   type ReviewResult,
   type Reviewer,
   type Severity,
@@ -113,8 +105,6 @@ export type ValidateResult =
       warnings: DecisionWarning[];
     }
   | { ok: false; message: string };
-
-export type DigestResult = { ok: true; digest: string | null } | { ok: false; message: string };
 
 export type DecisionInput = {
   checkoutExclusions?: readonly string[];
@@ -163,11 +153,7 @@ export type RunRequest = {
   pullRequest?: PullRequestDraft;
 };
 
-export type ReviewIntake =
-  | Reviewer
-  | {
-      review(request: ReviewRequest): Promise<ReviewResult | ReviewRunResult>;
-    };
+export type ReviewIntake = Reviewer;
 
 export type AddReviewInput = {
   checkoutExclusions?: readonly string[];
@@ -296,17 +282,6 @@ export async function trustedPolicyFiles(
     git: gitReader,
     ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
-}
-
-/**
- * Read the named repository-root files from `origin/main` on the trusted path
- * that serves `.agents/closeout.yaml`. The work tree is never read.
- */
-export async function trustedRootFiles(
-  repo: string,
-  names: readonly string[],
-): Promise<RootFilesLoad> {
-  return loadOriginMainRootFiles({ repo, git: gitReader }, names);
 }
 
 export async function trustedOriginMain(
@@ -500,47 +475,6 @@ export async function broadTestCheck(input: {
   return { broad: count > BROAD_TEST_FILES, selection: `selected/${count}` };
 }
 
-/**
- * The repository paths each check of the policy committed at `commit` names: its `paths`
- * triggers and the relative paths among its command's arguments (not the program). Reads local
- * objects only, so a settings page can ask without a network round trip. Reviews are left out:
- * the review checkout follows the same exclusions as the checks.
- */
-export async function policyCheckPaths(
-  repo: string,
-  commit: string,
-): Promise<
-  { ok: true; checks: Array<{ id: string; paths: string[] }> } | { ok: false; message: string }
-> {
-  const loaded = await loadCommitPolicy({ repo, git: gitReader }, commit);
-  if (!loaded.ok) return loaded;
-  if (loaded.policy === null) return { ok: true, checks: [] };
-  const checks = [...loaded.policy.setup, ...loaded.policy.items].flatMap((item) => {
-    const args =
-      "exec" in item
-        ? item.exec
-            .slice(1)
-            .flatMap((arg) => (repositoryArgument(arg) ? [arg.replace(/^\.\//, "")] : []))
-        : [];
-    const paths = [...new Set([...(item.paths ?? []), ...args])];
-    return item.kind === "review" || !paths.length ? [] : [{ id: item.id, paths }];
-  });
-  return { ok: true, checks };
-}
-
-/**
- * A command argument that may name a path in the repository, such as `docs`, `./docs/` or
- * `scripts/links.ts`. Flags, absolute paths, `key=value` and anything leaving the repository are not.
- */
-function repositoryArgument(arg: string): boolean {
-  const path = arg.replace(/^\.\//, "").replace(/\/$/, "");
-  return (
-    /^[\w.@+-]+(?:\/[\w.@+*-]+)*$/.test(path) &&
-    !path.startsWith("-") &&
-    path.split("/").every((part) => part !== "." && part !== "..")
-  );
-}
-
 /** Evidence requirements with `approval: human`, from the same trusted policy as Closeout. */
 export async function visualReviewRequirements(
   repo: string,
@@ -565,12 +499,6 @@ export async function approvalRules(repo: string, policyRoot?: string): Promise<
   const loaded = await loadOrigin(repo, policyRoot);
   if (!loaded.ok || loaded.policy.source === "none") return [];
   return (loaded.policy.rules ?? []).filter((rule) => rule.onFail === "approve");
-}
-
-export async function policyFixBudget(repo: string, policyRoot?: string): Promise<number | null> {
-  const loaded = await loadOrigin(repo, policyRoot);
-  if (!loaded.ok) return null;
-  return loaded.policy.source === "none" ? 3 : (loaded.policy.retry?.fix_rounds_per_item ?? 3);
 }
 
 export async function mainFixBudget(repo: string, policyRoot?: string): Promise<number | null> {
@@ -786,32 +714,10 @@ export async function reviewRoundFindings(
 }
 
 /**
- * SHA-256 identity of the policy files currently in the repository directory.
- * A newline added to a referenced skill file changes this digest.
- */
-export function digest(repo: string): DigestResult {
-  const loaded = loadTree(repo);
-  if (!loaded.ok) return { ok: false, message: loaded.message };
-  return { ok: true, digest: loaded.policy.digest };
-}
-
-/**
- * The digest Closeout records for a candidate, resolved the way a Closeout run resolves its
- * policy. `""` when there is no policy; null when the policy cannot be read.
- */
-export async function candidatePolicyDigest(
-  repo: string,
-  policyRoot?: string,
-  checkoutExclusions: readonly string[] = [],
-): Promise<string | null> {
-  const loaded = await loadOrigin(repo, policyRoot, checkoutExclusions);
-  return loaded.ok ? (loaded.policy.digest ?? "") : null;
-}
-
-/**
- * {@link candidatePolicyDigest} with the digest of the checks marked `recheck: true` under it:
- * `""` when none is. {@link PolicyUnreadable} when main was read and its policy does not load;
- * null when the policy cannot be read for another reason, such as an unreachable origin.
+ * The digest Closeout records for a candidate, resolved the way a Closeout run resolves its policy,
+ * with the digest of the checks marked `recheck: true` under it: `""` when none is.
+ * {@link PolicyUnreadable} when main was read and its policy does not load; null when the policy
+ * cannot be read for another reason, such as an unreachable origin.
  */
 export async function candidatePolicyDigests(
   repo: string,
@@ -1015,8 +921,6 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
     worktree: input.repo,
     ...(earlier.length > 0 ? { earlier } : {}),
   });
-  if (isInvalid(reviewed)) return { ok: false, message: reviewed.reason };
-
   return withRetryLock(evidenceDir, policy.retry !== undefined, async () => {
     const current = await finish(
       input,
@@ -1447,38 +1351,6 @@ async function loadOrigin(
   return loaded;
 }
 
-function loadTree(repo: string): Awaited<ReturnType<typeof loadPolicy>> {
-  if (!isDirectory(repo))
-    return { ok: false, source: "repo", message: "policy root is not a directory" };
-  const loaded = loadHomePolicy(repo);
-  if (!loaded.ok) return { ok: false, source: "repo", message: loaded.message };
-  if (loaded.absent) return { ok: true, policy: ABSENT, warnings: [] };
-  const warning = unknownKeysWarning(loaded.policy);
-  return {
-    ok: true,
-    policy: treePresent(loaded.policy),
-    warnings: warning === undefined ? [] : [warning],
-  };
-}
-
-function treePresent(policy: TreePolicy): ResolvedPolicy {
-  const resolved: ResolvedPolicy = {
-    source: "repo",
-    digest: policy.digest,
-    entryPath: policy.entryPath,
-    setup: policy.setup,
-    items: policy.items,
-    files: policy.files,
-  };
-  if (policy.rules.length > 0) {
-    resolved.rules = policy.rules;
-    resolved.probeFiles = policy.probeFiles;
-  }
-  if (policy.retry !== undefined) resolved.retry = policy.retry;
-  if (policy.rerun !== undefined) resolved.rerun = policy.rerun;
-  return resolved;
-}
-
 function toReviewRecord(
   input: AddReviewInput,
   itemId: string,
@@ -1486,9 +1358,8 @@ function toReviewRecord(
   head: string,
   policyDigest: string,
   attempt: number,
-  reviewed: ReviewResult | RecordedReview,
+  reviewed: ReviewResult,
 ): ReviewRecord {
-  const recorded = isRecorded(reviewed) ? reviewed : undefined;
   const task = input.task ?? input.candidate.task;
   return {
     specVersion: SPEC_VERSION,
@@ -1499,10 +1370,7 @@ function toReviewRecord(
     head,
     policyDigest,
     attempt,
-    evaluator: recorded?.record.evaluator ?? {
-      name: PAWS_CLOSEOUT_NAME,
-      version: PAWS_CLOSEOUT_VERSION,
-    },
+    evaluator: { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION },
     producer: reviewed.producer,
     findings: reviewed.findings,
     artifacts: reviewed.artifacts,
@@ -1517,16 +1385,6 @@ function isReview(
   return item.id === id && item.gate === gate && item.kind === "review" && !("supported" in item);
 }
 
-function isRecorded(result: ReviewResult | ReviewRunResult): result is RecordedReview {
-  return "status" in result && result.status === "recorded";
-}
-
-function isInvalid(
-  result: ReviewResult | ReviewRunResult,
-): result is Extract<ReviewRunResult, { status: "invalid" }> {
-  return "status" in result && result.status === "invalid";
-}
-
 function withTask(candidate: CandidateIdentity, task: string | undefined): CandidateIdentity {
   if (task === undefined) return candidate;
   return { ...candidate, task };
@@ -1534,15 +1392,6 @@ function withTask(candidate: CandidateIdentity, task: string | undefined): Candi
 
 function blankCandidate(): CandidateIdentity {
   return { session: "", model: "", provider: "" };
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory() && !lstatSync(path).isSymbolicLink();
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "facade.isDirectory", null);
-    return false;
-  }
 }
 
 async function gitNetwork(

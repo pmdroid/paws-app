@@ -19,10 +19,10 @@ import {
   elicitationBody,
   handoffNote,
   getQuestion,
-  openQuestion,
   type AnswerEffects,
   type QuestionReply,
 } from "../src/questions";
+import { openQuestionPg } from "./questions";
 import { tempStore } from "./pglite";
 
 const open: (() => Promise<void>)[] = [];
@@ -213,7 +213,7 @@ test("structured choices persist their values and display their labels", async (
     title: "Choose",
   });
   const options = ["Other", { label: "Paws", value: "https://github.com/pmdroid/paws-app" }];
-  const question = await openQuestion(db, {
+  const question = await openQuestionPg(db, {
     itemId: item.id,
     sessionId: "ses-choices",
     body: "Which?",

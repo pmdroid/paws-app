@@ -34,7 +34,7 @@ export function* getCandidatePathsSteps(q: Q, itemId: string, head: string) {
   const { candidateRisk } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ paths: jsonText(q, candidateRisk.changedPaths) })
+      .select({ paths: jsonText(candidateRisk.changedPaths) })
       .from(candidateRisk)
       .where(and(eq(candidateRisk.itemId, itemId), eq(candidateRisk.headSha, head))),
   );
@@ -66,7 +66,7 @@ export function* latestCandidatePathsSteps(q: Q): Steps<Map<string, string[]>> {
     .limit(1);
   const rows = yield* q.all(
     q.orm
-      .select({ itemId: candidateRisk.itemId, paths: jsonText(q, candidateRisk.changedPaths) })
+      .select({ itemId: candidateRisk.itemId, paths: jsonText(candidateRisk.changedPaths) })
       .from(candidateRisk)
       .where(eq(candidateRisk.headSha, sql`(${latest})`)),
   );
@@ -89,7 +89,7 @@ function* candidatePathsAtSteps(q: Q, itemId: string, head: string | null, at: n
   const { candidateRisk } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ paths: jsonText(q, candidateRisk.changedPaths) })
+      .select({ paths: jsonText(candidateRisk.changedPaths) })
       .from(candidateRisk)
       .where(
         and(
@@ -142,9 +142,9 @@ export function* hotFilesSteps(q: Q, now: number, rule: ConflictProneRule): Step
         identifier: workItem.linearIdentifier,
         owner: workItemRepository.owner,
         repo: workItemRepository.repo,
-        files: jsonText(q, rebaseReturn.files),
+        files: jsonText(rebaseReturn.files),
         base: candidateRisk.baseSha,
-        paths: jsonText(q, candidateRisk.changedPaths),
+        paths: jsonText(candidateRisk.changedPaths),
         at: rebaseReturn.recordedAt,
       })
       .from(rebaseReturn)
