@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   askedQuestionOpenSteps,
@@ -46,27 +46,17 @@ import {
   type PgliteTestDb,
 } from "./pglite-fixtures";
 
-const opened: PgliteTestDb[] = [];
+let handle: PgliteTestDb;
+let db: Db;
 
-afterEach(async () => {
-  for (const handle of opened.splice(0)) await handle.close();
-});
-
-async function connect(open: () => Promise<PgliteTestDb>): Promise<Db> {
-  const handle = await open();
-  opened.push(handle);
-  await withoutForeignKeys(handle.db);
-  return handle.db;
-}
-
-function item(db: Db, id: string, set: Partial<Q["t"]["workItem"]["$inferInsert"]>) {
-  return db.run(function* (q) {
+function item(store: Db, id: string, set: Partial<Q["t"]["workItem"]["$inferInsert"]>) {
+  return store.run(function* (q) {
     yield* q.exec(q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, id)));
   });
 }
 
-function question(db: Db, id: string, set: Partial<Q["t"]["question"]["$inferInsert"]> = {}) {
-  return db.run(function* (q) {
+function question(store: Db, id: string, set: Partial<Q["t"]["question"]["$inferInsert"]> = {}) {
+  return store.run(function* (q) {
     yield* q.exec(
       q.orm.insert(q.t.question).values({
         id,
@@ -82,12 +72,12 @@ function question(db: Db, id: string, set: Partial<Q["t"]["question"]["$inferIns
 }
 
 function inbox(
-  db: Db,
+  store: Db,
   key: string,
   set: { issueId?: string; sessionId?: string },
   payload: object,
 ) {
-  return db.run(function* (q) {
+  return store.run(function* (q) {
     yield* q.exec(
       q.orm.insert(q.t.inboxEvent).values({
         dedupeKey: key,
@@ -102,8 +92,8 @@ function inbox(
   });
 }
 
-function repository(db: Db, itemId: string, owner: string, repo: string) {
-  return db.run(function* (q) {
+function repository(store: Db, itemId: string, owner: string, repo: string) {
+  return store.run(function* (q) {
     yield* q.exec(
       q.orm.insert(q.t.workItemRepository).values({ itemId, owner, repo, remoteUrl: "url" }),
     );
@@ -111,8 +101,39 @@ function repository(db: Db, itemId: string, owner: string, repo: string) {
 }
 
 describePglite((open) => {
+  beforeAll(async () => {
+    handle = await open();
+    db = handle.db;
+    await withoutForeignKeys(db);
+  });
+  afterAll(() => handle.close());
+  beforeEach(() =>
+    db.run(function* (q) {
+      const { t } = q;
+      for (const table of [
+        t.job,
+        t.outbox,
+        t.outboxSessionFence,
+        t.githubDelivery,
+        t.workItem,
+        t.workItemRepository,
+        t.itemPullRequest,
+        t.linearSession,
+        t.linearStopReceipt,
+        t.run,
+        t.runnerWork,
+        t.inboxEvent,
+        t.workspaceRepository,
+        t.repositoryCatalog,
+        t.checkpointRefCleanup,
+        t.question,
+        t.workItemEvent,
+      ])
+        yield* q.exec(q.orm.delete(table));
+    }),
+  );
+
   test("accepted work cancels the item's start and resume jobs, except the current one", async () => {
-    const db = await connect(open);
     const ids = await db.run(function* (q) {
       const start = yield* enqueueJobSteps(q, {
         queue: JOB_KIND.start,
@@ -149,7 +170,6 @@ describePglite((open) => {
   });
 
   test("the newest merge job gives the item's summary", async () => {
-    const db = await connect(open);
     const payload = (summary: string) => ({ itemId: "item", summary });
     await db.run(function* (q) {
       yield* enqueueJobSteps(q, {
@@ -173,7 +193,6 @@ describePglite((open) => {
   });
 
   test("a running job is found by queue and key", async () => {
-    const db = await connect(open);
     const id = await db.run(function* (q) {
       const created = yield* enqueueJobSteps(q, {
         queue: JOB_KIND.resume,
@@ -190,7 +209,6 @@ describePglite((open) => {
   });
 
   test("open merge jobs carry their payload as JSON text", async () => {
-    const db = await connect(open);
     const id = await db.run((q) =>
       enqueueJobSteps(q, {
         queue: JOB_KIND.merge,
@@ -208,7 +226,6 @@ describePglite((open) => {
   });
 
   test("the end of a push outage releases only its pending merge jobs", async () => {
-    const db = await connect(open);
     const ids = await db.run(function* (q) {
       const held = yield* enqueueJobSteps(q, {
         queue: JOB_KIND.merge,
@@ -230,7 +247,6 @@ describePglite((open) => {
   });
 
   test("a session's generation, final response and keyed rows", async () => {
-    const db = await connect(open);
     const final = await db.run(function* (q) {
       yield* q.exec(
         q.orm.insert(q.t.outboxSessionFence).values({
@@ -263,14 +279,12 @@ describePglite((open) => {
   });
 
   test("a recorded GitHub delivery is found by id", async () => {
-    const db = await connect(open);
     await db.run((q) => recordGitHubDeliverySteps(q, { deliveryId: "d1", event: "push" }, 1));
     expect(await db.run((q) => githubDeliveryRecordedSteps(q, "d1"))).toBe(true);
     expect(await db.run((q) => githubDeliveryRecordedSteps(q, "d2"))).toBe(false);
   });
 
   test("open items are found by repository and pull request, ignoring case", async () => {
-    const db = await connect(open);
     await insertWorkItem(db, "older", 1);
     await insertWorkItem(db, "newer", 2);
     await insertWorkItem(db, "ended", 3);
@@ -293,7 +307,6 @@ describePglite((open) => {
   });
 
   test("work item lookups by delegation, branch and issue", async () => {
-    const db = await connect(open);
     await insertWorkItem(db, "first", 1);
     await insertWorkItem(db, "second", 2);
     await item(db, "first", {
@@ -338,7 +351,6 @@ describePglite((open) => {
   });
 
   test("a branch's runner work and the latest run update", async () => {
-    const db = await connect(open);
     await insertWorkItem(db, "item");
     await item(db, "item", { branchName: "b" });
     await db.run(function* (q) {
@@ -389,7 +401,6 @@ describePglite((open) => {
   });
 
   test("a later Stop and a parent session with open sub-issue work", async () => {
-    const db = await connect(open);
     await insertLinearSession(db, "parent", "epic");
     await db.run(function* (q) {
       yield* q.exec(
@@ -415,7 +426,6 @@ describePglite((open) => {
   });
 
   test("webhook payloads name the comment's session and the issue's team", async () => {
-    const db = await connect(open);
     await inbox(db, "1", { issueId: "issue" }, { agentSession: { comment: { id: "c1" } } });
     await inbox(db, "2", { issueId: "issue" }, { agentActivity: { sourceCommentId: "c2" } });
     await inbox(db, "3", { issueId: "other" }, { sourceCommentId: "c3" });
@@ -436,7 +446,6 @@ describePglite((open) => {
   });
 
   test("a team uses its mapped repositories, or the catalog when it maps none", async () => {
-    const db = await connect(open);
     await db.run(function* (q) {
       yield* q.exec(
         q.orm.insert(q.t.workspaceRepository).values({
@@ -465,7 +474,6 @@ describePglite((open) => {
   });
 
   test("checkpoint refs wait for cleanup in the order their items ended", async () => {
-    const db = await connect(open);
     await db.run(function* (q) {
       yield* q.exec(
         q.orm.insert(q.t.checkpointRefCleanup).values([
@@ -480,7 +488,6 @@ describePglite((open) => {
   });
 
   test("answered questions wait for a handoff until a version is recorded", async () => {
-    const db = await connect(open);
     const answered = (id: string, answeredAt: number, kind = "agent") =>
       question(db, id, {
         status: "answered",
@@ -509,7 +516,6 @@ describePglite((open) => {
   });
 
   test("an asked question stays open until answered", async () => {
-    const db = await connect(open);
     await question(db, "open");
     await question(db, "answered", { status: "answered" });
     await db.run(function* (q) {
@@ -533,10 +539,10 @@ describePglite((open) => {
   });
 });
 
-function jsonOptions(db: Db, options: unknown): never {
+function jsonOptions(store: Db, options: unknown): never {
   return options as never;
 }
 
-function jsonBrief(db: Db, brief: unknown): never {
+function jsonBrief(store: Db, brief: unknown): never {
   return brief as never;
 }
