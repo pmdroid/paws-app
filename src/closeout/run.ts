@@ -285,10 +285,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   if (unreadable) return unreadable;
   const reviewed = early?.gaps ?? [];
   const gaps = reviewGaps(first).filter((item) => !reviewed.some((entry) => entry.id === item.id));
-  if (
-    (gaps.length === 0 && reviewed.length === 0) ||
-    gaps.some((item) => first.items.find((entry) => entry.id === item.id)?.state === "exhausted")
-  ) {
+  if (gaps.length === 0 && reviewed.length === 0) {
     await publishReviews(input, first, reviewFindings, reviewAttempts, metrics);
     return finish(first, input.base, input.head, reviewFindings);
   }

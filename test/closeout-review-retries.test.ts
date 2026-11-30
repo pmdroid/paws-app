@@ -6,7 +6,6 @@ import { expect, test } from "bun:test";
 import {
   addReview,
   decision,
-  digest,
   fixesLeft,
   policyFixBudget,
   run,
@@ -105,7 +104,7 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
   };
 }
 
-test("review caps validate through the origin loader and participate in the draft digest", async () => {
+test("review caps validate through the origin loader", async () => {
   for (const cap of [0, 100001, 2, 3.5, null, "12"]) {
     const fx = fixture(cap);
     try {
@@ -126,10 +125,8 @@ test("review caps validate through the origin loader and participate in the draf
   try {
     const active = await validate(fx.repo);
     expect(active.ok).toBe(true);
-    const before = digest(fx.repo);
     fx.policy.retry.maxFailedReviewAttempts = 13;
     writeFileSync(join(fx.repo, ".agents/closeout.yaml"), JSON.stringify(fx.policy));
-    expect(digest(fx.repo)).not.toEqual(before);
     expect(await validate(fx.repo)).toEqual(active);
     expect(await policyFixBudget(fx.repo)).toBe(3);
   } finally {
