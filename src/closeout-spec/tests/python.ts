@@ -146,7 +146,7 @@ async function scan(
   writeFileSync(input, JSON.stringify(sources));
   const seconds = Math.min(SCAN_SECONDS, (context.deadline - Date.now()) / 1000);
   const argv = [...interpreter(context.item.exec), "-c", SCAN, input];
-  const ran = await spawnArgv(argv, context.cwd, context.env, seconds, undefined, SCAN_BYTES);
+  const ran = await spawnArgv(argv, context.dir, context.env, seconds, undefined, SCAN_BYTES);
   if (!ran.started || ran.timedOut || ran.truncated || ran.exitCode !== 0) {
     const why = ran.stderr.trim().split("\n").at(-1) ?? "";
     return `reading Python imports at ${at} failed${why ? `: ${why}` : ""}`;

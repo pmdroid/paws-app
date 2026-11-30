@@ -54,14 +54,31 @@ function write(root: string, files: Record<string, string | null>) {
   return git(root, "rev-parse", "HEAD");
 }
 
+const HAS_PYTHON = spawnSync("python3", ["--version"]).status === 0;
+
+const APPS: Record<string, string> = {
+  "appA/pyproject.toml": '[project]\nname = "a"\n',
+  "appA/conftest.py": "",
+  "appA/pkg/__init__.py": "",
+  "appA/pkg/core.py": "X = 1\n",
+  "appA/pkg/other.py": "Y = 1\n",
+  "appA/tests/test_core.py": "from pkg.core import X\n",
+  "appA/tests/test_other.py": "from pkg.other import Y\n",
+  "appB/pyproject.toml": '[project]\nname = "b"\n',
+  "appB/pkg/__init__.py": "",
+  "appB/pkg/core.py": "X = 1\n",
+  "appB/tests/test_core.py": "from pkg.core import X\n",
+};
+
 async function planned(
   edits: Record<string, string | null>,
   select: Partial<TestSelect> = { package_roots: ["src"] },
+  dir?: string,
 ): Promise<TestPlan> {
   const root = mkdtempSync(join(tmpdir(), "paws-python-"));
   roots.push(root);
   git(root, "init", "-q");
-  const base = write(root, FILES);
+  const base = write(root, dir === undefined ? FILES : APPS);
   const head = write(root, edits);
   const env = { PATH: process.env.PATH ?? "" };
   return pytestTestAdapter.plan({
@@ -72,9 +89,10 @@ async function planned(
       exec: ["python3", "-m", "pytest", "-q"],
       timeoutSeconds: 60,
       select: { runner: "pytest", ...select },
+      ...(dir === undefined ? {} : { dir }),
     },
     cwd: root,
-    dir: root,
+    dir: dir === undefined ? root : join(root, dir),
     base,
     head,
     reportDir: root,
@@ -174,6 +192,34 @@ test("without package_roots the pytest runner runs the full suite", async () => 
   expect(plan.selection).toEqual({ mode: "full", reasons: ["package_roots not set"] });
 });
 
+test.skipIf(!HAS_PYTHON)(
+  "with dir, only changes inside dir select tests, run from dir",
+  async () => {
+    const select = { package_roots: ["appA"] };
+    const plan = await planned({ "appA/pkg/core.py": "X = 2\n" }, select, "appA");
+    expect(targets(plan)).toEqual(["appA/tests/test_core.py"]);
+    expect(plan.invocations[0]?.cwd).toEndWith("/appA");
+    expect(plan.invocations[0]?.argv.slice(7)).toEqual(["tests/test_core.py"]);
+    const other = await planned(
+      { "appB/pyproject.toml": "", "appB/pkg/core.py": "" },
+      select,
+      "appA",
+    );
+    expect([other.selection, other.invocations[0]?.argv]).toEqual([
+      { mode: "selected", targets: [], reasons: ["no changed path is inside dir appA"] },
+      ["true"],
+    ]);
+    const conftest = await planned({ "appA/conftest.py": "import os\n" }, select, "appA");
+    expect(conftest.selection).toEqual({ mode: "full", reasons: ["appA/conftest.py changed"] });
+    const fullOn = { ...select, full_on: ["appB/**"] };
+    const matched = await planned({ "appB/pkg/core.py": "" }, fullOn, "appA");
+    expect(matched.selection).toEqual({
+      mode: "full",
+      reasons: ["appB/pkg/core.py matches select.full_on"],
+    });
+  },
+);
+
 test("package_roots needs the pytest runner and stays inside the root", () => {
   const parse = createPolicyParser(policySchema);
   const policy = (exec: string, select: string) =>
@@ -194,4 +240,13 @@ test("package_roots needs the pytest runner and stays inside the root", () => {
       ok: false,
     },
   );
+  const inDir = (entries: string) =>
+    parse(
+      `${policy('["pytest"]', `{ runner: pytest, package_roots: ${entries} }`)}    dir: appA\n`,
+    );
+  expect(inDir('["appA", "appA/src/"]')).toMatchObject({ ok: true });
+  expect(inDir('["appA/src", "appAB"]')).toEqual({
+    ok: false,
+    message: "item test: select.package_roots entry appAB is outside dir appA",
+  });
 });

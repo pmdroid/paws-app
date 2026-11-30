@@ -40,6 +40,7 @@ function optionAllowed(part: string): boolean {
 
 function invocation(context: TestContext, selection: TestPlan["selection"]): TestPlan {
   const outfile = join(context.reportDir, "junit.xml");
+  const dir = context.item.dir;
   const files = selection.mode === "selected" ? selection.targets : [];
   return {
     selection,
@@ -51,7 +52,7 @@ function invocation(context: TestContext, selection: TestPlan["selection"]): Tes
           "-o",
           "junit_family=xunit1",
           `--junitxml=${outfile}`,
-          ...files,
+          ...files.map((file) => (dir === undefined ? file : posix.relative(dir, file))),
         ],
       },
     ],
@@ -66,6 +67,12 @@ function fullPlan(
   return invocation(context, { mode: "full", reasons });
 }
 
+function within(snapshot: Snapshot, dir: string): Snapshot {
+  if (dir === "") return snapshot;
+  const paths = new Set([...snapshot.paths].filter((path) => under(dir, path)));
+  return { paths, read: (path) => snapshot.read(path) };
+}
+
 function customFiles(snapshot: Snapshot): string[] {
   return [...snapshot.paths]
     .filter(
@@ -74,16 +81,31 @@ function customFiles(snapshot: Snapshot): string[] {
     .map((path) => `${path} sets python_files`);
 }
 
+function outsideDir(context: TestContext, dir: string, always: string[]): TestPlan {
+  if (always.length > 0) {
+    const reasons = always.map((path) => `${path} is in select.always`);
+    return invocation(context, { mode: "selected", targets: [...always].sort(), reasons });
+  }
+  return {
+    selection: { mode: "selected", targets: [], reasons: [`no changed path is inside dir ${dir}`] },
+    invocations: [{ cwd: context.dir, argv: ["true"] }],
+    report: { kind: "none" },
+  };
+}
+
 async function plan(context: TestContext): Promise<TestPlan> {
   const { item } = context;
   if (item.select.package_roots === undefined) return fullPlan(context, ["package_roots not set"]);
   const roots = item.select.package_roots.map(rootOf);
   const always = item.select.always ?? [];
-  const [changes, base, head] = await Promise.all([
+  const dir = item.dir ?? "";
+  const [changes, fullBase, head] = await Promise.all([
     context.changes(),
     context.snapshot(context.base, PYTHON_READ),
     context.snapshot(context.head, PYTHON_READ),
   ]);
+  const base = within(fullBase, dir);
+  const inDir = within(head, dir);
   const missing = always.filter((path) => !head.paths.has(path));
   if (missing.length > 0) {
     return {
@@ -94,29 +116,33 @@ async function plan(context: TestContext): Promise<TestPlan> {
     };
   }
   const changed = new Set(changes.flatMap((change) => [change.path, change.oldPath ?? []].flat()));
-  const full: string[] = [...customFiles(base), ...customFiles(head)];
+  const reasons: string[] = [];
   for (const path of [...changed].sort()) {
-    if (SHARED.test(posix.basename(path))) {
-      full.push(`${path} changed`);
+    if (SHARED.test(posix.basename(path)) && under(dir, path)) {
+      reasons.push(`${path} changed`);
     } else if (item.select.full_on?.some((pattern) => pathMatches(pattern, path))) {
-      full.push(`${path} matches select.full_on`);
+      reasons.push(`${path} matches select.full_on`);
     } else if (
       !path.endsWith(".py") &&
       roots.some((root) => under(root, path)) &&
       anyPathMatches(item.paths ?? ["**"], [path], item.except)
     ) {
-      full.push(`${path} changed, and it is not a Python file under package_roots`);
+      reasons.push(`${path} changed, and it is not a Python file under package_roots`);
     }
   }
+  if (reasons.length === 0 && dir !== "" && ![...changed].some((path) => under(dir, path))) {
+    return outsideDir(context, dir, always);
+  }
+  const full = [...customFiles(base), ...customFiles(inDir), ...reasons];
   for (const [at, snapshot] of [
     ["base", base],
-    ["head", head],
+    ["head", inDir],
   ] as const) {
     full.push(...namespaceProblems(snapshot, roots).map((problem) => `at ${at}: ${problem}`));
   }
   if (full.length > 0) return fullPlan(context, [...new Set(full)]);
   const atBase = await pythonAffected(context, base, roots, changed, "base");
-  const atHead = await pythonAffected(context, head, roots, changed, "head");
+  const atHead = await pythonAffected(context, inDir, roots, changed, "head");
   full.push(...atBase.problems.map((problem) => `at base: ${problem}`));
   full.push(...atHead.problems.map((problem) => `at head: ${problem}`));
   const selected = [...new Set([...atBase.affected, ...atHead.affected])]
@@ -141,7 +167,11 @@ async function plan(context: TestContext): Promise<TestPlan> {
   });
 }
 
-export const pytestTestAdapter: TestAdapter = { plan, full: (context) => fullPlan(context) };
+export const pytestTestAdapter: TestAdapter = {
+  plan,
+  full: (context) => fullPlan(context),
+  plansInDir: true,
+};
 
 export function pytestExecError(exec: readonly string[]): string | undefined {
   const prefix = PREFIXES.find((start) => start.every((part, index) => exec[index] === part));

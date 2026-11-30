@@ -359,6 +359,11 @@ function decodeDir(id: string, dir: string): string {
   return dir;
 }
 
+function inside(dir: string, path: string): boolean {
+  const normal = posix.normalize(path).replace(/\/+$/, "");
+  return normal === dir || normal.startsWith(`${dir}/`);
+}
+
 function decodeSelect(item: PolicyCommand, value: unknown): TestSelect {
   const runners: unknown[] = ["bun", "vitest", "jest", "go", "cargo", "nextest", "pytest"];
   if (!isRecord(value) || !runners.includes(value.runner))
@@ -434,6 +439,12 @@ function decodeItem(value: unknown): PolicyItem {
     }
     if (value.select !== undefined) item.select = decodeSelect(item, value.select);
     if (value.dir !== undefined) item.dir = decodeDir(value.id, expectString(value.dir));
+    const dir = item.dir;
+    const outside = dir && item.select?.package_roots?.find((root) => !inside(dir, root));
+    if (outside)
+      throw new Error(
+        `item ${value.id}: select.package_roots entry ${outside} is outside dir ${dir}`,
+      );
     return item;
   }
   if (value.kind === "review") {

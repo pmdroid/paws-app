@@ -56,7 +56,10 @@ export async function runTestCheck<R extends TestExecuted>(input: {
       snapshot: (commit, read) => snapshotAt(cwd, commit, env, read),
     };
     const adapter = input.adapter ?? adapterFor(item.select.runner);
-    const plan = item.dir === undefined ? await planOf(adapter, context) : inDir(adapter, context);
+    const plan =
+      item.dir === undefined || adapter.plansInDir
+        ? await planOf(adapter, context)
+        : inDir(adapter, context);
     if (plan.problem !== undefined) {
       return {
         ok: false,
@@ -99,11 +102,14 @@ export async function planTestSelection(
   input: Pick<TestContext, "item" | "cwd" | "base" | "head" | "env">,
 ): Promise<TestSelection | null> {
   const { cwd, base, head, env } = input;
-  if (input.item.dir !== undefined) return { mode: "full", reasons: [dirReason(input.item)] };
+  const { dir } = input.item;
+  const adapter = adapterFor(input.item.select.runner);
+  if (dir !== undefined && !adapter.plansInDir)
+    return { mode: "full", reasons: [dirReason(input.item)] };
   try {
-    const plan = await adapterFor(input.item.select.runner).plan({
+    const plan = await adapter.plan({
       ...input,
-      dir: cwd,
+      dir: dir === undefined ? cwd : join(cwd, dir),
       reportDir: tmpdir(),
       deadline: Date.now() + input.item.timeoutSeconds * 1000,
       changes: () => testChanges(cwd, base, head, env),
