@@ -456,6 +456,13 @@
       "when": 1795991965329,
       "tag": "0064_item_hold_pinned_runner",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1796001059182,
+      "tag": "0065_reject_daily_finding_improvements",
+      "breakpoints": true
     }
   ]
 }
