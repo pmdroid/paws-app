@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   askedQuestionOpenSteps,
@@ -38,15 +38,12 @@ import {
 } from "../src/db";
 import { JOB_KIND } from "../src/core";
 import {
-  describePglite,
+  describeSharedPglite,
   insertLinearSession,
   insertWorkItem,
   jsonValue,
-  withoutForeignKeys,
-  type PgliteTestDb,
 } from "./pglite-fixtures";
 
-let handle: PgliteTestDb;
 let db: Db;
 
 function item(store: Db, id: string, set: Partial<Q["t"]["workItem"]["$inferInsert"]>) {
@@ -100,38 +97,10 @@ function repository(store: Db, itemId: string, owner: string, repo: string) {
   });
 }
 
-describePglite((open) => {
-  beforeAll(async () => {
-    handle = await open();
-    db = handle.db;
-    await withoutForeignKeys(db);
+describeSharedPglite((store) => {
+  beforeEach(() => {
+    db = store();
   });
-  afterAll(() => handle.close());
-  beforeEach(() =>
-    db.run(function* (q) {
-      const { t } = q;
-      for (const table of [
-        t.job,
-        t.outbox,
-        t.outboxSessionFence,
-        t.githubDelivery,
-        t.workItem,
-        t.workItemRepository,
-        t.itemPullRequest,
-        t.linearSession,
-        t.linearStopReceipt,
-        t.run,
-        t.runnerWork,
-        t.inboxEvent,
-        t.workspaceRepository,
-        t.repositoryCatalog,
-        t.checkpointRefCleanup,
-        t.question,
-        t.workItemEvent,
-      ])
-        yield* q.exec(q.orm.delete(table));
-    }),
-  );
 
   test("accepted work cancels the item's start and resume jobs, except the current one", async () => {
     const ids = await db.run(function* (q) {

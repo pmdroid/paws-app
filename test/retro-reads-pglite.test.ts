@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   collectingRetroIdsSteps,
@@ -26,17 +26,8 @@ import {
   type Db,
   type RetroState,
 } from "../src/db";
-import {
-  describePglite,
-  insertWorkItem,
-  jsonValue,
-  seed,
-  withoutForeignKeys,
-  type PgliteTestDb,
-} from "./pglite-fixtures";
-import { clearRetroTables } from "./retro-tables";
+import { describeSharedPglite, insertWorkItem, jsonValue, seed } from "./pglite-fixtures";
 
-let handle: PgliteTestDb;
 let db: Db;
 
 function settings(store: Db, workspaceId: string, now: number) {
@@ -101,14 +92,10 @@ function dispatch(store: Db, commandId: string, retroId: string, attempt: number
   );
 }
 
-describePglite((connect) => {
-  beforeAll(async () => {
-    handle = await connect();
-    db = handle.db;
-    await withoutForeignKeys(db);
+describeSharedPglite((store) => {
+  beforeEach(() => {
+    db = store();
   });
-  afterAll(() => handle.close());
-  beforeEach(() => clearRetroTables(db));
 
   test("settings revisions list newest first, and workspaces list once each", async () => {
     await settings(db, "ws", 1);
