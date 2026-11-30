@@ -223,10 +223,7 @@ export function* findInboxItemSteps(
   access: ImprovementAccess,
   improvementId: string,
 ): Steps<InboxItem | null> {
-  return (
-    (yield* listInboxItemsSteps(q, access)).find((item) => item.improvement.id === improvementId) ??
-    null
-  );
+  return (yield* listInboxItemsSteps(q, access, improvementId))[0] ?? null;
 }
 
 export type InboxFilter = {
@@ -262,8 +259,11 @@ export async function listImprovementPage(
     IMPROVEMENT_REVIEW_LIMITS.maxPageSize,
   );
   const page = matching.slice(offset, offset + limit);
-  const items: ImprovementView[] = [];
-  for (const item of page) items.push(await store.run((q) => improvementViewSteps(q, item)));
+  const items = await store.run(function* (q) {
+    const views: ImprovementView[] = [];
+    for (const item of page) views.push(yield* improvementViewSteps(q, item));
+    return views;
+  });
   return {
     items,
     matching: matching.length,

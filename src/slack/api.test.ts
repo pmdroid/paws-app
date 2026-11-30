@@ -92,3 +92,50 @@ test("legacy private channels that Slack reports as is_group count as private, n
     guests: "unknown",
   });
 });
+
+test("channel guests come from paged users.list, not one users.info per member", async () => {
+  const members = Array.from({ length: 60 }, (_, index) => `U${index}`);
+  const directory = (extra: Record<string, unknown>[] = []) => [
+    ...members.map((id) => ({ id, is_restricted: false, is_ultra_restricted: false })),
+    ...extra,
+  ];
+  const guests = async (users: Record<string, unknown>[], inChannel = members) => {
+    const calls: string[] = [];
+    const call: SlackCall = async (method, body) => {
+      calls.push(method);
+      if (method === "conversations.info")
+        return { ok: true, channel: { id: "C1", is_channel: true, is_private: false } };
+      const list = method === "users.list" ? users : inChannel;
+      const from = Number(body.cursor ?? 0);
+      const to = from + Number(body.limit);
+      return {
+        ok: true,
+        members: list.slice(from, to),
+        response_metadata: { next_cursor: to < list.length ? String(to) : "" },
+      };
+    };
+    const audience = await slackChannelAudience(
+      call,
+      { teamId: "T1", channelId: "C1" },
+      AbortSignal.timeout(1000),
+      { guests: true },
+    );
+    return { guests: audience.kind === "unavailable" ? null : audience.guests, calls };
+  };
+  expect(await guests(directory())).toEqual({
+    guests: "none",
+    calls: ["conversations.info", "conversations.members", "users.list"],
+  });
+  const many = Array.from({ length: 300 }, (_, index) => ({ id: `W${index}`, is_bot: true }));
+  expect((await guests(directory(many))).calls).toEqual([
+    "conversations.info",
+    "conversations.members",
+    "users.list",
+    "users.list",
+  ]);
+  expect((await guests(directory(), [...members, "UGUEST"])).guests).toBe("unknown");
+  expect(
+    (await guests(directory([{ id: "UGUEST", is_restricted: true }]), [...members, "UGUEST"]))
+      .guests,
+  ).toBe("present");
+});

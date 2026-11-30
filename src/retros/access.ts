@@ -30,7 +30,7 @@ export type RetroReaderAccess = {
   digest: RetroDigestSize;
 };
 
-const CACHE_LIMIT = 16;
+const CACHE_LIMIT = 512;
 const indexes = new Map<string, DigestIndex>();
 
 function* digestIndexSteps(q: Q, root: string, retro: Retro): Steps<DigestIndex | null> {
@@ -38,7 +38,11 @@ function* digestIndexSteps(q: Q, root: string, retro: Retro): Steps<DigestIndex 
     return { records: new Map(), itemIds: [], coverage: { sessions: 0, counted: 0, context: 0 } };
   const key = `${retro.id}:${retro.digestSha256}`;
   const cached = indexes.get(key);
-  if (cached) return cached;
+  if (cached) {
+    indexes.delete(key);
+    indexes.set(key, cached);
+    return cached;
+  }
   const stored = yield* readRetroArtifactSteps(q, root, retro.id, "digest");
   if (!stored.ok || stored.artifact.sha256 !== retro.digestSha256) return null;
   let digest: RetroDigest;
