@@ -3038,7 +3038,7 @@ export { createRemoteHandover, type RunnerHandoverOutcome } from "./handover";
 
 const HANDOVER_FAILURE_STEP = {
   commit: "commit its work in progress",
-  snapshot: "save its Claude session",
+  snapshot: "save its agent session",
   publication: "publish its work in progress and session",
 } as const;
 
