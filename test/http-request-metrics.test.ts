@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { MetricLabels } from "../src/metrics";
 import { startServer } from "../src/server";
+import { waitFor } from "./wait-for";
 import { DASHBOARD_ROUTES } from "./dashboard-routes";
 
 type Recorded = { name: string; labels: MetricLabels; value: number };
@@ -95,6 +96,37 @@ test("a streamed body is measured and still delivered whole", async () => {
     chunks.join("").length,
   );
   expect(recorded[0]?.labels.route).toBe("/dashboard/runs/:id/transcript");
+});
+
+test("a streamed body the client abandons is read no further than the client reads", async () => {
+  const total = 10_000;
+  let pulled = 0;
+  let cancelled = false;
+  const { recorded, base } = serve(
+    () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled += 1;
+            if (pulled > total) controller.close();
+            else controller.enqueue(new Uint8Array(1024));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      ),
+  );
+  const response = await fetch(`${base}/api/runs/transcript`);
+  const reader = response.body!.getReader();
+  expect((await reader.read()).done).toBe(false);
+  await reader.cancel();
+  await waitFor(() => cancelled, { what: "the source stream to be cancelled" });
+  expect(pulled).toBeLessThan(total);
+  const bytes = await waitFor(
+    () => recorded.find((entry) => entry.name === "http.response_bytes")?.value,
+  );
+  expect(bytes).toBeLessThan(total * 1024);
 });
 
 test("every HTTP route in the route map records its own pattern", async () => {
