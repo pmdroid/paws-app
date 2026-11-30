@@ -91,9 +91,8 @@ export class TerminalRegistry {
       done: Promise.resolve(),
       child,
     };
-    const append = (decoder: StringDecoder) => (chunk: Buffer) => {
+    const append = (text: string) => {
       if (terminal.truncated) return;
-      const text = decoder.write(chunk);
       const room = terminal.limit - terminal.bytes;
       const kept =
         Buffer.byteLength(text) > room
@@ -103,8 +102,11 @@ export class TerminalRegistry {
       terminal.bytes += Buffer.byteLength(kept);
       if (kept !== text) terminal.truncated = true;
     };
-    child.stdout?.on("data", append(new StringDecoder("utf8")));
-    child.stderr?.on("data", append(new StringDecoder("utf8")));
+    for (const stream of [child.stdout, child.stderr]) {
+      const decoder = new StringDecoder("utf8");
+      stream?.on("data", (chunk: Buffer) => append(decoder.write(chunk)));
+      stream?.on("end", () => append(decoder.end()));
+    }
     terminal.done = new Promise((resolve) => {
       child.on("error", () => resolve());
       child.on("close", (code, signal) => {

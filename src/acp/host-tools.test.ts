@@ -134,6 +134,30 @@ test.each([
   },
 );
 
+test("a terminal stream ending inside a character keeps a replacement for its last bytes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "paws-terminal-utf8-end-"));
+  const terminals = new TerminalRegistry(
+    { worktree: root, home: join(root, "home"), pawsRoot: join(root, "home", ".paws") },
+    process.env,
+  );
+  try {
+    const { terminalId } = terminals.create({
+      sessionId: "test",
+      command: basename(process.execPath),
+      args: [
+        "-e",
+        "process.stdout.write(Buffer.from([0x61, 0xe2, 0x82])); process.stderr.write(Buffer.from([0xf0, 0x9f]))",
+      ],
+    });
+    expect((await terminals.wait({ sessionId: "test", terminalId })).exitCode).toBe(0);
+    const output = terminals.output({ sessionId: "test", terminalId }).output;
+    expect([...output].sort()).toEqual(["a", "\uFFFD", "\uFFFD"]);
+  } finally {
+    await terminals.close(50);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("terminal completion drains command output while its ownership anchor remains alive", async () => {
   const root = await mkdtemp(join(tmpdir(), "paws-terminal-output-"));
   const terminals = new TerminalRegistry(
