@@ -54,13 +54,9 @@ function* pinsSteps(q: Q, name?: string) {
   }));
 }
 
+/** Every skill, removed ones included so runners can uninstall them. */
 export function* listSkillsSteps(q: Q): Steps<SkillPin[]> {
   return yield* pinsSteps(q);
-}
-
-/** Every skill, removed ones included so runners can uninstall them. */
-export async function listSkills(store: Db): Promise<SkillPin[]> {
-  return store.run((q) => listSkillsSteps(q));
 }
 
 export function* getSkillSteps(q: Q, name: string) {
@@ -124,15 +120,6 @@ export function* setSkillAgentsSteps(
       .set({ agents: agents, updatedAt: now })
       .where(and(eq(agentSkill.name, name), isNull(agentSkill.removedAt))),
   );
-}
-
-export async function setSkillAgents(
-  store: Db,
-  name: string,
-  agents: readonly SkillAgent[],
-  now: number,
-): Promise<void> {
-  await store.run((q) => setSkillAgentsSteps(q, name, agents, now));
 }
 
 export function* markSkillRemovedSteps(q: Q, name: string, now: number) {
@@ -323,14 +310,6 @@ export function* runnerSkillStatesSteps(
     });
 }
 
-export async function runnerSkillStates(
-  store: Db,
-  runnerId: string,
-  pins?: readonly SkillPin[],
-): Promise<RunnerSkillView[]> {
-  return store.run((q) => runnerSkillStatesSteps(q, runnerId, pins));
-}
-
 export type SkillRollout = {
   name: string;
   total: number;
@@ -430,10 +409,6 @@ export function* recordRunAgentSetupSteps(q: Q, input: AgentSetupInput) {
       })
       .where(and(eq(work.runId, input.runId), eq(work.runnerId, input.runnerId))),
   );
-}
-
-export async function recordRunAgentSetup(store: Db, input: AgentSetupInput): Promise<void> {
-  await store.run((q) => recordRunAgentSetupSteps(q, input));
 }
 
 export function* runAgentSetupSteps(q: Q, runId: string): Steps<RunAgentSetup | null> {
