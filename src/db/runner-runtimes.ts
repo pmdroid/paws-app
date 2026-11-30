@@ -18,6 +18,7 @@ type ReportedRuntime = {
   error?: string;
 };
 
+/** Replace what the runner reported last; runtimes it no longer lists are gone from it. */
 export function* recordRunnerRuntimesSteps(
   q: Q,
   runnerId: string,
@@ -81,16 +82,6 @@ export function* recordRunnerRuntimesSteps(
           ),
       );
   }
-}
-
-/** Replace what the runner reported last; runtimes it no longer lists are gone from it. */
-export async function recordRunnerRuntimes(
-  store: Db,
-  runnerId: string,
-  runtimes: readonly ReportedRuntime[],
-  reportedAt: number,
-): Promise<void> {
-  await store.run((q) => recordRunnerRuntimesSteps(q, runnerId, runtimes, reportedAt));
 }
 
 export function* listRunnerRuntimesSteps(q: Q, runnerId: string) {

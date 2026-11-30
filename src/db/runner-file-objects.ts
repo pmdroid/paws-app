@@ -25,10 +25,6 @@ export function* recordRunnerFileObjectSteps(q: Q, row: RunnerFileObject) {
   return true;
 }
 
-export async function recordRunnerFileObject(store: Db, row: RunnerFileObject): Promise<boolean> {
-  return store.run((q) => recordRunnerFileObjectSteps(q, row));
-}
-
 export function* runnerFileObjectNamesSteps(
   q: Q,
   commandId: string,
@@ -42,14 +38,6 @@ export function* runnerFileObjectNamesSteps(
       .where(and(eq(runnerFileObject.commandId, commandId), eq(runnerFileObject.kind, kind))),
   );
   return rows.map((row) => row.name);
-}
-
-export async function runnerFileObjectNames(
-  store: Db,
-  commandId: string,
-  kind: RunnerFileObject["kind"],
-): Promise<string[]> {
-  return store.run((q) => runnerFileObjectNamesSteps(q, commandId, kind));
 }
 
 export function* prunableRunnerFileObjectsSteps(q: Q, before: number, limit = 500) {
@@ -73,14 +61,6 @@ export function* prunableRunnerFileObjectsSteps(q: Q, before: number, limit = 50
   return rows.map((row) => row.key);
 }
 
-export async function prunableRunnerFileObjects(
-  store: Db,
-  before: number,
-  limit = 500,
-): Promise<string[]> {
-  return store.run((q) => prunableRunnerFileObjectsSteps(q, before, limit));
-}
-
 export function* runnerCommandRunsSteps(q: Q) {
   const { runnerCommand } = q.t;
   const rows = yield* q.all(
@@ -100,8 +80,4 @@ export async function runnerCommandRuns(store: Db): Promise<{ id: string; runId:
 
 export function* forgetRunnerFileObjectSteps(q: Q, key: string) {
   yield* q.exec(q.orm.delete(q.t.runnerFileObject).where(eq(q.t.runnerFileObject.key, key)));
-}
-
-export async function forgetRunnerFileObject(store: Db, key: string): Promise<void> {
-  await store.run((q) => forgetRunnerFileObjectSteps(q, key));
 }

@@ -59,10 +59,6 @@ export function* endRevokedRunnerAuthoritySteps(q: Q, now: number) {
   );
 }
 
-export async function endRevokedRunnerAuthority(store: Db, now: number): Promise<void> {
-  await store.run((q) => endRevokedRunnerAuthoritySteps(q, now));
-}
-
 /** The result of the work's current command. Queries select from runner_work. */
 function currentResult(q: Q) {
   const { runnerResult, runnerWork } = q.t;
@@ -168,6 +164,17 @@ function ownerDowntime(
   return uncovered > 0 ? { aliveAt, until: aliveAt + uncovered } : null;
 }
 
+/**
+ * When `self` takes over the runs of gone instances, move the lease of their open runner work
+ * forward by the time no instance was alive, so that downtime does not count against it. The
+ * downtime is the time no instance was alive between the owning instance's last heartbeat, or
+ * the end of instances alive since without a break, and the takeover; it is none when another
+ * instance was alive throughout. Work without an owner counts the newest other instance
+ * as its owner. The new deadline is `creditedLeaseUntil`, capped by `budgetMs` and by each
+ * command's `expiresAt`. Work the runner gave up on stays given up: a row with a result, an
+ * acknowledged cancel, or a lease already past the grace when its owner was last alive is not
+ * extended. Run inside the transaction that takes the runs over.
+ */
 export function* shiftRunnerLeasesForDowntimeSteps(
   q: Q,
   now: number,
@@ -226,26 +233,6 @@ export function* shiftRunnerLeasesForDowntimeSteps(
         q.orm.update(runnerWork).set({ leaseUntil }).where(eq(runnerWork.runId, row.runId)),
       );
   }
-}
-
-/**
- * When `self` takes over the runs of gone instances, move the lease of their open runner work
- * forward by the time no instance was alive, so that downtime does not count against it. The
- * downtime is the time no instance was alive between the owning instance's last heartbeat, or
- * the end of instances alive since without a break, and the takeover; it is none when another
- * instance was alive throughout. Work without an owner counts the newest other instance
- * as its owner. The new deadline is `creditedLeaseUntil`, capped by `budgetMs` and by each
- * command's `expiresAt`. Work the runner gave up on stays given up: a row with a result, an
- * acknowledged cancel, or a lease already past the grace when its owner was last alive is not
- * extended. Run inside the transaction that takes the runs over.
- */
-export async function shiftRunnerLeasesForDowntime(
-  store: Db,
-  now: number,
-  budgetMs = RUNNER_OFFLINE_BUDGET_MS,
-  self?: string,
-): Promise<void> {
-  await store.run((q) => shiftRunnerLeasesForDowntimeSteps(q, now, budgetMs, self));
 }
 
 export function* runnerHoldsRunWorkSteps(

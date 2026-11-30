@@ -1,5 +1,5 @@
 import { and, eq, gt, inArray, isNull, notExists } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 export function* runnerHealthCommandOutstandingSteps(q: Q, runnerId: string, at: number) {
   const { runnerCommand: c, runnerHealthResult: h, runnerLogin: l } = q.t;
@@ -30,12 +30,4 @@ export function* runnerHealthCommandOutstandingSteps(q: Q, runnerId: string, at:
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function runnerHealthCommandOutstanding(
-  store: Db,
-  runnerId: string,
-  at: number,
-): Promise<boolean> {
-  return store.run((q) => runnerHealthCommandOutstandingSteps(q, runnerId, at));
 }

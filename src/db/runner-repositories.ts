@@ -156,14 +156,6 @@ export function* runnerRepositoryRefusalSteps(
   return null;
 }
 
-export async function runnerRepositoryRefusal(
-  store: Db,
-  runnerId: string,
-  repository: string,
-): Promise<RunnerRepositoryRefusal | null> {
-  return store.run((q) => runnerRepositoryRefusalSteps(q, runnerId, repository));
-}
-
 export function* runnerAllowsRepositorySteps(q: Q, runnerId: string, repository: string) {
   return (yield* runnerRepositoryRefusalSteps(q, runnerId, repository)) === null;
 }
@@ -236,10 +228,4 @@ export function* openRunnerRepositoryQuestionsSteps(q: Q): Steps<RunnerRepositor
         ),
       ),
   );
-}
-
-export async function openRunnerRepositoryQuestions(
-  store: Db,
-): Promise<RunnerRepositoryQuestion[]> {
-  return store.run((q) => openRunnerRepositoryQuestionsSteps(q));
 }

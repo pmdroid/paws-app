@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, inArray, isNull, lt, sql, type SQL } from "drizzle-orm";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 
 export type RunnerHelperRow = {
@@ -29,10 +29,6 @@ export function* runnerHelperRowSteps(q: Q, id: string): Steps<RunnerHelperRow |
   return row ?? null;
 }
 
-export async function runnerHelperRow(store: Db, id: string): Promise<RunnerHelperRow | null> {
-  return store.run((q) => runnerHelperRowSteps(q, id));
-}
-
 type NewRunnerHelper = {
   id: string;
   runnerId: string;
@@ -49,10 +45,6 @@ export function* insertRunnerHelperSteps(q: Q, row: NewRunnerHelper) {
   yield* q.exec(
     q.orm.insert(q.t.runnerHelper).values({ ...row, envelope: jsonFromText(row.envelope) }),
   );
-}
-
-export async function insertRunnerHelper(store: Db, row: NewRunnerHelper): Promise<void> {
-  await store.run((q) => insertRunnerHelperSteps(q, row));
 }
 
 export function* unacknowledgedRunnerHelpersSteps(
@@ -78,14 +70,6 @@ export function* unacknowledgedRunnerHelpersSteps(
   return rows.map((row) => row.id);
 }
 
-export async function unacknowledgedRunnerHelpers(
-  store: Db,
-  runnerId: string,
-  at: number,
-): Promise<string[]> {
-  return store.run((q) => unacknowledgedRunnerHelpersSteps(q, runnerId, at));
-}
-
 export function* acknowledgeRunnerHelperSteps(q: Q, id: string, at: number) {
   const { runnerHelper: helper } = q.t;
   yield* q.exec(
@@ -94,10 +78,6 @@ export function* acknowledgeRunnerHelperSteps(q: Q, id: string, at: number) {
       .set({ acknowledgedAt: sql`COALESCE(${helper.acknowledgedAt}, ${at})` })
       .where(eq(helper.id, id)),
   );
-}
-
-export async function acknowledgeRunnerHelper(store: Db, id: string, at: number): Promise<void> {
-  await store.run((q) => acknowledgeRunnerHelperSteps(q, id, at));
 }
 
 export function* runnerHelperResultMatchesSteps(q: Q, id: string, payload: string): Steps<boolean> {
@@ -111,14 +91,6 @@ export function* runnerHelperResultMatchesSteps(q: Q, id: string, payload: strin
   return row !== undefined;
 }
 
-export async function runnerHelperResultMatches(
-  store: Db,
-  id: string,
-  payload: string,
-): Promise<boolean> {
-  return store.run((q) => runnerHelperResultMatchesSteps(q, id, payload));
-}
-
 export function* storeRunnerHelperResultSteps(q: Q, id: string, payload: string) {
   const { runnerHelper: helper } = q.t;
   yield* q.exec(
@@ -127,14 +99,6 @@ export function* storeRunnerHelperResultSteps(q: Q, id: string, payload: string)
       .set({ result: jsonFromText(payload) })
       .where(eq(helper.id, id)),
   );
-}
-
-export async function storeRunnerHelperResult(
-  store: Db,
-  id: string,
-  payload: string,
-): Promise<void> {
-  await store.run((q) => storeRunnerHelperResultSteps(q, id, payload));
 }
 
 export function* endRunnerHelperSteps(q: Q, id: string, at: number) {

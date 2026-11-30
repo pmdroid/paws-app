@@ -1,5 +1,5 @@
 import { and, eq, gt, inArray, isNull, notExists, or, sql } from "drizzle-orm";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
 import { JOB_KIND } from "../core";
 
@@ -45,14 +45,6 @@ export function* runnerResultMatchesSteps(
   return row === undefined ? null : row.same === 1;
 }
 
-export async function runnerResultMatches(
-  store: Db,
-  key: RunKey,
-  payload: string,
-): Promise<boolean | null> {
-  return store.run((q) => runnerResultMatchesSteps(q, key, payload));
-}
-
 type NewRunnerResult = RunKey & { commandId: string; payload: string; receivedAt: number };
 
 export function* insertRunnerResultSteps(q: Q, row: NewRunnerResult): Steps<boolean> {
@@ -77,10 +69,6 @@ export function* wakeVerificationWaitsSteps(q: Q, runId: string, now: number): S
   return true;
 }
 
-export async function insertRunnerResult(store: Db, row: NewRunnerResult): Promise<void> {
-  await store.run((q) => insertRunnerResultSteps(q, row));
-}
-
 export function* runnerResultForCommandSteps(
   q: Q,
   key: RunKey,
@@ -100,14 +88,6 @@ export function* runnerResultForCommandSteps(
       ),
   );
   return row?.payload ?? null;
-}
-
-export async function runnerResultForCommand(
-  store: Db,
-  key: RunKey,
-  commandId: string,
-): Promise<string | null> {
-  return store.run((q) => runnerResultForCommandSteps(q, key, commandId));
 }
 
 export function* runnerEventPageSteps(
@@ -132,14 +112,6 @@ export function* runnerEventPageSteps(
   );
 }
 
-export async function runnerEventPage(
-  store: Db,
-  key: RunKey,
-  after: number,
-): Promise<StoredRunnerEventRow[]> {
-  return store.run((q) => runnerEventPageSteps(q, key, after));
-}
-
 export function* storedRunnerEventSteps(
   q: Q,
   key: RunKey,
@@ -159,14 +131,6 @@ export function* storedRunnerEventSteps(
       ),
   );
   return row ?? null;
-}
-
-export async function storedRunnerEvent(
-  store: Db,
-  key: RunKey,
-  sequence: number,
-): Promise<StoredRunnerEventRow | null> {
-  return store.run((q) => storedRunnerEventSteps(q, key, sequence));
 }
 
 export function* storedRunnerAnswerSteps(
@@ -190,22 +154,10 @@ export function* storedRunnerAnswerSteps(
   return row?.answer ?? null;
 }
 
-export async function storedRunnerAnswer(
-  store: Db,
-  key: RunKey,
-  sequence: number,
-): Promise<string | null> {
-  return store.run((q) => storedRunnerAnswerSteps(q, key, sequence));
-}
-
 type NewRunnerAnswer = RunKey & { sequence: number; answer: string; createdAt: number };
 
 export function* insertRunnerQuestionAnswerSteps(q: Q, row: NewRunnerAnswer) {
   yield* q.exec(q.orm.insert(q.t.runnerQuestionAnswer).values(row));
-}
-
-export async function insertRunnerQuestionAnswer(store: Db, row: NewRunnerAnswer): Promise<void> {
-  await store.run((q) => insertRunnerQuestionAnswerSteps(q, row));
 }
 
 export function* unansweredRunnerQuestionsSteps(
@@ -244,14 +196,6 @@ export function* unansweredRunnerQuestionsSteps(
   );
 }
 
-export async function unansweredRunnerQuestions(
-  store: Db,
-  key: RunKey,
-  types: readonly string[],
-): Promise<StoredRunnerEventRow[]> {
-  return store.run((q) => unansweredRunnerQuestionsSteps(q, key, types));
-}
-
 export function* runnerQuestionAnswersAfterSteps(
   q: Q,
   key: RunKey,
@@ -272,14 +216,6 @@ export function* runnerQuestionAnswersAfterSteps(
       .orderBy(answer.sequence)
       .limit(64),
   );
-}
-
-export async function runnerQuestionAnswersAfter(
-  store: Db,
-  key: RunKey,
-  after: number,
-): Promise<{ sequence: number; answer: string }[]> {
-  return store.run((q) => runnerQuestionAnswersAfterSteps(q, key, after));
 }
 
 type FollowUpTarget = { runId: string; generation: number; version: string | null };
@@ -311,14 +247,6 @@ export function* itemRunnerFollowUpTargetSteps(
   return row ?? null;
 }
 
-export async function itemRunnerFollowUpTarget(
-  store: Db,
-  itemId: string,
-  leaseCutoff: number,
-): Promise<FollowUpTarget | null> {
-  return store.run((q) => itemRunnerFollowUpTargetSteps(q, itemId, leaseCutoff));
-}
-
 export function* insertRunnerFollowUpSteps(
   q: Q,
   row: RunKey & { body: string; createdAt: number },
@@ -335,13 +263,6 @@ export function* insertRunnerFollowUpSteps(
       ),
   );
   yield* q.exec(q.orm.insert(runnerFollowUp).values({ ...row, sequence: next!.sequence }));
-}
-
-export async function insertRunnerFollowUp(
-  store: Db,
-  row: RunKey & { body: string; createdAt: number },
-): Promise<void> {
-  await store.run((q) => insertRunnerFollowUpSteps(q, row));
 }
 
 export function* runnerFollowUpsAfterSteps(
@@ -364,14 +285,6 @@ export function* runnerFollowUpsAfterSteps(
       .orderBy(runnerFollowUp.sequence)
       .limit(64),
   );
-}
-
-export async function runnerFollowUpsAfter(
-  store: Db,
-  key: RunKey,
-  after: number,
-): Promise<{ sequence: number; body: string }[]> {
-  return store.run((q) => runnerFollowUpsAfterSteps(q, key, after));
 }
 
 /** Runner events still stored as plaintext, after `after` in key order. */

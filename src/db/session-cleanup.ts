@@ -22,7 +22,3 @@ export function* assertLinearSessionCleanupSteps(q: Q, sessionId?: string) {
   );
   if (blocked) throw new Error("ACP process cleanup could not be verified");
 }
-
-export async function assertLinearSessionCleanup(store: Db, sessionId?: string): Promise<void> {
-  await store.run((q) => assertLinearSessionCleanupSteps(q, sessionId));
-}

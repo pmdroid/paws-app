@@ -103,10 +103,6 @@ export function* itemPathHintsSteps(q: Q, itemId: string) {
   return row ?? null;
 }
 
-export async function itemPathHints(store: Db, itemId: string) {
-  return store.run((q) => itemPathHintsSteps(q, itemId));
-}
-
 export function* listSchedulerAdmissionsSteps(q: Q) {
   const { job, schedulerAdmission } = q.t;
   return yield* q.all(
@@ -125,17 +121,9 @@ export function* listSchedulerAdmissionsSteps(q: Q) {
   );
 }
 
-export async function listSchedulerAdmissions(store: Db) {
-  return store.run((q) => listSchedulerAdmissionsSteps(q));
-}
-
 export function* dropSchedulerAdmissionSteps(q: Q, itemId: string) {
   const { schedulerAdmission } = q.t;
   yield* q.exec(q.orm.delete(schedulerAdmission).where(eq(schedulerAdmission.itemId, itemId)));
-}
-
-export async function dropSchedulerAdmission(store: Db, itemId: string): Promise<void> {
-  await store.run((q) => dropSchedulerAdmissionSteps(q, itemId));
 }
 
 type SchedulerAdmission = {
@@ -264,10 +252,6 @@ export function* schedulerItemsSteps(q: Q, now: number) {
   return rows as SchedulerItem[];
 }
 
-export async function schedulerItems(store: Db, now: number): Promise<SchedulerItem[]> {
-  return store.run((q) => schedulerItemsSteps(q, now));
-}
-
 export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
   const r = alias(q.t.runner, "r");
   const least = sql.raw("LEAST");
@@ -333,10 +317,6 @@ export function* pendingRunnerWaitsSteps(q: Q, seenAfter: number) {
   );
 }
 
-export async function pendingRunnerWaits(store: Db, seenAfter: number) {
-  return store.run((q) => pendingRunnerWaitsSteps(q, seenAfter));
-}
-
 export function* schedulerRunnerSlotsSteps(q: Q, now: number) {
   const { job, schedulerAdmission: admission, workItem: item } = q.t;
   const runnerId = jsonField(job.payload, "admissionRunnerId");
@@ -389,12 +369,4 @@ export function* setSchedulerRunnerSlotSteps(q: Q, itemId: string, runnerId: str
       })
       .where(eq(job.id, row.id)),
   );
-}
-
-export async function setSchedulerRunnerSlot(
-  store: Db,
-  itemId: string,
-  runnerId: string | null,
-): Promise<void> {
-  await store.run((q) => setSchedulerRunnerSlotSteps(q, itemId, runnerId));
 }
