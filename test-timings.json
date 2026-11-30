@@ -271,7 +271,6 @@
     "test/closeout-runner-wait.test.ts": 4299,
     "test/merge-work.test.ts": 4290,
     "test/follow-up-ci.test.ts": 4266,
-    "test/linear-requests-pglite.test.ts": 4226,
     "test/closeout-fix-round.test.ts": 4225,
     "test/github-attribution.test.ts": 4223,
     "test/db.test.ts": 4115,
