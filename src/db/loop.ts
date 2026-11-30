@@ -11,6 +11,7 @@ import {
   claimNextJobSteps,
   completeJobSteps,
   extendJobLease,
+  extendJobLeasesSteps,
   failJobSteps,
   isJobCurrentSteps,
   nextClaimableRunAtSteps,
@@ -114,7 +115,10 @@ export class JobLoop {
    * process was busy (event-loop lag) let the next claim take the running job again, and that
    * second activation ended the first one's claim (PAS-1491).
    */
-  private readonly renewals = new Map<number, () => Promise<boolean>>();
+  private readonly renewals = new Map<
+    number,
+    { job: Job; signal: AbortSignal; renew: () => Promise<boolean> }
+  >();
   private readonly settlements = new Map<number, () => Promise<void>>();
   private readonly wakers = new Set<() => void>();
   private anyInFlight = 0;
@@ -279,12 +283,7 @@ export class JobLoop {
   ): Promise<{ job: Job; done: Promise<void> } | null> {
     const now = this.clock.now();
     // Renewed after `now`, so a claim at `now` cannot see a job of this loop as expired.
-    for (const [id, renew] of [...this.renewals])
-      try {
-        await renew();
-      } catch (error) {
-        journalCaught(error, "loop.tick.renewLease", null, `job ${id}`);
-      }
+    await this.renewLeases();
     for (const settle of [...this.settlements.values()]) await settle();
     // claimNextJob used to sit outside the handler try. A locked or closed database rejected
     // the claimer permanently; the process kept serving HTTP and renewed nothing. The job
@@ -327,6 +326,29 @@ export class JobLoop {
     return started(this.execute(job, handler));
   }
 
+  /** One query renews every live lease. A lease it missed goes through its job's own renewal. */
+  private async renewLeases(): Promise<void> {
+    const leases = [...this.renewals].filter(([, lease]) => !lease.signal.aborted);
+    if (leases.length === 0) return;
+    let renewed = new Set<number>();
+    try {
+      const jobs = leases.map(([, lease]) => lease.job);
+      const leaseMs = this.options.leaseMs ?? DEFAULT_LEASE_MS;
+      const now = this.clock.now();
+      renewed = new Set(await this.store.run((q) => extendJobLeasesSteps(q, jobs, now, leaseMs)));
+    } catch (error) {
+      journalCaught(error, "loop.tick.renewLeases", null);
+    }
+    for (const [id, lease] of leases) {
+      if (renewed.has(id)) continue;
+      try {
+        await lease.renew();
+      } catch (error) {
+        journalCaught(error, "loop.tick.renewLease", null, `job ${id}`);
+      }
+    }
+  }
+
   private async execute(job: Job, handler: JobHandler): Promise<void> {
     await this.settleAwake(job, "claimed");
     const controller = new AbortController();
@@ -362,8 +384,8 @@ export class JobLoop {
       Math.max(1, Math.min(10_000, leaseMs / 3)),
     );
     renewal.unref?.();
-    const renew = () => context.extendLease();
-    this.renewals.set(job.id, renew);
+    const lease = { job, signal: controller.signal, renew: () => context.extendLease() };
+    this.renewals.set(job.id, lease);
     const startedAt = this.clock.now();
     let failure: { error: unknown } | null = null;
     try {
@@ -388,7 +410,7 @@ export class JobLoop {
         this.clock.now() - startedAt,
       );
       clearInterval(renewal);
-      if (this.renewals.get(job.id) === renew) this.renewals.delete(job.id);
+      if (this.renewals.get(job.id) === lease) this.renewals.delete(job.id);
       if (this.settlements.get(job.id) === settle) this.settlements.delete(job.id);
       settled();
     };
