@@ -67,6 +67,38 @@ export const RunnerHostStatusSchema = z.strictObject({
 
 export type RunnerHostStatus = z.infer<typeof RunnerHostStatusSchema>;
 
+export const RunnerFilesystemSchema = z.strictObject({
+  mount: z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^\/[\x20-\x7e]*$/),
+  totalBytes: bytes,
+  freeBytes: bytes,
+  totalInodes: bytes,
+  freeInodes: bytes,
+});
+
+export type RunnerFilesystem = z.infer<typeof RunnerFilesystemSchema>;
+
+export const RunnerFilesystemsSchema = z.array(RunnerFilesystemSchema).max(8);
+
+const GIB = 1024 ** 3;
+
+export function filesystemAlmostFull(filesystem: RunnerFilesystem): string | null {
+  const { mount, totalBytes, freeBytes, totalInodes, freeInodes } = filesystem;
+  if (freeBytes < 2 * GIB || freeBytes < totalBytes * 0.05) {
+    const free =
+      freeBytes >= GIB
+        ? `${(freeBytes / GIB).toFixed(1)} GB`
+        : `${Math.round(freeBytes / 1024 ** 2)} MB`;
+    return `${mount} almost full (${free} free)`;
+  }
+  if (totalInodes > 0 && freeInodes < totalInodes * 0.05)
+    return `${mount} almost full (${freeInodes} inodes free)`;
+  return null;
+}
+
 /** The version from `mise --version` output such as `2026.10.18 linux-x64 (2026-10-23)`. */
 export function miseVersionFromOutput(output: string): string | null {
   const parsed = miseVersion.safeParse(output.trim().split(/\s+/, 1)[0]);
