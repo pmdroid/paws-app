@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { SlackApiError, slackCaller, slackChannelMembers, type SlackCall } from "./api";
+import {
+  SlackApiError,
+  slackCaller,
+  slackChannelAudience,
+  slackChannelMembers,
+  type SlackCall,
+} from "./api";
 
 test("Slack calls are form-encoded, so read methods like conversations.info get their arguments", async () => {
   const sent: { url: string; type: string | null; body: string }[] = [];
@@ -53,4 +59,36 @@ test("channel members page through conversations.members and keep private and ar
     throw new SlackApiError(method, "channel_not_found");
   };
   expect(await slackChannelMembers(refused, "C1", AbortSignal.timeout(1000))).toBeNull();
+});
+
+test("legacy private channels that Slack reports as is_group count as private, not unavailable", async () => {
+  const flags = {
+    is_archived: false,
+    is_im: false,
+    is_shared: false,
+    is_ext_shared: false,
+    is_org_shared: false,
+    is_pending_ext_shared: false,
+  };
+  const audience = (channel: Record<string, unknown>) =>
+    slackChannelAudience(
+      async () => ({ ok: true, channel: { id: "G1", ...flags, ...channel } }),
+      { teamId: "T1", channelId: "G1" },
+      AbortSignal.timeout(1000),
+    );
+  const legacy = { is_channel: false, is_group: true, is_mpim: false, is_private: true };
+  expect(await audience(legacy)).toEqual({ kind: "private", guests: "unknown" });
+  expect(await audience({ ...legacy, is_shared: true, is_ext_shared: true })).toEqual({
+    kind: "ext_shared",
+    guests: "unknown",
+  });
+  expect(await audience({ ...legacy, is_mpim: true })).toEqual({ kind: "unavailable" });
+  expect(await audience({ ...legacy, is_private: false })).toEqual({ kind: "unavailable" });
+  expect(await audience({ ...legacy, is_archived: true })).toEqual({ kind: "unavailable" });
+  expect(
+    await audience({ is_channel: true, is_group: false, is_mpim: false, is_private: true }),
+  ).toEqual({
+    kind: "private",
+    guests: "unknown",
+  });
 });

@@ -103,7 +103,8 @@ export async function slackChannelAudience(
   const { teamId, channelId } = input;
   const data = await call("conversations.info", { channel: channelId }, signal).catch(gone);
   const c = (data?.channel ?? null) as Record<string, unknown> | null;
-  if (c?.id !== channelId || c.is_archived === true || c.is_channel !== true)
+  const legacyPrivate = c?.is_group === true && c.is_private === true;
+  if (c?.id !== channelId || c.is_archived === true || (c.is_channel !== true && !legacyPrivate))
     return { kind: "unavailable" };
   if (c.is_im === true || c.is_mpim === true) return { kind: "unavailable" };
   const kind =
