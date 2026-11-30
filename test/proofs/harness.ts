@@ -731,6 +731,13 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       payload: "{}",
       ...extra,
     });
+  let deliveries = 0;
+  const deliver = (event: string, body: unknown) =>
+    acceptGitHubDelivery(
+      db,
+      { deliveryId: `proof-${(deliveries += 1)}`, event, payload: JSON.stringify(body) },
+      Date.now(),
+    );
   const ciState = () =>
     JSON.stringify([
       github.ci,
@@ -738,22 +745,14 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       github.git.calls.filter((args) => args.includes("push")).length,
     ]);
   let deliveredCi = ciState();
-  let ciDeliveries = 0;
   const deliverCiChange = async () => {
-    const ci = ciState();
-    if (ci === deliveredCi) return;
-    deliveredCi = ci;
-    ciDeliveries += 1;
-    for (const [index, pull] of github.opened.entries())
-      await acceptGitHubDelivery(
-        db,
-        {
-          deliveryId: `proof-ci-${ciDeliveries}-${index}`,
-          event: "check_suite",
-          payload: JSON.stringify({ action: "completed", check_suite: { head_branch: pull.head } }),
-        },
-        Date.now(),
-      );
+    if (ciState() === deliveredCi) return;
+    deliveredCi = ciState();
+    for (const pull of github.opened)
+      await deliver("check_suite", {
+        action: "completed",
+        check_suite: { head_branch: pull.head },
+      });
   };
   const act = (action: string) => {
     actions.push({ at: new Date().toISOString(), action });
@@ -785,20 +784,11 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       await git("-C", seed, "add", path);
       await git("-C", seed, "commit", "-q", "-m", message);
       await git("-C", seed, "push", "-q", "origin", "HEAD:main");
-      const after = await git("-C", seed, "rev-parse", "HEAD");
-      await acceptGitHubDelivery(
-        db,
-        {
-          deliveryId: `proof-push-${after}`,
-          event: "push",
-          payload: JSON.stringify({
-            ref: "refs/heads/main",
-            after,
-            repository: { full_name: ACME.repository, default_branch: "main" },
-          }),
-        },
-        Date.now(),
-      );
+      await deliver("push", {
+        ref: "refs/heads/main",
+        after: await git("-C", seed, "rev-parse", "HEAD"),
+        repository: { full_name: ACME.repository, default_branch: "main" },
+      });
     },
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>
