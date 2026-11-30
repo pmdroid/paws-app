@@ -1,12 +1,9 @@
-"""Write deploy/linux/agents.json: the coding agent pins the runner installer installs from npm,
-and the unified Grok Build it downloads from x.ai's feed.
+"""Write deploy/linux/agents.json: the coding agent pins the runner installer installs from npm.
 
 Each agent's lockfile is resolved from the repository bun.lock, so every package keeps the version
-and sha512 integrity already reviewed there. The unified Grok Build keeps the version already in
-agents.json unless --grok-unified names another; its sha256s are the ones the feed publishes. Run
-after changing an agent version in package.json:
+and sha512 integrity already reviewed there. Run after changing an agent version in package.json:
 
-    python3 -I -B deploy/linux/agent-manifest.py --bun "$(command -v bun)" [--grok-unified 2.0.5]
+    python3 -I -B deploy/linux/agent-manifest.py --bun "$(command -v bun)"
 """
 
 import argparse
@@ -37,11 +34,10 @@ def build(arguments):
             raise ValueError(f"package.json must pin {package} to an exact version")
         with tempfile.TemporaryDirectory(prefix=f"paws-agent-{agent}-") as workspace:
             agents[agent] = agent_entry(pathlib.Path(arguments.bun), agent, version, pathlib.Path(workspace), (source / "bun.lock").read_bytes())
-    unified = arguments.grok_unified or json.loads(pathlib.Path(arguments.output).read_text())["grokUnified"]["version"]
-    content = json.dumps({"format": 1, "agents": agents, "grokUnified": release.grok_unified_entry(unified)}, indent=2, sort_keys=True) + "\n"
+    content = json.dumps({"format": 1, "agents": agents}, indent=2, sort_keys=True) + "\n"
     release.parse_agent_manifest(content)
     pathlib.Path(arguments.output).write_text(content)
-    return {**{agent: entry["version"] for agent, entry in agents.items()}, "grok-unified": unified}
+    return {agent: entry["version"] for agent, entry in agents.items()}
 
 
 def main():
@@ -49,7 +45,6 @@ def main():
     parser.add_argument("--bun", required=True)
     parser.add_argument("--source", default=str(ROOT.parent.parent))
     parser.add_argument("--output", default=str(ROOT / "agents.json"))
-    parser.add_argument("--grok-unified")
     print(json.dumps(build(parser.parse_args())))
 
 
