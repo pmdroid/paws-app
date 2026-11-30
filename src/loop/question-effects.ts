@@ -4,6 +4,7 @@ import { askSteps, restartSteps } from "./operations";
 import {
   JOB_KIND,
   OUT_OF_MEMORY_REASON,
+  RUNNER_OVERLOADED_REASON,
   TIME_LIMIT_CONTINUE,
   TIME_LIMIT_MERGE,
   TIME_LIMIT_VERIFYING_REASON,
@@ -434,6 +435,10 @@ export function questionEffects(
       }
       if (question.reason === UNCHANGING_ERROR_REASON) {
         yield* outOfMemory(q, question, "an error waiting can't change");
+        return;
+      }
+      if (question.reason === RUNNER_OVERLOADED_REASON) {
+        yield* outOfMemory(q, question, "a Closeout check timed out on an overloaded runner");
         return;
       }
       if (question.reason === AGENT_HUNG_REASON) {
