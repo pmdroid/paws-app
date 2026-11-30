@@ -1,34 +1,24 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
 import {
   beginRetroCollection,
   createRetro,
   freezeRetroInput,
-  insertFindingGroup,
-  insertFindingGroupRun,
   insertQueuedItem,
-  listReviewFindings,
   publishRetro,
   putWorkspaceUser,
   recordImprovementProposal,
   recordRetroEvidence,
-  recordReviewFindings,
   saveRetroSettingsRevision,
   startRetroAttempt,
   syncWorkspaceMember,
   writeRetroArtifact,
   type Db,
   type Q,
-  type ReviewFindingRecord,
 } from "../src/db";
 import { eq } from "drizzle-orm";
-import {
-  createFakeIssueLookup,
-  createImprovementsHttp,
-  dailyFindingKey,
-} from "../src/improvements";
+import { createFakeIssueLookup, createImprovementsHttp } from "../src/improvements";
 import { createRetroReviewHttp, retroReaderAccessSteps } from "../src/retros";
 import { type WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -324,83 +314,22 @@ async function publishTwoRepositoryRetro(db: Db, root: string, ids: readonly str
   return { a: byItem["p1"]!, b: byItem["p2"]! };
 }
 
-export async function seedDaily(db: Db) {
-  await recordReviewFindings(db, {
-    itemId: "item-a",
-    repository: A,
-    head: "a".repeat(40),
-    seenAt: END,
-    reviewed: [],
-    findings: ["src/a.ts:1", "src/b.ts:2"].map((location) => ({
-      review: "independent",
-      severity: "P2" as const,
-      location,
-      text: `Problem at ${location}`,
-      bugClass: "timing",
-      why: "pre-existing" as const,
-    })),
-  });
-  const findings = (await listReviewFindings(db)).sort((x, y) => x.id - y.id);
-  const run = randomUUID();
-  await insertFindingGroupRun(db, {
-    id: run,
-    workspaceId: "ws",
-    day: run,
-    startedAt: 1,
-    fingerprint: "x",
-    status: "completed",
-  });
-  const groupId = randomUUID();
-  await insertFindingGroup(db, {
-    id: groupId,
+export async function recordSecondRetroItem(db: Db): Promise<string> {
+  const { improvementId } = await recordImprovementProposal(db, {
     workspaceId: "ws",
     repository: A,
-    teamId: "team-a",
-    title: "Shared fix",
-    summary: "Summary",
-    scope: "src",
-    suggestedIssue: null,
-    memberIds: findings.map((f) => f.id),
-    createdAt: 1,
-    runId: run,
+    source: { kind: "retro_item", key: "r1/p3" },
+    proposal: {
+      title: `Push questions repeat in ${A}`,
+      problem: `People asked how to push again in ${A}.`,
+      proposedChange: "Explain the push recovery.",
+      actionStep: "issue",
+      verificationCriterion: "",
+      evidence: ["retro:r1:ev-a2"],
+    },
+    now: END,
   });
-  await recordDaily(db, findings, END, { title: "Shared fix", summary: "Summary", scope: "src" });
-  return { groupId, findings };
-}
-
-export async function recordDaily(
-  db: Db,
-  members: readonly ReviewFindingRecord[],
-  now: number,
-  group?: { title: string; summary: string; scope: string },
-): Promise<string> {
-  const lines = members
-    .map(
-      (f) =>
-        `- ${f.repository} ${f.path}${f.lines ? `:${f.lines}` : ""} (${f.severity}, ${f.review}): ${f.text}`,
-    )
-    .join("\n");
-  const proposal = {
-    title: group?.title ?? `${members[0]!.path}: ${members[0]!.text.split("\n")[0]}`,
-    problem: group ? `${group.summary}\n\n## Review findings\n\n${lines}` : lines,
-    proposedChange: group ? `Scope: ${group.scope}` : "",
-    actionStep: "issue" as const,
-    verificationCriterion: "",
-    evidence: members.map((f) => `review_finding:${f.key}`),
-  };
-  let attachTo: string | undefined;
-  for (const f of members) {
-    const recorded = await recordImprovementProposal(db, {
-      workspaceId: "ws",
-      repository: f.repository,
-      source: { kind: "daily_finding", key: dailyFindingKey(f) },
-      proposal,
-      ...(attachTo ? { attachTo } : {}),
-      now,
-    });
-    attachTo = recorded.improvementId;
-  }
-  return attachTo!;
+  return improvementId;
 }
 
 type Values<T extends keyof Q["t"]> = Q["t"][T] extends { $inferInsert: infer R } ? R : never;

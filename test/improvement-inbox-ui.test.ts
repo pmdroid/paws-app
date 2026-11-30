@@ -54,7 +54,7 @@ import {
   accept,
   insertMergeFact,
   insertPullRequest,
-  seedDaily,
+  recordSecondRetroItem,
   updateWorkItem,
   worldPg,
   type Json,
@@ -150,7 +150,7 @@ async function harness() {
   };
   const w = await worldPg({ linear, startSession, dashboardUrl: "https://paws.test/" });
   stores.push(w.close);
-  await seedDaily(w.db);
+  const second = await recordSecondRetroItem(w.db);
   const retros = createRetroReviewHttp({ store: w.db, artifactRoot: w.root, now: w.now });
   const seen: { method: string; path: string }[] = [];
   const holds: { path: string; release: () => void }[] = [];
@@ -251,6 +251,7 @@ async function harness() {
     syncImprovementOutcomes({ store: w.db, linearFor: async () => linear, now: w.now });
   return {
     w,
+    second,
     linear,
     starts,
     root,
@@ -322,14 +323,14 @@ describe("improvement inbox contract", () => {
 });
 
 describe("improvement inbox", () => {
-  test("lists both sources once each, with filters, and keeps the report capped at five", async () => {
+  test("lists each item once, with filters, and keeps the report capped at five", async () => {
     const t = await harness();
     await t.open("/improvements");
     const rows = [...t.root.querySelectorAll("[data-improvement-row]")].map((row) =>
       row.getAttribute("data-improvement-row"),
     );
+    expect(rows).toHaveLength(2);
     expect(new Set(rows).size).toBe(rows.length);
-    expect(t.text()).toContain("Daily finding");
     expect(t.text()).toContain("Weekly retro");
     expect(t.requests.some((r) => r.path.startsWith("/api/status"))).toBe(false);
 
@@ -340,9 +341,15 @@ describe("improvement inbox", () => {
     const shown = [...t.root.querySelectorAll("[data-improvement-row]")].map(
       (row) => row.textContent,
     );
-    expect(shown).toHaveLength(1);
-    expect(shown[0]).toContain("Weekly retro");
+    expect(shown).toHaveLength(2);
+    expect(shown.every((text) => text?.includes("Weekly retro"))).toBe(true);
     expect(t.requests.at(-1)?.path).toContain("source=weekly");
+    const again = t.find('[data-improvement-filter="source"]');
+    again.value = "daily";
+    again.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await settle();
+    expect(t.root.querySelectorAll("[data-improvement-row]")).toHaveLength(0);
+    expect(t.requests.at(-1)?.path).toContain("source=daily");
 
     await t.open("/improvements/reports/r1");
     expect(t.text()).toContain("of at most 5");
@@ -423,7 +430,7 @@ describe("improvement inbox", () => {
     expect(t.starts).toHaveLength(1);
   });
 
-  test("a daily finding links known work by default and can add an evidence comment", async () => {
+  test("a second item links known work by default and can add an evidence comment", async () => {
     const t = await harness();
     const retroAccept = await t.w.api("ada", `/api/improvements/${t.w.retro.a}/decision`, {
       expectedVersion: 1,
@@ -439,9 +446,7 @@ describe("improvement inbox", () => {
       delegated: false,
     });
     await t.deliver();
-    const list = await t.w.api("ada", "/api/improvements?source=daily");
-    const daily = list.body.items[0].id as string;
-    await t.open(`/improvements/${daily}`);
+    await t.open(`/improvements/${t.second}`);
     expect(t.find('[data-improvement-choice="link"]').getAttribute("aria-pressed")).toBe("true");
     expect(t.find('[data-improvement-draft="issue"]').value).toBe("PAS-60");
     expect(t.text()).toContain("posts nothing to it");
@@ -453,9 +458,9 @@ describe("improvement inbox", () => {
     t.type('[data-improvement-draft="criterion"]', "No timing finding in src/a.ts for a week.");
     await t.submit('[data-improvement-form="link"]');
     expect(t.text()).toContain("Accepted. Paws confirms the link");
-    expect((await listImprovementDeliveries(t.w.db, daily)).map((d) => d.operation).sort()).toEqual(
-      ["evidence_comment", "link_issue"],
-    );
+    expect(
+      (await listImprovementDeliveries(t.w.db, t.second)).map((d) => d.operation).sort(),
+    ).toEqual(["evidence_comment", "link_issue"]);
   });
 
   test("reject asks for a reason, files nothing and stays in history", async () => {
@@ -488,13 +493,10 @@ describe("improvement inbox", () => {
 
   test("late answers for an earlier selection, page or version are dropped", async () => {
     const t = await harness();
-    const [a, daily] = [
-      t.w.retro.a,
-      (await t.w.api("ada", "/api/improvements?source=daily")).body.items[0].id,
-    ];
+    const a = t.w.retro.a;
     await t.open(`/improvements/${a}`);
-    t.holdOn(new RegExp(`/api/improvements/${daily}`));
-    await t.open(`/improvements/${daily}`);
+    t.holdOn(new RegExp(`/api/improvements/${t.second}`));
+    await t.open(`/improvements/${t.second}`);
     t.holdOn(null);
     await t.open(`/improvements/${a}`);
     for (const held of t.holds) held.release();
@@ -523,7 +525,7 @@ describe("improvement inbox", () => {
     await t.open(`/improvements/${id}?source=weekly`);
     const back = t.find("[data-improvement-back]");
     expect(back.getAttribute("href")).toBe("/dashboard/improvements?source=weekly");
-    expect(t.find("[data-improvement-row]").getAttribute("aria-current")).toBe("true");
+    expect(t.find(`[data-improvement-row="${id}"]`).getAttribute("aria-current")).toBe("true");
     const pane = t.find('[data-scroll-key="list"]');
     pane.scrollTop = 40;
     await t.click('[data-improvement-choice="reject"]');
@@ -531,9 +533,9 @@ describe("improvement inbox", () => {
     await t.poll();
     expect(t.find('[data-improvement-draft="reason"]').value).toBe("Half typed");
     expect(t.find('[data-scroll-key="list"]').scrollTop).toBe(pane.scrollTop);
-    expect(t.find("[data-improvement-row]").getAttribute("aria-current")).toBe("true");
+    expect(t.find(`[data-improvement-row="${id}"]`).getAttribute("aria-current")).toBe("true");
     await t.open("/improvements?source=weekly");
-    expect(t.find("[data-improvement-row]").getAttribute("aria-current")).toBeNull();
+    expect(t.find(`[data-improvement-row="${id}"]`).getAttribute("aria-current")).toBeNull();
     expect(t.requests.filter((r) => r.path.includes("/evidence")).length).toBe(0);
   });
 
@@ -595,7 +597,6 @@ describe("improvement inbox", () => {
   test("a mutation answer after navigating away leaves the new item alone", async () => {
     const t = await harness();
     const a = t.w.retro.a;
-    const daily = (await t.w.api("ada", "/api/improvements?source=daily")).body.items[0].id;
     await t.open(`/improvements/${a}`);
     await t.click('[data-improvement-choice="reject"]');
     t.type('[data-improvement-draft="reason"]', "Not recurring");
@@ -603,14 +604,12 @@ describe("improvement inbox", () => {
     await t.submit('[data-improvement-form="reject"]');
     expect(t.holds).toHaveLength(1);
     t.holdOn(null);
-    await t.open(`/improvements/${daily}`);
-    t.type('[data-improvement-draft="criterion"]', "Draft for the daily finding");
+    await t.open(`/improvements/${t.second}`);
+    t.type('[data-improvement-draft="criterion"]', "Draft for the second item");
     t.holds[0]!.release();
     await settle();
-    expect(t.find("[data-improvement]").getAttribute("data-improvement")).toBe(daily);
-    expect(t.find('[data-improvement-draft="criterion"]').value).toBe(
-      "Draft for the daily finding",
-    );
+    expect(t.find("[data-improvement]").getAttribute("data-improvement")).toBe(t.second);
+    expect(t.find('[data-improvement-draft="criterion"]').value).toBe("Draft for the second item");
     expect(t.text()).not.toContain("Rejected. It stays in history");
     expect(t.page.view().busy).toBeNull();
   });
@@ -647,7 +646,6 @@ describe("improvement inbox", () => {
   test("a mutation answer after leaving and returning to the item stays stale", async () => {
     const t = await harness();
     const a = t.w.retro.a;
-    const daily = (await t.w.api("ada", "/api/improvements?source=daily")).body.items[0].id;
     await t.open(`/improvements/${a}`);
     await t.click('[data-improvement-choice="reject"]');
     t.type('[data-improvement-draft="reason"]', "Not recurring");
@@ -655,7 +653,7 @@ describe("improvement inbox", () => {
     await t.submit('[data-improvement-form="reject"]');
     expect(t.holds).toHaveLength(1);
     t.holdOn(null);
-    await t.open(`/improvements/${daily}`);
+    await t.open(`/improvements/${t.second}`);
     await t.open(`/improvements/${a}`);
     t.holds[0]!.release();
     await settle();

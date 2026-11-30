@@ -120,7 +120,7 @@ export type FollowThrough = {
     state: ImprovementVerificationState;
     at: number | null;
     criterion: string | null;
-    stale: "recurred" | "reopened" | null;
+    stale: "reopened" | null;
   };
   recovery: RecoveryChoice[];
 };
@@ -272,14 +272,7 @@ function* settleSteps(
       improvementId,
       track: "verification",
       state: "contradicted",
-      evidence:
-        view.verification.stale === "recurred"
-          ? item.members
-              .filter(
-                (m) => m.status === "open" && m.lastSeenAt > (improvement.verificationAt ?? 0),
-              )
-              .map((m) => `review_finding:${m.key}`)
-          : [`implementation:${implementation.state}`],
+      evidence: [`implementation:${implementation.state}`],
       actor: "paws",
       now,
     });
@@ -338,10 +331,6 @@ function viewOf(item: InboxItem, facts: Facts, now: number): FollowThrough {
   const implementation = issue
     ? implementationOf(work, sync)
     : { state: "unknown" as const, source: "none" as const, at: null };
-  const verifiedAt = improvement.verificationAt ?? 0;
-  const recurred =
-    improvement.verificationState === "verified" &&
-    item.members.some((m) => m.status === "open" && m.lastSeenAt > verifiedAt);
   const verifiedIssueState = actions.findLast((a) => a.action === "verify")?.detail["issueState"];
   const issueReopened =
     typeof verifiedIssueState === "string" &&
@@ -352,7 +341,7 @@ function viewOf(item: InboxItem, facts: Facts, now: number): FollowThrough {
   const reopened =
     improvement.verificationState === "verified" &&
     ((implementation.source !== "none" && !DONE.includes(implementation.state)) || issueReopened);
-  const stale = recurred ? "recurred" : reopened ? "reopened" : null;
+  const stale = reopened ? "reopened" : null;
   const delivery: FollowThrough["delivery"] =
     deliveries.length === 0
       ? "none"
