@@ -139,6 +139,7 @@ export async function createLinearAuth(options: {
   };
   let pending: Promise<string> | null = null;
   let held: StoredLinearToken | null = null;
+  let unsaved: { from: StoredLinearToken; to: StoredLinearToken } | null = null;
   const fresh = (token: StoredLinearToken | null) =>
     token !== null && token.expiresAtMs - REFRESH_SKEW_MS > now();
 
@@ -166,6 +167,12 @@ export async function createLinearAuth(options: {
       rotated = true;
       try {
         await assertAuthorized();
+        if (
+          unsaved !== null &&
+          unsaved.from.accessToken === token.accessToken &&
+          unsaved.from.refreshToken === token.refreshToken
+        )
+          return unsaved.to;
         const { clientId, clientSecret } = (await options.client?.()) ?? options;
         const saved = await refreshLinearToken({
           refreshToken: token.refreshToken!,
@@ -177,6 +184,7 @@ export async function createLinearAuth(options: {
         await assertAuthorized();
         if (saved.refreshToken === null)
           throw new Error("Linear refresh response has no refresh token");
+        unsaved = { from: token, to: saved };
         return saved;
       } catch (error) {
         if (isTransient(error)) transient = error;
@@ -222,6 +230,7 @@ export async function createLinearAuth(options: {
           throw new LinearReconnectError(message, { cause: error });
         throw new Error(message, { cause: transient ?? failed ?? error });
       });
+    unsaved = null;
     await assertAuthorized();
     held = saved;
     return saved.accessToken;

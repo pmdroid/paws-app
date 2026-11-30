@@ -215,8 +215,9 @@ describe("linear oauth", () => {
     }
   });
 
-  test("a transient database failure while saving a rotated token stays retryable", async () => {
+  test("a transient database failure while saving a rotated token stays retryable and saves that rotation next", async () => {
     const store = await tempStore();
+    const secretsDir = join(tempHome(), "secrets");
     let rotatedTokens = 0;
     let failNextTransaction = false;
     const db = new Proxy(store.db, {
@@ -233,7 +234,7 @@ describe("linear oauth", () => {
     try {
       const auth = await createLinearAuth({
         db,
-        secretsDir: join(tempHome(), "secrets"),
+        secretsDir,
         clientId: "client-1",
         clientSecret: "secret-1",
         bootstrapAccessToken: "access-1",
@@ -251,7 +252,12 @@ describe("linear oauth", () => {
       });
       const failure = await auth.ensureFresh().catch((error: unknown) => error);
       expect([linearNeedsReconnect(failure), isTransient(failure)]).toEqual([false, true]);
-      expect(await auth.ensureFresh()).toBe("access-3");
+      expect(await auth.ensureFresh()).toBe("access-2");
+      expect(rotatedTokens).toBe(1);
+      expect(await readStoredToken(store.db, secretsDir)).toMatchObject({
+        accessToken: "access-2",
+        refreshToken: "refresh-2",
+      });
     } finally {
       await store.close();
     }
