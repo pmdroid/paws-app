@@ -37,10 +37,43 @@ function header(entry: CloseoutSummaryEntry): string {
   const link = commit
     ? `<a href="https://github.com/${esc(entry.repository)}/blob/${esc(commit)}/.agents/closeout.yaml" target="_blank" rel="noreferrer">Open closeout.yaml on GitHub</a>`
     : "";
-  const at = commit
-    ? `<p class="sub"><code>.agents/closeout.yaml</code> at main ${code(commit.slice(0, 7))}</p>`
-    : "";
-  return `<div class="between"><h2>${esc(entry.repository)}</h2>${link}</div>${at}`;
+  return `<div class="between"><h2>${esc(entry.repository)}</h2>${link}</div>`;
+}
+
+const revision = (commit: string | undefined) =>
+  commit ? `<code>.agents/closeout.yaml</code> at main ${code(commit.slice(0, 7))}` : "";
+const byDefault = (text: string) => `<span class="text-muted-foreground">${text} · default</span>`;
+
+function conflictSummary(rerun: Rerun | null): string {
+  const conflict = rerun?.conflict;
+  if (!conflict) return byDefault("Every check");
+  const run = conflict.run ? conflict.run.map(code).join(" ") : "Every check";
+  return conflict.reviews
+    ? run
+    : `${run} <span class="text-muted-foreground" data-reviews-skipped>· reviews skipped for low-risk fixes to reviewed files</span>`;
+}
+
+function ciSummary(rerun: Rerun | null): string {
+  if (!rerun?.ci) return byDefault("Every check");
+  return rerun.ci.run === "failed" ? "The failed job's check" : "Every check";
+}
+
+function selectionSummary(checks: Check[]): string {
+  const selecting = checks.filter((check) => check.select);
+  if (!selecting.length) return byDefault("Full suite");
+  return selecting
+    .map((check) => {
+      const select = check.select!;
+      const max = select.max_selected ? `, up to ${select.max_selected}` : "";
+      return `${code(check.id)} by ${(SELECTS_BY[select.runner] ?? "Test file").toLowerCase()}${max}`;
+    })
+    .join("<br>");
+}
+
+function summary(entry: Exclude<CloseoutSummaryEntry, { error: string }>): string {
+  const item = (term: string, value: string) =>
+    `<div class="min-w-0"><dt class="text-sm text-muted-foreground">${term}</dt><dd class="text-sm">${value}</dd></div>`;
+  return `<dl class="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-4" data-closeout-policy>${item("Revision", revision(entry.commit))}${item("After a conflict fix", conflictSummary(entry.rerun))}${item("After a failed CI check", ciSummary(entry.rerun))}${item("Test selection", selectionSummary(entry.checks))}</dl>`;
 }
 
 function conflictColumn(rerun: Rerun, checks: Check[]): string {
@@ -55,7 +88,7 @@ function conflictColumn(rerun: Rerun, checks: Check[]): string {
     : everything;
   const reviews = conflict.reviews
     ? ""
-    : `<span class="tag" data-reviews-skipped>${SKIP_ICON}Reviews are skipped</span><p class="sub">Only when the fix touches files the reviewed pull request already changed and it wasn't high risk.</p>`;
+    : `<span class="tag">${SKIP_ICON}Reviews are skipped</span><p class="sub">Only when the fix touches files the reviewed pull request already changed and it wasn't high risk.</p>`;
   return checksPart + reviews;
 }
 
@@ -111,8 +144,8 @@ function selection(checks: Check[]): string {
 
 export function renderCloseoutEntry(entry: CloseoutSummaryEntry): string {
   if ("error" in entry)
-    return `<section class="card border-state-failed" data-closeout-error="${esc(entry.repository)}">${header(entry)}<p class="text-sm text-state-failed" role="status">${esc(entry.error)}</p><p class="text-sm">Closeout reruns everything until it's fixed.</p></section>`;
-  return `<section class="card" data-closeout-repo="${esc(entry.repository)}">${header(entry)}${reruns(entry.rerun, entry.checks)}${selection(entry.checks)}</section>`;
+    return `<section class="card border-state-failed" data-closeout-error="${esc(entry.repository)}">${header(entry)}<p class="sub">${revision(entry.commit)}</p><p class="text-sm text-state-failed" role="status">${esc(entry.error)}</p><p class="text-sm">Closeout reruns everything until it's fixed.</p></section>`;
+  return `<section class="card" data-closeout-repo="${esc(entry.repository)}">${header(entry)}${summary(entry)}<details id="closeout-rules-${esc(entry.repository)}" data-closeout-details><summary>Checks and rules</summary><div class="mt-3 flex min-w-0 flex-col gap-3">${reruns(entry.rerun, entry.checks)}${selection(entry.checks)}</div></details></section>`;
 }
 
 export function createCloseoutSettings() {
@@ -145,17 +178,25 @@ export function createCloseoutSettings() {
       journalCaught(error, "closeout-settings.load", null);
       if (target !== root) return;
       paint(
-        `<p class="settings-message err" role="alert">${esc(error instanceof Error ? error.message : "Closeout settings are unavailable.")}</p>`,
+        `<p class="settings-message err" role="alert">${esc(error instanceof Error ? error.message : "Closeout settings are unavailable.")} <button class="btn sm" type="button" data-closeout-retry>Retry</button></p>`,
       );
     }
+  };
+  const start = () => {
+    paint('<p class="sub">Loading Closeout settings…</p>');
+    void load();
+  };
+  const click = (event: Event) => {
+    if ((event.target as Element | null)?.closest("[data-closeout-retry]")) start();
   };
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
+      root?.removeEventListener("click", click);
       root = next;
       engine = nextEngine;
-      paint('<p class="sub">Loading Closeout settings…</p>');
-      void load();
+      root.addEventListener("click", click);
+      start();
     },
   };
 }
