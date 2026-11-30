@@ -5215,20 +5215,18 @@ export class Orchestrator {
       repository && deps.signal
         ? await this.repositoryGit(item, repository, deps.signal, "write")
         : undefined;
-    for (const key of ["agentRunner", "promptRunner"] as const) {
-      const runner = deps[key];
-      if (runner)
-        deps[key] = async (options) => {
-          await assertCurrent();
-          const result = await runner({
-            ...options,
-            checkoutExclusions,
-            ...(networkGit && options.role === "implementer" ? { networkGit } : {}),
-          });
-          await assertCurrent();
-          return result;
-        };
-    }
+    const runner = deps.agentRunner;
+    if (runner)
+      deps.agentRunner = async (options) => {
+        await assertCurrent();
+        const result = await runner({
+          ...options,
+          checkoutExclusions,
+          ...(networkGit && options.role === "implementer" ? { networkGit } : {}),
+        });
+        await assertCurrent();
+        return result;
+      };
     const sessionPath = sessionCloseoutPath(this.options.pawsRoot, itemPathId(item));
     const savedReport = async (commit: string, argv: readonly string[] = []) => {
       const saved = readSessionCloseout(sessionPath);
@@ -11191,20 +11189,13 @@ export class Orchestrator {
   }
 
   private async workContext(item: WorkItemRecord, work = false): Promise<string> {
-    return (await this.workBriefs(item))[work ? "work" : "brief"];
-  }
-
-  private async workBriefs(item: WorkItemRecord): Promise<{ brief: string; work: string }> {
     const overview = await this.projectOverviewFor(item);
-    const memory = !!(await this.notebookToolsFor(item));
-    const brief = await this.store.run((q) => this.workContextSteps(q, item, overview));
-    const work = memory
-      ? await this.store.run((q) => this.workContextSteps(q, item, overview, true))
-      : brief;
+    const memory = work && !!(await this.notebookToolsFor(item));
+    const context = await this.store.run((q) => this.workContextSteps(q, item, overview, memory));
+    if (!work) return context;
     const linear = !!(await linearToolScope(this.store, this.tracker, item));
     const repositories = await repositoryNote(this.store, item);
-    const notes = [work, linear ? LINEAR_TOOLS_NOTE : null, repositories];
-    return { brief, work: notes.filter(Boolean).join("\n\n") };
+    return [context, linear ? LINEAR_TOOLS_NOTE : null, repositories].filter(Boolean).join("\n\n");
   }
 
   private async notebookToolsFor(item: WorkItemRecord) {
@@ -11976,23 +11967,10 @@ export class Orchestrator {
       },
       onCleanupFailure: () => this.blockConversation(item.id),
       signal: await this.signalForItem(item.id),
-      promptRunner: async (input) => {
-        const runner =
-          this.conversations.get(item.id) ?? this.remoteAgentForItem(item.id) ?? runAgent;
-        const policy =
-          input.role === "implementer" && !input.prepareOnly
-            ? await this.commitPolicy(item)
-            : undefined;
-        return runner({
-          ...input,
-          commitPolicy: policy,
-          ...(await this.trustedRunInputs(item, input)),
-        });
-      },
       agentRunner: this.remoteAgentForItem(item.id),
       ...(this.options.home ? { home: this.options.home } : {}),
       launch: this.launchAgent.bind(this),
-      ...(await this.workBriefs(item).then(({ brief, work }) => ({ brief, fixBrief: work }))),
+      brief: await this.workContext(item),
     };
   }
 

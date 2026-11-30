@@ -658,7 +658,7 @@ async function attemptFix(
 }
 
 /** Publishing a screenshot or video needs no new commit. */
-export function evidenceOnly(items: readonly CloseoutItem[]): boolean {
+function evidenceOnly(items: readonly CloseoutItem[]): boolean {
   const failed = items.filter((item) => item.state === "failed");
   return failed.length > 0 && failed.every((item) => item.kind === "evidence");
 }

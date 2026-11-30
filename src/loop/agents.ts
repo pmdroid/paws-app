@@ -12,17 +12,10 @@ import type {
   UpdatePlanHook,
 } from "../acp";
 import type { AgentProfile, AgentProfiles } from "../config";
-import { git, runAgent } from "../acp";
-import type {
-  CloseoutFocus,
-  Finding,
-  FixRequest,
-  FixResult,
-  FixRunner,
-  ReviewResult,
-} from "../closeout";
+import { runAgent } from "../acp";
+import type { CloseoutFocus, Finding, ReviewResult } from "../closeout";
 import type { CodexReviewer } from "../closeout";
-import { evidenceOnly, FINDING_FORMAT, parseFindings as parseReviewFindings } from "../closeout";
+import { FINDING_FORMAT, parseFindings as parseReviewFindings } from "../closeout";
 
 export type AgentPurpose =
   | "implement"
@@ -65,10 +58,8 @@ export type AcpAgentDeps = {
   home?: string;
   launch: AgentLaunch;
   brief?: string;
-  fixBrief?: string;
   signal?: AbortSignal;
   onCleanupFailure?: () => void | Promise<void>;
-  promptRunner?: (options: RunAgentOptions) => Promise<RunAgentResult>;
   agentRunner?: (options: RunAgentOptions) => Promise<RunAgentResult>;
   timeoutMs?: number;
 };
@@ -395,71 +386,6 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): CodexReviewer {
       };
     },
   };
-}
-
-export function createAcpFixRunner(deps: AcpAgentDeps): FixRunner {
-  return {
-    async applyFix(request): Promise<FixResult> {
-      const profiles = await deps.profiles?.();
-      const prompt = fixPrompt(request, deps.fixBrief ?? deps.brief);
-      const launch = deps.launch({
-        role: "implementer",
-        profile: profiles?.implementer,
-        purpose: "fix",
-        itemId: request.taskId,
-        worktree: request.worktree,
-        prompt,
-      });
-      const result = await (deps.promptRunner ?? deps.agentRunner ?? runAgent)({
-        repository: deps.repository,
-        prepareInputFiles: deps.prepareInputFiles,
-        onEvent: deps.onEvent,
-        updatePlan: deps.updatePlan,
-        pullRequest: deps.pullRequest,
-        postUpdate: deps.postUpdate,
-        role: "implementer",
-        publishArtifact: deps.publishArtifact,
-        profile: profiles?.implementer,
-        itemId: request.taskId,
-        runId: `fix-${request.taskId}-${request.fixAttempt}`,
-        prompt,
-        worktreePath: request.worktree,
-        pawsRoot: deps.pawsRoot,
-        ...(deps.home ? { home: deps.home } : {}),
-        ...(deps.signal ? { signal: deps.signal } : {}),
-        ...spawnOf(launch),
-      });
-      if (!result.agentExited) await deps.onCleanupFailure?.();
-      if (result.cancelled) return { ok: false, reason: "fix cancelled" };
-      if (result.authRequired || result.stopReason === "error" || result.stopReason === "timeout") {
-        return { ok: false, reason: result.errorMessage ?? result.stopReason };
-      }
-      if (!result.identity)
-        return { ok: false, reason: "Fix agent did not report a concrete session model" };
-      const head = (await git(["-C", request.worktree, "rev-parse", "HEAD"])).trim();
-      if (head === "" || (head === request.head && !evidenceOnly(request.items))) {
-        return { ok: false, reason: "fix did not move HEAD to a new commit" };
-      }
-      await deps.onCandidate?.(result.identity);
-      return {
-        ok: true,
-        head,
-        ...(result.closeoutReport ? { closeoutReport: result.closeoutReport } : {}),
-      };
-    },
-  };
-}
-
-export function fixPrompt(request: FixRequest, brief?: string): string {
-  return [
-    "Fix Closeout findings.",
-    "Call update_plan with the full working checklist as the steps or their statuses change. Statuses are pending, inProgress, completed, and canceled. Leave verification and publication out of that list.",
-    POST_UPDATE_PROMPT,
-    closeoutPrompt(),
-    ...(brief ? [brief] : []),
-    `This is fix attempt ${request.fixAttempt} of ${request.maxFixAttempts}.`,
-    request.summary,
-  ].join("\n\n");
 }
 
 function findingsFollowUp(reason: string): string {
