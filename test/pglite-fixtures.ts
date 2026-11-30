@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
-import { PgTable } from "drizzle-orm/pg-core";
+import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import {
   bindAgentAccount,
   createAgentAccount,
@@ -25,13 +25,12 @@ export function describePglite(suite: (open: () => Promise<PgliteTestDb>) => voi
   describe("pglite", () => suite(() => tempStore()));
 }
 
-const TABLES = Object.values(pgSchema).filter((value) => is(value, PgTable));
-
-function emptyTables(db: Db): Promise<void> {
-  return db.run(function* (q) {
-    for (const table of TABLES) yield* q.exec(q.orm.delete(table));
-  });
-}
+const CREATE_EMPTY_TABLES = sql`CREATE FUNCTION empty_test_tables() RETURNS void LANGUAGE plpgsql AS $$ BEGIN ${sql.join(
+  Object.values(pgSchema)
+    .filter((value) => is(value, PgTable))
+    .map((table) => sql`DELETE FROM ${sql.identifier(getTableConfig(table).name)};`),
+  sql` `,
+)} END $$`;
 
 export function describeSharedPglite(suite: (db: () => Db) => void): void {
   describe("pglite", () => {
@@ -39,9 +38,10 @@ export function describeSharedPglite(suite: (db: () => Db) => void): void {
     beforeAll(async () => {
       store = await tempStore();
       await withoutForeignKeys(store.db);
+      await rows(store.db, CREATE_EMPTY_TABLES);
     });
     afterAll(() => store?.close());
-    beforeEach(() => emptyTables(store!.db));
+    beforeEach(() => rows(store!.db, sql`SELECT empty_test_tables()`));
     suite(() => store!.db);
   });
 }
