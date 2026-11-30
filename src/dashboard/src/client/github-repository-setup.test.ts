@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { settingsPageShown } from "./settings-loads";
+import { unmountReactRoots } from "./react-roots";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 
 const GLOBALS = ["window", "document", "sessionStorage", "HTMLElement", "Event"];
@@ -21,6 +22,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();

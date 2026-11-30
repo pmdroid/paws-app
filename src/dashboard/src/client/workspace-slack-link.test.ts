@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { settingsPageShown } from "./settings-loads";
+import { unmountReactRoots } from "./react-roots";
 import { initializeWorkspaceSlack } from "./workspace-slack";
 import { initializeWorkspaceSlackLink } from "./workspace-slack-link";
 
@@ -31,6 +32,7 @@ async function withDom(
     await Bun.sleep(20);
     await run(root, requests);
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     names.forEach((name, index) => (globals[name] = saved[index]));
     settingsPageShown(null);

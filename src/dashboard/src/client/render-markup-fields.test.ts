@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderMarkup } from "./theme";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const DOM_GLOBALS = [
   "window",
@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
   await window.happyDOM.close();

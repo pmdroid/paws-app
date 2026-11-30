@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window, type HTMLButtonElement } from "happy-dom";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 import { initializeWorkspaceAudit } from "./workspace-audit";
 
 const globals = ["window", "document", "Element", "HTMLElement", "Event"] as const;
@@ -34,7 +35,8 @@ beforeEach(() => {
     );
   }) as typeof fetch;
 });
-afterEach(() => {
+afterEach(async () => {
+  await unmountReactRoots();
   globalThis.fetch = originalFetch;
   clearSettingsLoads();
   for (const key of globals) (globalThis as Record<string, unknown>)[key] = saved.get(key);

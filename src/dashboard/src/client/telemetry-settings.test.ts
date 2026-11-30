@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createTelemetrySettings } from "./telemetry-settings";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const view = {
   enabled: true,
@@ -62,7 +63,7 @@ async function withPage(
       await settleReactWork();
     });
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { settingsPageShown } from "./settings-loads";
+import { unmountReactRoots } from "./react-roots";
 import { initializeWorkspaceSlack } from "./workspace-slack";
 
 test("the Slack card shows identity, capabilities and the callback result, and reconnects", async () => {
@@ -50,6 +51,7 @@ test("the Slack card shows identity, capabilities and the callback result, and r
     await Bun.sleep(20);
     expect(requests).toContain("POST /api/workspaces/slack/connect");
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     names.forEach((name, index) => (globals[name] = saved[index]));
     await window.happyDOM.close();
@@ -89,6 +91,7 @@ test("the Slack card offers the paws login slack connection and adopts it", asyn
     expect(requests).toContain("POST /api/workspaces/slack/adopt");
     expect(root.querySelector("[data-slack-notice]")?.textContent).toBe("Slack is connected.");
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     names.forEach((name, index) => (globals[name] = saved[index]));
     await window.happyDOM.close();
@@ -116,6 +119,7 @@ async function withSlackCard(
     await Bun.sleep(20);
     await run(root, window);
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     names.forEach((name, index) => (globals[name] = saved[index]));
     await window.happyDOM.close();

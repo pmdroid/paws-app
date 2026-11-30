@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { createRunnerVmKeys } from "./runner-vm-keys";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const ENGINE = "http://127.0.0.1:8787";
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
@@ -11,7 +12,7 @@ const saved = Object.fromEntries(GLOBALS.map((name) => [name, global[name]]));
 const realFetch = globalThis.fetch;
 const window = new Window({ url: `${ENGINE}/workspace/runner-vms` });
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   Object.assign(global, saved);
 });

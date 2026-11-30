@@ -6,7 +6,7 @@ import type { AgentSettings } from "../agent-settings";
 import { SETTINGS_PAGES, renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { createQueueSettings, queueProblems, renderQueueSettings } from "./queue-settings";
 import { themedMarkup } from "./theme";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const STORED: AgentSettings = {
   defaults: {
@@ -108,7 +108,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();

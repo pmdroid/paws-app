@@ -8,6 +8,7 @@ import {
   setSettingsAdmin,
 } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const globals = [
   "window",
@@ -70,7 +71,8 @@ beforeEach(() => {
     return Response.json({ agentRead: false, mirrors: true });
   }) as typeof fetch;
 });
-afterEach(() => {
+afterEach(async () => {
+  await unmountReactRoots();
   globalThis.fetch = originalFetch;
   for (const key of globals) (globalThis as Record<string, unknown>)[key] = saved.get(key);
   void window.happyDOM.abort();

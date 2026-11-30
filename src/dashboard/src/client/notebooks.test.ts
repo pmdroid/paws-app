@@ -5,7 +5,7 @@ import { render } from "./render";
 import { matchRoute } from "./route";
 import { WORKSPACE_PAGES, setSettingsAdmin, settingsRedirect } from "./settings-pages";
 import { NOTEBOOK_EMPTY, NOTEBOOK_FULL, NOTEBOOK_OWN_EMPTY, createNotebooks } from "./notebooks";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const ENGINE = "http://127.0.0.1:8787";
 const LIST = [
@@ -72,7 +72,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();

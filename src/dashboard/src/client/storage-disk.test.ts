@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createStorageDisk } from "./storage-disk";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const GB = 1024 ** 3;
 const fs = (mount: string, total: number, free: number, memory = false) => ({
@@ -147,7 +148,7 @@ test("shows every machine, previews and runs a cleanup, and opens history", asyn
     expect(put.schedule.enabled).toBe(true);
     expect(put.categories.temporary.olderThanHours).toBe(48);
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];
@@ -213,7 +214,7 @@ test("a failed disk read keeps the cleanup rules, and an expired preview offers 
     expect(previews).toBe(before + 1);
     expect(root.querySelector("dialog")?.textContent).toContain("Preview expired");
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];

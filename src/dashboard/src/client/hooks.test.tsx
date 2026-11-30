@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { themedMarkup } from "./theme";
 import { createHookSettings, renderHookSettings, type HookListing } from "./hooks";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const listing: HookListing = {
   events: [
@@ -172,7 +173,7 @@ test("Add hook opens in place, keeps a draft through a removal, and cancels to i
     expect(command().value).toBe("");
     expect(window.document.activeElement as unknown).toBe(add().querySelector("summary"));
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     names.forEach((name, index) => ((globalThis as Record<string, unknown>)[name] = saved[index]));
     await window.happyDOM.close();
   }
@@ -226,7 +227,7 @@ test("an uploaded hook script prefills the open Add hook draft for review", asyn
     expect(root.querySelector<HTMLDetailsElement>("#hook-add")!.open).toBe(true);
     expect(root.querySelector<HTMLSelectElement>("#hook-skill")!.value).toBe("guard");
   } finally {
-    await settleReactWork();
+    await unmountReactRoots();
     names.forEach((name, index) => ((globalThis as Record<string, unknown>)[name] = saved[index]));
     await window.happyDOM.close();
   }

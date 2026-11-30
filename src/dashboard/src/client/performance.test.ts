@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { apiLevel, createPerformance, formatMs, lagLevel } from "./performance";
 import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const point = (at: number, p95: number, gauge: number | null = null) => ({
   ...{ at, count: 10, sum: p95 * 10, max: p95 * 2, gauge, p50: p95, p95, p99: p95 },
@@ -110,6 +111,7 @@ test("renders every section from fixture data, refetches on a new range and show
     expect(root.querySelector("[data-perf-empty]")?.textContent).toBe("No data in this range");
     expect(root.querySelector('[data-perf-range="1h"]')?.getAttribute("aria-pressed")).toBe("true");
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];
@@ -213,6 +215,7 @@ test("breaks the work down by repository and picks one repository", async () => 
     await settleReactWork();
     expect(stages.at(-1)!.searchParams.get("repository")).toBe("acme/api");
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];
@@ -272,6 +275,7 @@ test("leads a partial range with its slow issues and lists what has no data once
     );
     expect(root.querySelectorAll("p.sub").length).toBe(1);
   } finally {
+    await unmountReactRoots();
     globalThis.fetch = realFetch;
     globals.forEach((name, index) => {
       (globalThis as Record<string, unknown>)[name] = saved[index];

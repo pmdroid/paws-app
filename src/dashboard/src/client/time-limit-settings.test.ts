@@ -7,7 +7,7 @@ import {
   timeLimitDraft,
   type TimeLimitSettings,
 } from "./time-limit-settings";
-import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const DEFAULTS: TimeLimitSettings = {
   configured: false,
@@ -67,7 +67,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
