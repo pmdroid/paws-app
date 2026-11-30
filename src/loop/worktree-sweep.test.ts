@@ -6,6 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { createWorktree, ensureBareMirror, git, worktreePath } from "../acp";
 import { insertQueuedItem, insertRun, type Db, type WorkItemRecord } from "../db";
+import { setJournalSink } from "../journal";
 import { RETIRED_WORKTREE_MS, sweepWorktrees, type WorktreeSweep } from "./worktree-sweep";
 import { tempStore } from "../../test/pglite";
 
@@ -119,6 +120,28 @@ test("keeps a worktree when its owners or files change before removal", async ()
 
   expect(held).toEqual([["ENG-1"], ["ENG-2"], ["ENG-3"]]);
   expect(fixture.present()).toEqual({ "ENG-1": true, "ENG-2": true, "ENG-3": true });
+}, 30_000);
+
+test("skips items without a local worktree and journals nothing for them", async () => {
+  const fixture = await setup();
+  await fixture.item("ENG-1", "cancelled", old);
+  for (const [id, state] of [
+    ["ENG-2", "merged"],
+    ["ENG-3", "awaiting_input"],
+  ] as const) {
+    await insertQueuedItem(fixture.db, { id });
+    await updateItem(fixture.db, id, { state });
+  }
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    await sweepWorktrees(fixture.sweep());
+  } finally {
+    restore();
+  }
+
+  expect(lines).toEqual([]);
+  expect(fixture.present()).toEqual({ "ENG-1": false });
 }, 30_000);
 
 function updateItem(

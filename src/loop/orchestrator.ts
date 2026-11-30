@@ -3562,8 +3562,7 @@ export class Orchestrator {
   }
 
   private async pushWorked(repository: string): Promise<void> {
-    const ended = await pushWorked(this.store, repository, this.now());
-    if (ended) this.options.journal?.(`push outage on ${repository} ended`);
+    await pushWorked(this.store, repository, this.now());
   }
 
   private async failOnLastAttempt(
