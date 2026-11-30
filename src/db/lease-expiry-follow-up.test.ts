@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { JOB_KIND, MAX_TRANSIENT_RETRIES, type Checkpoint } from "../core";
 import { RUNNER_LEASE_GRACE_MS } from "../runner-protocol";
@@ -52,8 +52,14 @@ async function lease(db: Db, runId: string, generation: number, until: number) {
   );
 }
 
+const open: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of open.splice(0)) await close();
+});
+
 async function leased() {
-  const db = (await tempStore()).db;
+  const { db, close } = await tempStore();
+  open.push(close);
   const item = await insertQueuedItem(db, { id: "item", sessionKey: "session", now: START });
   const { run } = await beginImplementRun(db, item.id, START, running);
   await lease(db, run.id, 1, START + LEASE_MS);

@@ -1,7 +1,7 @@
 import { Orchestrator } from "./orchestrator";
 import { RiskDisplayReader } from "./risk-display";
 import { pullRequestReadyResponse } from "./pull-request-response";
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { eq, like, sql } from "drizzle-orm";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -122,9 +122,18 @@ beforeAll(() => {
 
 afterAll(() => rmSync(repo, { recursive: true, force: true }));
 
+const open: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of open.splice(0)) await close();
+});
+
 /** Closeout accepted high-risk head S, its pull request is open, and the lane holds it. */
 async function held(head = heads.s, base = heads.base) {
-  const { db, close } = await tempStore();
+  const store = await tempStore();
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= store.close());
+  open.push(close);
+  const { db } = store;
   const item = await insertQueuedItem(db, {
     id: "ENG-106",
     sessionKey: "ses_1",
