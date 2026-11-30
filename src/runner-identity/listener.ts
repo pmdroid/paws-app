@@ -15,6 +15,7 @@ export type RunnerListener = {
 
 export const RUNNER_IDENTITY_REJECTED = "Runner identity is revoked or expired.";
 export const RUNNER_REVOKED_FENCED = "Runner is revoked; its work is fenced.";
+const STREAM_READ_AHEAD_BYTES = 1_048_576;
 
 /** The peer is not, or no longer, an authorized runner. Only this is answered with 403. */
 class RunnerAuthorizationError extends Error {
@@ -158,12 +159,46 @@ export async function startRunnerListener(options: {
       logDetail = options.takeLogDetail?.(result) ?? "";
       response.writeHead(result.status, Object.fromEntries(result.headers));
       if (reader) {
+        const readNext = () => {
+          const read = reader.read();
+          void read.catch((caughtError) =>
+            journalCaught(caughtError, "listener.handle.read", null),
+          );
+          return read;
+        };
+        let next: ReturnType<typeof reader.read> | null = readNext();
+        let batch: Uint8Array[] = [];
         while (true) {
           abort.signal.throwIfAborted();
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          await authorize(request.socket as TLSSocket);
-          if (!response.write(chunk.value)) await once(response, "drain", { signal: abort.signal });
+          if (batch.length === 0) {
+            if (!next) break;
+            const chunk = await next;
+            if (chunk.done) break;
+            batch.push(chunk.value);
+            next = readNext();
+          }
+          const checked = authorize(request.socket as TLSSocket).then(() => null);
+          const ahead: Uint8Array[] = [];
+          let aheadBytes = batch.reduce((bytes, value) => bytes + value.byteLength, 0);
+          while (next && aheadBytes < STREAM_READ_AHEAD_BYTES) {
+            const chunk = await Promise.race([next, checked]);
+            if (chunk === null) break;
+            if (chunk.done) next = null;
+            else {
+              ahead.push(chunk.value);
+              aheadBytes += chunk.value.byteLength;
+              next = readNext();
+            }
+          }
+          await checked;
+          abort.signal.throwIfAborted();
+          let written = 0;
+          while (written < batch.length)
+            if (!response.write(batch[written++]!)) {
+              await once(response, "drain", { signal: abort.signal });
+              break;
+            }
+          batch = [...batch.slice(written), ...ahead];
         }
         reader.releaseLock();
         cancelBody = null;
