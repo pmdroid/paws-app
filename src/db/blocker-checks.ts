@@ -16,14 +16,6 @@ export function* recordBlockerChecksSteps(q: Q, itemIds: readonly string[], at: 
     );
 }
 
-export async function recordBlockerChecks(
-  store: Db,
-  itemIds: readonly string[],
-  at: number,
-): Promise<void> {
-  await store.transaction((q) => recordBlockerChecksSteps(q, itemIds, at));
-}
-
 export function* blockerCheckedAtSteps(q: Q, itemId: string) {
   const { itemBlockerCheck } = q.t;
   const row = yield* q.one(

@@ -485,11 +485,6 @@ export function workspaceMemberUsableWhere(member: Q["t"]["workspaceMember"]) {
   return and(eq(member.active, 1), isNull(member.revokedAt));
 }
 
-/** SQL counterpart for membership checks that do not load a member record. */
-export function workspaceMemberUsableSql(alias: string): string {
-  return `${alias}.active=1 AND ${alias}.revoked_at IS NULL`;
-}
-
 export const WORKSPACE_REVOKED_SIGN_IN =
   "Your access to this Paws workspace was revoked. Ask an admin.";
 export const WORKSPACE_REVOKED_RESPONSE =

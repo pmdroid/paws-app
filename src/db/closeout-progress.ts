@@ -398,13 +398,6 @@ function latestOf(q: Q, itemId: string, head?: string) {
   };
 }
 
-export async function latestCloseoutIdentity(
-  store: Db,
-  itemId: string,
-): Promise<{ head: string; policyDigest: string } | null> {
-  return store.run((q) => latestCloseoutIdentitySteps(q, itemId));
-}
-
 export function* latestCloseoutIdentitySteps(q: Q, itemId: string) {
   const { closeoutProgress } = q.t;
   const latest = latestOf(q, itemId);
@@ -495,11 +488,6 @@ export function* acceptedCloseoutReviewsSteps(
 
 /** An accepted Closeout run with its review steps and when Closeout finished it. */
 export type AcceptedCloseoutRun = AcceptedCloseoutReviews & { itemId: string; at: number };
-
-/** Every accepted Closeout run, oldest first. */
-export async function acceptedCloseoutRuns(store: Db): Promise<AcceptedCloseoutRun[]> {
-  return store.run((q) => acceptedCloseoutRunsSteps(q));
-}
 
 export function* acceptedCloseoutRunsSteps(q: Q): Steps<AcceptedCloseoutRun[]> {
   const { closeoutProgress } = q.t;
@@ -643,10 +631,6 @@ export type CloseoutProgressState = Pick<
   CloseoutProgressRecord,
   "id" | "itemId" | "head" | "policyDigest" | "decision" | "updatedAt" | "finishedAt"
 > & { steps: Pick<CloseoutStepRecord, "state">[] };
-
-export async function listCloseoutProgressStates(store: Db): Promise<CloseoutProgressState[]> {
-  return store.run((q) => listCloseoutProgressStatesSteps(q));
-}
 
 export function* listCloseoutProgressStatesSteps(q: Q): Steps<CloseoutProgressState[]> {
   const { closeoutProgress, closeoutStep } = q.t;
@@ -847,13 +831,6 @@ export function* setRunningCloseoutStepDetailSteps(
   );
 }
 
-export async function failedCloseoutReviews(
-  store: Db,
-  itemId: string,
-): Promise<AcceptedCloseoutReviews | null> {
-  return store.run((q) => failedCloseoutReviewsSteps(q, itemId));
-}
-
 export function* failedCloseoutReviewsSteps(
   q: Q,
   itemId: string,
@@ -916,10 +893,6 @@ export function* latestCloseoutProgressMarkerSteps(q: Q, itemId: string) {
       .limit(1),
   );
   return row ?? null;
-}
-
-export async function latestCloseoutProgressMarker(store: Db, itemId: string) {
-  return store.run((q) => latestCloseoutProgressMarkerSteps(q, itemId));
 }
 
 export type RunnerCloseoutStep =

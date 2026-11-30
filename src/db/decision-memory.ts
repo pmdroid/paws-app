@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { sessionRepositoryAllowed } from "./workspace-scope";
 
@@ -36,10 +36,6 @@ export type DecisionAnswer = {
 };
 
 export type DecisionContent = { statement: string; globs: string; tags: string };
-
-export async function decisionScope(store: Db, questionId: string): Promise<DecisionScope | null> {
-  return store.run((q) => decisionScopeSteps(q, questionId));
-}
 
 export function* decisionScopeSteps(q: Q, questionId: string) {
   const { question, workItem, linearSession, workspace, workItemRepository } = q.t;
@@ -92,10 +88,6 @@ function decisionRows(q: Q) {
     .innerJoin(question, eq(question.id, d.questionId));
 }
 
-export async function listDecisionRows(store: Db, workspaceId: string): Promise<DecisionRow[]> {
-  return store.run((q) => listDecisionRowsSteps(q, workspaceId));
-}
-
 export function* listDecisionRowsSteps(q: Q, workspaceId: string) {
   const { decisionMemory: d } = q.t;
   const rows = yield* q.all(
@@ -121,13 +113,6 @@ type DecisionSearch = {
   activeOnly?: boolean;
 };
 
-export async function searchDecisionRows(
-  store: Db,
-  search: DecisionSearch,
-): Promise<DecisionRow[]> {
-  return store.run((q) => searchDecisionRowsSteps(q, search));
-}
-
 export function* searchDecisionRowsSteps(q: Q, search: DecisionSearch) {
   const { decisionMemory: d } = q.t;
   const { match, order } = searchFragment(q, search.query);
@@ -147,24 +132,12 @@ export function* searchDecisionRowsSteps(q: Q, search: DecisionSearch) {
   return found as DecisionRow[];
 }
 
-export async function decisionRow(
-  store: Db,
-  id: string,
-  options: { activeOnly?: boolean } = {},
-): Promise<DecisionRow | null> {
-  return store.run((q) => decisionRowSteps(q, id, options));
-}
-
 export function* decisionRowSteps(q: Q, id: string, options: { activeOnly?: boolean } = {}) {
   const { decisionMemory: d } = q.t;
   const row = yield* q.one(
     decisionRows(q).where(and(eq(d.id, id), options.activeOnly ? isNull(d.retiredAt) : undefined)),
   );
   return (row as DecisionRow | undefined) ?? null;
-}
-
-export async function unsavedDecisionAnswers(store: Db): Promise<DecisionAnswer[]> {
-  return store.run((q) => unsavedDecisionAnswersSteps(q));
 }
 
 export function* unsavedDecisionAnswersSteps(q: Q) {
@@ -198,10 +171,6 @@ export function* unsavedDecisionAnswersSteps(q: Q) {
   return rows as DecisionAnswer[];
 }
 
-export async function answeredDecisionQuestion(store: Db, questionId: string) {
-  return store.run((q) => answeredDecisionQuestionSteps(q, questionId));
-}
-
 export function* answeredDecisionQuestionSteps(q: Q, questionId: string) {
   const { question } = q.t;
   const row = yield* q.one(
@@ -221,10 +190,6 @@ export function* answeredDecisionQuestionSteps(q: Q, questionId: string) {
 
 type DecisionChange = { id: string; userId: string; now: number };
 
-export async function retireDecisionMemory(store: Db, change: DecisionChange): Promise<void> {
-  await store.run((q) => retireDecisionMemorySteps(q, change));
-}
-
 export function* retireDecisionMemorySteps(q: Q, change: DecisionChange) {
   const { decisionMemory: d } = q.t;
   yield* q.exec(
@@ -238,13 +203,6 @@ export function* retireDecisionMemorySteps(q: Q, change: DecisionChange) {
       })
       .where(eq(d.id, change.id)),
   );
-}
-
-export async function correctDecisionMemory(
-  store: Db,
-  change: DecisionChange & DecisionContent,
-): Promise<void> {
-  await store.run((q) => correctDecisionMemorySteps(q, change));
 }
 
 export function* correctDecisionMemorySteps(q: Q, change: DecisionChange & DecisionContent) {
@@ -265,10 +223,6 @@ export function* correctDecisionMemorySteps(q: Q, change: DecisionChange & Decis
 }
 
 type NewDecision = DecisionChange & DecisionContent & { workspaceId: string; questionId: string };
-
-export async function insertDecisionMemory(store: Db, decision: NewDecision): Promise<void> {
-  await store.run((q) => insertDecisionMemorySteps(q, decision));
-}
 
 export function* insertDecisionMemorySteps(q: Q, decision: NewDecision) {
   yield* q.exec(
@@ -294,13 +248,6 @@ type NewSuggestion = {
   statement: string;
 };
 
-export async function recordDecisionSuggestion(
-  store: Db,
-  suggestion: NewSuggestion,
-): Promise<string> {
-  return store.run((q) => recordDecisionSuggestionSteps(q, suggestion));
-}
-
 export function* recordDecisionSuggestionSteps(q: Q, suggestion: NewSuggestion) {
   const { decisionSuggestion: s } = q.t;
   yield* q.exec(q.orm.insert(s).values(suggestion).onConflictDoNothing());
@@ -313,10 +260,6 @@ export function* recordDecisionSuggestionSteps(q: Q, suggestion: NewSuggestion) 
   return saved!.id;
 }
 
-export async function openDecisionSuggestion(store: Db, id: string, questionId: string) {
-  return store.run((q) => openDecisionSuggestionSteps(q, id, questionId));
-}
-
 export function* openDecisionSuggestionSteps(q: Q, id: string, questionId: string) {
   const { decisionSuggestion: s } = q.t;
   const row = yield* q.one(
@@ -326,15 +269,6 @@ export function* openDecisionSuggestionSteps(q: Q, id: string, questionId: strin
       .where(and(eq(s.id, id), eq(s.questionId, questionId), isNull(s.acceptedAt))),
   );
   return row ?? null;
-}
-
-export async function acceptDecisionSuggestion(
-  store: Db,
-  id: string,
-  acceptedBy: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => acceptDecisionSuggestionSteps(q, id, acceptedBy, now));
 }
 
 /**

@@ -21,7 +21,3 @@ export function* clearCheckpointRefCleanupSteps(q: Q, itemId: string) {
   const { checkpointRefCleanup } = q.t;
   yield* q.exec(q.orm.delete(checkpointRefCleanup).where(eq(checkpointRefCleanup.itemId, itemId)));
 }
-
-export async function clearCheckpointRefCleanup(store: Db, itemId: string): Promise<void> {
-  await store.run((q) => clearCheckpointRefCleanupSteps(q, itemId));
-}

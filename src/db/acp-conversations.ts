@@ -109,7 +109,7 @@ function keptBlockedAt(q: Q) {
   return sql`CASE WHEN ${linearConversation.blocked} = 1 THEN ${linearConversation.blockedAt} ELSE excluded.blocked_at END`;
 }
 
-/** An ordinary save can only raise the block; `clearConversationBlock` is the way down. */
+/** An ordinary save can only raise the block; `clearConversationBlockSteps` is the way down. */
 export function* saveConversationSteps(
   q: Q,
   itemId: string,
@@ -208,14 +208,6 @@ export function* clearConversationBlockSteps(q: Q, itemId: string, blockedAt?: n
   return rows.length === 1;
 }
 
-export async function clearConversationBlock(
-  store: Db,
-  itemId: string,
-  blockedAt?: number | null,
-): Promise<boolean> {
-  return store.run((q) => clearConversationBlockSteps(q, itemId, blockedAt));
-}
-
 /** Items whose conversation is blocked, with the time each block was set. */
 export function* listBlockedConversationsSteps(q: Q) {
   const { linearConversation } = q.t;
@@ -227,10 +219,4 @@ export function* listBlockedConversationsSteps(q: Q) {
       .orderBy(asc(linearConversation.itemId)),
   );
   return rows.map((row) => ({ itemId: row.itemId, blockedAt: row.blockedAt ?? 0 }));
-}
-
-export async function listBlockedConversations(
-  store: Db,
-): Promise<{ itemId: string; blockedAt: number }[]> {
-  return store.run((q) => listBlockedConversationsSteps(q));
 }

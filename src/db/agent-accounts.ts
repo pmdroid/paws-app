@@ -1,5 +1,4 @@
 import { readAgentAuthSteps } from "./agent-auth";
-import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { ensureRunnerAgentPolicySteps } from "./runners";
 import {
@@ -168,14 +167,6 @@ export function* getAgentAccountSteps(q: Q, workspaceId: string, id: string) {
   return row;
 }
 
-export async function getAgentAccount(
-  store: Db,
-  workspaceId: string,
-  id: string,
-): Promise<AgentAccount> {
-  return store.run((q) => getAgentAccountSteps(q, workspaceId, id));
-}
-
 export function* getAgentBindingSteps(q: Q, workspaceId: string, id: string) {
   const row = yield* bindingRowSteps(q, id);
   if (!row) throw new AgentAccountError("not_found", "Agent account binding is unavailable");
@@ -185,10 +176,6 @@ export function* getAgentBindingSteps(q: Q, workspaceId: string, id: string) {
       "Agent account binding belongs to another workspace",
     );
   return row;
-}
-
-export async function getAgentBinding(store: Db, workspaceId: string, id: string) {
-  return store.run((q) => getAgentBindingSteps(q, workspaceId, id));
 }
 
 export function* listAgentAccountsSteps(q: Q, workspaceId: string) {
@@ -201,10 +188,6 @@ export function* listAgentAccountsSteps(q: Q, workspaceId: string) {
       .orderBy(asc(a.agent), asc(a.createdAt), added(q, a.id)),
   );
   return rows.map(account);
-}
-
-export async function listAgentAccounts(store: Db, workspaceId: string): Promise<AgentAccount[]> {
-  return store.run((q) => listAgentAccountsSteps(q, workspaceId));
 }
 
 export function* listAgentBindingsSteps(q: Q, workspaceId: string, accountId?: string) {
@@ -657,11 +640,6 @@ function* bindingHasControlPlaneAuthSteps(q: Q, bindingId: string) {
   return stored !== undefined && stored.runnerId === null;
 }
 
-export function* agentAccountSignedInSteps(q: Q, accountId: string) {
-  if ((yield* readAgentAuthSteps(q, accountId)) !== null) return true;
-  return !!(yield* agentCredentialCiphertextSteps(q, accountId))?.ciphertext;
-}
-
 export function* lockAgentAccountSteps(q: Q, accountId: string) {
   const a = q.t.agentAccount;
   yield* q.one(q.orm.select({ id: a.id }).from(a).where(eq(a.id, accountId)).for("no key update"));
@@ -712,15 +690,6 @@ export function* runnerAccountUnsupportedSteps(
   )
     return "The runner has not reported this account binding";
   return null;
-}
-
-export async function runnerAccountUnsupported(
-  store: Db,
-  runnerId: string,
-  bindingId: string,
-  agent: RunnerCodingAgent,
-): Promise<string | null> {
-  return store.run((q) => runnerAccountUnsupportedSteps(q, runnerId, bindingId, agent));
 }
 
 function commandAgent(command: RunnerCommand | RunnerRetroCommand): RunnerCodingAgent | null {
@@ -817,14 +786,6 @@ export function* liveAccountBindingSteps(q: Q, runnerId: string, accountId: stri
   return row ? binding(row) : null;
 }
 
-export async function liveAccountBinding(
-  store: Db,
-  runnerId: string,
-  accountId: string,
-): Promise<AgentAccountBinding | null> {
-  return store.run((q) => liveAccountBindingSteps(q, runnerId, accountId));
-}
-
 export function* agentAccountConcurrencySteps(q: Q, accountId: string) {
   const { agentAccount } = q.t;
   const row = yield* q.one(
@@ -834,13 +795,6 @@ export function* agentAccountConcurrencySteps(q: Q, accountId: string) {
       .where(eq(agentAccount.id, accountId)),
   );
   return row?.concurrency ?? null;
-}
-
-export async function agentAccountConcurrency(
-  store: Db,
-  accountId: string,
-): Promise<number | null> {
-  return store.run((q) => agentAccountConcurrencySteps(q, accountId));
 }
 
 export function* accountSlotsInUseSteps(
@@ -943,10 +897,6 @@ export function* storedAgentBindingIdSteps(q: Q, id: string) {
   return row?.id ?? null;
 }
 
-export async function storedAgentBindingId(store: Db, id: string): Promise<string | null> {
-  return store.run((q) => storedAgentBindingIdSteps(q, id));
-}
-
 export type RunnerNamedBinding = {
   bindingId: string;
   accountId: string;
@@ -1009,14 +959,6 @@ export function* bindingRunningCountSteps(q: Q, bindingId: string, at: number) {
       ),
   );
   return work!.count + helpers!.count;
-}
-
-export async function bindingRunningCount(
-  store: Db,
-  bindingId: string,
-  at: number,
-): Promise<number> {
-  return store.run((q) => bindingRunningCountSteps(q, bindingId, at));
 }
 
 export function* activeAccountRunnerWorkSteps(

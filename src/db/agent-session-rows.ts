@@ -1,6 +1,6 @@
 import { and, eq, exists, gt, inArray, ne, not, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 export type AgentSessionSnapshotRow = {
   runId: string;
@@ -53,14 +53,6 @@ export function* agentSessionSnapshotSteps(q: Q, runId: string, generation: numb
   return (row as AgentSessionSnapshotRow | undefined) ?? null;
 }
 
-export async function agentSessionSnapshot(
-  store: Db,
-  runId: string,
-  generation: number,
-): Promise<AgentSessionSnapshotRow | null> {
-  return store.run((q) => agentSessionSnapshotSteps(q, runId, generation));
-}
-
 type NewSnapshot = {
   runId: string;
   generation: number;
@@ -72,10 +64,6 @@ type NewSnapshot = {
 
 export function* insertAgentSessionSnapshotSteps(q: Q, row: NewSnapshot) {
   yield* q.exec(q.orm.insert(q.t.agentSessionSnapshot).values(row));
-}
-
-export async function insertAgentSessionSnapshot(store: Db, row: NewSnapshot): Promise<void> {
-  await store.run((q) => insertAgentSessionSnapshotSteps(q, row));
 }
 
 export function* discardStaleAgentSessionsSteps(q: Q) {
@@ -143,10 +131,6 @@ export function* discardStaleAgentSessionsSteps(q: Q) {
   );
 }
 
-export async function discardStaleAgentSessions(store: Db): Promise<void> {
-  await store.transaction((q) => discardStaleAgentSessionsSteps(q));
-}
-
 export function* discardedAgentSessionChunksSteps(q: Q, limit: number) {
   const { agentSessionSnapshotChunk: c, agentSessionSnapshot: s } = q.t;
   return yield* q.all(
@@ -163,15 +147,6 @@ export function* discardedAgentSessionChunksSteps(q: Q, limit: number) {
       .where(eq(s.status, "discarded"))
       .limit(limit),
   );
-}
-
-export async function discardedAgentSessionChunks(
-  store: Db,
-  limit: number,
-): Promise<
-  { runId: string; generation: number; workspaceId: string; offset: number; sha256: string }[]
-> {
-  return store.run((q) => discardedAgentSessionChunksSteps(q, limit));
 }
 
 type ChunkKey = { runId: string; generation: number; offset: number };
@@ -216,8 +191,4 @@ export function* sealAgentSessionSnapshotSteps(q: Q, seal: AgentSessionSeal) {
       .set({ ...values, status: "sealed" })
       .where(and(eq(s.runId, runId), eq(s.generation, generation), eq(s.status, "uploading"))),
   );
-}
-
-export async function sealAgentSessionSnapshot(store: Db, seal: AgentSessionSeal): Promise<void> {
-  await store.run((q) => sealAgentSessionSnapshotSteps(q, seal));
 }

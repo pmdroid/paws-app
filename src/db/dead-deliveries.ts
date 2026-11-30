@@ -108,11 +108,6 @@ export function* listDeadDeliveriesForItemsSteps(q: Q, itemIds: readonly string[
   return found;
 }
 
-/** The work item a dead row or job belongs to, or null when it is not dead or has no item. */
-export async function deadDeliveryItemId(store: Db, ref: DeadDeliveryRef): Promise<string | null> {
-  return store.run((q) => deadDeliveryItemIdSteps(q, ref));
-}
-
 export function* deadDeliveryItemIdSteps(q: Q, ref: DeadDeliveryRef) {
   const { outbox, job } = q.t;
   const row =
@@ -209,15 +204,6 @@ export function* retryDeadDeliverySteps(
   return true;
 }
 
-/** Drop the dead elicitation rows of a question that was asked again, so the page stops listing them. */
-export async function dropDeadElicitations(
-  store: Db,
-  questionId: string,
-  note: string,
-): Promise<number> {
-  return store.run((q) => dropDeadElicitationsSteps(q, questionId, note));
-}
-
 export function* dropDeadElicitationsSteps(q: Q, questionId: string, note: string) {
   const { outbox } = q.t;
   const dropped = yield* q.all(
@@ -259,11 +245,6 @@ export const QUESTION_LINKS = [
   { table: "closeout_policy_outage", column: "question_id" },
   { table: "closeout_policy_block", column: "question_id" },
 ] as const;
-
-/** True when another record is tied to this question's id. */
-export async function questionHasLinkedRecords(store: Db, questionId: string): Promise<boolean> {
-  return store.run((q) => questionHasLinkedRecordsSteps(q, questionId));
-}
 
 export function* questionHasLinkedRecordsSteps(q: Q, questionId: string) {
   const links = QUESTION_LINKS.map(

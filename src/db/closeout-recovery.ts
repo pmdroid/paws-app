@@ -89,10 +89,3 @@ export function* getCloseoutRecoverySteps(q: Q, questionId: string) {
     ? null
     : { ...row, failedChecks: JSON.parse(row.failedChecks) as string[] };
 }
-
-export async function getCloseoutRecovery(
-  store: Db,
-  questionId: string,
-): Promise<Pick<CloseoutRecovery, "head" | "policyDigest" | "failedChecks"> | null> {
-  return store.run((q) => getCloseoutRecoverySteps(q, questionId));
-}

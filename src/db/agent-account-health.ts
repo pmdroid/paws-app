@@ -247,14 +247,6 @@ export function* quotaRecheckAtSteps(q: Q, commandId: string, workspaceId: strin
   return row?.at ?? null;
 }
 
-export async function quotaRecheckAt(
-  store: Db,
-  commandId: string,
-  workspaceId: string,
-): Promise<number | null> {
-  return store.run((q) => quotaRecheckAtSteps(q, commandId, workspaceId));
-}
-
 export function* bindingAccountHealthSteps(q: Q, bindingId: string, model?: string | null) {
   const binding = yield* bindingForSteps(q, bindingId);
   if (!binding) return [];
@@ -333,15 +325,6 @@ export function* accountAttemptsInFlightSteps(
       .where(and(isNull(d.releasedAt), gte(d.createdAt, since), owned)),
   );
   return (usage?.count ?? 0) + (retros?.count ?? 0);
-}
-
-export async function accountAttemptsInFlight(
-  store: Db,
-  bindingId: string,
-  since: number,
-  scope: "account" | "binding",
-): Promise<number> {
-  return store.run((q) => accountAttemptsInFlightSteps(q, bindingId, since, scope));
 }
 
 export function* resumeAccountHealthNowSteps(
