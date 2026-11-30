@@ -60,6 +60,7 @@ import {
   listCiRerunsForItemsSteps,
   listConfirmedMergeShasSteps,
   listEvidenceForItemsSteps,
+  listRunsForItemsSteps,
   listLinearTurnsForItemsSteps,
   listTaskBlockersForIssuesSteps,
   listVisualReviewMarksForQuestionsSteps,
@@ -96,7 +97,6 @@ import {
   listCloseoutProgressSteps,
   listCloseoutRoundsSteps,
   listDeadDeliveriesSteps,
-  listEvidenceSteps,
   listIntakeQueueSteps,
   listItemHoldsSteps,
   listJobsSteps,
@@ -280,7 +280,7 @@ export function createLiveStatusProvider(
       return readQuestionList(store, options);
     },
     async question(id) {
-      const list = await readQuestionList(store, options);
+      const list = await readQuestionList(store, options, id);
       const question = list.questions.find((entry) => entry.id === id);
       return question === undefined
         ? null
@@ -342,7 +342,6 @@ type IssueScope = {
   evidence: StatusEvidence[];
   ciRounds: StatusCiRound[];
   dead: StatusDeadDelivery[];
-  mergedTimes?: StatusMergedTimes;
 };
 
 /** One issue's sessions with `blocks` and the Risk card, before `toIssueDetail` names them. */
@@ -366,19 +365,11 @@ async function readIssueList(store: Db, options: LiveStatusOptions): Promise<Iss
 async function readQuestionList(
   store: Db,
   options: LiveStatusOptions,
+  only?: string,
 ): Promise<QuestionListResponse> {
   const now = options.now?.() ?? new Date();
   const generatedAt = now.toISOString();
-  const facts = new Map(
-    (await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]),
-  );
-  const visible = (await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES)))
-    .filter(
-      (record) =>
-        options.sessionIds === undefined ||
-        (record.sessionKey !== null && options.sessionIds.includes(record.sessionKey)),
-    )
-    .sort((left, right) => compareNewest(left, right, facts));
+  const { visible, facts } = await visibleRecordsWithFacts(store, options);
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const asked = new Set(openQuestions.map((question) => question.itemId));
   const records = (await listedRecords(store, visible, facts, now.getTime())).filter(
@@ -388,13 +379,7 @@ async function readQuestionList(
   const unasked = records.some(
     (record) => record.state === "awaiting_input" && !asked.has(record.id),
   );
-  const rows = unasked
-    ? (await store.run((q) => listOutboxSteps(q))).filter(
-        (row) =>
-          options.sessionIds === undefined ||
-          (row.orderingKey !== null && options.sessionIds.includes(row.orderingKey)),
-      )
-    : [];
+  const rows = unasked ? await readerOutbox(store, options) : [];
   const relevant = new Set(records.map((record) => record.id));
   const stored = new Map<string, StoredRun[]>();
   for (const run of await store.run((q) => listRunsSteps(q)))
@@ -423,7 +408,7 @@ async function readQuestionList(
   return {
     source: "live",
     generatedAt,
-    questions: (await questionsFor(store, records, rows, runIdOf, openQuestions)).map(
+    questions: (await questionsFor(store, records, rows, runIdOf, openQuestions, only)).map(
       (question) => ({
         ...question,
         issue: issues.get(question.itemId)!,
@@ -439,24 +424,9 @@ export function emptyQuestionList(now = new Date()): QuestionListResponse {
 async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<MergeQueueResponse> {
   const now = options.now?.() ?? new Date();
   const generatedAt = now.toISOString();
-  const facts = new Map(
-    (await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]),
-  );
-  const visible = (await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES)))
-    .filter(
-      (record) =>
-        options.sessionIds === undefined ||
-        (record.sessionKey !== null && options.sessionIds.includes(record.sessionKey)),
-    )
-    .sort((left, right) => compareNewest(left, right, facts));
+  const { visible, facts } = await visibleRecordsWithFacts(store, options);
   const records = await listedRecords(store, visible, facts, now.getTime());
-  const rows = records.length
-    ? (await store.run((q) => listOutboxSteps(q))).filter(
-        (row) =>
-          options.sessionIds === undefined ||
-          (row.orderingKey !== null && options.sessionIds.includes(row.orderingKey)),
-      )
-    : [];
+  const rows = records.length ? await readerOutbox(store, options) : [];
   const ids = records.map((record) => record.id);
   const pulls = ids.length
     ? await store.run(function* (q) {
@@ -521,12 +491,7 @@ async function readEvidenceList(
   options: LiveStatusOptions,
 ): Promise<EvidenceListResponse> {
   const now = options.now?.() ?? new Date();
-  const facts = new Map(
-    (await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]),
-  );
-  const visible = (await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES)))
-    .filter((record) => visibleTo(options, record))
-    .sort((left, right) => compareNewest(left, right, facts));
+  const { visible, facts } = await visibleRecordsWithFacts(store, options);
   const records = await listedRecords(store, visible, facts, now.getTime());
   return {
     source: "live",
@@ -545,9 +510,9 @@ async function readEvidenceMetadata(
   const owner = stored === null ? null : await store.run((q) => getWorkItemSteps(q, stored.itemId));
   if (owner === null || !visibleTo(options, owner)) return null;
   const issue = publicId(owner);
-  const records = (await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES))).filter(
-    (record) => publicId(record) === issue && visibleTo(options, record),
-  );
+  const records = (
+    await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
+  ).filter((record) => publicId(record) === issue && visibleTo(options, record));
   const related = await evidenceFor(store, records);
   const evidence = related.find((entry) => entry.id === id);
   if (evidence === undefined) return null;
@@ -1039,9 +1004,10 @@ async function readIssueScope(
     (await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]),
   );
   const visible = await visibleRecords(store, options, facts);
+  const changed = await store.run(listLastWorkItemEventTimesSteps);
   const records =
     only === undefined
-      ? await listedRecords(store, visible, facts, now.getTime())
+      ? await listedRecords(store, visible, facts, now.getTime(), changed)
       : visible.filter((record) => publicId(record) === only);
   if (records.length === 0)
     return {
@@ -1063,7 +1029,6 @@ async function readIssueScope(
   const holds = new Map(
     (await store.run((q) => listItemHoldsSteps(q))).map((hold) => [hold.itemId, hold]),
   );
-  const changed = await store.run(listLastWorkItemEventTimesSteps);
   const asked = new Map<string, string>();
   for (const question of openQuestions)
     if (!asked.has(question.itemId)) asked.set(question.itemId, questionLine(question.body));
@@ -1116,12 +1081,14 @@ async function readIssueScope(
       stageTimes: stageTimesOf(record),
     });
   }
-  const progress = await withStepOutputs(
-    await store.run(listCloseoutProgressSteps),
-    new Set(records.map((record) => record.id)),
-    read,
-  );
-  const rounds = await store.run((q) => listCloseoutRoundsSteps(q));
+  const progress = issuesOnly
+    ? []
+    : await withStepOutputs(
+        await store.run(listCloseoutProgressSteps),
+        new Set(records.map((record) => record.id)),
+        read,
+      );
+  const rounds = issuesOnly ? [] : await store.run((q) => listCloseoutRoundsSteps(q));
   const merge: Pick<IssueScope, "mergeQueue" | "mergeHistory"> = issuesOnly
     ? { mergeQueue: [] }
     : await mergeQueueFor(store, {
@@ -1136,7 +1103,7 @@ async function readIssueScope(
       });
   const listed = new Set(items.map((item) => item.id));
   const recordVerdicts = new Map<string, StatusVerdict[]>();
-  for (const record of records) {
+  for (const record of issuesOnly ? [] : records) {
     const runId = storedRuns.get(record.id)?.[0]?.id;
     const verdicts: StatusVerdict[] = [];
     for (const found of verdictFor(record, rows, jobs, progress, rounds, now.getTime(), env)) {
@@ -1165,7 +1132,6 @@ async function readIssueScope(
     evidence: issuesOnly ? [] : await evidenceFor(store, records),
     ciRounds: issuesOnly ? [] : await ciRoundsFor(store, records, env),
     dead: issuesOnly ? [] : await deadFor(store, records),
-    ...(only === undefined ? await mergedTimesFor(store, visible, facts, now.getTime()) : {}),
   };
   if (!issuesOnly) {
     const questions = await questionsFor(
@@ -1304,25 +1270,32 @@ async function evidenceFor(
   store: Db,
   records: readonly WorkItemRecord[],
 ): Promise<StatusEvidence[]> {
-  const evidence: StatusEvidence[] = [];
-  for (const record of records)
-    for (const stored of await store.run((q) => listEvidenceSteps(q, record.id)))
-      evidence.push({
-        id: stored.id,
-        itemId: publicId(record),
-        runId: stored.runId,
-        checkId: stored.checkId,
-        attempt: stored.attempt,
-        kind: stored.mediaType.startsWith("video/") ? ("video" as const) : ("image" as const),
-        mediaType: stored.mediaType,
-        displayName: stored.displayName,
-        sizeBytes: stored.sizeBytes,
-        headCommit: stored.headCommit,
-        publishedAt: new Date(stored.createdAt).toISOString(),
-        publisher: agentName(
-          (await store.run((q) => getRunSteps(q, stored.runId)))?.agent ?? "paws",
-        ),
-      });
+  const byId = new Map(records.map((record) => [record.id, record]));
+  const { stored, runs } = await store.run(function* (q) {
+    const rows = yield* listEvidenceForItemsSteps(q, [...byId.keys()]);
+    const found = new Map<string, StoredRun | null>(
+      (yield* listRunsForItemsSteps(q, [...rows.keys()])).map((run) => [run.id, run]),
+    );
+    for (const row of [...rows.values()].flat())
+      if (!found.has(row.runId)) found.set(row.runId, yield* getRunSteps(q, row.runId));
+    return { stored: rows, runs: found };
+  });
+  const evidence = [...stored].flatMap(([itemId, rows]) =>
+    rows.map((row): StatusEvidence => ({
+      id: row.id,
+      itemId: publicId(byId.get(itemId)!),
+      runId: row.runId,
+      checkId: row.checkId,
+      attempt: row.attempt,
+      kind: row.mediaType.startsWith("video/") ? "video" : "image",
+      mediaType: row.mediaType,
+      displayName: row.displayName,
+      sizeBytes: row.sizeBytes,
+      headCommit: row.headCommit,
+      publishedAt: new Date(row.createdAt).toISOString(),
+      publisher: agentName(runs.get(row.runId)?.agent ?? "paws"),
+    })),
+  );
   return evidence.sort(
     (left, right) =>
       left.publishedAt.localeCompare(right.publishedAt) ||
@@ -2042,6 +2015,7 @@ export async function questionsFor(
   rows: readonly OutboxRow[],
   runIdOf: (runId: string | null) => string | null,
   openQuestions: readonly OpenQuestionRecord[],
+  only?: string,
 ): Promise<StatusQuestion[]> {
   const questions: StatusQuestion[] = [];
   const seen = new Set<string>();
@@ -2051,6 +2025,7 @@ export async function questionsFor(
     if (record === undefined || seen.has(question.id)) continue;
     seen.add(question.id);
     coveredItems.add(record.id);
+    if (only !== undefined && question.id !== only) continue;
     const parsed = parseQuestion(question.body);
     const linkAsk = await store.run((q) => getLinkAskSteps(q, question.id));
     const links = await questionLinks(store, question.sessionId, record.linearIdentifier);
@@ -2111,6 +2086,7 @@ export async function questionsFor(
     const id = questionId(row.idempotencyKey);
     if (id === null || seen.has(id)) continue;
     seen.add(id);
+    if (only !== undefined && id !== only) continue;
     const parsed = parseQuestion(readString(row.payload, "body") ?? "");
     if (parsed.title.length === 0) continue;
     const runId = runIdOf(record.currentRunId);
