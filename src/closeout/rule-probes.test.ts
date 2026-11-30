@@ -128,21 +128,11 @@ describe("progress writes", () => {
 describe("rules set to approve", () => {
   const failing = probe("console.error('removed field Task.title'); process.exit(1);");
 
-  test("a failing approve rule uses no fix attempt and waits with its finding", async () => {
+  test("a failing approve rule stays out of the handoff and waits with its finding", async () => {
     const repo = await candidateRepo(failing, {}, APPROVE_POLICY);
-    const fixes: string[] = [];
-    const result = await runCloseoutGate({
-      ...gateInput(repo),
-      maxFixAttempts: 2,
-      fixer: {
-        async applyFix(request) {
-          fixes.push(request.summary);
-          return { ok: false, reason: "stop" };
-        },
-      },
-    });
+    const result = await runCloseoutGate(gateInput(repo));
 
-    expect(fixes).toEqual([]);
+    expect(result.handoff ?? "").not.toContain("probe-rule");
     expect(result).toMatchObject({ outcome: "exhausted", fixAttempts: 0, head: repo.head });
     expect(result.ruleApprovals).toEqual([
       {
@@ -157,22 +147,7 @@ describe("rules set to approve", () => {
 
   test("only the fix rule goes to the agent when both break", async () => {
     const repo = await candidateRepo(failing, {}, MIXED_POLICY);
-    const fixes: string[] = [];
-    await runCloseoutGate({
-      ...gateInput(repo),
-      maxFixAttempts: 1,
-      fixer: {
-        async applyFix(request) {
-          fixes.push(request.summary);
-          return { ok: false, reason: "stop" };
-        },
-      },
-    });
-    expect(fixes).toHaveLength(1);
-    expect(fixes[0]).toContain("fix-rule (rule): failed");
-    expect(fixes[0]).not.toContain("probe-rule");
-
-    const held = await runCloseoutGate({ ...gateInput(repo), maxFixAttempts: 0 });
+    const held = await runCloseoutGate(gateInput(repo));
     expect(held.handoff).toContain("fix-rule (rule): failed");
     expect(held.handoff).not.toContain("probe-rule");
     expect(held.ruleApprovals?.map((rule) => rule.id)).toEqual(["probe-rule"]);
@@ -235,28 +210,11 @@ describe("rule probes", () => {
     const repo = await candidateRepo(
       probe("console.error('removed field Task.title'); process.exit(1);"),
     );
-    const summaries: string[] = [];
-    const result = await runCloseoutGate({
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      pawsHome: repo.pawsHome,
-      reviewer: noReviewer(),
-      maxFixAttempts: 1,
-      fixer: {
-        async applyFix(request) {
-          summaries.push(request.summary);
-          return { ok: false, reason: "stop" };
-        },
-      },
-    });
+    const result = await runCloseoutGate(gateInput(repo));
 
     expect(result.outcome).not.toBe("accepted");
-    expect(summaries).toHaveLength(1);
-    expect(summaries[0]).toContain("probe-rule (rule): failed — probe exited 1; P1 finding");
-    expect(summaries[0]).toContain("removed field Task.title");
+    expect(result.handoff).toContain("probe-rule (rule): failed — probe exited 1; P1 finding");
+    expect(result.handoff).toContain("removed field Task.title");
   });
 
   test("a remote command runner without runProbe still gets the rule judged here", async () => {
@@ -294,28 +252,11 @@ describe("rule probes", () => {
     const repo = await candidateRepo(
       probe("throw new Error('could not parse src/a.ts at the candidate head');"),
     );
-    const summaries: string[] = [];
-    const result = await runCloseoutGate({
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      pawsHome: repo.pawsHome,
-      reviewer: noReviewer(),
-      commandRunner: remoteCommands(),
-      maxFixAttempts: 1,
-      fixer: {
-        async applyFix(request) {
-          summaries.push(request.summary);
-          return { ok: false, reason: "stop" };
-        },
-      },
-    });
+    const result = await runCloseoutGate({ ...gateInput(repo), commandRunner: remoteCommands() });
 
     expect(result.outcome).not.toBe("accepted");
-    expect(summaries[0]).toContain("probe-rule (rule): failed — probe exited 1");
-    expect(summaries[0]).toContain("could not parse src/a.ts at the candidate head");
+    expect(result.handoff).toContain("probe-rule (rule): failed — probe exited 1");
+    expect(result.handoff).toContain("could not parse src/a.ts at the candidate head");
   });
 
   test("a probe runner that fails blocks with its reason instead of leaving the rule missing", async () => {
@@ -479,12 +420,6 @@ function gateInput(repo: Repo) {
     candidate: candidate(),
     pawsHome: repo.pawsHome,
     reviewer: noReviewer(),
-    maxFixAttempts: 0,
-    fixer: {
-      async applyFix(): Promise<{ ok: false; reason: string }> {
-        throw new Error("fixer should not be called");
-      },
-    },
   };
 }
 

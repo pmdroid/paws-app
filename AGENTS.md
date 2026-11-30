@@ -36,7 +36,7 @@ Asynchronous lifecycle tests wait for a completion signal (a promise the code re
 | `src/agent-catalog`                                      | Agent and model catalog and registry                                  |
 | `src/agent-sessions`                                     | Stored agent session snapshots and their object storage               |
 | `src/auth`                                               | GitHub App credentials and hosted workspace authentication            |
-| `src/closeout`                                           | Verification gate, fix loop, reports and independent review           |
+| `src/closeout`                                           | Verification gate, reports and independent review                     |
 | `src/closeout-spec`                                      | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
 | `src/core`                                               | Domain types, states, pure transition() and execution policies        |

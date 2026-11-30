@@ -507,12 +507,6 @@ export async function approvalRules(repo: string, policyRoot?: string): Promise<
   return (loaded.policy.rules ?? []).filter((rule) => rule.onFail === "approve");
 }
 
-export async function policyFixBudget(repo: string, policyRoot?: string): Promise<number | null> {
-  const loaded = await loadOrigin(repo, policyRoot);
-  if (!loaded.ok) return null;
-  return loaded.policy.source === "none" ? 3 : (loaded.policy.retry?.fix_rounds_per_item ?? 3);
-}
-
 export async function mainFixBudget(repo: string, policyRoot?: string): Promise<number | null> {
   const retry = await mainRetry(repo, policyRoot);
   return retry === null ? null : (retry?.fix_rounds_per_item ?? 3);

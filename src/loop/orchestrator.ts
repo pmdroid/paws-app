@@ -5368,12 +5368,6 @@ export class Orchestrator {
           return reviewer.review(request);
         },
       },
-      maxFixAttempts: 0,
-      fixer: {
-        applyFix: async () => {
-          throw new Error("Closeout fixes must restart the item");
-        },
-      },
       recorder: {
         record: async (verdict) => {
           if (!deps.signal?.aborted) await this.postEvidence(item, verdict);

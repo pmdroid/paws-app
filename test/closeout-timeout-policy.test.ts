@@ -90,12 +90,6 @@ test("a saved command result from a looser trusted timeout is run again under th
             throw new Error("Unexpected review");
           },
         },
-        fixer: {
-          async applyFix() {
-            throw new Error("Unexpected fix");
-          },
-        },
-        maxFixAttempts: 0,
         pawsHome: join(root, name),
         ...(commandRunner ? { commandRunner } : {}),
       }).run({ taskId: name, worktree: source, baseSha: base, headSha: head, attempt: 1 });
@@ -163,8 +157,6 @@ test("a command the runner withheld behind a failed check is skipped, and the ga
     const verdict = await createCloseoutGate({
       candidate: { session: "candidate", model: "candidate-model", provider: "fixture" },
       reviewer: { review: () => Promise.reject(new Error("Unexpected review")) },
-      fixer: { applyFix: () => Promise.reject(new Error("Unexpected fix")) },
-      maxFixAttempts: 0,
       pawsHome: join(root, "paws"),
       commandRunner: {
         async runLogged(request: LoggedCommandRequest) {

@@ -17,7 +17,6 @@ export {
   ciMappings,
   fixAttemptLimit,
   fixesLeft,
-  policyFixBudget,
   mainFixBudget,
   mainNarrowAfterLines,
   mainRerun,
@@ -41,7 +40,6 @@ export type { FakeCloseoutGate } from "./fake";
 export { awaitsVisualReview, createCloseoutGate } from "./gate";
 export type { CloseoutDecision, CloseoutGate, CloseoutRunInput, CloseoutVerdict } from "./gate";
 export type { CloseoutGateOptions } from "./gate";
-export type { FixRunner } from "./fixer";
 export type { VerdictRecorder } from "./report";
 export { writeVerdictReport } from "./report";
 export type { CodexReviewer, ReviewRequest, ReviewResult } from "./reviewer";
@@ -98,7 +96,6 @@ export {
   reviewFindingLines,
   reviewFindingText,
 } from "./summary";
-export { MAX_FIX_ATTEMPTS } from "./types";
 export type {
   CandidateIdentity,
   DecisionDocument,
