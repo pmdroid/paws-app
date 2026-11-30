@@ -6,7 +6,13 @@ import { migratedHome, storeHomeLinearToken, tempHome, withHomeStore } from "./h
 import { copyMigratedPglite } from "./pglite";
 import { openPawsStore, type Db } from "../src/db";
 import { createLinearReconnect } from "../src/onboarding";
-import { createLinearAuth, openLinear, readStoredToken, writeStoredToken } from "../src/linear";
+import {
+  createLinearAuth,
+  linearNeedsReconnect,
+  openLinear,
+  readStoredToken,
+  writeStoredToken,
+} from "../src/linear";
 import { startPaws, type PawsProcess } from "../src/index";
 
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -158,7 +164,11 @@ test("reconnecting after a dead refresh job stores the new credential and Linear
   });
   await expect(failing.ensureFresh()).rejects.toThrow("Integration token refresh failed");
   await killRefreshJobs(db);
-  await expect(failing.ensureFresh()).rejects.toThrow("Integration refresh could not complete");
+  const refused = await failing.ensureFresh().then(
+    () => null,
+    (error: unknown) => error,
+  );
+  expect(linearNeedsReconnect(refused)).toBe(true);
 
   let authorized = false;
   const queries: string[] = [];

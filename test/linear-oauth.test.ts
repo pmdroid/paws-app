@@ -8,11 +8,15 @@ import {
   createLinearClient,
   exchangeLinearCode,
   importLinearTokenFile,
+  LinearHttpError,
   linearAuthorizeUrl,
+  linearNeedsReconnect,
   readStoredToken,
   writeStoredToken,
   type FetchLike,
 } from "../src/linear";
+import { isTransient } from "../src/core";
+import type { Db } from "../src/db";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -244,5 +248,175 @@ describe("linear token freshness", () => {
     expect(await second).toBe("access-2");
     expect(refreshes).toBe(1);
     expect(await auth.ensureFresh()).toBe("access-2");
+  });
+});
+
+describe("linear token refresh failures", () => {
+  async function refreshFailure(input: {
+    fetch: FetchLike;
+    db?: (db: Db) => Db;
+    refreshToken?: string | null;
+  }): Promise<unknown> {
+    const store = await tempStore();
+    const secretsDir = join(tempHome(), "secrets");
+    try {
+      await writeStoredToken(store.db, secretsDir, {
+        accessToken: "access-1",
+        refreshToken: input.refreshToken === undefined ? "refresh-1" : input.refreshToken,
+        expiresAtMs: 0,
+        scope: LINEAR_APP_SCOPES,
+        actor: LINEAR_ACTOR,
+      });
+      const auth = await createLinearAuth({
+        db: input.db?.(store.db) ?? store.db,
+        secretsDir,
+        clientId: "client-1",
+        clientSecret: "secret-1",
+        fetch: input.fetch,
+      });
+      const error = await auth.forceRefresh().then(
+        () => new Error("The refresh succeeded."),
+        (caught: unknown) => caught,
+      );
+      expect((await readStoredToken(store.db, secretsDir))?.refreshToken).toBe(
+        input.refreshToken === undefined ? "refresh-1" : input.refreshToken,
+      );
+      return error;
+    } finally {
+      await store.close();
+    }
+  }
+
+  function causes(error: unknown): unknown[] {
+    const chain: unknown[] = [];
+    for (let current = error; current instanceof Error; current = current.cause)
+      chain.push(current);
+    return chain;
+  }
+
+  test.each([500, 503, 429])(
+    "a token endpoint HTTP %i stays retryable with its cause",
+    async (status) => {
+      const error = await refreshFailure({
+        fetch: async () => new Response("unavailable", { status }),
+      });
+      expect(linearNeedsReconnect(error)).toBe(false);
+      expect(isTransient(error)).toBe(true);
+      expect(
+        causes(error).some((cause) => cause instanceof LinearHttpError && cause.status === status),
+      ).toBe(true);
+    },
+  );
+
+  test("a network failure at the token endpoint stays retryable with its cause", async () => {
+    const network = new TypeError("fetch failed");
+    const error = await refreshFailure({
+      fetch: async () => {
+        throw network;
+      },
+    });
+    expect(linearNeedsReconnect(error)).toBe(false);
+    expect(isTransient(error)).toBe(true);
+    expect(causes(error)).toContain(network);
+  });
+
+  test("a database error while publishing the rotated token stays retryable with its cause", async () => {
+    const lost = Object.assign(new Error("Connection terminated unexpectedly"), {
+      code: "ECONNRESET",
+    });
+    let rotated = false;
+    const error = await refreshFailure({
+      fetch: async () => {
+        rotated = true;
+        return Response.json({
+          access_token: "access-2",
+          refresh_token: "refresh-2",
+          expires_in: 3600,
+        });
+      },
+      db: (db) =>
+        new Proxy(db, {
+          get(target, key, receiver) {
+            const value: unknown = Reflect.get(target, key, receiver);
+            if (key !== "transaction" || typeof value !== "function") return value;
+            return (...args: unknown[]) => {
+              if (rotated) return Promise.reject(lost);
+              return Reflect.apply(value, target, args);
+            };
+          },
+        }),
+    });
+    expect(linearNeedsReconnect(error)).toBe(false);
+    expect(isTransient(error)).toBe(true);
+    expect(causes(error)).toContain(lost);
+  });
+
+  test.each([400, 401])(
+    "Linear refusing the grant with HTTP %i asks for a reconnect",
+    async (status) => {
+      const error = await refreshFailure({
+        fetch: async () => Response.json({ error: "invalid_grant" }, { status }),
+      });
+      expect(linearNeedsReconnect(error)).toBe(true);
+    },
+  );
+
+  test("a stored token without a refresh token asks for a reconnect without a request", async () => {
+    let requests = 0;
+    const error = await refreshFailure({
+      refreshToken: null,
+      fetch: async () => {
+        requests += 1;
+        throw new Error("No refresh request should run.");
+      },
+    });
+    expect(linearNeedsReconnect(error)).toBe(true);
+    expect(requests).toBe(0);
+  });
+
+  test("an authorization check that fails once Linear has rotated the token keeps the new refresh token stored and unused", async () => {
+    const store = await tempStore();
+    const secretsDir = join(tempHome(), "secrets");
+    let rotated = false;
+    let authorized = true;
+    const graphql: string[] = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      if (String(input).includes("/oauth/token")) {
+        rotated = true;
+        return Response.json({
+          access_token: "access-2",
+          refresh_token: "refresh-2",
+          expires_in: 3600,
+        });
+      }
+      graphql.push(new Headers(init?.headers).get("authorization") ?? "");
+      return Response.json({ data: { viewer: { id: "app-user" } } });
+    };
+    try {
+      const auth = await createLinearAuth({
+        db: store.db,
+        secretsDir,
+        clientId: "client-1",
+        clientSecret: "secret-1",
+        bootstrapAccessToken: "access-1",
+        bootstrapRefreshToken: "refresh-1",
+        isAuthorized: async () => authorized && !rotated,
+        fetch: fetchImpl,
+        now: () => 1_000,
+      });
+      await expect(auth.ensureFresh()).rejects.toThrow("Linear app access was revoked");
+      expect(await readStoredToken(store.db, secretsDir)).toMatchObject({
+        accessToken: "access-2",
+        refreshToken: "refresh-2",
+      });
+      const client = createLinearClient({ auth, fetch: fetchImpl });
+      await expect(client.query("query { viewer { id } }")).rejects.toThrow("revoked");
+      expect(graphql).toEqual([]);
+      authorized = false;
+      rotated = false;
+      await expect(auth.ensureFresh()).rejects.toThrow("revoked");
+    } finally {
+      await store.close();
+    }
   });
 });

@@ -2,10 +2,19 @@ import { expect, spyOn, test } from "bun:test";
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createLinearAuth, readStoredToken, writeStoredToken } from "../src/linear";
-import { claimNextJob, completeJob, listJobs, secretsNamedSteps, type Db } from "../src/db";
+import {
+  claimNextJob,
+  claimNextJobSteps,
+  completeJob,
+  listJobs,
+  rearmDeadJobSteps,
+  secretsNamedSteps,
+  type Db,
+} from "../src/db";
 import { refreshCredential } from "../src/credentials";
 import { tempHome } from "./helpers";
 import { pgliteServer, tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 async function initial(db: Db, home: string): Promise<string> {
   const secretsDir = join(home, "secrets");
@@ -22,6 +31,34 @@ async function initial(db: Db, home: string): Promise<string> {
 async function storedRefresh(db: Db, home: string): Promise<string | null | undefined> {
   return (await readStoredToken(db, join(home, "secrets")))?.refreshToken;
 }
+
+function exhaustRefreshJobs(db: Db) {
+  return db.run((q) =>
+    q.exec(q.orm.update(q.t.job).set({ status: "dead", lockedBy: null, lockedUntil: null })),
+  );
+}
+
+async function failOnce(db: Db, identity: string, stored: () => RotatingSynthetic) {
+  await expect(
+    refreshCredential({
+      db,
+      identity,
+      *read() {
+        yield* [];
+        return stored();
+      },
+      *write() {
+        yield* [];
+        throw new Error("A failed refresh must not write.");
+      },
+      async refresh() {
+        throw new Error("Linear's token endpoint is unavailable.");
+      },
+    }),
+  ).rejects.toThrow("Integration token refresh failed");
+}
+
+type RotatingSynthetic = { accessToken: string; refreshToken: string };
 
 function spawnRefresh(home: string, url: string, port: number, mode: string) {
   return Bun.spawn(
@@ -337,3 +374,84 @@ test("after one process refreshes, another process's next refresh uses the new t
     rmSync(replica, { recursive: true, force: true });
   }
 }, 20_000);
+
+test("a refresh job exhausted by an outage is retried by the next refresh", async () => {
+  const { db, close } = await tempStore();
+  let stored = { accessToken: "synthetic-access-old", refreshToken: "synthetic-refresh-old" };
+  const rotated = { accessToken: "synthetic-access-new", refreshToken: "synthetic-refresh-new" };
+  try {
+    await failOnce(db, "synthetic-outage", () => stored);
+    await exhaustRefreshJobs(db);
+    const value = await refreshCredential({
+      db,
+      identity: "synthetic-outage",
+      *read() {
+        yield* [];
+        return stored;
+      },
+      *write(_q, credential) {
+        yield* [];
+        stored = credential;
+      },
+      async refresh() {
+        return rotated;
+      },
+    });
+    expect(value).toEqual(rotated);
+    expect(stored).toEqual(rotated);
+    expect((await listJobs(db)).map((job) => job.status)).toEqual(["done"]);
+  } finally {
+    await close();
+  }
+});
+
+test("retrying an exhausted refresh job leaves a claim another worker took first", async () => {
+  const { db, close } = await tempStore();
+  let stored = { accessToken: "synthetic-access-old", refreshToken: "synthetic-refresh-old" };
+  const rotated = { accessToken: "synthetic-access-peer", refreshToken: "synthetic-refresh-peer" };
+  let reads = 0;
+  let refreshes = 0;
+  let peerCompleted: Promise<boolean> | undefined;
+  try {
+    await failOnce(db, "synthetic-peer-retry", () => stored);
+    await exhaustRefreshJobs(db);
+    const [dead] = await listJobs(db);
+    const value = await refreshCredential({
+      db,
+      identity: "synthetic-peer-retry",
+      *read(q) {
+        const snapshot = stored;
+        if (++reads === 3) {
+          expect(yield* rearmDeadJobSteps(q, dead!.id)).toBe(true);
+          const job = yield* claimNextJobSteps(q, {
+            workerId: "peer-refresh",
+            queues: [dead!.queue],
+          });
+          expect(job?.lockedBy).toStartWith("peer-refresh");
+          peerCompleted = (async () => {
+            await waitFor(
+              async () => (await listJobs(db))[0]?.lockedBy === job!.lockedBy && reads > 3,
+            );
+            stored = rotated;
+            return await completeJob(db, job!);
+          })();
+        }
+        return snapshot;
+      },
+      *write(_q, credential) {
+        yield* [];
+        stored = credential;
+      },
+      async refresh() {
+        refreshes += 1;
+        return { accessToken: "synthetic-access-own", refreshToken: "synthetic-refresh-own" };
+      },
+    });
+    expect(value).toEqual(rotated);
+    expect(await peerCompleted).toBe(true);
+    expect(refreshes).toBe(0);
+    expect((await listJobs(db)).map((job) => job.status)).toEqual(["done"]);
+  } finally {
+    await close();
+  }
+});

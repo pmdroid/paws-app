@@ -369,6 +369,26 @@ export async function reenqueueJob(
   return { id, pending };
 }
 
+/** Make a dead job claimable again. A row another worker has re-armed or claimed is left alone. */
+export function* rearmDeadJobSteps(q: Q, id: number, now = Date.now()) {
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(job)
+      .set({
+        status: "pending",
+        attempts: 0,
+        runAt: now,
+        lockedBy: null,
+        lockedUntil: null,
+        finishedAt: null,
+      })
+      .where(and(eq(job.id, id), eq(job.status, "dead")))
+      .returning({ id: job.id }),
+  );
+  return rows.length > 0;
+}
+
 export function* getJobSteps(q: Q, id: number) {
   const row = yield* q.one(q.orm.select().from(q.t.job).where(eq(q.t.job.id, id)));
   return row === undefined ? null : mapJob(q, row);
