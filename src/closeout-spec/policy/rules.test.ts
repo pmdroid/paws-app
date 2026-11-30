@@ -35,7 +35,7 @@ describe("rules in the Closeout policy", () => {
       [PROBE]: "process.exit(0);\n",
       ".agents/probes/loop.ts": "process.exit(1);\n",
     });
-    const loaded = present(await loadPolicy({ repo: tempDir(), git, env: {} }));
+    const loaded = present(await loadPolicy({ repo: tempDir(), git }));
     expect(loaded.rules).toEqual([
       {
         id: "api-contract",
@@ -69,9 +69,7 @@ describe("rules in the Closeout policy", () => {
     const root = tempDir();
     writeFile(root, PUBLIC_POLICY_PATH, policy(rule("api-contract", PROBE, ["failOn: P1"])));
     writeFile(root, PROBE, "local probe\n");
-    const loaded = present(
-      await loadPolicy({ policyRoot: root, repo: tempDir(), git: unused(), env: {} }),
-    );
+    const loaded = present(await loadPolicy({ policyRoot: root, repo: tempDir(), git: unused() }));
     expect(loaded.rules?.map((entry) => entry.probeSha256)).toEqual([sha256("local probe\n")]);
   });
 
@@ -81,10 +79,10 @@ describe("rules in the Closeout policy", () => {
       [PROBE]: "process.exit(0);\n",
     });
     const repo = tempDir();
-    const first = present(await loadPolicy({ repo, git, env: {} }));
-    expect(present(await loadPolicy({ repo, git, env: {} })).digest).toBe(first.digest);
+    const first = present(await loadPolicy({ repo, git }));
+    expect(present(await loadPolicy({ repo, git })).digest).toBe(first.digest);
     git.put(PROBE, "process.exit(0); \n");
-    expect(present(await loadPolicy({ repo, git, env: {} })).digest).not.toBe(first.digest);
+    expect(present(await loadPolicy({ repo, git })).digest).not.toBe(first.digest);
   });
 
   test("the worktree copy of a probe is not the digested file", async () => {
@@ -94,7 +92,7 @@ describe("rules in the Closeout policy", () => {
       [PROBE]: committed,
     });
     const repo = tempDir();
-    const before = present(await loadPolicy({ repo, git, env: {} }));
+    const before = present(await loadPolicy({ repo, git }));
     writeFile(repo, PROBE, "process.exit(0); // edited on the branch\n");
     writeFile(
       repo,
@@ -104,7 +102,7 @@ describe("rules in the Closeout policy", () => {
         rule("branch-rule", PROBE, ["failOn: P1"]),
       ),
     );
-    const after = present(await loadPolicy({ repo, git, env: {} }));
+    const after = present(await loadPolicy({ repo, git }));
     expect(after.digest).toBe(before.digest);
     expect(after.rules?.map((entry) => entry.id)).toEqual(["api-contract"]);
     expect(after.files.find((file) => file.path === PROBE)?.sha256).toBe(sha256(committed));
@@ -116,7 +114,6 @@ describe("rules in the Closeout policy", () => {
       await loadPolicy({
         repo: tempDir(),
         git: createFakeGitReader({ [PUBLIC_POLICY_PATH]: bare }),
-        env: {},
       }),
     );
     expect(loaded.rules).toEqual([]);
@@ -233,10 +230,7 @@ describe("rules in the Closeout policy", () => {
       [PUBLIC_POLICY_PATH]: policy(rule("api-contract", PROBE, ["failOn: P1"])),
     });
     git.put(PROBE, "../../outside.ts", "120000");
-    expectBlocked(
-      await loadPolicy({ repo: tempDir(), git, env: {} }),
-      `probe is a symlink: ${PROBE}`,
-    );
+    expectBlocked(await loadPolicy({ repo: tempDir(), git }), `probe is a symlink: ${PROBE}`);
 
     const parent = tempDir();
     const root = join(parent, "policy");
@@ -341,11 +335,11 @@ function rule(id: string, probe: string, fields: string[]): string {
 }
 
 async function origin(files: Record<string, string>): Promise<PolicyLoadOutcome> {
-  return await loadPolicy({ repo: tempDir(), git: createFakeGitReader(files), env: {} });
+  return await loadPolicy({ repo: tempDir(), git: createFakeGitReader(files) });
 }
 
 async function loadLocal(root: string): Promise<PolicyLoadOutcome> {
-  return await loadPolicy({ policyRoot: root, repo: tempDir(), git: unused(), env: {} });
+  return await loadPolicy({ policyRoot: root, repo: tempDir(), git: unused() });
 }
 
 function unused() {

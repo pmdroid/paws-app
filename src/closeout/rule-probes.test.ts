@@ -242,7 +242,6 @@ describe("rule probes", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: noReviewer(),
       maxFixAttempts: 1,
@@ -302,7 +301,6 @@ describe("rule probes", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: noReviewer(),
       commandRunner: remoteCommands(),
@@ -366,7 +364,7 @@ describe("rule probes", () => {
     const repo = await candidateRepo(probe("process.exit(0);"));
     await writeFile(path.join(repo.dir, "src/a.ts"), "uncommitted\n");
     const session = createCloseoutSession(repo.dir, {
-      policy: async () => trustedPolicyFiles(repo.dir, repo.home),
+      policy: async () => trustedPolicyFiles(repo.dir),
     });
     const report = JSON.parse(await session.report({ probes: true })) as {
       rules: { id: string; result?: { exitCode: number; dirty: boolean } }[];
@@ -427,7 +425,7 @@ describe("rule probes", () => {
       [PROBE]: "console.log('candidate bytes'); process.exit(0);\n",
     });
     const session = createCloseoutSession(repo.dir, {
-      policy: async () => trustedPolicyFiles(repo.dir, repo.home),
+      policy: async () => trustedPolicyFiles(repo.dir),
     });
     const report = await session.report({ probes: true });
     const rule = policyRule(sha256(policyProbe));
@@ -479,7 +477,6 @@ function gateInput(repo: Repo) {
     base: repo.base,
     head: repo.head,
     candidate: candidate(),
-    home: repo.home,
     pawsHome: repo.pawsHome,
     reviewer: noReviewer(),
     maxFixAttempts: 0,
@@ -523,7 +520,6 @@ type Repo = {
   dir: string;
   base: string;
   head: string;
-  home: string;
   pawsHome: string;
 };
 
@@ -548,7 +544,6 @@ function evaluateRepo(
     base: repo.base,
     head: repo.head,
     candidate: candidate(),
-    home: repo.home,
     pawsHome: repo.pawsHome,
     reviewer: noReviewer(),
     ...(progress ? { progress } : {}),
@@ -568,9 +563,7 @@ async function candidateRepo(
   roots.push(root);
   const bare = path.join(root, "origin.git");
   const dir = path.join(root, "repo");
-  const home = path.join(root, "home");
   const pawsHome = path.join(root, "paws");
-  await mkdir(home);
   await mkdir(pawsHome);
   await exec("git", ["init", "--bare", "-b", "main", bare]);
   await exec("git", ["clone", bare, dir]);
@@ -592,5 +585,5 @@ async function candidateRepo(
   await write({ "src/a.ts": "b\n", ...candidateFiles });
   await exec("git", ["-C", dir, "commit", "-qm", "candidate"]);
   const head = (await exec("git", ["-C", dir, "rev-parse", "HEAD"])).stdout.trim();
-  return { root, dir, base, head, home, pawsHome };
+  return { root, dir, base, head, pawsHome };
 }

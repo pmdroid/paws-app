@@ -29,8 +29,6 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
   const repo = join(root, "repo");
   const origin = join(root, "origin.git");
   const evidenceDir = join(root, "evidence");
-  const home = join(root, "home");
-  mkdirSync(home);
   const git = (...args: string[]) =>
     execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   git("init", "--bare", "-b", "main", origin);
@@ -71,7 +69,6 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
     base,
     head,
     evidenceDir,
-    home,
     task: "stable-task",
     candidate,
     gate: "beforePR" as const,
@@ -79,7 +76,6 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
   return {
     root,
     repo,
-    home,
     policy,
     input,
     get calls() {
@@ -113,7 +109,7 @@ test("review caps validate through the origin loader and participate in the draf
   for (const cap of [0, 100001, 2, 3.5, null, "12"]) {
     const fx = fixture(cap);
     try {
-      expect((await validate(fx.repo, fx.home)).ok).toBe(false);
+      expect((await validate(fx.repo)).ok).toBe(false);
     } finally {
       fx.close();
     }
@@ -121,21 +117,21 @@ test("review caps validate through the origin loader and participate in the draf
   for (const cap of [3, 100000]) {
     const fx = fixture(cap);
     try {
-      expect((await validate(fx.repo, fx.home)).ok).toBe(true);
+      expect((await validate(fx.repo)).ok).toBe(true);
     } finally {
       fx.close();
     }
   }
   const fx = fixture();
   try {
-    const active = await validate(fx.repo, fx.home);
+    const active = await validate(fx.repo);
     expect(active.ok).toBe(true);
     const before = digest(fx.repo);
     fx.policy.retry.maxFailedReviewAttempts = 13;
     writeFileSync(join(fx.repo, ".agents/closeout.yaml"), JSON.stringify(fx.policy));
     expect(digest(fx.repo)).not.toEqual(before);
-    expect(await validate(fx.repo, fx.home)).toEqual(active);
-    expect(await policyFixBudget(fx.repo, fx.home)).toBe(3);
+    expect(await validate(fx.repo)).toEqual(active);
+    expect(await policyFixBudget(fx.repo)).toBe(3);
   } finally {
     fx.close();
   }
@@ -309,7 +305,7 @@ test("commands and setup retain the ordinary limit with progress-aware reviews",
 test("policies without retry default to three failed review attempts", async () => {
   const fx = fixture(12, "task", { retry: undefined });
   try {
-    expect(await policyFixBudget(fx.repo, fx.home)).toBe(3);
+    expect(await policyFixBudget(fx.repo)).toBe(3);
     for (let round = 0; round < 3; round += 1) {
       expect((await fx.review([finding("src/same.ts")])).ok).toBe(true);
       expect((await decision(fx.input())).items[0]?.state).toBe(

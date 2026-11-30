@@ -49,7 +49,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         policyRoot: root,
         reviewer: throwingReviewer(),
@@ -107,14 +106,13 @@ describe("closeout gate", () => {
         new Uint8Array([137, 80, 78, 71, 255]),
       );
       await exec("git", ["-C", repo.dir, "remote", "remove", "origin"]);
-      expect(await reviewRequirements(repo.dir, repo.home, root)).toMatchObject({
+      expect(await reviewRequirements(repo.dir, root)).toMatchObject({
         ok: true,
         items: [{ id: "review" }],
       });
       let reviews = 0;
       const gate = createCloseoutGate({
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         policyRoot: root,
         reviewer: {
@@ -182,7 +180,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
       };
@@ -203,7 +200,7 @@ describe("closeout gate", () => {
     });
     try {
       await writeFile(path.join(repo.dir, ".agents/closeout.yaml"), policy([]));
-      expect(await reviewRequirements(repo.dir, repo.home)).toEqual({
+      expect(await reviewRequirements(repo.dir)).toEqual({
         ok: true,
         items: [
           {
@@ -223,7 +220,7 @@ describe("closeout gate", () => {
   test("preflight fails closed when the trusted policy cannot load", async () => {
     const repo = await originRepo({ ".agents/closeout.yaml": "specVersion: invalid\n" });
     try {
-      expect((await reviewRequirements(repo.dir, repo.home)).ok).toBe(false);
+      expect((await reviewRequirements(repo.dir)).ok).toBe(false);
     } finally {
       await repo.cleanup();
     }
@@ -235,7 +232,6 @@ describe("closeout gate", () => {
       const pathId = "PAS-367-01M5NDWPQZ0JQ91E1MFMVEY6EP";
       const gate = createCloseoutGate({
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
         fixer: committingFixer(repo.dir, []),
@@ -278,7 +274,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
         fixer: committingFixer(repo.dir, fixes, "ok.txt", "ok\n"),
@@ -319,7 +314,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: {
@@ -350,7 +344,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: {
@@ -380,7 +373,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: {
@@ -407,7 +399,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: {
@@ -435,7 +426,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: committingFixer(repo.dir, fixes, "note.txt", "still failing\n"),
@@ -468,7 +458,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: {
@@ -503,7 +492,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: {
         async review(request) {
@@ -546,7 +534,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         progress: {
           async begin() {},
@@ -593,7 +580,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -652,7 +638,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -699,7 +684,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         progress: {
           async begin() {},
@@ -752,7 +736,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewRetryDelaysMs: [0, 0, 0],
         reviewer: {
@@ -788,7 +771,6 @@ describe("closeout gate", () => {
         base: repo.head,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -833,7 +815,6 @@ describe("closeout gate", () => {
           base: repo.base,
           head: repo.head,
           candidate: candidate(),
-          home: repo.home,
           pawsHome: repo.pawsHome,
           reviewRetryDelaysMs: [0, 0, 0],
           reviewer: {
@@ -872,7 +853,6 @@ describe("closeout gate", () => {
         taskId: TASK,
         base: repo.base,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -956,7 +936,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -1013,7 +992,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -1028,7 +1006,6 @@ describe("closeout gate", () => {
                     task: TASK,
                     itemId: "review",
                     candidate: candidate(),
-                    home: repo.home,
                     evidenceDir: path.join(repo.pawsHome, "closeout/evidence", TASK),
                     reviewer: {
                       async review() {
@@ -1072,7 +1049,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: {
@@ -1099,7 +1075,6 @@ describe("closeout gate", () => {
         taskId: TASK,
         base: repo.base,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
         fixer: committingFixer(repo.dir, fixes),
@@ -1142,7 +1117,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
       };
@@ -1209,7 +1183,6 @@ describe("closeout gate", () => {
         taskId: TASK,
         base: repo.base,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
         fixer: committingFixer(repo.dir, fixes),
@@ -1244,7 +1217,6 @@ describe("closeout gate", () => {
           taskId: TASK,
           base: repo.base,
           candidate: candidate(),
-          home: repo.home,
           pawsHome: repo.pawsHome,
           reviewer: throwingReviewer(),
           fixer: committingFixer(repo.dir, fixes),
@@ -1305,7 +1277,6 @@ describe("closeout gate", () => {
           taskId: TASK,
           base: repo.base,
           candidate: candidate(),
-          home: repo.home,
           pawsHome: repo.pawsHome,
           reviewer: throwingReviewer(),
           fixer: {
@@ -1340,7 +1311,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
       };
@@ -1377,7 +1347,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: {
         async review() {
@@ -1408,7 +1377,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: {
@@ -1423,7 +1391,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: {
@@ -1448,7 +1415,6 @@ describe("closeout gate", () => {
       base: repo.base,
       head: repo.head,
       candidate: candidate(),
-      home: repo.home,
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       fixer: {
@@ -1478,7 +1444,6 @@ describe("closeout gate", () => {
           base: repo.base,
           head: repo.head,
           candidate: candidate(),
-          home: repo.home,
           pawsHome: repo.pawsHome,
           reviewer: {
             async review(request) {
@@ -1512,7 +1477,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
       });
@@ -1544,7 +1508,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: {
           async review() {
@@ -1595,7 +1558,6 @@ describe("closeout gate", () => {
           base: repo.base,
           head,
           candidate: candidate(),
-          home: repo.home,
           pawsHome: repo.pawsHome,
           progress: {
             async begin() {},
@@ -1645,7 +1607,6 @@ describe("closeout gate", () => {
       candidate: candidate(),
       reviewer: throwingReviewer(),
       fixer: committingFixer(repo.dir, []),
-      home: repo.home,
       pawsHome: repo.pawsHome,
     });
     const verdict = await gate.run({
@@ -1710,7 +1671,6 @@ describe("closeout gate", () => {
         base: repo.base,
         head: repo.head,
         candidate: candidate(),
-        home: repo.home,
         pawsHome: repo.pawsHome,
         reviewer: throwingReviewer(),
         fixer: committingFixer(repo.dir, []),
@@ -1832,16 +1792,13 @@ async function originRepo(files: Record<string, string>): Promise<{
   dir: string;
   base: string;
   head: string;
-  home: string;
   pawsHome: string;
   cleanup: () => Promise<void>;
 }> {
   const root = await mkdtemp(path.join(tmpdir(), "paws-closeout-"));
   const bare = path.join(root, "origin.git");
   const dir = path.join(root, "repo");
-  const home = path.join(root, "home");
   const pawsHome = path.join(root, "paws");
-  await mkdir(home);
   await mkdir(pawsHome);
   await exec("git", ["init", "--bare", "-b", "main", bare]);
   await exec("git", ["clone", bare, dir]);
@@ -1865,7 +1822,6 @@ async function originRepo(files: Record<string, string>): Promise<{
     dir,
     base,
     head: stdout.trim(),
-    home,
     pawsHome,
     cleanup: () => rm(root, { recursive: true, force: true }),
   };

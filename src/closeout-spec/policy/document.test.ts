@@ -80,7 +80,7 @@ describe("policy keys a parser does not know", () => {
         ),
       );
       for (let run = 0; run < 3; run++) {
-        const loaded = await loadPolicy({ repo: "/nonexistent", git, env: {} });
+        const loaded = await loadPolicy({ repo: "/nonexistent", git });
         expect(loaded.ok && loaded.warnings.map((warning) => warning.code)).toEqual([
           "unknown-policy-keys",
         ]);

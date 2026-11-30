@@ -49,7 +49,6 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
       taskId: "PAS-876-task",
       base: repo.base,
       candidate: { session: "impl", model: "claude", provider: "anthropic" },
-      home: repo.home,
       pawsHome: repo.pawsHome,
       maxFixAttempts: 0,
       reviewer: {
@@ -148,10 +147,8 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
 
 async function seed(root: string, policy = POLICY) {
   const dir = path.join(root, "repo");
-  const home = path.join(root, "home");
   const pawsHome = path.join(root, "paws");
-  await mkdir(home, { recursive: true });
-  await mkdir(pawsHome);
+  await mkdir(pawsHome, { recursive: true });
   await exec("git", ["init", "--bare", "-b", "main", path.join(root, "origin.git")]);
   await exec("git", ["clone", path.join(root, "origin.git"), dir]);
   await mkdir(path.join(dir, ".agents/skills/review"), { recursive: true });
@@ -161,7 +158,7 @@ async function seed(root: string, policy = POLICY) {
   await exec("git", ["-C", dir, "push", "origin", "HEAD:main"]);
   await writeFile(path.join(dir, "change.txt"), "change\n");
   await commit(dir, "change");
-  return { dir, home, pawsHome, base };
+  return { dir, pawsHome, base };
 }
 
 async function recordsAt(

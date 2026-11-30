@@ -140,7 +140,6 @@ describe("closeout conformance", () => {
         "Review the candidate revision.\n",
       );
       const sha = publishFixture(repo);
-      const home = emptyHome(repo);
       const candidate = { session: "implementer", model: "model-a", provider: "codex" };
       const pawsHome = join(temp, "paws");
       mkdirSync(pawsHome);
@@ -151,7 +150,6 @@ describe("closeout conformance", () => {
         gate: "beforePR",
         task: "task-one",
         candidate,
-        home,
         pawsHome,
       });
       expect(ran.decision).toBe("blocked");
@@ -167,7 +165,6 @@ describe("closeout conformance", () => {
         task: "task-one",
         itemId: "adversarial-review",
         candidate,
-        home,
         reviewer: {
           async review() {
             return {
@@ -187,7 +184,6 @@ describe("closeout conformance", () => {
         gate: "beforePR",
         task: "task-one",
         candidate,
-        home,
       });
       expect(decided.decision).toBe("accepted");
       expect(decided.items.find((item) => item.id === "adversarial-review")?.state).toBe("passed");
@@ -235,7 +231,7 @@ async function runCase(name: string): Promise<void> {
 }
 
 async function checkValidate(name: string, expectFile: ExpectFile, repo: string): Promise<void> {
-  const result = await validate(repo, emptyHome(repo));
+  const result = await validate(repo);
   if (result.ok !== expectFile.ok) {
     const message = result.ok ? "validation succeeded" : result.message;
     throw new Error(`${name}: ${message}`);
@@ -269,7 +265,7 @@ async function checkDecision(
   repo: string,
   sha: string,
 ): Promise<void> {
-  const loaded = await validate(repo, emptyHome(repo));
+  const loaded = await validate(repo);
   if (!loaded.ok || loaded.digest === null) {
     throw new Error(`${name}: policy did not load${loaded.ok ? "" : `: ${loaded.message}`}`);
   }
@@ -282,7 +278,6 @@ async function checkDecision(
     head,
     gate: "beforePR",
     candidate: candidateOf(expectFile),
-    home: emptyHome(repo),
     trust: { trustReference: true },
   });
   if (expectFile.decision === undefined) throw new Error(`${name}: missing decision`);
@@ -380,7 +375,7 @@ async function crossCheck(bin: string, name: string): Promise<void> {
     copyFixture(name, repo);
     const sha = publishFixture(repo);
     if (expectFile.check === "validate") {
-      const ours = await validate(repo, home);
+      const ours = await validate(repo);
       const ran = reference(bin, repo, home, ["validate", "--json"]);
       const body = json(ran.stdout);
       if (ours.ok) {
@@ -407,7 +402,7 @@ async function crossCheck(bin: string, name: string): Promise<void> {
       if (before.ok && after.ok) expect(after.digest).not.toBe(before.digest);
       return;
     }
-    const loaded = await validate(repo, home);
+    const loaded = await validate(repo);
     if (!loaded.ok || loaded.digest === null) throw new Error(`${name}: policy did not load`);
     writeEvidence(repo, expectFile.records ?? [], sha, sha, loaded.digest);
     const candidate = candidateOf(expectFile);
@@ -423,7 +418,6 @@ async function crossCheck(bin: string, name: string): Promise<void> {
       head: sha,
       gate: "beforePR",
       candidate,
-      home,
       trust: { trustReference: true },
     });
     expect(body.decision).toBe(ours.decision);
@@ -518,12 +512,6 @@ function git(repo: string, args: string[]): string {
     throw new Error(`${args.join(" ")}\n${result.stdout ?? ""}${result.stderr ?? ""}`);
   }
   return result.stdout ?? "";
-}
-
-function emptyHome(repo: string): string {
-  const home = join(dirname(repo), "home");
-  mkdirSync(home, { recursive: true });
-  return home;
 }
 
 function readExpect(name: string): ExpectFile {

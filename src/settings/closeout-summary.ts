@@ -90,7 +90,7 @@ async function summarize(
   const key = JSON.stringify([path, main.ok ? main.commit : null, policyRoot ?? null]);
   const cached = cache.get(key);
   if (cached && now >= cached.readAt && now - cached.readAt < CACHE_MS) return cached;
-  const summary = await policySummary(path, undefined, policyRoot);
+  const summary = await policySummary(path, policyRoot);
   const entry: SummaryEntry = summary.ok
     ? {
         repository,
