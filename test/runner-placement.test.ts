@@ -472,6 +472,13 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
     await vm("item", placed.owner, "pool-two");
     expect(await placed.ids({ onRejected })).toEqual(["pool-two"]);
     expect(rejected).toContain("own: the item runs only in its own issue VM");
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.issueVm)
+        .set({ state: "failed", deletedAt: Date.now() })
+        .where(eq(q.t.issueVm.itemId, "item")),
+    );
+    expect(await placed.ids()).toEqual(["own", "second", "pool-two"]);
   } finally {
     await placed.close();
   }

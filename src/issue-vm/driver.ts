@@ -50,6 +50,15 @@ export function createProviderIssueVmDriver(
     async delete(id) {
       await vms.remove(issueVmName(id));
     },
+    async present(id) {
+      return options.getVm(issueVmName(id)).then(
+        () => true,
+        (error: unknown) => {
+          if (isProvisioningError(error) && error.code === "missing") return false;
+          throw error;
+        },
+      );
+    },
     async reconcile(id): Promise<IssueVmFound> {
       const name = issueVmName(id);
       const vm = await options.getVm(name).catch((error: unknown) => {
