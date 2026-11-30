@@ -79,6 +79,7 @@ try {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
     await expect(page.locator("#merge-settings-form")).toContainText("Used by every project.");
+    await expect(page.locator("#default-order")).toBeVisible();
     for (const gone of ["Workspace default", "Projects", "Issue rules"])
       await expect(page.getByRole("heading", { name: gone, exact: true })).toHaveCount(0);
     await expect(page.locator('#default-order option[value="github-queue"]')).toHaveCount(1);
@@ -100,7 +101,7 @@ try {
       "A Closeout re-check starts with a fresh retry budget.",
     );
 
-    await expect(page.getByRole("heading", { name: "Ignored PR comments" })).toBeVisible();
+    await page.locator("#merge-ignored-comments-group > summary").click();
     await expect(page.locator("#ignore-bots-0")).toHaveValue(/codecov\[bot\]/);
     await page.locator("#ignore-bots-0").fill("codecov[bot]\nnot a login");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -135,6 +136,7 @@ try {
     githubQueues = [];
     await page.reload();
     await expect(page.locator("#merge-settings-form")).toContainText("Used by every project.");
+    await expect(page.locator("#default-order")).toBeVisible();
     await expect(page.locator('#default-order option[value="github-queue"]')).toHaveCount(0);
     await page.evaluate(() => scrollTo(0, 0));
     await page.screenshot({
