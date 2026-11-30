@@ -159,7 +159,7 @@ export async function startRunnerListener(options: {
       logDetail = options.takeLogDetail?.(result) ?? "";
       response.writeHead(result.status, Object.fromEntries(result.headers));
       if (reader) {
-        let next: Promise<ReadableStreamReadResult<Uint8Array>> | null = reader.read();
+        let next: ReturnType<typeof reader.read> | null = reader.read();
         let batch: Uint8Array[] = [];
         while (true) {
           abort.signal.throwIfAborted();
