@@ -100,10 +100,22 @@ async function plan(context: TestContext): Promise<TestPlan> {
   const paths = [
     ...new Set(changes.flatMap((change) => [change.oldPath ?? change.path, change.path])),
   ];
-  const moduleFile = paths.find((path) => MODULE_FILES.has(posix.basename(path)));
+  const prefix = context.item.dir ?? "";
+  const local = paths.filter((path) => inside(prefix, path));
+  const moduleFile = local.find((path) => MODULE_FILES.has(posix.basename(path)));
   if (moduleFile !== undefined) return full(context, `${moduleFile} changed`);
   const fullOn = paths.find((path) => select.full_on?.some((pattern) => pathsMatch(pattern, path)));
   if (fullOn !== undefined) return full(context, `${fullOn} matches full_on`);
+  const always = (select.always ?? []).map((entry) => alwaysArg(prefix, entry));
+  if (prefix !== "" && local.length === 0) {
+    const reasons = [`no change is inside ${prefix}`];
+    if (always.length > 0) return invocation(context, always, reasons);
+    return {
+      selection: { mode: "selected", targets: [], reasons },
+      invocations: [{ cwd: context.dir, argv: ["true"] }],
+      report: { kind: "none" },
+    };
+  }
   for (const change of changes) {
     const reads = [
       ...(change.status.startsWith("A")
@@ -112,7 +124,7 @@ async function plan(context: TestContext): Promise<TestPlan> {
       ...(change.status.startsWith("D")
         ? []
         : [{ path: change.path, at: "head", read: context.readAtHead }]),
-    ];
+    ].filter(({ path }) => inside(prefix, path));
     for (const { path, at, read } of reads) {
       const text = await read(path);
       if (text === undefined) return full(context, `could not read ${path} at ${at}`);
@@ -120,12 +132,12 @@ async function plan(context: TestContext): Promise<TestPlan> {
       if (GO_GENERATE.test(text)) return full(context, `${path} has a //go:generate directive`);
     }
   }
-  const head = await listGraph(context, context.cwd, "head");
+  const head = await listGraph(context, context.dir, "head");
   if (typeof head === "string") return full(context, head);
   const base = await atBase(context);
   if (typeof base === "string") return full(context, base);
   const changed = new Set<string>();
-  for (const path of paths) {
+  for (const path of local) {
     const owners = [...ownersOf(head, path), ...ownersOf(base, path)];
     if (owners.length === 0) return full(context, `no package owns ${path}`);
     for (const owner of owners) changed.add(owner);
@@ -136,8 +148,11 @@ async function plan(context: TestContext): Promise<TestPlan> {
       if ([...changed].some((name) => deps.has(name))) selected.add(pkg);
     }
   }
-  const targets = [...selected].filter((pkg) => head.packages.has(pkg)).sort();
-  const always = select.always ?? [];
+  const dirs = new Map(head.dirs.map(([dir, pkg]) => [pkg, dir]));
+  const targets = [...selected]
+    .filter((pkg) => head.packages.has(pkg))
+    .sort()
+    .map((pkg) => (prefix === "" ? pkg : packageArg(posix.relative(prefix, dirs.get(pkg) ?? ""))));
   if (targets.length === 0 && always.length === 0) {
     return full(context, "no package is affected and always is empty");
   }
@@ -158,7 +173,7 @@ async function atBase(context: TestContext): Promise<Graph | string> {
   );
   if (!added.ok) return `could not check out base ${context.base}`;
   try {
-    return await listGraph(context, dir, "base");
+    return await listGraph(context, join(dir, context.item.dir ?? ""), "base");
   } finally {
     await git(context.cwd, [...hooksOff, "worktree", "remove", "--force", dir], context.env);
   }
@@ -181,10 +196,10 @@ async function listGraph(context: TestContext, dir: string, at: string): Promise
     const why = listed.stderr.trim().split("\n")[0] ?? "";
     return `go list failed at ${at}${why ? `: ${why}` : ""}`;
   }
-  return graphOf(listed.stdout, realpathSync(dir));
+  return graphOf(listed.stdout, realpathSync(dir), context.item.dir ?? "");
 }
 
-export function graphOf(text: string, root: string): Graph {
+export function graphOf(text: string, root: string, prefix = ""): Graph {
   const graph: Graph = { packages: new Set(), owners: new Map(), dirs: [], tests: [] };
   const listed = text
     .split(/^\}$/m)
@@ -198,8 +213,9 @@ export function graphOf(text: string, root: string): Graph {
       continue;
     }
     if (pkg.Dir === undefined) continue;
-    const dir = relative(root, pkg.Dir).split(sep).join("/");
-    if (dir === ".." || dir.startsWith("../")) continue;
+    const rel = relative(root, pkg.Dir).split(sep).join("/");
+    if (rel === ".." || rel.startsWith("../")) continue;
+    const dir = [prefix, rel].filter(Boolean).join("/");
     graph.packages.add(pkg.ImportPath);
     graph.dirs.push([dir, pkg.ImportPath]);
     graph.tests.push([pkg.ImportPath, depsOf(pkg)]);
@@ -218,6 +234,19 @@ export function graphOf(text: string, root: string): Graph {
   return graph;
 }
 
+function inside(prefix: string, path: string): boolean {
+  return prefix === "" || path === prefix || path.startsWith(`${prefix}/`);
+}
+
+function alwaysArg(prefix: string, entry: string): string {
+  const path = entry.replace(/^\.\//, "");
+  return prefix !== "" && inside(prefix, path) ? packageArg(posix.relative(prefix, path)) : entry;
+}
+
+function packageArg(dir: string): string {
+  return dir === "" ? "." : `./${dir}`;
+}
+
 function depsOf(pkg: GoPackage): Set<string> {
   return new Set((pkg.Deps ?? []).map((dep) => dep.split(" ")[0] ?? dep));
 }
@@ -229,4 +258,8 @@ function ownersOf(graph: Graph, path: string): string[] {
   return [...(graph.owners.get(path) ?? []), ...testdata];
 }
 
-export const goTestAdapter: TestAdapter = { plan, full: (context) => full(context) };
+export const goTestAdapter: TestAdapter = {
+  plan,
+  full: (context) => full(context),
+  plansInDir: true,
+};
