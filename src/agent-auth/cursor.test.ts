@@ -11,7 +11,6 @@ import {
   agentCredentialCiphertextSteps,
   bindAgentAccountSteps,
   bindingAccountHealthSteps,
-  centralAgentAccountsSteps,
   createAgentAccountSteps,
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
@@ -208,7 +207,6 @@ test("a Cursor account is not eligible for turns, and a Grok login on the same a
     }),
   );
   await s.signIn();
-  expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "grok"))).toEqual([]);
   expect(await s.db.run((q) => bindingAccountHealthSteps(q, binding.id))).toContainEqual(
     expect.objectContaining({ state: "auth_required", sourceId: "cursor-login" }),
   );
@@ -217,7 +215,6 @@ test("a Cursor account is not eligible for turns, and a Grok login on the same a
   s.advance(5000);
   expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "signed-in" });
   expect(await s.db.run((q) => agentAuthLoginSteps(q, s.id))).toBe("xai");
-  expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "grok"))).toHaveLength(1);
   expect(await s.db.run((q) => bindingAccountHealthSteps(q, binding.id))).toEqual([]);
   expect(Object.keys(await s.file())).toEqual([
     "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828",

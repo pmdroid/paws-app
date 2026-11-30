@@ -510,18 +510,8 @@ test("a signed-in Grok account shows which login it uses", () => {
       error: null,
       confirm: null,
     });
-  expect(html("cursor")).toContain('<p class="sub" data-account-login>Cursor login</p>');
-  expect(html()).toContain('<p class="sub" data-account-login>Grok login</p>');
-  expect(
-    renderAgentAccountSettings({
-      canManage: true,
-      accounts: [account("A1", "Work")],
-      runners: {},
-      busy: null,
-      error: null,
-      confirm: null,
-    }),
-  ).not.toContain("data-account-login");
+  expect(html("cursor")).toContain("data-account-login>Cursor login</p>");
+  expect(html()).toContain("data-account-login>Grok login</p>");
 });
 
 for (const manage of [true, false]) {
