@@ -139,14 +139,6 @@ export function* ownerGoneSteps(q: Q, self: string, now: number) {
   return (owner: string) => owner !== self && !live.has(owner);
 }
 
-export async function ownerGone(
-  store: Db,
-  self: string,
-  now: number,
-): Promise<(owner: string) => boolean> {
-  return store.run((q) => ownerGoneSteps(q, self, now));
-}
-
 function processRuns(pid: number): boolean {
   if (pid === process.pid) return false;
   try {
@@ -160,12 +152,4 @@ function processRuns(pid: number): boolean {
 export function* jobInstanceElsewhereSteps(q: Q, selfId: string | undefined, now: number) {
   const live = yield* liveInstancesSteps(q, now);
   return live.some((entry) => entry.id !== selfId && roleRunsJobs(entry.role));
-}
-
-export async function jobInstanceElsewhere(
-  store: Db,
-  selfId: string | undefined,
-  now: number,
-): Promise<boolean> {
-  return store.run((q) => jobInstanceElsewhereSteps(q, selfId, now));
 }
