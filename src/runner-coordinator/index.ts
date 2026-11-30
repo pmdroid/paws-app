@@ -296,11 +296,17 @@ export async function openRunnerCoordinator(options: {
     });
   }, 1000);
   timer.unref();
+  let modelPass: Promise<void> | undefined;
   const refreshModels = () => {
-    models.refresh().catch((error: unknown) => {
-      journalCaught(error, "runner-coordinator.openRunnerCoordinator.refresh", null);
-      options.onError(error);
-    });
+    modelPass ??= models
+      .refresh()
+      .catch((error: unknown) => {
+        journalCaught(error, "runner-coordinator.openRunnerCoordinator.refresh", null);
+        options.onError(error);
+      })
+      .finally(() => {
+        modelPass = undefined;
+      });
   };
   const modelTimer = options.discoverModels ? setInterval(refreshModels, 15_000) : undefined;
   modelTimer?.unref();
