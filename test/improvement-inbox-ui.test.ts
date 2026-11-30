@@ -5,6 +5,7 @@ import {
   createRetro,
   insertQueuedItem,
   listImprovementDeliveries,
+  recordImprovementProposal,
   retroArtifact,
   type Db,
 } from "../src/db";
@@ -48,13 +49,13 @@ const { matchRoute, retroRedirect, routePath } = (await client(
 };
 import {
   ALL,
+  B,
   END,
   ONLY_A,
   START,
   accept,
   insertMergeFact,
   insertPullRequest,
-  seedDaily,
   updateWorkItem,
   worldPg,
   type Json,
@@ -150,7 +151,6 @@ async function harness() {
   };
   const w = await worldPg({ linear, startSession, dashboardUrl: "https://paws.test/" });
   stores.push(w.close);
-  await seedDaily(w.db);
   const retros = createRetroReviewHttp({ store: w.db, artifactRoot: w.root, now: w.now });
   const seen: { method: string; path: string }[] = [];
   const holds: { path: string; release: () => void }[] = [];
@@ -322,14 +322,13 @@ describe("improvement inbox contract", () => {
 });
 
 describe("improvement inbox", () => {
-  test("lists both sources once each, with filters, and keeps the report capped at five", async () => {
+  test("lists each item once, with filters, and keeps the report capped at five", async () => {
     const t = await harness();
     await t.open("/improvements");
     const rows = [...t.root.querySelectorAll("[data-improvement-row]")].map((row) =>
       row.getAttribute("data-improvement-row"),
     );
     expect(new Set(rows).size).toBe(rows.length);
-    expect(t.text()).toContain("Daily finding");
     expect(t.text()).toContain("Weekly retro");
     expect(t.requests.some((r) => r.path.startsWith("/api/status"))).toBe(false);
 
@@ -423,41 +422,6 @@ describe("improvement inbox", () => {
     expect(t.starts).toHaveLength(1);
   });
 
-  test("a daily finding links known work by default and can add an evidence comment", async () => {
-    const t = await harness();
-    const retroAccept = await t.w.api("ada", `/api/improvements/${t.w.retro.a}/decision`, {
-      expectedVersion: 1,
-      decision: { kind: "accept", proposalVersion: 1, intent: { kind: "link", issue: "PAS-60" } },
-    });
-    expect(retroAccept.body.status).toBe("decided");
-    t.linear.issues.set("issue-open", {
-      id: "issue-open",
-      identifier: "PAS-60",
-      url: "https://linear.app/x/PAS-60",
-      teamId: "team-a",
-      state: "open",
-      delegated: false,
-    });
-    await t.deliver();
-    const list = await t.w.api("ada", "/api/improvements?source=daily");
-    const daily = list.body.items[0].id as string;
-    await t.open(`/improvements/${daily}`);
-    expect(t.find('[data-improvement-choice="link"]').getAttribute("aria-pressed")).toBe("true");
-    expect(t.find('[data-improvement-draft="issue"]').value).toBe("PAS-60");
-    expect(t.text()).toContain("posts nothing to it");
-    const comment = t.find('[data-improvement-draft="comment"]');
-    comment.checked = true;
-    comment.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await settle();
-    expect(t.text()).toContain("Link and add evidence");
-    t.type('[data-improvement-draft="criterion"]', "No timing finding in src/a.ts for a week.");
-    await t.submit('[data-improvement-form="link"]');
-    expect(t.text()).toContain("Accepted. Paws confirms the link");
-    expect((await listImprovementDeliveries(t.w.db, daily)).map((d) => d.operation).sort()).toEqual(
-      ["evidence_comment", "link_issue"],
-    );
-  });
-
   test("reject asks for a reason, files nothing and stays in history", async () => {
     const t = await harness();
     const id = t.w.retro.a;
@@ -488,13 +452,11 @@ describe("improvement inbox", () => {
 
   test("late answers for an earlier selection, page or version are dropped", async () => {
     const t = await harness();
-    const [a, daily] = [
-      t.w.retro.a,
-      (await t.w.api("ada", "/api/improvements?source=daily")).body.items[0].id,
-    ];
+    t.as("admin");
+    const { a, b } = t.w.retro;
     await t.open(`/improvements/${a}`);
-    t.holdOn(new RegExp(`/api/improvements/${daily}`));
-    await t.open(`/improvements/${daily}`);
+    t.holdOn(new RegExp(`/api/improvements/${b}`));
+    await t.open(`/improvements/${b}`);
     t.holdOn(null);
     await t.open(`/improvements/${a}`);
     for (const held of t.holds) held.release();
@@ -554,7 +516,7 @@ describe("improvement inbox", () => {
   test("the navigation count clears on lost access and drops a late answer for an earlier reader", async () => {
     const t = await harness();
     await t.open("/improvements");
-    expect(t.counts.at(-1)).toBe(2);
+    expect(t.counts.at(-1)).toBe(1);
     await setMemberActive(t.w.db, "user-ada", false);
     await t.poll();
     expect(t.counts.at(-1)).toBe(0);
@@ -594,8 +556,22 @@ describe("improvement inbox", () => {
 
   test("a mutation answer after navigating away leaves the new item alone", async () => {
     const t = await harness();
-    const a = t.w.retro.a;
-    const daily = (await t.w.api("ada", "/api/improvements?source=daily")).body.items[0].id;
+    t.as("admin");
+    const { a, b } = t.w.retro;
+    await recordImprovementProposal(t.w.db, {
+      workspaceId: "ws",
+      repository: B,
+      source: { kind: "retro_item", key: "r1/p2" },
+      proposal: {
+        title: "Recovery repeats in acme/b",
+        problem: "No criterion yet.",
+        proposedChange: "Make branch-tip recovery durable.",
+        actionStep: "issue",
+        verificationCriterion: "",
+        evidence: ["retro:r1:ev-b1", "retro:r1:ev-b2"],
+      },
+      now: END + 2,
+    });
     await t.open(`/improvements/${a}`);
     await t.click('[data-improvement-choice="reject"]');
     t.type('[data-improvement-draft="reason"]', "Not recurring");
@@ -603,14 +579,12 @@ describe("improvement inbox", () => {
     await t.submit('[data-improvement-form="reject"]');
     expect(t.holds).toHaveLength(1);
     t.holdOn(null);
-    await t.open(`/improvements/${daily}`);
-    t.type('[data-improvement-draft="criterion"]', "Draft for the daily finding");
+    await t.open(`/improvements/${b}`);
+    t.type('[data-improvement-draft="criterion"]', "Draft for the other item");
     t.holds[0]!.release();
     await settle();
-    expect(t.find("[data-improvement]").getAttribute("data-improvement")).toBe(daily);
-    expect(t.find('[data-improvement-draft="criterion"]').value).toBe(
-      "Draft for the daily finding",
-    );
+    expect(t.find("[data-improvement]").getAttribute("data-improvement")).toBe(b);
+    expect(t.find('[data-improvement-draft="criterion"]').value).toBe("Draft for the other item");
     expect(t.text()).not.toContain("Rejected. It stays in history");
     expect(t.page.view().busy).toBeNull();
   });
@@ -646,8 +620,8 @@ describe("improvement inbox", () => {
 
   test("a mutation answer after leaving and returning to the item stays stale", async () => {
     const t = await harness();
-    const a = t.w.retro.a;
-    const daily = (await t.w.api("ada", "/api/improvements?source=daily")).body.items[0].id;
+    t.as("admin");
+    const { a, b } = t.w.retro;
     await t.open(`/improvements/${a}`);
     await t.click('[data-improvement-choice="reject"]');
     t.type('[data-improvement-draft="reason"]', "Not recurring");
@@ -655,7 +629,7 @@ describe("improvement inbox", () => {
     await t.submit('[data-improvement-form="reject"]');
     expect(t.holds).toHaveLength(1);
     t.holdOn(null);
-    await t.open(`/improvements/${daily}`);
+    await t.open(`/improvements/${b}`);
     await t.open(`/improvements/${a}`);
     t.holds[0]!.release();
     await settle();

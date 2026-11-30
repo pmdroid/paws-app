@@ -2,37 +2,19 @@ import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import {
-  beginRetroCollection,
-  claimImprovementDelivery,
-  createRetro,
   decideImprovement,
-  getImprovement,
   improvementBySource,
   insertQueuedItem,
-  listImprovementDeliveries,
   listImprovementProposals,
   listImprovements,
   listReviewFindings,
-  recordImprovementProposal,
-  recordRetroEvidence,
   recordReviewFindings,
-  saveRetroSettingsRevision,
-  settleImprovementDelivery,
   insertFindingGroup,
   insertFindingGroupRun,
   type Db,
   type ReviewFindingRecord,
 } from "../src/db";
-import {
-  dailyFindingKey,
-  inboxCounts,
-  ingestDailyFindings,
-  createFakeIssueLookup,
-  decideInboxItem,
-  improvementDetail,
-  listInboxItemsSteps,
-  type ImprovementAccess,
-} from "../src/improvements";
+import { dailyFindingKey, ingestDailyFindings } from "../src/improvements";
 import { tempStore } from "./pglite";
 
 const REPO = "acme/app";
@@ -130,8 +112,6 @@ const regroup = (db: Db) =>
         .where(and(eq(q.t.findingGroup.status, "open"), isNull(q.t.findingGroup.action))),
     ),
   );
-const listInboxItems = (db: Db, access: ImprovementAccess) =>
-  db.run((q) => listInboxItemsSteps(q, access));
 const owner = async (db: Db, f: ReviewFindingRecord) =>
   (
     await improvementBySource(db, "ws", {
@@ -241,162 +221,5 @@ describe("daily finding sources", () => {
     expect(await ingestDailyFindings(db, "ws", { now: 3 })).toMatchObject({ changed: 1 });
     expect((await listImprovementProposals(db, id)).at(-1)!.title).toBe("Shared fix");
     expect(await ingestDailyFindings(db, "ws", { now: 4 })).toMatchObject({ changed: 0 });
-  });
-
-  test("permission loss hides items before counts", async () => {
-    const { db, f } = await seed();
-    await group(db, [f[0]!, f[1]!]);
-    await ingestDailyFindings(db, "ws", { now: 1 });
-    expect(await listInboxItems(db, { workspaceId: "ws", sessionIds: ["session"] })).toHaveLength(
-      3,
-    );
-    expect(await listInboxItems(db, { workspaceId: "ws", sessionIds: ["other"] })).toEqual([]);
-    expect(await listInboxItems(db, { workspaceId: "ws", repositories: ["acme/other"] })).toEqual(
-      [],
-    );
-    expect(inboxCounts(await listInboxItems(db, { workspaceId: "other" })).total).toBe(0);
-  });
-});
-
-describe("daily findings and retros share one inbox", () => {
-  test("both sources reuse one known issue and keep separate evidence", async () => {
-    const { db, f } = await seed();
-    await group(db, [f[0]!]);
-    await ingestDailyFindings(db, "ws", { now: 6 });
-    const dailyId = (await owner(db, f[0]!))!;
-    await decideImprovement(db, {
-      improvementId: dailyId,
-      expectedVersion: 1,
-      review: { kind: "accept", proposalVersion: 1, intent: { kind: "link", issueId: "issue-20" } },
-      actor: "ada",
-      now: 7,
-    });
-    const dailyDelivery = (await listImprovementDeliveries(db, dailyId))[0]!;
-    await claimImprovementDelivery(db, {
-      deliveryId: dailyDelivery.id,
-      owner: "w",
-      now: 8,
-      leaseMs: 100,
-    });
-    await settleImprovementDelivery(db, {
-      deliveryId: dailyDelivery.id,
-      attempt: 1,
-      owner: "w",
-      outcome: "succeeded",
-      remote: { id: "issue-20", identifier: "PAS-20" },
-      now: 9,
-    });
-    const { revision } = await saveRetroSettingsRevision(db, {
-      workspaceId: "ws",
-      prompt: "Review {{digest}}",
-      agentProfile: {},
-      repositories: [REPO],
-      outputLimits: {},
-      executionLimits: {},
-      schedule: {},
-      createdBy: "ada",
-      now: 1,
-    });
-    await createRetro(db, {
-      id: "r1",
-      workspaceId: "ws",
-      windowStart: 0,
-      windowEnd: 10,
-      origin: "manual",
-      settingsRevision: revision,
-      now: 1,
-    });
-    await beginRetroCollection(db, { retroId: "r1", now: 2 });
-    await recordRetroEvidence(db, "r1", [
-      {
-        evidenceId: "e1",
-        repository: REPO,
-        sourceKind: "linear_question",
-        sourceRef: "question:1",
-        occurredAt: 1,
-        excerpt: "Same repair",
-      },
-    ]);
-    const retro = await recordImprovementProposal(db, {
-      workspaceId: "ws",
-      repository: REPO,
-      source: { kind: "retro_item", key: "r1/git" },
-      proposal: {
-        title: "Git recovery",
-        problem: "Repeated repair",
-        proposedChange: "Durable recovery",
-        actionStep: "issue",
-        verificationCriterion: "No repair questions",
-        evidence: ["retro:r1:e1"],
-      },
-      now: 7,
-    });
-    await decideImprovement(db, {
-      improvementId: retro.improvementId,
-      expectedVersion: 1,
-      review: { kind: "accept", proposalVersion: 1, intent: { kind: "link", issueId: "issue-20" } },
-      actor: "ada",
-      now: 8,
-    });
-    const delivery = (await listImprovementDeliveries(db, retro.improvementId))[0]!;
-    await claimImprovementDelivery(db, {
-      deliveryId: delivery.id,
-      owner: "w",
-      now: 9,
-      leaseMs: 100,
-    });
-    await settleImprovementDelivery(db, {
-      deliveryId: delivery.id,
-      attempt: 1,
-      owner: "w",
-      outcome: "succeeded",
-      remote: { id: "issue-20", identifier: "PAS-20" },
-      now: 10,
-    });
-    const items = await listInboxItems(db, { workspaceId: "ws" });
-    const retroItem = items.find((i) => i.sourceKind === "retro_item")!;
-    expect(retroItem.proposal.evidence).toEqual(["retro:r1:e1"]);
-    expect(retroItem.criterion).toBe("No repair questions");
-    const reviewer = { workspaceId: "ws", userId: "ada", role: "admin" as const, teamIds: [] };
-    const open = items.find((i) => i.lifecycle === "needs_review")!;
-    const detail = (await improvementDetail(db, reviewer, open.improvement.id))!;
-    expect(detail.candidates.flatMap((c) => c.improvements)).toHaveLength(2);
-    expect(detail.candidates).toEqual([
-      {
-        issue: expect.objectContaining({ id: "issue-20", identifier: "PAS-20" }),
-        improvements: expect.arrayContaining([dailyId, retroItem.improvement.id]),
-      },
-    ]);
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .insert(q.t.workspaceRepository)
-          .values({ workspaceId: "ws", repository: REPO, teamId: "team" }),
-      ),
-    );
-    const lookup = createFakeIssueLookup([
-      { id: "issue-20", identifier: "PAS-20", url: null, teamId: "team", state: "closed" },
-    ]).lookup;
-    const link = (allowClosed: boolean) =>
-      decideInboxItem(db, {
-        reviewer,
-        improvementId: open.improvement.id,
-        expectedVersion: open.improvement.version,
-        request: {
-          kind: "accept",
-          proposalVersion: open.proposal.version,
-          verificationCriterion: "No repeats",
-          intent: { kind: "link", issue: "PAS-20", allowClosed },
-        },
-        lookup,
-        now: () => 11,
-      });
-    expect(await link(false)).toMatchObject({ status: "conflict", reason: "issue_closed" });
-    expect(await link(true)).toMatchObject({ status: "decided" });
-    expect((await getImprovement(db, retroItem.improvement.id))!.issue!.id).toBe("issue-20");
-    expect(await listInboxItems(db, { workspaceId: "ws", repositories: ["acme/other"] })).toEqual(
-      [],
-    );
-    expect(inboxCounts(items)).toMatchObject({ daily: 4, weekly: 1, missingCriterion: 3 });
   });
 });

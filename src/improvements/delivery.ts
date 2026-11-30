@@ -8,7 +8,6 @@ import {
   listRetroEvidenceSteps,
   listRetroItemsSteps,
   listWorkspaceRepositoriesSteps,
-  markReviewFindingFiledSteps,
   reserveImprovementDeliveryRemoteSteps,
   settleImprovementDeliverySteps,
   workspaceMemberSteps,
@@ -20,7 +19,6 @@ import {
   type Steps,
 } from "../db";
 import { journalCaught } from "../journal";
-import { improvementFindingsSteps } from "./daily";
 import { parseRetroEvidenceRef } from "./evidence-ref";
 
 export type DeliveryFailure = {
@@ -65,7 +63,6 @@ export const IMPROVEMENT_DELIVERY_LIMITS = {
 } as const;
 
 export const IMPROVEMENT_ISSUE_LABELS = {
-  daily_finding: "review finding",
   retro_item: "paws retro",
 } as const;
 
@@ -88,7 +85,7 @@ export const improvementIssueMarker = (improvement: Improvement) =>
 type FrozenContent = {
   proposalVersion: number;
   repository: string;
-  sourceKind: "daily_finding" | "retro_item";
+  sourceKind: "retro_item";
   sourceKeys: string[];
   title: string;
   problem: string;
@@ -116,19 +113,7 @@ function codeSpan(text: string): string {
   return `${fence}${pad}${line}${pad}${fence}`;
 }
 
-function* evidenceLines(q: Q, improvement: Improvement, content: FrozenContent): Steps<string[]> {
-  if (content.sourceKind === "daily_finding") {
-    const frozen = new Set(content.evidence);
-    const findings = (yield* improvementFindingsSteps(q, improvement.id)).filter((f) =>
-      frozen.has(`review_finding:${f.key}`),
-    );
-    return [
-      `${content.evidence.length} review finding${content.evidence.length === 1 ? "" : "s"}:`,
-      ...findings
-        .slice(0, 20)
-        .map((f) => `- ${codeSpan(`${f.path}${f.lines ? `:${f.lines}` : ""}`)} (${f.severity})`),
-    ];
-  }
+function* evidenceLines(q: Q, content: FrozenContent): Steps<string[]> {
   const counts = new Map<string, number>();
   const byRetro = new Map<string, Map<string, string>>();
   for (const ref of content.evidence) {
@@ -152,7 +137,6 @@ function* evidenceLines(q: Q, improvement: Improvement, content: FrozenContent):
 }
 
 function* area(q: Q, improvement: Improvement, content: FrozenContent): Steps<string | null> {
-  if (content.sourceKind !== "retro_item") return null;
   for (const key of content.sourceKeys) {
     const item = (yield* listRetroItemsSteps(q, key.split("/")[0] ?? "")).find(
       (entry) => entry.improvementId === improvement.id,
@@ -173,10 +157,10 @@ function* improvementIssueBody(
     ? ((yield* workspaceMemberSteps(q, improvement.workspaceId, improvement.reviewedBy))?.name ??
       null)
     : null;
-  const evidence = yield* evidenceLines(q, improvement, content);
+  const evidence = yield* evidenceLines(q, content);
   return [
     `**Repository:** ${codeSpan(content.repository)}${where ? ` · **Area:** ${codeSpan(where)}` : ""}`,
-    `**Source:** ${content.sourceKind === "retro_item" ? "Weekly retro" : "Daily review findings"} · **Action step:** ${STEP[content.actionStep] ?? content.actionStep}`,
+    `**Source:** Weekly retro · **Action step:** ${STEP[content.actionStep] ?? content.actionStep}`,
     "## Problem",
     content.problem,
     "## Remaining work",
@@ -197,9 +181,9 @@ function* improvementEvidenceComment(
   content: FrozenContent,
   sourceUrl: string,
 ): Steps<string> {
-  const evidence = yield* evidenceLines(q, improvement, content);
+  const evidence = yield* evidenceLines(q, content);
   return [
-    `New evidence for this issue from a Paws ${content.sourceKind === "retro_item" ? "weekly retro" : "daily review"} (${codeSpan(content.repository)}).`,
+    `New evidence for this issue from a Paws weekly retro (${codeSpan(content.repository)}).`,
     `**${content.title}**`,
     content.problem,
     `**Verification criterion:** ${content.verificationCriterion ?? "Not recorded."}`,
@@ -226,17 +210,6 @@ async function mapped(store: Db, improvement: Improvement, teamId: string | null
       entry.teamId === teamId &&
       entry.repository.toLowerCase() === improvement.repository.toLowerCase(),
   );
-}
-
-function* markSourcesFiledSteps(q: Q, improvement: Improvement, identifier: string, now: number) {
-  for (const finding of yield* improvementFindingsSteps(q, improvement.id))
-    if (finding.status === "open")
-      yield* markReviewFindingFiledSteps(q, {
-        key: finding.key,
-        issue: identifier,
-        by: improvement.reviewedBy,
-        now,
-      });
 }
 
 async function deliverOne(
@@ -267,27 +240,20 @@ async function deliverOne(
   const base = { deliveryId: claimed.id, attempt, owner: ctx.owner };
   let uncertain = claimed.remoteId !== null;
 
-  const succeed = async (remote: { id: string; identifier?: string; url?: string | null }) => {
-    const now = ctx.now();
-    await store.transaction(function* (q) {
-      const settled = yield* q.transaction((tx) =>
-        settleImprovementDeliverySteps(tx, {
-          ...base,
-          outcome: "succeeded",
-          remote: {
-            id: remote.id,
-            ...(remote.identifier ? { identifier: remote.identifier } : {}),
-            ...(remote.url ? { url: remote.url } : {}),
-          },
-          now,
-        }),
-      );
-      if (settled && remote.identifier && claimed.operation !== "evidence_comment")
-        yield* markSourcesFiledSteps(q, improvement, remote.identifier, now);
-    });
-  };
   const settle = (settlement: Parameters<typeof settleImprovementDeliverySteps>[1]) =>
     store.transaction((q) => settleImprovementDeliverySteps(q, settlement));
+  const succeed = async (remote: { id: string; identifier?: string; url?: string | null }) => {
+    await settle({
+      ...base,
+      outcome: "succeeded",
+      remote: {
+        id: remote.id,
+        ...(remote.identifier ? { identifier: remote.identifier } : {}),
+        ...(remote.url ? { url: remote.url } : {}),
+      },
+      now: ctx.now(),
+    });
+  };
   const block = async (blocked: ImprovementDeliveryBlock, error: string) => {
     await settle({
       ...base,
@@ -367,7 +333,7 @@ async function deliverOne(
       teamId: claimed.targetTeamId!,
       title: content.title,
       description,
-      label: IMPROVEMENT_ISSUE_LABELS[content.sourceKind] ?? IMPROVEMENT_ISSUE_LABELS.retro_item,
+      label: IMPROVEMENT_ISSUE_LABELS.retro_item,
     });
     if (!created.ok) {
       if (created.failure !== "unknown" && claimed.remoteId === null) uncertain = false;

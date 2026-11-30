@@ -4,34 +4,16 @@ import { randomUUID } from "node:crypto";
 import {
   changeWorkspaceRevocation,
   claimImprovementDelivery,
-  listImprovementCriteria,
   listImprovementDeliveries,
-  listImprovementProposals,
-  listReviewFindings,
   recordImprovementProposal,
   reserveImprovementDeliveryRemote,
   requeueImprovementDelivery,
   settleImprovementDelivery,
   syncWorkspaceMember,
 } from "../src/db";
-import { handleFindingGroupsRequest } from "../src/dashboard/src/server/finding-groups";
-import { handleFindingsRequest } from "../src/dashboard/src/server/findings";
 import { createImprovementsHttp, decideInboxItem } from "../src/improvements";
-import { createFindingIssueRoute } from "../src/finding-issues";
-import { issueWorkspaceSession } from "../src/workspace";
 
-import {
-  A,
-  ALL,
-  accept,
-  B,
-  END,
-  ONLY_A,
-  reject,
-  seedDaily,
-  worldPg,
-  type Json,
-} from "./improvement-fixtures";
+import { A, ALL, accept, B, END, ONLY_A, reject, worldPg, type Json } from "./improvement-fixtures";
 
 const open: (() => Promise<void>)[] = [];
 
@@ -382,6 +364,51 @@ describe("improvement decisions", () => {
     ]);
   });
 
+  test("another improvement in the same repository offers its linked issue", async () => {
+    const w = await world();
+    const id = w.retro.a;
+    await w.api(
+      "ada",
+      `/api/improvements/${id}/decision`,
+      accept(1, { kind: "link", issue: "PAS-60" }),
+    );
+    const [delivery] = await listImprovementDeliveries(w.db, id);
+    await claimImprovementDelivery(w.db, {
+      deliveryId: delivery!.id,
+      owner: "outbox",
+      now: END + 5_000,
+      leaseMs: 60_000,
+    });
+    await settleImprovementDelivery(w.db, {
+      deliveryId: delivery!.id,
+      attempt: 1,
+      owner: "outbox",
+      outcome: "succeeded",
+      remote: { id: "issue-open", identifier: "PAS-60" },
+      now: END + 6_000,
+    });
+    const other = await recordImprovementProposal(w.db, {
+      workspaceId: "ws",
+      repository: A,
+      source: { kind: "retro_item", key: "r1/p3" },
+      proposal: {
+        title: "Same recovery, other step",
+        problem: "Repeated.",
+        proposedChange: "Durable recovery.",
+        actionStep: "issue",
+        verificationCriterion: "No repeats.",
+        evidence: ["retro:r1:ev-a2"],
+      },
+      now: END + 7_000,
+    });
+    const detail = await w.api("ada", `/api/improvements/${other.improvementId}`);
+    expect(detail.body.candidates).toEqual([
+      { issue: expect.objectContaining({ identifier: "PAS-60" }), improvements: [id] },
+    ]);
+    const unrelated = await w.api("admin", `/api/improvements/${w.retro.b}`);
+    expect(unrelated.body.candidates).toEqual([]);
+  });
+
   test("a proposal that changes while Linear is read is not accepted", async () => {
     const w = await world();
     const id = w.retro.a;
@@ -541,202 +568,6 @@ describe("improvement decisions", () => {
     const retro = await w.retroApi("ada", "/api/retros/reports/01MISSING");
     expect(retro.status).toBe(404);
     expect(retro.headers.get("cache-control")).toBe("no-store");
-  });
-});
-
-describe("daily finding decisions", () => {
-  test("new daily acceptance needs a criterion stored as an annotation", async () => {
-    const w = await world();
-    await seedDaily(w.db);
-    const list = await w.api("ada", "/api/improvements?source=daily");
-    const [daily] = list.body.items;
-    expect(daily).toMatchObject({ sourceKind: "daily_finding", criterion: null });
-    const path = `/api/improvements/${daily.id}/decision`;
-    const proposalVersion = daily.proposal.version;
-    const missing = await w.api("ada", path, accept(1, undefined, { proposalVersion }));
-    expect([missing.status, missing.body.reason]).toEqual([400, "criterion_required"]);
-    const accepted = await w.api(
-      "ada",
-      path,
-      accept(
-        1,
-        { kind: "create", teamId: "team-a" },
-        {
-          verificationCriterion: "The daily review stops reporting src/a.ts:1.",
-          proposalVersion,
-        },
-      ),
-    );
-    expect(accepted.body.item.criterion).toBe("The daily review stops reporting src/a.ts:1.");
-    expect(await listImprovementCriteria(w.db, daily.id)).toMatchObject([
-      { revision: 1, actor: "user-ada" },
-    ]);
-    expect(
-      (await listImprovementProposals(w.db, daily.id)).every((p) => p.verificationCriterion === ""),
-    ).toBe(true);
-  });
-
-  test("Findings File after inbox Create is refused", async () => {
-    const w = await world();
-    const { groupId } = await seedDaily(w.db);
-    const [daily] = (await w.api("ada", "/api/improvements?source=daily")).body.items;
-    const done = await w.api(
-      "ada",
-      `/api/improvements/${daily.id}/decision`,
-      accept(1, undefined, {
-        verificationCriterion: "Gone.",
-        proposalVersion: daily.proposal.version,
-      }),
-    );
-    expect(done.body.status).toBe("decided");
-    const files: string[] = [];
-    const legacy = await handleFindingGroupsRequest(
-      new Request("http://paws.test/api/finding-groups", {
-        method: "POST",
-        body: JSON.stringify({ action: "file", id: groupId }),
-      }),
-      {
-        store: w.db,
-        principal: w.people["admin"]!,
-        sessionIds: ONLY_A,
-        services: {
-          issues: {
-            file: async (input) => (files.push(input.key), "PAS-99"),
-            add: async () => {},
-          },
-        },
-      },
-    );
-    expect(legacy!.status).toBe(409);
-    expect(files).toEqual([]);
-  });
-});
-
-describe("legacy dismissal after an inbox accept", () => {
-  test("neither a group nor a single finding can be dismissed once the inbox accepted it", async () => {
-    const w = await world();
-    const { groupId, findings } = await seedDaily(w.db);
-    const [daily] = (await w.api("ada", "/api/improvements?source=daily")).body.items;
-    const done = await w.api(
-      "ada",
-      `/api/improvements/${daily.id}/decision`,
-      accept(1, undefined, {
-        verificationCriterion: "Gone.",
-        proposalVersion: daily.proposal.version,
-      }),
-    );
-    expect(done.body.status).toBe("decided");
-    const group = await handleFindingGroupsRequest(
-      new Request("http://paws.test/api/finding-groups", {
-        method: "POST",
-        body: JSON.stringify({ action: "dismiss", id: groupId, reason: "Noise" }),
-      }),
-      { store: w.db, principal: w.people["admin"]!, sessionIds: ONLY_A },
-    );
-    expect(group!.status).toBe(409);
-    const single = await handleFindingsRequest(
-      new Request("http://paws.test/api/findings", {
-        method: "POST",
-        body: JSON.stringify({ action: "dismiss", id: findings[0]!.id, reason: "Noise" }),
-      }),
-      { store: w.db, principal: w.people["bea"]!, sessionIds: ONLY_A },
-    );
-    expect(single!.status).toBe(409);
-    expect((await listReviewFindings(w.db)).every((f) => f.status === "open")).toBe(true);
-  });
-});
-
-describe("individual finding issues share the inbox claim", () => {
-  const ORIGIN = "https://paws.example";
-  async function route(
-    w: Awaited<ReturnType<typeof world>>,
-    file: () => Promise<void> = async () => {},
-  ) {
-    const filed: string[] = [];
-    const handle = createFindingIssueRoute({
-      db: w.db,
-      reviews: async () => [
-        {
-          id: "independent-review",
-          rounds: [
-            {
-              attempt: 1,
-              baseSha: "a1c9e07",
-              headSha: "91fd0c4e5b2a",
-              failOn: "P1",
-              findings: [
-                {
-                  severity: "P2",
-                  location: "src/a.ts:1",
-                  explanation: "Problem at src/a.ts:1",
-                  evidence: "",
-                  preExisting: true,
-                  blocking: false,
-                  since: "new",
-                },
-              ],
-              fixed: [],
-            },
-          ],
-        },
-      ],
-      file: async (request) => {
-        filed.push(request.key);
-        await file();
-        return { id: "issue-solo", identifier: "PAS-77", url: null };
-      },
-      now: () => END + 50,
-    });
-    const { session } = await issueWorkspaceSession(w.db, {
-      workspaceId: "ws",
-      userId: "user-bea",
-      now: END,
-    });
-    const post = () =>
-      handle(
-        new Request(`${ORIGIN}/api/review-findings/issues`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            origin: ORIGIN,
-            "x-paws-csrf": session.csrfToken,
-          },
-          body: JSON.stringify({
-            itemId: "item-a",
-            reviewId: "independent-review",
-            location: "src/a.ts:1",
-            explanation: "Problem at src/a.ts:1",
-          }),
-        }),
-        {
-          principal: { workspaceId: "ws", userId: "user-bea" },
-          session,
-          origin: ORIGIN,
-          sessionIds: ONLY_A,
-        },
-      );
-    return { post, filed };
-  }
-  const acceptDaily = async (w: Awaited<ReturnType<typeof world>>) => {
-    const [daily] = (await w.api("ada", "/api/improvements?source=daily")).body.items;
-    return w.api(
-      "ada",
-      `/api/improvements/${daily.id}/decision`,
-      accept(1, undefined, {
-        verificationCriterion: "Gone.",
-        proposalVersion: daily.proposal.version,
-      }),
-    );
-  };
-
-  test("an inbox accept blocks filing the same finding individually", async () => {
-    const w = await world();
-    await seedDaily(w.db);
-    expect((await acceptDaily(w)).body.status).toBe("decided");
-    const { post, filed } = await route(w);
-    const refused = await post();
-    expect(refused!.status).toBe(409);
-    expect(filed).toEqual([]);
   });
 });
 
