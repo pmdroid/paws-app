@@ -15,6 +15,7 @@ import { setJournalSink } from "../journal";
 import { createAcpPromptLifecycle } from "./lifecycle";
 import type { ArtifactSnapshot, PublishArtifactContext } from "./artifacts";
 import type { FakeResult, FakeScript } from "./testing/script";
+import { waitFor } from "../../test/wait-for";
 import { FOLLOW_UP_INTERRUPTION, type AcpEvent, type RunAgentOptions } from "./types";
 
 const fakeAgent = new URL("./testing/fake-agent.ts", import.meta.url).pathname;
@@ -1113,6 +1114,7 @@ test("a cooperative timeout returns cancelled without publishing a checkpoint", 
   const schedule = globalThis.setTimeout;
   const watchdog = schedule(() => controller.abort(), 10_000);
   let expire: (() => void) | undefined;
+  let expiring = false;
   const timer = spyOn(globalThis, "setTimeout").mockImplementation(((
     handler: (...args: unknown[]) => void,
     milliseconds?: number,
@@ -1122,10 +1124,16 @@ test("a cooperative timeout returns cancelled without publishing a checkpoint", 
       const scheduled = schedule(handler, 10_000, ...args);
       expire = () => {
         clearTimeout(scheduled);
-        handler(...args);
+        expiring = true;
+        try {
+          handler(...args);
+        } finally {
+          expiring = false;
+        }
       };
       return scheduled;
     }
+    if (expiring && milliseconds === 200) return schedule(handler, 10_000, ...args);
     return schedule(handler, milliseconds, ...args);
   }) as typeof setTimeout);
   const completion = runAgent({
@@ -1154,27 +1162,28 @@ test("a cooperative timeout returns cancelled without publishing a checkpoint", 
     finished = true;
   });
   try {
-    const deadline = performance.now() + 5_000;
-    while (true) {
-      const trace = await readResult(files.resultPath).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-        return null;
-      });
-      if (
-        trace?.fs.some(
-          (entry) =>
-            entry.op === "write" && entry.path === join(layout.worktree, "partial.txt") && entry.ok,
+    await waitFor(
+      async () => {
+        const trace = await readResult(files.resultPath).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return null;
+        });
+        if (
+          trace?.fs.some(
+            (entry) =>
+              entry.op === "write" &&
+              entry.path === join(layout.worktree, "partial.txt") &&
+              entry.ok,
+          )
         )
-      )
-        break;
-      if (finished) {
+          return true;
+        if (!finished) return false;
         const completed = await completion;
         if (!completed.ok) throw completed.error;
         throw new Error("ACP finished before the timeout write precondition");
-      }
-      expect(performance.now()).toBeLessThan(deadline);
-      await Bun.sleep(5);
-    }
+      },
+      { what: "the agent's partial write" },
+    );
     expect(await readFile(join(layout.worktree, "partial.txt"), "utf8")).toBe("partial\n");
     expect(expire).toBeDefined();
     expire!();
