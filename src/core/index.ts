@@ -48,7 +48,6 @@ export type {
   CheckpointPhase,
   Delegation,
   DelegationId,
-  ItemId,
   Run,
   RunId,
   RunKind,
@@ -221,7 +220,6 @@ export {
   previewBriefValues,
   renderBriefTemplate,
   renderWorkContext,
-  type BriefValues,
 } from "./brief-template";
 export { renderWorkBrief } from "./render-brief";
 
