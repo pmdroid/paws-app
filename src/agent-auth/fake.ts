@@ -159,11 +159,12 @@ export function fakeCursorAuth(now: () => number) {
   const calls: { path: string; body: Record<string, string>; client: string | null }[] = [];
   let poll: number | "approved" = 404;
   let generation = 0;
-  let logout = false;
+  let answer: "tokens" | "session" | "expired" | "logout" = "tokens";
   const jwt = (body: object) =>
     "header." + Buffer.from(JSON.stringify(body)).toString("base64url") + ".signature";
+  const life = () => (answer === "expired" ? -60 : 3600);
   const access = () =>
-    jwt({ sub: "auth0|user_42", exp: Math.floor(now() / 1000) + 3600, n: ++generation });
+    jwt({ sub: "auth0|user_42", exp: Math.floor(now() / 1000) + life(), n: ++generation });
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -173,9 +174,13 @@ export function fakeCursorAuth(now: () => number) {
       calls.push({ path, body, client: request.headers.get("x-cursor-client-type") });
       if (path === "/auth/poll") {
         if (poll !== "approved") return new Response("Not found", { status: poll });
-        return Response.json({ accessToken: access(), refreshToken: "cursor-refresh" });
+        return Response.json(
+          answer === "session"
+            ? { access: access(), refresh: "cursor-refresh", cursorAuthId: "auth0|user_42" }
+            : { accessToken: access(), refreshToken: "cursor-refresh" },
+        );
       }
-      if (logout || body.refresh_token !== "cursor-refresh")
+      if (answer === "logout" || body.refresh_token !== "cursor-refresh")
         return Response.json({ access_token: "", id_token: "", shouldLogout: true });
       return Response.json({ access_token: access(), id_token: "", shouldLogout: false });
     },
@@ -185,7 +190,7 @@ export function fakeCursorAuth(now: () => number) {
     backend: server.url.origin,
     approve: () => (poll = "approved"),
     refuse: (status: number) => (poll = status),
-    logout: () => (logout = true),
+    answer: (value: typeof answer) => (answer = value),
     close: () => server.stop(true),
   };
 }

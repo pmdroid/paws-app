@@ -45,6 +45,7 @@ export function createCursorProvider(
   function tokens(access: string, refresh: string, previous?: CursorTokens): CursorTokens {
     const claims = identity(access);
     if (previous && claims.sub !== previous.user_id) throw new Error("Cursor account changed");
+    if (claims.exp * 1000 <= now()) throw new Error("Cursor returned an expired token");
     return {
       access_token: access,
       refresh_token: refresh,
@@ -81,15 +82,11 @@ export function createCursorProvider(
       if (response.status === 404) return { state: "pending" };
       const failed = new CursorSignInFailed(`Cursor sign-in failed (HTTP ${response.status})`);
       if (response.status !== 200) throw failed;
-      const value = z
-        .object({ accessToken: z.string().min(1), refreshToken: z.string().min(1) })
-        .safeParse(await response.json().catch(() => null));
-      if (!value.success) throw failed;
       try {
-        return {
-          state: "signed-in",
-          tokens: tokens(value.data.accessToken, value.data.refreshToken),
-        };
+        const value = z
+          .object({ accessToken: z.string().min(1), refreshToken: z.string().min(1) })
+          .parse(await response.json());
+        return { state: "signed-in", tokens: tokens(value.accessToken, value.refreshToken) };
       } catch {
         throw failed;
       }

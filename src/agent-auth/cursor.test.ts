@@ -93,17 +93,8 @@ async function setup() {
     time += 2000;
     expect(await auth.device("workspace", account.id, false)).toEqual({ state: "signed-in" });
   };
-  return {
-    db,
-    auth,
-    cursor,
-    xai,
-    file,
-    signIn,
-    id: account.id,
-    now,
-    advance: (ms: number) => (time += ms),
-  };
+  const advance = (ms: number) => (time += ms);
+  return { db, auth, cursor, xai, file, signIn, id: account.id, now, advance };
 }
 
 test("Sign in with Cursor opens the link with no code, polls until approved and stores the account as cursor", async () => {
@@ -158,42 +149,50 @@ test("a Cursor sign-in nobody finishes expires and stores nothing", async () => 
   expect(await s.db.run((q) => agentCredentialCiphertextSteps(q, s.id))).toBeNull();
 });
 
-test("an unexpected Cursor answer ends the sign-in and stores nothing", async () => {
-  const s = await setup();
-  await s.auth.device("workspace", s.id, true, "cursor");
-  s.cursor.refuse(403);
-  s.advance(2000);
-  expect(await s.auth.device("workspace", s.id, false)).toEqual({
-    state: "failed",
-    message: "Cursor sign-in failed (HTTP 403)",
+for (const [answer, status] of [
+  ["refused", 403],
+  ["session", 200],
+  ["expired", 200],
+] as const)
+  test(`a Cursor sign-in answered ${answer} fails closed and stores nothing`, async () => {
+    const s = await setup();
+    await s.auth.device("workspace", s.id, true, "cursor");
+    s.cursor.approve();
+    if (answer === "refused") s.cursor.refuse(status);
+    else s.cursor.answer(answer);
+    s.advance(2000);
+    expect(await s.auth.device("workspace", s.id, false)).toEqual({
+      state: "failed",
+      message: `Cursor sign-in failed (HTTP ${status})`,
+    });
+    s.cursor.answer("tokens");
+    s.cursor.approve();
+    s.advance(2000);
+    expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "denied" });
+    expect(await s.db.run((q) => agentCredentialCiphertextSteps(q, s.id))).toBeNull();
   });
-  s.cursor.approve();
-  s.advance(2000);
-  expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "denied" });
-  expect(await s.db.run((q) => agentCredentialCiphertextSteps(q, s.id))).toBeNull();
-});
-
-test("refresh renews the Cursor key, and a refused refresh signs the account out", async () => {
-  const s = await setup();
-  await s.signIn();
-  s.advance(3_000_000);
-  await s.auth.tick();
-  expect(s.cursor.calls.at(-1)).toEqual({
-    path: "/oauth/token",
-    body: { grant_type: "refresh_token", refresh_token: "cursor-refresh" },
-    client: "cli",
+for (const answer of ["logout", "expired"] as const)
+  test(`refresh renews the Cursor key, and a refresh answered ${answer} signs the account out`, async () => {
+    const s = await setup();
+    await s.signIn();
+    s.advance(3_000_000);
+    await s.auth.tick();
+    expect(s.cursor.calls.at(-1)).toEqual({
+      path: "/oauth/token",
+      body: { grant_type: "refresh_token", refresh_token: "cursor-refresh" },
+      client: "cli",
+    });
+    expect((await s.file())["cursor::session"]).toMatchObject({
+      refresh_token: "cursor-refresh",
+      user_id: "auth0|user_42",
+      expires_at: new Date(s.now() + 3_600_000).toISOString(),
+    });
+    s.cursor.answer(answer);
+    s.advance(3_000_000);
+    await s.auth.tick();
+    const [overview] = await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now()));
+    expect(overview!.credential).toBeNull();
   });
-  expect((await s.file())["cursor::session"]).toMatchObject({
-    refresh_token: "cursor-refresh",
-    user_id: "auth0|user_42",
-    expires_at: new Date(s.now() + 3_600_000).toISOString(),
-  });
-  s.cursor.logout();
-  s.advance(3_000_000);
-  await s.auth.tick();
-  const [overview] = await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now()));
-  expect(overview!.credential).toBeNull();
-});
 
 test("a Cursor account is not eligible for turns, and a Grok login on the same account is", async () => {
   const s = await setup();
