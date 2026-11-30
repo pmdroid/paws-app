@@ -1,12 +1,30 @@
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
-import { runnerWorkSettledSteps } from "./runner-lease";
+import { runnerLeaseCutoff, runnerWorkSettledSteps } from "./runner-lease";
 
 export const TEST_PERMIT_TTL_MS = 10 * 60_000;
 
 export type TestPermit =
   | { granted: true }
   | { granted: false; holder: string | null; requestedAt: number };
+
+function* leaseLostSteps(q: Q, runId: string, now: number): Steps<boolean> {
+  const { runnerWork } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ runId: runnerWork.runId })
+      .from(runnerWork)
+      .where(
+        and(
+          eq(runnerWork.runId, runId),
+          isNull(runnerWork.endedAt),
+          lte(runnerWork.leaseUntil, runnerLeaseCutoff(now)),
+        ),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
+}
 
 type PermitRequest = { runId: string; runnerId: string; now: number };
 
@@ -31,8 +49,8 @@ export function* takeTestPermitSteps(q: Q, input: PermitRequest): Steps<TestPerm
   for (const row of rows)
     if (
       row.runId !== input.runId &&
-      row.expiresAt <= input.now &&
-      (yield* runnerWorkSettledSteps(q, row.runId, input.now))
+      (yield* runnerWorkSettledSteps(q, row.runId, input.now)) &&
+      (row.expiresAt <= input.now || (yield* leaseLostSteps(q, row.runId, input.now)))
     )
       dead.push(row);
   if (dead.length > 0)

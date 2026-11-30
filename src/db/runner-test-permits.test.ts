@@ -60,8 +60,10 @@ test("an expired holder lease frees the permit", async () => {
   const db = await store({ a: { runnerId: "r1", leaseUntil: NOW + 1_000 }, b: { runnerId: "r1" } });
   expect(await take(db, "a")).toEqual({ granted: true });
   expect(await take(db, "b")).toMatchObject({ granted: false, holder: "a" });
-  const later = NOW + Math.max(1_000 + RUNNER_LEASE_GRACE_MS, TEST_PERMIT_TTL_MS) + 1;
-  expect(await take(db, "b", "r1", later)).toEqual({ granted: true });
+  const lost = NOW + 1_000 + RUNNER_LEASE_GRACE_MS;
+  expect(await take(db, "b", "r1", lost - 1)).toMatchObject({ granted: false, holder: "a" });
+  expect(lost).toBeLessThan(NOW + TEST_PERMIT_TTL_MS);
+  expect(await take(db, "b", "r1", lost)).toEqual({ granted: true });
 });
 
 test("a run placed but not yet assigned holds its place until its permit row expires", async () => {

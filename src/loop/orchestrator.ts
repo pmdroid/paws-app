@@ -5206,6 +5206,7 @@ export class Orchestrator {
           worktree,
           base,
           head: commit,
+          verified: head,
           stepId,
           sessionPath,
           policy,
@@ -5384,6 +5385,7 @@ export class Orchestrator {
       worktree: string;
       base: string;
       head: string;
+      verified?: string;
       stepId: string | undefined;
       sessionPath: string;
       policy: GitCommitPolicy | undefined;
@@ -5553,6 +5555,7 @@ export class Orchestrator {
     input: {
       base: string;
       head: string;
+      verified?: string;
       stepId: string | undefined;
       assertCurrent: () => Promise<void>;
       report: (body: string) => void;
@@ -5568,7 +5571,7 @@ export class Orchestrator {
     const runs = new Set<string>();
     const tests = new Set<string>();
     let changed: readonly string[] | undefined;
-    let waitedOn: string | undefined;
+    let waitedOn: string | null | undefined;
     const testIds = async () => {
       const { repo } = await this.itemHead(item);
       if (changed === undefined) {
@@ -5584,7 +5587,8 @@ export class Orchestrator {
     };
     const candidateAt = async () => {
       const { repo, ref } = await this.itemHead(item);
-      return this.storedCandidates() ? ref : (await git(["-C", repo, "rev-parse", ref])).trim();
+      if (this.storedCandidates()) return /^[0-9a-f]{40}$/.test(ref) ? ref : null;
+      return (await git(["-C", repo, "rev-parse", ref])).trim();
     };
     const lane = {
       failed: undefined as unknown,
@@ -5619,7 +5623,7 @@ export class Orchestrator {
               await input.assertCurrent();
               const at = await candidateAt();
               waitedOn ??= at;
-              if (at !== waitedOn)
+              if (at !== waitedOn || (at !== null && at !== input.head && at !== input.verified))
                 throw new Error("Verification belongs to an obsolete candidate or run");
               return testIds();
             },
