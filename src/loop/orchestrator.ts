@@ -315,10 +315,11 @@ import {
   isTransient,
   isTransientGitError,
   AgentHungError,
-  OUT_OF_MEMORY_MOVE,
   OUT_OF_MEMORY_REASON,
   OUT_OF_MEMORY_RETRY,
   OUT_OF_MEMORY_STOP,
+  RUNNER_MOVE,
+  RUNNER_OVERLOADED_REASON,
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
@@ -462,6 +463,7 @@ import {
   runnerHoldsRunWorkSteps,
   largerRunnerIdsSteps,
   runPlacementCommandSteps,
+  runnerLoadSteps,
   savePullRequestTextSteps,
   startCloseoutRoundSteps,
   suggestedFindingsSteps,
@@ -5800,7 +5802,7 @@ export class Orchestrator {
         `${cause} Retry here${larger ? ", retry on another runner with more memory" : ""}, or stop?`,
         {
           options: larger
-            ? [OUT_OF_MEMORY_RETRY, OUT_OF_MEMORY_MOVE, OUT_OF_MEMORY_STOP]
+            ? [OUT_OF_MEMORY_RETRY, RUNNER_MOVE, OUT_OF_MEMORY_STOP]
             : [OUT_OF_MEMORY_RETRY, OUT_OF_MEMORY_STOP],
           reason: OUT_OF_MEMORY_REASON,
           now,
@@ -5809,6 +5811,39 @@ export class Orchestrator {
     });
     await this.flush();
     return true;
+  }
+
+  private async askOverloadedTimeout(
+    item: WorkItemRecord,
+    checks: readonly { id: string; kind: string; state: string; message: string }[],
+  ): Promise<boolean> {
+    const timedOut = checks
+      .filter((c) => c.kind === "command" && c.state === "failed" && /timed out/.test(c.message))
+      .map((c) => c.id);
+    const sessionId = this.activitySession(item);
+    const runId = item.currentRunId;
+    if (timedOut.length === 0 || sessionId === null || !runId) return false;
+    const now = this.now();
+    const asked = await this.store.transaction(function* (q) {
+      const runnerId = (yield* runPlacementCommandSteps(q, runId))?.runnerId;
+      const load = runnerId === undefined ? null : yield* runnerLoadSteps(q, runnerId);
+      if (load === null || load.load1 <= load.cpuCount) return false;
+      const version = (yield* getWorkItemSteps(q, item.id))?.version;
+      yield* askSteps(
+        q,
+        { itemId: item.id, runId, sessionId, version },
+        "runner-wait",
+        `Closeout timed out running ${timedOut.join(", ")} on ${load.name}: its load (${load.load1.toFixed(1)}) was above its ${load.cpuCount} CPUs. Retry here, retry on another runner, or stop?`,
+        {
+          options: [OUT_OF_MEMORY_RETRY, RUNNER_MOVE, OUT_OF_MEMORY_STOP],
+          reason: RUNNER_OVERLOADED_REASON,
+          now,
+        },
+      );
+      return true;
+    });
+    if (asked) await this.flush();
+    return asked;
   }
 
   private runnerWaitQuestion(id: string): RunnerWaitQuestion {
@@ -6133,6 +6168,7 @@ export class Orchestrator {
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
     if (failed && !exhausted && !setupFailed && rounds < limit) {
+      if (await this.askOverloadedTimeout(current, free)) return;
       const reviews = result?.reviewFindings ?? [];
       const repository = await this.repositoryForItem(item);
       const judgedReviews =

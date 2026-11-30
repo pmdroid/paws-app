@@ -157,9 +157,10 @@ import {
   checkpointStart,
   isReadOnlyTaskMode,
   isResponseTaskMode,
-  OUT_OF_MEMORY_MOVE,
   OUT_OF_MEMORY_REASON,
   PawsShutdown,
+  RUNNER_MOVE,
+  RUNNER_OVERLOADED_REASON,
   RunnerCapacityWait,
   RunnerSetupRequired,
   RunnerRepositoryRefused,
@@ -3078,11 +3079,11 @@ async function handedOverFrom(store: Db, itemId: string): Promise<HandoverMove |
   const row = await store.run((q) => lastRunResultSteps(q, itemId));
   if (!row) return null;
   const result = JSON.parse(row.payload) as { handedOver?: boolean; failureReason?: string };
+  const outOfMemory = result.failureReason === OUT_OF_MEMORY_REASON;
+  const reason = outOfMemory ? OUT_OF_MEMORY_REASON : RUNNER_OVERLOADED_REASON;
   if (
     result.handedOver !== true &&
-    (result.failureReason !== OUT_OF_MEMORY_REASON ||
-      (await store.run((q) => answeredRunQuestionSteps(q, row.runId, OUT_OF_MEMORY_REASON))) !==
-        OUT_OF_MEMORY_MOVE)
+    (await store.run((q) => answeredRunQuestionSteps(q, row.runId, reason))) !== RUNNER_MOVE
   )
     return null;
   const command = JSON.parse(
@@ -3092,7 +3093,7 @@ async function handedOverFrom(store: Db, itemId: string): Promise<HandoverMove |
   ) as { repository?: { owner?: string; repo?: string } };
   const repository = command.repository;
   const exclude =
-    result.handedOver === true
+    result.handedOver === true || !outOfMemory
       ? []
       : await store.run(function* (q) {
           const larger = (yield* largerRunnerIdsSteps(q, row.runnerId)) ?? [];

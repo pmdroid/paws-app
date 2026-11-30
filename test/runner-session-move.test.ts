@@ -536,6 +536,23 @@ test("a run that stays on its runner never sends restoreSession", async () => {
   expect(notices.some((notice) => notice.startsWith("Moved this run"))).toBe(false);
 });
 
+test("answering Retry on another runner after an overloaded check timeout moves the next turn off its online runner", async () => {
+  const { runners } = context;
+  const { onA, onB, sealed } = await context.move({
+    async change() {
+      await context.work.heartbeat(runners.a);
+      await exec(
+        sql`INSERT INTO question(id,item_id,run_id,session_id,kind,body,options,status,answer,created_at,answered_at,reason)
+          SELECT 'overloaded-' || id, item_id, id, 'session', 'runner-wait', 'Timed out.', '["Retry here","Retry on another runner","Stop"]'::jsonb,
+            'answered', 'Retry on another runner', 0, 1, 'runner_overloaded'
+          FROM run WHERE status='active' AND id IN (SELECT run_id FROM runner_work)`,
+      );
+    },
+  });
+  expect([onA.runnerId, onB.runnerId]).toEqual([runners.a, runners.b]);
+  expect(onB.restoreSession?.generation).toBe(sealed!.generation);
+});
+
 test("a moved Codex run restores its rollout", async () => {
   const { onB, sealed, notices } = await context.move({
     agent: "codex",
