@@ -9,7 +9,6 @@
 export { SPEC_COMMIT, SPEC_VERSION } from "./types";
 
 export type {
-  Artifact,
   CandidateIdentity,
   CiCheckConclusion,
   CiProvenance,
@@ -139,8 +138,6 @@ export { coversAnyPath, type SinceRun } from "./since";
 export { CARRIED_PREFIX, carriedMessage, POLICY_VALID_ID } from "./evaluate/evaluate";
 export { POLICY_SCHEMA_SUMMARY } from "./policy/schema-summary";
 export { approvalsAtHead, fixChangedPaths, samePatch } from "./published";
-export { previewAccept } from "./preview";
-export type { PreviewAccept, PreviewAcceptInput } from "./preview";
 export {
   decodePolicyFiles,
   encodePolicyFiles,
