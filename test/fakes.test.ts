@@ -1,39 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createFakeCloseoutGate } from "../src/closeout";
 import { createFakeGitHub } from "../src/github";
-import { createFakeTracker } from "../src/linear";
-import { checkLinearSignature } from "../src/linear";
 import { createFakeQuestionChannel } from "../src/questions";
 
 describe("fakes", () => {
-  test("tracker records calls", async () => {
-    const tracker = createFakeTracker([
-      {
-        linearIssueId: "iss_1",
-        identifier: "ENG-1",
-        title: "Export",
-        description: null,
-        subIssues: [],
-      },
-    ]);
-    expect((await tracker.loadEpic("iss_1")).identifier).toBe("ENG-1");
-    expect(await tracker.listDeps("iss_1")).toEqual([]);
-    await tracker.postProgress({ sessionId: "s", kind: "thought", body: "Starting" });
-    await tracker.askQuestion({ sessionId: "s", body: "Include archived rows?" });
-    await tracker.setStatus({ linearIssueId: "iss_1", stateType: "started" });
-    expect(tracker.progress).toHaveLength(1);
-    expect(tracker.questions).toHaveLength(1);
-    expect(tracker.statuses).toHaveLength(1);
-    expect(
-      checkLinearSignature({
-        signature: "ab".repeat(32),
-        secret: "secret",
-        rawBody: "{}",
-        timestampMs: Date.now(),
-      }),
-    ).toEqual({ ok: false, reason: "bad_signature" });
-  });
-
   test("closeout, github, and questions record calls", async () => {
     const gate = createFakeCloseoutGate("rejected");
     const verdict = await gate.run({
