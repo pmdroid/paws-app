@@ -90,6 +90,7 @@ export async function checkOwnLogin(options: CheckOwnLoginOptions): Promise<Auth
           clientCapabilities: clientCapabilities(),
         }),
         options.timeoutMs ?? 30_000,
+        "initialize",
         options.signal,
       );
       return summarizeAuth(response as InitializeResponse);
@@ -303,7 +304,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   let bridge: AskTeamBridge | undefined;
   let emitQueue: Promise<void> = Promise.resolve();
   const emit: AcpEventListener = (event) => {
-    emitQueue = emitQueue.then(async () => {
+    const emitted = emitQueue.then(async () => {
       const record = { t: new Date().toISOString(), event };
       await appendFile(
         transcript,
@@ -311,8 +312,15 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       );
       if (!state.cancelling || event.type === "cancelled") await options.onEvent?.(event);
     });
-    return emitQueue;
+    emitQueue = emitted.catch((caughtError4) => {
+      journalCaught(caughtError4, "run.runAgent", options.itemId);
+    });
+    return emitted;
   };
+  const reported = (sent: void | Promise<void>) =>
+    Promise.resolve(sent).catch((caughtError) => {
+      journalCaught(caughtError, "run.runAgent.reported", options.itemId);
+    });
   const stopWatchingHooks = stopHook
     ? watchHookFailures(directory, (failure) => {
         void Promise.resolve(
@@ -467,8 +475,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       ),
     );
     const exit = new Promise<never>((_, reject) => {
-      child.once("exit", (code) =>
-        reject(new Error(`Agent exited (${code}) before completing the session`)),
+      child.once("exit", (code, signal) =>
+        reject(new Error(`Agent exited (${signal ?? code}) before completing the session`)),
       );
       child.once("error", reject);
     });
@@ -483,6 +491,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
             clientCapabilities: clientCapabilities(!options.sandbox),
           }),
           30_000,
+          "initialize",
           phaseSignal,
         );
         const auth = summarizeAuth(initialized as InitializeResponse);
@@ -503,6 +512,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
             await withTimeout(
               ctx.request(methods.agent.authenticate, { methodId }),
               30_000,
+              "authenticate",
               phaseSignal,
             );
           } catch (error) {
@@ -541,6 +551,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
                   sessionId: options.resume.sessionId,
                 }),
                 60_000,
+                "session/load",
                 phaseSignal,
               );
               created = { ...loaded, sessionId: options.resume.sessionId };
@@ -558,6 +569,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
             (await withTimeout(
               ctx.request(methods.agent.session.new, session),
               30_000,
+              "session/new",
               phaseSignal,
             ));
           sessionId = opened.sessionId;
@@ -566,6 +578,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           model = await withTimeout(
             selectSessionProfile(ctx, opened, profile),
             30_000,
+            "the session model",
             phaseSignal,
           );
           observedModel = model.model;
@@ -669,9 +682,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       ...(intentional ? {} : { errorMessage: detail ? `${message}\n${detail}` : message }),
     });
     if (intentional) {
-      await notifyCancelled(state.kind ?? "cancel");
+      await reported(notifyCancelled(state.kind ?? "cancel"));
     } else {
-      await emit({ type: "error", message: result.errorMessage ?? message });
+      await reported(emit({ type: "error", message: result.errorMessage ?? message }));
     }
   } finally {
     runAbort.abort();
@@ -721,7 +734,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         journalCaught(error, "run.runAgent.commitCheckpoint", options.itemId);
         const message = error instanceof Error ? error.message : String(error);
         result.errorMessage = result.errorMessage ?? message;
-        await emit({ type: "error", message });
+        await reported(emit({ type: "error", message }));
       }
     }
     if (bridge && options.readOnly !== true) {
@@ -735,10 +748,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       }
     }
     await bridge?.close();
-    await emitQueue.catch((caughtError4) => {
-      journalCaught(caughtError4, "run.runAgent", options.itemId);
-      return undefined;
-    });
+    await emitQueue;
     options.signal?.removeEventListener("abort", onAbort);
     if (killTimer) clearTimeout(killTimer);
     if (state.cancelling) {
@@ -990,9 +1000,14 @@ async function withConnection<T>(
   return Promise.race([spawnError, app.connectWith(stream, op)]);
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+export function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  step: string,
+  signal?: AbortSignal,
+): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("timed out waiting for initialize")), ms);
+    const timer = setTimeout(() => reject(new Error(`timed out waiting for ${step}`)), ms);
     const onAbort = () => {
       clearTimeout(timer);
       reject(new Error("cancelled"));
