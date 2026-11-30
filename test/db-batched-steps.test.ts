@@ -175,9 +175,9 @@ test("a claim checks every delivery in flight in one statement and aborts only f
   for (const size of [1, 4]) {
     const db = await store();
     const sessions = Array.from({ length: size }, (_, index) => `ses-${index}`);
-    const row = { target: "linear", op: "activity", now: 0 } as const;
+    const base = { target: "linear", op: "activity", now: 0 } as const;
     for (const key of sessions)
-      await enqueueOutbox(db, { ...row, orderingKey: key, idempotencyKey: key });
+      await enqueueOutbox(db, { ...base, orderingKey: key, idempotencyKey: key });
     const release = Promise.withResolvers<void>();
     const aborted = new Set<string>();
     const started = new Set<string>();
