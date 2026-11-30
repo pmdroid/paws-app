@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createRunnerPlacement } from "../runner-placement";
+import { createRunnerPlacement, type PlacementRefusal } from "../runner-placement";
 import { tempStore } from "../../test/pglite";
 import { offerFixtureModels } from "../../test/pglite-fixtures";
 import { workspaceWithRunners, NOW } from "../../test/runner-slot-fixture";
@@ -21,14 +21,14 @@ async function waitAfterMiss(otherOffers: boolean) {
   await offerFixtureModels(store.db, stale, "claude", ["gpt-6.1-sol"], NOW);
   await offerFixtureModels(store.db, other, "claude", otherOffers ? [MODEL] : [], NOW);
   await queue("item");
-  const rejected: string[] = [];
+  const rejected: PlacementRefusal[] = [];
   const offered = await createRunnerPlacement({ store: store.db, now: () => NOW }).candidates({
     itemId: "item",
     profile: { agent: "claude", model: MODEL },
     role: "implementer",
     purpose: "work",
     pinnedRunnerId: stale,
-    onRejected: (id, reason) => rejected.push(`${id}: ${reason}`),
+    onRejected: (refusal) => rejected.push(refusal),
   });
   return {
     other,
@@ -53,7 +53,26 @@ test("after a model miss with no runner offering the model, the wait is a model 
 });
 
 test("a busy runner named in a rejection counts as a slot wait", () => {
-  const wait = modelMissWait(["b: no free capacity (work 1 of 1)"], [], "a: gone");
+  const wait = modelMissWait(
+    [{ runnerId: "b", code: "no_free_capacity", detail: "no free capacity (work 1 of 1)" }],
+    [],
+    "a: gone",
+  );
   expect(wait.runnerIds).toEqual(["b"]);
+  expect(wait.modelWait).toBe(false);
+});
+
+test("a busy runner counts as a slot wait from its code, whatever the refusal says", () => {
+  const wait = modelMissWait(
+    [
+      { runnerId: "b", code: "no_free_capacity", detail: "every slot is taken" },
+      { runnerId: "c", code: "account_concurrency_limit", detail: "the account runs enough" },
+      { runnerId: "d", code: "other", detail: "no free capacity" },
+      { runnerId: "e", code: "other", detail: "account at its concurrency limit" },
+    ],
+    [],
+    "a: gone",
+  );
+  expect(wait.runnerIds).toEqual(["b", "c"]);
   expect(wait.modelWait).toBe(false);
 });

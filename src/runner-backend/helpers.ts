@@ -25,6 +25,7 @@ import {
 } from "../db";
 import { type RunnerCommand, type RunnerHelperResult } from "../runner-protocol";
 import { usageLimitWait } from "./usage-limit-wait";
+import { isBusyRefusal } from "./model-wait";
 
 import {
   RetryableRunnerError,
@@ -38,12 +39,6 @@ type HelperCommand = Extract<RunnerCommand, { type: "helper" }>;
 const HELD_JOURNAL_INTERVAL_MS = 5 * 60_000;
 export const HELPER_LANE_BUSY =
   "Queued: the runner's helper lane is busy. Paws retries when it frees.";
-
-/** A placement rejection that only says the runner is full: a wait, not a cause. */
-const AT_CAPACITY = /(no free capacity|account at its concurrency limit)$/;
-
-/** Rejections of runners the requester may not use at all. */
-const NOT_THIS_TASKS = new Set(["not-yours"]);
 
 /** Each runner's reasons, by runner name, so a failure says why every runner refused. */
 function noRunnerMessage(agent: string, reasons: ReadonlyMap<string, ReadonlySet<string>>): string {
@@ -163,16 +158,17 @@ export function createRemoteSessionAgentRunner(options: {
             runners = options.placement
               ? await options.placement.candidates({
                   ...request,
-                  onRejected: (runnerId, reason, until) => {
+                  onRejected: (refusal) => {
+                    const { runnerId, code, until } = refusal;
                     // Other people's runners are not this task's to name.
-                    if (NOT_THIS_TASKS.has(reason)) return;
-                    note(runnerId, reason.replaceAll("-", " "));
-                    if (AT_CAPACITY.test(reason)) {
+                    if (code === "not_yours") return;
+                    note(runnerId, refusal.detail.replaceAll("-", " "));
+                    if (isBusyRefusal(refusal)) {
                       slotBusy = true;
                       full.push(runnerId);
                       return;
                     }
-                    if (reason === "agent quota cooldown") cooling.push(runnerId);
+                    if (code === "quota_cooldown") cooling.push(runnerId);
                     if (until !== undefined && until > now()) checks.push({ runnerId, until });
                   },
                 })

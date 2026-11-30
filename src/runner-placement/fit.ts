@@ -1,5 +1,5 @@
 import { itemWorkPlacementSteps } from "./session";
-import { createRunnerPlacement, PINNED_ELSEWHERE, PlacementUnavailableError } from "./placement";
+import { createRunnerPlacement, PlacementUnavailableError } from "./placement";
 import {
   bindingAccountHealthSteps,
   getAgentAccountSteps,
@@ -13,6 +13,7 @@ import {
   runnerRepositoryRefusalSteps,
   type ItemRunnerVerdict,
   type ItemRunnerVerdicts,
+  type PlacementRefusalCode,
   type Db,
   type Q,
   type Steps,
@@ -30,6 +31,7 @@ import {
 } from "./account-health";
 import {
   eligibleReasonText,
+  eligibleRefusalCode,
   eligibleRunnersSteps,
   isInRunnerScope,
   itemOwnerScopeSteps,
@@ -45,6 +47,14 @@ export type AccountRefusal = {
   refusals?: AccountRefusal[];
 };
 type AccountFit = { account: PlacementAccount; low: boolean };
+
+const ACCOUNT_REFUSAL_CODES: Partial<
+  Record<NonNullable<AccountRefusal["code"]>, PlacementRefusalCode>
+> = { busy: "account_concurrency_limit", exhausted: "quota_cooldown", model: "model_not_offered" };
+
+export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCode {
+  return (refusal.code && ACCOUNT_REFUSAL_CODES[refusal.code]) ?? "other";
+}
 type SignInRunner = Pick<EligibleRunner, "id">;
 type SignInInput = {
   agent: RunnerCodingAgent;
@@ -204,8 +214,7 @@ export function* resolveRunnerAccountSteps(
         : {}),
     });
   }
-  const first =
-    refusals.find((r) => r.reason === "account at its concurrency limit") ?? refusals[0];
+  const first = refusals.find((r) => r.code === "busy") ?? refusals[0];
   return { ...(first ?? { reason: "agent not signed in" }), refusals };
 }
 
@@ -229,10 +238,15 @@ function* runnerVerdictsSteps(
   })) {
     if (!isInRunnerScope(runner.reason)) continue;
     const name = (yield* getRunnerSteps(q, runner.id))?.name ?? runner.id;
-    const verdict = (rejection: string | null, hostConfig: ItemRunnerVerdict["hostConfig"]) => ({
+    const verdict = (
+      rejection: string | null,
+      hostConfig: ItemRunnerVerdict["hostConfig"],
+      code: PlacementRefusalCode = "other",
+    ): ItemRunnerVerdict => ({
       id: runner.id,
       name,
       rejection,
+      ...(rejection === null ? {} : { code }),
       hostConfig,
     });
     if (!runner.eligible) {
@@ -242,6 +256,7 @@ function* runnerVerdictsSteps(
           runner.reason === "agent-not-signed-in" || runner.reason === "auth-expired"
             ? "sign-in"
             : null,
+          eligibleRefusalCode(runner.reason),
         ),
       );
       continue;
@@ -275,11 +290,11 @@ function* runnerVerdictsSteps(
       continue;
     }
     const cooling = (fit.refusals ?? [fit])
-      .filter((refusal) => refusal.reason === BINDING_REASON_TEXT.exhausted)
+      .filter((refusal) => refusal.code === "exhausted")
       .sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];
     runners.push({
-      ...verdict(fit.reason, null),
-      ...(fit.reason === BINDING_REASON_TEXT.exhausted && cooling
+      ...verdict(fit.reason, null, accountRefusalCode(fit)),
+      ...(fit.code === "exhausted" && cooling
         ? {
             cooldown: {
               account: cooling.account ?? "an agent account",
@@ -304,7 +319,7 @@ export function* itemRunnerVerdictsSteps(
   let order: string[];
   const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
   const pinned = new Set<string>();
-  const reasons = new Map<string, string>();
+  const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
     // A new instance is safe here: session grace is kept per database, so this does not restart it.
     order = (yield* createRunnerPlacement({ store, now: () => input.now, ...checks }).previewSteps!(
@@ -315,9 +330,9 @@ export function* itemRunnerVerdictsSteps(
         role: "implementer",
         purpose: "work",
         ...placement,
-        onRejected: (runnerId, reason) => {
-          if (reason === PINNED_ELSEWHERE) pinned.add(runnerId);
-          else if (!reasons.has(runnerId)) reasons.set(runnerId, reason);
+        onRejected: ({ runnerId, code, detail }) => {
+          if (code === "pinned_elsewhere") pinned.add(runnerId);
+          else if (!reasons.has(runnerId)) reasons.set(runnerId, { detail, code });
         },
       },
     )).map((r) => r.id);
@@ -329,11 +344,14 @@ export function* itemRunnerVerdictsSteps(
     ? ((yield* getRunnerSteps(q, placement.pinnedRunnerId))?.name ?? placement.pinnedRunnerId)
     : null;
   for (const runner of runners)
-    if (runner.rejection === null && !order.includes(runner.id))
-      runner.rejection =
-        pin && pinned.has(runner.id)
-          ? `run pinned to ${pin}`
-          : (reasons.get(runner.id) ?? "not available for this placement");
+    if (runner.rejection === null && !order.includes(runner.id)) {
+      const reason = reasons.get(runner.id);
+      const pinnedHere = pin && pinned.has(runner.id);
+      runner.rejection = pinnedHere
+        ? `run pinned to ${pin}`
+        : (reason?.detail ?? "not available for this placement");
+      runner.code = pinnedHere ? "pinned_elsewhere" : (reason?.code ?? "other");
+    }
   runners.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   return {
     repository,

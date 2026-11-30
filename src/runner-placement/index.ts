@@ -1,4 +1,4 @@
-import type { Q, Steps } from "../db";
+import type { PlacementRefusalCode, Q, Steps } from "../db";
 import type { RunnerProfile, RunnerResult, RunnerHelperResult } from "../runner-protocol";
 
 export { quotaSignal, type QuotaSignal } from "../core";
@@ -84,6 +84,12 @@ export type RunnerSetupNeed =
   | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string };
 export type PlacementProfile = Pick<RunnerProfile, "agent"> & { model?: string | null };
 export type PlacementAccount = { accountId: string; bindingId: string; named: boolean };
+export type PlacementRefusal = {
+  runnerId: string;
+  code: PlacementRefusalCode;
+  detail: string;
+  until?: number;
+};
 export type PlacementCandidate = { id: string; workspaceId: string; account?: PlacementAccount };
 export type PlacementRequest = {
   /** Workspace maintenance helpers run only on active admins own runners. */
@@ -116,7 +122,7 @@ export type PlacementRequest = {
   /** Slots the caller holds per runner for runs it placed but has not assigned yet. */
   reserved?: ReadonlyMap<string, number>;
   /** Reports policy and ranking rejections for this selection, without credentials. */
-  onRejected?: (runnerId: string, reason: string, until?: number) => void;
+  onRejected?: (refusal: PlacementRefusal) => void;
   signal?: AbortSignal;
 };
 type PlacementStart = {
