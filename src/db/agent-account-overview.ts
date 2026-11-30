@@ -1,5 +1,5 @@
 import { providerUsageSteps } from "./account-provider-usage";
-import { agentAuthFailureSteps } from "./agent-auth";
+import { agentAuthFailureSteps, agentAuthLoginSteps } from "./agent-auth";
 import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { type RunnerCodingAgent } from "../runner-protocol";
 import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
@@ -20,6 +20,7 @@ export type AgentAccountOverview = {
   extraUsage: boolean;
   enabled: boolean;
   signingIn: boolean;
+  login?: "xai" | "cursor";
   credential: { refreshedAt: number; runner: string | null } | null;
   usage: {
     limits: RunnerAgentLimit[];
@@ -93,7 +94,11 @@ export function* agentAccountOverviewSteps(
     if (stored?.limitsJson) providerUsage.set(id, JSON.parse(stored.limitsJson));
   }
   const expired = new Set<string>();
-  for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
+  const logins = new Map<string, "xai" | "cursor">();
+  for (const row of accounts) {
+    if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
+    if (row.agent === "grok") logins.set(row.id, yield* agentAuthLoginSteps(q, row.id));
+  }
   return accounts.map((row) => ({
     id: row.id,
     agent: row.agent as RunnerCodingAgent,
@@ -102,6 +107,7 @@ export function* agentAccountOverviewSteps(
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
+    ...(logins.has(row.id) ? { login: logins.get(row.id) } : {}),
     credential:
       row.refreshedAt === null || !row.signedOut || expired.has(row.id)
         ? null

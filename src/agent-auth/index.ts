@@ -8,6 +8,7 @@ import {
   readAgentAuthSteps,
   writeAgentAuthSteps,
   bindToOwnerRunnersSteps,
+  AgentAccountError,
   type Db,
 } from "../db";
 import {
@@ -19,15 +20,18 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { createCodexProvider, type AuthProvider, type Device } from "./codex";
+import { createCursorProvider, CursorSignInFailed } from "./cursor";
 import { createGrokProvider } from "./grok";
 import { createOpencodeProvider } from "./opencode";
 export { createCodexProvider } from "./codex";
+export { createCursorProvider } from "./cursor";
 export { createGrokProvider } from "./grok";
 export { createOpencodeProvider } from "./opencode";
 export type { AuthProvider, Device, Tokens } from "./codex";
 export type { OpencodeTokens } from "./opencode";
 type Provider = AuthProvider<{ expiresAt: number }>;
 type Agent = "codex" | "grok" | "opencode";
+export type GrokLogin = "xai" | "cursor";
 type State = {
   state: "pending" | "signed-in" | "denied" | "expired";
   device?: Omit<Device, "deviceId"> & { deviceId?: string };
@@ -39,21 +43,25 @@ type State = {
   lockUntil?: number;
   health?: "ok" | "auth-expired";
   version?: number;
+  login?: GrokLogin;
 };
 export function createAgentAuth(options: {
   store: Db;
   secretsDir: string;
-  providers?: Partial<Record<Agent, Provider>>;
+  providers?: Partial<Record<Agent | "cursor", Provider>>;
   now?: () => number;
 }) {
   const { store, secretsDir } = options;
   const now = options.now ?? Date.now;
-  const providers: Record<Agent, Provider> = {
+  const providers: Record<Agent | "cursor", Provider> = {
     codex: createCodexProvider(),
     grok: createGrokProvider(),
     opencode: createOpencodeProvider(),
+    cursor: createCursorProvider(),
     ...options.providers,
   };
+  const pick = (agent: Agent, login?: GrokLogin) =>
+    providers[agent === "grok" && login === "cursor" ? "cursor" : agent];
   const secretPath = (id: string) => join(secretsDir, "agent-auth-device-" + id);
   async function forget(id: string) {
     if (secretFileExists(secretPath(id))) await removeSecret(secretPath(id));
@@ -113,7 +121,7 @@ export function createAgentAuth(options: {
   }
   async function refresh(row: { id: string; agent: Agent; value: string }, force: boolean) {
     const state = JSON.parse(row.value) as State;
-    const provider = providers[row.agent];
+    const provider = pick(row.agent, state.login);
     if (
       state.state !== "signed-in" ||
       (!force && (state.expiresAt ?? Infinity) > now() + 600_000) ||
@@ -150,9 +158,12 @@ export function createAgentAuth(options: {
     }
   }
   return {
-    async device(workspaceId: string, id: string, start: boolean) {
-      const provider = providers[await store.run((q) => deviceAccountSteps(q, workspaceId, id))];
+    async device(workspaceId: string, id: string, start: boolean, login?: GrokLogin) {
+      const agent = await store.run((q) => deviceAccountSteps(q, workspaceId, id));
+      if (login && agent !== "grok")
+        throw new AgentAccountError("invalid", "Only Grok accounts choose a login");
       if (start) {
+        const provider = pick(agent, login);
         const { deviceId, ...device } = await provider.startDevice();
         await saveSecret(secretPath(id), deviceId);
         const state: State = {
@@ -161,6 +172,7 @@ export function createAgentAuth(options: {
           nextPoll: now() + device.interval * 1000,
           failures: 0,
           retryAt: 0,
+          ...(agent === "grok" ? { login: login ?? "xai" } : {}),
         };
         await store.transaction((q) =>
           writeAgentAuthSteps(q, "device:" + id, JSON.stringify(state)),
@@ -170,6 +182,7 @@ export function createAgentAuth(options: {
       const raw = await store.run((q) => readAgentAuthSteps(q, "device:" + id));
       if (!raw) return { state: "expired" };
       const state = JSON.parse(raw) as State;
+      const provider = pick(agent, state.login);
       if (state.state !== "pending") return { state: state.state };
       if (state.nextPoll > now()) return { state: "pending" };
       const locked = await claim("device:" + id, raw, state);
@@ -216,15 +229,23 @@ export function createAgentAuth(options: {
         );
         if (saved && saved !== "pending") await forget(id);
         return { state: saved || "pending" };
-      } catch {
+      } catch (error) {
+        const failed = error instanceof CursorSignInFailed;
+        const { device: _, ...rest } = state;
         await save(
           provider,
           id,
           locked,
-          { ...state, device: stored, nextPoll: now() + stored.interval * 1000 },
+          failed
+            ? { ...rest, state: "denied" }
+            : { ...state, device: stored, nextPoll: now() + stored.interval * 1000 },
           undefined,
           true,
         );
+        if (failed) {
+          await forget(id);
+          return { state: "failed", message: error.message };
+        }
         throw new Error("Device sign-in is unavailable");
       }
     },

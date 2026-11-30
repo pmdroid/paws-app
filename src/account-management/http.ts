@@ -35,6 +35,7 @@ const Create = z.strictObject({ agent, label: z.string().trim().min(1).max(80) }
 const Order = z.strictObject({ agent, ids: z.array(z.string().min(1).max(128)).max(64) });
 const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
 const Enabled = z.strictObject({ enabled: z.boolean() });
+const DeviceStart = z.strictObject({ login: z.enum(["xai", "cursor"]).optional() });
 const PastedToken = z.strictObject({ token: z.string().trim().min(1).max(512) });
 const PastedKey = z.strictObject({
   key: z
@@ -64,7 +65,14 @@ export function createAccountManagement(
     store?: Db;
     secretsDir?: string;
     now?: () => number;
-    agentAuth?: { device(workspaceId: string, id: string, start: boolean): Promise<unknown> };
+    agentAuth?: {
+      device(
+        workspaceId: string,
+        id: string,
+        start: boolean,
+        login?: "xai" | "cursor",
+      ): Promise<unknown>;
+    };
     checkClaudeToken?: (token: string) => Promise<boolean>;
     checkApiKey?: (agent: RunnerCodingAgent, key: string) => Promise<boolean>;
   } = {},
@@ -145,7 +153,10 @@ export function createAccountManagement(
         if (!options.agentAuth) return json({ error: "Device sign-in is unavailable." }, 503);
         const refused = await refusal("central");
         if (refused) return refused;
-        return json(await options.agentAuth.device(workspaceId, accountId!, method === "POST"));
+        const start = method === "POST";
+        const body = start ? await request.text() : "";
+        const { login } = DeviceStart.parse(body ? JSON.parse(body) : {});
+        return json(await options.agentAuth.device(workspaceId, accountId!, start, login));
       }
       if (method === "GET") return json({ error: "Unsupported agent account request." }, 405);
       if (!order && !accountId && method === "POST") {

@@ -87,3 +87,7 @@ export function* agentAuthFailureSteps(q: Q, id: string) {
     ? { ...state, updatedAt: credential.updatedAt }
     : null;
 }
+export function* agentAuthLoginSteps(q: Q, id: string): Steps<"xai" | "cursor"> {
+  const raw = yield* readAgentAuthSteps(q, id);
+  return raw && (JSON.parse(raw) as { login?: string }).login === "cursor" ? "cursor" : "xai";
+}

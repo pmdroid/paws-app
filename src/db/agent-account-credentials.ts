@@ -1,6 +1,6 @@
 import { providerUsageSteps } from "./account-provider-usage";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
-import { agentAuthFailureSteps } from "./agent-auth";
+import { agentAuthFailureSteps, agentAuthLoginSteps } from "./agent-auth";
 import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { CENTRAL_CREDENTIAL_AGENTS, type RunnerCodingAgent } from "../runner-protocol";
 import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
@@ -183,6 +183,7 @@ export function* centralAgentAccountsSteps(
   const eligible: CentralAgentAccount[] = [];
   for (const row of rows) {
     if (yield* agentAuthFailureSteps(q, row.id)) continue;
+    if (agent === "grok" && (yield* agentAuthLoginSteps(q, row.id)) === "cursor") continue;
     const usage = yield* providerUsageSteps(q, row.id);
     eligible.push({
       id: row.id,

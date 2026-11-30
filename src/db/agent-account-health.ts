@@ -1,5 +1,5 @@
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
-import { agentAuthFailureSteps } from "./agent-auth";
+import { agentAuthFailureSteps, agentAuthLoginSteps } from "./agent-auth";
 import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { emitJobReady } from "./jobs";
@@ -251,6 +251,25 @@ export function* bindingAccountHealthSteps(q: Q, bindingId: string, model?: stri
   const binding = yield* bindingForSteps(q, bindingId);
   if (!binding) return [];
   const found: AccountHealth[] = [];
+  if (binding.agent === "grok" && (yield* agentAuthLoginSteps(q, binding.accountId)) === "cursor")
+    found.push({
+      kind: "auth",
+      scope: "account",
+      scopeId: binding.accountId,
+      model: "",
+      workspaceId: binding.workspaceId,
+      agent: binding.agent,
+      state: "auth_required",
+      source: "login_check",
+      sourceId: "cursor-login",
+      bindingId,
+      runnerId: binding.runnerId,
+      observedAt: 0,
+      updatedAt: 0,
+      resetsAt: null,
+      nextCheckAt: null,
+      failures: 0,
+    });
   const failure = yield* agentAuthFailureSteps(q, binding.accountId);
   if (failure)
     found.push({
