@@ -317,6 +317,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     });
     return emitted;
   };
+  const reported = (sent: void | Promise<void>) =>
+    Promise.resolve(sent).catch((caughtError) => {
+      journalCaught(caughtError, "run.runAgent.reported", options.itemId);
+    });
   const stopWatchingHooks = stopHook
     ? watchHookFailures(directory, (failure) => {
         void Promise.resolve(
@@ -678,9 +682,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       ...(intentional ? {} : { errorMessage: detail ? `${message}\n${detail}` : message }),
     });
     if (intentional) {
-      await notifyCancelled(state.kind ?? "cancel");
+      await reported(notifyCancelled(state.kind ?? "cancel"));
     } else {
-      await emit({ type: "error", message: result.errorMessage ?? message });
+      await reported(emit({ type: "error", message: result.errorMessage ?? message }));
     }
   } finally {
     runAbort.abort();
@@ -730,7 +734,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         journalCaught(error, "run.runAgent.commitCheckpoint", options.itemId);
         const message = error instanceof Error ? error.message : String(error);
         result.errorMessage = result.errorMessage ?? message;
-        await emit({ type: "error", message });
+        await reported(emit({ type: "error", message }));
       }
     }
     if (bridge && options.readOnly !== true) {

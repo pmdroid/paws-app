@@ -2737,6 +2737,29 @@ test("a failed event delivery returns the turn's error result and delivers later
   );
 }, 20_000);
 
+test("a transcript that never accepts a line still returns the turn's error result", async () => {
+  const layout = await layoutRepo();
+  const files = await writeScript(layout.root, { steps: [] });
+  const result = await runAgent({
+    role: "implementer",
+    itemId: "ENG-1",
+    runId: "run-transcript-failure",
+    prompt: "hello",
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
+    home: layout.home,
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    env: agentEnv(),
+    serializeTranscript: () => {
+      throw new Error("transcript write failed");
+    },
+    onEvent: () => undefined,
+  });
+  expect(result.stopReason).toBe("error");
+  expect(result.errorMessage).toContain("transcript write failed");
+}, 20_000);
+
 test("a timed-out turn reports the time limit it reached", async () => {
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, { steps: [{ type: "hang" }] });
