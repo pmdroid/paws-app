@@ -11,7 +11,6 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
-import { readCheckpoint } from "./checkpoint";
 import { randomUUID } from "node:crypto";
 import type { Checkpoint, RunKind, RunStatus, GitCommitPolicy } from "../core";
 import type { Q, Steps, Db } from "./db";
@@ -194,7 +193,7 @@ function mapRun(q: Q, row: typeof q.t.run.$inferSelect): StoredRun {
     kind: row.kind as RunKind,
     agent: row.agent,
     status: row.status as RunStatus,
-    checkpoint: row.checkpoint === null ? null : readCheckpoint(JSON.stringify(row.checkpoint)),
+    checkpoint: row.checkpoint as Checkpoint | null,
     freshSession: row.freshSession === 1,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

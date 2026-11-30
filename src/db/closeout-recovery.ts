@@ -1,6 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 export type CloseoutRecovery = {
   questionId: string;
@@ -23,8 +23,8 @@ export function* saveCloseoutRecoverySteps(
   yield* q.exec(
     q.orm.insert(q.t.closeoutRecovery).values({
       ...input,
-      failedChecks: jsonValue(q, input.failedChecks),
-      retryBaseline: jsonValue(q, input.retryBaseline),
+      failedChecks: input.failedChecks,
+      retryBaseline: input.retryBaseline,
     }),
   );
 }

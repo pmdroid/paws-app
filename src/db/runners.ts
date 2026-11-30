@@ -17,7 +17,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
-import { jsonField, jsonFromText, jsonText, jsonValue } from "./json-text";
+import { jsonField, jsonFromText, jsonText } from "./json-text";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 import { endRevokedRunnerAuthoritySteps, runnerLeaseCutoff } from "./runner-lease";
 import { emitJobReady } from "./jobs";
@@ -658,12 +658,10 @@ export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentReques
       userId: input.userId,
       name: input.name,
       expiresAt: input.expiresAt,
-      adminRepositories:
-        input.adminRepositories === undefined ? null : jsonValue(q, input.adminRepositories),
+      adminRepositories: input.adminRepositories === undefined ? null : input.adminRepositories,
       issueVmId: input.issueVmId ?? null,
       kind: input.kind ?? "personal",
-      vmHostSettings:
-        input.vmHostSettings === undefined ? null : jsonValue(q, input.vmHostSettings),
+      vmHostSettings: input.vmHostSettings === undefined ? null : input.vmHostSettings,
     }),
   );
 }

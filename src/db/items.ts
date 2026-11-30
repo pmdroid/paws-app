@@ -24,7 +24,6 @@ import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField as jsonPath } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
-import { readCheckpoint } from "./checkpoint";
 import {
   awakeCategory,
   agentStage,
@@ -504,7 +503,7 @@ export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | 
       : undefined;
   const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
   const saved = checkpoint && { ...checkpoint, adoptedPatchIds, localTestHead };
-  yield* setItemSteps(q, id, { checkpoint: saved === null ? null : jsonValue(q, saved) });
+  yield* setItemSteps(q, id, { checkpoint: saved });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {
@@ -974,8 +973,7 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
     (row) => row.status === "running" && row.lockedUntil !== null && row.lockedUntil > now,
   );
   const waits = held.filter((row) => {
-    const wait = (jsonRead(row.payload) as { awakeWait?: Record<string, unknown> } | null)
-      ?.awakeWait;
+    const wait = (row.payload as { awakeWait?: Record<string, unknown> } | null)?.awakeWait;
     return (
       typeof wait?.kind === "string" &&
       ["ci", "runner", "backoff"].includes(wait.kind) &&
@@ -1446,7 +1444,7 @@ function advancingQueue(q: Q) {
   const { job } = q.t;
   return or(
     inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify, JOB_KIND.merge]),
-    likeText(q, job.queue, `${JOB_KIND.merge}.%`),
+    ilike(job.queue, `${JOB_KIND.merge}.%`),
   );
 }
 
@@ -1602,7 +1600,7 @@ export function* reviewerAlertedSinceSteps(q: Q, reviewer: string, since: number
       .from(outbox)
       .where(
         and(
-          likeText(q, outbox.idempotencyKey, `${REVIEWER_ALERT}${reviewer}:%`),
+          ilike(outbox.idempotencyKey, `${REVIEWER_ALERT}${reviewer}:%`),
           gte(outbox.createdAt, since),
         ),
       )
@@ -1706,8 +1704,8 @@ function* commitFailureSteps(
             eq(outbox.orderingKey, sessionId),
             eq(outbox.deliveryGeneration, generation),
             or(
-              likeText(q, outbox.idempotencyKey, "pull-request-ready:%"),
-              likeText(q, outbox.idempotencyKey, "pull-request-opened:%"),
+              ilike(outbox.idempotencyKey, "pull-request-ready:%"),
+              ilike(outbox.idempotencyKey, "pull-request-opened:%"),
             ),
             ne(outbox.status, "dropped"),
           ),
@@ -1781,7 +1779,7 @@ function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): Work
     continuesBranch: continuesBranch ?? null,
     position: row.position,
     version: row.version,
-    checkpoint: row.checkpoint === null ? null : readCheckpoint(jsonText(row.checkpoint)),
+    checkpoint: row.checkpoint as Checkpoint | null,
     recoveryAttempts: row.recoveryAttempts,
     resumedAt: row.resumedAt,
     awakeMs: row.awakeMs,
@@ -1800,20 +1798,8 @@ function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): Work
     cancelRequested: row.cancelRequested === 1,
     sessionKey: row.sessionKey,
     currentRunId: row.currentRunId,
-    brief: row.brief === null ? null : (jsonRead(row.brief) as WorkBrief),
+    brief: row.brief as WorkBrief | null,
   };
-}
-
-function jsonRead(value: unknown): unknown {
-  return typeof value === "string" ? JSON.parse(value) : value;
-}
-
-function jsonText(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value);
-}
-
-function jsonValue(q: Q, value: unknown): unknown {
-  return value;
 }
 
 function jsonField(q: Q, column: AnyColumn, key: string): SQL {
@@ -1822,10 +1808,6 @@ function jsonField(q: Q, column: AnyColumn, key: string): SQL {
 
 function jsonValueAt(q: Q, column: AnyColumn, key: string): SQL<unknown> {
   return sql`${column}->${sql.raw(`'${key}'`)}`;
-}
-
-function likeText(q: Q, column: AnyColumn, pattern: string): SQL {
-  return ilike(column, pattern);
 }
 
 export function* itemDelegationIdSteps(q: Q, itemId: string) {

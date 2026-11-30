@@ -1,6 +1,5 @@
 import { and, eq, exists, ne, isNull, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
-import { jsonValue, parsedJson } from "./json-text";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { agentCatalogSummarySteps, readAgentVersionSteps } from "./agent-versions";
 
@@ -184,7 +183,7 @@ function* targets(q: Q, runnerId: string) {
   );
   return rows.map((row): TargetRecord => ({
     ...row,
-    packages: parsedJson<CatalogPackage[]>(q, row.packages),
+    packages: row.packages as CatalogPackage[],
   }));
 }
 
@@ -322,7 +321,7 @@ function* saveTarget(
     version: target.version,
     integrity: target.integrity,
     nativeVersion: target.nativeVersion,
-    packages: jsonValue(q, target.packages),
+    packages: target.packages,
     requestedBy: request.userId,
     requestedAt: request.now,
   };

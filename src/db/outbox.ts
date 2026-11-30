@@ -59,10 +59,6 @@ const PROGRESS_SQL = (row: string) =>
     AND ${row}.op = 'activity'
     AND COALESCE(${jsonText(`${row}.payload`, "kind")},'') IN ('thought','action'))`;
 
-function payloadOut(q: Q, stored: unknown): unknown {
-  return stored;
-}
-
 export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop" | "status";
 
 export type NewOutbox = {
@@ -251,8 +247,6 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
           sql`, `,
         )}))`
       : sql``;
-  // SQLite's CROSS JOIN keeps the planner's join order; Postgres has no CROSS JOIN … ON.
-  const join = sql.raw("JOIN");
   const heads = sql`WITH ranked AS (
        SELECT o.id, ROW_NUMBER() OVER (
          PARTITION BY o.target, COALESCE('key:' || o.ordering_key, 'row:' || o.id)
@@ -275,7 +269,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
          ${throttled}
      ), eligible AS (
        SELECT o.*
-       FROM ranked r ${join} outbox o ON r.id=o.id
+       FROM ranked r JOIN outbox o ON r.id=o.id
        WHERE r.position=1 AND o.status='pending' AND o.not_before<=${now}
          AND (o.locked_until IS NULL OR o.locked_until<=${now})
          AND (o.target<>'linear' OR NOT EXISTS(
@@ -1172,7 +1166,7 @@ function* repeatedThoughtSteps(q: Q, row: NewOutbox, generation: number) {
       .limit(1),
   );
   if (last === undefined) return null;
-  const stored = payloadOut(q, last.payload) as {
+  const stored = last.payload as {
     kind?: unknown;
     body?: unknown;
     ephemeral?: unknown;
@@ -1245,7 +1239,7 @@ function mapOutbox(q: Q, row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
     op: row.op,
     orderingKey: row.orderingKey,
     idempotencyKey: row.idempotencyKey,
-    payload: payloadOut(q, row.payload),
+    payload: row.payload,
     priority: row.priority,
     notBefore: row.notBefore,
     attempts: row.attempts,

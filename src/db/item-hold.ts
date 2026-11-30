@@ -1,6 +1,6 @@
 import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
-import { jsonText, jsonValue, parsedJson } from "./json-text";
+import { jsonText } from "./json-text";
 import { ulid } from "./ulid";
 
 export type ItemHoldReason =
@@ -124,8 +124,8 @@ export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date
           .update(itemHold)
           .set({
             reason: null,
-            blockers: jsonValue(q, []),
-            files: jsonValue(q, []),
+            blockers: [],
+            files: [],
             pinnedRunnerId: null,
             pinnedSince: null,
           })
@@ -150,8 +150,8 @@ export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date
     if (same && !repinned && (since === null || ages.has(hold.itemId))) continue;
     const values = {
       reason: hold.reason,
-      blockers: jsonValue(q, hold.blockers),
-      files: jsonValue(q, files),
+      blockers: hold.blockers,
+      files: files,
       pinnedRunnerId: pin,
       pinnedSince: pin === null ? null : repinned ? now : pinned!.since,
       ...(since === null ? {} : { overlapSince: since }),
@@ -248,8 +248,8 @@ function* openHoldIntervalSteps(q: Q, hold: ItemHold, now: number): Steps<void> 
       id: ulid(),
       itemId: hold.itemId,
       reason: hold.reason,
-      blockers: jsonValue(q, hold.blockers.slice(0, MAX_BLOCKERS)),
-      files: jsonValue(q, (hold.files ?? []).slice(0, MAX_FILES)),
+      blockers: hold.blockers.slice(0, MAX_BLOCKERS),
+      files: (hold.files ?? []).slice(0, MAX_FILES),
       startedAt: now,
     }),
   );
@@ -293,8 +293,8 @@ export function* holdIntervalsSteps(
     ...row,
     open: row.endedAt === null,
     reason: row.reason as ItemHoldReason,
-    blockers: parsedJson<string[]>(q, row.blockers),
-    files: parsedJson<string[]>(q, row.files),
+    blockers: row.blockers as string[],
+    files: row.files as string[],
     startedAt: Math.max(row.startedAt, window.from),
     endedAt: Math.min(row.endedAt ?? window.to, window.to),
   }));

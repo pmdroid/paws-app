@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { and, desc, eq, inArray, max, notInArray, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import { recordImprovementProposalSteps, type ImprovementActionStep } from "./improvements";
-import { jsonValue } from "./json-text";
 import type * as pgSchema from "./schema-pg";
 import { ulid } from "./ulid";
 
@@ -162,11 +161,11 @@ export function* saveRetroSettingsRevisionSteps(q: Q, input: SettingsInput) {
       workspaceId: input.workspaceId,
       revision,
       prompt: input.prompt,
-      agentProfile: jsonValue(q, input.agentProfile),
-      repositories: jsonValue(q, input.repositories),
-      outputLimits: jsonValue(q, input.outputLimits),
-      executionLimits: jsonValue(q, input.executionLimits),
-      schedule: jsonValue(q, input.schedule),
+      agentProfile: input.agentProfile,
+      repositories: input.repositories,
+      outputLimits: input.outputLimits,
+      executionLimits: input.executionLimits,
+      schedule: input.schedule,
       createdBy: input.createdBy,
       createdAt: input.now,
     }),
@@ -326,10 +325,10 @@ export function* createRetroSteps(q: Q, input: NewRetro) {
       scheduledFor: input.scheduledFor ?? null,
       settingsRevision: settings.revision,
       prompt: settings.prompt,
-      agentProfile: jsonValue(q, input.agentProfile ?? settings.agentProfile),
-      repositories: jsonValue(q, repositories),
-      outputLimits: jsonValue(q, settings.outputLimits),
-      executionLimits: jsonValue(q, settings.executionLimits),
+      agentProfile: input.agentProfile ?? settings.agentProfile,
+      repositories: repositories,
+      outputLimits: settings.outputLimits,
+      executionLimits: settings.executionLimits,
       state: "collecting",
       createdAt: input.now,
       updatedAt: input.now,
@@ -942,7 +941,7 @@ export function* publishRetroSteps(q: Q, input: Publication): Steps<RetroPublica
         problem: item.problem,
         proposedChange: item.proposedChange,
         verificationCriterion: item.verificationCriterion,
-        evidenceIds: jsonValue(q, item.evidenceIds),
+        evidenceIds: item.evidenceIds,
         improvementId,
       }),
     );
@@ -952,7 +951,7 @@ export function* publishRetroSteps(q: Q, input: Publication): Steps<RetroPublica
       .update(retroTable)
       .set({
         state: "published",
-        result: jsonValue(q, input.result),
+        result: input.result,
         resultSha256: sha256(text),
         owner: null,
         ownerExpiresAt: null,

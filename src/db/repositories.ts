@@ -1,7 +1,6 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { RepositoryBinding } from "../core";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonValue } from "./json-text";
 
 export function* getWorkItemRepositorySteps(q: Q, itemId: string): Steps<RepositoryBinding | null> {
   const { workItemRepository: repositories } = q.t;
@@ -98,7 +97,7 @@ export function* saveWorkItemRepositoryQuestionSteps(
   yield* q.exec(
     q.orm
       .insert(w)
-      .values({ itemId, questionId, candidates: jsonValue(q, candidates) })
+      .values({ itemId, questionId, candidates: candidates })
       .onConflictDoUpdate({
         target: w.itemId,
         set: {

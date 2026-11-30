@@ -1,6 +1,6 @@
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 /**
  * A fresh Closeout retry budget for one rebased head. Evidence recorded before
@@ -26,7 +26,7 @@ export function* startCloseoutRoundSteps(q: Q, input: CloseoutRound): Steps<bool
       .values({
         itemId: input.itemId,
         head: input.head,
-        retryBaseline: jsonValue(q, input.retryBaseline),
+        retryBaseline: input.retryBaseline,
         startedAt: input.startedAt,
       })
       .onConflictDoNothing()
@@ -75,7 +75,7 @@ export function* saveHumanRetryWindowSteps(
         jobId,
         activationId: sql`(SELECT ${job.activationId} FROM ${job} WHERE ${job.id} = ${jobId})`,
         itemId,
-        retryBaseline: jsonValue(q, baseline),
+        retryBaseline: baseline,
       })
       .onConflictDoNothing(),
   );

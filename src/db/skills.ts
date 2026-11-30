@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
 import type { HookEvent } from "../core";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonText, jsonValue } from "./json-text";
+import { jsonText } from "./json-text";
 
 /** Agents that load skills from their home directory. Every one of them supports skills today. */
 export const SKILL_AGENTS = ["claude", "codex", "grok"] as const;
@@ -79,11 +79,11 @@ export function* saveSkillSteps(q: Q, skill: Omit<SkillPin, "createdAt" | "remov
       .insert(agentSkill)
       .values({
         name: skill.name,
-        source: jsonValue(q, skill.source),
+        source: skill.source,
         version: skill.version,
         sha256: skill.sha256,
         sizeBytes: skill.sizeBytes,
-        agents: jsonValue(q, skill.agents),
+        agents: skill.agents,
         createdAt: skill.updatedAt,
         updatedAt: skill.updatedAt,
         removedAt: null,
@@ -121,7 +121,7 @@ export function* setSkillAgentsSteps(
   yield* q.exec(
     q.orm
       .update(agentSkill)
-      .set({ agents: jsonValue(q, agents), updatedAt: now })
+      .set({ agents: agents, updatedAt: now })
       .where(and(eq(agentSkill.name, name), isNull(agentSkill.removedAt))),
   );
 }

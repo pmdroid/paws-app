@@ -13,7 +13,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import type { Q, Steps } from "./db";
-import { jsonField, jsonText, jsonValue } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 
 export type MemberVmTask = { itemId: string; identifier: string; title: string };
 export type MemberVmRunner = { id: string; workspaceId: string; status: string };
@@ -55,7 +55,7 @@ export function* blockMemberVmDeleteSteps(
   const changed = yield* q.all(
     q.orm
       .update(vm)
-      .set({ deleteFailure: failure, deleteBlocked: jsonValue(q, tasks), updatedAt: at })
+      .set({ deleteFailure: failure, deleteBlocked: tasks, updatedAt: at })
       .where(and(eq(vm.id, id), eq(vm.deleteStep, "drain"), isNull(vm.deleteFailure)))
       .returning({ id: vm.id }),
   );
@@ -243,7 +243,7 @@ export function* advanceMemberVmDeleteSteps(
       .set({
         deleteStep: to,
         deleteStepStartedAt: at,
-        deleteAt: jsonValue(q, deleteAt),
+        deleteAt: deleteAt,
         updatedAt: at,
       })
       .where(and(eq(vm.id, id), eq(vm.deleteStep, from), isNull(vm.deleteFailure)))

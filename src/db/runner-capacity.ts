@@ -22,7 +22,7 @@ import type { Q, Steps, Db } from "./db";
 import { JOB_KIND } from "../core";
 import { runnerCapacityWait } from "./items";
 import { emitJobReady } from "./jobs";
-import { jsonField, jsonText, jsonValue } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 import { schedulerRunnerSlotsSteps } from "./scheduling";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { auditWorkspaceAccessSteps } from "./workspace";
@@ -400,7 +400,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
         .update(job)
         .set({
           runAt: now,
-          payload: jsonValue(q, {
+          payload: {
             ...payload,
             capacityWait: {
               ...wait,
@@ -409,7 +409,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
               runnerIds: wait.runnerIds.length ? [...new Set([...wait.runnerIds, runnerId])] : [],
               ...(online ? { online } : {}),
             },
-          }),
+          },
         })
         .where(and(eq(job.id, row.id), eq(job.status, "pending"))),
     );

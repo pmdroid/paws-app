@@ -3,7 +3,7 @@ import { JOB_KIND } from "../core";
 import { type Db, type Q, type Steps } from "./db";
 import { emitJobReady, enqueueJobSteps } from "./jobs";
 import { wakeRunnerSlotWaitsSteps } from "./runner-capacity";
-import { jsonField, jsonText, jsonValue } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
 export type RunnerRepositoryLists = { admin: string[] | null; host: string[] | null };
@@ -23,7 +23,7 @@ export function* recordRunnerRepositoriesSteps(
       .where(eq(lists.runnerId, runnerId)),
   );
   if (before !== undefined && sameList(before.host, reported)) return false;
-  const stored = repositories === null ? null : jsonValue(q, repositories);
+  const stored = repositories === null ? null : repositories;
   yield* q.exec(
     q.orm
       .insert(lists)
@@ -81,7 +81,7 @@ export function* setRunnerAdminRepositoriesSteps(
       ),
   );
   if (!found) throw new Error("Runner is unavailable.");
-  const chosen = input.repositories === null ? null : jsonValue(q, input.repositories);
+  const chosen = input.repositories === null ? null : input.repositories;
   yield* q.exec(
     q.orm
       .insert(lists)

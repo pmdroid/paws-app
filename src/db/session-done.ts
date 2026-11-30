@@ -1,6 +1,6 @@
 import { and, eq, gte, inArray, like, max, ne, notInArray, sql } from "drizzle-orm";
 import { type Db, type Q } from "./db";
-import { jsonField, parsedJson } from "./json-text";
+import { jsonField } from "./json-text";
 import { sessionHasFinalResponseSteps } from "./outbox";
 import { getWorkItemRepositorySteps } from "./repositories";
 import { readSettingSteps, updateSettingSteps } from "./settings";
@@ -77,7 +77,7 @@ export function* openedSessionsSteps(q: Q) {
       ),
   );
   return rows.flatMap(({ payload, sessionId, ...row }): OpenedSession[] => {
-    const { body } = parsedJson<{ body?: unknown }>(q, payload);
+    const { body } = payload as { body?: unknown };
     return sessionId !== null && typeof body === "string" ? [{ ...row, sessionId, body }] : [];
   });
 }
