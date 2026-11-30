@@ -252,6 +252,7 @@ function walk(
         if (!fullOn.ok) return fullOn.message;
         item.select = raw.select;
       }
+      if (raw.dir !== undefined) item.dir = raw.dir;
       state.items.push(item);
       continue;
     }

@@ -46,7 +46,7 @@ export type PolicyParser = (text: string) => ParsedPolicy;
  */
 export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
   const schema = readSchema(schemaDocument);
-  const commandOnly = ["since", "select"].filter((key) => commandKnows(schema, key));
+  const commandOnly = ["since", "select", "dir"].filter((key) => commandKnows(schema, key));
   const ajv = new Ajv2020({ allErrors: true, strict: true });
   ajv.addSchema(schema);
   const validators: Validators = {
@@ -351,6 +351,14 @@ function insideRoot(path: string): boolean {
   return !path.startsWith("/") && normal !== ".." && !normal.startsWith("../");
 }
 
+function decodeDir(id: string, dir: string): string {
+  if (!insideRoot(dir) || dir === "." || dir.endsWith("/") || posix.normalize(dir) !== dir)
+    throw new Error(
+      `item ${id}: dir ${dir} must be a normalized path inside the repository, such as apps/web`,
+    );
+  return dir;
+}
+
 function decodeSelect(item: PolicyCommand, value: unknown): TestSelect {
   const runners: unknown[] = ["bun", "vitest", "jest", "go", "cargo", "nextest", "pytest"];
   if (!isRecord(value) || !runners.includes(value.runner))
@@ -425,6 +433,7 @@ function decodeItem(value: unknown): PolicyItem {
       item.since = since;
     }
     if (value.select !== undefined) item.select = decodeSelect(item, value.select);
+    if (value.dir !== undefined) item.dir = decodeDir(value.id, expectString(value.dir));
     return item;
   }
   if (value.kind === "review") {

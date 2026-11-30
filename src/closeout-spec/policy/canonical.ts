@@ -142,6 +142,7 @@ function requirementJson(item: ResolvedRequirement): Record<string, unknown> {
         ...(item.recheck === true ? { recheck: true } : {}),
         ...(item.since !== undefined ? { since: item.since } : {}),
         ...(item.select !== undefined ? { select: item.select } : {}),
+        ...(item.dir !== undefined ? { dir: item.dir } : {}),
       },
       item.paths,
       item.except,
