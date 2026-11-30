@@ -349,16 +349,32 @@ describe("postgres", () => {
       });
 
       await db.transaction((q) =>
-        markJobAwakeWaitSteps(q, asJob(id, { itemId: "wait" }, "other", 2), false, 1000, 5000),
+        markJobAwakeWaitSteps(
+          q,
+          asJob(id, { itemId: "wait" }, "other", 2),
+          false,
+          1000,
+          5000,
+          "runner",
+        ),
       );
       expect((await jobs(db))[0]!.payload.awakeWait).toBeDefined();
 
       await db.transaction((q) =>
-        markJobAwakeWaitSteps(q, asJob(id, { itemId: "wait" }, "worker", 3), false, 1000, 5000),
+        markJobAwakeWaitSteps(
+          q,
+          asJob(id, { itemId: "wait" }, "worker", 3),
+          false,
+          1000,
+          5000,
+          "runner",
+        ),
       );
       expect((await jobs(db))[0]!.payload.awakeWait).toBeDefined();
 
-      await db.transaction((q) => markJobAwakeWaitSteps(q, claim, false, 1000, 5000));
+      await db.transaction((q) => markJobAwakeWaitSteps(q, claim, false, 1000, 5000, "ci"));
+      expect((await jobs(db))[0]!.payload.awakeWait).toBeDefined();
+      await db.transaction((q) => markJobAwakeWaitSteps(q, claim, false, 1000, 5000, "runner"));
       expect((await jobs(db))[0]!.payload).toEqual({ itemId: "wait", keep: 1 });
 
       const expired = asJob(id, { itemId: "wait" }, "worker", 2);

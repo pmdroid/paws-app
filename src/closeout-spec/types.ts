@@ -607,7 +607,7 @@ export type CiCheckConclusion = { name: string; conclusion: string; url: string 
 /** A command check whose result Closeout takes from green CI instead of running it. */
 export type CiResult = CiProvenance & { id: string };
 
-export type CiSource = CiResult | { id: string; later: Promise<CiResult | null> };
+export type CiSource = CiResult | { id: string; later: () => Promise<CiResult | null> };
 
 export type CarriedPass = { id: string; head: string };
 

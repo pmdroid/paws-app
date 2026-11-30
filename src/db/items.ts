@@ -498,12 +498,18 @@ function* setItemSteps(q: Q, id: string, values: Partial<PgWorkItem>) {
 }
 
 export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | null) {
-  const adopted =
-    checkpoint && !checkpoint.adoptedPatchIds
-      ? (yield* getWorkItemSteps(q, id))?.checkpoint?.adoptedPatchIds
+  const kept =
+    checkpoint && !(checkpoint.adoptedPatchIds && checkpoint.localTestHead)
+      ? (yield* getWorkItemSteps(q, id))?.checkpoint
       : undefined;
-  const saved = adopted ? { ...checkpoint!, adoptedPatchIds: adopted } : checkpoint;
+  const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
+  const saved = checkpoint && { ...checkpoint, adoptedPatchIds, localTestHead };
   yield* setItemSteps(q, id, { checkpoint: saved === null ? null : jsonValue(q, saved) });
+}
+
+export function* recordLocalTestSteps(q: Q, id: string, head: string) {
+  const checkpoint = (yield* getWorkItemSteps(q, id))?.checkpoint;
+  if (checkpoint) yield* saveCheckpointSteps(q, id, { ...checkpoint, localTestHead: head });
 }
 
 export async function saveCheckpoint(
@@ -785,6 +791,7 @@ export function* markJobAwakeWaitSteps(
   if (!itemId) return false;
   const table = q.t.job;
   const { jobReady } = yield* accrueAwakeSteps(q, itemId, mono, now);
+  const kind = jsonPath(q, table.payload, "awakeWait", "kind");
   if (waiting) {
     const marked = sql`jsonb_set(${table.payload}, '{awakeWait}',
             jsonb_build_object('kind', ${reason}::text, 'worker', ${table.lockedBy}, 'attempt', ${table.attempts}))`;
@@ -799,6 +806,7 @@ export function* markJobAwakeWaitSteps(
             eq(table.lockedBy, job.lockedBy ?? sql`NULL`),
             eq(table.attempts, job.attempts),
             gt(table.lockedUntil, now),
+            reason === "ci" ? undefined : sql`COALESCE(${kind}, '') <> 'ci'`,
           ),
         ),
     );
@@ -811,6 +819,7 @@ export function* markJobAwakeWaitSteps(
         .where(
           and(
             eq(table.id, job.id),
+            eq(kind, reason),
             eq(jsonPath(q, table.payload, "awakeWait", "worker"), job.lockedBy ?? sql`NULL`),
             // Postgres reads the JSON field as text, SQLite as the stored integer.
             eq(jsonPath(q, table.payload, "awakeWait", "attempt"), String(job.attempts)),
@@ -835,6 +844,29 @@ export async function markJobAwakeWait(
     markJobAwakeWaitSteps(q, job, waiting, mono, now, reason),
   );
   if (jobReady) emitJobReady(store);
+}
+
+export function* clearCiWaitSteps(q: Q, itemId: string, mono: number, now: number) {
+  const table = q.t.job;
+  const marked = and(
+    eq(jsonPath(q, table.payload, "itemId"), itemId),
+    eq(table.status, "running"),
+    eq(jsonPath(q, table.payload, "awakeWait", "kind"), "ci"),
+  );
+  if (!(yield* q.one(q.orm.select({ id: table.id }).from(table).where(marked).limit(1))))
+    return false;
+  const { jobReady } = yield* accrueAwakeSteps(q, itemId, mono, now);
+  yield* q.exec(
+    q.orm
+      .update(table)
+      .set({ payload: sql`${table.payload} - 'awakeWait'` })
+      .where(marked),
+  );
+  return jobReady;
+}
+
+export async function clearCiWait(store: Db, itemId: string, mono: number, now: number) {
+  if (await store.transaction((q) => clearCiWaitSteps(q, itemId, mono, now))) emitJobReady(store);
 }
 
 export type AgentWaitRun = { itemId: string; runId: string; generation: number };

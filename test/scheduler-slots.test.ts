@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { JOB_KIND, queueLine } from "../src/core";
 import {
   applyWorkItemEvent,
+  clearCiWait,
   enqueueJob,
+  getWorkItem,
+  listJobs,
+  markJobAwakeWait,
+  recordLocalTestSteps,
+  saveCheckpoint,
   getQueuePosition,
   insertQueuedItem,
   insertRun,
@@ -172,6 +178,41 @@ test("a task waiting for CI between its run and Closeout frees its runner slot",
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["next-4"]);
     await locked(db, recheck, { itemId: "placed-2" });
     expect(await runnerSlotFree(db, ["goldbox"], NOW + 3)).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
+test("a runner wait leaves a CI wait's slot free until the item reacquires a slot", async () => {
+  const { db, close, second } = await fixture();
+  try {
+    expect(await workspaceDispatch(db, { now: NOW })).toHaveLength(3);
+    await ended(db, second);
+    const id = await enqueueJob(db, {
+      queue: JOB_KIND.resume,
+      payload: { itemId: "placed-2" },
+      now: 0,
+    });
+    await locked(db, id);
+    const job = (await listJobs(db)).find((row) => row.id === id)!;
+    await markJobAwakeWait(db, job, true, 1, NOW + 2, "ci");
+    await markJobAwakeWait(db, job, true, 2, NOW + 2, "runner");
+    await markJobAwakeWait(db, job, false, 3, NOW + 2, "runner");
+    expect(await runnerSlotFree(db, ["goldbox"], NOW + 2)).toBe(true);
+    await clearCiWait(db, "placed-2", 4, NOW + 3);
+    expect(await runnerSlotFree(db, ["goldbox"], NOW + 3)).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
+test("an item's local test head survives later checkpoint saves", async () => {
+  const { db, close } = await fixture();
+  try {
+    await saveCheckpoint(db, "placed-2", { phase: "verifying" });
+    await db.run((q) => recordLocalTestSteps(q, "placed-2", "abc"));
+    await saveCheckpoint(db, "placed-2", { phase: "verifying", wipCommit: "abc" });
+    expect((await getWorkItem(db, "placed-2"))?.checkpoint?.localTestHead).toBe("abc");
   } finally {
     await close();
   }
