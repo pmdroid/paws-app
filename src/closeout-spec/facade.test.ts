@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGitReader, mainFixBudget, mainNarrowAfterLines } from "./facade";
+import { createGitReader, mainFixBudget, mainNarrowAfterLines, mainTestCheckIds } from "./facade";
 
 const temps: string[] = [];
 
@@ -148,4 +148,30 @@ test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size 
   expect(mainNarrowAfterLines("unused", policy)).toBe(0);
   write("");
   expect(mainNarrowAfterLines("unused", policy)).toBe(800);
+});
+
+test("mainTestCheckIds leaves out a test check that the changed paths do not trigger", () => {
+  const policy = join(mkdtempSync(join(tmpdir(), "paws-test-ids-")), "policy");
+  temps.push(policy);
+  mkdirSync(join(policy, ".agents"), { recursive: true });
+  writeFileSync(
+    join(policy, ".agents", "closeout.yaml"),
+    [
+      'specVersion: "0.1"',
+      "items:",
+      "  - id: test",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["bun", "test"]',
+      "    timeoutSeconds: 60",
+      '    paths: ["**"]',
+      '    except: ["**/*.md"]',
+      "    select:",
+      "      runner: bun",
+      "",
+    ].join("\n"),
+  );
+  expect(mainTestCheckIds("unused", policy)).toEqual(["test"]);
+  expect(mainTestCheckIds("unused", policy, ["src/a.ts", "README.md"])).toEqual(["test"]);
+  expect(mainTestCheckIds("unused", policy, ["README.md"])).toEqual([]);
 });

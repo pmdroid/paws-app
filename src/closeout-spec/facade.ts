@@ -34,6 +34,7 @@ import {
 } from "./policy/load";
 import type { GitBlob, GitReader } from "./policy/git";
 import { recheckDigest } from "./policy/canonical";
+import { anyPathMatches } from "./policy/paths";
 import {
   loadHomePolicy,
   PUBLIC_POLICY_PATH,
@@ -612,11 +613,23 @@ export function mainRerun(
   };
 }
 
-export function mainTestCheckIds(repo: string, policyRoot?: string): string[] | null {
+export function mainTestCheckIds(
+  repo: string,
+  policyRoot?: string,
+  changed?: readonly string[],
+): string[] | null {
   const policy = mainPolicy(repo, policyRoot);
   if (policy === null) return null;
   return (policy?.items ?? []).flatMap((item) =>
-    item.kind === "command" && !("supported" in item) && item.select !== undefined ? [item.id] : [],
+    item.kind === "command" &&
+    !("supported" in item) &&
+    item.select !== undefined &&
+    item.gate === "beforePR" &&
+    (changed === undefined ||
+      !item.paths?.length ||
+      anyPathMatches(item.paths, changed, item.except))
+      ? [item.id]
+      : [],
   );
 }
 

@@ -5551,6 +5551,7 @@ export class Orchestrator {
   private testLane(
     item: WorkItemRecord,
     input: {
+      base: string;
       head: string;
       stepId: string | undefined;
       assertCurrent: () => Promise<void>;
@@ -5566,6 +5567,25 @@ export class Orchestrator {
   } {
     const runs = new Set<string>();
     const tests = new Set<string>();
+    let changed: readonly string[] | undefined;
+    let waitedOn: string | undefined;
+    const testIds = async () => {
+      const { repo } = await this.itemHead(item);
+      if (changed === undefined) {
+        const listed = await trustedChangedPaths(repo, input.base, input.head);
+        if (listed.ok) changed = listed.paths;
+      }
+      const ids = (
+        mainTestCheckIds(repo, (await this.closeoutHome(item)).policyRoot, changed) ?? []
+      ).filter((id) => !skipped.includes(id));
+      tests.clear();
+      for (const id of ids) tests.add(id);
+      return ids.length > 0;
+    };
+    const candidateAt = async () => {
+      const { repo, ref } = await this.itemHead(item);
+      return this.storedCandidates() ? ref : (await git(["-C", repo, "rev-parse", ref])).trim();
+    };
     const lane = {
       failed: undefined as unknown,
       finished: async (id: string) => {
@@ -5588,7 +5608,8 @@ export class Orchestrator {
         if (lane.failed !== undefined) throw lane.failed;
         runs.add(runId);
         if (attached) {
-          await takeTestPermit(this.store, { runId, runnerId, now: this.now() });
+          if (await testIds())
+            await takeTestPermit(this.store, { runId, runnerId, now: this.now() });
           return;
         }
         try {
@@ -5596,15 +5617,11 @@ export class Orchestrator {
             runner,
             needed: async () => {
               await input.assertCurrent();
-              const ids = (
-                mainTestCheckIds(
-                  (await this.itemHead(item)).repo,
-                  (await this.closeoutHome(item)).policyRoot,
-                ) ?? []
-              ).filter((id) => !skipped.includes(id));
-              tests.clear();
-              for (const id of ids) tests.add(id);
-              return ids.length > 0;
+              const at = await candidateAt();
+              waitedOn ??= at;
+              if (at !== waitedOn)
+                throw new Error("Verification belongs to an obsolete candidate or run");
+              return testIds();
             },
             take: () => takeTestPermit(this.store, { runId, runnerId, now: this.now() }),
             release: () => releaseTestPermit(this.store, runId, this.now()),
