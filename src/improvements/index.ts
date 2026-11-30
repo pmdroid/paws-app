@@ -1,4 +1,4 @@
-export { dailyFindingKey, ingestDailyFindings, type DailyIngestResult } from "./daily";
+export { dailyFindingKey } from "./daily";
 export {
   inboxCounts,
   listInboxItemsSteps,

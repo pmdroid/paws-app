@@ -12,6 +12,7 @@ import {
   listReviewFindings,
   publishRetro,
   putWorkspaceUser,
+  recordImprovementProposal,
   recordRetroEvidence,
   recordReviewFindings,
   saveRetroSettingsRevision,
@@ -20,12 +21,13 @@ import {
   writeRetroArtifact,
   type Db,
   type Q,
+  type ReviewFindingRecord,
 } from "../src/db";
 import { eq } from "drizzle-orm";
 import {
   createFakeIssueLookup,
   createImprovementsHttp,
-  ingestDailyFindings,
+  dailyFindingKey,
 } from "../src/improvements";
 import { createRetroReviewHttp, retroReaderAccessSteps } from "../src/retros";
 import { type WorkspacePrincipal } from "../src/workspace";
@@ -362,8 +364,43 @@ export async function seedDaily(db: Db) {
     createdAt: 1,
     runId: run,
   });
-  await ingestDailyFindings(db, "ws", { now: END });
+  await recordDaily(db, findings, END, { title: "Shared fix", summary: "Summary", scope: "src" });
   return { groupId, findings };
+}
+
+export async function recordDaily(
+  db: Db,
+  members: readonly ReviewFindingRecord[],
+  now: number,
+  group?: { title: string; summary: string; scope: string },
+): Promise<string> {
+  const lines = members
+    .map(
+      (f) =>
+        `- ${f.repository} ${f.path}${f.lines ? `:${f.lines}` : ""} (${f.severity}, ${f.review}): ${f.text}`,
+    )
+    .join("\n");
+  const proposal = {
+    title: group?.title ?? `${members[0]!.path}: ${members[0]!.text.split("\n")[0]}`,
+    problem: group ? `${group.summary}\n\n## Review findings\n\n${lines}` : lines,
+    proposedChange: group ? `Scope: ${group.scope}` : "",
+    actionStep: "issue" as const,
+    verificationCriterion: "",
+    evidence: members.map((f) => `review_finding:${f.key}`),
+  };
+  let attachTo: string | undefined;
+  for (const f of members) {
+    const recorded = await recordImprovementProposal(db, {
+      workspaceId: "ws",
+      repository: f.repository,
+      source: { kind: "daily_finding", key: dailyFindingKey(f) },
+      proposal,
+      ...(attachTo ? { attachTo } : {}),
+      now,
+    });
+    attachTo = recorded.improvementId;
+  }
+  return attachTo!;
 }
 
 type Values<T extends keyof Q["t"]> = Q["t"][T] extends { $inferInsert: infer R } ? R : never;
