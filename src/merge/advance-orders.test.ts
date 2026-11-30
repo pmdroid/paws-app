@@ -175,6 +175,48 @@ describe("advanceMerge in the repository merge queue", () => {
     expect(mergedOrder(h, ids)).toEqual(["ENG-122", "ENG-123", "ENG-121"]);
   });
 
+  test("changes requested at the front leave the queue and wake the task behind", async () => {
+    const h = await start({ settings: { order: "queue" } });
+    const ids = ["ENG-125", "ENG-126"];
+    for (const id of ids) await h.addItem(id);
+    h.state.ci = pendingCi;
+    for (const id of ids) {
+      await h.pass(id);
+      h.clock.advance(1_000);
+    }
+    const behind = await enqueueJob(h.db, {
+      queue: JOB_KIND.merge,
+      payload: { itemId: "ENG-126", mergeWait: { reason: "ahead" } },
+      runAt: h.clock.now() + 300_000,
+      now: h.clock.now(),
+    });
+
+    h.state.reviews.set(1, "CHANGES_REQUESTED");
+    expect(await h.pass("ENG-125")).toMatchObject({ kind: "wait", reason: "review" });
+    expect(await queued(h)).toEqual(["ENG-126"]);
+    expect((await getJob(h.db, behind))?.runAt).toBe(h.clock.now());
+  });
+
+  test("main dropping its Closeout policy leaves every waiting task accepted and in its place", async () => {
+    const h = await start({ settings: { order: "queue" } });
+    const ids = ["ENG-165", "ENG-166"];
+    for (const id of ids) await h.addItem(id);
+    h.state.ci = pendingCi;
+    for (const id of ids) {
+      await h.pass(id);
+      h.clock.advance(1_000);
+    }
+    h.state.policyDigest = "";
+    h.state.recheckDigest = "";
+    expect(await h.pass("ENG-166")).toMatchObject({ kind: "wait", reason: "ahead" });
+    expect((await listJobs(h.db)).filter((job) => job.queue === JOB_KIND.reverify)).toEqual([]);
+    expect(await queued(h)).toEqual(ids);
+    h.state.ci = () => undefined;
+    expect(await passUntilMerged(h, "ENG-165")).toEqual({ kind: "merged" });
+    expect(await passUntilMerged(h, "ENG-166")).toEqual({ kind: "merged" });
+    expect(h.verified).toEqual([]);
+  });
+
   test("a re-verifying task keeps its place without holding the lane, and merges next once accepted", async () => {
     const h = await start({ settings: { order: "queue", mainMoved: "ci" } });
     const ids = ["ENG-141", "ENG-142", "ENG-143", "ENG-144"];

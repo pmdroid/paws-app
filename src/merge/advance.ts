@@ -950,7 +950,8 @@ async function recheckChanged(
   const accepted = await store.run((q) => closeoutPolicyDigestsSteps(q, item.id, acceptedHead));
   if (accepted === null) return false;
   const current = await caps.policyDigests(item, worktree);
-  if (current === null || "ok" in current || accepted.digest === current.digest) return false;
+  if (current === null || "ok" in current || current.digest === "") return false;
+  if (accepted.digest === current.digest) return false;
   return accepted.recheck !== current.recheck;
 }
 
