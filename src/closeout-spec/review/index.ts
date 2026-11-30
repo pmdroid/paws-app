@@ -21,13 +21,11 @@ export type {
   ReviewCommandResult,
   ReviewCommandRunner,
 } from "./command";
-export { earlierFindings, renderEarlierFindings } from "./earlier";
+export { earlierFindings } from "./earlier";
 export { formatFixFeedback, meetsFailOn, tailLogLines } from "./feedback";
 export type { FeedbackRecord } from "./feedback";
 export { FINDING_FORMAT, findingsJsonSchema, parseFindings, reaskPrompt } from "./findings";
 export type { ParsedFindings } from "./findings";
-export { loadReviewMaterial, renderReviewPrompt } from "./prompt";
-export type { ReviewMaterial } from "./prompt";
 export { createReviewer, runReviewCommand } from "./reviewer";
 export type {
   InvalidReview,
