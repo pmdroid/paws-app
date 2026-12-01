@@ -7,13 +7,16 @@ import {
   listItemHolds,
   listJobs,
   listSchedulerAdmissionsSteps,
+  listStartupPausesSteps,
   type Db,
 } from "../src/db";
 import {
   STARTUP_PAUSE_WINDOW_MS,
   STARTUP_PROBE_EVERY_MS,
-  StartupPauses,
+  liftStartupPausesSteps,
+  startupFailedSteps,
   startupPauseLine,
+  startupPausedSteps,
 } from "../src/intake";
 import { seed } from "./pglite-fixtures";
 import { workspaceDispatchPg } from "./fake-workspace";
@@ -30,90 +33,63 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-function fail(
-  pauses: StartupPauses,
-  items: string[],
-  message = (n: number) => `${ACP} (run ${n})`,
-) {
-  for (const [n, itemId] of items.entries())
-    pauses.failed({ repository: REPO, itemId, message: message(n), at: NOW + n * MIN });
-  return pauses;
+async function database(items: [string, string][] = []): Promise<Db> {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  for (const [n, [id]] of items.entries()) await insertQueuedItem(db, { id, now: n + 1 });
+  if (items.length)
+    await seed(db, (q) =>
+      q.orm.insert(q.t.workItemRepository).values(
+        items.map(([itemId, repo]) => ({
+          itemId,
+          owner: "acme",
+          repo,
+          remoteUrl: `https://github.com/acme/${repo}.git`,
+        })),
+      ),
+    );
+  return db;
 }
 
-test("three items failing to start with the same message pause only their repository", () => {
-  const pauses = fail(new StartupPauses(), ["a1", "a2", "a3"]);
-  expect(pauses.hold("Acme/Widgets", "a4", NOW + 5 * MIN)).toBe(LINE);
-  expect(pauses.hold("acme/other", "b1", NOW + 5 * MIN)).toBeNull();
+async function fail(
+  db: Db,
+  items: string[],
+  { message = (n: number) => `${ACP} (run ${n})`, at = NOW } = {},
+) {
+  for (const [n, itemId] of items.entries())
+    await db.transaction((q) =>
+      startupFailedSteps(q, { itemId, message: message(n), at: at + n * MIN }),
+    );
+}
+
+const pauses = (db: Db) => db.run((q) => listStartupPausesSteps(q));
+const pauseAlerts = async (db: Db, now: number) =>
+  (await readAlerts(db, now)).filter((alert) => alert.id.startsWith("startup_pause"));
+
+test("three items failing to start with the same message pause their repository; fewer or different don't", async () => {
+  const db = await database(
+    ["a1", "a2", "a3", "b1", "b2", "c1", "c2", "c3", "d1", "e1", "e2", "e3"].map((id) => [
+      id,
+      { a: "widgets", b: "two", c: "mixed", d: "same", e: "spread" }[id[0]!]!,
+    ]),
+  );
+  const messages = ["ACP child did not exit", "ENOSPC", "Remote run timed out"];
+  await fail(db, ["a1", "a2", "a3"]);
+  await fail(db, ["b1", "b2"]);
+  await fail(db, ["c1", "c2", "c3"], { message: (n) => messages[n]! });
+  await fail(db, ["d1", "d1", "d1"]);
+  await fail(db, ["e1", "e2"]);
+  await fail(db, ["e3"], { at: NOW + STARTUP_PAUSE_WINDOW_MS + MIN });
+  expect(await pauses(db)).toEqual([
+    { repository: REPO, line: LINE, since: NOW + 2 * MIN, probeAt: DUE },
+  ]);
   expect(startupPauseLine(ACP)).toBe(
     `Paused: ${ACP}. 3 items failed to start in 30 minutes; Paws tries one again every 30 minutes.`,
   );
 });
 
-test("two failures, different messages, one item three times or a spread-out third don't pause", () => {
-  const messages = ["ACP child did not exit", "ENOSPC", "Remote run timed out"];
-  for (const pauses of [
-    fail(new StartupPauses(), ["a1", "a2"]),
-    fail(new StartupPauses(), ["a1", "a2", "a3"], (n) => messages[n]!),
-    fail(new StartupPauses(), ["a1", "a1", "a1"]),
-  ])
-    expect(pauses.hold(REPO, "a4", NOW + 5 * MIN)).toBeNull();
-  const spread = fail(new StartupPauses(), ["a1", "a2"], () => ACP);
-  spread.failed({
-    repository: REPO,
-    itemId: "a3",
-    message: ACP,
-    at: NOW + STARTUP_PAUSE_WINDOW_MS,
-  });
-  expect(spread.hold(REPO, "a4", NOW + STARTUP_PAUSE_WINDOW_MS)).toBeNull();
-});
-
-test("one probe at a time every 30 minutes; a failed probe keeps the pause, a started one lifts it", () => {
-  const pauses = fail(new StartupPauses(), ["a1", "a2", "a3"]);
-  expect(pauses.hold(REPO, "a1", DUE - 1)).not.toBeNull();
-  expect(pauses.hold(REPO, "a1", DUE)).toBeNull();
-  expect(pauses.hold(REPO, "a2", DUE)).not.toBeNull();
-  expect(pauses.hold(REPO, "a2", DUE + STARTUP_PROBE_EVERY_MS)).not.toBeNull();
-  pauses.failed({ repository: REPO, itemId: "a1", message: ACP, at: DUE + MIN });
-  expect(pauses.hold(REPO, "a1", DUE + 2 * MIN)).not.toBeNull();
-  const next = DUE + MIN + STARTUP_PROBE_EVERY_MS;
-  expect(pauses.hold(REPO, "a2", next)).toBeNull();
-  pauses.keep(new Set(["a2", "a3"]));
-  pauses.started("a3");
-  expect(pauses.hold(REPO, "a4", next)).not.toBeNull();
-  pauses.started("a2");
-  expect(pauses.hold(REPO, "a4", next)).toBeNull();
-});
-
-test("a probe that leaves the queue without a result frees the next probe at its time", () => {
-  const pauses = fail(new StartupPauses(), ["a1", "a2", "a3"]);
-  expect(pauses.hold(REPO, "a1", DUE)).toBeNull();
-  pauses.keep(new Set(["a2"]));
-  expect(pauses.hold(REPO, "a2", DUE + STARTUP_PROBE_EVERY_MS - 1)).not.toBeNull();
-  expect(pauses.hold(REPO, "a2", DUE + STARTUP_PROBE_EVERY_MS)).toBeNull();
-});
-
-async function queued(db: Db, items: [string, string][]) {
-  for (const [n, [id]] of items.entries()) await insertQueuedItem(db, { id, now: n + 1 });
-  await seed(db, (q) =>
-    q.orm.insert(q.t.workItemRepository).values(
-      items.map(([itemId, repo]) => ({
-        itemId,
-        owner: "acme",
-        repo,
-        remoteUrl: `https://github.com/acme/${repo}.git`,
-      })),
-    ),
-  );
-}
-
-async function pauseAlerts(db: Db, now: number) {
-  return (await readAlerts(db, now)).filter((alert) => alert.id.startsWith("startup_pause"));
-}
-
-test("a paused repository holds its queued items with one alert, keeps their retry and starts them after a probe", async () => {
-  const { db, close } = await tempStore();
-  closers.push(close);
-  await queued(db, [
+test("a paused repository holds its queued items with one alert and keeps their retry; one start per probe", async () => {
+  const db = await database([
     ["a1", "widgets"],
     ["a2", "widgets"],
     ["a3", "widgets"],
@@ -126,11 +102,10 @@ test("a paused repository holds its queued items with one alert, keeps their ret
     runAt: NOW + MIN,
     now: NOW,
   });
-  const pauses = new StartupPauses();
-  expect(await workspaceDispatchPg(db, { now: NOW, pauses })).toContain("b1");
-  fail(pauses, ["a1", "a2", "a3"]);
+  expect(await workspaceDispatchPg(db, { now: NOW })).toContain("b1");
+  await fail(db, ["a1", "a2", "a3"]);
 
-  expect(await workspaceDispatchPg(db, { now: NOW + 3 * MIN, pauses })).toEqual([]);
+  expect(await workspaceDispatchPg(db, { now: NOW + 3 * MIN })).toEqual([]);
   expect(await listItemHolds(db)).toEqual(
     ["a1", "a2", "a3", "a4"].map((itemId) => ({ itemId, reason: "paused", blockers: [LINE] })),
   );
@@ -146,27 +121,30 @@ test("a paused repository holds its queued items with one alert, keeps their ret
     },
   ]);
 
-  expect(await workspaceDispatchPg(db, { now: DUE, pauses })).toEqual(["a1"]);
+  const start = (now: number) => db.transaction((q) => startupPausedSteps(q, "a2", now));
+  expect(await start(DUE - 1)).toBe(LINE);
+  expect(await start(DUE)).toBeNull();
+  expect(await start(DUE)).toBe(LINE);
+  expect(await start(DUE + STARTUP_PROBE_EVERY_MS)).toBeNull();
+  await fail(db, ["a1"], { at: DUE + STARTUP_PROBE_EVERY_MS + MIN });
+  expect(await workspaceDispatchPg(db, { now: DUE + STARTUP_PROBE_EVERY_MS + 2 * MIN })).toEqual(
+    [],
+  );
+
+  await db.transaction((q) => liftStartupPausesSteps(q, "acme/widgets", "a1 started"));
+  const later = DUE + STARTUP_PROBE_EVERY_MS + 3 * MIN;
+  expect((await workspaceDispatchPg(db, { now: later })).sort()).toEqual(["a1", "a2", "a3", "a4"]);
   const admitted = await db.run((q) => listSchedulerAdmissionsSteps(q));
   expect(admitted.find((row) => row.itemId === "a1")?.jobId).toBe(retry);
-  expect(await workspaceDispatchPg(db, { now: DUE + STARTUP_PROBE_EVERY_MS, pauses })).toEqual([]);
-
-  pauses.started("a1");
-  const later = DUE + STARTUP_PROBE_EVERY_MS + 1;
-  expect((await workspaceDispatchPg(db, { now: later, pauses })).sort()).toEqual([
-    "a2",
-    "a3",
-    "a4",
-  ]);
   expect(await listItemHolds(db)).toEqual([]);
   expect(await pauseAlerts(db, later)).toEqual([]);
 });
 
-test("a pause with nothing queued still alerts, and a main commit lifts it", async () => {
-  const { db, close } = await tempStore();
-  closers.push(close);
-  const pauses = fail(new StartupPauses(), ["a1", "a2", "a3"]);
-  await workspaceDispatchPg(db, { now: NOW + 3 * MIN, pauses });
+test("a pause with nothing queued still alerts, and a main commit or a restart lifts it", async () => {
+  const db = await database(["a1", "a2", "a3", "a4"].map((id) => [id, "widgets"]));
+  await seed(db, (q) => q.orm.update(q.t.workItem).set({ state: "recovering" }));
+  await fail(db, ["a1", "a2", "a3"]);
+  await workspaceDispatchPg(db, { now: NOW + 3 * MIN });
   expect(await pauseAlerts(db, NOW + 3 * MIN)).toEqual([
     {
       id: "startup_pause:acme/widgets",
@@ -176,15 +154,12 @@ test("a pause with nothing queued still alerts, and a main commit lifts it", asy
       since: NOW + 2 * MIN,
     },
   ]);
-  await queued(db, [
-    ["a4", "widgets"],
-    ["a5", "widgets"],
-  ]);
-  expect(await workspaceDispatchPg(db, { now: NOW + 4 * MIN, pauses })).toEqual([]);
-  pauses.mainMoved(REPO);
-  expect((await workspaceDispatchPg(db, { now: NOW + 5 * MIN, pauses })).sort()).toEqual([
-    "a4",
-    "a5",
-  ]);
-  expect(await pauseAlerts(db, NOW + 5 * MIN)).toEqual([]);
+  await db.transaction((q) => liftStartupPausesSteps(q, "Acme/Widgets", "main moved"));
+  expect(await pauseAlerts(db, NOW + 3 * MIN)).toEqual([]);
+  await fail(db, ["a4"], { at: NOW + 4 * MIN });
+  expect(await pauses(db)).toEqual([]);
+
+  await fail(db, ["a1", "a2", "a3"], { at: NOW + 5 * MIN });
+  await db.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
+  expect(await pauses(db)).toEqual([]);
 });

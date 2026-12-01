@@ -500,7 +500,19 @@ export const startupPause = pgTable("startup_pause", {
   repository: text().primaryKey(),
   line: text().notNull(),
   since: bigint({ mode: "number" }).notNull(),
+  probeAt: bigint("probe_at", { mode: "number" }).notNull(),
 });
+
+export const startupFailure = pgTable(
+  "startup_failure",
+  {
+    repository: text().notNull(),
+    signature: text().notNull(),
+    itemId: text("item_id").notNull(),
+    at: bigint({ mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.repository, table.signature, table.itemId] })],
+);
 
 export const itemHoldInterval = pgTable(
   "item_hold_interval",

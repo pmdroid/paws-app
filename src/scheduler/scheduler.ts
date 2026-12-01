@@ -41,7 +41,7 @@ import {
   runnerCapacityWait,
   listOverlapHoldAgesSteps,
   saveItemHoldsSteps,
-  saveStartupPausesSteps,
+  listStartupPausesSteps,
   saveQueuePositionsSteps,
   savePinnedSlotsSteps,
   pinnedHoldsSteps,
@@ -65,7 +65,7 @@ import {
   repositoryKey,
   syncSteps,
 } from "../db";
-import { blockingIssuesSteps, readyItemsSteps, type StartupPauses } from "../intake";
+import { blockingIssuesSteps, readyItemsSteps } from "../intake";
 import { createAdmission, type Admission as StartAdmission, type ItemAdmission } from "./admission";
 import {
   itemWaitsSteps,
@@ -93,7 +93,6 @@ export type SchedulerOptions = {
   now?: number;
   issueVm?: (q: Q, itemId: string) => Steps<IssueVmPlacement | null>;
   admission?: ItemAdmission;
-  pauses?: StartupPauses;
   defaultRepository?: RepositoryBinding | null;
   handoffForItem?: (q: Q, itemId: string) => Steps<string | undefined>;
   sessionFor?: (q: Q, itemId: string) => Steps<string | null>;
@@ -134,8 +133,6 @@ const HOLD_LINES: Record<ItemHold["reason"], string> = {
   overlap: "waiting for other work that changes the same files to merge",
   paused: "new starts in its repository are paused",
 };
-
-const LIVE = new Set(["queued", "running", "recovering"]);
 
 function holdLine(hold: ItemHold): string {
   if (hold.reason === "overlap" && hold.blockers.length)
@@ -629,22 +626,13 @@ async function admit(
     for (const item of items)
       if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld)
         starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
-    const live = items.filter((item) => LIVE.has(item.state) && !item.cancelRequested);
-    options.pauses?.keep(new Set(live.map((item) => item.id)));
-    if (options.pauses)
-      for (const entry of [...starts].sort(
-        (a, b) => a.item.createdAt - b.item.createdAt || a.item.id.localeCompare(b.item.id),
-      )) {
-        if (!entry.start.ok || !entry.item.owner || !entry.item.repo) continue;
-        const line = options.pauses.hold(
-          `${entry.item.owner}/${entry.item.repo}`,
-          entry.item.id,
-          now,
-        );
-        if (line === null) continue;
-        entry.start = { ok: false, held: "paused" };
-        entry.pause = line;
-      }
+    const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));
+    for (const entry of starts) {
+      const pause = pauses.get(`${entry.item.owner}/${entry.item.repo}`.toLowerCase());
+      if (!pause || !entry.start.ok || now >= pause.probeAt) continue;
+      entry.start = { ok: false, held: "paused" };
+      entry.pause = pause.line;
+    }
     const paused = new Set(starts.filter(({ pause }) => pause).map(({ item }) => item.id));
     const ready = new Set(starts.filter(({ start }) => start.ok).map(({ item }) => item.id));
     yield* yieldIdleMergeSessions(q, items, ready, admission, now, inputs);
@@ -1162,7 +1150,6 @@ async function admit(
       new Map(waiting.flatMap(({ item, capped }) => (capped && cap ? [[item.id, cap]] : []))),
       waitingFor,
     );
-    if (options.pauses) yield* saveStartupPausesSteps(q, options.pauses.list());
     const changes: string[] = [];
     for (const change of yield* saveItemHoldsSteps(q, holds, now)) {
       const name =

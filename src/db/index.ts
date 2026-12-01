@@ -104,6 +104,7 @@ export * from "./github-attribution";
 export * from "./browser-installation";
 export * from "./queue-wait";
 export * from "./item-hold";
+export * from "./startup-pause";
 export * from "./item-activity";
 export * from "./item-wait";
 export * from "./runner-setup-hold";

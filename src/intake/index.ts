@@ -42,6 +42,9 @@ export type { BlockerEvidence, MergeEvidence } from "./blocker-policy";
 export {
   STARTUP_PAUSE_WINDOW_MS,
   STARTUP_PROBE_EVERY_MS,
-  StartupPauses,
+  liftStartupPausesSteps,
+  startupFailedSteps,
   startupPauseLine,
+  startupPausedSteps,
+  startupProbeStartedSteps,
 } from "./startup-pause";

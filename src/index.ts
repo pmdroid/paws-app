@@ -344,7 +344,7 @@ import {
   createParentDelegations,
   createPublicationReadiness,
   RELATIONS_POLL_MS,
-  StartupPauses,
+  liftStartupPausesSteps,
 } from "./intake";
 import { createExecutionControls } from "./execution-controls";
 import {
@@ -1709,7 +1709,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       );
     });
   let jobLoop: JobLoop | null = null;
-  const startupPauses = new StartupPauses();
   let server: Bun.Server<undefined>;
   try {
     server = startServer({
@@ -1825,13 +1824,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       port: env.port,
       linearWebhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
       githubWebhook: {
-        accept: (delivery) => {
+        accept: async (delivery) => {
           if (delivery.event === "release")
             void reconciler
               ?.recheckBlocked(abort.signal)
               .catch((error) => journalCaught(error, "index.githubWebhook.release", null));
           const moved = mainMovedRepository(delivery);
-          if (moved) startupPauses.mainMoved(moved);
+          if (moved) await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
           return acceptGitHubDelivery(store, delivery, Date.now(), commentFilter, (itemId, body) =>
             orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
           );
@@ -1964,6 +1963,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const managed = Boolean(workspace && linear?.tracker && linear.issueLifecycle);
   if (!managed) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });
+  await store.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
   const enqueueMissingSnapshots = async () => {
     const targets = await store.run(missingSnapshotTargetsSteps);
     for (const target of targets)
@@ -2292,7 +2292,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : {}),
         linearAccess: linearTaskAccess ?? undefined,
         admission,
-        startupPauses,
         journal,
         runnersUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787", "/runners"),
         publicUrl: runtime.publicUrl,

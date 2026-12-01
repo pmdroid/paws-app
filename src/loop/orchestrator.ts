@@ -558,7 +558,9 @@ import {
   type EarlierAttempt,
   type EarlierBranch,
   type IntakeResult,
-  type StartupPauses,
+  startupFailedSteps,
+  startupPausedSteps,
+  startupProbeStartedSteps,
 } from "../intake";
 import {
   createAdmission,
@@ -984,7 +986,6 @@ export type OrchestratorOptions = {
     candidate?: { sha: string; baseSha: string },
   ) => boolean | Promise<boolean>;
   admission?: ItemAdmission;
-  startupPauses?: StartupPauses;
   journal?: (line: string) => void;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap">>;
   /**
@@ -2975,6 +2976,11 @@ export class Orchestrator {
         );
         return;
       }
+      if (
+        error instanceof StartupPaused &&
+        (await this.requeueForModel(item, job, STARTUP_RESUMED, retryCount(job.payload)))
+      )
+        return;
       if (capacityWaitIn(error)?.modelWait && (await this.requeueForModel(item, job))) {
         journalCaught(
           error,
@@ -3077,7 +3083,10 @@ export class Orchestrator {
       }
       const message = error instanceof Error ? error.message : String(error);
       const startup = this.preparationFailures.has(error as object);
-      if (startup) await this.noteStartupFailure(item, message);
+      if (startup) {
+        const failure = { itemId: item.id, message, at: this.now() };
+        await this.store.transaction((q) => startupFailedSteps(q, failure));
+      }
       if (startup || isTransient(error)) {
         const retry = retryCount(job.payload) + 1;
         if (startup && retry > MAX_STARTUP_RETRIES) {
@@ -3189,18 +3198,26 @@ export class Orchestrator {
     return held;
   }
 
-  private async requeueForModel(item: WorkItemRecord, job: Job): Promise<boolean> {
+  private async requeueForModel(
+    item: WorkItemRecord,
+    job: Job,
+    body = "Retry once a runner offers the selected model.",
+    retry?: number,
+  ): Promise<boolean> {
     const now = this.now();
     const handoff = readString(job.payload, "handoff");
+    const kept = retry === undefined ? undefined : { retry };
     const carried =
       handoff === null
-        ? undefined
+        ? kept
         : Object.fromEntries(
-            ["reason", "limit", "fixRound", "fixRoundsAfter"].flatMap((key) =>
-              key in (job.payload as object)
-                ? [[key, (job.payload as Record<string, unknown>)[key]]]
-                : [],
-            ),
+            ["reason", "limit", "fixRound", "fixRoundsAfter"]
+              .flatMap((key) =>
+                key in (job.payload as object)
+                  ? [[key, (job.payload as Record<string, unknown>)[key]]]
+                  : [],
+              )
+              .concat(Object.entries(kept ?? {})),
           );
     const queued = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -3218,7 +3235,7 @@ export class Orchestrator {
       return (
         (yield* restartSteps(q, current, {
           reason: "follow_up",
-          body: handoff ?? "Retry once a runner offers the selected model.",
+          body: handoff ?? body,
           now,
           ...(carried ? { carried } : {}),
         })) !== null
@@ -3681,6 +3698,9 @@ export class Orchestrator {
         }
       }
       if (!(await this.selectRepository(item))) return;
+      const now = this.now();
+      const paused = await this.store.transaction((q) => startupPausedSteps(q, loaded.id, now));
+      if (paused !== null) throw new StartupPaused(paused);
       const refused = await this.options.repositoryRefusals?.(item.id, this.now());
       if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
       // A rule matches the issue's labels as they are when the task starts.
@@ -4082,7 +4102,7 @@ export class Orchestrator {
           prepareInputFiles: this.prepareInputFiles(item, run.id),
           onEvent: (event, origin) => {
             if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
-              if (!toolCalled) this.options.startupPauses?.started(item.id);
+              if (!toolCalled) this.probeStarted(item.id);
               toolCalled = true;
             }
             activity.onEvent(event, origin);
@@ -4450,7 +4470,7 @@ export class Orchestrator {
         prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
           if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
-            if (!toolCalled) this.options.startupPauses?.started(item.id);
+            if (!toolCalled) this.probeStarted(item.id);
             toolCalled = true;
           }
           activity.onEvent(event, origin);
@@ -6173,17 +6193,10 @@ export class Orchestrator {
     );
   }
 
-  private async noteStartupFailure(item: WorkItemRecord, message: string): Promise<void> {
-    const pauses = this.options.startupPauses;
-    if (!pauses) return;
-    const bound = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
-    if (bound)
-      pauses.failed({
-        repository: `${bound.owner}/${bound.repo}`,
-        itemId: item.id,
-        message,
-        at: this.now(),
-      });
+  private probeStarted(itemId: string): void {
+    void this.store
+      .transaction((q) => startupProbeStartedSteps(q, itemId))
+      .catch((error: unknown) => journalCaught(error, "orchestrator.probeStarted", itemId));
   }
 
   private workMark(itemId: string): Promise<string[]> {
@@ -9394,7 +9407,6 @@ export class Orchestrator {
     await dispatch(this.store, {
       now: this.now(),
       admission: this.admission,
-      ...(this.options.startupPauses ? { pauses: this.options.startupPauses } : {}),
       ...(this.options.journal ? { log: this.options.journal } : {}),
       handoffForItem: (q, itemId) => this.dependencyHandoffSteps(q, itemId),
       sessionFor: (q, itemId) => this.itemSessionSteps(q, itemId),
@@ -13863,6 +13875,10 @@ const REVIEWER_WAITS =
   ) as PlacementRefusalCode[];
 
 const SLOTS_BUSY_RETRY_MS = 60_000;
+
+class StartupPaused extends Error {}
+
+const STARTUP_RESUMED = "New starts in this repository were paused; start the task now.";
 
 function slotsBusy(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {

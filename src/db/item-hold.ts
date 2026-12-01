@@ -229,35 +229,6 @@ export function* pinnedRunnerBacklogsSteps(q: Q): Steps<PinnedRunnerBacklog[]> {
   return [...backlogs.values()];
 }
 
-export type StartupPauseRow = { repository: string; line: string; since: number };
-export type PausedRepository = StartupPauseRow & { identifiers: string[] };
-
-export function* saveStartupPausesSteps(q: Q, pauses: readonly StartupPauseRow[]): Steps<void> {
-  yield* q.exec(q.orm.delete(q.t.startupPause));
-  if (pauses.length) yield* q.exec(q.orm.insert(q.t.startupPause).values([...pauses]));
-}
-
-export function* pausedRepositoriesSteps(q: Q): Steps<PausedRepository[]> {
-  const { itemHold, startupPause, workItem, workItemRepository: r } = q.t;
-  const pauses = yield* q.all(q.orm.select().from(startupPause).orderBy(asc(startupPause.since)));
-  if (!pauses.length) return [];
-  const held = yield* q.all(
-    q.orm
-      .select({ owner: r.owner, repo: r.repo, identifier: workItem.linearIdentifier })
-      .from(itemHold)
-      .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
-      .innerJoin(r, eq(r.itemId, itemHold.itemId))
-      .where(and(eq(itemHold.reason, "paused"), eq(workItem.state, "queued")))
-      .orderBy(asc(workItem.createdAt), asc(workItem.linearIdentifier)),
-  );
-  return pauses.map((pause) => ({
-    ...pause,
-    identifiers: held
-      .filter((row) => `${row.owner}/${row.repo}`.toLowerCase() === pause.repository.toLowerCase())
-      .map((row) => row.identifier),
-  }));
-}
-
 const MAX_BLOCKERS = 10;
 const MAX_FILES = 20;
 

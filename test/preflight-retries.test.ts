@@ -9,6 +9,7 @@ import {
   IDENTITY_REJECTION,
   JOB_KIND,
   MAX_STARTUP_RETRIES,
+  normalizeFailure,
   UserFacingError,
   systemClock,
 } from "../src/core";
@@ -16,16 +17,22 @@ import {
   JobLoop,
   OutboxDispatcher,
   getRunProfileSteps,
+  listItemHolds,
   listJobs,
   listOutbox,
+  listStartupPausesSteps,
   listWorkItems,
+  recordStartupFailureSteps,
+  saveStartupPauseSteps,
+  type Db,
+  type StartupPause,
 } from "../src/db";
-import { StartupPauses } from "../src/intake";
+import { startupPauseLine } from "../src/intake";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { RemotePreparationTimeout } from "../src/runner-backend";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
-import { workspaceAdmission } from "./fake-workspace";
+import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -132,27 +139,66 @@ for (const [label, startup, named] of [
     );
   }, 90_000);
 
-class RecordingPauses extends StartupPauses {
-  readonly calls: { repository?: string; message?: string; itemId: string }[] = [];
-  override failed(input: Parameters<StartupPauses["failed"]>[0]): void {
-    this.calls.push(input);
-  }
-  override started(itemId: string): void {
-    this.calls.push({ itemId });
-  }
+test("a third item's startup failure in a repository pauses it", async () => {
+  const result = await runPreflight({
+    startup: {},
+    times: Infinity,
+    pause: (db) =>
+      db.transaction(function* (q) {
+        for (const itemId of ["x1", "x2"]) {
+          const failure = { repository: "acme/widgets", itemId, at: Date.now(), since: 0 };
+          yield* recordStartupFailureSteps(q, {
+            ...failure,
+            signature: normalizeFailure(INSTALL_FAILED),
+          });
+        }
+      }),
+    until: async (db) => (await db.run((q) => listStartupPausesSteps(q))).length > 0,
+  });
+  expect(result.retries, result.detail).toEqual([1]);
+  expect(result.pauses).toEqual([
+    expect.objectContaining({ repository: "acme/widgets", line: startupPauseLine(INSTALL_FAILED) }),
+  ]);
+}, 90_000);
+
+function paused(probeAt: number) {
+  return (db: Db) =>
+    db.transaction((q) =>
+      saveStartupPauseSteps(q, {
+        repository: "acme/widgets",
+        line: startupPauseLine(INSTALL_FAILED),
+        since: 0,
+        probeAt,
+      }),
+    );
 }
 
-test("startup failures reach the startup pause with the item's repository, and a tool call a start", async () => {
-  const failing = new RecordingPauses();
-  expect((await runPreflight({ startup: {}, times: 2, pauses: failing })).retries).toEqual([1, 2]);
-  expect(failing.calls).toEqual(
-    [1, 2].map(() =>
-      expect.objectContaining({ repository: "acme/widgets", message: INSTALL_FAILED }),
-    ),
-  );
-  const starting = new RecordingPauses();
-  await runPreflight({ startup: { afterToolCall: true }, times: Infinity, pauses: starting });
-  expect(starting.calls).toEqual([{ itemId: expect.any(String) }]);
+test("a start in a paused repository goes back to the queue with the paused hold", async () => {
+  const result = await runPreflight({
+    startup: {},
+    times: Infinity,
+    pause: paused(Date.now() + 60 * 60_000),
+    until: async (db) => {
+      await workspaceDispatchPg(db, { now: Date.now() });
+      return (await listItemHolds(db)).some((hold) => hold.reason === "paused");
+    },
+  });
+  expect(result.state, result.detail).toBe("queued");
+  expect(result.holds).toEqual([
+    expect.objectContaining({ reason: "paused", blockers: [startupPauseLine(INSTALL_FAILED)] }),
+  ]);
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.questions, result.detail).toEqual([]);
+}, 90_000);
+
+test("a probe's first tool call lifts its repository's pause", async () => {
+  const result = await runPreflight({
+    startup: { afterToolCall: true },
+    times: Infinity,
+    pause: paused(0),
+  });
+  expect(result.state, result.detail).toBe("failed");
+  expect(result.pauses).toEqual([]);
 }, 90_000);
 
 test("an identity rejection of the agent's commit with no tool call is not a startup failure", async () => {
@@ -257,8 +303,11 @@ async function runPreflight(fault: {
   scope?: string;
   unavailableReviewer?: boolean;
   reviewerFallback?: boolean;
-  pauses?: StartupPauses;
+  pause?: (db: Db) => Promise<unknown>;
+  until?: (db: Db) => Promise<boolean>;
 }): Promise<{
+  pauses: StartupPause[];
+  holds: Awaited<ReturnType<typeof listItemHolds>>;
   state: string | null;
   /** The implementer turn started. Remote runs stop here, since Closeout would also run remotely. */
   implemented: boolean;
@@ -319,7 +368,6 @@ async function runPreflight(fault: {
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
-    ...(fault.pauses ? { startupPauses: fault.pauses } : {}),
     jobs,
     outbox,
     tracker,
@@ -422,6 +470,7 @@ async function runPreflight(fault: {
   });
   let ticking: Promise<unknown> | undefined;
   try {
+    await fault.pause?.(db);
     await orchestrator.onLinearEvent(createdEvent());
     const deadline = Date.now() + 60_000;
     while (
@@ -430,6 +479,7 @@ async function runPreflight(fault: {
         (await stateOfPg(db, "ENG-7")) ?? "",
       )
     ) {
+      if (await fault.until?.(db)) break;
       ticking = tickWithRestartsPg(jobs, orchestrator, db);
       const job = await Promise.race([ticking, started]);
       if (implemented) break;
@@ -463,6 +513,8 @@ async function runPreflight(fault: {
         .map((job) => (job.payload as { retry?: number }).retry ?? 0)
         .filter((retry) => retry > 0),
       questions: tracker.questions.map((question) => question.body),
+      pauses: await db.run((q) => listStartupPausesSteps(q)),
+      holds: await listItemHolds(db),
       detail: JSON.stringify({
         items: items.map((item) => ({
           linear_identifier: item.linearIdentifier,
