@@ -255,11 +255,6 @@ export async function waitForCiWake(
   }
 }
 
-export function mainMovedRepository(delivery: { event: string; payload: string }): string | null {
-  const body: unknown = JSON.parse(delivery.payload);
-  return mainMove(delivery.event, body)?.repository ?? null;
-}
-
 /** A push to the default branch, or a pull request merged into it: main's new commit. */
 function mainMove(event: string, body: unknown): QueueConflictSweep | null {
   const record = payloadRecord(body);

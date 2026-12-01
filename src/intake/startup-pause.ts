@@ -100,3 +100,26 @@ export function* liftStartupPausesSteps(q: Q, repository: string | null, why: st
   for (const lifted of yield* deleteStartupPausesSteps(q, where))
     journal(`startup pause ${lifted} lifted: ${why}`);
 }
+
+type GitHubDelivery = {
+  ref?: unknown;
+  deleted?: unknown;
+  action?: unknown;
+  repository?: { full_name?: unknown; default_branch?: unknown };
+  pull_request?: { merged?: unknown; base?: { ref?: unknown } };
+};
+
+export function mainCommitRepository(event: string, payload: string): string | null {
+  const body = JSON.parse(payload) as GitHubDelivery;
+  const name = body.repository?.full_name;
+  const main = body.repository?.default_branch;
+  if (typeof name !== "string" || typeof main !== "string") return null;
+  const pushed = event === "push" && body.ref === `refs/heads/${main}` && body.deleted !== true;
+  const pull = body.pull_request;
+  const merged =
+    event === "pull_request" &&
+    body.action === "closed" &&
+    pull?.merged === true &&
+    pull.base?.ref === main;
+  return pushed || merged ? name : null;
+}

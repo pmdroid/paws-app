@@ -294,7 +294,6 @@ import {
 } from "./linear";
 import {
   acceptGitHubDelivery,
-  mainMovedRepository,
   type PullCommentFilter,
   attachOrchestrator,
   createLinearArtifactReader,
@@ -345,6 +344,7 @@ import {
   createPublicationReadiness,
   RELATIONS_POLL_MS,
   liftStartupPausesSteps,
+  mainCommitRepository,
 } from "./intake";
 import { createExecutionControls } from "./execution-controls";
 import {
@@ -1829,7 +1829,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             void reconciler
               ?.recheckBlocked(abort.signal)
               .catch((error) => journalCaught(error, "index.githubWebhook.release", null));
-          const moved = mainMovedRepository(delivery);
+          const moved = mainCommitRepository(delivery.event, delivery.payload);
           if (moved) await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
           return acceptGitHubDelivery(store, delivery, Date.now(), commentFilter, (itemId, body) =>
             orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,

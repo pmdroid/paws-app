@@ -16,6 +16,7 @@ import {
   STARTUP_PAUSE_WINDOW_MS,
   STARTUP_PROBE_EVERY_MS,
   liftStartupPausesSteps,
+  mainCommitRepository,
   startupFailedSteps,
   startupPauseLine,
   startupPausedSteps,
@@ -228,4 +229,21 @@ test("a pause with nothing queued still alerts, and a main commit or a restart l
   await fail(db, ["a1", "a2", "a3"], { at: NOW + 5 * MIN });
   await db.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
   expect(await pauses(db)).toEqual([]);
+});
+
+test("a push to main or a pull request merged into it is a main commit; other branches aren't", () => {
+  const repository = { full_name: "acme/widgets", default_branch: "main" };
+  const body = (value: object) => JSON.stringify({ repository, ...value });
+  expect(mainCommitRepository("push", body({ ref: "refs/heads/main" }))).toBe("acme/widgets");
+  expect(mainCommitRepository("push", body({ ref: "refs/heads/feature" }))).toBeNull();
+  const pull = { merged: true, base: { ref: "main" } };
+  expect(mainCommitRepository("pull_request", body({ action: "closed", pull_request: pull }))).toBe(
+    "acme/widgets",
+  );
+  expect(
+    mainCommitRepository(
+      "pull_request",
+      body({ action: "closed", pull_request: { ...pull, merged: false } }),
+    ),
+  ).toBeNull();
 });

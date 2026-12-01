@@ -81,12 +81,7 @@ export {
 
 export { refreshLinearNotificationContext } from "./linear-notification-context";
 
-export {
-  acceptCloseout,
-  acceptGitHubDelivery,
-  enqueueVerifiedMerge,
-  mainMovedRepository,
-} from "./merge-jobs";
+export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
 export type { PullCommentFilter } from "./pull-comments";
 export { LinearAccessRemovedError } from "./linear-task-access";
 export { authorizeLinearTask } from "./linear-task-access";
