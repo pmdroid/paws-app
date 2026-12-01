@@ -1079,6 +1079,7 @@ export class Orchestrator {
   private tracker: TrackerAdapter | null;
   private catchUpFn: () => Promise<void>;
   private readonly askedRuns = new Set<string>();
+  private readonly trustedMains = new Map<string, string>();
   private readonly linearFiled = new Map<string, Map<string, number>>();
   /** Temporary errors thrown while the agent was being prepared, before it started. */
   private readonly preparationFailures = new WeakSet<object>();
@@ -5189,10 +5190,12 @@ export class Orchestrator {
   ): Promise<void> {
     if (!policy) return;
     const repository = await this.repositoryForItem(item);
-    const adopted =
-      (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint?.adoptedPatchIds ??
-      [];
-    const main = await this.refreshMain(item, "orchestrator.checkAttribution.fetchUpstreamMain");
+    const checkpoint = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint;
+    const adopted = checkpoint?.adoptedPatchIds ?? [];
+    const main =
+      (await this.refreshMain(item, "orchestrator.checkAttribution.fetchUpstreamMain")) ??
+      (repository && this.trustedMains.get(`${repository.owner}/${repository.repo}`)) ??
+      checkpoint?.checkpointMain?.main;
     if (this.storedCandidates()) {
       if (!repository) throw new Error("Candidate repository is unavailable");
       const github = this.githubForRepository(repository);
@@ -10912,6 +10915,7 @@ export class Orchestrator {
         ? await fetchUpstreamMain({ ...read, worktree, remoteUrl: repository.remoteUrl })
         : null;
     if (main === null) return null;
+    this.trustedMains.set(`${repository.owner}/${repository.repo}`, main);
     await this.retryPolicyBlocks(item, main);
     return main;
   }

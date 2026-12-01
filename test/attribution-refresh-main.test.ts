@@ -10,6 +10,7 @@ import {
   bindWorkItemRepository,
   getWorkItem,
   insertQueuedItem,
+  saveCheckpoint,
 } from "../src/db";
 import { createFakeGitHub, type GitHubClient } from "../src/github";
 import { createFakeTracker } from "../src/linear";
@@ -124,4 +125,73 @@ test("a runner rejection of a commit main gained during the turn returns the tur
   expect(await f.returned(f.main, handoff)).toBeNull();
   await f.run(["checkout", "-q", "-b", "local-main", f.main]);
   expect(await f.returned(await f.commit("unpushed.txt", person))).toBeNull();
+});
+
+test("a stored candidate checks against the saved main when the refresh fails", async () => {
+  const { db, close } = await tempStore();
+  cleanups.push(close);
+  const base = "a".repeat(40);
+  const onMain = "b".repeat(40);
+  const work = "c".repeat(40);
+  const main = "d".repeat(40);
+  const commit = (sha: string, who: typeof bot) => ({
+    sha,
+    commit: { author: who, committer: who, message: "Work" },
+  });
+  const paths: string[] = [];
+  const client: GitHubClient = {
+    async request(input) {
+      paths.push(input.path);
+      if (input.path.endsWith("/git/ref/heads/main")) return { status: 502, body: null };
+      if (input.path.includes(`/compare/${base}...${work}`))
+        return {
+          status: 200,
+          body: {
+            status: "ahead",
+            total_commits: 2,
+            commits: [commit(onMain, person), commit(work, bot)],
+          },
+        };
+      if (input.path.includes(`/compare/${base}...${main}`))
+        return { status: 200, body: { commits: [{ sha: onMain }] } };
+      return { status: 404, body: null };
+    },
+  };
+  const clock = new FakeClock(1_000);
+  const repository = {
+    owner: "pmdroid",
+    repo: "paws-demo",
+    remoteUrl: "https://github.com/pmdroid/paws-demo.git",
+  };
+  const orchestrator = new Orchestrator({
+    store: db,
+    jobs: new JobLoop(db, clock),
+    outbox: new OutboxDispatcher(db, clock),
+    clock,
+    pawsRoot: path.join("/tmp", "paws-stored-attribution"),
+    tracker: createFakeTracker(),
+    repositories: [repository],
+    remoteExecution: {} as NonNullable<
+      ConstructorParameters<typeof Orchestrator>[0]["remoteExecution"]
+    >,
+    githubMirrors: false,
+    githubForRepository: () => ({
+      appId: "1",
+      installationId: "2",
+      privateKeyPem: privateKey as string,
+      tokenProvider: { mode: "token", tokenFor: async () => "token" },
+      client,
+    }),
+    commitPolicyForItem: async () => policy,
+  });
+  cleanups.push(() => orchestrator.shutdown());
+  await insertQueuedItem(db, { id: "item", now: 1_000 });
+  await bindWorkItemRepository(db, "item", repository);
+  const check = async () =>
+    (orchestrator as unknown as Record<string, (...args: unknown[]) => Promise<void>>)
+      .checkAttribution!((await getWorkItem(db, "item"))!, "", base, work, policy);
+  await expect(check()).rejects.toThrow("attribution rejected");
+  await saveCheckpoint(db, "item", { phase: "running", checkpointMain: { sha: work, main } });
+  await check();
+  expect(paths.filter((p) => p.endsWith("/git/ref/heads/main"))).toHaveLength(2);
 });
