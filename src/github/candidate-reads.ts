@@ -1,12 +1,17 @@
 import {
+  cleanMainMerge,
   commitCoauthorTrailers,
+  commitUsesAppBot,
   policyCoauthors,
   commitAttributionCheck,
   type GitCommitPolicy,
 } from "../core";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { promisify } from "node:util";
+import { runGitHubGit } from "./auth";
 import { acquireOperationToken } from "./auth/provider";
+import { githubHttpsUrl } from "./branch";
 import { repoApiPath } from "./client";
 import { readTree, repositoryGet } from "./compare";
 import { gitEnv } from "./git";
@@ -20,16 +25,14 @@ export async function validateGitHubCandidateAttribution(
   signal?: AbortSignal,
   adoptedPatchIds: readonly string[] = [],
   main?: string,
+  mirror?: string,
 ): Promise<void> {
   policyCoauthors(policy);
   const adopted = new Set(adoptedPatchIds);
   if (![base, head].every((sha) => /^[a-f0-9]{40}$/.test(sha)))
     throw new Error("Invalid attribution candidate range");
-  const { get, patchId } = commitPatchIds(
-    repository,
-    await acquireOperationToken(repository, "pr"),
-    signal,
-  );
+  const token = await acquireOperationToken(repository, "pr");
+  const { get, patchId } = commitPatchIds(repository, token, signal);
   const comparison = await get(`/compare/${base}...${head}?per_page=100&page=1`);
   if (comparison.status !== "ahead" && comparison.status !== "identical")
     throw new Error("Candidate does not descend from its base");
@@ -49,6 +52,8 @@ export async function validateGitHubCandidateAttribution(
       }
     })().catch(() => onMain.clear());
   let validated = 0;
+  const firstParents = new Set([base]);
+  const mergeTree = mirrorMergeTree(repository, token, mirror, signal);
   const check = commitAttributionCheck(policy);
   let page = comparison;
   for (let number = 1; validated < total; number++) {
@@ -67,13 +72,27 @@ export async function validateGitHubCandidateAttribution(
       const commit = entry.commit;
       if (!commit || typeof commit.message !== "string")
         throw new Error("GitHub returned incomplete commit attribution");
+      const metadata = [
+        commit.author?.name,
+        commit.author?.email,
+        commit.committer?.name,
+        commit.committer?.email,
+      ];
+      const merged =
+        !commitUsesAppBot(policy, metadata) &&
+        (await cleanMainMerge({
+          parents: (Array.isArray(entry.parents) ? entry.parents : []).map(
+            (parent: { sha?: unknown }) => (typeof parent?.sha === "string" ? parent.sha : ""),
+          ),
+          tree: typeof commit.tree?.sha === "string" ? commit.tree.sha : "",
+          firstParents,
+          onMain: async (sha) => onMain.has(sha),
+          mergeTree,
+        }));
+      if (typeof entry.sha === "string") firstParents.add(entry.sha);
+      if (merged) continue;
       check.add(
-        [
-          commit.author?.name,
-          commit.author?.email,
-          commit.committer?.name,
-          commit.committer?.email,
-        ],
+        metadata,
         commitCoauthorTrailers(commit.message),
         typeof entry.sha === "string" ? entry.sha : undefined,
       );
@@ -81,6 +100,39 @@ export async function validateGitHubCandidateAttribution(
   }
   if (validated !== total) throw new Error("GitHub returned an inconsistent candidate range");
   check.assert();
+}
+
+function mirrorMergeTree(
+  repository: GitHubGitRepository,
+  token: string,
+  mirror: string | undefined,
+  signal?: AbortSignal,
+) {
+  return async (first: string, second: string): Promise<string> => {
+    if (!mirror || !existsSync(mirror)) throw new Error("The repository mirror is unavailable");
+    const run = async (args: string[]) =>
+      (
+        await promisify(execFile)("git", ["--git-dir", mirror, "--no-replace-objects", ...args], {
+          env: gitEnv(),
+          encoding: "utf8",
+          signal,
+        })
+      ).stdout;
+    const missing: string[] = [];
+    for (const sha of [first, second])
+      await run(["cat-file", "-e", `${sha}^{commit}`]).catch(() => missing.push(sha));
+    if (missing.length > 0)
+      await runGitHubGit({
+        operation: "fetch",
+        remoteUrl: githubHttpsUrl(repository.owner, repository.repo),
+        token,
+        cwd: mirror,
+        dest: ".",
+        objects: missing,
+        signal,
+      });
+    return run(["merge-tree", "--write-tree", first, second]);
+  };
 }
 
 export async function gitHubCommitPatchIds(
