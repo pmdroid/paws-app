@@ -1,0 +1,2 @@
+specVersion: "1"
+packages: [libc6-dev, "curl; rm -rf /"]

@@ -82,6 +82,7 @@ const MODULES = [
   "issue-vm",
   "vm-hosts",
   "vm-provider-checks",
+  "repository-vm",
   "review-score",
   "finding-issues",
   "live-preview",
@@ -482,6 +483,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "issue-vm": ["config", "db", "journal", "provisioning", "settings", "vm-hosts", "workspace"],
   "vm-hosts": ["db", "journal", "webhook-body", "workspace"],
   "vm-provider-checks": ["config", "db", "journal", "provisioning"],
+  "repository-vm": ["closeout-spec"],
   "review-score": ["db"],
   alerts: ["db", "telemetry"],
 };
