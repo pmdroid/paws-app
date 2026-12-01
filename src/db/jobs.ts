@@ -679,8 +679,17 @@ export function* hasOpenItemJobSteps(q: Q, queue: string, itemId: string, except
   return row !== undefined;
 }
 
-export function* newerItemJobPayloadsSteps(q: Q, queue: string, itemId: string, jobId: number) {
+export function* newerReverifyPayloadsSteps(q: Q, itemId: string, jobId: number, target: object) {
   const { job, workItem } = q.t;
+  const forItem = and(eq(job.queue, JOB_KIND.reverify), eq(jobItemId(q), itemId));
+  const stamp = drizzleSql`${job.payload} || ${JSON.stringify({ reverifyTarget: target })}::jsonb`;
+  const unstamped = isNull(jsonField(job.payload, "reverifyTarget"));
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ payload: stamp })
+      .where(and(forItem, eq(job.status, "pending"), unstamped)),
+  );
   const rows = yield* q.all(
     q.orm
       .select({ payload: jsonText(job.payload) })
@@ -688,10 +697,9 @@ export function* newerItemJobPayloadsSteps(q: Q, queue: string, itemId: string, 
       .innerJoin(workItem, eq(workItem.id, jobItemId(q)))
       .where(
         and(
+          forItem,
           gt(job.id, jobId),
-          eq(job.queue, queue),
           inArray(job.status, ["pending", "running"]),
-          eq(jobItemId(q), itemId),
           or(isNull(job.itemVersion), eq(job.itemVersion, workItem.version)),
         ),
       ),

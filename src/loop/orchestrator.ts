@@ -482,7 +482,7 @@ import {
   moveDelegationSessionSteps,
   openTaskDependentsSteps,
   workspaceUserIdForLinearUserSteps,
-  newerItemJobPayloadsSteps,
+  newerReverifyPayloadsSteps,
   wakeReviewerWaitsSteps,
   type PlacementRefusalCode,
 } from "../db";
@@ -2273,12 +2273,10 @@ export class Orchestrator {
         !(await this.reverifyJobCurrent(job, item))
       )
         return;
-      job = await this.stampReverifyTarget(job, item);
-      if (
-        (await this.supersededReverify(job, item)) ||
-        (await this.waitingForConversation(job, context))
-      )
-        return;
+      const kept = await this.supersededReverify(job, item);
+      if (!kept) return;
+      job = kept;
+      if (await this.waitingForConversation(job, context)) return;
       await this.failOnLastAttempt(job, context, "reverify", async () => {
         if (await this.reverifyHeld(item)) {
           await this.waitForVerification(job, context, item);
@@ -5900,36 +5898,35 @@ export class Orchestrator {
     return REVIEWER_WAITS.find((code) => codes.includes(code))!;
   }
 
-  private async stampReverifyTarget(job: Job, item: WorkItemRecord): Promise<Job> {
-    let target: { head: string; policy: string } | null = null;
+  private async supersededReverify(job: Job, item: WorkItemRecord): Promise<Job | null> {
+    let current: { head: string; policy: string } | null = null;
     try {
       const { repo, ref } = await this.itemHead(item);
       const head = this.storedCandidates()
         ? ref
         : (await git(["-C", repo, "rev-parse", ref])).trim();
       const policy = await this.candidatePolicy(item, repo);
-      if (head && policy && "digest" in policy) target = { head, policy: policy.digest };
+      if (head && policy && "digest" in policy) current = { head, policy: policy.digest };
     } catch (error) {
-      const site = "orchestrator.stampReverifyTarget";
+      const site = "orchestrator.supersededReverify";
       journalCaught(error, site, item.id, undefined, this.options.journal);
     }
-    const payload = { ...(job.payload as Record<string, unknown>), reverifyTarget: target };
-    const stamped = await this.store.run((q) =>
-      replaceLeasedJobPayloadSteps(q, job, payload, this.now()),
-    );
-    return stamped ? { ...job, payload } : job;
-  }
-
-  private async supersededReverify(job: Job, item: WorkItemRecord): Promise<boolean> {
-    const target = (job.payload as Record<string, unknown>).reverifyTarget;
-    const decide = readBoolean(job.payload, "decide") === true;
+    if (!current) return job;
+    const payload = job.payload as Record<string, unknown>;
+    const own = payload.reverifyTarget ?? current;
+    const decide = readBoolean(payload, "decide") === true;
     const newer = await this.store.run((q) =>
-      newerItemJobPayloadsSteps(q, JOB_KIND.reverify, item.id, job.id),
+      newerReverifyPayloadsSteps(q, item.id, job.id, current),
     );
-    const same = (payload: Record<string, unknown>) =>
-      (readBoolean(payload, "decide") === true) === decide &&
-      Bun.deepEquals(payload.reverifyTarget, target);
-    return !!target && newer.some(same);
+    const covers = (other: Record<string, unknown>, target: unknown) =>
+      (readBoolean(other, "decide") === true) === decide &&
+      Bun.deepEquals(other.reverifyTarget, target);
+    if (newer.some((other) => covers(other, own) || covers(other, current))) return null;
+    const next = { ...payload, reverifyTarget: current };
+    const stamped = await this.store.run((q) =>
+      replaceLeasedJobPayloadSteps(q, job, next, this.now()),
+    );
+    return stamped ? { ...job, payload: next } : job;
   }
 
   private async askReviewerModel(itemId: string, error: unknown): Promise<boolean> {

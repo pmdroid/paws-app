@@ -166,26 +166,23 @@ for (const [refusal, held] of cases.map((name) => name.split(" ") as [Refusal, s
     expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
   });
 
-test("two reverify jobs for the same head and policy run once", async () => {
-  await using f = await verified();
-  f.offered.refusal = "model_not_offered";
-  await f.reattach();
-  const before = await f.rechecks();
-  const [older, newer] = [await f.enqueueReverify(), await f.enqueueReverify()];
-  const status = async (id: number) =>
-    (await f.reverifyJobs()).find((job) => job.id === id)!.status;
-  await f.drainReverify();
-  f.offered.refusal = null;
-  await wakeRunnerSlotWaits(f.db, "box", Date.now());
-  expect((await f.tickReverify())?.id).toBe(older);
-  expect([await status(older), await status(newer), await f.rechecks()]).toEqual([
-    "done",
-    "pending",
-    before,
-  ]);
-  await f.drainReverify();
-  expect([await status(newer), await f.rechecks()]).toEqual(["done", before + 1]);
-});
+for (const stale of [false, true])
+  test(`two queued reverify jobs run once${stale ? " when the older is parked for an old head" : ""}`, async () => {
+    await using f = await verified();
+    const before = await f.rechecks();
+    const old = stale ? { reverifyTarget: { head: "1".repeat(40), policy: "old" } } : {};
+    const [older, newer] = [await f.enqueueReverify(old), await f.enqueueReverify()];
+    const status = async (id: number) =>
+      (await f.reverifyJobs()).find((job) => job.id === id)!.status;
+    expect((await f.tickReverify())?.id).toBe(older);
+    expect([await status(older), await status(newer), await f.rechecks()]).toEqual([
+      "done",
+      "pending",
+      before,
+    ]);
+    await f.drainReverify();
+    expect([await status(newer), await f.rechecks()]).toEqual(["done", before + 1]);
+  });
 
 test("a newer reverify job for another head does not supersede an older one", async () => {
   await using f = await verified();
