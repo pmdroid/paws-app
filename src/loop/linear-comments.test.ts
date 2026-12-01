@@ -117,6 +117,7 @@ function polled(input: {
   id: string;
   body: string;
   authorId?: string;
+  actorType?: string;
   createdAtMs?: number;
   updatedAtMs?: number;
 }): AcceptedLinearEvent {
@@ -127,7 +128,7 @@ function polled(input: {
     teamId: TEAM,
     authorId: input.authorId ?? PASCAL,
     actorId: null,
-    actorType: null,
+    actorType: input.actorType ?? null,
     botActor: null,
     onBehalfOf: null,
     parentId: null,
@@ -513,7 +514,10 @@ describe("who may comment", () => {
           }),
         ),
       );
-      for (const id of ["app", "on-behalf", "workflow"])
+      await f.receive(
+        polled({ id: "polled-app", body: "Synced status.", authorId: PASCAL, actorType: "app" }),
+      );
+      for (const id of ["app", "on-behalf", "workflow", "polled-app"])
         expect(await f.comment(id)).toMatchObject({ state: "ignored", reason: "bot" });
       expect(f.authorized).toEqual([]);
       expect(await f.commentJobs()).toHaveLength(0);

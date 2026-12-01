@@ -42,7 +42,7 @@ const INTAKE_QUERY = `query IntakePoll($team: TeamFilter!, $since: DateTimeOrDur
       body
       createdAt
       updatedAt
-      user { id }
+      user { id app }
       parent { id }
       botActor { id type name userDisplayName }
       issue { id team { id } }
@@ -111,6 +111,7 @@ export type PolledComment = {
   updatedAtMs: number;
   createdAtMs?: number | null;
   authorId?: string | null;
+  authorApp?: boolean | null;
   parentId?: string | null;
   teamId?: string | null;
   botActor?: string | null;
@@ -417,6 +418,7 @@ function dedupeComments(nodes: readonly Record<string, unknown>[]): PolledCommen
       updatedAtMs,
       createdAtMs: readTime(node, "createdAt"),
       authorId: user === null ? null : readString(user, "id"),
+      authorApp: user !== null && typeof user["app"] === "boolean" ? user["app"] : null,
       parentId: parent === null ? null : readString(parent, "id"),
       teamId: team === null ? null : readString(team, "id"),
       botActor: isRecord(node["botActor"]) ? JSON.stringify(node["botActor"]) : null,
