@@ -25,9 +25,6 @@ const KNOWN = `[github_access]
 agent_read = false
 mirrors = true
 
-[closeout.projects."acme/app"]
-policy_root = "policies"
-
 [merge]
 order = "ci-green"
 ci_fix_attempts = 4

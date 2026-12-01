@@ -32,7 +32,6 @@ const WRITER_SECTIONS = [
   "queue",
   "time_limits",
   `checkout.projects.${PROJECT}`,
-  `closeout.projects.${PROJECT}`,
   "brief",
   "skills",
   `skills.projects.${PROJECT}`,
