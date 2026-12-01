@@ -682,7 +682,7 @@ export function* hasOpenItemJobSteps(q: Q, queue: string, itemId: string, except
 export function* newerReverifyPayloadsSteps(q: Q, itemId: string, jobId: number, target: object) {
   const { job, workItem } = q.t;
   const forItem = and(eq(job.queue, JOB_KIND.reverify), eq(jobItemId(q), itemId));
-  const stamp = drizzleSql`${job.payload} || ${JSON.stringify({ reverifyTarget: target })}::jsonb`;
+  const stamp = drizzleSql`${job.payload} || ${jsonFromText(JSON.stringify({ reverifyTarget: target }))}`;
   const unstamped = and(
     eq(job.status, "pending"),
     isNull(jsonField(job.payload, "reverifyTarget")),
