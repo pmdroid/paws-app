@@ -1,0 +1,1 @@
+ALTER TABLE "agent_model_catalog" ADD COLUMN "agent_version" text;
