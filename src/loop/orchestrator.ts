@@ -483,7 +483,6 @@ import {
   openTaskDependentsSteps,
   workspaceUserIdForLinearUserSteps,
   newerItemJobPayloadsSteps,
-  noRunnerOffersLine,
   wakeReviewerWaitsSteps,
   type PlacementRefusalCode,
 } from "../db";
@@ -2271,7 +2270,11 @@ export class Orchestrator {
         !item ||
         !this.reverifyEligible(item) ||
         !(await context.isCurrent()) ||
-        !(await this.reverifyJobCurrent(job, item)) ||
+        !(await this.reverifyJobCurrent(job, item))
+      )
+        return;
+      job = await this.stampReverifyTarget(job, item);
+      if (
         (await this.supersededReverify(job, item)) ||
         (await this.waitingForConversation(job, context))
       )
@@ -2281,22 +2284,16 @@ export class Orchestrator {
           await this.waitForVerification(job, context, item);
           return;
         }
-        const blocked = await this.reviewerBlocked(job, item);
+        const blocked = await this.reviewerBlocked(item);
         if (typeof blocked === "string") {
           await this.waitForVerification(job, context, item, blocked);
           return;
         }
-        if (blocked && (await this.askReviewerModel(item.id, blocked.conflict, blocked.body)))
-          return;
+        if (blocked && (await this.askReviewerModel(item.id, blocked))) return;
         const clearWait = async () => {
           const payload = job.payload as Record<string, unknown>;
           if (!("verificationWaitSince" in payload)) return;
-          const {
-            verificationWaitSince: _since,
-            verificationWaitRunId: _run,
-            verificationWaitReason: _reason,
-            ...rest
-          } = payload;
+          const { verificationWaitSince: _since, verificationWaitRunId: _run, ...rest } = payload;
           const current = job;
           if (
             await this.store.run((q) => replaceLeasedJobPayloadSteps(q, current, rest, this.now()))
@@ -5855,20 +5852,11 @@ export class Orchestrator {
   }
 
   private async checkReviewerModel(item: WorkItemRecord, runId: string): Promise<void> {
-    const conflict = await this.reviewerModelConflict(item, runId);
-    if (conflict) throw conflict;
-  }
-
-  private async reviewerModelConflict(
-    item: WorkItemRecord,
-    runId: string,
-    always = false,
-  ): Promise<ReviewerModelConflict | null> {
     const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
     const explicit = [reviewer.model, reviewerFallback?.model];
     const found = await this.store.run(function* (q) {
-      const implementation = (yield* lastSuccessfulImplementationSteps(q, item.id))?.model ?? "";
-      if (!always && (!implementation || !explicit.includes(implementation))) return null;
+      const implementation = (yield* lastSuccessfulImplementationSteps(q, item.id))?.model;
+      if (!implementation || !explicit.includes(implementation)) return null;
       const session = item.sessionKey ? yield* getLinearSessionSteps(q, item.sessionKey) : null;
       const workspace = session?.organizationId
         ? yield* workspaceForOrganizationSteps(q, session.organizationId)
@@ -5883,55 +5871,68 @@ export class Orchestrator {
       const alternatives = reviewerModelAlternatives(implementation, runners, unsupported);
       return { implementation, alternatives };
     });
-    return found && new ReviewerModelConflict(found.implementation, found.alternatives);
+    if (found) throw new ReviewerModelConflict(found.implementation, found.alternatives);
   }
 
   private async reviewerBlocked(
-    job: Job,
     item: WorkItemRecord,
-  ): Promise<ReviewerWait | { conflict: ReviewerModelConflict; body?: string } | null> {
+  ): Promise<ReviewerWait | ReviewerModelConflict | null> {
     const runId = item.currentRunId;
     const { itemRunners } = this.options;
     if (!this.options.remoteExecution || !runId) return null;
-    const conflict = await this.reviewerModelConflict(item, runId);
-    if (conflict) return { conflict };
+    const conflict = await this.checkReviewerModel(item, runId).then(
+      () => null,
+      (error: unknown) => (error instanceof ReviewerModelConflict ? error : Promise.reject(error)),
+    );
+    if (conflict) return conflict;
     if (!itemRunners) return null;
     const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
     const codes: string[] = [];
-    let unoffered: string | null = null;
     for (const profile of reviewerFallback ? [reviewer, reviewerFallback] : [reviewer]) {
       const verdicts = await this.store.run((q) => itemRunners(q, item.id, profile, this.now()));
       if (!verdicts || verdicts.runners.some((runner) => !runner.rejection)) return null;
       if (!verdicts.runners.length) codes.push("offline");
       codes.push(...verdicts.runners.map((runner) => runner.code ?? "other"));
-      unoffered ??= noRunnerOffersLine(verdicts);
     }
+    const full = REVIEWER_WAITS.slice(2, 4).find((code) => codes.includes(code));
+    if (full) return full;
     if (!codes.every((code) => (REVIEWER_WAITS as readonly string[]).includes(code))) return null;
-    const wait = REVIEWER_WAITS.find((code) => codes.includes(code))!;
-    const since = (job.payload as Record<string, unknown>).verificationWaitSince;
-    const waited = typeof since === "number" && this.now() - since >= RUNNER_CAPACITY_WAIT_MS;
-    const full = codes.some((code) => code === "no_free_capacity" || code.startsWith("account"));
-    if (full && (await this.store.run((q) => runnerHoldsRunWorkSteps(q, runId, this.now()))))
-      return null;
-    if (wait !== "model_not_offered" || !unoffered || !waited) return wait;
-    const choices = (await this.reviewerModelConflict(item, runId, true))!;
-    const body = `${unoffered}, the reviewer model for ${item.linearIdentifier}, and none has for ${RUNNER_CAPACITY_WAIT_MS / 60_000} minutes. ${choices.alternatives.length ? "Pick another reviewer model for this item, or stop." : "Change the reviewer in Settings and choose Retry, or stop."}`;
-    return { conflict: choices, body };
+    return REVIEWER_WAITS.find((code) => codes.includes(code))!;
+  }
+
+  private async stampReverifyTarget(job: Job, item: WorkItemRecord): Promise<Job> {
+    let target: { head: string; policy: string } | null = null;
+    try {
+      const { repo, ref } = await this.itemHead(item);
+      const head = this.storedCandidates()
+        ? ref
+        : (await git(["-C", repo, "rev-parse", ref])).trim();
+      const policy = await this.candidatePolicy(item, repo);
+      if (head && policy && "digest" in policy) target = { head, policy: policy.digest };
+    } catch (error) {
+      const site = "orchestrator.stampReverifyTarget";
+      journalCaught(error, site, item.id, undefined, this.options.journal);
+    }
+    const payload = { ...(job.payload as Record<string, unknown>), reverifyTarget: target };
+    const stamped = await this.store.run((q) =>
+      replaceLeasedJobPayloadSteps(q, job, payload, this.now()),
+    );
+    return stamped ? { ...job, payload } : job;
   }
 
   private async supersededReverify(job: Job, item: WorkItemRecord): Promise<boolean> {
+    const target = (job.payload as Record<string, unknown>).reverifyTarget;
     const decide = readBoolean(job.payload, "decide") === true;
     const newer = await this.store.run((q) =>
       newerItemJobPayloadsSteps(q, JOB_KIND.reverify, item.id, job.id),
     );
-    if (!newer.some((payload) => !decide || readBoolean(payload, "decide") === true)) return false;
-    this.options.journal?.(
-      `reverify job ${job.id} for item ${item.id} ends: a newer one replaces it`,
-    );
-    return true;
+    const same = (payload: Record<string, unknown>) =>
+      (readBoolean(payload, "decide") === true) === decide &&
+      Bun.deepEquals(payload.reverifyTarget, target);
+    return !!target && newer.some(same);
   }
 
-  private async askReviewerModel(itemId: string, error: unknown, ask?: string): Promise<boolean> {
+  private async askReviewerModel(itemId: string, error: unknown): Promise<boolean> {
     const conflict = capacityWaitIn(error);
     if (!(conflict instanceof ReviewerModelConflict)) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
@@ -5939,9 +5940,7 @@ export class Orchestrator {
     const runId = item?.currentRunId;
     if (!item || !sessionId || !runId) return false;
     const choices = conflict.alternatives.length ? conflict.alternatives : ["Retry"];
-    const body =
-      ask ??
-      `${item.linearIdentifier} was implemented with ${conflict.implementation}, and its reviewer is set to the same model. The reviewer must be a different model, so no runner can review it. ${conflict.alternatives.length ? "Pick another reviewer model for this item, or stop." : "No runner offers another model: change the reviewer in Settings and choose Retry, or stop."}`;
+    const body = `${item.linearIdentifier} was implemented with ${conflict.implementation}, and its reviewer is set to the same model. The reviewer must be a different model, so no runner can review it. ${conflict.alternatives.length ? "Pick another reviewer model for this item, or stop." : "No runner offers another model: change the reviewer in Settings and choose Retry, or stop."}`;
     const now = this.now();
     await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -6712,10 +6711,8 @@ export class Orchestrator {
       }
       return;
     }
-    if (payload.verificationWaitSince === undefined || reason !== _reason)
-      this.options.journal?.(
-        `reverify job ${job.id} waiting for ${reason ? `a reviewer (${reason})` : "ownership"} of item ${item.id}`,
-      );
+    if (payload.verificationWaitSince === undefined)
+      this.options.journal?.(`reverify job ${job.id} waiting for ownership of item ${item.id}`);
     await this.store.run((q) =>
       parkLeasedJobSteps(q, job, {
         runAt: this.now() + (reason ? REVIEWER_WAIT_POLL_MS : VERIFICATION_OWNER_POLL_MS),

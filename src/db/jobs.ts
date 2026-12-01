@@ -690,7 +690,7 @@ export function* newerItemJobPayloadsSteps(q: Q, queue: string, itemId: string, 
         and(
           gt(job.id, jobId),
           eq(job.queue, queue),
-          eq(job.status, "pending"),
+          inArray(job.status, ["pending", "running"]),
           eq(jobItemId(q), itemId),
           or(isNull(job.itemVersion), eq(job.itemVersion, workItem.version)),
         ),
