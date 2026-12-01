@@ -1,9 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import { RUNNER_LEASE_GRACE_MS } from "../runner-protocol";
-import { releaseTestPermit, takeTestPermit, TEST_PERMIT_TTL_MS, type Db } from "./index";
-import { withoutForeignKeys } from "../../test/pglite-fixtures";
+import {
+  releaseTestPermit,
+  runnerTestLaneSteps,
+  setRunnerTestCapacitySteps,
+  takeTestPermit,
+  TEST_PERMIT_TTL_MS,
+  type Db,
+} from "./index";
+import { seed, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
-import { seedCommand, seedWork } from "../../test/runner-rows";
+import { seedCommand, seedRunner, seedWork } from "../../test/runner-rows";
 
 const NOW = 1_000_000;
 const closes: (() => Promise<void>)[] = [];
@@ -127,4 +134,71 @@ test("a holder whose test checks finished frees the permit while its run goes on
   expect(await take(db, "a")).toEqual({ granted: true });
   await releaseTestPermit(db, "a", NOW + 1, true);
   expect(await take(db, "b", "r1", NOW + 2)).toEqual({ granted: true });
+});
+
+async function host(cores?: number, gb = 0) {
+  const db = await store({});
+  await seedRunner(db, "r1");
+  if (cores !== undefined)
+    await seed(db, (q) =>
+      q.orm.insert(q.t.runnerHostStatus).values({
+        runnerId: "r1",
+        cpuCount: cores,
+        memoryTotalBytes: gb * 1024 ** 3,
+        reportedAt: NOW,
+      }),
+    );
+  return db;
+}
+
+const sized = (db: Db, runId: string, cpus: number, memoryGb: number, now = NOW) =>
+  takeTestPermit(db, { runId, runnerId: "r1", now, cpus, memoryGb });
+
+test("a 16-core, 32 GB runner runs three 4/8 checks, or five 1/1 beside one 4/8", async () => {
+  const db = await host(16, 32);
+  for (const run of ["a", "b", "c"]) expect(await sized(db, run, 4, 8)).toEqual({ granted: true });
+  expect(await sized(db, "d", 4, 8)).toMatchObject({ granted: false, holder: "a", oversize: null });
+  expect(await db.run((q) => runnerTestLaneSteps(q, "r1"))).toEqual({
+    cpus: 12,
+    memoryGb: 24,
+    capacity: { cpus: 14, memoryGb: 28, override: null },
+  });
+  const light = await host(16, 32);
+  expect(await sized(light, "heavy", 4, 8)).toEqual({ granted: true });
+  for (const run of ["a", "b", "c", "d", "e"])
+    expect(await sized(light, run, 1, 1)).toEqual({ granted: true });
+});
+
+test("an 8-core, 16 GB runner grants one of three concurrent 4/8 checks", async () => {
+  const db = await host(8, 16);
+  const results = await Promise.all(["a", "b", "c"].map((run) => sized(db, run, 4, 8)));
+  expect(results.filter((result) => result.granted)).toHaveLength(1);
+});
+
+test("an oversize check waits for an empty lane, runs alone and says why", async () => {
+  const db = await host(8, 16);
+  expect(await sized(db, "a", 1, 1)).toEqual({ granted: true });
+  expect(await sized(db, "big", 8, 32, NOW + 1)).toEqual({
+    granted: false,
+    holder: "a",
+    requestedAt: NOW + 1,
+    oversize: { cpus: 6, memoryGb: 12 },
+  });
+  await releaseTestPermit(db, "a", NOW + 2, true);
+  expect(await sized(db, "big", 8, 32, NOW + 3)).toEqual({ granted: true });
+  expect(await sized(db, "b", 1, 1, NOW + 4)).toMatchObject({ granted: false, holder: "big" });
+});
+
+test("an admin's test capacity takes effect at the next grant; no host status means 4/8", async () => {
+  const db = await host();
+  expect(await sized(db, "a", 2, 4)).toEqual({ granted: true });
+  expect(await sized(db, "b", 4, 8)).toMatchObject({ granted: false });
+  await db.run((q) => setRunnerTestCapacitySteps(q, "r1", { cpus: 8, memoryGb: 16 }));
+  expect(await sized(db, "b", 4, 8)).toEqual({ granted: true });
+});
+
+test("a runner's test capacity keeps fractional GB of reported memory", async () => {
+  const db = await host(8, 16.75);
+  expect(await sized(db, "a", 4, 12.7)).toEqual({ granted: true });
+  expect((await db.run((q) => runnerTestLaneSteps(q, "r1"))).capacity.memoryGb).toBe(12.7);
 });

@@ -101,7 +101,10 @@ export type PolicyCommand = {
   since?: string[];
   select?: TestSelect;
   dir?: string;
+  resources?: TestResources;
 };
+
+export type TestResources = { cpus: number; memory_gb: number };
 
 export type { FailedTest } from "./tests/types";
 import type { FailedTest, StoredTestSelection } from "./tests/types";
@@ -294,6 +297,7 @@ export type ResolvedCommand = {
   since?: string[];
   select?: TestSelect;
   dir?: string;
+  resources?: TestResources;
 };
 
 /** Resolved review, in canonical form. `independence` has both flags. */

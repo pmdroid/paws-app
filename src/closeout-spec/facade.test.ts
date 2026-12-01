@@ -18,7 +18,7 @@ import {
   diskMirrorMain,
   mainFixBudget,
   mainNarrowAfterLines,
-  mainTestCheckIds,
+  mainTestChecks,
   mergeResultPolicyError,
 } from "./facade";
 
@@ -265,7 +265,7 @@ test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size 
   expect(await mainNarrowAfterLines("unused", policy)).toBe(800);
 });
 
-test("mainTestCheckIds leaves out a test check that the changed paths do not trigger", async () => {
+test("mainTestChecks leaves out a test check that the changed paths do not trigger", async () => {
   const policy = join(mkdtempSync(join(tmpdir(), "paws-test-ids-")), "policy");
   temps.push(policy);
   mkdirSync(join(policy, ".agents"), { recursive: true });
@@ -283,10 +283,12 @@ test("mainTestCheckIds leaves out a test check that the changed paths do not tri
       '    except: ["**/*.md"]',
       "    select:",
       "      runner: bun",
+      "    resources: { cpus: 1.5, memory_gb: 2 }",
       "",
     ].join("\n"),
   );
-  expect(await mainTestCheckIds("unused", policy)).toEqual(["test"]);
-  expect(await mainTestCheckIds("unused", policy, ["src/a.ts", "README.md"])).toEqual(["test"]);
-  expect(await mainTestCheckIds("unused", policy, ["README.md"])).toEqual([]);
+  const check = { id: "test", resources: { cpus: 1.5, memory_gb: 2 } };
+  expect(await mainTestChecks("unused", policy)).toEqual([check]);
+  expect(await mainTestChecks("unused", policy, ["src/a.ts", "README.md"])).toEqual([check]);
+  expect(await mainTestChecks("unused", policy, ["README.md"])).toEqual([]);
 });

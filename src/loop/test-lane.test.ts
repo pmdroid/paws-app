@@ -95,3 +95,15 @@ test("a stale head stops the wait and clears the waiting line", async () => {
   await expect(waitForTestLane(input)).rejects.toThrow("stale head");
   expect(calls.at(-1)).toBe("waiting:null");
 });
+
+test("an oversize test check's wait says it runs alone once the lane is empty", async () => {
+  const oversize = { cpus: 6, memoryGb: 12.7 };
+  const { input, calls } = lane([
+    { granted: false, holder: "run-a", requestedAt: 0, oversize },
+    { granted: true },
+  ]);
+  expect(await waitForTestLane(input)).toBe(true);
+  expect(calls).toContain(
+    "waiting:Closeout is waiting for the test lane on astra. This test check needs more than the runner's test capacity of 6 CPUs and 12.7 GB, so it runs alone once the lane is empty.",
+  );
+});

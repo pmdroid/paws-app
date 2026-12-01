@@ -445,6 +445,11 @@ function decodeItem(value: unknown): PolicyItem {
       throw new Error(
         `item ${value.id}: select.package_roots entry ${outside} is outside dir ${dir}`,
       );
+    if (isRecord(value.resources))
+      item.resources = {
+        cpus: Number(value.resources.cpus),
+        memory_gb: Number(value.resources.memory_gb),
+      };
     return item;
   }
   if (value.kind === "review") {

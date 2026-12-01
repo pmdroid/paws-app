@@ -512,6 +512,13 @@
       "when": 1796073231187,
       "tag": "0072_runner_test_permit",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796079470924,
+      "tag": "0073_runner_test_capacity",
+      "breakpoints": true
     }
   ]
 }

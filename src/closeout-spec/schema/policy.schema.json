@@ -138,7 +138,16 @@
             }
           }
         },
-        "dir": { "type": "string", "minLength": 1, "maxLength": 4096 }
+        "dir": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpus", "memory_gb"],
+          "properties": {
+            "cpus": { "type": "number", "exclusiveMinimum": 0, "maximum": 512 },
+            "memory_gb": { "type": "number", "exclusiveMinimum": 0, "maximum": 4096 }
+          }
+        }
       }
     },
     "review": {

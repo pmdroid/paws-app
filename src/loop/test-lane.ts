@@ -1,11 +1,13 @@
-import type { TestPermit } from "../db";
+import type { TestCapacity, TestPermit } from "../db";
 
 export const TEST_LANE_ASK_MS = 2 * 60 * 60_000;
 export const TEST_LANE_POLL_MS = 5_000;
 export const TEST_LANE_ACTIVITY = "paws:test-lane";
 
-export function testLaneWaitReason(runner: string): string {
-  return `Closeout is waiting for the test lane on ${runner}.`;
+export function testLaneWaitReason(runner: string, oversize: TestCapacity | null = null): string {
+  const reason = `Closeout is waiting for the test lane on ${runner}.`;
+  if (!oversize) return reason;
+  return `${reason} This test check needs more than the runner's test capacity of ${oversize.cpus} CPUs and ${oversize.memoryGb} GB, so it runs alone once the lane is empty.`;
 }
 
 export async function waitForTestLane(input: {
@@ -36,7 +38,7 @@ export async function waitForTestLane(input: {
       await input.hold();
       if (!shown) {
         shown = true;
-        await input.waiting(testLaneWaitReason(input.runner));
+        await input.waiting(testLaneWaitReason(input.runner, permit.oversize ?? null));
       }
       if (input.now() - permit.requestedAt >= askAfterMs) {
         const name = holder === null ? "another test check" : await input.holder(holder);

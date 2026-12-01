@@ -1087,6 +1087,50 @@ test("the runner's owner and admins set its fix slots within its capacity, other
   }
 });
 
+test("only an admin overrides a runner's test capacity, and the runner settings show it", async () => {
+  const placed = await placeItem();
+  try {
+    const runnerId = workspaceId();
+    await insertRunner(placed.db, {
+      id: runnerId,
+      workspaceId: placed.workspaceId,
+      ownerUserId: placed.colleague,
+      createdAt: 0,
+      lastSeenAt: 0,
+    });
+    const browser = createRunnerPlacementBrowser({ store: placed.db, now: placed.now });
+    const call = async (role: "admin" | "member", body?: unknown) =>
+      (await browser(
+        new Request(`http://127.0.0.1/api/runners/${runnerId}/policy`, {
+          method: body === undefined ? "GET" : "POST",
+          ...(body === undefined ? {} : { body: JSON.stringify({ testCapacity: body }) }),
+          headers: { "content-type": "application/json" },
+        }),
+        {
+          ...placed,
+          userId: role === "admin" ? placed.owner : placed.colleague,
+          role,
+          authenticatedAt: placed.now(),
+          teamIds: [],
+        },
+      ))!;
+    const lane = async () =>
+      ((await (await call("member")).json()) as { testLane: unknown }).testLane;
+    expect(await lane()).toEqual({
+      cpus: 0,
+      memoryGb: 0,
+      capacity: { cpus: 4, memoryGb: 8, override: null },
+    });
+    expect((await call("member", { cpus: 8, memoryGb: 16 })).status).toBe(403);
+    expect((await call("admin", { cpus: 0, memoryGb: 16 })).status).toBe(400);
+    expect((await call("admin", { cpus: 8, memoryGb: 16 })).status).toBe(200);
+    const override = { cpus: 8, memoryGb: 16 };
+    expect(await lane()).toEqual({ cpus: 0, memoryGb: 0, capacity: { ...override, override } });
+  } finally {
+    await placed.close();
+  }
+});
+
 test("run pins apply to every role and never expire while the host is online", async () => {
   const placed = await placeItem();
   try {

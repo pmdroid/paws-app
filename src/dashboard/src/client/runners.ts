@@ -107,9 +107,11 @@ export type RunningSession = {
   /** Its move off this runner, with the reason it waits or stayed. */
   move?: { status: "moving" | "waiting" | "stayed"; reason: string | null } | null;
 };
+type TestCapacity = { cpus: number; memoryGb: number };
 export type HostPolicy = {
   ownerUserId: string;
   fixSlots?: number;
+  testLane?: TestCapacity & { capacity: TestCapacity & { override: TestCapacity | null } };
 };
 type Session = { userId: string; role: string };
 type AddChoice = "personal" | "vm" | "vm_host";
@@ -1105,6 +1107,24 @@ export function runnerFixSlotsMarkup(
   return `<form class="row" data-runner-fix-slots="${id}"><input class="concurrency-input" name="fixSlots" inputmode="numeric" pattern="[0-9]*" maxlength="2" size="3" required aria-label="Slots kept for merge-queue fixes${most === undefined ? "" : `, from 0 to ${most}`}" value="${esc(state.draft ?? value)}" data-focus="fix-slots:${id}"${disabled}><button class="btn" type="submit" data-focus="fix-slots:${id}:save"${disabled}>Save</button></form>${help}`;
 }
 
+export function runnerTestLaneMarkup(
+  runner: Runner,
+  policy: HostPolicy | null,
+  state: { manages: boolean; busy: boolean },
+): string {
+  const lane = policy?.testLane;
+  if (!lane || runner.status === "revoked") return "";
+  const n = (value: number) => String(Math.round(value * 10) / 10);
+  const { capacity } = lane;
+  const usage = `<p>test lane: ${n(lane.cpus)} of ${n(capacity.cpus)} CPUs, ${n(lane.memoryGb)} of ${n(capacity.memoryGb)} GB in use</p>`;
+  if (!state.manages) return usage;
+  const id = esc(runner.id);
+  const disabled = state.busy ? " disabled" : "";
+  const field = (name: keyof TestCapacity, label: string) =>
+    `<input class="concurrency-input" name="${name}" inputmode="decimal" size="4" aria-label="${label}" placeholder="${n(capacity[name])}" value="${capacity.override ? n(capacity.override[name]) : ""}" data-focus="test-capacity:${name}:${id}"${disabled}>`;
+  return `${usage}<form class="row" data-runner-test-capacity="${id}">${field("cpus", "Test capacity CPUs")}<span>CPUs</span>${field("memoryGb", "Test capacity memory in GB")}<span>GB</span><button class="btn" type="submit" data-focus="test-capacity:${id}:save"${disabled}>Save</button></form><p class="muted">Leave both blank to use the runner's cores and memory less 2 CPUs and 4 GB kept for agent turns.</p>`;
+}
+
 export function runnerRepositoriesMarkup(
   runner: Runner,
   state: {
@@ -1411,6 +1431,7 @@ export function runnerDetailMarkup(
     busy: view.busy,
     ...(view.fixSlotsDraft === undefined ? {} : { draft: view.fixSlotsDraft }),
   });
+  const testLane = runnerTestLaneMarkup(runner, view.policy, { manages, busy: view.busy });
   const repositories = runnerRepositoriesMarkup(runner, {
     manages,
     busy: view.busy,
@@ -1421,6 +1442,9 @@ export function runnerDetailMarkup(
     concurrency ? `<div class="runner-setting"><h3>Slots</h3><div>${concurrency}</div></div>` : "",
     fixSlots
       ? `<div class="runner-setting"><h3>Slots kept for merge-queue fixes</h3><div>${fixSlots}</div></div>`
+      : "",
+    testLane
+      ? `<div class="runner-setting"><h3>Test capacity</h3><div>${testLane}</div></div>`
       : "",
     repositories
       ? `<div class="runner-setting"><h3>Repositories</h3><div>${repositories}</div></div>`
@@ -2138,6 +2162,22 @@ export function createRunners() {
           fixSlotsDrafts.delete(runnerId);
           feedback = "Runner settings saved.";
         }, false);
+      });
+    }
+    for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-test-capacity]")) {
+      const runnerId = form.dataset.runnerTestCapacity!;
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const [cpus, memoryGb] = ["cpus", "memoryGb"].map((name) =>
+          form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value.trim(),
+        );
+        void change(async () => {
+          await api(`/api/runners/${encodeURIComponent(runnerId)}/policy`, {
+            testCapacity:
+              cpus || memoryGb ? { cpus: Number(cpus), memoryGb: Number(memoryGb) } : null,
+          });
+          feedback = "Test capacity saved. It applies to the next test check that starts.";
+        });
       });
     }
     for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-repositories]")) {
