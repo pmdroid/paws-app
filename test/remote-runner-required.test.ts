@@ -14,8 +14,9 @@ import { attachOrchestrator } from "../src/loop";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
-test("with a workspace and no paired runner a delegated task fails because a remote runner is required", async () => {
+test("with a workspace and no paired runner a delegated task retries, then asks for a remote runner", async () => {
   const home = tempHome();
   const { db, close } = await tempStore();
   const tracker = createFakeTracker([
@@ -40,6 +41,7 @@ test("with a workspace and no paired runner a delegated task fails because a rem
     pawsRoot: home,
     tracker,
     linearTaskModes: true,
+    retryBaseMs: 10,
     admission: workspaceAdmission(db),
     launch: () => {
       throw new Error("Remote execution must not launch a local agent");
@@ -63,17 +65,19 @@ test("with a workspace and no paired runner a delegated task fails because a rem
     const itemId = (await listWorkItems(db))[0]!.id;
     await saveTaskMode(db, itemId, "answer");
     await orchestrator.reconcileExecution();
-    for (let tick = 0; tick < 5 && (await getWorkItem(db, itemId))?.state !== "failed"; tick++)
-      await jobs.tick();
-    await outbox.idle();
-    expect((await getWorkItem(db, itemId))?.state).toBe("failed");
-    expect(stderr.mock.calls.map(([line]) => line)).toContain(
-      "ENG-1 failed (answer_error): A remote runner is required.",
+    await waitFor(
+      async () => {
+        await jobs.tick();
+        await outbox.tick();
+        return (await getWorkItem(db, itemId))?.state === "awaiting_input";
+      },
+      { timeoutMs: 20_000 },
     );
-    expect(lines).toContain("item ENG-1 failed: answer_error");
-    expect(
-      tracker.progress.filter((update) => update.kind === "error").map((update) => update.body),
-    ).toEqual(["A remote runner is required."]);
+    await outbox.idle();
+    expect(lines).not.toContain("item ENG-1 failed: answer_error");
+    expect(tracker.questions.map((question) => question.body).join("\n")).toContain(
+      "Paws couldn't start the agent after 3 tries: A remote runner is required.",
+    );
   } finally {
     await orchestrator.shutdown().catch(() => undefined);
     await outbox.idle();
@@ -81,4 +85,4 @@ test("with a workspace and no paired runner a delegated task fails because a rem
     restore();
     await close();
   }
-});
+}, 60_000);

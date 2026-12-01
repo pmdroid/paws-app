@@ -3067,17 +3067,13 @@ export class Orchestrator {
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
-      const transient = isTransient(error);
-      const startup = !transient && this.preparationFailures.has(error as object);
-      if (transient || startup) {
+      const startup = this.preparationFailures.has(error as object);
+      if (startup || isTransient(error)) {
         const retry = retryCount(job.payload) + 1;
-        const limit = startup ? MAX_STARTUP_RETRIES : MAX_TRANSIENT_RETRIES;
-        if (retry > limit && this.preparationFailures.has(error as object)) {
+        if (startup && retry > MAX_STARTUP_RETRIES) {
           await this.askPreparationHelp(
             item,
-            startup
-              ? `${PREPARATION_FAILED}. Paws couldn't start the agent after ${limit} tries: ${message}`
-              : `${PREPARATION_FAILED} after ${limit} retries.\n${message}`,
+            `${PREPARATION_FAILED}. Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${message}`,
           );
           journalCaught(
             error,
@@ -4001,8 +3997,11 @@ export class Orchestrator {
       }).then((posted) => (posted ? this.flush() : undefined));
     }, KEEPALIVE_MS);
     keepAlive.unref?.();
+    let starting = false;
+    let toolCalled = false;
     try {
       await this.taskAccess()?.assert(item, controller.signal, { allowTerminalIssue: true });
+      starting = true;
       const promptRunner = await this.prepareConversation(item);
       let repositoryContext = "";
       if (await this.store.run((q) => taskRequiresRepositorySteps(q, item.id))) {
@@ -4072,7 +4071,11 @@ export class Orchestrator {
           updatePlan: this.planHook(item, sessionProgress),
           postUpdate: this.updateHook(item),
           prepareInputFiles: this.prepareInputFiles(item, run.id),
-          onEvent: activity.onEvent,
+          onEvent: (event, origin) => {
+            if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
+              toolCalled = true;
+            activity.onEvent(event, origin);
+          },
         });
         if (result.stopReason === "end_turn" || this.askedRuns.has(run.id))
           await this.settleLinearCommentBrief(item, comments);
@@ -4088,6 +4091,7 @@ export class Orchestrator {
         return true;
       };
       if (!(await turn(prompt, responseComments))) return;
+      starting = false;
       for (let extra = 0; extra < RESPONSE_COMMENT_TURNS; extra++) {
         const later = await this.linearCommentBrief(item);
         if (later === null) break;
@@ -4130,6 +4134,10 @@ export class Orchestrator {
         !controller.signal.aborted &&
         (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state !== "awaiting_input"
       ) {
+        if (starting && !toolCalled && typeof error === "object" && error !== null) {
+          if (!capacityWaitIn(error)) this.preparationFailures.add(error);
+          throw error;
+        }
         if (isTransient(error)) throw error;
         await this.fail(
           item,
@@ -4275,6 +4283,8 @@ export class Orchestrator {
     );
     let deferred = false;
     let capacityWaiting = false;
+    let starting = false;
+    let toolCalled = false;
 
     try {
       await this.taskAccess()?.assert(item, controller.signal);
@@ -4315,6 +4325,7 @@ export class Orchestrator {
       if (working !== undefined) await this.startPost(working);
       if (!this.taskAccess())
         await this.store.transaction((q) => this.postStatusSteps(q, item, "started"));
+      starting = true;
       const promptRunner = await this.prepareConversation(item);
       await this.hydrateLinearContext(item.sessionKey, controller.signal);
       const checkout = await this.runCheckout(item);
@@ -4414,7 +4425,6 @@ export class Orchestrator {
 
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
       const turnStart = await transcriptOffset(transcript);
-      let toolCalled = false;
       const executed = await executeItem({
         role: "implementer",
         profile: profiles.implementer,
@@ -4451,10 +4461,6 @@ export class Orchestrator {
         ...(launched.command ? { command: launched.command, args: launched.args ?? [] } : {}),
         ...(launched.env ? { env: launched.env } : {}),
         ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
-      }).catch((error: unknown) => {
-        if (!toolCalled && typeof error === "object" && error !== null)
-          this.preparationFailures.add(error);
-        throw error;
       });
       if (executed.run.stopReason === "end_turn" || this.askedRuns.has(run.id))
         await this.settleLinearCommentBrief(item, comments);
@@ -4531,13 +4537,9 @@ export class Orchestrator {
         });
         return;
       }
-      if (executed.run.stopReason === "error" && !toolCalled) {
-        const error = new Error(
-          executed.run.errorMessage ?? "The agent stopped before it started.",
-        );
-        this.preparationFailures.add(error);
-        throw error;
-      }
+      if (executed.run.stopReason === "error" && !toolCalled)
+        throw new Error(executed.run.errorMessage ?? "The agent stopped before it started.");
+      starting = false;
       if (executed.run.stopReason !== "end_turn") {
         await this.fail(
           finished,
@@ -4689,6 +4691,14 @@ export class Orchestrator {
         ci,
       );
     } catch (error) {
+      if (
+        starting &&
+        !toolCalled &&
+        typeof error === "object" &&
+        error !== null &&
+        !capacityWaitIn(error)
+      )
+        this.preparationFailures.add(error);
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (
         !this.askedRuns.has(run.id) &&

@@ -5,13 +5,7 @@ import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions } from "../src/acp";
 import { reviewRequirements } from "../src/closeout-spec";
 import { useMemorySettings, writeAgentSettings } from "../src/config";
-import {
-  JOB_KIND,
-  MAX_STARTUP_RETRIES,
-  MAX_TRANSIENT_RETRIES,
-  UserFacingError,
-  systemClock,
-} from "../src/core";
+import { JOB_KIND, MAX_STARTUP_RETRIES, UserFacingError, systemClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -60,12 +54,13 @@ test("a remote preparation that times out retries with backoff and asks no quest
 test("a remote preparation that keeps timing out asks once, naming preparation, after its retries", async () => {
   const result = await runPreflight({ preparation: true, times: Infinity });
   expect(result.state, result.detail).toBe("awaiting_input");
-  expect(result.retries, result.detail).toEqual([1, 2, 3, 4, 5]);
+  expect(result.retries, result.detail).toEqual([1, 2, 3]);
   expect(result.questions, result.detail).toHaveLength(1);
   const [question] = result.questions;
   expect(question).toStartWith("Agent preparation needs your help.");
-  expect(question).toContain(`Agent preparation failed after ${MAX_TRANSIENT_RETRIES} retries.`);
-  expect(question).toContain("Remote agent preparation timed out");
+  expect(question).toContain(
+    `Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: implementer preparation failed: Remote agent preparation timed out`,
+  );
   expect(question).not.toContain("Closeout");
   expect(question).not.toContain("Base: .");
 }, 90_000);
@@ -105,6 +100,38 @@ test("a thrown startup error before the first tool call retries, then asks", asy
     "couldn't start the agent after 3 tries: ACP child did not exit",
   );
 }, 90_000);
+
+for (const [label, startup, named] of [
+  [
+    "a dropped connection",
+    {
+      error: () =>
+        Object.assign(new TypeError("fetch failed"), {
+          cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+        }),
+    },
+    "fetch failed",
+  ],
+  [
+    "a returned provider error",
+    { message: "API Error: 503 upstream unavailable" },
+    "API Error: 503 upstream unavailable",
+  ],
+  [
+    "a launch error before the turn",
+    { atLaunch: true, error: () => new Error("agent binary missing") },
+    "agent binary missing",
+  ],
+] as const)
+  test(`${label} before the first tool call takes the startup retries, then asks`, async () => {
+    const result = await runPreflight({ startup, times: Infinity });
+    expect(result.state, result.detail).toBe("awaiting_input");
+    expect(result.states, result.detail).not.toContain("failed");
+    expect(result.retries, result.detail).toEqual([1, 2, 3]);
+    expect(result.questions.join("\n")).toContain(
+      `couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${named}`,
+    );
+  }, 90_000);
 
 test("a run that fails after its first tool call still fails the item", async () => {
   const result = await runPreflight({ startup: { afterToolCall: true }, times: Infinity });
@@ -185,7 +212,7 @@ async function runPreflight(fault: {
   /** Remote agent preparation times out. */
   preparation?: boolean;
   /** The implementer turn ends with an install error, or throws, before or after a tool call. */
-  startup?: { afterToolCall?: boolean; error?: () => Error };
+  startup?: { afterToolCall?: boolean; atLaunch?: boolean; error?: () => Error; message?: string };
   times: number;
   scope?: string;
   unavailableReviewer?: boolean;
@@ -298,7 +325,7 @@ async function runPreflight(fault: {
                       }
                     : prepared;
                 }
-                if (fault.startup && remaining > 0) {
+                if (fault.startup && !fault.startup.atLaunch && remaining > 0) {
                   remaining -= 1;
                   if (fault.startup.afterToolCall)
                     await options.onEvent?.({
@@ -310,7 +337,7 @@ async function runPreflight(fault: {
                   return {
                     role: options.role,
                     stopReason: "error",
-                    errorMessage: INSTALL_FAILED,
+                    errorMessage: fault.startup.message ?? INSTALL_FAILED,
                     cancelled: false,
                     timedOut: false,
                     authRequired: false,
@@ -332,6 +359,10 @@ async function runPreflight(fault: {
         }
       : {}),
     launch(input) {
+      if (fault.startup?.atLaunch && input.purpose === "implement" && remaining > 0) {
+        remaining -= 1;
+        throw fault.startup.error!();
+      }
       sequence += 1;
       const script = path.join(layout.root, `preflight-${sequence}.json`);
       writeFileSync(
