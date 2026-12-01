@@ -331,6 +331,9 @@ import {
   OUT_OF_MEMORY_STOP,
   RUNNER_MOVE,
   RUNNER_OVERLOADED_REASON,
+  COAUTHOR_REJECTION,
+  IDENTITY_REJECTION,
+  MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
@@ -3071,12 +3074,13 @@ export class Orchestrator {
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
-      if (isTransient(error)) {
+      const startup = this.preparationFailures.has(error as object);
+      if (startup || isTransient(error)) {
         const retry = retryCount(job.payload) + 1;
-        if (retry > MAX_TRANSIENT_RETRIES && this.preparationFailures.has(error as object)) {
+        if (startup && retry > MAX_STARTUP_RETRIES) {
           await this.askPreparationHelp(
             item,
-            `${PREPARATION_FAILED} after ${MAX_TRANSIENT_RETRIES} retries.\n${message}`,
+            `${PREPARATION_FAILED}. Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${message}`,
           );
           journalCaught(
             error,
@@ -4000,6 +4004,8 @@ export class Orchestrator {
       }).then((posted) => (posted ? this.flush() : undefined));
     }, KEEPALIVE_MS);
     keepAlive.unref?.();
+    let starting = true;
+    let toolCalled = false;
     try {
       await this.taskAccess()?.assert(item, controller.signal, { allowTerminalIssue: true });
       const promptRunner = await this.prepareConversation(item);
@@ -4071,7 +4077,11 @@ export class Orchestrator {
           updatePlan: this.planHook(item, sessionProgress),
           postUpdate: this.updateHook(item),
           prepareInputFiles: this.prepareInputFiles(item, run.id),
-          onEvent: activity.onEvent,
+          onEvent: (event, origin) => {
+            if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
+              toolCalled = true;
+            activity.onEvent(event, origin);
+          },
         });
         if (result.stopReason === "end_turn" || this.askedRuns.has(run.id))
           await this.settleLinearCommentBrief(item, comments);
@@ -4087,6 +4097,7 @@ export class Orchestrator {
         return true;
       };
       if (!(await turn(prompt, responseComments))) return;
+      starting = false;
       for (let extra = 0; extra < RESPONSE_COMMENT_TURNS; extra++) {
         const later = await this.linearCommentBrief(item);
         if (later === null) break;
@@ -4129,6 +4140,10 @@ export class Orchestrator {
         !controller.signal.aborted &&
         (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state !== "awaiting_input"
       ) {
+        if (starting && !toolCalled && (await this.startupFailure(item.id, error))) {
+          this.preparationFailures.add(error as object);
+          throw error;
+        }
         if (isTransient(error)) throw error;
         await this.fail(
           item,
@@ -4274,6 +4289,9 @@ export class Orchestrator {
     );
     let deferred = false;
     let capacityWaiting = false;
+    let starting = true;
+    let toolCalled = false;
+    let workBefore: string[] | undefined;
 
     try {
       await this.taskAccess()?.assert(item, controller.signal);
@@ -4396,6 +4414,7 @@ export class Orchestrator {
 
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
       const turnStart = await transcriptOffset(transcript);
+      workBefore = await this.workMark(item.id);
       const executed = await executeItem({
         role: "implementer",
         profile: profiles.implementer,
@@ -4424,7 +4443,11 @@ export class Orchestrator {
         ...(focus ? { closeoutFocus: focus } : {}),
         ...(draft ? { pullRequestDraft: draft } : {}),
         prepareInputFiles: this.prepareInputFiles(item, run.id),
-        onEvent: activity.onEvent,
+        onEvent: (event, origin) => {
+          if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
+            toolCalled = true;
+          activity.onEvent(event, origin);
+        },
         ...(launched.command ? { command: launched.command, args: launched.args ?? [] } : {}),
         ...(launched.env ? { env: launched.env } : {}),
         ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
@@ -4482,6 +4505,12 @@ export class Orchestrator {
         await this.keepAskedWork(finished.id, run.id);
         return;
       }
+      if (executed.run.stopReason === "error" && !toolCalled) {
+        const error = new Error(
+          executed.run.errorMessage ?? "The agent stopped before it started.",
+        );
+        if (await this.startupFailure(item.id, error, workBefore)) throw error;
+      }
       if (
         executed.run.failureReason === OUT_OF_MEMORY_REASON &&
         finished.state === "running" &&
@@ -4506,6 +4535,7 @@ export class Orchestrator {
         });
         return;
       }
+      starting = false;
       if (executed.run.stopReason !== "end_turn") {
         await this.fail(
           finished,
@@ -4657,6 +4687,8 @@ export class Orchestrator {
         ci,
       );
     } catch (error) {
+      if (starting && !toolCalled && (await this.startupFailure(item.id, error, workBefore)))
+        this.preparationFailures.add(error as object);
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (
         !this.askedRuns.has(run.id) &&
@@ -4688,6 +4720,13 @@ export class Orchestrator {
         } else if (rewritten) {
           await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
           await this.askPreparationHelp(current, rewrittenSummary(rewritten));
+        } else if (
+          this.preparationFailures.has(error as object) &&
+          !unchangingErrorQuestion(error, current.linearIdentifier)
+        ) {
+          deferred = true;
+          capacityWaiting = capacityWaitIn(error) !== null;
+          throw error;
         } else {
           const unchanging = unchangingErrorQuestion(error, current.linearIdentifier);
           if (!unchanging || !(await this.askUnchangingError(current, unchanging)))
@@ -6124,6 +6163,26 @@ export class Orchestrator {
         retryBaseline,
         startedAt: this.now(),
       }),
+    );
+  }
+
+  private workMark(itemId: string): Promise<string[]> {
+    return this.store.run(function* (q) {
+      const candidate = yield* getItemCandidateSteps(q, itemId);
+      const item = yield* getWorkItemSteps(q, itemId);
+      return [candidate?.sha, item?.checkpoint?.baseSha, item?.checkpoint?.wipCommit].filter(
+        (sha) => sha !== undefined,
+      );
+    });
+  }
+
+  private async startupFailure(itemId: string, error: unknown, workBefore?: string[]) {
+    if (typeof error !== "object" || error === null || capacityWaitIn(error)) return false;
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes(IDENTITY_REJECTION) || message.includes(COAUTHOR_REJECTION)) return false;
+    return (
+      workBefore === undefined ||
+      (await this.workMark(itemId)).every((sha) => workBefore.includes(sha))
     );
   }
 

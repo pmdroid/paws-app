@@ -77,6 +77,11 @@ async function killedTurn(failure: { errorMessage: string; failureReason?: "out_
           repository,
           async (input: RunAgentOptions): Promise<RunAgentResult> => {
             if (input.prepareOnly) return runAgent(input);
+            await input.onEvent?.({
+              type: "session_update",
+              sessionId: "session",
+              update: { sessionUpdate: "tool_call", toolCallId: "read", title: "Read" },
+            });
             return {
               role: input.role,
               stopReason: "error",

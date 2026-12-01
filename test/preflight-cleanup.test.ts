@@ -126,10 +126,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       await applyWorkItemEvent(db, item.id, "answer_received");
       orchestrator = create();
       const priorLaunches = launches;
-      await (orchestrator as unknown as PreflightRunner).runItem(
-        (await getWorkItem(db, item.id))!,
-        "Retry",
-      );
+      await expect(
+        (orchestrator as unknown as PreflightRunner).runItem(
+          (await getWorkItem(db, item.id))!,
+          "Retry",
+        ),
+      ).rejects.toThrow("Prior ACP process cleanup could not be verified");
       expect(launches).toBe(priorLaunches);
       expect((await getConversation(db, item.id)).blocked).toBe(true);
       expect(readFileSync(families, "utf8").trim().split("\n")).toHaveLength(1);

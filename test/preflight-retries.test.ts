@@ -5,7 +5,13 @@ import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions } from "../src/acp";
 import { reviewRequirements } from "../src/closeout-spec";
 import { useMemorySettings, writeAgentSettings } from "../src/config";
-import { JOB_KIND, MAX_TRANSIENT_RETRIES, systemClock } from "../src/core";
+import {
+  IDENTITY_REJECTION,
+  JOB_KIND,
+  MAX_STARTUP_RETRIES,
+  UserFacingError,
+  systemClock,
+} from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -54,14 +60,110 @@ test("a remote preparation that times out retries with backoff and asks no quest
 test("a remote preparation that keeps timing out asks once, naming preparation, after its retries", async () => {
   const result = await runPreflight({ preparation: true, times: Infinity });
   expect(result.state, result.detail).toBe("awaiting_input");
-  expect(result.retries, result.detail).toEqual([1, 2, 3, 4, 5]);
+  expect(result.retries, result.detail).toEqual([1, 2, 3]);
   expect(result.questions, result.detail).toHaveLength(1);
   const [question] = result.questions;
   expect(question).toStartWith("Agent preparation needs your help.");
-  expect(question).toContain(`Agent preparation failed after ${MAX_TRANSIENT_RETRIES} retries.`);
-  expect(question).toContain("Remote agent preparation timed out");
+  expect(question).toContain(
+    `Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: implementer preparation failed: Remote agent preparation timed out`,
+  );
   expect(question).not.toContain("Closeout");
   expect(question).not.toContain("Base: .");
+}, 90_000);
+
+const INSTALL_FAILED =
+  "Paws could not install the runtime xcodegen@2.49.0: mise ERROR no precompiled binary for linux";
+
+test("a remote run whose tool install fails before the first tool call retries, then asks", async () => {
+  const result = await runPreflight({ startup: {}, times: Infinity });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.retries, result.detail).toEqual([1, 2, 3]);
+  expect(result.questions, result.detail).toHaveLength(1);
+  const [question] = result.questions;
+  expect(question).toStartWith("Agent preparation needs your help.");
+  expect(question).toContain(
+    `Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${INSTALL_FAILED}`,
+  );
+}, 90_000);
+
+test("a startup failure that succeeds on the second try runs the turn", async () => {
+  const result = await runPreflight({ startup: {}, times: 1 });
+  expect(result.state, result.detail).toBe("running");
+  expect(result.implemented, result.detail).toBe(true);
+  expect(result.retries, result.detail).toEqual([1]);
+  expect(result.questions, result.detail).toEqual([]);
+}, 90_000);
+
+for (const [label, startup, named] of [
+  [
+    "a thrown ACP error",
+    { error: () => new Error("ACP child did not exit; refusing another prompt") },
+    "ACP child did not exit",
+  ],
+  ["an out-of-memory stop", { failureReason: "out_of_memory" }, INSTALL_FAILED],
+  [
+    "a dropped connection",
+    {
+      error: () =>
+        Object.assign(new TypeError("fetch failed"), {
+          cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+        }),
+    },
+    "fetch failed",
+  ],
+  [
+    "a returned provider error",
+    { message: "API Error: 503 upstream unavailable" },
+    "API Error: 503 upstream unavailable",
+  ],
+  [
+    "a launch error before the turn",
+    { atLaunch: true, error: () => new Error("agent binary missing") },
+    "agent binary missing",
+  ],
+] as const)
+  test(`${label} before the first tool call takes the startup retries, then asks`, async () => {
+    const result = await runPreflight({ startup, times: Infinity });
+    expect(result.state, result.detail).toBe("awaiting_input");
+    expect(result.retries, result.detail).toEqual([1, 2, 3]);
+    expect(result.questions.join("\n")).toContain(
+      `couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${named}`,
+    );
+  }, 90_000);
+
+test("an identity rejection of the agent's commit with no tool call is not a startup failure", async () => {
+  const result = await runPreflight({
+    startup: {
+      message: `Run failed during agent: Commit attribution rejected. ${IDENTITY_REJECTION} No candidate was rewritten.`,
+    },
+    times: Infinity,
+  });
+  expect(result.state, result.detail).toBe("failed");
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.questions.join("\n")).not.toContain("couldn't start the agent");
+}, 90_000);
+
+test("a run that fails after its first tool call still fails the item", async () => {
+  const result = await runPreflight({ startup: { afterToolCall: true }, times: Infinity });
+  expect(result.state, result.detail).toBe("failed");
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.questions, result.detail).toEqual([]);
+}, 90_000);
+
+test("a signed-out agent account before the first tool call asks at once", async () => {
+  const result = await runPreflight({
+    startup: {
+      error: () =>
+        new UserFacingError(
+          "No paired runner can run claude for this issue right now: goldbox: agent not signed in. Check runner status in Settings.",
+        ),
+    },
+    times: Infinity,
+  });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.questions, result.detail).toHaveLength(1);
+  expect(result.questions[0]).toContain("Waiting won't change this.");
 }, 90_000);
 
 test("a policy that does not parse still asks for Closeout help right away", async () => {
@@ -119,6 +221,14 @@ async function runPreflight(fault: {
   mirror?: number;
   /** Remote agent preparation times out. */
   preparation?: boolean;
+  /** The implementer turn ends with an install error, or throws, before or after a tool call. */
+  startup?: {
+    afterToolCall?: boolean;
+    atLaunch?: boolean;
+    error?: () => Error;
+    message?: string;
+    failureReason?: "out_of_memory";
+  };
   times: number;
   scope?: string;
   unavailableReviewer?: boolean;
@@ -199,7 +309,7 @@ async function runPreflight(fault: {
       }
       return reviewRequirements(...args);
     },
-    ...(fault.preparation || mirror
+    ...(fault.preparation || fault.startup || mirror
       ? {
           remoteExecution: {
             agentForSession() {
@@ -230,6 +340,26 @@ async function runPreflight(fault: {
                       }
                     : prepared;
                 }
+                if (fault.startup && !fault.startup.atLaunch && remaining > 0) {
+                  remaining -= 1;
+                  if (fault.startup.afterToolCall)
+                    await options.onEvent?.({
+                      type: "session_update",
+                      sessionId: "session",
+                      update: { sessionUpdate: "tool_call", toolCallId: "read", title: "Read" },
+                    });
+                  if (fault.startup.error) throw fault.startup.error();
+                  return {
+                    role: options.role,
+                    stopReason: "error",
+                    errorMessage: fault.startup.message ?? INSTALL_FAILED,
+                    failureReason: fault.startup.failureReason,
+                    cancelled: false,
+                    timedOut: false,
+                    authRequired: false,
+                    agentExited: true,
+                  };
+                }
                 // The implementer turn started, so preflight passed. Hold the turn until
                 // shutdown, since Closeout would also run on the runner.
                 implemented = true;
@@ -245,6 +375,10 @@ async function runPreflight(fault: {
         }
       : {}),
     launch(input) {
+      if (fault.startup?.atLaunch && input.purpose === "implement" && remaining > 0) {
+        remaining -= 1;
+        throw fault.startup.error!();
+      }
       sequence += 1;
       const script = path.join(layout.root, `preflight-${sequence}.json`);
       writeFileSync(

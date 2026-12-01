@@ -8,6 +8,7 @@ import {
   FakeClock,
   HostDiskFullError,
   JOB_KIND,
+  MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   ReviewerModelConflict,
@@ -225,18 +226,32 @@ test("15 helper placements against a busy slot do not fail the task or spend its
   expect(result.states, result.detail).not.toContain("failed");
 }, 90_000);
 
-test("a failure that keeps coming back stops the task after its retries instead of leaving it stuck", async () => {
+test("a failure before the agent starts that keeps coming back asks after its retries instead of leaving it stuck", async () => {
   const result = await runWithFault({ error: timeout, times: Infinity });
-  expect(result.state, result.detail).toBe("failed");
-  expect(result.retries, result.detail).toEqual([1, 2, 3, 4, 5]);
-  expect(result.errors, result.detail).toEqual([
-    `Stopped after ${MAX_TRANSIENT_RETRIES} retries. The operation timed out.`,
-  ]);
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.retries, result.detail).toEqual([1, 2, 3]);
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.questions.map((question) => question.body).join("\n")).toContain(
+    `Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: The operation timed out.`,
+  );
   expect(result.implementations, result.detail).toBe(0);
   expect(
     result.jobs.filter((job) => job.startsWith(`${JOB_KIND.resume}:pending`)),
     result.detail,
   ).toEqual([]);
+}, 90_000);
+
+test("a non-transient error while the start is prepared retries, then asks", async () => {
+  const result = await runWithFault({
+    error: () => new Error("Linear refused the issue start"),
+    times: Infinity,
+  });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.retries, result.detail).toEqual([1, 2, 3]);
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.questions.map((question) => question.body).join("\n")).toContain(
+    `Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: Linear refused the issue start`,
+  );
 }, 90_000);
 
 test("a 10-minute retry delay holds no job worker and the task resumes after it", async () => {

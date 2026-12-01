@@ -324,7 +324,7 @@ test("a runner that restarts between selection and assignment gets the item agai
   expect(outcome.events, detail).not.toContain("run_failed");
 }, 60_000);
 
-test("a real assignment error still fails the item", async () => {
+test("a real assignment error retries the start instead of failing the item", async () => {
   const outcome = await runItem(({ placement }) => ({
     ...placement,
     *startedSteps(q, input) {
@@ -334,8 +334,8 @@ test("a real assignment error still fails the item", async () => {
   }));
   const detail = JSON.stringify(outcome);
   expect(outcome.runs, detail).toEqual([]);
-  expect(outcome.state, detail).toBe("failed");
-  expect(outcome.events, detail).toContain("run_failed");
+  expect(outcome.events, detail).toContain("deferred");
+  expect(outcome.events, detail).not.toContain("run_failed");
 }, 60_000);
 
 test("a dispatched item journals each control-plane start phase once with its duration", async () => {
