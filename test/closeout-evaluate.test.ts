@@ -683,9 +683,10 @@ describe("closeout evaluate", () => {
     expectSchema(decision);
   });
 
-  test("an absent policy accepts without checks and says so", () => {
+  test("an absent policy blocks and says so", () => {
     const decision = run(absentPolicy(), [commandRecord("check", ["true"], { exitCode: 1 })]);
-    expect(decision.decision).toBe("accepted");
+    expect(decision.decision).toBe("blocked");
+    expect(decision.message).toBe("no Closeout policy on origin/main: add .agents/closeout.yaml");
     expect(decision.policy).toEqual({ path: null, digest: null, absent: true });
     expect(decision.items).toEqual([]);
     expect(decision.warnings).toEqual([
@@ -694,7 +695,7 @@ describe("closeout evaluate", () => {
         message: "origin/main has no .agents/closeout.yaml, so Closeout ran no checks.",
       },
     ]);
-    expect(decisionExit(decision.decision)).toBe(0);
+    expect(decisionExit(decision.decision)).toBe(3);
     expectSchema(decision);
   });
 

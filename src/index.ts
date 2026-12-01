@@ -90,7 +90,6 @@ import {
   withSealedRunFileObjects,
 } from "./run-files";
 import {
-  closeoutPolicyRoot,
   DEFAULT_COMMENT_WAIT,
   DEFAULT_IGNORED_COMMENT_BOTS,
   ensureLayout,
@@ -2192,8 +2191,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         jobs: created.jobs,
         outbox: created.outbox,
         pawsRoot: paths.home,
-        closeoutPolicyRoot: ({ owner, repo }) =>
-          closeoutPolicyRoot(loadSettings(paths.home), paths.home, `${owner}/${repo}`),
         tracker,
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),

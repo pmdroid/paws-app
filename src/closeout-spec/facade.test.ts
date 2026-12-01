@@ -252,23 +252,33 @@ test("mainNarrowAfterLines reads retry.narrow_after_lines, and 0 turns the size 
   const policy = join(mkdtempSync(join(tmpdir(), "paws-narrow-policy-")), "policy");
   temps.push(policy);
   mkdirSync(join(policy, ".agents"), { recursive: true });
-  const write = (retry: string) =>
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", policy, ...args], { stdio: "pipe" });
+  git("init", "-q");
+  const write = (retry: string) => {
     writeFileSync(
       join(policy, ".agents", "closeout.yaml"),
       `specVersion: "0.1"\nretry:\n  scope: task\n${retry}items: []\n`,
     );
+    git("add", ".");
+    git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qm", "policy");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+  };
   write("  narrow_after_lines: 400\n");
-  expect(await mainNarrowAfterLines("unused", policy)).toBe(400);
+  expect(await mainNarrowAfterLines(policy)).toBe(400);
   write("  narrow_after_lines: 0\n");
-  expect(await mainNarrowAfterLines("unused", policy)).toBe(0);
+  expect(await mainNarrowAfterLines(policy)).toBe(0);
   write("");
-  expect(await mainNarrowAfterLines("unused", policy)).toBe(800);
+  expect(await mainNarrowAfterLines(policy)).toBe(800);
 });
 
 test("mainTestChecks leaves out a test check that the changed paths do not trigger", async () => {
   const policy = join(mkdtempSync(join(tmpdir(), "paws-test-ids-")), "policy");
   temps.push(policy);
   mkdirSync(join(policy, ".agents"), { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", policy, ...args], { stdio: "pipe" });
+  git("init", "-q");
   writeFileSync(
     join(policy, ".agents", "closeout.yaml"),
     [
@@ -287,8 +297,11 @@ test("mainTestChecks leaves out a test check that the changed paths do not trigg
       "",
     ].join("\n"),
   );
+  git("add", ".");
+  git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qm", "policy");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
   const check = { id: "test", resources: { cpus: 1.5, memory_gb: 2 } };
-  expect(await mainTestChecks("unused", policy)).toEqual([check]);
-  expect(await mainTestChecks("unused", policy, ["src/a.ts", "README.md"])).toEqual([check]);
-  expect(await mainTestChecks("unused", policy, ["README.md"])).toEqual([]);
+  expect(await mainTestChecks(policy)).toEqual([check]);
+  expect(await mainTestChecks(policy, ["src/a.ts", "README.md"])).toEqual([check]);
+  expect(await mainTestChecks(policy, ["README.md"])).toEqual([]);
 });

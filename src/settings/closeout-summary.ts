@@ -5,7 +5,6 @@ import {
   policySummary,
   type PolicySummary,
 } from "../closeout-spec";
-import { closeoutPolicyRoot, loadSettings } from "../config";
 import { listWorkspaceRepositoryNamesSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
@@ -19,7 +18,6 @@ export type CloseoutSummaryOptions = {
   store: Db;
   workspaceId: string;
   pawsHome: string;
-  home: string;
   trustedOrigin?: string;
   role?: string;
   now?: () => number;
@@ -51,19 +49,11 @@ export async function handleCloseoutSummaryRequest(
     const names = await options.store.run((q) =>
       listWorkspaceRepositoryNamesSteps(q, options.workspaceId),
     );
-    const config = loadSettings(options.home);
     const now = options.now ?? Date.now;
     const repositories = await Promise.all(
       [...names]
         .sort((a, b) => a.localeCompare(b))
-        .map((repository) =>
-          summarize(
-            repository,
-            options.pawsHome,
-            closeoutPolicyRoot(config, options.pawsHome, repository),
-            now(),
-          ),
-        ),
+        .map((repository) => summarize(repository, options.pawsHome, now())),
     );
     return json({ repositories });
   } catch (error) {
@@ -72,12 +62,7 @@ export async function handleCloseoutSummaryRequest(
   }
 }
 
-async function summarize(
-  repository: string,
-  pawsHome: string,
-  policyRoot: string | undefined,
-  now: number,
-): Promise<SummaryEntry> {
+async function summarize(repository: string, pawsHome: string, now: number): Promise<SummaryEntry> {
   const [owner = "", repo = ""] = repository.split("/");
   let path: string;
   try {
@@ -87,10 +72,10 @@ async function summarize(
     return { repository, readAt: now, error: NOT_FETCHED_MESSAGE };
   }
   const main = await diskMirrorMain(path);
-  const key = JSON.stringify([path, main.ok ? main.commit : null, policyRoot ?? null]);
+  const key = JSON.stringify([path, main.ok ? main.commit : null]);
   const cached = cache.get(key);
   if (cached && now >= cached.readAt && now - cached.readAt < CACHE_MS) return cached;
-  const summary = await policySummary(path, policyRoot);
+  const summary = await policySummary(path);
   const entry: SummaryEntry = summary.ok
     ? {
         repository,

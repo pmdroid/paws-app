@@ -1,6 +1,5 @@
-import { journalCaught } from "../../journal";
-import { join, resolve } from "node:path";
-import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import type {
   DecisionWarning,
   PolicyLoadResult,
@@ -28,7 +27,6 @@ export type PolicyLoadOutcome =
   | Extract<PolicyLoadResult, { ok: false }>;
 
 export type LoadPolicyInput = {
-  policyRoot?: string;
   /** Candidate repository. Passed to {@link GitReader}. The work tree is not a policy source. */
   repo: string;
   git: GitReader;
@@ -40,7 +38,6 @@ export type LoadPolicyInput = {
  * The entry is `.agents/closeout.yaml` on `refs/heads/main` of `origin`.
  */
 export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutcome> {
-  if (input.policyRoot !== undefined) return loadLocalPolicy(input.policyRoot);
   const confirmed = await confirmedOriginMain(input);
   if (!confirmed.ok) return blocked("repo", confirmed.message);
   const staged = await filled(input, () => materialize(input.git, input.repo, confirmed.commit));
@@ -55,25 +52,11 @@ export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutc
   return { ok: true, policy: present("repo", loaded.policy), warnings: keyWarnings(loaded.policy) };
 }
 
-export function loadLocalPolicy(policyRoot: string): PolicyLoadOutcome {
-  const root = resolve(policyRoot);
-  if (!policyRoot.trim() || !isDirectory(root))
-    return blocked("local", "local policy root is not a directory");
+export function loadTreePolicy(root: string): PolicyLoadOutcome {
   const loaded = loadHomePolicy(root);
-  if (!loaded.ok) return blocked("local", loaded.message);
-  if (loaded.absent)
-    return blocked("local", `local policy is missing: ${join(root, PUBLIC_POLICY_PATH)}`);
-  return {
-    ok: true,
-    policy: present("local", loaded.policy, join(root, loaded.policy.entryPath)),
-    warnings: [
-      {
-        code: "local-policy",
-        message: `Using configured local policy ${join(root, loaded.policy.entryPath)}.`,
-      },
-      ...keyWarnings(loaded.policy),
-    ],
-  };
+  if (!loaded.ok) return blocked("repo", loaded.message);
+  if (loaded.absent) return { ok: true, policy: ABSENT_POLICY, warnings: [] };
+  return { ok: true, policy: present("repo", loaded.policy), warnings: keyWarnings(loaded.policy) };
 }
 
 /** `published` is the task's videos and screenshots, which Paws adds for the agent session. */
@@ -89,15 +72,6 @@ export type PolicyFilesLoad =
   | { ok: false; message: string };
 
 export async function loadPolicyFiles(input: LoadPolicyInput): Promise<PolicyFilesLoad> {
-  if (input.policyRoot !== undefined) {
-    const root = resolve(input.policyRoot);
-    if (!input.policyRoot.trim() || !isDirectory(root))
-      return { ok: false, message: "local policy root is not a directory" };
-    const local = treeFiles(root);
-    return local.ok && local.absent
-      ? { ok: false, message: `local policy is missing: ${join(root, PUBLIC_POLICY_PATH)}` }
-      : local;
-  }
   const staged = await originMainFiles(input);
   if (!staged.ok) return staged;
   const loaded = loadMemoryPolicy(staged.files);
@@ -236,16 +210,12 @@ const ABSENT_POLICY: ResolvedPolicy = {
   files: [],
 };
 
-function present(
-  source: "repo" | "local",
-  policy: TreePolicy,
-  entryPath = policy.entryPath,
-): ResolvedPolicyPresent {
+function present(source: "repo", policy: TreePolicy): ResolvedPolicyPresent {
   const resolved: ResolvedPolicyPresent = {
     source,
     skillFiles: policy.skillFiles,
     digest: policy.digest,
-    entryPath,
+    entryPath: policy.entryPath,
     setup: policy.setup,
     items: policy.items,
     rules: policy.rules,
@@ -260,15 +230,6 @@ function present(
 function keyWarnings(policy: TreePolicy): DecisionWarning[] {
   const warning = unknownKeysWarning(policy);
   return warning === undefined ? [] : [warning];
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "load.isDirectory", null);
-    return false;
-  }
 }
 
 function unavailable(stderr: string): string {
@@ -296,7 +257,7 @@ function isSha(value: string): boolean {
 
 const UNREAD_POLICY = "could not read the policy file";
 
-function blocked(source: "repo" | "local", message: string): PolicyLoadOutcome {
+function blocked(source: "repo", message: string): PolicyLoadOutcome {
   return { ok: false, source, message };
 }
 

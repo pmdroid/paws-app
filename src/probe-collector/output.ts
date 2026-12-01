@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { validate } from "../closeout-spec";
+import { validateTree } from "../closeout-spec";
 import { refLabel } from "./check";
 import type { Candidate, ProposedRule, SkippedCandidate } from "./types";
 
@@ -134,7 +134,7 @@ export async function validateProposal(
       mkdirSync(dirname(join(repo, probe)), { recursive: true });
       writeFileSync(join(repo, probe), text);
     }
-    const result = await validate(repo, repo);
+    const result = validateTree(repo);
     return result.ok ? null : result.message;
   } finally {
     rmSync(root, { recursive: true, force: true });

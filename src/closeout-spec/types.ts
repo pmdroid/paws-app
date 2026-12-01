@@ -269,7 +269,7 @@ export type PolicyFile = {
  *
  * A file that exists and fails to load is not `none`. Acceptance is `blocked`.
  */
-export type PolicySource = "repo" | "local" | "none";
+export type PolicySource = "repo" | "none";
 
 export type RerunCiMode = "all" | "failed";
 
@@ -453,7 +453,7 @@ export type ResolvedPolicyPresent = {
    * outside the candidate checkout and runs them. Not digested again: `files` has their hashes.
    */
   probeFiles?: ReadonlyMap<string, Uint8Array>;
-  source: "repo" | "local";
+  source: "repo";
   digest: string;
   /**
    * Entry that was read, stored on the decision as `policy.path`.
@@ -517,7 +517,7 @@ export type PolicyLoadResult =
        * `repo` when `origin` `refs/heads/main` cannot be read or its entry fails.
        * `local` when the local policy root is missing or its entry fails.
        */
-      source: "repo" | "local";
+      source: "repo";
       message: string;
       main?: string;
     };

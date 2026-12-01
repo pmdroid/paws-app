@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GROK_AGENT_ARGS, GROK_LOGIN_MESSAGE } from "../src/acp";
@@ -28,7 +28,7 @@ import { grokLoginStatus } from "../src/install";
 import { slackCapabilities } from "../src/slack";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
-import { sectionSettings, seedSettings } from "./saved-settings";
+import { sectionSettings } from "./saved-settings";
 
 async function seedWorkspace(store: Db): Promise<void> {
   await store.run(function* (q) {
@@ -394,7 +394,7 @@ test("doctor shows whether GitHub webhook deliveries arrive", () => {
   expect(doctorChecks(probe(true)).map((item) => item.name)).not.toContain("github-webhook");
 });
 
-test("doctor passes Closeout without a checkout and loads configured local policies", async () => {
+test("doctor passes Closeout without a checkout and reads the policy from origin/main", async () => {
   const home = mkdtempSync(join(tmpdir(), "paws-doctor-policy-"));
   const { db, close } = await tempStore();
   const settings = await useSettingsStore(home, sectionSettings(db));
@@ -414,30 +414,6 @@ test("doctor passes Closeout without a checkout and loads configured local polic
       detail: "policy loads from each repository's origin/main on the runner",
       fix: null,
     });
-
-    const localRoot = join(home, "policies");
-    mkdirSync(join(localRoot, ".agents"), { recursive: true });
-    writeFileSync(join(localRoot, ".agents/closeout.yaml"), 'specVersion: "0.1"\nitems: []\n');
-    await seedSettings(db, '[closeout.projects."acme/widgets"]\npolicy_root = "policies"\n');
-    await settings.refresh();
-    expect((await realProbe(env, db)).facts.closeout).toEqual({
-      ok: true,
-      detail: "local policy loads for acme/widgets",
-      fix: null,
-    });
-    writeFileSync(join(localRoot, ".agents/closeout.yaml"), "invalid");
-    const broken = await realProbe(env, db);
-    expect(broken.facts.closeout).toMatchObject({
-      ok: false,
-      detail: "configured local Closeout policy for acme/widgets is invalid",
-    });
-    expect(broken.facts.closeout.fix?.includes("\n")).toBe(false);
-    const lines = formatDoctor(doctorChecks(broken)).split("\n");
-    const index = lines.findIndex((line) => line.startsWith("missing closeout:"));
-    expect(lines[index]).toBe(
-      "missing closeout: configured local Closeout policy for acme/widgets is invalid",
-    );
-    expect(lines[index + 1]).toBe(`  fix: ${broken.facts.closeout.fix}`);
   } finally {
     settings.release();
     await close();

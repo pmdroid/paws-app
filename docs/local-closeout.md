@@ -1,13 +1,11 @@
-# Local Closeout policy
+# Closeout policy
 
-Keep the Closeout policy for a work repository on your machine. [Review checks and evidence](closeout.md) explains verification. Save the repository's policy folder in Settings > Closeout. See [Closeout settings](configuration.md#closeout).
+Each repository keeps its Closeout policy in `.agents/closeout.yaml` on `origin/main`. Paws reads it from there for every check, so a change to the policy applies once it merges. [Review checks and evidence](closeout.md) explains verification.
 
-The project key is the GitHub `owner/repo`, matched without case sensitivity. `policyRoot` is an absolute directory on the Paws host. A save applies without restarting Paws.
-
-Create this directory layout:
+Commit this layout to the repository:
 
 ```text
-~/.paws/projects/widgets/
+widgets/
   .agents/
     closeout.yaml
     checks.yaml
@@ -48,11 +46,11 @@ items:
     timeoutSeconds: 120
 ```
 
-Write the review instructions in `SKILL.md` and supporting text in `references/rules.md`. Import and skill paths resolve from `policy_root`. Commands run against the candidate checkout.
+Write the review instructions in `SKILL.md` and supporting text in `references/rules.md`. Import and skill paths resolve from the repository root. Commands run against the candidate checkout.
 
-The local policy replaces the repository policy for that project. Paws blocks verification if the configured local policy is missing or invalid. Setup preserves this setting and validates the local policy without creating `.agents/closeout.yaml` in the work repository. The `closeout` check under Prerequisites on Workspace › Integrations checks the selected policy.
+Paws blocks verification when `origin/main` has no `.agents/closeout.yaml`, when that policy is invalid, or when `origin/main` can't be read. Add the policy to the repository before delegating work to Paws.
 
-Changing the policy or its review instructions requires fresh verification. Review results identify the selected local policy. Paired runners use the same policy, with commands executed against the candidate checkout.
+Changing the policy or its review instructions requires fresh verification. Paired runners use the same policy, with commands executed against the candidate checkout.
 
 Checks, rules and setup steps can use `paths` to limit which changed files trigger them. The optional `except` list requires `paths` and excludes matching files from that scope. Both lists use repository-relative patterns: `*` and `?` match within a segment, `**` matches across segments, and a trailing `/` matches a prefix. For example, `paths: ["src/dashboard/**"]` with `except: ["**/*.test.ts"]` requires visual proof for dashboard source changes but skips test-only changes.
 

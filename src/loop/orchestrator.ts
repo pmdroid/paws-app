@@ -884,7 +884,6 @@ export type OrchestratorOptions = {
   outbox: OutboxDispatcher;
   pawsRoot: string;
   home?: string;
-  closeoutPolicyRoot?: (repository: RepositoryBinding) => string | undefined;
   /** Builds the Closeout gate for one evaluation. Tests pass the Closeout fake. */
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   /** Reads the review requirements from the trusted Closeout policy. Tests pass a fake. */
@@ -4322,10 +4321,7 @@ export class Orchestrator {
         reason: returned?.reason,
         policy:
           returned?.reason === "conflict"
-            ? await mainRerun(
-                (await this.itemHead(item)).repo,
-                (await this.closeoutHome(item)).policyRoot,
-              )
+            ? await mainRerun((await this.itemHead(item)).repo)
             : null,
         briefs: Boolean(comments?.text || suggestions),
       });
@@ -4333,12 +4329,7 @@ export class Orchestrator {
         itemId: item.id,
         reason: returned?.reason,
         policy:
-          returned?.reason === "ci"
-            ? await mainRerun(
-                (await this.itemHead(item)).repo,
-                (await this.closeoutHome(item)).policyRoot,
-              )
-            : null,
+          returned?.reason === "ci" ? await mainRerun((await this.itemHead(item)).repo) : null,
       });
       const focus = await closeoutFocus(this.store, item.id, returned?.reason, conflict, ci);
       const draft = await this.savedDraft(item.id);
@@ -5386,7 +5377,7 @@ export class Orchestrator {
         },
       },
       reportDir: `${this.options.pawsRoot}/runs/${itemPathId(item)}`,
-      ...(await this.closeoutHome(item)),
+      pawsHome: this.options.pawsRoot,
       ...recovery,
       progress,
     });
@@ -5627,9 +5618,9 @@ export class Orchestrator {
         const listed = await trustedChangedPaths(repo, input.base, input.head);
         if (listed.ok) changed = listed.paths;
       }
-      const checks = (
-        (await mainTestChecks(repo, (await this.closeoutHome(item)).policyRoot, changed)) ?? []
-      ).filter((check) => !skipped.includes(check.id));
+      const checks = ((await mainTestChecks(repo, changed)) ?? []).filter(
+        (check) => !skipped.includes(check.id),
+      );
       tests.clear();
       for (const check of checks) tests.add(check.id);
       need.cpus = Math.max(0, ...checks.map((check) => check.resources.cpus));
@@ -6110,8 +6101,7 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     const github = repository ? this.githubForRepository(repository) : null;
     if (!repository || !github) return null;
-    const { policyRoot } = await this.closeoutHome(item);
-    const mappings = await ciMappings(worktree, policyRoot);
+    const mappings = await ciMappings(worktree);
     if (mappings.length === 0) return null;
     const signal = await this.signalForItem(item.id);
     const short = head.slice(0, 7);
@@ -6643,10 +6633,8 @@ export class Orchestrator {
   }
 
   private async narrowAfterLines(item: WorkItemRecord): Promise<number> {
-    const { policyRoot } = await this.closeoutHome(item);
     return (
-      (await mainNarrowAfterLines((await this.itemHead(item)).repo, policyRoot)) ??
-      DEFAULT_NARROW_AFTER_LINES
+      (await mainNarrowAfterLines((await this.itemHead(item)).repo)) ?? DEFAULT_NARROW_AFTER_LINES
     );
   }
 
@@ -6889,8 +6877,7 @@ export class Orchestrator {
   }
 
   private async candidatePolicy(item: WorkItemRecord, worktree: string) {
-    const { policyRoot } = await this.closeoutHome(item);
-    return candidatePolicyDigests(worktree, policyRoot, (await this.runCheckout(item)).checks);
+    return candidatePolicyDigests(worktree, (await this.runCheckout(item)).checks);
   }
 
   private async unreadableMainPolicy(item: WorkItemRecord): Promise<MainPolicyError | null> {
@@ -6933,10 +6920,8 @@ export class Orchestrator {
         const current = read !== null && !("ok" in read) ? read : null;
         policyDigest = current?.digest ?? null;
         policyPaths = current?.paths ?? null;
-        const { policyRoot } = await this.closeoutHome(item);
         // A runner-backed item has no checkout to observe; its head already names its files.
-        const checkout = (await this.itemHead(item)).ref === "HEAD" ? [worktree] : [];
-        const roots = [...checkout, ...(policyRoot ? [policyRoot] : [])];
+        const roots = (await this.itemHead(item)).ref === "HEAD" ? [worktree] : [];
         policyFiles = this.riskDisplayReader.observeFiles(
           roots.flatMap((root) =>
             [...(policyPaths ?? []), ".paws/high-risk-paths"].map((path) => join(root, path)),
@@ -7597,10 +7582,7 @@ export class Orchestrator {
   ): Promise<{ carried?: CarriedPass[]; since: CiSince } | undefined> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return undefined;
-    const policy = await mainRerun(
-      (await this.itemHead(item)).repo,
-      (await this.closeoutHome(item)).policyRoot,
-    );
+    const policy = await mainRerun((await this.itemHead(item)).repo);
     if (!policy || policy.digest !== ci.policyDigest) return undefined;
     const changed = await this.riskPaths(
       worktree,
@@ -7688,19 +7670,17 @@ export class Orchestrator {
   }
 
   private async ciRepository(item: WorkItemRecord, worktree?: string) {
-    const closeoutHome = (q: Q) => this.closeoutHomeSteps(q, item);
     const itemHead = (q: Q) => this.itemHeadSteps(q, item);
-    const { repository, policyRoot, repo } = await this.store.run(function* (q) {
+    const { repository, repo } = await this.store.run(function* (q) {
       return {
         repository: yield* getWorkItemRepositorySteps(q, item.id),
-        ...(yield* closeoutHome(q)),
         repo: worktree ?? (yield* itemHead(q)).repo,
       };
     });
     const github = repository && this.githubForRepository(repository);
     if (!repository || !github) return null;
     if (!this.storedCandidates() && !existsSync(repo)) return null;
-    if ((await ciMappings(repo, policyRoot)).length === 0) return null;
+    if ((await ciMappings(repo)).length === 0) return null;
     return { repository, github };
   }
 
@@ -7715,15 +7695,7 @@ export class Orchestrator {
       if (!ci) return false;
       const covers = (pattern: string) =>
         CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
-      const home = await this.closeoutHome(item);
-      const test = await broadTestCheck({
-        id: TEST_CHECK,
-        repo: worktree,
-        base,
-        head,
-        covers,
-        ...home,
-      });
+      const test = await broadTestCheck({ id: TEST_CHECK, repo: worktree, base, head, covers });
       if (!test.broad) {
         this.options.journal?.(
           `item ${item.linearIdentifier} paws-ci skipped: selection ${test.selection}`,
@@ -8057,9 +8029,8 @@ export class Orchestrator {
   }
 
   private *fixRoundLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
-    const { policyRoot } = yield* this.closeoutHomeSteps(q, item);
     const { repo } = yield* this.itemHeadSteps(q, item);
-    const budget = yield* q.one(mainFixBudget(repo, policyRoot).then((value) => [value]));
+    const budget = yield* q.one(mainFixBudget(repo).then((value) => [value]));
     return budget ?? 3;
   }
 
@@ -11599,10 +11570,7 @@ export class Orchestrator {
   ): Promise<ResolvedEvidence[]> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return [];
-    const required = await visualReviewRequirements(
-      worktree,
-      this.options.closeoutPolicyRoot?.(repository),
-    );
+    const required = await visualReviewRequirements(worktree);
     return required.ok ? required.items : [];
   }
 
@@ -12473,7 +12441,6 @@ export class Orchestrator {
         }).then((created) => ({ path: created.path, repo: created.path }));
     const required = await (this.options.reviewRequirements ?? reviewRequirements)(
       worktree.repo,
-      this.options.closeoutPolicyRoot?.(repository),
       ...(this.storedCandidates()
         ? ([
             createGitHubGitReader({
@@ -12621,7 +12588,6 @@ export class Orchestrator {
           })
         : undefined,
     );
-    const { policyRoot } = await this.closeoutHome(item);
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     const github = pull ? this.githubForRepository(repository) : null;
     const suggested = input.readOnly ? [] : await waitingSuggestions(this.store, item.id);
@@ -12656,7 +12622,7 @@ export class Orchestrator {
           }
         : {}),
       closeoutPolicy: async () => {
-        const load = await trustedPolicyFiles(repo, policyRoot);
+        const load = await trustedPolicyFiles(repo);
         return load.ok && !load.absent
           ? {
               ...load,
@@ -12712,25 +12678,6 @@ export class Orchestrator {
       const runId = (yield* getWorkItemSteps(q, item.id))?.currentRunId ?? null;
       return runId === null ? { agent: [], checks: [] } : yield* getRunCheckoutSteps(q, runId);
     });
-  }
-
-  private closeoutHome(item: WorkItemRecord) {
-    return this.store.run((q) => this.closeoutHomeSteps(q, item));
-  }
-
-  private *closeoutHomeSteps(
-    q: Q,
-    item: WorkItemRecord,
-  ): Steps<{
-    pawsHome: string;
-    policyRoot?: string;
-  }> {
-    const repository = yield* getWorkItemRepositorySteps(q, item.id);
-    const policyRoot = repository ? this.options.closeoutPolicyRoot?.(repository) : undefined;
-    return {
-      ...(policyRoot !== undefined ? { policyRoot } : {}),
-      pawsHome: this.options.pawsRoot,
-    };
   }
 
   private repositoryForItem(item: WorkItemRecord): Promise<RepositoryBinding | null> {
