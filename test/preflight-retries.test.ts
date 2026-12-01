@@ -5,7 +5,13 @@ import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions } from "../src/acp";
 import { reviewRequirements } from "../src/closeout-spec";
 import { useMemorySettings, writeAgentSettings } from "../src/config";
-import { JOB_KIND, MAX_TRANSIENT_RETRIES, systemClock } from "../src/core";
+import {
+  JOB_KIND,
+  MAX_STARTUP_RETRIES,
+  MAX_TRANSIENT_RETRIES,
+  UserFacingError,
+  systemClock,
+} from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -64,6 +70,65 @@ test("a remote preparation that keeps timing out asks once, naming preparation, 
   expect(question).not.toContain("Base: .");
 }, 90_000);
 
+const INSTALL_FAILED =
+  "Paws could not install the runtime xcodegen@2.49.0: mise ERROR no precompiled binary for linux";
+
+test("a remote run whose tool install fails before the first tool call retries, then asks", async () => {
+  const result = await runPreflight({ startup: {}, times: Infinity });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.states, result.detail).not.toContain("failed");
+  expect(result.retries, result.detail).toEqual([1, 2, 3]);
+  expect(result.questions, result.detail).toHaveLength(1);
+  const [question] = result.questions;
+  expect(question).toStartWith("Agent preparation needs your help.");
+  expect(question).toContain(
+    `Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${INSTALL_FAILED}`,
+  );
+}, 90_000);
+
+test("a startup failure that succeeds on the second try runs the turn", async () => {
+  const result = await runPreflight({ startup: {}, times: 1 });
+  expect(result.state, result.detail).toBe("running");
+  expect(result.implemented, result.detail).toBe(true);
+  expect(result.retries, result.detail).toEqual([1]);
+  expect(result.questions, result.detail).toEqual([]);
+}, 90_000);
+
+test("a thrown startup error before the first tool call retries, then asks", async () => {
+  const result = await runPreflight({
+    startup: { error: () => new Error("ACP child did not exit; refusing another prompt") },
+    times: Infinity,
+  });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.retries, result.detail).toEqual([1, 2, 3]);
+  expect(result.questions.join("\n")).toContain(
+    "couldn't start the agent after 3 tries: ACP child did not exit",
+  );
+}, 90_000);
+
+test("a run that fails after its first tool call still fails the item", async () => {
+  const result = await runPreflight({ startup: { afterToolCall: true }, times: Infinity });
+  expect(result.state, result.detail).toBe("failed");
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.questions, result.detail).toEqual([]);
+}, 90_000);
+
+test("a signed-out agent account before the first tool call asks at once", async () => {
+  const result = await runPreflight({
+    startup: {
+      error: () =>
+        new UserFacingError(
+          "No paired runner can run claude for this issue right now: goldbox: agent not signed in. Check runner status in Settings.",
+        ),
+    },
+    times: Infinity,
+  });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.questions, result.detail).toHaveLength(1);
+  expect(result.questions[0]).toContain("Waiting won't change this.");
+}, 90_000);
+
 test("a policy that does not parse still asks for Closeout help right away", async () => {
   const result = await runPreflight({
     policy: ".agents/closeout.yaml: invalid YAML",
@@ -119,6 +184,8 @@ async function runPreflight(fault: {
   mirror?: number;
   /** Remote agent preparation times out. */
   preparation?: boolean;
+  /** The implementer turn ends with an install error, or throws, before or after a tool call. */
+  startup?: { afterToolCall?: boolean; error?: () => Error };
   times: number;
   scope?: string;
   unavailableReviewer?: boolean;
@@ -129,6 +196,7 @@ async function runPreflight(fault: {
   implemented: boolean;
   retries: number[];
   questions: string[];
+  states: (string | null)[];
   detail: string;
   preparations: Array<Pick<RunAgentOptions, "role" | "fallbackProfile">>;
   snapshot?: { profiles: { reviewer: { model?: string | null } } };
@@ -199,7 +267,7 @@ async function runPreflight(fault: {
       }
       return reviewRequirements(...args);
     },
-    ...(fault.preparation || mirror
+    ...(fault.preparation || fault.startup || mirror
       ? {
           remoteExecution: {
             agentForSession() {
@@ -229,6 +297,25 @@ async function runPreflight(fault: {
                         },
                       }
                     : prepared;
+                }
+                if (fault.startup && remaining > 0) {
+                  remaining -= 1;
+                  if (fault.startup.afterToolCall)
+                    await options.onEvent?.({
+                      type: "session_update",
+                      sessionId: "session",
+                      update: { sessionUpdate: "tool_call", toolCallId: "read", title: "Read" },
+                    });
+                  if (fault.startup.error) throw fault.startup.error();
+                  return {
+                    role: options.role,
+                    stopReason: "error",
+                    errorMessage: INSTALL_FAILED,
+                    cancelled: false,
+                    timedOut: false,
+                    authRequired: false,
+                    agentExited: true,
+                  };
                 }
                 // The implementer turn started, so preflight passed. Hold the turn until
                 // shutdown, since Closeout would also run on the runner.
@@ -261,6 +348,7 @@ async function runPreflight(fault: {
     },
   });
   let ticking: Promise<unknown> | undefined;
+  const states: (string | null)[] = [];
   try {
     await orchestrator.onLinearEvent(createdEvent());
     const deadline = Date.now() + 60_000;
@@ -270,6 +358,7 @@ async function runPreflight(fault: {
         (await stateOfPg(db, "ENG-7")) ?? "",
       )
     ) {
+      states.push(await stateOfPg(db, "ENG-7"));
       ticking = tickWithRestartsPg(jobs, orchestrator, db);
       const job = await Promise.race([ticking, started]);
       if (implemented) break;
@@ -296,6 +385,7 @@ async function runPreflight(fault: {
           }
         : {}),
       state: await stateOfPg(db, "ENG-7"),
+      states,
       implemented,
       preparations,
       retries: (await listJobs(db))

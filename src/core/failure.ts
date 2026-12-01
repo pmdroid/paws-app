@@ -89,6 +89,7 @@ export function formatBytes(bytes: number): string {
 }
 
 export const MAX_TRANSIENT_RETRIES = 5;
+export const MAX_STARTUP_RETRIES = 3;
 export const TRANSIENT_RETRY_BASE_MS = 30_000;
 export const TRANSIENT_RETRY_CAP_MS = 10 * 60_000;
 export const RUNNER_CAPACITY_WAIT_MS = 60 * 60_000;

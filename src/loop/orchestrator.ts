@@ -326,6 +326,7 @@ import {
   OUT_OF_MEMORY_STOP,
   RUNNER_MOVE,
   RUNNER_OVERLOADED_REASON,
+  MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
@@ -3066,12 +3067,17 @@ export class Orchestrator {
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
-      if (isTransient(error)) {
+      const transient = isTransient(error);
+      const startup = !transient && this.preparationFailures.has(error as object);
+      if (transient || startup) {
         const retry = retryCount(job.payload) + 1;
-        if (retry > MAX_TRANSIENT_RETRIES && this.preparationFailures.has(error as object)) {
+        const limit = startup ? MAX_STARTUP_RETRIES : MAX_TRANSIENT_RETRIES;
+        if (retry > limit && this.preparationFailures.has(error as object)) {
           await this.askPreparationHelp(
             item,
-            `${PREPARATION_FAILED} after ${MAX_TRANSIENT_RETRIES} retries.\n${message}`,
+            startup
+              ? `${PREPARATION_FAILED}. Paws couldn't start the agent after ${limit} tries: ${message}`
+              : `${PREPARATION_FAILED} after ${limit} retries.\n${message}`,
           );
           journalCaught(
             error,
@@ -4408,6 +4414,7 @@ export class Orchestrator {
 
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
       const turnStart = await transcriptOffset(transcript);
+      let toolCalled = false;
       const executed = await executeItem({
         role: "implementer",
         profile: profiles.implementer,
@@ -4436,10 +4443,18 @@ export class Orchestrator {
         ...(focus ? { closeoutFocus: focus } : {}),
         ...(draft ? { pullRequestDraft: draft } : {}),
         prepareInputFiles: this.prepareInputFiles(item, run.id),
-        onEvent: activity.onEvent,
+        onEvent: (event, origin) => {
+          if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
+            toolCalled = true;
+          activity.onEvent(event, origin);
+        },
         ...(launched.command ? { command: launched.command, args: launched.args ?? [] } : {}),
         ...(launched.env ? { env: launched.env } : {}),
         ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
+      }).catch((error: unknown) => {
+        if (!toolCalled && typeof error === "object" && error !== null)
+          this.preparationFailures.add(error);
+        throw error;
       });
       if (executed.run.stopReason === "end_turn" || this.askedRuns.has(run.id))
         await this.settleLinearCommentBrief(item, comments);
@@ -4515,6 +4530,13 @@ export class Orchestrator {
           now: this.now(),
         });
         return;
+      }
+      if (executed.run.stopReason === "error" && !toolCalled) {
+        const error = new Error(
+          executed.run.errorMessage ?? "The agent stopped before it started.",
+        );
+        this.preparationFailures.add(error);
+        throw error;
       }
       if (executed.run.stopReason !== "end_turn") {
         await this.fail(
@@ -4698,6 +4720,13 @@ export class Orchestrator {
         } else if (rewritten) {
           await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
           await this.askPreparationHelp(current, rewrittenSummary(rewritten));
+        } else if (
+          this.preparationFailures.has(error as object) &&
+          !unchangingErrorQuestion(error, current.linearIdentifier)
+        ) {
+          deferred = true;
+          capacityWaiting = capacityWaitIn(error) !== null;
+          throw error;
         } else {
           const unchanging = unchangingErrorQuestion(error, current.linearIdentifier);
           if (!unchanging || !(await this.askUnchangingError(current, unchanging)))
