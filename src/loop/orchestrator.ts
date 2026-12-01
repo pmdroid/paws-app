@@ -117,7 +117,12 @@ import {
 } from "./runner-repository";
 import { acceptedResumeNeedsTurn, mergeAcceptedWork, settleRejectedPush } from "./accepted-work";
 import { restartForPushConflict } from "./push-conflict";
-import { attributionRejectionLines, attributionReturnHandoff } from "./attribution-return";
+import {
+  attributionRejectionLines,
+  attributionReturnHandoff,
+  identityRejectedCommits,
+  mainMergeHandoff,
+} from "./attribution-return";
 import { arrivalsPrompt, arrivalsThought, branchMovedHandoff } from "./branch-arrivals";
 import {
   NOTHING_TO_PUBLISH_OPTIONS,
@@ -1074,6 +1079,7 @@ export class Orchestrator {
   private tracker: TrackerAdapter | null;
   private catchUpFn: () => Promise<void>;
   private readonly askedRuns = new Set<string>();
+  private readonly trustedMains = new Map<string, string>();
   private readonly linearFiled = new Map<string, Map<string, number>>();
   /** Temporary errors thrown while the agent was being prepared, before it started. */
   private readonly preparationFailures = new WeakSet<object>();
@@ -4378,16 +4384,7 @@ export class Orchestrator {
         await this.askCloseoutHelp(item, undefined, summary);
         return;
       }
-      if (returned !== null)
-        await this.fetchUpstreamMain(item).catch((caughtError) =>
-          journalCaught(
-            caughtError,
-            "orchestrator.runItem.fetchUpstreamMain",
-            live.itemId,
-            undefined,
-            this.options.journal,
-          ),
-        );
+      await this.refreshMain(item, "orchestrator.runItem.fetchUpstreamMain");
       const launched = this.launchAgent({
         role: "implementer",
         profile: profiles.implementer,
@@ -4498,7 +4495,9 @@ export class Orchestrator {
         return;
       if (executed.run.stopReason === "error" && isAgentServiceError(executed.run.errorMessage))
         throw new AgentServiceError(executed.run.errorMessage!);
-      const attribution = attributionReturnHandoff(executed.run.errorMessage, handoff);
+      const attribution =
+        attributionReturnHandoff(executed.run.errorMessage, handoff) ??
+        (await this.mergedMainHandoff(finished, executed.run.errorMessage, handoff));
       if (attribution !== null && finished.state === "running") {
         await restart(this.store, finished, {
           reason: "follow_up",
@@ -5156,6 +5155,90 @@ export class Orchestrator {
     }
   }
 
+  private refreshMain(item: WorkItemRecord, operation: string): Promise<string | null> {
+    return this.fetchUpstreamMain(item).catch((caughtError) => {
+      journalCaught(caughtError, operation, item.id, undefined, this.options.journal);
+      return null;
+    });
+  }
+
+  private async mergedMainHandoff(
+    item: WorkItemRecord,
+    errorMessage: string | undefined,
+    handoff: string | undefined,
+  ): Promise<string | null> {
+    const rejected = identityRejectedCommits(errorMessage, handoff);
+    if (rejected.length === 0) return null;
+    const main = await this.refreshMain(item, "orchestrator.mergedMainHandoff.fetchUpstreamMain");
+    if (main === null) return null;
+    const onMain: string[] = [];
+    if (this.storedCandidates()) {
+      const repository = await this.repositoryForItem(item);
+      const github = repository && this.githubForRepository(repository);
+      if (!repository || !github) return null;
+      for (const sha of rejected)
+        await branchContains({
+          owner: repository.owner,
+          repo: repository.repo,
+          client: github.client,
+          ...this.gitHubCredentials(github),
+          branch: main,
+          sha,
+        }).then(
+          (compared) => compared.contains && onMain.push(sha),
+          () => onMain.length,
+        );
+    } else {
+      const { repo } = await this.itemHead(item);
+      for (const sha of rejected)
+        await git(["-C", repo, "merge-base", "--is-ancestor", sha, UPSTREAM_MAIN_REF]).then(
+          () => onMain.push(sha),
+          () => onMain.length,
+        );
+    }
+    return onMain.length > 0 ? mainMergeHandoff(onMain) : null;
+  }
+
+  private async checkAttribution(
+    item: WorkItemRecord,
+    tree: string,
+    base: string,
+    head: string,
+    policy: GitCommitPolicy | undefined,
+  ): Promise<void> {
+    if (!policy) return;
+    const repository = await this.repositoryForItem(item);
+    const checkpoint = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint;
+    const adopted = checkpoint?.adoptedPatchIds ?? [];
+    const main =
+      (await this.refreshMain(item, "orchestrator.checkAttribution.fetchUpstreamMain")) ??
+      (repository && this.trustedMains.get(`${repository.owner}/${repository.repo}`)) ??
+      checkpoint?.checkpointMain?.main;
+    if (this.storedCandidates()) {
+      if (!repository) throw new Error("Candidate repository is unavailable");
+      const github = this.githubForRepository(repository);
+      if (!github) throw new Error("Candidate GitHub access is unavailable");
+      await validateGitHubCandidateAttribution(
+        { ...repository, client: github.client, ...this.gitHubCredentials(github) },
+        base,
+        head,
+        policy,
+        await this.signalForItem(item.id),
+        adopted,
+        main ?? undefined,
+      );
+    } else
+      await validateCandidateAttribution(
+        tree,
+        base,
+        head,
+        policy,
+        undefined,
+        await this.signalForItem(item.id),
+        adopted,
+      );
+  }
+
   private async verifyCandidate(
     item: WorkItemRecord,
     worktree: string,
@@ -5187,31 +5270,7 @@ export class Orchestrator {
           }
         : undefined;
     const policy = await this.commitPolicy(item);
-    const adopted =
-      (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint?.adoptedPatchIds ??
-      [];
-    if (policy && this.storedCandidates()) {
-      if (!repository) throw new Error("Candidate repository is unavailable");
-      const github = this.githubForRepository(repository);
-      if (!github) throw new Error("Candidate GitHub access is unavailable");
-      await validateGitHubCandidateAttribution(
-        { ...repository, client: github.client, ...this.gitHubCredentials(github) },
-        base,
-        head,
-        policy,
-        await this.signalForItem(item.id),
-        adopted,
-      );
-    } else if (policy)
-      await validateCandidateAttribution(
-        mirror?.path ?? worktree,
-        base,
-        head,
-        policy,
-        undefined,
-        await this.signalForItem(item.id),
-        adopted,
-      );
+    await this.checkAttribution(item, mirror?.path ?? worktree, base, head, policy);
     const sessionProgress = await this.sessionProgress(item);
     await sessionProgress?.phase("verifying");
     const checkoutExclusions = (await this.runCheckout(item)).checks;
@@ -10874,6 +10933,7 @@ export class Orchestrator {
         ? await fetchUpstreamMain({ ...read, worktree, remoteUrl: repository.remoteUrl })
         : null;
     if (main === null) return null;
+    this.trustedMains.set(`${repository.owner}/${repository.repo}`, main);
     await this.retryPolicyBlocks(item, main);
     return main;
   }

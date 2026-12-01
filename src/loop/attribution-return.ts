@@ -11,6 +11,19 @@ export function attributionReturnHandoff(
   return `${ATTRIBUTION_HANDOFF} does not match the run's policy:\n\n${errorMessage!.slice(at)}\n\nEvery new commit must carry exactly the Co-authored-by trailers named in your instructions, and no others. Amend or recreate the commits that don't, without changing their content; if your checkout no longer has your last changes, make them again. Then run the checks again.`;
 }
 
+export function identityRejectedCommits(
+  errorMessage: string | undefined,
+  handoff: string | undefined,
+): string[] {
+  if (!errorMessage?.includes(IDENTITY_REJECTION) || handoff?.startsWith(ATTRIBUTION_HANDOFF))
+    return [];
+  return [...errorMessage.matchAll(/commit=([a-f0-9]{7,40}) /g)].map((match) => match[1]!);
+}
+
+export function mainMergeHandoff(onMain: readonly string[]): string {
+  return `${ATTRIBUTION_HANDOFF} check ran against an older main. ${onMain.join(", ")} ${onMain.length === 1 ? "is" : "are"} on main now, so ${onMain.length === 1 ? "it counts" : "they count"} as main's history, not your work. If your checkout no longer has your last changes, make them again. Then run the checks again.`;
+}
+
 const REJECTED_COMMIT = /commit=\S+ author=[^<]*<[^>]*> committer=[^<]*<[^>]*> failed=[a-z,]+/g;
 
 export function attributionRejectionLines(

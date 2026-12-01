@@ -1742,6 +1742,7 @@ export async function executeRunnerCommand(
       closeoutBasePath,
       checkpointEnv: env,
       commitPolicy: command.type === "run" ? command.commitPolicy : undefined,
+      commitIdentityAtPublish: true,
       ...(command.type === "run" && command.repository.mainSha
         ? { mainSha: command.repository.mainSha }
         : {}),
@@ -2692,6 +2693,8 @@ export async function executeRunnerCommand(
             command.commitPolicy,
             env,
             options.signal,
+            [],
+            true,
           );
         result.candidateSha = sha;
         if (sha !== command.repository.baseSha) {

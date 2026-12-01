@@ -429,3 +429,73 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
   expect(posted).toEqual([{ outcome: "rebased", head: f.tip() }]);
   git(["merge-base", "--is-ancestor", f.command.main, f.tip()], f.origin);
 }, 30_000);
+
+test("publication fetches main and leaves its commits out of attribution, and fails closed without it", async () => {
+  const f = fixture();
+  const policy: GitCommitPolicy = { bot, credit: null };
+  const identity = commitIdentityEnv(appBotCommitIdentity(bot)) as Record<string, string>;
+  const publish = async (target: string, build: () => void, fetchMain = true, onMain = false) => {
+    const repositories = createRunnerRepositories({
+      root: join(f.root, `cache-${target}`),
+      home: f.root,
+      agentHome: f.agentHome,
+      credential: async () => "synthetic-token",
+      networkGit: async (input) => {
+        if (!fetchMain && input.refspec?.startsWith("+refs/heads/main:"))
+          throw new Error("GitHub is unavailable");
+        await f.networkGit(input);
+      },
+    });
+    const run = {
+      id: "01J00000000000000000PUBLISH",
+      type: "run",
+      runnerId: "runner",
+      workspaceId: "workspace",
+      runId: "01J000000000000000000RUN01",
+      itemId: "item",
+      generation: 1,
+      issuedAt: 1,
+      expiresAt: Date.now() + 60_000,
+      profile: { agent: "claude", model: "fixture-model" },
+      repository: { ...f.command.repository, baseSha: f.base },
+      prompt: "Implement the request",
+      commitPolicy: policy,
+    } as Extract<RunnerCommand, { type: "run" }>;
+    await repositories.prepare(run);
+    git(["checkout", "-q", "-B", target, onMain ? f.command.main : f.base], f.source);
+    writeFileSync(join(f.source, `${target}.txt`), "work\n");
+    git(["add", "."], f.source);
+    git(["commit", "-q", "-m", "Agent work"], f.source, undefined, identity);
+    build();
+    const sha = git(["rev-parse", "HEAD"], f.source);
+    const path = join(f.root, `${target}.bundle`);
+    git(["bundle", "create", "-q", path, "HEAD"], f.source);
+    return repositories.publish(run, {
+      bundle: readFileSync(path),
+      sha,
+      branch: onMain ? branch : `paws/${target}`,
+      ...(onMain ? { rebase: true } : {}),
+    });
+  };
+  const mergeMain = () =>
+    git(
+      ["merge", "-q", "--no-ff", "-m", "Merge main", f.command.main],
+      f.source,
+      undefined,
+      identity,
+    );
+  expect(await publish("merged", mergeMain)).toBe(
+    git(["rev-parse", "refs/heads/paws/merged"], f.origin),
+  );
+  await expect(publish("offline", mergeMain, false)).rejects.toThrow("attribution rejected");
+  const replayed = await publish("rebased", () => {}, true, true);
+  expect(git(["rev-parse", `${replayed}^`], f.origin)).toBe(f.command.head);
+  expect(git(["show", `${replayed}:main.txt`], f.origin)).toBe("base");
+  await expect(
+    publish("person", () => {
+      writeFileSync(join(f.source, "person.txt"), "person\n");
+      git(["add", "."], f.source);
+      git(["commit", "-q", "-m", "A person's commit only on the branch"], f.source);
+    }),
+  ).rejects.toThrow("attribution rejected");
+});

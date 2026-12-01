@@ -419,7 +419,7 @@ test("a task retried after failing moves its Linear issue to started again", asy
   }
 }, 30_000);
 
-test("a retried run starts with the main that moved while it was failed", async () => {
+test("a first run starts with main fetched, and a retried run with the main that moved while it was failed", async () => {
   const layout = await repoLayout("paws-e2e-");
   const { db, close } = await tempStore();
   const tracker = createFakeTracker([
@@ -501,6 +501,9 @@ test("a retried run starts with the main that moved while it was failed", async 
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "moved"));
     running = tickWithRestarts(jobs, orchestrator, db);
     await waitFor(entered(1));
+    expect(upstreamAtLaunch[0]).toBe(
+      (await exec("git", ["--git-dir", layout.bare, "rev-parse", "main"])).stdout.trim(),
+    );
     const item = (await listWorkItems(db))[0]!;
     await failWorkItem(db, item, "run_error", "The run failed.", Date.now());
     expect((await getWorkItem(db, item.id))?.state).toBe("failed");
@@ -4599,6 +4602,7 @@ for (const race of ["token", "merge", "followup"] as const) {
     const reached = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let sequence = 0;
+    let publishing = false;
     const orchestrator = attachOrchestrator({
       store: db,
       admission: workspaceAdmission(db),
@@ -4615,7 +4619,7 @@ for (const race of ["token", "merge", "followup"] as const) {
         tokenProvider: {
           mode: "token",
           async tokenFor(purpose) {
-            if (race === "token" && purpose === "push") {
+            if (race === "token" && purpose === "push" && publishing) {
               reached.resolve();
               await release.promise;
             }
@@ -4653,6 +4657,7 @@ for (const race of ["token", "merge", "followup"] as const) {
       await tickWithRestarts(jobs, orchestrator, db);
       const item = (await listWorkItems(db))[0]!;
       expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
+      publishing = true;
       const publication = tickWithRestarts(jobs, orchestrator, db);
       await reached.promise;
       const stopped = orchestrator.onLinearEvent(
