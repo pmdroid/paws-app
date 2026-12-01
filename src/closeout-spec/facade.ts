@@ -22,6 +22,7 @@ import {
   loadCommitPolicy,
   confirmedOriginMain,
   filled,
+  loadFileAt,
   loadRootFilesAt,
   loadPolicy,
   loadPolicyFiles,
@@ -323,6 +324,19 @@ export function trustedRootFilesAt(
 ): Promise<RootFilesLoad> {
   const input = { repo, git: gitReader };
   return filled(input, () => loadRootFilesAt(input, commit, names));
+}
+
+export async function trustedMainFile(
+  repo: string,
+  path: string,
+): Promise<
+  { ok: true; commit: string; bytes: Uint8Array | null } | { ok: false; message: string }
+> {
+  const main = await trustedMirrorMain(repo);
+  if (!main.ok) return main;
+  const input = { repo, git: gitReader };
+  const read = await filled(input, () => loadFileAt(input, main.commit, path));
+  return read.ok ? { ...read, commit: main.commit } : read;
 }
 
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {
