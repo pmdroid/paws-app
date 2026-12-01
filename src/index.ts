@@ -110,7 +110,6 @@ import {
   memberVmProvider,
   vmSizeFor,
   readVmProviderToken,
-  resolveLinearCommentAgents,
   resolveTimeLimits,
   loadRunnerControl,
   pawsPaths,
@@ -2330,9 +2329,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         linearComments: {
           appUserId: runtime.linearViewerId,
-          get agents() {
-            return resolveLinearCommentAgents(loadSettings(paths.home));
-          },
           ...(workspace
             ? {
                 authorize: async (actor: { id: string; teamId: string | null }) => {

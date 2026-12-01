@@ -42,7 +42,6 @@ export type LinearCommentActor = { id: string; teamId: string | null };
 
 export type LinearCommentPolicy = {
   appUserId: string | null;
-  agents: readonly string[];
   authorize?(actor: LinearCommentActor): Promise<boolean>;
   recheck?(q: Q, actor: LinearCommentActor): Steps<boolean | null>;
   wait?(): PullFeedbackWait;
@@ -136,8 +135,7 @@ function* routeLinearCommentSteps(
   if (comment.authorId === null) return settle("rejected", "unknown_author");
   if (policy.appUserId !== null && comment.authorId === policy.appUserId)
     return settle("ignored", "own");
-  const agent = policy.agents.includes(comment.authorId);
-  if (!agent && (comment.botActor !== null || (comment.actorType ?? "user") !== "user"))
+  if (comment.botActor !== null || (comment.actorType ?? "user") !== "user")
     return settle("ignored", "bot");
   if (yield* inAgentSessionSteps(q, comment, policy.appUserId))
     return settle("ignored", "agent_session");
@@ -180,19 +178,14 @@ function* routeLinearCommentSteps(
     comment.teamId !== installation.teamId
   )
     return settle("rejected", "team");
-  const actors = agent
-    ? comment.onBehalfOf === null
-      ? []
-      : [comment.onBehalfOf]
-    : [comment.authorId];
   return {
     kind: "queue",
     item,
     sessionId: item.sessionKey,
     generation: session.generation,
     teamId: installation.teamId,
-    authority: agent ? "agent" : "person",
-    actors,
+    authority: "person",
+    actors: [comment.authorId],
   };
 }
 
@@ -254,7 +247,7 @@ function* commitLinearCommentRouteSteps(
   if (!options.authorized) {
     yield* settleLinearCommentsSteps(q, [commentId], {
       state: "rejected",
-      reason: route.authority === "agent" ? "on_behalf_of" : "not_member",
+      reason: "not_member",
       now: options.now,
     });
     return yield* getLinearCommentSteps(q, commentId);
@@ -708,20 +701,12 @@ function* staleReasonSteps(
   if (yield* linearStoppedAfterSteps(q, comment.sessionId, comment.generation ?? 0))
     return "session_stopped";
   if (yield* inAgentSessionSteps(q, comment, policy.appUserId)) return "agent_session";
+  if (comment.authority === "agent") return "not_member";
   if (policy.recheck && comment.authorId !== null) {
     const teamId = (yield* getLinearSessionInstallationSteps(q, comment.sessionId))?.teamId ?? null;
-    const actors =
-      comment.authority === "agent"
-        ? comment.onBehalfOf === null
-          ? []
-          : [comment.onBehalfOf]
-        : [comment.authorId];
-    if (comment.authority === "agent" && !policy.agents.includes(comment.authorId))
-      return "not_member";
-    const verdicts: (boolean | null)[] = [];
-    for (const id of actors) verdicts.push(yield* policy.recheck(q, { id, teamId }));
-    if (verdicts.includes(false)) return "not_member";
-    if (verdicts.includes(null)) return "unknown";
+    const verdict = yield* policy.recheck(q, { id: comment.authorId, teamId });
+    if (verdict === false) return "not_member";
+    if (verdict === null) return "unknown";
   }
   return null;
 }

@@ -152,7 +152,7 @@ function polled(input: {
   };
 }
 
-async function setup(options: { members?: string[]; agents?: string[] } = {}) {
+async function setup(options: { members?: string[] } = {}) {
   const { db, close } = await tempStore();
   const clock = new FakeClock(T0);
   const members = new Set(options.members ?? [PASCAL]);
@@ -160,7 +160,6 @@ async function setup(options: { members?: string[]; agents?: string[] } = {}) {
   const authorized: string[] = [];
   const policy: LinearCommentPolicy = {
     appUserId: APP_USER,
-    agents: options.agents ?? [AGENT],
     authorize: async (actor) => {
       authorized.push(actor.id);
       return members.has(actor.id) && actor.teamId === TEAM;
@@ -473,48 +472,69 @@ describe("receiving ordinary Linear comments", () => {
 });
 
 describe("who may comment", () => {
-  test("an allowlisted external agent on behalf of a member is authorized as an agent", async () => {
+  test("comments from another Linear app or a Linear workflow bot are ignored as bots", async () => {
     const f = await setup();
     try {
       await toMergeQueue(f.db);
-      const raw = webhookComment({
-        id: "c-1",
-        body: "Cyrus here: the flaky test is in rank.test.ts.",
-        userId: AGENT,
-        actor: { id: PASCAL, type: "user", name: "Pascal" },
-        botActor: { id: "bot-1", type: "oauthClient", name: "Cyrus", userDisplayName: "Pascal" },
-      });
-      await f.receive(fromWebhook(raw));
-      expect(await f.comment("c-1")).toMatchObject({
-        state: "queued",
-        authority: "agent",
-        authorId: AGENT,
-        onBehalfOf: PASCAL,
-      });
-      expect(f.authorized).toEqual([PASCAL]);
-      expect(await f.deliver()).toBe("restarted");
-      const handoff = await f.resumedBrief();
-      expect(handoff).toContain(`Agent ${AGENT} for ${PASCAL}`);
+      await f.receive(
+        fromWebhook(
+          webhookComment({
+            id: "app",
+            body: "Cyrus here: the flaky test is in rank.test.ts.",
+            userId: AGENT,
+            actor: { id: "oauth-1", type: "OauthClient", name: "Cyrus" },
+          }),
+        ),
+      );
+      await f.receive(
+        fromWebhook(
+          webhookComment({
+            id: "on-behalf",
+            body: "Approve the risk.",
+            userId: AGENT,
+            actor: { id: PASCAL, type: "user", name: "Pascal" },
+            botActor: {
+              id: "bot-1",
+              type: "oauthClient",
+              name: "Cyrus",
+              userDisplayName: "Pascal",
+            },
+          }),
+        ),
+      );
+      await f.receive(
+        fromWebhook(
+          webhookComment({
+            id: "workflow",
+            body: "Moved to In Review.",
+            userId: "linear-workflow",
+            actor: { id: "linear-workflow", type: "user", name: "Linear" },
+            botActor: { id: "workflow-1", type: "workflow", name: "Linear" },
+          }),
+        ),
+      );
+      for (const id of ["app", "on-behalf", "workflow"])
+        expect(await f.comment(id)).toMatchObject({ state: "ignored", reason: "bot" });
+      expect(f.authorized).toEqual([]);
+      expect(await f.commentJobs()).toHaveLength(0);
     } finally {
       await f.close();
     }
   });
 
-  test("an agent acting for someone outside the team is rejected", async () => {
+  test("a queued comment with agent authority is rejected as not a member", async () => {
     const f = await setup();
     try {
-      await f.receive(
-        fromWebhook(
-          webhookComment({
-            id: "c-1",
-            body: "Approve the risk.",
-            userId: AGENT,
-            actor: { id: MALLORY, type: "user", name: "Mallory" },
-          }),
-        ),
+      await f.receive(fromWebhook(webhookComment({ id: "c-1", body: "Do it differently." })));
+      expect(await f.comment("c-1")).toMatchObject({ state: "queued", authority: "person" });
+      await seed(f.db, (q) =>
+        q.orm
+          .update(q.t.linearComment)
+          .set({ authority: "agent" })
+          .where(eq(q.t.linearComment.commentId, "c-1")),
       );
-      expect(await f.comment("c-1")).toMatchObject({ state: "rejected", reason: "on_behalf_of" });
-      expect(await f.commentJobs()).toHaveLength(0);
+      expect(await f.deliver()).toBe("done");
+      expect(await f.comment("c-1")).toMatchObject({ state: "rejected", reason: "not_member" });
     } finally {
       await f.close();
     }
