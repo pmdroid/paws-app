@@ -1,10 +1,10 @@
 import {
   createCloseoutGate,
-  useGitReader,
   type CloseoutGate,
   type CloseoutGateOptions,
   type CodexReviewer,
 } from "../../src/closeout";
+import { useGitReader } from "../../src/closeout-spec";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";

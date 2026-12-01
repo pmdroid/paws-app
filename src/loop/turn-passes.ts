@@ -1,4 +1,4 @@
-import { usesPullRequestDraft, type TurnPass } from "../closeout";
+import { usesPullRequestDraft, type TurnPass } from "../closeout-spec";
 import type { AgentCloseoutEvent } from "../db";
 
 export function turnPasses(

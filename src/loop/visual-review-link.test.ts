@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { approvalsAtHead, type ResolvedEvidence } from "../closeout";
+import { approvalsAtHead, type ResolvedEvidence } from "../closeout-spec";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,

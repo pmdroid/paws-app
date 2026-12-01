@@ -11,7 +11,7 @@ import {
   type PolicyOutage,
   type WorkItemRecord,
 } from "../db";
-import type { DecisionDocument } from "../closeout";
+import type { DecisionDocument } from "../closeout-spec";
 import { journal } from "../journal";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";

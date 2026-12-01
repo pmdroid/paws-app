@@ -114,7 +114,6 @@ export async function probeCloseoutCommandRunner(
       worktree: source,
       baseSha: base,
       headSha: head,
-      attempt: 1,
     });
     assert.equal(existsSync(sentinel), false);
     assert(verdict.result?.decision, verdict.summary);

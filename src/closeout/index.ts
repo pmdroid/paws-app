@@ -1,41 +1,3 @@
-export {
-  CARRIED_PREFIX,
-  carriedMessage,
-  coversAnyPath,
-  candidatePolicyDigests,
-  credentialSecrets,
-  FINDING_FORMAT,
-  mergeResultPolicyError,
-  trustedMergeResultPolicyError,
-  POLICY_SCHEMA_SUMMARY,
-  parseFindings,
-  scrubText,
-  type PolicyDigests,
-} from "../closeout-spec";
-export {
-  broadTestCheck,
-  ciMappings,
-  fixAttemptLimit,
-  fixesLeft,
-  mainFixBudget,
-  mainNarrowAfterLines,
-  mainRerun,
-  mainTestCheckIds,
-  type RerunCommand,
-  DEFAULT_NARROW_AFTER_LINES,
-  approvalsAtHead,
-  fixChangedPaths,
-  samePatch,
-  reviewRequirements,
-  trustedPolicyFiles,
-  useGitReader,
-  trustedChangedPaths,
-  trustedOriginMain,
-  trustedRootFilesAt,
-  trustedKnownMain,
-  visualReviewRequirements,
-} from "../closeout-spec";
-export type { RootFilesLoad } from "../closeout-spec";
 export { createFakeCloseoutGate } from "./fake";
 export type { FakeCloseoutGate } from "./fake";
 export { awaitsVisualReview, createCloseoutGate } from "./gate";
@@ -70,26 +32,6 @@ export {
   writeSessionCloseout,
 } from "./session-report";
 export type { EvaluateInput, Evaluation, GateInput } from "./run";
-export type {
-  CiResult,
-  CiSource,
-  TurnPass,
-  CarriedPass,
-  RerunPolicy,
-  SinceRun,
-  CloseoutFocus,
-  CloseoutOutputStream,
-  CloseoutProgress,
-  CloseoutProgressIdentity,
-  CloseoutProgressStep,
-  CloseoutStepKind,
-  CloseoutStepState,
-  EvidenceApproval,
-  PublishedEvidence,
-  ResolvedEvidence,
-} from "../closeout-spec";
-export { pullRequestDraftKey, usesPullRequestDraft } from "../closeout-spec";
-export type { PullRequestDraft } from "../closeout-spec";
 export {
   formatEvidenceSummary,
   formatFixFeedback,
@@ -98,9 +40,6 @@ export {
   reviewFindingText,
 } from "./summary";
 export type {
-  CandidateIdentity,
-  DecisionDocument,
-  Finding,
   GateOutcome,
   GateResult,
   RuleApproval,
@@ -110,5 +49,3 @@ export type {
 
 export { bypassable, bypassSummary } from "./bypass";
 export type { CloseoutBypass } from "./bypass";
-
-export { reviewInstructions } from "../closeout-spec";

@@ -5,10 +5,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { runCloseoutGate, type CloseoutFocus } from "../src/closeout";
+import { runCloseoutGate } from "../src/closeout";
 import {
   createCloseoutSession,
   workspacePolicyFiles,
+  type CloseoutFocus,
   type CloseoutSessionEvent,
 } from "../src/closeout-spec";
 import { getCloseoutProgress, insertQueuedItem, type AgentCloseoutEvent } from "../src/db";

@@ -3,15 +3,18 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { createCloseoutSession, type LoggedCommandRequest } from "../src/closeout-spec";
 import {
   createCloseoutGate,
   loggedSessionCloseout,
   readSessionCloseout,
   sessionCloseoutResult,
-  trustedPolicyFiles,
   writeSessionCloseout,
 } from "../src/closeout";
+import {
+  createCloseoutSession,
+  trustedPolicyFiles,
+  type LoggedCommandRequest,
+} from "../src/closeout-spec";
 
 const argv = [process.execPath, "-e", "await Bun.sleep(1500)"];
 
@@ -92,7 +95,7 @@ test("a saved command result from a looser trusted timeout is run again under th
         },
         pawsHome: join(root, name),
         ...(commandRunner ? { commandRunner } : {}),
-      }).run({ taskId: name, worktree: source, baseSha: base, headSha: head, attempt: 1 });
+      }).run({ taskId: name, worktree: source, baseSha: base, headSha: head });
 
     const unchanged = await evaluate("unchanged", savedRunner);
     expect(unchanged.decision, unchanged.summary).toBe("accepted");
@@ -163,7 +166,7 @@ test("a command the runner withheld behind a failed check is skipped, and the ga
           return loggedSessionCloseout(report, request);
         },
       },
-    }).run({ taskId: "withheld", worktree: source, baseSha: base, headSha: head, attempt: 1 });
+    }).run({ taskId: "withheld", worktree: source, baseSha: base, headSha: head });
     expect(verdict.summary).not.toContain("could not run");
     expect(verdict.result?.decision?.policy.digest).toBeTruthy();
     const items = verdict.result?.decision?.items ?? [];

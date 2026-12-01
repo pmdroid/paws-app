@@ -10,7 +10,6 @@ describe("fakes", () => {
       worktree: "/tmp/wt",
       baseSha: "a",
       headSha: "b",
-      attempt: 1,
     });
     expect(verdict.decision).toBe("rejected");
     expect(gate.runs).toHaveLength(1);

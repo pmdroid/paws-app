@@ -1,4 +1,4 @@
-import type { CiResult } from "../closeout";
+import type { CiResult } from "../closeout-spec";
 import {
   CI_TEST_SHARDS,
   type CandidateCiResult,

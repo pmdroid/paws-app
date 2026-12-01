@@ -43,7 +43,6 @@ import {
   type CloseoutProgressStep,
   type CloseoutStepState,
   approvalRules,
-  type DecisionDocument as SpecDecision,
   type EvidenceApproval,
   type PublishedEvidence,
   type CiSource,
@@ -103,11 +102,13 @@ export type GateInput = {
   base: string;
   /** Defaults to `git rev-parse HEAD` in the worktree. */
   head?: string;
+  /** Implementer identity. The Codex hook must use a different session and model. */
   candidate: CandidateIdentity;
   reviewer: CodexReviewer;
   recorder?: VerdictRecorder;
   reportDir?: string;
   policyRoot?: string;
+  /** `~/.paws` for the detached command worktree. */
   pawsHome?: string;
   progress?: CloseoutProgress;
   commandRunner?: CloseoutCommandPort;
@@ -232,7 +233,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   );
   const progress =
     early && input.progress ? withoutReviewPlan(input.progress, early.gaps) : input.progress;
-  let ran: SpecDecision;
+  let ran: DecisionDocument;
   try {
     ran = await run({
       checkoutExclusions: input.checkoutExclusions,
@@ -274,7 +275,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     return failure("invalid", exitOf(ran.decision), "decision gate is not beforePR", input.head);
   }
 
-  const first = toGateDecision(ran);
+  const first = withoutEmptyChangeReviews(ran);
   const unreadable = await loadReviewFindings(input, first, reviewFindings, reviewAttempts);
   if (unreadable) return unreadable;
   const reviewed = early?.gaps ?? [];
@@ -298,7 +299,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
         );
   if (filled) return filled;
 
-  let judged: SpecDecision;
+  let judged: DecisionDocument;
   try {
     judged = await decide({
       checkoutExclusions: input.checkoutExclusions,
@@ -340,7 +341,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   if (judged.gate !== CLOSEOUT_GATE) {
     return failure("invalid", exitOf(judged.decision), "decision gate is not beforePR", input.head);
   }
-  const judgedDecision = toGateDecision(judged);
+  const judgedDecision = withoutEmptyChangeReviews(judged);
   await publishReviews(input, judgedDecision, reviewFindings, reviewAttempts, metrics);
   return finish(judgedDecision, input.base, input.head, reviewFindings);
 }
@@ -408,7 +409,7 @@ async function decideRecorded(input: EvaluateInput): Promise<Evaluation> {
   if (!isSha(input.base) || !isSha(input.head)) {
     return failure("invalid", null, "base and head must be commit ids", input.head);
   }
-  let judged: SpecDecision;
+  let judged: DecisionDocument;
   try {
     judged = await decide({
       checkoutExclusions: input.checkoutExclusions,
@@ -433,7 +434,7 @@ async function decideRecorded(input: EvaluateInput): Promise<Evaluation> {
   if (judged.gate !== CLOSEOUT_GATE) {
     return failure("invalid", exitOf(judged.decision), "decision gate is not beforePR", input.head);
   }
-  const decision = toGateDecision(judged);
+  const decision = withoutEmptyChangeReviews(judged);
   const findings: ReviewFindings[] = [];
   const attempts = new Map<string, number>();
   const unreadable = await loadReviewFindings(input, decision, findings, attempts);
@@ -700,7 +701,7 @@ async function startParallelReviews(
   if (parallel.size === 0) return undefined;
   let before: DecisionDocument;
   try {
-    before = toGateDecision(
+    before = withoutEmptyChangeReviews(
       await decide({
         checkoutExclusions: input.checkoutExclusions,
         repo: decisionRepo(input),
@@ -716,7 +717,7 @@ async function startParallelReviews(
       }),
     );
   } catch (caughtError3) {
-    journalCaught(caughtError3, "run.startParallelReviews.toGateDecision", input.taskId);
+    journalCaught(caughtError3, "run.startParallelReviews.decide", input.taskId);
     return undefined;
   }
   const gaps = reviewGaps(before).filter(
@@ -756,7 +757,7 @@ function withoutReviewPlan(
 }
 
 /** origin/main could not be read for the policy because of a temporary git failure. */
-function throwIfPolicyFetchFailed(decision: SpecDecision): void {
+function throwIfPolicyFetchFailed(decision: DecisionDocument): void {
   const unreadable = decision.message;
   if (
     decision.decision === "blocked" &&
@@ -880,7 +881,7 @@ async function addReviewEvidence(
     metrics.set(item.id, { durationMs: Date.now() - started, tokens });
     if (!added.ok) {
       const detail = scrub(`${item.id}: ${added.message}`);
-      const refreshed = toGateDecision(
+      const refreshed = withoutEmptyChangeReviews(
         await decide({
           checkoutExclusions: input.checkoutExclusions,
           repo: decisionRepo(input),
@@ -1115,7 +1116,7 @@ const BLOCKING_STATES: readonly string[] = [
   "independence",
 ];
 
-function withoutEmptyChangeReviews(document: SpecDecision): SpecDecision {
+function withoutEmptyChangeReviews(document: DecisionDocument): DecisionDocument {
   if (document.base !== document.head || document.message !== undefined) return document;
   const items = document.items.map((item) =>
     item.kind === "review" && (item.state === "missing" || item.state === "stale")
@@ -1134,41 +1135,6 @@ function withoutEmptyChangeReviews(document: SpecDecision): SpecDecision {
       ? "rejected"
       : "accepted";
   return { ...document, decision, items };
-}
-
-function toGateDecision(spec: SpecDecision): DecisionDocument {
-  const document = withoutEmptyChangeReviews(spec);
-  const decision: DecisionDocument = {
-    specVersion: "0.1",
-    decision: document.decision,
-    gate: CLOSEOUT_GATE,
-    base: document.base,
-    head: document.head,
-    candidate: {
-      session: document.candidate.session,
-      model: document.candidate.model,
-      provider: document.candidate.provider,
-      ...(document.candidate.task !== undefined ? { task: document.candidate.task } : {}),
-    },
-    policy: {
-      path: document.policy.path,
-      digest: document.policy.digest,
-      absent: document.policy.absent,
-    },
-    items: document.items.map((item) => ({
-      id: item.id,
-      kind: item.kind,
-      state: item.state,
-      message: item.message,
-      ...(item.attempt !== undefined ? { attempt: item.attempt } : {}),
-    })),
-    warnings: document.warnings.map((warning) => ({
-      code: warning.code,
-      message: warning.message,
-    })),
-  };
-  if (document.message !== undefined) decision.message = document.message;
-  return decision;
 }
 
 function exitOf(name: DecisionDocument["decision"]): 0 | 1 | 3 {

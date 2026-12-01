@@ -4,32 +4,11 @@
  * `src/closeout-spec`. This module does not load the policy file.
  */
 
-export const CLOSEOUT_GATE = "beforePR" as const;
+import type { DecisionDocument, DecisionItem, Finding, Gate } from "../closeout-spec";
 
-export type CloseoutGateName = typeof CLOSEOUT_GATE;
+export type { CandidateIdentity, DecisionDocument, Finding } from "../closeout-spec";
 
-export type DecisionName = "accepted" | "rejected" | "blocked";
-
-export type ItemState =
-  | "passed"
-  | "failed"
-  | "missing"
-  | "stale"
-  | "unsupported"
-  | "independence"
-  | "untrusted"
-  | "invalid"
-  | "skipped"
-  | "exhausted";
-
-export type Severity = "P0" | "P1" | "P2" | "P3";
-
-export type Finding = {
-  severity: Severity;
-  location: string;
-  explanation: string;
-  evidence: string;
-};
+export const CLOSEOUT_GATE: Gate = "beforePR";
 
 /**
  * Findings of one review item. `preExisting` holds the findings whose
@@ -54,44 +33,10 @@ export type StoredReviewFinding = {
   status: "fixed" | "open";
 };
 
-export type CandidateIdentity = {
-  session: string;
-  model: string;
-  provider: string;
-};
-
 /** A runner-backed item's bare mirror and the candidate ref that names its head there. */
 export type CloseoutMirror = { path: string; ref: string; head?: () => Promise<string> };
 
-export type CloseoutItem = {
-  id: string;
-  kind: string;
-  state: ItemState;
-  message: string;
-  attempt?: number;
-};
-
-export type DecisionDocument = {
-  specVersion: "0.1";
-  decision: DecisionName;
-  gate: CloseoutGateName;
-  base: string;
-  head: string;
-  message?: string;
-  candidate: {
-    task?: string;
-    session: string;
-    model: string;
-    provider: string;
-  };
-  policy: {
-    path: string | null;
-    digest: string | null;
-    absent: boolean;
-  };
-  items: CloseoutItem[];
-  warnings: Array<{ code: string; message: string }>;
-};
+export type CloseoutItem = DecisionItem;
 
 /** How the gate finished. Only `accepted` may be published or merged. */
 export type GateOutcome = "accepted" | "exhausted" | "blocked" | "invalid" | "fix_failed";

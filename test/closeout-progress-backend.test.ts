@@ -4,13 +4,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type {
-  CloseoutProgress,
-  CloseoutProgressIdentity,
-  CloseoutProgressStep,
-} from "../src/closeout";
 import { evaluateCandidate, runCloseoutGate } from "../src/closeout";
-import { credentialSecrets } from "../src/closeout-spec";
+import {
+  credentialSecrets,
+  type CloseoutProgress,
+  type CloseoutProgressIdentity,
+  type CloseoutProgressStep,
+} from "../src/closeout-spec";
 import { scrubCommandEnv } from "../src/closeout-spec/run";
 import { isTransient } from "../src/core";
 import { createStreamScrubber } from "../src/closeout-spec/run/scrub";

@@ -5,11 +5,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { runCloseoutGate, type TurnPass } from "../src/closeout";
+import { runCloseoutGate } from "../src/closeout";
 import {
   createCloseoutSession,
   workspacePolicyFiles,
   type CloseoutSessionEvent,
+  type TurnPass,
 } from "../src/closeout-spec";
 import type { AgentCloseoutEvent } from "../src/db";
 import { turnPasses } from "../src/loop/turn-passes";

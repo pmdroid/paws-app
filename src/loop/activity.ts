@@ -1,7 +1,7 @@
 import { journalCaught } from "../journal";
 import type { AcpEvent, AcpEventOrigin } from "../acp";
 import type { ActionDetails, ActivityKind, ProgressUpdate, SessionPlanStep } from "../linear";
-import { scrubText } from "../closeout";
+import { scrubText } from "../closeout-spec";
 
 /**
  * Keepalive cadence. Linear marks an agent session stale after 30 minutes

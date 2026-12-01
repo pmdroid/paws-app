@@ -1,4 +1,4 @@
-import { credentialSecrets, scrubText } from "../closeout";
+import { credentialSecrets, scrubText } from "../closeout-spec";
 import type { PullCi, PullMergeable } from "../github";
 import { journalCaught } from "../journal";
 import { ciFixHandoff, type FailedCiCheck } from "../merge";

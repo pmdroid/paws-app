@@ -1,4 +1,4 @@
-import type { CloseoutProgress } from "../closeout";
+import type { CloseoutProgress } from "../closeout-spec";
 import { moveCloseoutOutput, removeEvidenceFile, type EvidenceStorage } from "../evidence";
 import { journalCaught } from "../journal";
 import {

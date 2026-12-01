@@ -1,4 +1,4 @@
-import type { CarriedPass, CiResult, RerunPolicy, TurnPass } from "../closeout";
+import type { CarriedPass, CiResult, RerunPolicy, TurnPass } from "../closeout-spec";
 import {
   getCandidateRiskSteps,
   getCloseoutProgressSteps,

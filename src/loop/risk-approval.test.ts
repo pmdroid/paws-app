@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { carriedMessage, fixChangedPaths, samePatch } from "../closeout";
+import { carriedMessage, fixChangedPaths, samePatch } from "../closeout-spec";
 import { JOB_KIND, riskCarryOverReason } from "../core";
 import {
   applyWorkItemEvent,
