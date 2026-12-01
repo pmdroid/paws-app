@@ -1568,7 +1568,7 @@ export async function executeRunnerCommand(
     enterPhase("mise");
     const installed = await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
-    const installFailure = installed.failure;
+    if (installed.failure !== undefined) throw new RuntimeInstallFailure(installed.failure);
     let reviewText = "";
     let agentLimits: AgentLimit[] = [];
     let tokens = 0;
@@ -1624,9 +1624,7 @@ export async function executeRunnerCommand(
       migrateOpenCodeDatabase(resolveOpencodeCommand().command, home, agentEnv),
     );
     const toolchainQuestion =
-      command.type === "run" && !installed.failure
-        ? missingToolchainQuestion(worktree, agentEnv.PATH ?? "")
-        : undefined;
+      command.type === "run" ? missingToolchainQuestion(worktree, agentEnv.PATH ?? "") : undefined;
     const given =
       repository || task || command.type === "helper"
         ? (options.inputs?.prompt ?? command.prompt)
@@ -2394,20 +2392,14 @@ export async function executeRunnerCommand(
     const interrupt = new AbortController();
     const watch = new AbortController();
     const handover =
-      runCommand &&
-      options.handover &&
-      installFailure === undefined &&
-      toolchainQuestion === undefined
+      runCommand && options.handover && toolchainQuestion === undefined
         ? watchHandover(interrupt, watch.signal)
         : undefined;
     const halt = new AbortController();
     let endTurn!: () => void;
     const turnDone = new Promise<void>((resolve) => (endTurn = resolve));
     const checkpoints =
-      runCommand &&
-      runCommand.checkpoint !== false &&
-      installFailure === undefined &&
-      toolchainQuestion === undefined
+      runCommand && runCommand.checkpoint !== false && toolchainQuestion === undefined
         ? watchCheckpoints(watch.signal, halt, turnDone)
         : undefined;
     const questionEndsTurn = runCommand?.questionEndsTurn === true;
@@ -2432,7 +2424,7 @@ export async function executeRunnerCommand(
             ]),
           }
         : agent;
-    if (runCommand?.livePreview && installFailure === undefined && toolchainQuestion === undefined)
+    if (runCommand?.livePreview && toolchainQuestion === undefined)
       preview = startLivePreview({
         preview: runCommand.livePreview,
         runner: runCommand.runnerId,
@@ -2489,19 +2481,9 @@ export async function executeRunnerCommand(
             authRequired: false,
             agentExited: false,
           }
-        : installFailure !== undefined
-          ? {
-              role: agent.role,
-              stopReason: "error",
-              errorMessage: installFailure,
-              cancelled: false,
-              timedOut: false,
-              authRequired: false,
-              agentExited: false,
-            }
-          : runCommand && options.followUp
-            ? await runWithFollowUps(current, options.followUp, runner).finally(endTurn)
-            : await runner(current).finally(endTurn);
+        : runCommand && options.followUp
+          ? await runWithFollowUps(current, options.followUp, runner).finally(endTurn)
+          : await runner(current).finally(endTurn);
     endTurn();
     turnFinished = true;
     waits.stop();
@@ -2603,7 +2585,6 @@ export async function executeRunnerCommand(
       throw new Error("Runner response exceeds size limit");
     if (
       ((run.stopReason === "error" && run.errorMessage) || run.timedOut) &&
-      !installFailure &&
       !(command.type === "review" && command.reviewCommand)
     ) {
       run.errorMessage = workerFailure(
@@ -2791,7 +2772,6 @@ export async function executeRunnerCommand(
     if (
       command.type === "run" &&
       !handedOver &&
-      installFailure === undefined &&
       run.agentExited &&
       !run.cancelled &&
       run.stopReason !== "cancelled" &&
@@ -2858,7 +2838,11 @@ export async function executeRunnerCommand(
     }
     return result;
   } catch (error) {
-    if ((!repository && !task) || failurePhase === "checkout" || failurePhase === "mise")
+    const installFailure = error instanceof RuntimeInstallFailure;
+    if (
+      !installFailure &&
+      ((!repository && !task) || failurePhase === "checkout" || failurePhase === "mise")
+    )
       throw error;
     const result: RunnerWorkerResult = {
       executionId: job.executionId,
@@ -2866,7 +2850,9 @@ export async function executeRunnerCommand(
       run: {
         role: command.type === "review" ? "reviewer" : "implementer",
         stopReason: "error",
-        errorMessage: workerFailure(failurePhase, error, undefined, agentKeys(home)),
+        errorMessage: installFailure
+          ? error.message
+          : workerFailure(failurePhase, error, undefined, agentKeys(home)),
         cancelled: false,
         timedOut: false,
         authRequired: false,
@@ -2922,6 +2908,8 @@ export async function executeRunnerCommand(
     closeSync(eventJournal);
   }
 }
+
+class RuntimeInstallFailure extends Error {}
 
 /**
  * Install the command's runtimes with mise before the agent starts. Returns the one line
