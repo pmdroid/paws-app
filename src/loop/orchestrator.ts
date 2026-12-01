@@ -117,7 +117,12 @@ import {
 } from "./runner-repository";
 import { acceptedResumeNeedsTurn, mergeAcceptedWork, settleRejectedPush } from "./accepted-work";
 import { restartForPushConflict } from "./push-conflict";
-import { attributionRejectionLines, attributionReturnHandoff } from "./attribution-return";
+import {
+  attributionRejectionLines,
+  attributionReturnHandoff,
+  identityRejectedCommits,
+  mainMergeHandoff,
+} from "./attribution-return";
 import { arrivalsPrompt, arrivalsThought, branchMovedHandoff } from "./branch-arrivals";
 import {
   NOTHING_TO_PUBLISH_OPTIONS,
@@ -4378,15 +4383,7 @@ export class Orchestrator {
         await this.askCloseoutHelp(item, undefined, summary);
         return;
       }
-      await this.fetchUpstreamMain(item).catch((caughtError) =>
-        journalCaught(
-          caughtError,
-          "orchestrator.runItem.fetchUpstreamMain",
-          live.itemId,
-          undefined,
-          this.options.journal,
-        ),
-      );
+      await this.refreshMain(item, "orchestrator.runItem.fetchUpstreamMain");
       const launched = this.launchAgent({
         role: "implementer",
         profile: profiles.implementer,
@@ -4497,7 +4494,9 @@ export class Orchestrator {
         return;
       if (executed.run.stopReason === "error" && isAgentServiceError(executed.run.errorMessage))
         throw new AgentServiceError(executed.run.errorMessage!);
-      const attribution = attributionReturnHandoff(executed.run.errorMessage, handoff);
+      const attribution =
+        attributionReturnHandoff(executed.run.errorMessage, handoff) ??
+        (await this.mergedMainHandoff(finished, executed.run.errorMessage, handoff));
       if (attribution !== null && finished.state === "running") {
         await restart(this.store, finished, {
           reason: "follow_up",
@@ -5155,6 +5154,32 @@ export class Orchestrator {
     }
   }
 
+  private refreshMain(item: WorkItemRecord, operation: string): Promise<string | null> {
+    return this.fetchUpstreamMain(item).catch((caughtError) => {
+      journalCaught(caughtError, operation, item.id, undefined, this.options.journal);
+      return null;
+    });
+  }
+
+  private async mergedMainHandoff(
+    item: WorkItemRecord,
+    errorMessage: string | undefined,
+    handoff: string | undefined,
+  ): Promise<string | null> {
+    const rejected = identityRejectedCommits(errorMessage, handoff);
+    if (rejected.length === 0 || this.storedCandidates()) return null;
+    if ((await this.refreshMain(item, "orchestrator.mergedMainHandoff.fetchUpstreamMain")) === null)
+      return null;
+    const { repo } = await this.itemHead(item);
+    const onMain: string[] = [];
+    for (const sha of rejected)
+      await git(["-C", repo, "merge-base", "--is-ancestor", sha, UPSTREAM_MAIN_REF]).then(
+        () => onMain.push(sha),
+        () => onMain.length,
+      );
+    return onMain.length > 0 ? mainMergeHandoff(onMain) : null;
+  }
+
   private async checkAttribution(
     item: WorkItemRecord,
     tree: string,
@@ -5162,11 +5187,13 @@ export class Orchestrator {
     head: string,
     policy: GitCommitPolicy | undefined,
   ): Promise<void> {
+    if (!policy) return;
     const repository = await this.repositoryForItem(item);
     const adopted =
       (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint?.adoptedPatchIds ??
       [];
-    if (policy && this.storedCandidates()) {
+    const main = await this.refreshMain(item, "orchestrator.checkAttribution.fetchUpstreamMain");
+    if (this.storedCandidates()) {
       if (!repository) throw new Error("Candidate repository is unavailable");
       const github = this.githubForRepository(repository);
       if (!github) throw new Error("Candidate GitHub access is unavailable");
@@ -5177,17 +5204,9 @@ export class Orchestrator {
         policy,
         await this.signalForItem(item.id),
         adopted,
+        main ?? undefined,
       );
-    } else if (policy) {
-      await this.fetchUpstreamMain(item).catch((caughtError) =>
-        journalCaught(
-          caughtError,
-          "orchestrator.checkAttribution.fetchUpstreamMain",
-          item.id,
-          undefined,
-          this.options.journal,
-        ),
-      );
+    } else
       await validateCandidateAttribution(
         tree,
         base,
@@ -5197,7 +5216,6 @@ export class Orchestrator {
         await this.signalForItem(item.id),
         adopted,
       );
-    }
   }
 
   private async verifyCandidate(

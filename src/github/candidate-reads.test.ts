@@ -91,6 +91,28 @@ test("API attribution skips adopted commits by patch-id, even after a rebase mov
   await rejected([range(identity, person)], []);
 });
 
+test("API attribution skips commits on trusted main, and checks them when main can't be read", async () => {
+  const person = { name: "Pascal", email: "434505+pmdroid@users.noreply.github.com" };
+  const commits = [person, identity].map((author, index) => ({
+    sha: [before, after][index],
+    commit: { author, committer: author, message: "Work" },
+  }));
+  const range = { status: "ahead", total_commits: 2, commits };
+  const main = "d".repeat(40);
+  const validate = (mainPage: unknown) =>
+    validateGitHubCandidateAttribution(
+      fixture([range, mainPage]).repository,
+      base,
+      after,
+      policy,
+      undefined,
+      [],
+      main,
+    );
+  await validate({ commits: [{ sha: before }] });
+  await expect(validate(null)).rejects.toThrow("attribution rejected");
+});
+
 test("API attribution fails closed on incomplete commit pagination", async () => {
   const fake = fixture([{ status: "ahead", total_commits: 1, commits: [] }]);
   await expect(

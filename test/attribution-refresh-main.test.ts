@@ -3,14 +3,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { git, worktreePath } from "../src/acp";
-import { FakeClock, type GitCommitPolicy } from "../src/core";
+import { FakeClock, IDENTITY_REJECTION, type GitCommitPolicy } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
   bindWorkItemRepository,
   getWorkItem,
   insertQueuedItem,
-  type WorkItemRecord,
 } from "../src/db";
 import { createFakeGitHub, type GitHubClient } from "../src/github";
 import { createFakeTracker } from "../src/linear";
@@ -93,22 +92,19 @@ async function fixture(client?: GitHubClient) {
   await run(["checkout", "-q", "paws/item"]);
   await run(["merge", "-q", "--no-ff", "-m", "Merge main", "main"]);
   const head = await run(["rev-parse", "HEAD"]);
+  const internal = orchestrator as unknown as Record<string, (...args: unknown[]) => unknown>;
   const check = (candidate: string) =>
-    (
-      orchestrator as unknown as {
-        checkAttribution(
-          item: WorkItemRecord,
-          tree: string,
-          base: string,
-          head: string,
-          policy: GitCommitPolicy,
-        ): Promise<void>;
-      }
-    ).checkAttribution(item, tree, base, candidate, policy);
-  return { run, commit, main, head, check };
+    internal.checkAttribution!(item, tree, base, candidate, policy) as Promise<void>;
+  const returned = (sha: string, handoff?: string) =>
+    internal.mergedMainHandoff!(
+      item,
+      `${IDENTITY_REJECTION} Rejected commit=${sha.slice(0, 12)} author=Pascal <${person.email}> committer=Pascal <${person.email}> failed=author,committer.`,
+      handoff,
+    ) as Promise<string | null>;
+  return { run, commit, main, head, check, returned };
 }
 
-test("a candidate that merged main newer than the stored snapshot passes once main is refreshed", async () => {
+test("a candidate that merged main newer than the stored snapshot passes once main is refreshed, and a non-bot commit off main is rejected", async () => {
   const f = await fixture();
   await f.check(f.head);
   expect(await f.run(["rev-parse", "refs/paws/upstream-main"])).toBe(f.main);
@@ -116,20 +112,16 @@ test("a candidate that merged main newer than the stored snapshot passes once ma
   await expect(f.check(late)).rejects.toThrow("attribution rejected");
 });
 
-test("a person's commit that isn't on GitHub's main is still rejected after the refresh", async () => {
-  const f = await fixture();
-  await f.run(["checkout", "-q", "-b", "local-main", f.main]);
-  const unpushed = await f.commit("unpushed.txt", person);
-  await f.run(["checkout", "-q", "paws/item"]);
-  await f.run(["merge", "-q", "--no-ff", "-m", "Merge local main", unpushed]);
-  await expect(f.check(await f.run(["rev-parse", "HEAD"]))).rejects.toThrow("attribution rejected");
+test("a failed refresh still rejects a candidate holding main commits past the stored snapshot", async () => {
+  const f = await fixture({ request: () => Promise.reject(new Error("GitHub is unavailable")) });
+  await expect(f.check(f.head)).rejects.toThrow("attribution rejected");
 });
 
-test("a failed refresh still rejects a candidate holding main commits past the stored snapshot", async () => {
-  const f = await fixture({
-    request: async () => {
-      throw new Error("GitHub is unavailable");
-    },
-  });
-  await expect(f.check(f.head)).rejects.toThrow("attribution rejected");
+test("a runner rejection of a commit main gained during the turn returns the turn once", async () => {
+  const f = await fixture();
+  const handoff = (await f.returned(f.main))!;
+  expect(handoff).toContain(`${f.main.slice(0, 12)} is on main now`);
+  expect(await f.returned(f.main, handoff)).toBeNull();
+  await f.run(["checkout", "-q", "-b", "local-main", f.main]);
+  expect(await f.returned(await f.commit("unpushed.txt", person))).toBeNull();
 });

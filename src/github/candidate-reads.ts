@@ -19,6 +19,7 @@ export async function validateGitHubCandidateAttribution(
   policy: GitCommitPolicy,
   signal?: AbortSignal,
   adoptedPatchIds: readonly string[] = [],
+  main?: string,
 ): Promise<void> {
   policyCoauthors(policy);
   const adopted = new Set(adoptedPatchIds);
@@ -35,6 +36,18 @@ export async function validateGitHubCandidateAttribution(
   const total = comparison.total_commits;
   if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0)
     throw new Error("GitHub returned no candidate commit count");
+  const onMain = new Set<string>();
+  if (main && /^[a-f0-9]{40}$/.test(main) && main !== base)
+    await (async () => {
+      for (let number = 1; ; number++) {
+        const page = await get(`/compare/${base}...${main}?per_page=100&page=${number}`);
+        const shas = (Array.isArray(page.commits) ? page.commits : [])
+          .map((entry: { sha?: unknown }) => entry.sha)
+          .filter((sha: unknown): sha is string => typeof sha === "string");
+        shas.forEach((sha: string) => onMain.add(sha));
+        if (shas.length < 100) return;
+      }
+    })().catch(() => onMain.clear());
   let validated = 0;
   const check = commitAttributionCheck(policy);
   let page = comparison;
@@ -44,6 +57,7 @@ export async function validateGitHubCandidateAttribution(
       throw new Error("GitHub returned an incomplete candidate range");
     for (const entry of page.commits) {
       validated++;
+      if (typeof entry.sha === "string" && onMain.has(entry.sha)) continue;
       if (
         adopted.size > 0 &&
         typeof entry.sha === "string" &&
