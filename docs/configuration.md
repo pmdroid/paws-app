@@ -159,7 +159,3 @@ Settings › Telemetry exports metrics, alerts, item events and traces over OTLP
 - **Datadog**: choose your site and enter an API key; Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).
 - **Honeycomb**: choose US or EU and enter an API key ([Honeycomb OpenTelemetry](https://docs.honeycomb.io/send-data/opentelemetry/)).
 - **New Relic**: choose US or EU and enter a license key ([New Relic OTLP](https://docs.newrelic.com/docs/opentelemetry/best-practices/opentelemetry-otlp/)).
-
-### Linear comments
-
-People's issue comments reach Paws. `agents` under `[linear_comments]` lists the Linear app user IDs of external Linear agents whose issue comments also reach Paws; the dashboard has no control for it.

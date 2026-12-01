@@ -14,7 +14,6 @@ export const SETTINGS_SECTIONS = [
   "vm_sizes",
   "issue_vm",
   "brief",
-  "linear_comments",
   "time_limits",
   "skills",
   "checkout",
@@ -140,7 +139,7 @@ export async function updateSettingSections(
 
 export function knownConfigSection(section: string): boolean {
   return (
-    /^(github_access|merge|queue|findings|agents|member_vm|vm_sizes|issue_vm|brief|linear_comments|time_limits|skills|splits)$/.test(
+    /^(github_access|merge|queue|findings|agents|member_vm|vm_sizes|issue_vm|brief|time_limits|skills|splits)$/.test(
       section,
     ) ||
     /^vm_sizes\.(exe-dev|boat|instabox)$/.test(section) ||

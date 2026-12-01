@@ -1,12 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window, type HTMLInputElement, type HTMLButtonElement } from "happy-dom";
 import { mountRepositorySettings } from "./repository-settings";
-import {
-  isWorkspacePage,
-  renderSettingsPage,
-  searchSettings,
-  setSettingsAdmin,
-} from "./settings-pages";
+import { isWorkspacePage, renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
 
@@ -125,12 +120,10 @@ test("repository settings show server validation errors and preserve the draft",
   );
   expect(window.document.querySelector("input")?.getAttribute("name")).toBeTruthy();
 });
-test("settings have no Linear page and no Comment agents section", async () => {
+test("settings have no Linear page", async () => {
   await mount("repositories");
-  expect(window.document.body.textContent).not.toContain("Comment agents");
   expect(calls.some((call) => call.path.endsWith("/linear-comments"))).toBe(false);
   expect(isWorkspacePage("linear")).toBe(false);
-  expect(searchSettings("Comment agents")).toEqual([]);
 });
 function edit(index: number) {
   window.document.querySelector<HTMLButtonElement>(`[data-description-edit="${index}"]`)!.click();
