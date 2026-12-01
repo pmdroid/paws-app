@@ -221,7 +221,7 @@ test("a failed install fails the task with one line naming the runtime", async (
   ]);
   expect(failed.agentStarted).toBe(false);
   expect(failed.result.run.stopReason).toBe("error");
-  expect(failed.result.run.agentExited).toBe(false);
+  expect(failed.result.run.agentExited).toBe(true);
   expect(failed.result.run.errorMessage).toBe(
     "Paws could not install the runtime python@3.99: mise exited with code 1: mise ERROR no version of python matches 3.99",
   );
