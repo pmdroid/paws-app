@@ -65,7 +65,7 @@ import {
   repositoryKey,
   syncSteps,
 } from "../db";
-import { blockingIssuesSteps, readyItemsSteps } from "../intake";
+import { blockingIssuesSteps, readyItemsSteps, startupProbeLive } from "../intake";
 import { createAdmission, type Admission as StartAdmission, type ItemAdmission } from "./admission";
 import {
   itemWaitsSteps,
@@ -629,7 +629,9 @@ async function admit(
     const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));
     for (const entry of starts) {
       const pause = pauses.get(`${entry.item.owner}/${entry.item.repo}`.toLowerCase());
-      if (!pause || !entry.start.ok || now >= pause.probeAt) continue;
+      if (!pause?.line || !entry.start.ok || pause.probeItemId === entry.item.id) continue;
+      const probing = startupProbeLive(pause.probeItemId ? byId.get(pause.probeItemId) : null);
+      if (!probing && now >= pause.probeAt) continue;
       entry.start = { ok: false, held: "paused" };
       entry.pause = pause.line;
     }

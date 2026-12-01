@@ -1,5 +1,5 @@
 {
-  "id": "1782f14e-77db-4471-b2a7-470b76030ac2",
+  "id": "e2ad06e2-6165-4cc6-8984-db2e2cba7456",
   "prevId": "ce07393c-7f1d-4f6c-9fd3-5dd0b1245f5a",
   "version": "7",
   "dialect": "postgresql",
@@ -8393,48 +8393,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.startup_failure": {
-      "name": "startup_failure",
-      "schema": "",
-      "columns": {
-        "repository": {
-          "name": "repository",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "signature": {
-          "name": "signature",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "item_id": {
-          "name": "item_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "at": {
-          "name": "at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "startup_failure_repository_signature_item_id_pk": {
-          "name": "startup_failure_repository_signature_item_id_pk",
-          "columns": ["repository", "signature", "item_id"]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.startup_pause": {
       "name": "startup_pause",
       "schema": "",
@@ -8445,23 +8403,37 @@
           "primaryKey": true,
           "notNull": true
         },
+        "failures": {
+          "name": "failures",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "line": {
           "name": "line",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "since": {
           "name": "since",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "probe_at": {
           "name": "probe_at",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": 0
+        },
+        "probe_item_id": {
+          "name": "probe_item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},

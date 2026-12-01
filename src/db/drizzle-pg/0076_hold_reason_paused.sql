@@ -1,16 +1,10 @@
-CREATE TABLE "startup_failure" (
-	"repository" text NOT NULL,
-	"signature" text NOT NULL,
-	"item_id" text NOT NULL,
-	"at" bigint NOT NULL,
-	CONSTRAINT "startup_failure_repository_signature_item_id_pk" PRIMARY KEY("repository","signature","item_id")
-);
---> statement-breakpoint
 CREATE TABLE "startup_pause" (
 	"repository" text PRIMARY KEY NOT NULL,
-	"line" text NOT NULL,
-	"since" bigint NOT NULL,
-	"probe_at" bigint NOT NULL
+	"failures" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"line" text,
+	"since" bigint,
+	"probe_at" bigint DEFAULT 0 NOT NULL,
+	"probe_item_id" text
 );
 --> statement-breakpoint
 ALTER TABLE "item_hold" DROP CONSTRAINT "item_hold_check_1";--> statement-breakpoint

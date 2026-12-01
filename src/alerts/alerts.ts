@@ -8,7 +8,7 @@ import {
   mergedPathsSinceSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
-  pausedRepositoriesSteps,
+  listStartupPausesSteps,
   pinnedRunnerBacklogsSteps,
   quotaExhaustionFactsSteps,
   type AlertJobRow,
@@ -20,7 +20,7 @@ import {
   type MergedPaths,
   type MetricMinuteRow,
   type OrphanedBlockerRow,
-  type PausedRepository,
+  type StartupPause,
   type PinnedRunnerBacklog,
   type QuotaExhaustionFacts,
 } from "../db";
@@ -260,20 +260,14 @@ function runnerPinnedBacklog(rows: readonly PinnedRunnerBacklog[], now: number):
     }));
 }
 
-export function startupPauses(rows: readonly PausedRepository[]): Alert[] {
-  return rows.map((row) => {
-    const waiting = row.identifiers.length;
-    const more = waiting - 5;
-    const listed = `${row.identifiers.slice(0, 5).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
-    return {
-      id: `startup_pause:${row.repository.toLowerCase()}`,
-      severity: "critical",
-      title: `Paws paused new starts in ${row.repository}${waiting ? `; ${listed} ${waiting === 1 ? "waits" : "wait"}` : ""}`,
-      detail: row.line,
-      since: row.since,
-      ...(waiting ? { count: waiting } : {}),
-    };
-  });
+function startupPauses(rows: readonly StartupPause[]): Alert[] {
+  return rows.map((row) => ({
+    id: `startup_pause:${row.repository}`,
+    severity: "critical",
+    title: `Paws paused new starts in ${row.repository}`,
+    detail: row.line ?? "",
+    since: row.since ?? 0,
+  }));
 }
 
 function utcWhen(at: number): string {
@@ -510,7 +504,7 @@ export async function readAlerts(
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
-  const paused = await db.run((q) => pausedRepositoriesSteps(q));
+  const paused = await db.run((q) => listStartupPausesSteps(q));
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );

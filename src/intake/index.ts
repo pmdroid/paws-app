@@ -46,5 +46,6 @@ export {
   startupFailedSteps,
   startupPauseLine,
   startupPausedSteps,
+  startupProbeLive,
   startupProbeStartedSteps,
 } from "./startup-pause";

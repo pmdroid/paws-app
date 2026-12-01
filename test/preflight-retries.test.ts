@@ -22,7 +22,7 @@ import {
   listOutbox,
   listStartupPausesSteps,
   listWorkItems,
-  recordStartupFailureSteps,
+  lockStartupPauseSteps,
   saveStartupPauseSteps,
   type Db,
   type StartupPause,
@@ -143,16 +143,13 @@ test("a third item's startup failure in a repository pauses it", async () => {
   const result = await runPreflight({
     startup: {},
     times: Infinity,
-    pause: (db) =>
-      db.transaction(function* (q) {
-        for (const itemId of ["x1", "x2"]) {
-          const failure = { repository: "acme/widgets", itemId, at: Date.now(), since: 0 };
-          yield* recordStartupFailureSteps(q, {
-            ...failure,
-            signature: normalizeFailure(INSTALL_FAILED),
-          });
-        }
-      }),
+    pause: seeded({
+      failures: ["x1", "x2"].map((itemId) => ({
+        itemId,
+        signature: normalizeFailure(INSTALL_FAILED),
+        at: Date.now(),
+      })),
+    }),
     until: async (db) => (await db.run((q) => listStartupPausesSteps(q))).length > 0,
   });
   expect(result.retries, result.detail).toEqual([1]);
@@ -161,16 +158,16 @@ test("a third item's startup failure in a repository pauses it", async () => {
   ]);
 }, 90_000);
 
-function paused(probeAt: number) {
+function seeded(row: Partial<StartupPause>) {
   return (db: Db) =>
-    db.transaction((q) =>
-      saveStartupPauseSteps(q, {
-        repository: "acme/widgets",
-        line: startupPauseLine(INSTALL_FAILED),
-        since: 0,
-        probeAt,
-      }),
-    );
+    db.transaction(function* (q) {
+      const pause = yield* lockStartupPauseSteps(q, "acme/widgets");
+      yield* saveStartupPauseSteps(q, { ...pause, ...row });
+    });
+}
+
+function paused(probeAt: number) {
+  return seeded({ line: startupPauseLine(INSTALL_FAILED), since: 0, probeAt });
 }
 
 test("a start in a paused repository goes back to the queue with the paused hold", async () => {

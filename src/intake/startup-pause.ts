@@ -1,10 +1,10 @@
 import { normalizeFailure } from "../core";
 import {
-  claimStartupProbeSteps,
   deleteStartupPausesSteps,
   getWorkItemRepositorySteps,
-  listStartupPausesSteps,
-  recordStartupFailureSteps,
+  getWorkItemSteps,
+  lockActiveStartupPauseSteps,
+  lockStartupPauseSteps,
   saveStartupPauseSteps,
   type Q,
   type Steps,
@@ -29,45 +29,74 @@ function* repositoryOf(q: Q, itemId: string): Steps<string | null> {
   return bound ? `${bound.owner}/${bound.repo}`.toLowerCase() : null;
 }
 
+export function startupProbeLive(
+  item: { state: string; cancelRequested: number | boolean } | null | undefined,
+): boolean {
+  return (
+    !!item && (item.state === "running" || item.state === "recovering") && !item.cancelRequested
+  );
+}
+
 export function* startupFailedSteps(
   q: Q,
   input: { itemId: string; message: string; at: number },
 ): Steps<void> {
   const repository = yield* repositoryOf(q, input.itemId);
   if (repository === null) return;
-  if ((yield* listStartupPausesSteps(q)).some((pause) => pause.repository === repository)) return;
+  const pause = yield* lockStartupPauseSteps(q, repository);
+  if (pause.line !== null) {
+    if (pause.probeItemId === input.itemId)
+      yield* saveStartupPauseSteps(q, {
+        ...pause,
+        probeItemId: null,
+        probeAt: input.at + STARTUP_PROBE_EVERY_MS,
+      });
+    return;
+  }
   const signature = normalizeFailure(input.message);
-  const items = yield* recordStartupFailureSteps(q, {
-    repository,
-    signature,
-    itemId: input.itemId,
-    at: input.at,
-    since: input.at - STARTUP_PAUSE_WINDOW_MS,
-  });
-  if (items < STARTUP_PAUSE_ITEMS) return;
-  yield* deleteStartupPausesSteps(q, repository);
+  const failures = [
+    ...pause.failures.filter(
+      (failure) =>
+        input.at - failure.at < STARTUP_PAUSE_WINDOW_MS &&
+        (failure.itemId !== input.itemId || failure.signature !== signature),
+    ),
+    { itemId: input.itemId, signature, at: input.at },
+  ];
+  const items = new Set(failures.filter((f) => f.signature === signature).map((f) => f.itemId));
+  if (items.size < STARTUP_PAUSE_ITEMS)
+    return yield* saveStartupPauseSteps(q, { ...pause, failures });
   yield* saveStartupPauseSteps(q, {
     repository,
+    failures: [],
     line: startupPauseLine(shown(input.message)),
     since: input.at,
     probeAt: input.at + STARTUP_PROBE_EVERY_MS,
+    probeItemId: null,
   });
-  journal(`startup pause ${repository}: ${items} items failed to start with "${signature}"`);
+  journal(`startup pause ${repository}: ${items.size} items failed to start with "${signature}"`);
 }
 
 export function* startupPausedSteps(q: Q, itemId: string, now: number): Steps<string | null> {
   const repository = yield* repositoryOf(q, itemId);
-  if (repository === null) return null;
-  const next = now + STARTUP_PROBE_EVERY_MS;
-  return (yield* claimStartupProbeSteps(q, { repository, now, next }))?.line ?? null;
+  const pause = repository === null ? null : yield* lockActiveStartupPauseSteps(q, repository);
+  if (!pause || pause.probeItemId === itemId) return null;
+  const probe = pause.probeItemId === null ? null : yield* getWorkItemSteps(q, pause.probeItemId);
+  if (startupProbeLive(probe) || now < pause.probeAt) return pause.line;
+  yield* saveStartupPauseSteps(q, {
+    ...pause,
+    probeItemId: itemId,
+    probeAt: now + STARTUP_PROBE_EVERY_MS,
+  });
+  return null;
 }
 
 export function* startupProbeStartedSteps(q: Q, itemId: string): Steps<void> {
-  const repository = yield* repositoryOf(q, itemId);
-  if (repository !== null) yield* liftStartupPausesSteps(q, repository, `${itemId} started`);
+  for (const lifted of yield* deleteStartupPausesSteps(q, { probeItemId: itemId }))
+    journal(`startup pause ${lifted} lifted: probe ${itemId} started`);
 }
 
 export function* liftStartupPausesSteps(q: Q, repository: string | null, why: string): Steps<void> {
-  for (const lifted of yield* deleteStartupPausesSteps(q, repository?.toLowerCase()))
+  const where = repository === null ? {} : { repository: repository.toLowerCase() };
+  for (const lifted of yield* deleteStartupPausesSteps(q, where))
     journal(`startup pause ${lifted} lifted: ${why}`);
 }
