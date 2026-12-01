@@ -434,7 +434,7 @@ test("publication fetches main and leaves its commits out of attribution, and fa
   const f = fixture();
   const policy: GitCommitPolicy = { bot, credit: null };
   const identity = commitIdentityEnv(appBotCommitIdentity(bot)) as Record<string, string>;
-  const publish = async (target: string, build: () => void, fetchMain = true) => {
+  const publish = async (target: string, build: () => void, fetchMain = true, onMain = false) => {
     const repositories = createRunnerRepositories({
       root: join(f.root, `cache-${target}`),
       home: f.root,
@@ -462,7 +462,7 @@ test("publication fetches main and leaves its commits out of attribution, and fa
       commitPolicy: policy,
     } as Extract<RunnerCommand, { type: "run" }>;
     await repositories.prepare(run);
-    git(["checkout", "-q", "-B", target, f.base], f.source);
+    git(["checkout", "-q", "-B", target, onMain ? f.command.main : f.base], f.source);
     writeFileSync(join(f.source, `${target}.txt`), "work\n");
     git(["add", "."], f.source);
     git(["commit", "-q", "-m", "Agent work"], f.source, undefined, identity);
@@ -470,7 +470,12 @@ test("publication fetches main and leaves its commits out of attribution, and fa
     const sha = git(["rev-parse", "HEAD"], f.source);
     const path = join(f.root, `${target}.bundle`);
     git(["bundle", "create", "-q", path, "HEAD"], f.source);
-    return repositories.publish(run, { bundle: readFileSync(path), sha, branch: `paws/${target}` });
+    return repositories.publish(run, {
+      bundle: readFileSync(path),
+      sha,
+      branch: onMain ? branch : `paws/${target}`,
+      ...(onMain ? { rebase: true } : {}),
+    });
   };
   const mergeMain = () =>
     git(
@@ -483,6 +488,9 @@ test("publication fetches main and leaves its commits out of attribution, and fa
     git(["rev-parse", "refs/heads/paws/merged"], f.origin),
   );
   await expect(publish("offline", mergeMain, false)).rejects.toThrow("attribution rejected");
+  const replayed = await publish("rebased", () => {}, true, true);
+  expect(git(["rev-parse", `${replayed}^`], f.origin)).toBe(f.command.head);
+  expect(git(["show", `${replayed}:main.txt`], f.origin)).toBe("base");
   await expect(
     publish("person", () => {
       writeFileSync(join(f.source, "person.txt"), "person\n");

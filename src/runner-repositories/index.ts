@@ -674,17 +674,10 @@ export function createRunnerRepositories(options: {
           );
           if (command.commitPolicy) {
             const main = await freshMain(command, mirror, signal);
+            if (main) excluded.push(`^${main}`);
             const commits = (
               await invoke(
-                [
-                  "--git-dir",
-                  mirror,
-                  "--no-replace-objects",
-                  "rev-list",
-                  sha,
-                  ...excluded,
-                  ...(main ? [`^${main}`] : []),
-                ],
+                ["--git-dir", mirror, "--no-replace-objects", "rev-list", sha, ...excluded],
                 signal,
               )
             )
