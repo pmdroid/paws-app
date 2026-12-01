@@ -3997,11 +3997,10 @@ export class Orchestrator {
       }).then((posted) => (posted ? this.flush() : undefined));
     }, KEEPALIVE_MS);
     keepAlive.unref?.();
-    let starting = false;
+    let starting = true;
     let toolCalled = false;
     try {
       await this.taskAccess()?.assert(item, controller.signal, { allowTerminalIssue: true });
-      starting = true;
       const promptRunner = await this.prepareConversation(item);
       let repositoryContext = "";
       if (await this.store.run((q) => taskRequiresRepositorySteps(q, item.id))) {
@@ -4283,7 +4282,7 @@ export class Orchestrator {
     );
     let deferred = false;
     let capacityWaiting = false;
-    let starting = false;
+    let starting = true;
     let toolCalled = false;
 
     try {
@@ -4325,7 +4324,6 @@ export class Orchestrator {
       if (working !== undefined) await this.startPost(working);
       if (!this.taskAccess())
         await this.store.transaction((q) => this.postStatusSteps(q, item, "started"));
-      starting = true;
       const promptRunner = await this.prepareConversation(item);
       await this.hydrateLinearContext(item.sessionKey, controller.signal);
       const checkout = await this.runCheckout(item);
