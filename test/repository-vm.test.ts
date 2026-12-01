@@ -122,6 +122,27 @@ describe("readRepositoryVm", () => {
     );
   });
 
+  test("a given remote reader reads origin main even when a local mirror is present", async () => {
+    const upstream = repository();
+    writeFileSync(join(upstream, ".agents/vm.yaml"), 'specVersion: "1"\npackages: [local]\n');
+    git(upstream, "add", ".");
+    git(upstream, "commit", "-qm", "main");
+    const mirror = join(upstream, "mirror.git");
+    git(upstream, "clone", "-q", "--bare", upstream, mirror);
+    const remote = createFakeGitReader({ ".agents/vm.yaml": fixture("valid.yaml") });
+    const fallback = createFakeGitReader({ ".agents/vm.yaml": 'specVersion: "1"\n' });
+    useGitReader(fallback);
+    try {
+      expect(await readMirrorRepositoryVm(mirror, remote)).toEqual(
+        parseRepositoryVm(fixture("valid.yaml")),
+      );
+    } finally {
+      useGitReader(null);
+    }
+    expect(remote.calls.slice(0, 2)).toEqual([`fetch ${mirror}`, `ls-remote ${mirror}`]);
+    expect(fallback.calls).toEqual([]);
+  });
+
   test("a missing mirror is read from GitHub, and mirrors off read main fresh", async () => {
     const missing = join(repository(), "missing");
     const remote = createFakeGitReader({ ".agents/vm.yaml": fixture("valid.yaml") });

@@ -349,9 +349,9 @@ export async function trustedMainFile(
   path: string,
   remote?: GitReader,
 ): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
-  const cloned = statSync(repo, { throwIfNoEntry: false })?.isDirectory() === true;
-  const reader = gitReader !== mirrorReader || cloned ? gitReader : remote;
-  if (!reader) return { ok: false, message: `${repo} is not cloned` };
+  const reader = remote ?? gitReader;
+  if (reader === mirrorReader && !statSync(repo, { throwIfNoEntry: false })?.isDirectory())
+    return { ok: false, message: `${repo} is not cloned` };
   const input = { repo, git: reader };
   const main = await confirmedOriginMain(input);
   if (!main.ok) return main;
