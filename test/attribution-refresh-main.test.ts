@@ -127,36 +127,9 @@ test("a runner rejection of a commit main gained during the turn returns the tur
   expect(await f.returned(await f.commit("unpushed.txt", person))).toBeNull();
 });
 
-test("a stored candidate checks against the saved main when the refresh fails", async () => {
+async function storedFixture(client: GitHubClient) {
   const { db, close } = await tempStore();
   cleanups.push(close);
-  const base = "a".repeat(40);
-  const onMain = "b".repeat(40);
-  const work = "c".repeat(40);
-  const main = "d".repeat(40);
-  const commit = (sha: string, who: typeof bot) => ({
-    sha,
-    commit: { author: who, committer: who, message: "Work" },
-  });
-  const paths: string[] = [];
-  const client: GitHubClient = {
-    async request(input) {
-      paths.push(input.path);
-      if (input.path.endsWith("/git/ref/heads/main")) return { status: 502, body: null };
-      if (input.path.includes(`/compare/${base}...${work}`))
-        return {
-          status: 200,
-          body: {
-            status: "ahead",
-            total_commits: 2,
-            commits: [commit(onMain, person), commit(work, bot)],
-          },
-        };
-      if (input.path.includes(`/compare/${base}...${main}`))
-        return { status: 200, body: { commits: [{ sha: onMain }] } };
-      return { status: 404, body: null };
-    },
-  };
   const clock = new FakeClock(1_000);
   const repository = {
     owner: "pmdroid",
@@ -187,11 +160,78 @@ test("a stored candidate checks against the saved main when the refresh fails", 
   cleanups.push(() => orchestrator.shutdown());
   await insertQueuedItem(db, { id: "item", now: 1_000 });
   await bindWorkItemRepository(db, "item", repository);
+  const internal = orchestrator as unknown as Record<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >;
+  return { db, internal };
+}
+
+test("a stored candidate checks against the saved main when the refresh fails", async () => {
+  const base = "a".repeat(40);
+  const onMain = "b".repeat(40);
+  const work = "c".repeat(40);
+  const main = "d".repeat(40);
+  const commit = (sha: string, who: typeof bot) => ({
+    sha,
+    commit: { author: who, committer: who, message: "Work" },
+  });
+  const paths: string[] = [];
+  const client: GitHubClient = {
+    async request(input) {
+      paths.push(input.path);
+      if (input.path.endsWith("/git/ref/heads/main")) return { status: 502, body: null };
+      if (input.path.includes(`/compare/${base}...${work}`))
+        return {
+          status: 200,
+          body: {
+            status: "ahead",
+            total_commits: 2,
+            commits: [commit(onMain, person), commit(work, bot)],
+          },
+        };
+      if (input.path.includes(`/compare/${base}...${main}`))
+        return { status: 200, body: { commits: [{ sha: onMain }] } };
+      return { status: 404, body: null };
+    },
+  };
+  const { db, internal } = await storedFixture(client);
   const check = async () =>
-    (orchestrator as unknown as Record<string, (...args: unknown[]) => Promise<void>>)
-      .checkAttribution!((await getWorkItem(db, "item"))!, "", base, work, policy);
+    internal.checkAttribution!((await getWorkItem(db, "item"))!, "", base, work, policy);
   await expect(check()).rejects.toThrow("attribution rejected");
   await saveCheckpoint(db, "item", { phase: "running", checkpointMain: { sha: work, main } });
   await check();
   expect(paths.filter((p) => p.endsWith("/git/ref/heads/main"))).toHaveLength(2);
+});
+
+test("a stored candidate's runner rejection of a commit on GitHub's main returns the turn once", async () => {
+  const main = "d".repeat(40);
+  let mainRead = true;
+  const client: GitHubClient = {
+    async request(input) {
+      if (input.path.endsWith("/git/ref/heads/main"))
+        return mainRead
+          ? { status: 200, body: { object: { sha: main, type: "commit" } } }
+          : { status: 502, body: null };
+      if (input.path.endsWith(`/compare/${"b".repeat(12)}...${main}`))
+        return { status: 200, body: { status: "ahead", commits: [{ sha: main }] } };
+      if (input.path.endsWith(`/compare/${"e".repeat(12)}...${main}`))
+        return { status: 200, body: { status: "diverged", commits: [{ sha: main }] } };
+      return { status: 404, body: null };
+    },
+  };
+  const { db, internal } = await storedFixture(client);
+  const item = (await getWorkItem(db, "item"))!;
+  const returned = (sha: string, handoff?: string) =>
+    internal.mergedMainHandoff!(
+      item,
+      `${IDENTITY_REJECTION} Rejected commit=${sha.slice(0, 12)} author=Pascal <${person.email}> committer=Pascal <${person.email}> failed=author,committer.`,
+      handoff,
+    ) as Promise<string | null>;
+  const handoff = (await returned("b".repeat(40)))!;
+  expect(handoff).toContain(`${"b".repeat(12)} is on main now`);
+  expect(await returned("b".repeat(40), handoff)).toBeNull();
+  expect(await returned("e".repeat(40))).toBeNull();
+  mainRead = false;
+  expect(await returned("b".repeat(40))).toBeNull();
 });

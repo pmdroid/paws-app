@@ -5168,16 +5168,34 @@ export class Orchestrator {
     handoff: string | undefined,
   ): Promise<string | null> {
     const rejected = identityRejectedCommits(errorMessage, handoff);
-    if (rejected.length === 0 || this.storedCandidates()) return null;
-    if ((await this.refreshMain(item, "orchestrator.mergedMainHandoff.fetchUpstreamMain")) === null)
-      return null;
-    const { repo } = await this.itemHead(item);
+    if (rejected.length === 0) return null;
+    const main = await this.refreshMain(item, "orchestrator.mergedMainHandoff.fetchUpstreamMain");
+    if (main === null) return null;
     const onMain: string[] = [];
-    for (const sha of rejected)
-      await git(["-C", repo, "merge-base", "--is-ancestor", sha, UPSTREAM_MAIN_REF]).then(
-        () => onMain.push(sha),
-        () => onMain.length,
-      );
+    if (this.storedCandidates()) {
+      const repository = await this.repositoryForItem(item);
+      const github = repository && this.githubForRepository(repository);
+      if (!repository || !github) return null;
+      for (const sha of rejected)
+        await branchContains({
+          owner: repository.owner,
+          repo: repository.repo,
+          client: github.client,
+          ...this.gitHubCredentials(github),
+          branch: main,
+          sha,
+        }).then(
+          (compared) => compared.contains && onMain.push(sha),
+          () => onMain.length,
+        );
+    } else {
+      const { repo } = await this.itemHead(item);
+      for (const sha of rejected)
+        await git(["-C", repo, "merge-base", "--is-ancestor", sha, UPSTREAM_MAIN_REF]).then(
+          () => onMain.push(sha),
+          () => onMain.length,
+        );
+    }
     return onMain.length > 0 ? mainMergeHandoff(onMain) : null;
   }
 
