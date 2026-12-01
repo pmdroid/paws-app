@@ -350,13 +350,12 @@ export async function trustedMainFile(
   remote?: GitReader,
 ): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
   const cloned = statSync(repo, { throwIfNoEntry: false })?.isDirectory() === true;
-  const reader = gitReader === mirrorReader && !cloned && remote ? remote : gitReader;
-  const main =
-    reader === mirrorReader
-      ? await diskMirrorMain(repo)
-      : await confirmedOriginMain({ repo, git: reader });
-  if (!main.ok) return { ok: false, message: main.message };
-  return loadFileAt({ repo, git: reader }, main.commit, path);
+  const reader = gitReader !== mirrorReader || cloned ? gitReader : remote;
+  if (!reader) return { ok: false, message: `${repo} is not cloned` };
+  const input = { repo, git: reader };
+  const main = await confirmedOriginMain(input);
+  if (!main.ok) return main;
+  return filled(input, () => loadFileAt(input, main.commit, path));
 }
 
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {

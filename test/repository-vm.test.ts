@@ -107,20 +107,30 @@ describe("readRepositoryVm", () => {
     expect(await readRepositoryVm(repo)).toEqual({ packages: [] });
   });
 
-  test("reads a controller mirror's file from origin/main", async () => {
-    const repo = repository();
-    writeFileSync(join(repo, ".agents/vm.yaml"), fixture("valid.yaml"));
-    git(repo, "add", ".");
-    git(repo, "commit", "-qm", "main");
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
-    git(repo, "commit", "-q", "--allow-empty", "-m", "later");
-    expect(await readMirrorRepositoryVm(repo)).toEqual(parseRepositoryVm(fixture("valid.yaml")));
-    expect((await readMirrorRepositoryVm(join(repo, "missing"))).error).toContain("is not cloned");
+  test("reads a controller mirror's file from origin's current main", async () => {
+    const upstream = repository();
+    writeFileSync(join(upstream, ".agents/vm.yaml"), 'specVersion: "1"\npackages: [old]\n');
+    git(upstream, "add", ".");
+    git(upstream, "commit", "-qm", "main");
+    const mirror = join(upstream, "mirror.git");
+    git(upstream, "clone", "-q", "--bare", upstream, mirror);
+    writeFileSync(join(upstream, ".agents/vm.yaml"), fixture("valid.yaml"));
+    git(upstream, "commit", "-qam", "later");
+    expect(await readMirrorRepositoryVm(mirror)).toEqual(parseRepositoryVm(fixture("valid.yaml")));
+    expect((await readMirrorRepositoryVm(join(upstream, "missing"))).error).toContain(
+      "is not cloned",
+    );
   });
 
   test("a missing mirror is read from GitHub, and mirrors off read main fresh", async () => {
     const missing = join(repository(), "missing");
     const remote = createFakeGitReader({ ".agents/vm.yaml": fixture("valid.yaml") });
+    remote.listError = "not read from GitHub yet";
+    remote.fill = async () => {
+      const cold = remote.listError !== undefined;
+      remote.listError = undefined;
+      return cold;
+    };
     expect(await readMirrorRepositoryVm(missing, remote)).toEqual(
       parseRepositoryVm(fixture("valid.yaml")),
     );
