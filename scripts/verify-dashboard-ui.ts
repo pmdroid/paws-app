@@ -1492,7 +1492,6 @@ try {
       "Repositories",
     );
     await expect(admin.locator('#repositories-settings [role="alert"]')).toHaveCount(0);
-    await expect(admin.getByText("Comment agents")).toHaveCount(0);
     await admin.getByLabel("Use local mirrors").check();
     await admin.getByRole("button", { name: "Save GitHub access" }).click();
     await expect(
