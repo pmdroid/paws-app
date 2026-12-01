@@ -119,13 +119,12 @@ async function verified() {
     async drainReverify() {
       while ((await jobs.tick([JOB_KIND.reverify])) !== null);
     },
+    applySettings: () => orchestrator.applyAgentSettingsToWaiting(),
     async reattach() {
       await orchestrator.shutdown();
       orchestrator = attach(true);
     },
-    reviewWith(model: string) {
-      settings = reviewWith(model);
-    },
+    reviewWith: (model: string) => (settings = reviewWith(model)),
     async [Symbol.asyncDispose]() {
       await orchestrator.shutdown().catch(() => undefined);
       settings.release();
@@ -157,10 +156,10 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     const before = await f.rechecks();
     const jobId = await f.enqueueReverify();
     await f.drainReverify();
+    await f.applySettings();
     const parked = (await f.reverifyJobs()).find((job) => job.id === jobId)!;
-    expect(parked.status).toBe("pending");
-    const reason = refusal === "empty" ? "offline" : refusal;
-    expect(parked.payload).toMatchObject({ verificationWaitReason: reason });
+    const why = refusal === "empty" ? "offline" : refusal;
+    expect(parked).toMatchObject({ status: "pending", payload: { verificationWaitReason: why } });
     expect(parked.runAt).toBeGreaterThan(Date.now() + 4 * 60_000);
     expect([await f.rechecks(), f.reviewed.length]).toEqual([before, 1]);
     if (variant === "setting") f.reviewWith("gpt-alt");

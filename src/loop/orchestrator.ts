@@ -12361,7 +12361,7 @@ export class Orchestrator {
       if (!Bun.deepEquals(reviewers(saved.profiles), reviewers(profiles)))
         await this.store.run((q) => releaseReviewerFaultHoldsSteps(q, run.itemId, this.now()));
     }
-    await this.store.run((q) => wakeReviewerWaitsSteps(q, this.now()));
+    if (changedRuns > 0) await this.store.run((q) => wakeReviewerWaitsSteps(q, this.now()));
     return changedRuns;
   }
 
