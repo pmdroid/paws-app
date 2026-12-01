@@ -558,6 +558,9 @@ import {
   type EarlierAttempt,
   type EarlierBranch,
   type IntakeResult,
+  startupFailedSteps,
+  startupPausedSteps,
+  startupProbeStartedSteps,
 } from "../intake";
 import {
   createAdmission,
@@ -2973,6 +2976,11 @@ export class Orchestrator {
         );
         return;
       }
+      if (
+        error instanceof StartupPaused &&
+        (await this.requeueForModel(item, job, STARTUP_RESUMED, retryCount(job.payload)))
+      )
+        return;
       if (capacityWaitIn(error)?.modelWait && (await this.requeueForModel(item, job))) {
         journalCaught(
           error,
@@ -3075,6 +3083,10 @@ export class Orchestrator {
       }
       const message = error instanceof Error ? error.message : String(error);
       const startup = this.preparationFailures.has(error as object);
+      if (startup) {
+        const failure = { itemId: item.id, message, at: this.now() };
+        await this.store.transaction((q) => startupFailedSteps(q, failure));
+      }
       if (startup || isTransient(error)) {
         const retry = retryCount(job.payload) + 1;
         if (startup && retry > MAX_STARTUP_RETRIES) {
@@ -3186,18 +3198,26 @@ export class Orchestrator {
     return held;
   }
 
-  private async requeueForModel(item: WorkItemRecord, job: Job): Promise<boolean> {
+  private async requeueForModel(
+    item: WorkItemRecord,
+    job: Job,
+    body = "Retry once a runner offers the selected model.",
+    retry?: number,
+  ): Promise<boolean> {
     const now = this.now();
     const handoff = readString(job.payload, "handoff");
+    const kept = retry === undefined ? undefined : { retry };
     const carried =
       handoff === null
-        ? undefined
+        ? kept
         : Object.fromEntries(
-            ["reason", "limit", "fixRound", "fixRoundsAfter"].flatMap((key) =>
-              key in (job.payload as object)
-                ? [[key, (job.payload as Record<string, unknown>)[key]]]
-                : [],
-            ),
+            ["reason", "limit", "fixRound", "fixRoundsAfter"]
+              .flatMap((key) =>
+                key in (job.payload as object)
+                  ? [[key, (job.payload as Record<string, unknown>)[key]]]
+                  : [],
+              )
+              .concat(Object.entries(kept ?? {})),
           );
     const queued = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -3215,7 +3235,7 @@ export class Orchestrator {
       return (
         (yield* restartSteps(q, current, {
           reason: "follow_up",
-          body: handoff ?? "Retry once a runner offers the selected model.",
+          body: handoff ?? body,
           now,
           ...(carried ? { carried } : {}),
         })) !== null
@@ -3678,6 +3698,9 @@ export class Orchestrator {
         }
       }
       if (!(await this.selectRepository(item))) return;
+      const now = this.now();
+      const paused = await this.store.transaction((q) => startupPausedSteps(q, loaded.id, now));
+      if (paused !== null) throw new StartupPaused(paused);
       const refused = await this.options.repositoryRefusals?.(item.id, this.now());
       if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
       // A rule matches the issue's labels as they are when the task starts.
@@ -4078,8 +4101,10 @@ export class Orchestrator {
           postUpdate: this.updateHook(item),
           prepareInputFiles: this.prepareInputFiles(item, run.id),
           onEvent: (event, origin) => {
-            if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
+            if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
+              if (!toolCalled) this.probeStarted(item.id);
               toolCalled = true;
+            }
             activity.onEvent(event, origin);
           },
         });
@@ -4444,8 +4469,10 @@ export class Orchestrator {
         ...(draft ? { pullRequestDraft: draft } : {}),
         prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
-          if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
+          if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
+            if (!toolCalled) this.probeStarted(item.id);
             toolCalled = true;
+          }
           activity.onEvent(event, origin);
         },
         ...(launched.command ? { command: launched.command, args: launched.args ?? [] } : {}),
@@ -6169,6 +6196,12 @@ export class Orchestrator {
         startedAt: this.now(),
       }),
     );
+  }
+
+  private probeStarted(itemId: string): void {
+    void this.store
+      .transaction((q) => startupProbeStartedSteps(q, itemId))
+      .catch((error: unknown) => journalCaught(error, "orchestrator.probeStarted", itemId));
   }
 
   private workMark(itemId: string): Promise<string[]> {
@@ -9636,6 +9669,8 @@ export class Orchestrator {
       );
     else if (wait.kind === "paused")
       yield* progress.status(q, `${name}: paused by ${wait.by ?? "a workspace member"}`);
+    else if (wait.kind === "startup_pause")
+      yield* progress.wait(q, "Wait for new starts to resume", `${name}: ${wait.line}`, true);
     else yield* progress.status(q, `${name}: recovering an interrupted turn`);
     this.waitFaces.set(wait.itemId, face);
   }
@@ -13851,6 +13886,10 @@ const REVIEWER_WAITS =
   ) as PlacementRefusalCode[];
 
 const SLOTS_BUSY_RETRY_MS = 60_000;
+
+class StartupPaused extends Error {}
+
+const STARTUP_RESUMED = "New starts in this repository were paused; start the task now.";
 
 function slotsBusy(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {

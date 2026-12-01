@@ -159,6 +159,7 @@ export {
   TRANSIENT_RETRY_BASE_MS,
   AgentServiceError,
   formatBytes,
+  normalizeFailure,
   HostDiskFullError,
   hostDiskFullReason,
   isAgentServiceError,

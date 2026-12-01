@@ -41,6 +41,7 @@ import {
   runnerCapacityWait,
   listOverlapHoldAgesSteps,
   saveItemHoldsSteps,
+  listStartupPausesSteps,
   saveQueuePositionsSteps,
   savePinnedSlotsSteps,
   pinnedHoldsSteps,
@@ -64,7 +65,7 @@ import {
   repositoryKey,
   syncSteps,
 } from "../db";
-import { blockingIssuesSteps, readyItemsSteps } from "../intake";
+import { blockingIssuesSteps, readyItemsSteps, startupProbeLive } from "../intake";
 import { createAdmission, type Admission as StartAdmission, type ItemAdmission } from "./admission";
 import {
   itemWaitsSteps,
@@ -130,12 +131,14 @@ const HOLD_LINES: Record<ItemHold["reason"], string> = {
   slot: "no free slot on any runner",
   workspace: "no Linear workspace",
   overlap: "waiting for other work that changes the same files to merge",
+  paused: "new starts in its repository are paused",
 };
 
 function holdLine(hold: ItemHold): string {
   if (hold.reason === "overlap" && hold.blockers.length)
     return overlapLine(hold.blockers[0]!, hold.files ?? [], hold.start);
-  if (hold.reason === "slot" && hold.blockers[0]) return hold.blockers[0];
+  if ((hold.reason === "slot" || hold.reason === "paused") && hold.blockers[0])
+    return hold.blockers[0];
   return hold.reason === "blocked" && hold.blockers.length
     ? `blocked by ${hold.blockers.join(", ")}`
     : HOLD_LINES[hold.reason];
@@ -616,13 +619,23 @@ async function admit(
           items.filter((item) => !item.absent).map((item) => item.id),
         )
       : undefined;
-    const starts: { item: Item; start: StartAdmission }[] = [];
+    const starts: { item: Item; start: StartAdmission; pause?: string }[] = [];
     // A runner-setup hold waits for the delegator, not for a slot: it is neither started nor
     // counted as waiting, so no queue notice or start timeout reaches it. Only the
     // `runner_setup.check` job ends it, after a runner write, never this tick.
     for (const item of items)
       if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld)
         starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
+    const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));
+    for (const entry of starts) {
+      const pause = pauses.get(`${entry.item.owner}/${entry.item.repo}`.toLowerCase());
+      if (!pause?.line || !entry.start.ok || pause.probeItemId === entry.item.id) continue;
+      const probing = startupProbeLive(pause.probeItemId ? byId.get(pause.probeItemId) : null);
+      if (!probing && now >= pause.probeAt) continue;
+      entry.start = { ok: false, held: "paused" };
+      entry.pause = pause.line;
+    }
+    const paused = new Set(starts.filter(({ pause }) => pause).map(({ item }) => item.id));
     const ready = new Set(starts.filter(({ start }) => start.ok).map(({ item }) => item.id));
     yield* yieldIdleMergeSessions(q, items, ready, admission, now, inputs);
     if (options.sessionFor)
@@ -649,7 +662,7 @@ async function admit(
           continue;
         }
       }
-      yield* cancelAdmittedJobSteps(q, row.jobId, now);
+      if (!paused.has(row.itemId)) yield* cancelAdmittedJobSteps(q, row.jobId, now);
       yield* dropSchedulerAdmissionSteps(q, row.itemId);
     }
     for (const item of items)
@@ -1093,12 +1106,17 @@ async function admit(
         );
       }
     const holds: ItemHold[] = [];
-    for (const { item, start } of starts)
+    for (const { item, start, pause } of starts)
       if (!start.ok && start.held !== "missing" && start.held !== "cancelled")
         holds.push({
           itemId: item.id,
           reason: start.held,
-          blockers: start.held === "blocked" ? yield* blockingIssuesSteps(q, item.id, inputs) : [],
+          blockers:
+            start.held === "blocked"
+              ? yield* blockingIssuesSteps(q, item.id, inputs)
+              : pause
+                ? [pause]
+                : [],
         });
     for (const { item, capped } of waiting) {
       const noRunner = capped ? null : yield* noRunnerLine(item.id);

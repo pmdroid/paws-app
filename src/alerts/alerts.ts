@@ -8,6 +8,7 @@ import {
   mergedPathsSinceSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
+  listStartupPausesSteps,
   pinnedRunnerBacklogsSteps,
   quotaExhaustionFactsSteps,
   type AlertJobRow,
@@ -19,9 +20,11 @@ import {
   type MergedPaths,
   type MetricMinuteRow,
   type OrphanedBlockerRow,
+  type StartupPause,
   type PinnedRunnerBacklog,
   type QuotaExhaustionFacts,
 } from "../db";
+import { normalizeFailure } from "../core";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 
 export const ALERTS_PATH = "/api/alerts";
@@ -257,6 +260,16 @@ function runnerPinnedBacklog(rows: readonly PinnedRunnerBacklog[], now: number):
     }));
 }
 
+function startupPauses(rows: readonly StartupPause[]): Alert[] {
+  return rows.map((row) => ({
+    id: `startup_pause:${row.repository}`,
+    severity: "critical",
+    title: `Paws paused new starts in ${row.repository}`,
+    detail: row.line ?? "",
+    since: row.since ?? 0,
+  }));
+}
+
 function utcWhen(at: number): string {
   const [day, date, month, , time] = new Date(at).toUTCString().split(" ");
   return `${day!.slice(0, 3)} ${Number(date)} ${month} ${time!.slice(0, 5)} UTC`;
@@ -417,18 +430,6 @@ export function sharedCheckFailures(
   return alerts;
 }
 
-export function normalizeFailure(text: string): string {
-  return text
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")
-    .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "<id>")
-    .replace(/\b[A-Z][A-Z0-9]*-\d+\b/g, "<id>")
-    .replace(/(?:[~.]{0,2}\/|\b[\w.-]+\/)[^\s'"`:,;()]*/g, "<path>")
-    .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b/gi, "<sha>")
-    .replace(/\d+/g, "#")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function liveEpisodes(rows: readonly FailureOccurrence[], now: number) {
   const groups = new Map<string, FailureOccurrence[]>();
   for (const row of [...rows].sort((a, b) => a.at - b.at)) {
@@ -503,6 +504,7 @@ export async function readAlerts(
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
+  const paused = await db.run((q) => listStartupPausesSteps(q));
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
@@ -530,6 +532,7 @@ export async function readAlerts(
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),
     ...runnerPinnedBacklog(pinned, now),
+    ...startupPauses(paused),
     ...sharedCheckFailures(failures, passes, now, fixes),
     ...sharedFailureCauses(causes, now),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),

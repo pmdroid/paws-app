@@ -9,6 +9,7 @@ import {
   IDENTITY_REJECTION,
   JOB_KIND,
   MAX_STARTUP_RETRIES,
+  normalizeFailure,
   UserFacingError,
   systemClock,
 } from "../src/core";
@@ -16,15 +17,22 @@ import {
   JobLoop,
   OutboxDispatcher,
   getRunProfileSteps,
+  listItemHolds,
   listJobs,
   listOutbox,
+  listStartupPausesSteps,
   listWorkItems,
+  lockStartupPauseSteps,
+  saveStartupPauseSteps,
+  type Db,
+  type StartupPause,
 } from "../src/db";
+import { startupPauseLine } from "../src/intake";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { RemotePreparationTimeout } from "../src/runner-backend";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
-import { workspaceAdmission } from "./fake-workspace";
+import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -131,6 +139,65 @@ for (const [label, startup, named] of [
     );
   }, 90_000);
 
+test("a third item's startup failure in a repository pauses it", async () => {
+  const result = await runPreflight({
+    startup: {},
+    times: Infinity,
+    pause: seeded({
+      failures: ["x1", "x2"].map((itemId) => ({
+        itemId,
+        signature: normalizeFailure(INSTALL_FAILED),
+        at: Date.now(),
+      })),
+    }),
+    until: async (db) => (await db.run((q) => listStartupPausesSteps(q))).length > 0,
+  });
+  expect(result.retries, result.detail).toEqual([1]);
+  expect(result.pauses).toEqual([
+    expect.objectContaining({ repository: "acme/widgets", line: startupPauseLine(INSTALL_FAILED) }),
+  ]);
+}, 90_000);
+
+function seeded(row: Partial<StartupPause>) {
+  return (db: Db) =>
+    db.transaction(function* (q) {
+      const pause = yield* lockStartupPauseSteps(q, "acme/widgets");
+      yield* saveStartupPauseSteps(q, { ...pause, ...row });
+    });
+}
+
+function paused(probeAt: number) {
+  return seeded({ line: startupPauseLine(INSTALL_FAILED), since: 0, probeAt });
+}
+
+test("a start in a paused repository goes back to the queue with the paused hold", async () => {
+  const result = await runPreflight({
+    startup: {},
+    times: Infinity,
+    pause: paused(Date.now() + 60 * 60_000),
+    until: async (db) => {
+      await workspaceDispatchPg(db, { now: Date.now() });
+      return (await listItemHolds(db)).some((hold) => hold.reason === "paused");
+    },
+  });
+  expect(result.state, result.detail).toBe("queued");
+  expect(result.holds).toEqual([
+    expect.objectContaining({ reason: "paused", blockers: [startupPauseLine(INSTALL_FAILED)] }),
+  ]);
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.questions, result.detail).toEqual([]);
+}, 90_000);
+
+test("a probe's first tool call lifts its repository's pause", async () => {
+  const result = await runPreflight({
+    startup: { afterToolCall: true },
+    times: Infinity,
+    pause: paused(0),
+  });
+  expect(result.state, result.detail).toBe("failed");
+  expect(result.pauses).toEqual([]);
+}, 90_000);
+
 test("an identity rejection of the agent's commit with no tool call is not a startup failure", async () => {
   const result = await runPreflight({
     startup: {
@@ -233,7 +300,11 @@ async function runPreflight(fault: {
   scope?: string;
   unavailableReviewer?: boolean;
   reviewerFallback?: boolean;
+  pause?: (db: Db) => Promise<unknown>;
+  until?: (db: Db) => Promise<boolean>;
 }): Promise<{
+  pauses: StartupPause[];
+  holds: Awaited<ReturnType<typeof listItemHolds>>;
   state: string | null;
   /** The implementer turn started. Remote runs stop here, since Closeout would also run remotely. */
   implemented: boolean;
@@ -396,6 +467,7 @@ async function runPreflight(fault: {
   });
   let ticking: Promise<unknown> | undefined;
   try {
+    await fault.pause?.(db);
     await orchestrator.onLinearEvent(createdEvent());
     const deadline = Date.now() + 60_000;
     while (
@@ -404,6 +476,7 @@ async function runPreflight(fault: {
         (await stateOfPg(db, "ENG-7")) ?? "",
       )
     ) {
+      if (await fault.until?.(db)) break;
       ticking = tickWithRestartsPg(jobs, orchestrator, db);
       const job = await Promise.race([ticking, started]);
       if (implemented) break;
@@ -437,6 +510,8 @@ async function runPreflight(fault: {
         .map((job) => (job.payload as { retry?: number }).retry ?? 0)
         .filter((retry) => retry > 0),
       questions: tracker.questions.map((question) => question.body),
+      pauses: await db.run((q) => listStartupPausesSteps(q)),
+      holds: await listItemHolds(db),
       detail: JSON.stringify({
         items: items.map((item) => ({
           linear_identifier: item.linearIdentifier,

@@ -31,6 +31,7 @@ export type ItemWait = {
       restart: Exclude<RestartReason, "follow_up" | "answer"> | null;
     }
   | { kind: "paused"; by: string | null }
+  | { kind: "startup_pause"; line: string }
   | { kind: "recovering" }
 );
 
@@ -111,6 +112,10 @@ export function* itemWaitsSteps(
           files: hold.files ?? [],
           ...(hold.start ? { start: hold.start } : {}),
         });
+        continue;
+      }
+      if (hold?.reason === "paused" && hold.blockers[0]) {
+        faces.push({ ...base, kind: "startup_pause", line: hold.blockers[0] });
         continue;
       }
       const position = positions.get(item.id);

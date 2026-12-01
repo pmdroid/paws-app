@@ -326,6 +326,7 @@ export const HELD_REASONS = [
   "slot",
   "workspace",
   "overlap",
+  "paused",
 ] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 

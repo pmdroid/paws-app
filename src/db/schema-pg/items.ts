@@ -491,10 +491,19 @@ export const itemHold = pgTable(
   () => [
     check(
       "item_hold_check_1",
-      sql`reason IN ('blocked','project','reconciling','snapshot','cap','slot','workspace','overlap')`,
+      sql`reason IN ('blocked','project','reconciling','snapshot','cap','slot','workspace','overlap','paused')`,
     ),
   ],
 );
+
+export const startupPause = pgTable("startup_pause", {
+  repository: text().primaryKey(),
+  failures: jsonb().default([]).notNull(),
+  line: text(),
+  since: bigint({ mode: "number" }),
+  probeAt: bigint("probe_at", { mode: "number" }).default(0).notNull(),
+  probeItemId: text("probe_item_id"),
+});
 
 export const itemHoldInterval = pgTable(
   "item_hold_interval",
