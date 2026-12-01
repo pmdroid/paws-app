@@ -41,6 +41,7 @@ import {
   runnerCapacityWait,
   listOverlapHoldAgesSteps,
   saveItemHoldsSteps,
+  saveStartupPausesSteps,
   saveQueuePositionsSteps,
   savePinnedSlotsSteps,
   pinnedHoldsSteps,
@@ -133,6 +134,8 @@ const HOLD_LINES: Record<ItemHold["reason"], string> = {
   overlap: "waiting for other work that changes the same files to merge",
   paused: "new starts in its repository are paused",
 };
+
+const LIVE = new Set(["queued", "running", "recovering"]);
 
 function holdLine(hold: ItemHold): string {
   if (hold.reason === "overlap" && hold.blockers.length)
@@ -626,6 +629,8 @@ async function admit(
     for (const item of items)
       if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld)
         starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
+    const live = items.filter((item) => LIVE.has(item.state) && !item.cancelRequested);
+    options.pauses?.keep(new Set(live.map((item) => item.id)));
     if (options.pauses)
       for (const entry of [...starts].sort(
         (a, b) => a.item.createdAt - b.item.createdAt || a.item.id.localeCompare(b.item.id),
@@ -1157,6 +1162,7 @@ async function admit(
       new Map(waiting.flatMap(({ item, capped }) => (capped && cap ? [[item.id, cap]] : []))),
       waitingFor,
     );
+    if (options.pauses) yield* saveStartupPausesSteps(q, options.pauses.list());
     const changes: string[] = [];
     for (const change of yield* saveItemHoldsSteps(q, holds, now)) {
       const name =

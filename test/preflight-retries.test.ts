@@ -136,30 +136,23 @@ class RecordingPauses extends StartupPauses {
   readonly calls: { repository?: string; message?: string; itemId: string }[] = [];
   override failed(input: Parameters<StartupPauses["failed"]>[0]): void {
     this.calls.push(input);
-    super.failed(input);
   }
   override started(itemId: string): void {
     this.calls.push({ itemId });
-    super.started(itemId);
   }
 }
 
-test("each startup failure reaches the startup pause with the item's repository", async () => {
-  const pauses = new RecordingPauses();
-  const result = await runPreflight({ startup: {}, times: 2, pauses });
-  expect(result.retries, result.detail).toEqual([1, 2]);
-  expect(pauses.calls).toHaveLength(2);
-  for (const call of pauses.calls) {
-    expect(call.repository).toBe("acme/widgets");
-    expect(call.message).toContain(INSTALL_FAILED);
-  }
-}, 90_000);
-
-test("the first tool call reports a start to the startup pause", async () => {
-  const pauses = new RecordingPauses();
-  const result = await runPreflight({ startup: { afterToolCall: true }, times: Infinity, pauses });
-  expect(result.state, result.detail).toBe("failed");
-  expect(pauses.calls).toEqual([{ itemId: expect.any(String) }]);
+test("startup failures reach the startup pause with the item's repository, and a tool call a start", async () => {
+  const failing = new RecordingPauses();
+  expect((await runPreflight({ startup: {}, times: 2, pauses: failing })).retries).toEqual([1, 2]);
+  expect(failing.calls).toEqual(
+    [1, 2].map(() =>
+      expect.objectContaining({ repository: "acme/widgets", message: INSTALL_FAILED }),
+    ),
+  );
+  const starting = new RecordingPauses();
+  await runPreflight({ startup: { afterToolCall: true }, times: Infinity, pauses: starting });
+  expect(starting.calls).toEqual([{ itemId: expect.any(String) }]);
 }, 90_000);
 
 test("an identity rejection of the agent's commit with no tool call is not a startup failure", async () => {

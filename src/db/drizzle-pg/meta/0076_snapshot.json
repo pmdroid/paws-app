@@ -1,5 +1,5 @@
 {
-  "id": "6f2ca298-a0bf-43a5-ace8-4b9d2bbc3dd5",
+  "id": "9fddf2c8-d375-42b1-ba68-3985b239d6ef",
   "prevId": "ce07393c-7f1d-4f6c-9fd3-5dd0b1245f5a",
   "version": "7",
   "dialect": "postgresql",
@@ -8387,6 +8387,37 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.startup_pause": {
+      "name": "startup_pause",
+      "schema": "",
+      "columns": {
+        "repository": {
+          "name": "repository",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "line": {
+          "name": "line",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "since": {
+          "name": "since",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

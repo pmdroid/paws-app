@@ -262,15 +262,16 @@ function runnerPinnedBacklog(rows: readonly PinnedRunnerBacklog[], now: number):
 
 export function startupPauses(rows: readonly PausedRepository[]): Alert[] {
   return rows.map((row) => {
-    const more = row.identifiers.length - 5;
+    const waiting = row.identifiers.length;
+    const more = waiting - 5;
     const listed = `${row.identifiers.slice(0, 5).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
     return {
       id: `startup_pause:${row.repository.toLowerCase()}`,
       severity: "critical",
-      title: `Paws paused new starts in ${row.repository}; ${listed} ${row.identifiers.length === 1 ? "waits" : "wait"}`,
+      title: `Paws paused new starts in ${row.repository}${waiting ? `; ${listed} ${waiting === 1 ? "waits" : "wait"}` : ""}`,
       detail: row.line,
       since: row.since,
-      count: row.identifiers.length,
+      ...(waiting ? { count: waiting } : {}),
     };
   });
 }

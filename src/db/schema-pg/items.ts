@@ -496,6 +496,12 @@ export const itemHold = pgTable(
   ],
 );
 
+export const startupPause = pgTable("startup_pause", {
+  repository: text().primaryKey(),
+  line: text().notNull(),
+  since: bigint({ mode: "number" }).notNull(),
+});
+
 export const itemHoldInterval = pgTable(
   "item_hold_interval",
   {
