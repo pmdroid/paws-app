@@ -101,6 +101,47 @@ ruby = { version = "3.3", postinstall = "touch /tmp/owned" }
     expect(list.notices.map((line) => line.match(/`([^`]+)`/)?.[1])).toEqual(["node", "go"]);
   });
 
+  test("a mise.toml tool whose os list excludes linux is skipped with a notice", async () => {
+    const { list } = await fromOrigin({
+      "mise.toml": `
+[tools]
+swift = "6.4.3"
+xcodegen = { version = "2.49.0", os = ["macos"] }
+just = { version = "1.40.0", os = ["linux"] }
+uv = { version = "0.9.1", os = ["linux", "macos"] }
+"aqua:cli/cli" = { version = "2.40.0" }
+`,
+    });
+    expect(list).toEqual({
+      runtimes: [
+        { tool: "swift", version: "6.4.3" },
+        { tool: "just", version: "1.40.0" },
+        { tool: "uv", version: "0.9.1" },
+        { tool: "aqua:cli/cli", version: "2.40.0" },
+      ],
+      notices: ["Paws skipped `xcodegen`: mise.toml limits it to `macos`."],
+    });
+  });
+
+  test("a mise.toml tool with a malformed os is refused", async () => {
+    const { list } = await fromOrigin({
+      "mise.toml": `
+[tools]
+xcodegen = { version = "2.49.0", os = "macos" }
+just = { version = "1.40.0", os = ["linux", 1] }
+uv = { version = "0.9.1", os = [] }
+node = "22"
+`,
+    });
+    expect(list.runtimes).toEqual([{ tool: "node", version: "22" }]);
+    expect(list.notices).toEqual(
+      ["xcodegen", "just", "uv"].map(
+        (tool) =>
+          `Paws refused the mise tool \`${tool}\` in mise.toml: its os is not a list of strings.`,
+      ),
+    );
+  });
+
   test("mise.toml wins over .mise.toml and .tool-versions for the same tool", async () => {
     const { list } = await fromOrigin({
       "mise.toml": '[tools]\nnode = "22"\n',
