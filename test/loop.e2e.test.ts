@@ -4602,6 +4602,7 @@ for (const race of ["token", "merge", "followup"] as const) {
     const reached = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let sequence = 0;
+    let publishing = false;
     const orchestrator = attachOrchestrator({
       store: db,
       admission: workspaceAdmission(db),
@@ -4618,7 +4619,7 @@ for (const race of ["token", "merge", "followup"] as const) {
         tokenProvider: {
           mode: "token",
           async tokenFor(purpose) {
-            if (race === "token" && purpose === "push") {
+            if (race === "token" && purpose === "push" && publishing) {
               reached.resolve();
               await release.promise;
             }
@@ -4656,6 +4657,7 @@ for (const race of ["token", "merge", "followup"] as const) {
       await tickWithRestarts(jobs, orchestrator, db);
       const item = (await listWorkItems(db))[0]!;
       expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
+      publishing = true;
       const publication = tickWithRestarts(jobs, orchestrator, db);
       await reached.promise;
       const stopped = orchestrator.onLinearEvent(
