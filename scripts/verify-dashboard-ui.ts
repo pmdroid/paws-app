@@ -1419,20 +1419,12 @@ try {
     await expect(page).toHaveURL(`${f.origin}/dashboard/settings/agent-accounts`);
     await page.unroute("**/api/runners/agent-accounts");
     for (const viewer of [admin, page]) {
-      for (const [path, initial] of [
-        ["github-access", { agentRead: true, mirrors: false }],
-        ["closeout", { projects: { "pmdroid/paws-app": { policyRoot: "/srv/paws/policy" } } }],
-      ] as const) {
-        let saved: unknown = initial;
-        await viewer.route(`**/api/settings/${path}`, async (route) => {
-          if (route.request().method() === "PUT")
-            saved = {
-              ...route.request().postDataJSON(),
-              restartRequired: path === "github-access",
-            };
-          await route.fulfill({ json: saved });
-        });
-      }
+      let saved: unknown = { agentRead: true, mirrors: false };
+      await viewer.route("**/api/settings/github-access", async (route) => {
+        if (route.request().method() === "PUT")
+          saved = { ...route.request().postDataJSON(), restartRequired: true };
+        await route.fulfill({ json: saved });
+      });
       await viewer.route("**/api/settings/repository-descriptions", async (route) => {
         const body = route.request().postDataJSON();
         const text = route.request().method() === "PUT" ? body.text : null;

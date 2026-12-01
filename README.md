@@ -60,7 +60,7 @@ Delegate an issue to the Paws app in Linear. Follow progress in the issue's agen
 - [Project context](docs/project-context.md).
 - [Declare your repository's runtimes](docs/runtimes.md).
 - [Add local implementation skills](docs/local-skills.md).
-- [Write a Closeout policy](docs/local-closeout.md).
+- [Write a Closeout policy](docs/closeout-policy.md).
 
 ## Manage your installation
 

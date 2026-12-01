@@ -1,6 +1,6 @@
 # Review checks and evidence
 
-Closeout checks an agent's work before Paws publishes or merges its pull request. Each repository chooses its checks in its [Closeout policy](local-closeout.md), `.agents/closeout.yaml` on `origin/main`. CI, reviews and GitHub branch protection also determine when a pull request can merge.
+Closeout checks an agent's work before Paws publishes or merges its pull request. Each repository chooses its checks in its [Closeout policy](closeout-policy.md), `.agents/closeout.yaml` on `origin/main`. CI, reviews and GitHub branch protection also determine when a pull request can merge.
 
 ## Follow verification
 
