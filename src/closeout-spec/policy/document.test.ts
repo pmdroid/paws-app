@@ -92,6 +92,17 @@ describe("policy keys a parser does not know", () => {
   });
 });
 
+test("a command check declares its resources as positive numbers", () => {
+  const sized = command("test", "    resources: { cpus: 1.5, memory_gb: 2 }\n");
+  expect(parsePolicy(`specVersion: "0.1"\nitems:\n${sized}`)).toMatchObject({
+    ok: true,
+    document: { items: [{ resources: { cpus: 1.5, memory_gb: 2 } }] },
+  });
+  expect(
+    parsePolicy(`specVersion: "0.1"\nitems:\n${sized.replace("cpus: 1.5", "cpus: 0")}`),
+  ).toEqual({ ok: false, message: "/items/0/resources/cpus must be > 0" });
+});
+
 describe("recheck digest", () => {
   test("is empty without a check marked `recheck: true`, and ignores the other checks", () => {
     const before = digestOf(policyWith(command("lint") + command("test")));

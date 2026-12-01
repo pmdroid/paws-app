@@ -102,6 +102,25 @@ describe("fix slots setting", () => {
   });
 });
 
+test("the runner details show the test lane in use, and an admin sets its capacity", () => {
+  const testLane = {
+    cpus: 4,
+    memoryGb: 8,
+    capacity: { cpus: 14, memoryGb: 28.3, override: null },
+  };
+  const policy = { ownerUserId: "owner", testLane };
+  const member = runnerDetailMarkup(runner, { ...view, role: "member", policy });
+  expect(member).toContain(
+    "<h3>Test capacity</h3><div><p>test lane: 4 of 14 CPUs, 8 of 28.3 GB in use</p></div>",
+  );
+  expect(member).not.toContain("data-runner-test-capacity");
+  const admin = runnerDetailMarkup(runner, { ...view, policy });
+  expect(admin).toContain('data-runner-test-capacity="01JRUNNER0000000000000000A"');
+  expect(admin).toContain(
+    'name="cpus" inputmode="decimal" size="4" aria-label="Test capacity CPUs" placeholder="14" value=""',
+  );
+});
+
 describe("runner list rows", () => {
   const row = {
     now,

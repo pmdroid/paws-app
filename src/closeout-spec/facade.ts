@@ -79,6 +79,7 @@ import {
   type ReviewResult,
   type Reviewer,
   type Severity,
+  type TestResources,
   type TestSelect,
 } from "./types";
 
@@ -553,11 +554,13 @@ export async function mainRerun(
   };
 }
 
-export async function mainTestCheckIds(
+const DEFAULT_TEST_RESOURCES: TestResources = { cpus: 4, memory_gb: 8 };
+
+export async function mainTestChecks(
   repo: string,
   policyRoot?: string,
   changed?: readonly string[],
-): Promise<string[] | null> {
+): Promise<{ id: string; resources: TestResources }[] | null> {
   const policy = await mainPolicy(repo, policyRoot);
   if (policy === null) return null;
   return (policy?.items ?? []).flatMap((item) =>
@@ -568,7 +571,7 @@ export async function mainTestCheckIds(
     (changed === undefined ||
       !item.paths?.length ||
       anyPathMatches(item.paths, changed, item.except))
-      ? [item.id]
+      ? [{ id: item.id, resources: item.resources ?? DEFAULT_TEST_RESOURCES }]
       : [],
   );
 }

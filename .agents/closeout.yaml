@@ -56,6 +56,7 @@ items:
         - "scripts/**"
       max_selected: 120
       over_max: direct
+    resources: { cpus: 4, memory_gb: 8 }
     timeoutSeconds: 3000
     ci: "test (*)"
   - id: links

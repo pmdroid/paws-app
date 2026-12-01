@@ -273,7 +273,7 @@ import {
   candidatePolicyDigests,
   ciMappings,
   trustedMergeResultPolicyError,
-  mainTestCheckIds,
+  mainTestChecks,
   POLICY_SCHEMA_SUMMARY,
 } from "../closeout-spec";
 import {
@@ -5600,18 +5600,21 @@ export class Orchestrator {
     const tests = new Set<string>();
     let changed: readonly string[] | undefined;
     let waitedOn: string | null | undefined;
+    const need = { cpus: 0, memoryGb: 0 };
     const testIds = async () => {
       const { repo } = await this.itemHead(item);
       if (changed === undefined) {
         const listed = await trustedChangedPaths(repo, input.base, input.head);
         if (listed.ok) changed = listed.paths;
       }
-      const ids = (
-        (await mainTestCheckIds(repo, (await this.closeoutHome(item)).policyRoot, changed)) ?? []
-      ).filter((id) => !skipped.includes(id));
+      const checks = (
+        (await mainTestChecks(repo, (await this.closeoutHome(item)).policyRoot, changed)) ?? []
+      ).filter((check) => !skipped.includes(check.id));
       tests.clear();
-      for (const id of ids) tests.add(id);
-      return ids.length > 0;
+      for (const check of checks) tests.add(check.id);
+      need.cpus = Math.max(0, ...checks.map((check) => check.resources.cpus));
+      need.memoryGb = Math.max(0, ...checks.map((check) => check.resources.memory_gb));
+      return checks.length > 0;
     };
     const candidateAt = async () => {
       const { repo, ref } = await this.itemHead(item);
@@ -5641,7 +5644,7 @@ export class Orchestrator {
         runs.add(runId);
         if (attached) {
           if (await testIds())
-            await takeTestPermit(this.store, { runId, runnerId, now: this.now() });
+            await takeTestPermit(this.store, { runId, runnerId, now: this.now(), ...need });
           return;
         }
         try {
@@ -5655,7 +5658,7 @@ export class Orchestrator {
                 throw new Error("Verification belongs to an obsolete candidate or run");
               return testIds();
             },
-            take: () => takeTestPermit(this.store, { runId, runnerId, now: this.now() }),
+            take: () => takeTestPermit(this.store, { runId, runnerId, now: this.now(), ...need }),
             release: () => releaseTestPermit(this.store, runId, this.now()),
             hold,
             holder: async (holder) => {

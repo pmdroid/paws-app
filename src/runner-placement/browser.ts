@@ -3,8 +3,10 @@ import {
   auditWorkspaceAccessSteps,
   latestModelCatalogSteps,
   runnerFixSlotsSteps,
+  runnerTestLaneSteps,
   runnerUsageListSteps,
   setRunnerFixSlotsSteps,
+  setRunnerTestCapacitySteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceRunnerHostSteps,
@@ -17,7 +19,15 @@ import { z } from "zod";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
 import type { WorkspacePrincipal } from "../workspace";
 
-const policyInput = z.strictObject({});
+const policyInput = z.strictObject({
+  testCapacity: z
+    .strictObject({
+      cpus: z.number().positive().max(512),
+      memoryGb: z.number().positive().max(4096),
+    })
+    .nullable()
+    .optional(),
+});
 const fixSlotsInput = z.strictObject({
   fixSlots: z.number().int().min(0),
 });
@@ -133,9 +143,23 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
         return jsonResponse({
           ownerUserId: identity.ownerId,
           fixSlots: (await store.run((q) => runnerFixSlotsSteps(q, runnerId)))!.fixSlots,
+          testLane: await store.run((q) => runnerTestLaneSteps(q, runnerId)),
         });
       if (request.method !== "POST") return jsonResponse({ error: "Use GET or POST." }, 405);
-      policyInput.parse(await body(request));
+      const { testCapacity } = policyInput.parse(await body(request));
+      if (testCapacity !== undefined)
+        await store.transaction(function* (q) {
+          if (!isWorkspaceAdmin((yield* memberSteps(q, principal)).role))
+            throw new Error("Only a workspace admin can change the test capacity.");
+          yield* setRunnerTestCapacitySteps(q, runnerId, testCapacity);
+          yield* auditWorkspaceAccessSteps(q, {
+            workspaceId: principal.workspaceId,
+            userId: principal.userId,
+            action: "runner.test_capacity.updated",
+            subject: runnerId,
+            now: now(),
+          });
+        });
       return jsonResponse({ ok: true });
     } catch (error) {
       journalCaught(error, "browser.createRunnerPlacementBrowser.member", null);

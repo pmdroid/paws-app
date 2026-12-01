@@ -9,7 +9,6 @@ import {
   primaryKey,
   text,
   unique,
-  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
@@ -33,6 +32,8 @@ export const runner = pgTable(
     liveReportedAt: bigint("live_reported_at", { mode: "number" }),
     terminationsSince: bigint("terminations_since", { mode: "number" }),
     fixSlots: integer("fix_slots").default(1).notNull(),
+    testCpus: doublePrecision("test_cpus"),
+    testMemoryGb: doublePrecision("test_memory_gb"),
     isolation: text().default("none").notNull(),
   },
   (table) => [
@@ -319,13 +320,10 @@ export const runnerTestPermit = pgTable(
     requestedAt: bigint("requested_at", { mode: "number" }).notNull(),
     grantedAt: bigint("granted_at", { mode: "number" }),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+    cpus: doublePrecision().default(4).notNull(),
+    memoryGb: doublePrecision("memory_gb").default(8).notNull(),
   },
-  (table) => [
-    index("runner_test_permit_queue").on(table.runnerId, table.requestedAt),
-    uniqueIndex("runner_test_permit_holder")
-      .on(table.runnerId)
-      .where(sql`granted_at IS NOT NULL`),
-  ],
+  (table) => [index("runner_test_permit_queue").on(table.runnerId, table.requestedAt)],
 );
 
 export const runnerHostStatus = pgTable(

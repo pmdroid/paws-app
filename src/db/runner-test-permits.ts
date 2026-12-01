@@ -1,12 +1,71 @@
-import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { runnerLeaseCutoff, runnerWorkSettledSteps } from "./runner-lease";
 
 export const TEST_PERMIT_TTL_MS = 10 * 60_000;
 
+export type TestCapacity = { cpus: number; memoryGb: number };
+
 export type TestPermit =
   | { granted: true }
-  | { granted: false; holder: string | null; requestedAt: number };
+  | { granted: false; holder: string | null; requestedAt: number; oversize?: TestCapacity | null };
+
+const total = (rows: readonly TestCapacity[], from: TestCapacity = { cpus: 0, memoryGb: 0 }) =>
+  rows.reduce(
+    (sum, row) => ({ cpus: sum.cpus + row.cpus, memoryGb: sum.memoryGb + row.memoryGb }),
+    from,
+  );
+
+const fits = (need: TestCapacity, capacity: TestCapacity) =>
+  need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb;
+
+export function* runnerTestCapacitySteps(
+  q: Q,
+  runnerId: string,
+): Steps<TestCapacity & { override: TestCapacity | null }> {
+  const { runner, runnerHostStatus: host } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        cpus: runner.testCpus,
+        memoryGb: runner.testMemoryGb,
+        cpuCount: host.cpuCount,
+        memoryBytes: host.memoryTotalBytes,
+      })
+      .from(runner)
+      .leftJoin(host, eq(host.runnerId, runner.id))
+      .where(eq(runner.id, runnerId)),
+  );
+  const override =
+    row?.cpus != null && row.memoryGb != null ? { cpus: row.cpus, memoryGb: row.memoryGb } : null;
+  const cpus = row?.cpuCount == null ? 4 : Math.max(0, row.cpuCount - 2);
+  const memoryGb =
+    row?.memoryBytes == null
+      ? 8
+      : Math.max(0, Math.floor((row.memoryBytes / 1024 ** 3 - 4) * 10) / 10);
+  return { ...(override ?? { cpus, memoryGb }), override };
+}
+
+export function* setRunnerTestCapacitySteps(q: Q, runnerId: string, value: TestCapacity | null) {
+  const { runner } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(runner)
+      .set({ testCpus: value?.cpus ?? null, testMemoryGb: value?.memoryGb ?? null })
+      .where(eq(runner.id, runnerId)),
+  );
+}
+
+export function* runnerTestLaneSteps(q: Q, runnerId: string) {
+  const { runnerTestPermit: permit } = q.t;
+  const granted = yield* q.all(
+    q.orm
+      .select({ cpus: permit.cpus, memoryGb: permit.memoryGb })
+      .from(permit)
+      .where(and(eq(permit.runnerId, runnerId), isNotNull(permit.grantedAt))),
+  );
+  return { ...total(granted), capacity: yield* runnerTestCapacitySteps(q, runnerId) };
+}
 
 function* leaseLostSteps(q: Q, runId: string, now: number): Steps<boolean> {
   const { runnerWork } = q.t;
@@ -26,7 +85,13 @@ function* leaseLostSteps(q: Q, runId: string, now: number): Steps<boolean> {
   return row !== undefined;
 }
 
-type PermitRequest = { runId: string; runnerId: string; now: number };
+type PermitRequest = {
+  runId: string;
+  runnerId: string;
+  now: number;
+  cpus?: number;
+  memoryGb?: number;
+};
 
 export function* takeTestPermitSteps(q: Q, input: PermitRequest): Steps<TestPermit> {
   const { runner, runnerTestPermit: permit } = q.t;
@@ -40,6 +105,8 @@ export function* takeTestPermitSteps(q: Q, input: PermitRequest): Steps<TestPerm
         requestedAt: permit.requestedAt,
         grantedAt: permit.grantedAt,
         expiresAt: permit.expiresAt,
+        cpus: permit.cpus,
+        memoryGb: permit.memoryGb,
       })
       .from(permit)
       .where(eq(permit.runnerId, input.runnerId))
@@ -66,25 +133,31 @@ export function* takeTestPermitSteps(q: Q, input: PermitRequest): Steps<TestPerm
   const own = live.find((row) => row.runId === input.runId);
   const requestedAt = own?.requestedAt ?? input.now;
   const expiresAt = input.now + TEST_PERMIT_TTL_MS;
+  const need = { cpus: input.cpus ?? 4, memoryGb: input.memoryGb ?? 8 };
   yield* q.exec(
     q.orm
       .insert(permit)
-      .values({ runId: input.runId, runnerId: input.runnerId, requestedAt, expiresAt })
+      .values({ runId: input.runId, runnerId: input.runnerId, requestedAt, expiresAt, ...need })
       .onConflictDoUpdate({
         target: permit.runId,
         set: {
           runnerId: input.runnerId,
           requestedAt,
           expiresAt,
+          ...need,
           ...(own ? {} : { grantedAt: null }),
         },
       }),
   );
-  const holder = live.find((row) => row.grantedAt !== null);
-  if (holder?.runId === input.runId) return { granted: true };
-  if (holder) return { granted: false, holder: holder.runId, requestedAt };
-  if ((live[0]?.runId ?? input.runId) !== input.runId)
-    return { granted: false, holder: null, requestedAt };
+  if (own?.grantedAt != null) return { granted: true };
+  const granted = live.filter((row) => row.grantedAt !== null);
+  const capacity = yield* runnerTestCapacitySteps(q, input.runnerId);
+  const oversize = fits(need, capacity)
+    ? null
+    : { cpus: capacity.cpus, memoryGb: capacity.memoryGb };
+  const first = live.find((row) => row.grantedAt === null)?.runId ?? input.runId;
+  if (first !== input.runId || (granted.length > 0 && !fits(total(granted, need), capacity)))
+    return { granted: false, holder: granted[0]?.runId ?? null, requestedAt, oversize };
   yield* q.exec(
     q.orm.update(permit).set({ grantedAt: input.now }).where(eq(permit.runId, input.runId)),
   );
