@@ -40,7 +40,6 @@ const WRITER_SECTIONS = [
   "vm_sizes",
   "vm_sizes.boat",
   "issue_vm",
-  "linear_comments",
 ];
 const BODIES: Record<string, string> = {
   "agents.defaults.implementer": 'agent = "claude"',

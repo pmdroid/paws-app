@@ -55,9 +55,6 @@ per_member = 2
 [brief]
 template = "Summarise the issue.\\nKeep it short.\\n"
 
-[linear_comments]
-agents = ["claude"]
-
 [time_limits]
 implementation_minutes = 45
 

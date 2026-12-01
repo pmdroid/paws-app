@@ -788,7 +788,7 @@ describe("linear intake poll", () => {
     await close();
   });
 
-  test("catch-up records an ordinary comment with its author, parent and team once", async () => {
+  test("catch-up records ordinary comments with their author, app flag, parent and team once", async () => {
     const { db, close } = await tempStore();
     const store = createInboxStore(db);
     const seen: AcceptedLinearEvent[] = [];
@@ -797,14 +797,21 @@ describe("linear intake poll", () => {
       body: "Please keep the old flag.",
       createdAt: "2026-01-02T00:00:00.000Z",
       updatedAt: "2026-01-02T00:00:05.000Z",
-      user: { id: "user_1" },
+      user: { id: "user_1", app: false },
       parent: { id: "c_root" },
       botActor: null,
       issue: { id: "iss_1", team: { id: TEAM } },
     };
+    const appComment = {
+      ...comment,
+      id: "c_app",
+      body: "Synced from another tool.",
+      user: { id: "app_user_1", app: true },
+      parent: null,
+    };
     const { client } = scripted(({ query }) => {
       if (!query.includes("IntakePoll")) return { issue: emptyRelations() };
-      return page([], [comment]);
+      return page([], [comment, appComment]);
     });
     const slept = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
     let sleeps = 0;
@@ -832,17 +839,25 @@ describe("linear intake poll", () => {
     await slept[1]!.promise;
     await poller.stop();
     await poller.settled;
-    expect(seen).toHaveLength(1);
+    expect(seen).toHaveLength(2);
     expect(seen[0]!.dedupeKey).toBe(`comment:c_plain:at:${Date.parse(comment.updatedAt)}`);
     expect(linearCommentOf(seen[0]!)).toMatchObject({
       commentId: "c_plain",
       issueId: "iss_1",
       teamId: TEAM,
       authorId: "user_1",
+      actorType: "user",
       parentId: "c_root",
       botActor: null,
       createdAtMs: Date.parse(comment.createdAt),
       updatedAtMs: Date.parse(comment.updatedAt),
+      source: "poll",
+    });
+    expect(linearCommentOf(seen[1]!)).toMatchObject({
+      commentId: "c_app",
+      authorId: "app_user_1",
+      actorType: "app",
+      parentId: null,
       source: "poll",
     });
     await close();

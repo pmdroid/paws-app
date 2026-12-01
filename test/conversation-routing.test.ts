@@ -93,7 +93,6 @@ async function setup(options: { conversations?: number } = {}) {
   });
   const policy: LinearCommentPolicy = {
     appUserId: "paws-app",
-    agents: [],
     authorize: async (actor) => actor.id === PASCAL,
     wait: () => ({ quietMs: 0, maxMs: 0 }),
   };

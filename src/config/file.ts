@@ -62,7 +62,6 @@ export function isImplementer(value: string): value is ImplementerName {
  * Secret values are paths, never the secret itself.
  */
 export type PawsConfigFile = {
-  savedLinearCommentAgents?: string[];
   githubAccess?: GitHubAccess;
   agents: AgentsConfig;
   agentSettings?: AgentSettings;
@@ -187,11 +186,6 @@ function assignConfig(
     if (key !== "grouping_time" || typeof value !== "string" || !GROUPING_TIME_PATTERN.test(value))
       throw new Error(`Saved settings findings.grouping_time must be HH:MM UTC`);
     config.findingsGroupingTime = value;
-    return;
-  }
-  if (section === "linear_comments") {
-    if (key !== "agents") throw new Error(`Saved settings have an unknown key: ${section}.${key}`);
-    config.savedLinearCommentAgents = asStringArray(value, at);
     return;
   }
   if (section === "github_access") {
@@ -352,13 +346,6 @@ function implementerName(value: ConfigValue, at: string): ImplementerName {
 
 function asString(value: ConfigValue, at: string): string {
   if (typeof value !== "string") throw new Error(`Saved settings ${at} must be a string`);
-  return value;
-}
-
-function asStringArray(value: ConfigValue, at: string): string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw new Error(`Saved settings ${at} must be an array of strings`);
-  }
   return value;
 }
 
