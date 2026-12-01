@@ -431,7 +431,6 @@ export function* wakeReviewerWaitsSteps(q: Q, now: number): Steps<boolean> {
         and(
           eq(job.status, "pending"),
           eq(job.queue, JOB_KIND.reverify),
-          gt(job.runAt, now),
           isNotNull(jsonField(job.payload, "verificationWaitReason")),
         ),
       )

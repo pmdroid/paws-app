@@ -2283,11 +2283,9 @@ export class Orchestrator {
           return;
         }
         const blocked = await this.reviewerBlocked(item);
-        if (typeof blocked === "string") {
+        if (blocked !== null && blocked !== "asked")
           await this.waitForVerification(job, context, item, blocked);
-          return;
-        }
-        if (blocked && (await this.askReviewerModel(item.id, blocked))) return;
+        if (blocked !== null) return;
         const clearWait = async () => {
           const payload = job.payload as Record<string, unknown>;
           if (!("verificationWaitSince" in payload)) return;
@@ -5133,10 +5131,10 @@ export class Orchestrator {
       await assertCurrent();
       await operation(item, assertCurrent, assertOwned);
     } finally {
-      const reviewed = (this.reviewerStarts.get(item.id) ?? -1) >= started;
+      const empty =
+        (this.reviewerStarts.get(item.id) ?? -1) < started && this.now() - started < 6e4;
       this.reviewerStarts.delete(item.id);
-      const quick = this.now() - started < RECHECK_EMPTY_MS;
-      if (recheck && ownedRunId && ownedRunId !== priorRunId && !reviewed && quick)
+      if (recheck && ownedRunId && ownedRunId !== priorRunId && empty)
         incrementCounter("verification.recheck_empty", {});
       if (ownedRunId) {
         const owned = ownedRunId;
@@ -5874,28 +5872,32 @@ export class Orchestrator {
 
   private async reviewerBlocked(
     item: WorkItemRecord,
-  ): Promise<ReviewerWait | ReviewerModelConflict | null> {
+  ): Promise<PlacementRefusalCode | "asked" | null> {
     const runId = item.currentRunId;
     const { itemRunners } = this.options;
     if (!this.options.remoteExecution || !runId) return null;
+    await this.reconcileWaitingProfiles();
     const conflict = await this.checkReviewerModel(item, runId).then(
       () => null,
       (error: unknown) => (error instanceof ReviewerModelConflict ? error : Promise.reject(error)),
     );
-    if (conflict) return conflict;
+    if (conflict) return (await this.askReviewerModel(item.id, conflict)) ? "asked" : null;
     if (!itemRunners) return null;
     const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
-    const codes: string[] = [];
+    const [codes, reasons]: [string[], string[]] = [[], []];
     for (const profile of reviewerFallback ? [reviewer, reviewerFallback] : [reviewer]) {
       const verdicts = await this.store.run((q) => itemRunners(q, item.id, profile, this.now()));
       if (!verdicts || verdicts.runners.some((runner) => !runner.rejection)) return null;
       if (!verdicts.runners.length) codes.push("offline");
       codes.push(...verdicts.runners.map((runner) => runner.code ?? "other"));
+      reasons.push(...verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`));
     }
-    const full = REVIEWER_WAITS.slice(2, 4).find((code) => codes.includes(code));
-    if (full) return full;
-    if (!codes.every((code) => (REVIEWER_WAITS as readonly string[]).includes(code))) return null;
-    return REVIEWER_WAITS.find((code) => codes.includes(code))!;
+    const wait = REVIEWER_WAITS.find((code) => codes.includes(code));
+    if (wait) return wait;
+    const body = `${item.linearIdentifier} can't start its ${reviewer.agent} reviewer: no runner can take it (${reasons.join("; ")}). Waiting won't change this. Fix it and choose Retry, or stop.`;
+    return (await this.askUnchangingError(item, body))
+      ? "asked"
+      : (codes[0] as PlacementRefusalCode);
   }
 
   private async supersededReverify(job: Job, item: WorkItemRecord): Promise<Job | null> {
@@ -5913,15 +5915,15 @@ export class Orchestrator {
     }
     if (!current) return job;
     const payload = job.payload as Record<string, unknown>;
-    const own = payload.reverifyTarget ?? current;
+    if (payload.reverifyTarget && !Bun.deepEquals(payload.reverifyTarget, current)) return null;
     const decide = readBoolean(payload, "decide") === true;
     const newer = await this.store.run((q) =>
       newerReverifyPayloadsSteps(q, item.id, job.id, current),
     );
-    const covers = (other: Record<string, unknown>, target: unknown) =>
+    const covers = (other: Record<string, unknown>) =>
       (readBoolean(other, "decide") === true) === decide &&
-      Bun.deepEquals(other.reverifyTarget, target);
-    if (newer.some((other) => covers(other, own) || covers(other, current))) return null;
+      Bun.deepEquals(other.reverifyTarget, current);
+    if (newer.some(covers)) return null;
     const next = { ...payload, reverifyTarget: current };
     const stamped = await this.store.run((q) =>
       replaceLeasedJobPayloadSteps(q, job, next, this.now()),
@@ -6648,7 +6650,7 @@ export class Orchestrator {
     job: Job,
     context: JobContext,
     item: WorkItemRecord,
-    reason?: ReviewerWait,
+    reason?: PlacementRefusalCode,
   ): Promise<void> {
     const backendBusy =
       item.currentRunId !== null &&
@@ -13762,16 +13764,10 @@ class VerificationHeld extends Error {
 const VERIFICATION_OWNER_WAIT_MS = 20 * 60_000;
 const VERIFICATION_OWNER_POLL_MS = 5_000;
 const REVIEWER_WAIT_POLL_MS = 5 * 60_000;
-const RECHECK_EMPTY_MS = 60_000;
-const REVIEWER_WAITS = [
-  "offline",
-  "paused",
-  "no_free_capacity",
-  "account_concurrency_limit",
-  "quota_cooldown",
-  "model_not_offered",
-] as const satisfies readonly PlacementRefusalCode[];
-type ReviewerWait = (typeof REVIEWER_WAITS)[number];
+const REVIEWER_WAITS =
+  "no_free_capacity account_concurrency_limit offline paused quota_cooldown model_not_offered".split(
+    " ",
+  ) as PlacementRefusalCode[];
 
 const SLOTS_BUSY_RETRY_MS = 60_000;
 

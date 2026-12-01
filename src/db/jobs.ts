@@ -683,13 +683,11 @@ export function* newerReverifyPayloadsSteps(q: Q, itemId: string, jobId: number,
   const { job, workItem } = q.t;
   const forItem = and(eq(job.queue, JOB_KIND.reverify), eq(jobItemId(q), itemId));
   const stamp = drizzleSql`${job.payload} || ${JSON.stringify({ reverifyTarget: target })}::jsonb`;
-  const unstamped = isNull(jsonField(job.payload, "reverifyTarget"));
-  yield* q.exec(
-    q.orm
-      .update(job)
-      .set({ payload: stamp })
-      .where(and(forItem, eq(job.status, "pending"), unstamped)),
+  const unstamped = and(
+    eq(job.status, "pending"),
+    isNull(jsonField(job.payload, "reverifyTarget")),
   );
+  yield* q.exec(q.orm.update(job).set({ payload: stamp }).where(and(forItem, unstamped)));
   const rows = yield* q.all(
     q.orm
       .select({ payload: jsonText(job.payload) })
