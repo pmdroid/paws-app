@@ -110,3 +110,20 @@ test("adopted patch-ids don't cover a person's other commit or a merge commit", 
     validateCandidateAttribution(r.tree, r.base, merge, policy, r.env, undefined, ids),
   ).rejects.toThrow("attribution rejected");
 });
+
+test("the runner worker leaves a non-bot commit to publication but still checks bot trailers", async () => {
+  const r = await repository();
+  const person = await r.commit("person.txt", "A commit main gained during the turn");
+  await validateCandidateAttribution(r.tree, r.base, person, policy, r.env, undefined, [], true);
+  await expect(validateCandidateAttribution(r.tree, r.base, person, policy, r.env)).rejects.toThrow(
+    "attribution rejected",
+  );
+  const trailer = await r.commit(
+    "trailer.txt",
+    "Work\n\nCo-authored-by: Eve <eve@example.test>",
+    bot,
+  );
+  await expect(
+    validateCandidateAttribution(r.tree, r.base, trailer, policy, r.env, undefined, [], true),
+  ).rejects.toThrow("Co-authored-by");
+});

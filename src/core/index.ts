@@ -118,6 +118,7 @@ export {
   checkpointStart,
   COAUTHOR_REJECTION,
   commitAttributionCheck,
+  commitUsesAppBot,
   commitCoauthorTrailers,
   IDENTITY_REJECTION,
   commitPolicyMessage,

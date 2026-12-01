@@ -103,6 +103,13 @@ function commitTrailerRejection(
   return `${COAUTHOR_REJECTION} ${commit ? `Commit ${commit.slice(0, 12)}` : "A commit"} ${problems.join(" and ")}; expected ${expected.length ? expected.join(", ") : "no Co-authored-by trailers"}. No candidate was rewritten.`;
 }
 
+export function commitUsesAppBot(
+  policy: GitCommitPolicy,
+  metadata: readonly (string | undefined)[],
+): boolean {
+  return commitIdentityViolation(policy, metadata) === null;
+}
+
 export function commitAttributionCheck(policy: GitCommitPolicy) {
   const identities: CommitIdentityViolation[] = [];
   let trailer: string | null = null;

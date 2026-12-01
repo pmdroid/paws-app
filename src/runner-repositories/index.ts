@@ -21,7 +21,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { defaultGitExec, runGitHubGit } from "../github";
+import { defaultGitExec, runGitHubGit, UPSTREAM_MAIN_REF } from "../github";
 import {
   RunnerCommandSchema,
   type RunnerCommand,
@@ -342,6 +342,38 @@ export function createRunnerRepositories(options: {
     signal?.throwIfAborted();
     chmodSync(mirror, 0o700);
   }
+  async function freshMain(
+    command: WorkCommand,
+    mirror: string,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    try {
+      await network({
+        operation: "fetch",
+        remoteUrl: command.repository.remoteUrl,
+        token: await options.credential(command, "read"),
+        cwd: options.root,
+        dest: mirror,
+        refspec: `+refs/heads/main:${UPSTREAM_MAIN_REF}`,
+        env,
+        signal,
+      });
+      const main = (
+        await invoke([
+          "--git-dir",
+          mirror,
+          "rev-parse",
+          "--verify",
+          `${UPSTREAM_MAIN_REF}^{commit}`,
+        ])
+      ).trim();
+      return /^[a-f0-9]{40}$/.test(main) ? main : null;
+    } catch (error) {
+      signal?.throwIfAborted();
+      journalCaught(error, "runner-repositories.publish.freshMain", command.itemId);
+      return null;
+    }
+  }
   async function prefetch(
     mirror: string,
     tips: string[],
@@ -641,9 +673,18 @@ export function createRunnerRepositories(options: {
             },
           );
           if (command.commitPolicy) {
+            const main = await freshMain(command, mirror, signal);
             const commits = (
               await invoke(
-                ["--git-dir", mirror, "--no-replace-objects", "rev-list", sha, ...excluded],
+                [
+                  "--git-dir",
+                  mirror,
+                  "--no-replace-objects",
+                  "rev-list",
+                  sha,
+                  ...excluded,
+                  ...(main ? [`^${main}`] : []),
+                ],
                 signal,
               )
             )
