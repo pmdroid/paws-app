@@ -355,6 +355,12 @@ test("a transient read error waits for CI, and a deferring runner asks instead o
       ci: { id: "test", run: `${RUNS}/9` },
     });
   expect(currentChecks).toBe(4);
+  sleeps.length = 0;
+  expect(await wait(false, ...Array.from({ length: 91 }, () => reset))).toEqual({
+    kind: "local",
+    reason: "CI could not be read: The socket connection was closed unexpectedly",
+    unread: true,
+  });
   expect(await wait(false, new Error("Bad credentials"))).toEqual({
     kind: "local",
     reason: "Bad credentials",

@@ -4840,6 +4840,7 @@ export class Orchestrator {
       conflict?: ConflictChecks;
       ci?: CiChecks;
       ciCandidate?: boolean;
+      pushCi?: boolean;
     } = {},
   ): Promise<void> {
     const startRound =
@@ -4879,6 +4880,7 @@ export class Orchestrator {
       conflict?: ConflictChecks;
       ci?: CiChecks;
       ciCandidate?: boolean;
+      pushCi?: boolean;
     },
     assertCurrent: () => Promise<void>,
     assertOwned: () => Promise<void>,
@@ -4909,8 +4911,11 @@ export class Orchestrator {
       return;
     }
     const fromCi = ci?.kind === "check" ? ci.fromCi : [];
+    const ciCandidate =
+      options.ciCandidate ||
+      (ci === null && options.pushCi && (await this.pushCiCandidate(item, worktree, base, head)));
     const test =
-      ci === null && options.ciCandidate
+      ci === null && ciCandidate
         ? await this.candidateTest(item, worktree, head, options.fromTurn ?? [])
         : null;
     const fromCiFix = options.ci
@@ -6988,15 +6993,12 @@ export class Orchestrator {
     const candidate = await this.candidateForItem(item, { base, head });
     if (!candidate) return;
     const decide = readBoolean(payload, "decide") === true;
-    const ciCandidate =
-      !decide &&
-      readBoolean(payload, "retry") === true &&
-      (await this.pushCiCandidate(item, worktree, base, head));
+    const retry = readBoolean(payload, "retry") === true;
     await this.evaluateHead(item, worktree, base, head, candidate, {
       decide,
       reverifyJobId: jobId,
       onOwned,
-      ciCandidate,
+      pushCi: !decide && (retry || Boolean(this.options.remoteExecution)),
     });
   }
 
@@ -7914,7 +7916,7 @@ export class Orchestrator {
         await clearCiWait(this.store, item.id, clock.mono(), clock.now());
       if (test.kind === "ci") return test.ci;
       if (test.kind === "unreported") throw new Error(`${test.reason}.`);
-      await this.store.run((q) => recordLocalTestSteps(q, item.id, head));
+      if (!test.unread) await this.store.run((q) => recordLocalTestSteps(q, item.id, head));
       return null;
     };
     return { id: TEST_CHECK, later };

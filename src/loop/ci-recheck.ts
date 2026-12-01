@@ -16,7 +16,7 @@ export const CANDIDATE_CI_POLL_MS = 30_000;
 
 type CandidateTest =
   | { kind: "ci"; ci: CiResult }
-  | { kind: "local"; reason: string }
+  | { kind: "local"; reason: string; unread?: true }
   | { kind: "unreported"; reason: string };
 
 export async function testFromCandidateCi(input: {
@@ -35,13 +35,13 @@ export async function testFromCandidateCi(input: {
   const deadline = input.now() + wait;
   for (;;) {
     await input.assertCurrent?.();
-    const result = await input
-      .read()
-      .catch((error: unknown): CandidateCiResult =>
-        isTransient(error)
-          ? { state: "pending" }
-          : { state: "unusable", reason: error instanceof Error ? error.message : String(error) },
-      );
+    let unread: string | undefined;
+    const result = await input.read().catch((error: unknown): CandidateCiResult => {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (!isTransient(error)) return { state: "unusable", reason };
+      unread = reason;
+      return { state: "pending" };
+    });
     if (result.state === "passed" || result.state === "failed") {
       const url = input.runUrl(result.run);
       const checks =
@@ -57,6 +57,8 @@ export async function testFromCandidateCi(input: {
       const reason = `CI didn't report ${input.id} for ${input.head.slice(0, 7)} within ${limit}; push again or retry`;
       return { kind: "unreported", reason };
     }
+    if (input.now() >= deadline && unread !== undefined)
+      return { kind: "local", reason: `CI could not be read: ${unread}`, unread: true };
     if (input.now() >= deadline) return { kind: "local", reason: "CI did not finish in time" };
     await input.sleep(input.pollMs ?? CANDIDATE_CI_POLL_MS);
   }
