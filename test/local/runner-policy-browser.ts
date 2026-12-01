@@ -91,7 +91,11 @@ export async function probeRunnerPolicyBrowser(
       `/api/runners/${runnerId}/policy`,
       memberPrincipal,
     ))!.json()) as Record<string, unknown>;
-    assert.deepEqual(saved, { ownerUserId: member, fixSlots: 1 });
+    assert.deepEqual(saved, {
+      ownerUserId: member,
+      fixSlots: 1,
+      testLane: { cpus: 0, memoryGb: 0, capacity: { cpus: 4, memoryGb: 8, override: null } },
+    });
     observe("The policy route refuses sharing and reports none", true, {
       sharingRejected: true,
       sharingRead: false,
