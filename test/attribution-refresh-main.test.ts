@@ -1,0 +1,237 @@
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, expect, test } from "bun:test";
+import { git, worktreePath } from "../src/acp";
+import { FakeClock, IDENTITY_REJECTION, type GitCommitPolicy } from "../src/core";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  bindWorkItemRepository,
+  getWorkItem,
+  insertQueuedItem,
+  saveCheckpoint,
+} from "../src/db";
+import { createFakeGitHub, type GitHubClient } from "../src/github";
+import { createFakeTracker } from "../src/linear";
+import { Orchestrator } from "../src/loop";
+import { githubClient, repoLayout } from "./e2e-harness";
+import { tempStore } from "./pglite";
+
+const { privateKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "pem" },
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+});
+const policy: GitCommitPolicy = {
+  bot: { appId: "99", id: 88, login: "paws-test[bot]" },
+  credit: null,
+};
+const person = { name: "Pascal", email: "434505+pmdroid@users.noreply.github.com" };
+const bot = { name: "paws-test[bot]", email: "88+paws-test[bot]@users.noreply.github.com" };
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function fixture(client?: GitHubClient) {
+  const layout = await repoLayout("paws-attribution-refresh-");
+  cleanups.push(layout.cleanup);
+  const { db, close } = await tempStore();
+  cleanups.push(close);
+  const clock = new FakeClock(1_000);
+  const repository = { owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare };
+  const orchestrator = new Orchestrator({
+    store: db,
+    jobs: new JobLoop(db, clock),
+    outbox: new OutboxDispatcher(db, clock),
+    clock,
+    pawsRoot: layout.pawsRoot,
+    tracker: createFakeTracker(),
+    repositories: [repository],
+    githubForRepository: () => ({
+      appId: "1",
+      installationId: "2",
+      privateKeyPem: privateKey as string,
+      client: client ?? githubClient(layout.bare, createFakeGitHub()),
+    }),
+    commitPolicyForItem: async () => policy,
+  });
+  cleanups.push(() => orchestrator.shutdown());
+  await insertQueuedItem(db, { id: "item", now: 1_000 });
+  await bindWorkItemRepository(db, "item", repository);
+  const item = (await getWorkItem(db, "item"))!;
+  const tree = worktreePath(layout.pawsRoot, "item");
+  mkdirSync(path.dirname(tree), { recursive: true });
+  await git(["clone", "-q", layout.bare, tree]);
+  const run = async (args: string[], who = bot) =>
+    (
+      await git(["-C", tree, ...args], {
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: who.name,
+          GIT_AUTHOR_EMAIL: who.email,
+          GIT_COMMITTER_NAME: who.name,
+          GIT_COMMITTER_EMAIL: who.email,
+        },
+      })
+    ).trim();
+  const commit = async (file: string, who = bot) => {
+    writeFileSync(path.join(tree, file), file);
+    await run(["add", file], who);
+    await run(["commit", "-qm", file], who);
+    return run(["rev-parse", "HEAD"]);
+  };
+  const base = await run(["rev-parse", "HEAD"]);
+  await run(["update-ref", "refs/paws/upstream-main", base]);
+  await run(["checkout", "-q", "-b", "paws/item"]);
+  await commit("agent.txt");
+  await run(["checkout", "-q", "main"]);
+  await commit("merged-on-main.txt", person);
+  await run(["push", "-q", "origin", "HEAD:main"]);
+  const main = await run(["rev-parse", "HEAD"]);
+  await run(["checkout", "-q", "paws/item"]);
+  await run(["merge", "-q", "--no-ff", "-m", "Merge main", "main"]);
+  const head = await run(["rev-parse", "HEAD"]);
+  const internal = orchestrator as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const check = (candidate: string) =>
+    internal.checkAttribution!(item, tree, base, candidate, policy) as Promise<void>;
+  const returned = (sha: string, handoff?: string) =>
+    internal.mergedMainHandoff!(
+      item,
+      `${IDENTITY_REJECTION} Rejected commit=${sha.slice(0, 12)} author=Pascal <${person.email}> committer=Pascal <${person.email}> failed=author,committer.`,
+      handoff,
+    ) as Promise<string | null>;
+  return { run, commit, main, head, check, returned };
+}
+
+test("a candidate that merged main newer than the stored snapshot passes once main is refreshed, and a non-bot commit off main is rejected", async () => {
+  const f = await fixture();
+  await f.check(f.head);
+  expect(await f.run(["rev-parse", "refs/paws/upstream-main"])).toBe(f.main);
+  const late = await f.commit("late.txt", { name: "Agent", email: "agent@example.test" });
+  await expect(f.check(late)).rejects.toThrow("attribution rejected");
+});
+
+test("a failed refresh still rejects a candidate holding main commits past the stored snapshot", async () => {
+  const f = await fixture({ request: () => Promise.reject(new Error("GitHub is unavailable")) });
+  await expect(f.check(f.head)).rejects.toThrow("attribution rejected");
+});
+
+test("a runner rejection of a commit main gained during the turn returns the turn once", async () => {
+  const f = await fixture();
+  const handoff = (await f.returned(f.main))!;
+  expect(handoff).toContain(`${f.main.slice(0, 12)} is on main now`);
+  expect(await f.returned(f.main, handoff)).toBeNull();
+  await f.run(["checkout", "-q", "-b", "local-main", f.main]);
+  expect(await f.returned(await f.commit("unpushed.txt", person))).toBeNull();
+});
+
+async function storedFixture(client: GitHubClient) {
+  const { db, close } = await tempStore();
+  cleanups.push(close);
+  const clock = new FakeClock(1_000);
+  const repository = {
+    owner: "pmdroid",
+    repo: "paws-demo",
+    remoteUrl: "https://github.com/pmdroid/paws-demo.git",
+  };
+  const orchestrator = new Orchestrator({
+    store: db,
+    jobs: new JobLoop(db, clock),
+    outbox: new OutboxDispatcher(db, clock),
+    clock,
+    pawsRoot: path.join("/tmp", "paws-stored-attribution"),
+    tracker: createFakeTracker(),
+    repositories: [repository],
+    remoteExecution: {} as NonNullable<
+      ConstructorParameters<typeof Orchestrator>[0]["remoteExecution"]
+    >,
+    githubMirrors: false,
+    githubForRepository: () => ({
+      appId: "1",
+      installationId: "2",
+      privateKeyPem: privateKey as string,
+      tokenProvider: { mode: "token", tokenFor: async () => "token" },
+      client,
+    }),
+    commitPolicyForItem: async () => policy,
+  });
+  cleanups.push(() => orchestrator.shutdown());
+  await insertQueuedItem(db, { id: "item", now: 1_000 });
+  await bindWorkItemRepository(db, "item", repository);
+  const internal = orchestrator as unknown as Record<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >;
+  return { db, internal };
+}
+
+test("a stored candidate checks against the saved main when the refresh fails", async () => {
+  const base = "a".repeat(40);
+  const onMain = "b".repeat(40);
+  const work = "c".repeat(40);
+  const main = "d".repeat(40);
+  const commit = (sha: string, who: typeof bot) => ({
+    sha,
+    commit: { author: who, committer: who, message: "Work" },
+  });
+  const paths: string[] = [];
+  const client: GitHubClient = {
+    async request(input) {
+      paths.push(input.path);
+      if (input.path.endsWith("/git/ref/heads/main")) return { status: 502, body: null };
+      if (input.path.includes(`/compare/${base}...${work}`))
+        return {
+          status: 200,
+          body: {
+            status: "ahead",
+            total_commits: 2,
+            commits: [commit(onMain, person), commit(work, bot)],
+          },
+        };
+      if (input.path.includes(`/compare/${base}...${main}`))
+        return { status: 200, body: { commits: [{ sha: onMain }] } };
+      return { status: 404, body: null };
+    },
+  };
+  const { db, internal } = await storedFixture(client);
+  const check = async () =>
+    internal.checkAttribution!((await getWorkItem(db, "item"))!, "", base, work, policy);
+  await expect(check()).rejects.toThrow("attribution rejected");
+  await saveCheckpoint(db, "item", { phase: "running", checkpointMain: { sha: work, main } });
+  await check();
+  expect(paths.filter((p) => p.endsWith("/git/ref/heads/main"))).toHaveLength(2);
+});
+
+test("a stored candidate's runner rejection of a commit on GitHub's main returns the turn once", async () => {
+  const main = "d".repeat(40);
+  let mainRead = true;
+  const client: GitHubClient = {
+    async request(input) {
+      if (input.path.endsWith("/git/ref/heads/main"))
+        return mainRead
+          ? { status: 200, body: { object: { sha: main, type: "commit" } } }
+          : { status: 502, body: null };
+      if (input.path.endsWith(`/compare/${"b".repeat(12)}...${main}`))
+        return { status: 200, body: { status: "ahead", commits: [{ sha: main }] } };
+      if (input.path.endsWith(`/compare/${"e".repeat(12)}...${main}`))
+        return { status: 200, body: { status: "diverged", commits: [{ sha: main }] } };
+      return { status: 404, body: null };
+    },
+  };
+  const { db, internal } = await storedFixture(client);
+  const item = (await getWorkItem(db, "item"))!;
+  const returned = (sha: string, handoff?: string) =>
+    internal.mergedMainHandoff!(
+      item,
+      `${IDENTITY_REJECTION} Rejected commit=${sha.slice(0, 12)} author=Pascal <${person.email}> committer=Pascal <${person.email}> failed=author,committer.`,
+      handoff,
+    ) as Promise<string | null>;
+  const handoff = (await returned("b".repeat(40)))!;
+  expect(handoff).toContain(`${"b".repeat(12)} is on main now`);
+  expect(await returned("b".repeat(40), handoff)).toBeNull();
+  expect(await returned("e".repeat(40))).toBeNull();
+  mainRead = false;
+  expect(await returned("b".repeat(40))).toBeNull();
+});

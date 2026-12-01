@@ -275,7 +275,7 @@ test("protected helper rejects a bad intermediate commit even with a valid final
       bundle: Buffer.from(await Bun.file(bundle).arrayBuffer()),
     }),
   ).rejects.toThrow("attribution rejected");
-  expect(accesses).toEqual(["read"]);
+  expect(accesses).toEqual(["read", "read"]);
   expect((await f.invoke(["rev-parse", "HEAD"])).trim()).toBe(checkpoint.sha!);
 });
 

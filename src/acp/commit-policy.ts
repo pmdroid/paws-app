@@ -3,6 +3,7 @@ import {
   commitCoauthorTrailers,
   policyCoauthors,
   commitAttributionCheck,
+  commitUsesAppBot,
   type GitCommitPolicy,
 } from "../core";
 import { git } from "./git";
@@ -17,6 +18,7 @@ export async function validateCandidateAttribution(
   env?: NodeJS.ProcessEnv,
   signal?: AbortSignal,
   adoptedPatchIds: readonly string[] = [],
+  identityAtPublish = false,
 ): Promise<void> {
   policyCoauthors(policy);
   const bases = typeof base === "string" ? [base] : base;
@@ -46,6 +48,7 @@ export async function validateCandidateAttribution(
     const metadata = (await invoke(["show", "-s", "--format=%an%n%ae%n%cn%n%ce", sha]))
       .trimEnd()
       .split("\n");
+    if (identityAtPublish && !commitUsesAppBot(policy, metadata)) continue;
     const message = await invoke(["show", "-s", "--format=%B", sha]);
     check.add(metadata, commitCoauthorTrailers(message), sha);
   }

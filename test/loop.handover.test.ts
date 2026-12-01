@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
-import { systemClock } from "../src/core";
+import { IDENTITY_REJECTION, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, listWorkItems, saveCheckpoint } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
@@ -67,6 +67,13 @@ test("a second attribution refusal of the same candidate fails the item with it"
   expect(result.detail).toContain("has unexpected Co-authored-by: Claude <noreply@anthropic.com>");
 }, 90_000);
 
+test("an older runner's identity rejection of the agent's own commit still fails the item", async () => {
+  const result = await handOver({ identity: true });
+  expect(result.state, result.detail).toBe("failed");
+  expect(result.prompts.length, result.detail).toBe(1);
+  expect(result.detail).toContain("every new commit must use the authorized App bot");
+}, 90_000);
+
 /**
  * The remote runner hands the run over: it optionally asks, then Paws holds the WIP commit. With
  * `failure`, the first turn's handover fails after the interrupt instead.
@@ -74,6 +81,7 @@ test("a second attribution refusal of the same candidate fails the item with it"
 async function handOver(options: {
   ask?: string;
   attribution?: number;
+  identity?: boolean;
   followUpError?: boolean;
   failure?: "commit" | "snapshot" | "publication";
 }) {
@@ -161,6 +169,18 @@ async function handOver(options: {
                 role: input.role,
                 stopReason: "error",
                 errorMessage: `Run failed during push: Commit attribution rejected. Candidate attribution rejected: Co-authored-by trailers must match the consenting identities in the run policy. Commit ${wip.slice(0, 12)} has unexpected Co-authored-by: Claude <noreply@anthropic.com>; expected no Co-authored-by trailers. No candidate was rewritten.`,
+                cancelled: false,
+                timedOut: false,
+                authRequired: false,
+                agentExited: true,
+              };
+            }
+            if (options.identity) {
+              handed = true;
+              return {
+                role: input.role,
+                stopReason: "error",
+                errorMessage: `Run failed during agent: Commit attribution rejected. ${IDENTITY_REJECTION} Rejected commit=${wip.slice(0, 12)} author=Paws <paws@localhost> committer=Paws <paws@localhost> failed=author,committer. Repair metadata before verification; no candidate was rewritten.`,
                 cancelled: false,
                 timedOut: false,
                 authRequired: false,

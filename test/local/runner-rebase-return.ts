@@ -241,12 +241,20 @@ export async function probeRunnerRebaseReturn(
   });
 
   const merged = await run(2, merge);
+  const mergedSha = merged.result.candidateSha;
+  const mergedPublished = mergedSha
+    ? await repositories.publish(merged.command, {
+        bundle: readFileSync(merged.bundle),
+        sha: mergedSha,
+        branch: `${branch}-merged`,
+      })
+    : null;
   observe(
-    "a merge commit that pulls in a main newer than the run's main fails attribution",
-    merged.result.run.stopReason === "error" &&
-      /attribution rejected/.test(merged.result.run.errorMessage ?? "") &&
-      merged.result.candidateSha === undefined &&
-      !existsSync(merged.bundle),
-    { result: merged.result, baseSha, newerSha },
+    "a merge commit that pulls in a main newer than the run's main publishes once the runner fetches main",
+    merged.result.run.stopReason === "end_turn" &&
+      mergedPublished === mergedSha &&
+      (await invoke(["--git-dir", origin, "merge-base", "--is-ancestor", newerSha, mergedSha!]))
+        .length === 0,
+    { result: merged.result, mergedPublished, baseSha, newerSha },
   );
 }

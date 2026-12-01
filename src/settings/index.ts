@@ -33,8 +33,6 @@ export {
 export type { LinearCommentSettingsOptions } from "./linear-comments";
 export { GITHUB_ACCESS_SETTINGS_PATH, handleGitHubAccessSettingsRequest } from "./github-access";
 export type { GitHubAccessSettingsOptions } from "./github-access";
-export { CLOSEOUT_SETTINGS_PATH, handleCloseoutSettingsRequest } from "./closeout";
-export type { CloseoutSettingsOptions } from "./closeout";
 export { CLOSEOUT_SUMMARY_PATH, handleCloseoutSummaryRequest } from "./closeout-summary";
 export type { CloseoutSummaryOptions } from "./closeout-summary";
 export { STORAGE_CHECK_PATH, STORAGE_SETTINGS_PATH, handleStorageSettingsRequest } from "./storage";

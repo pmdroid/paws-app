@@ -163,6 +163,8 @@ export function evaluate(
     warnings,
   });
 
+  if (policy.source === "none")
+    return blocked("no Closeout policy on origin/main: add .agents/closeout.yaml");
   if (request.evidenceError !== undefined) return blocked(request.evidenceError);
   const taskError = retryTaskError(policy, taskOf(request));
   if (taskError !== undefined) return blocked(taskError);
@@ -195,7 +197,7 @@ export function evaluate(
     }
     items.push(result);
   }
-  if (request.gate === "beforePR" && policy.source !== "none") {
+  if (request.gate === "beforePR") {
     for (const rule of policy.rules ?? []) {
       const result = judgeItem(ruleRequirement(rule), policy, records, request, trust);
       if (result.message === "changed paths are unavailable") pathsUnreadable = true;
@@ -803,10 +805,6 @@ function policyIdentity(policy: ResolvedPolicy): DecisionDocument["policy"] {
 }
 
 function warningsFor(policy: ResolvedPolicy): DecisionWarning[] {
-  if (policy.source === "local")
-    return [
-      { code: "local-policy", message: `Using configured local policy ${policy.entryPath}.` },
-    ];
   if (policy.source !== "none") return [];
   return [
     {

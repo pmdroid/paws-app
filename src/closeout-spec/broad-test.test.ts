@@ -29,19 +29,22 @@ function commit(repo: string, files: Record<string, string>): string {
 
 async function broad(tests: number, change: Record<string, string>, items = TEST, from = "./a") {
   const repo = mkdtempSync(join(tmpdir(), "paws-broad-test-"));
-  const policyRoot = mkdtempSync(join(tmpdir(), "paws-broad-policy-"));
-  dirs.push(repo, policyRoot);
-  write(policyRoot, { ".agents/closeout.yaml": `specVersion: "0.1"\nitems:\n${items}` });
+  const origin = mkdtempSync(join(tmpdir(), "paws-broad-origin-"));
+  dirs.push(repo, origin);
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
   execFileSync("git", ["-C", repo, "init", "-q", "-b", "main"]);
+  execFileSync("git", ["-C", repo, "remote", "add", "origin", origin]);
   const files: Record<string, string> = {
+    ".agents/closeout.yaml": `specVersion: "0.1"\nitems:\n${items}`,
     "src/a.ts": "1;\n",
     "src/b.ts": 'export * from "./a";\n',
   };
   for (let i = 0; i < tests; i++) files[`src/a${i}.test.ts`] = `import "${from}";\n`;
   const base = commit(repo, files);
+  execFileSync("git", ["-C", repo, "push", "-q", "origin", "main"]);
   const head = commit(repo, change);
   const covers = (ci: string) => ci === "test (*)";
-  return (await broadTestCheck({ id: "test", repo, policyRoot, base, head, covers })).broad;
+  return (await broadTestCheck({ id: "test", repo, base, head, covers })).broad;
 }
 
 test("a 30-file selection is not broad; a full suite, 121 files or 121 before over_max is", async () => {

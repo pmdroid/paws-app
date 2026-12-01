@@ -772,6 +772,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         commitPolicy,
         options.checkpointEnv ?? sourceEnv,
         options.signal,
+        [],
+        options.commitIdentityAtPublish,
       );
     } catch (error) {
       journalCaught(error, "run.runAgent.trim", options.itemId);

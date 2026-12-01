@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import {
-  closeoutPolicyRoot,
   databaseUrlOf,
   emptyConfigFile,
   ensureLayout,
@@ -11,7 +10,6 @@ import {
   loadRuntime,
   parseConfigToml,
   pawsPaths,
-  readMergeSettings,
   startupSettings,
   useMemorySettings,
 } from "../src/config";
@@ -19,31 +17,15 @@ import { DEFAULT_MAX_AWAKE_MS } from "../src/core";
 import { tempHome } from "./helpers";
 
 describe("config", () => {
-  test("Closeout roots load", () => {
+  test("a saved Closeout policy root is ignored", () => {
+    const MERGE = '[merge]\nmain_moved = "closeout"\n';
     const paths = pawsPaths(tempHome());
     ensureLayout(paths);
     useMemorySettings(
       paths.home,
-      '[closeout.projects."acme/one"]\npolicy_root = "policies/one"\n\n[merge]\nmain_moved = "closeout"\n',
+      `[closeout]\nprojects = { "acme/one" = { policy_root = "policies/one" } }\n\n${MERGE}`,
     );
-    expect(readMergeSettings(loadSettings(paths.home)).default.mainMoved).toBe("closeout");
-    expect(closeoutPolicyRoot(loadSettings(paths.home), paths.home, "Acme/One")).toBe(
-      join(paths.home, "policies/one"),
-    );
-    expect(closeoutPolicyRoot(loadSettings(paths.home), paths.home, "acme/two")).toBeUndefined();
-  });
-  test("local Closeout settings reject malformed project roots", () => {
-    for (const text of [
-      '[closeout.projects."acme/repo"]\npolicy_root = ""',
-      '[closeout.projects."acme/repo"]\npolicy_root = false',
-      '[closeout.projects."acme/repo"]\npolicy_rot = "foo"',
-      '[closeout.projects.acme]\npolicy_root = "foo"',
-    ])
-      expect(() => parseConfigToml(text)).toThrow();
-    const config = parseConfigToml(
-      '[closeout.projects."Acme/Repo"]\npolicy_root = "/tmp/policies"',
-    );
-    expect(closeoutPolicyRoot(config, "/tmp/paws", "acme/repo")).toBe("/tmp/policies");
+    expect(loadSettings(paths.home)).toEqual(parseConfigToml(MERGE));
   });
   test("defaults to localhost and ~/.paws", () => {
     const env = loadEnv({});

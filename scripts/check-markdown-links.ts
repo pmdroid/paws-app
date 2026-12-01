@@ -15,7 +15,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT_DOCS = ["README.md", "AGENTS.md", "CHANGELOG.md"];
 
 /** Docs that describe a separate demo repository, so their `src/...` paths are not ours. */
-const DEMO_DOCS = new Set(["docs/local-closeout.md"]);
+const DEMO_DOCS = new Set(["docs/closeout-policy.md"]);
 
 const INLINE_LINK = /!?\[[^\]]*]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)/g;
 const REF_LINK = /^\[[^\]]+]:\s*(<[^>]+>|\S+)/gm;

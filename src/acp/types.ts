@@ -193,6 +193,7 @@ export interface RunAgentOptions {
   /** When false, a dirty worktree is left uncommitted. Defaults to committing. */
   checkpoint?: boolean;
   mainSha?: string;
+  commitIdentityAtPublish?: boolean;
   resume?: { sessionId: string; replayPrompt: string };
   /**
    * A remote reviewer runs the agent's own review command of `base..HEAD` on its runner

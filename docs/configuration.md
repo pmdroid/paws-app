@@ -5,7 +5,7 @@ Paws has two kinds of configuration:
 - [Environment variables](#environment-variables), read once at startup, usually from `PAWS_HOME/https.env`. Change one and restart Paws.
 - [Settings](#settings), saved in the database and changed on the Settings pages of the dashboard by a workspace admin. Every Paws process that shares the database reads a save on its next use.
 
-The Closeout policy of each repository, `.agents/closeout.yaml` on `origin/main` or a [local Closeout policy](local-closeout.md), sets the checks and the [fix budgets](#closeout-retry).
+The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.yaml` on `origin/main`, sets the checks and the [fix budgets](#closeout-retry).
 
 ## Environment variables
 
@@ -76,7 +76,7 @@ Workspace › Merging. Every item uses these choices. A save applies to items th
 - **When Paws finishes the Linear session**: **When the pull request opens** (default), **When CI is green**, or **When CI is green and the pull request has been quiet** for **Quiet for, minutes** (1 to 120, default 10). Paws keeps fixing review comments and CI either way.
 - **High-risk approval**: with the risk gate on, a pull request that changes a high-risk path waits for an approval on its issue page. **Let high-risk changes through when both reviews are clean**, off by default, lets a high-risk head through only if Closeout accepted that exact head under the current policy, `security-review` and `independent-review` passed without P2-or-worse findings, including in pre-existing code, and no rule probe failed. Missing evidence asks a person. Changes to `.paws/high-risk-paths`, a Closeout policy input, `AGENTS.md`, `CLAUDE.md`, `.agents/**` or `.claude/**` always need a person. Automatic approval does not carry to a new or rebased head.
 - **High-risk paths** › **Paws settings**: globs, one per line, that make a changed path high-risk in addition to the repository's `.paws/high-risk-paths`.
-- **Checks after a conflict fix** › **Check ids**: no longer used. The repository's `.agents/closeout.yaml` lists the checks a conflict fix runs again as `rerun.conflict.run`; see [Local Closeout](local-closeout.md).
+- **Checks after a conflict fix** › **Check ids**: no longer used. The repository's `.agents/closeout.yaml` lists the checks a conflict fix runs again as `rerun.conflict.run`; see [Closeout policy](closeout-policy.md).
 - **Ignored PR comments**: per repository, **Bot accounts** (logins such as `codecov[bot]` whose comments never restart the item; replaces the default list of Cloudflare Pages, Linear, Codecov, Netlify, Vercel and changesets) and **Comment markers** (literal strings; a comment containing one never restarts the item; at most 100 markers of at most 200 characters, none empty or repeated). Edits and deletions of a comment never restart the item. A change applies to the next comment.
 - **Conflict-prone files**: a file is conflict-prone after **Conflicts before a file holds work** (1 to 20, default 2) merge-queue conflicts within **Counted over the last (days)** (1 to 30, default 7). While a running or merge-queue item changes one, a queued item that changes it too waits. **Hold work that changes conflict-prone files**, on by default, turns this off for every repository; each listed file has its own **Hold work that changes this file** toggle. Changes apply to the next scheduling pass.
 
@@ -107,7 +107,7 @@ Workspace › Agents. Agent profiles are global: every repository uses the same 
 
 ### Closeout
 
-Workspace › Repositories › **Closeout policy roots**: a **Repository** (`owner/repo`) and its **Policy root**, an absolute path to an existing folder on the Paws host holding a [local Closeout policy](local-closeout.md). Saves apply without a restart.
+Each repository's [Closeout policy](closeout-policy.md) is `.agents/closeout.yaml` on its `origin/main`. Paws has no setting that replaces it.
 
 #### Closeout `retry`
 

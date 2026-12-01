@@ -117,7 +117,12 @@ import {
 } from "./runner-repository";
 import { acceptedResumeNeedsTurn, mergeAcceptedWork, settleRejectedPush } from "./accepted-work";
 import { restartForPushConflict } from "./push-conflict";
-import { attributionRejectionLines, attributionReturnHandoff } from "./attribution-return";
+import {
+  attributionRejectionLines,
+  attributionReturnHandoff,
+  identityRejectedCommits,
+  mainMergeHandoff,
+} from "./attribution-return";
 import { arrivalsPrompt, arrivalsThought, branchMovedHandoff } from "./branch-arrivals";
 import {
   NOTHING_TO_PUBLISH_OPTIONS,
@@ -885,7 +890,6 @@ export type OrchestratorOptions = {
   outbox: OutboxDispatcher;
   pawsRoot: string;
   home?: string;
-  closeoutPolicyRoot?: (repository: RepositoryBinding) => string | undefined;
   /** Builds the Closeout gate for one evaluation. Tests pass the Closeout fake. */
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   /** Reads the review requirements from the trusted Closeout policy. Tests pass a fake. */
@@ -1076,6 +1080,7 @@ export class Orchestrator {
   private tracker: TrackerAdapter | null;
   private catchUpFn: () => Promise<void>;
   private readonly askedRuns = new Set<string>();
+  private readonly trustedMains = new Map<string, string>();
   private readonly linearFiled = new Map<string, Map<string, number>>();
   /** Temporary errors thrown while the agent was being prepared, before it started. */
   private readonly preparationFailures = new WeakSet<object>();
@@ -4337,10 +4342,7 @@ export class Orchestrator {
         reason: returned?.reason,
         policy:
           returned?.reason === "conflict"
-            ? await mainRerun(
-                (await this.itemHead(item)).repo,
-                (await this.closeoutHome(item)).policyRoot,
-              )
+            ? await mainRerun((await this.itemHead(item)).repo)
             : null,
         briefs: Boolean(comments?.text || suggestions),
       });
@@ -4348,12 +4350,7 @@ export class Orchestrator {
         itemId: item.id,
         reason: returned?.reason,
         policy:
-          returned?.reason === "ci"
-            ? await mainRerun(
-                (await this.itemHead(item)).repo,
-                (await this.closeoutHome(item)).policyRoot,
-              )
-            : null,
+          returned?.reason === "ci" ? await mainRerun((await this.itemHead(item)).repo) : null,
       });
       const focus = await closeoutFocus(this.store, item.id, returned?.reason, conflict, ci);
       const draft = await this.savedDraft(item.id);
@@ -4402,16 +4399,7 @@ export class Orchestrator {
         await this.askCloseoutHelp(item, undefined, summary);
         return;
       }
-      if (returned !== null)
-        await this.fetchUpstreamMain(item).catch((caughtError) =>
-          journalCaught(
-            caughtError,
-            "orchestrator.runItem.fetchUpstreamMain",
-            live.itemId,
-            undefined,
-            this.options.journal,
-          ),
-        );
+      await this.refreshMain(item, "orchestrator.runItem.fetchUpstreamMain");
       const launched = this.launchAgent({
         role: "implementer",
         profile: profiles.implementer,
@@ -4526,7 +4514,9 @@ export class Orchestrator {
         return;
       if (executed.run.stopReason === "error" && isAgentServiceError(executed.run.errorMessage))
         throw new AgentServiceError(executed.run.errorMessage!);
-      const attribution = attributionReturnHandoff(executed.run.errorMessage, handoff);
+      const attribution =
+        attributionReturnHandoff(executed.run.errorMessage, handoff) ??
+        (await this.mergedMainHandoff(finished, executed.run.errorMessage, handoff));
       if (attribution !== null && finished.state === "running") {
         await restart(this.store, finished, {
           reason: "follow_up",
@@ -5202,6 +5192,90 @@ export class Orchestrator {
     }
   }
 
+  private refreshMain(item: WorkItemRecord, operation: string): Promise<string | null> {
+    return this.fetchUpstreamMain(item).catch((caughtError) => {
+      journalCaught(caughtError, operation, item.id, undefined, this.options.journal);
+      return null;
+    });
+  }
+
+  private async mergedMainHandoff(
+    item: WorkItemRecord,
+    errorMessage: string | undefined,
+    handoff: string | undefined,
+  ): Promise<string | null> {
+    const rejected = identityRejectedCommits(errorMessage, handoff);
+    if (rejected.length === 0) return null;
+    const main = await this.refreshMain(item, "orchestrator.mergedMainHandoff.fetchUpstreamMain");
+    if (main === null) return null;
+    const onMain: string[] = [];
+    if (this.storedCandidates()) {
+      const repository = await this.repositoryForItem(item);
+      const github = repository && this.githubForRepository(repository);
+      if (!repository || !github) return null;
+      for (const sha of rejected)
+        await branchContains({
+          owner: repository.owner,
+          repo: repository.repo,
+          client: github.client,
+          ...this.gitHubCredentials(github),
+          branch: main,
+          sha,
+        }).then(
+          (compared) => compared.contains && onMain.push(sha),
+          () => onMain.length,
+        );
+    } else {
+      const { repo } = await this.itemHead(item);
+      for (const sha of rejected)
+        await git(["-C", repo, "merge-base", "--is-ancestor", sha, UPSTREAM_MAIN_REF]).then(
+          () => onMain.push(sha),
+          () => onMain.length,
+        );
+    }
+    return onMain.length > 0 ? mainMergeHandoff(onMain) : null;
+  }
+
+  private async checkAttribution(
+    item: WorkItemRecord,
+    tree: string,
+    base: string,
+    head: string,
+    policy: GitCommitPolicy | undefined,
+  ): Promise<void> {
+    if (!policy) return;
+    const repository = await this.repositoryForItem(item);
+    const checkpoint = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint;
+    const adopted = checkpoint?.adoptedPatchIds ?? [];
+    const main =
+      (await this.refreshMain(item, "orchestrator.checkAttribution.fetchUpstreamMain")) ??
+      (repository && this.trustedMains.get(`${repository.owner}/${repository.repo}`)) ??
+      checkpoint?.checkpointMain?.main;
+    if (this.storedCandidates()) {
+      if (!repository) throw new Error("Candidate repository is unavailable");
+      const github = this.githubForRepository(repository);
+      if (!github) throw new Error("Candidate GitHub access is unavailable");
+      await validateGitHubCandidateAttribution(
+        { ...repository, client: github.client, ...this.gitHubCredentials(github) },
+        base,
+        head,
+        policy,
+        await this.signalForItem(item.id),
+        adopted,
+        main ?? undefined,
+      );
+    } else
+      await validateCandidateAttribution(
+        tree,
+        base,
+        head,
+        policy,
+        undefined,
+        await this.signalForItem(item.id),
+        adopted,
+      );
+  }
+
   private async verifyCandidate(
     item: WorkItemRecord,
     worktree: string,
@@ -5233,31 +5307,7 @@ export class Orchestrator {
           }
         : undefined;
     const policy = await this.commitPolicy(item);
-    const adopted =
-      (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint?.adoptedPatchIds ??
-      [];
-    if (policy && this.storedCandidates()) {
-      if (!repository) throw new Error("Candidate repository is unavailable");
-      const github = this.githubForRepository(repository);
-      if (!github) throw new Error("Candidate GitHub access is unavailable");
-      await validateGitHubCandidateAttribution(
-        { ...repository, client: github.client, ...this.gitHubCredentials(github) },
-        base,
-        head,
-        policy,
-        await this.signalForItem(item.id),
-        adopted,
-      );
-    } else if (policy)
-      await validateCandidateAttribution(
-        mirror?.path ?? worktree,
-        base,
-        head,
-        policy,
-        undefined,
-        await this.signalForItem(item.id),
-        adopted,
-      );
+    await this.checkAttribution(item, mirror?.path ?? worktree, base, head, policy);
     const sessionProgress = await this.sessionProgress(item);
     await sessionProgress?.phase("verifying");
     const checkoutExclusions = (await this.runCheckout(item)).checks;
@@ -5423,7 +5473,7 @@ export class Orchestrator {
         },
       },
       reportDir: `${this.options.pawsRoot}/runs/${itemPathId(item)}`,
-      ...(await this.closeoutHome(item)),
+      pawsHome: this.options.pawsRoot,
       ...recovery,
       progress,
     });
@@ -5664,9 +5714,9 @@ export class Orchestrator {
         const listed = await trustedChangedPaths(repo, input.base, input.head);
         if (listed.ok) changed = listed.paths;
       }
-      const checks = (
-        (await mainTestChecks(repo, (await this.closeoutHome(item)).policyRoot, changed)) ?? []
-      ).filter((check) => !skipped.includes(check.id));
+      const checks = ((await mainTestChecks(repo, changed)) ?? []).filter(
+        (check) => !skipped.includes(check.id),
+      );
       tests.clear();
       for (const check of checks) tests.add(check.id);
       need.cpus = Math.max(0, ...checks.map((check) => check.resources.cpus));
@@ -6147,8 +6197,7 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     const github = repository ? this.githubForRepository(repository) : null;
     if (!repository || !github) return null;
-    const { policyRoot } = await this.closeoutHome(item);
-    const mappings = await ciMappings(worktree, policyRoot);
+    const mappings = await ciMappings(worktree);
     if (mappings.length === 0) return null;
     const signal = await this.signalForItem(item.id);
     const short = head.slice(0, 7);
@@ -6680,10 +6729,8 @@ export class Orchestrator {
   }
 
   private async narrowAfterLines(item: WorkItemRecord): Promise<number> {
-    const { policyRoot } = await this.closeoutHome(item);
     return (
-      (await mainNarrowAfterLines((await this.itemHead(item)).repo, policyRoot)) ??
-      DEFAULT_NARROW_AFTER_LINES
+      (await mainNarrowAfterLines((await this.itemHead(item)).repo)) ?? DEFAULT_NARROW_AFTER_LINES
     );
   }
 
@@ -6926,8 +6973,7 @@ export class Orchestrator {
   }
 
   private async candidatePolicy(item: WorkItemRecord, worktree: string) {
-    const { policyRoot } = await this.closeoutHome(item);
-    return candidatePolicyDigests(worktree, policyRoot, (await this.runCheckout(item)).checks);
+    return candidatePolicyDigests(worktree, (await this.runCheckout(item)).checks);
   }
 
   private async unreadableMainPolicy(item: WorkItemRecord): Promise<MainPolicyError | null> {
@@ -6970,10 +7016,8 @@ export class Orchestrator {
         const current = read !== null && !("ok" in read) ? read : null;
         policyDigest = current?.digest ?? null;
         policyPaths = current?.paths ?? null;
-        const { policyRoot } = await this.closeoutHome(item);
         // A runner-backed item has no checkout to observe; its head already names its files.
-        const checkout = (await this.itemHead(item)).ref === "HEAD" ? [worktree] : [];
-        const roots = [...checkout, ...(policyRoot ? [policyRoot] : [])];
+        const roots = (await this.itemHead(item)).ref === "HEAD" ? [worktree] : [];
         policyFiles = this.riskDisplayReader.observeFiles(
           roots.flatMap((root) =>
             [...(policyPaths ?? []), ".paws/high-risk-paths"].map((path) => join(root, path)),
@@ -7634,10 +7678,7 @@ export class Orchestrator {
   ): Promise<{ carried?: CarriedPass[]; since: CiSince } | undefined> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return undefined;
-    const policy = await mainRerun(
-      (await this.itemHead(item)).repo,
-      (await this.closeoutHome(item)).policyRoot,
-    );
+    const policy = await mainRerun((await this.itemHead(item)).repo);
     if (!policy || policy.digest !== ci.policyDigest) return undefined;
     const changed = await this.riskPaths(
       worktree,
@@ -7725,19 +7766,17 @@ export class Orchestrator {
   }
 
   private async ciRepository(item: WorkItemRecord, worktree?: string) {
-    const closeoutHome = (q: Q) => this.closeoutHomeSteps(q, item);
     const itemHead = (q: Q) => this.itemHeadSteps(q, item);
-    const { repository, policyRoot, repo } = await this.store.run(function* (q) {
+    const { repository, repo } = await this.store.run(function* (q) {
       return {
         repository: yield* getWorkItemRepositorySteps(q, item.id),
-        ...(yield* closeoutHome(q)),
         repo: worktree ?? (yield* itemHead(q)).repo,
       };
     });
     const github = repository && this.githubForRepository(repository);
     if (!repository || !github) return null;
     if (!this.storedCandidates() && !existsSync(repo)) return null;
-    if ((await ciMappings(repo, policyRoot)).length === 0) return null;
+    if ((await ciMappings(repo)).length === 0) return null;
     return { repository, github };
   }
 
@@ -7752,15 +7791,7 @@ export class Orchestrator {
       if (!ci) return false;
       const covers = (pattern: string) =>
         CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
-      const home = await this.closeoutHome(item);
-      const test = await broadTestCheck({
-        id: TEST_CHECK,
-        repo: worktree,
-        base,
-        head,
-        covers,
-        ...home,
-      });
+      const test = await broadTestCheck({ id: TEST_CHECK, repo: worktree, base, head, covers });
       if (!test.broad) {
         this.options.journal?.(
           `item ${item.linearIdentifier} paws-ci skipped: selection ${test.selection}`,
@@ -8094,9 +8125,8 @@ export class Orchestrator {
   }
 
   private *fixRoundLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
-    const { policyRoot } = yield* this.closeoutHomeSteps(q, item);
     const { repo } = yield* this.itemHeadSteps(q, item);
-    const budget = yield* q.one(mainFixBudget(repo, policyRoot).then((value) => [value]));
+    const budget = yield* q.one(mainFixBudget(repo).then((value) => [value]));
     return budget ?? 3;
   }
 
@@ -10940,6 +10970,7 @@ export class Orchestrator {
         ? await fetchUpstreamMain({ ...read, worktree, remoteUrl: repository.remoteUrl })
         : null;
     if (main === null) return null;
+    this.trustedMains.set(`${repository.owner}/${repository.repo}`, main);
     await this.retryPolicyBlocks(item, main);
     return main;
   }
@@ -11636,10 +11667,7 @@ export class Orchestrator {
   ): Promise<ResolvedEvidence[]> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return [];
-    const required = await visualReviewRequirements(
-      worktree,
-      this.options.closeoutPolicyRoot?.(repository),
-    );
+    const required = await visualReviewRequirements(worktree);
     return required.ok ? required.items : [];
   }
 
@@ -12510,7 +12538,6 @@ export class Orchestrator {
         }).then((created) => ({ path: created.path, repo: created.path }));
     const required = await (this.options.reviewRequirements ?? reviewRequirements)(
       worktree.repo,
-      this.options.closeoutPolicyRoot?.(repository),
       ...(this.storedCandidates()
         ? ([
             createGitHubGitReader({
@@ -12658,7 +12685,6 @@ export class Orchestrator {
           })
         : undefined,
     );
-    const { policyRoot } = await this.closeoutHome(item);
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     const github = pull ? this.githubForRepository(repository) : null;
     const suggested = input.readOnly ? [] : await waitingSuggestions(this.store, item.id);
@@ -12693,7 +12719,7 @@ export class Orchestrator {
           }
         : {}),
       closeoutPolicy: async () => {
-        const load = await trustedPolicyFiles(repo, policyRoot);
+        const load = await trustedPolicyFiles(repo);
         return load.ok && !load.absent
           ? {
               ...load,
@@ -12749,25 +12775,6 @@ export class Orchestrator {
       const runId = (yield* getWorkItemSteps(q, item.id))?.currentRunId ?? null;
       return runId === null ? { agent: [], checks: [] } : yield* getRunCheckoutSteps(q, runId);
     });
-  }
-
-  private closeoutHome(item: WorkItemRecord) {
-    return this.store.run((q) => this.closeoutHomeSteps(q, item));
-  }
-
-  private *closeoutHomeSteps(
-    q: Q,
-    item: WorkItemRecord,
-  ): Steps<{
-    pawsHome: string;
-    policyRoot?: string;
-  }> {
-    const repository = yield* getWorkItemRepositorySteps(q, item.id);
-    const policyRoot = repository ? this.options.closeoutPolicyRoot?.(repository) : undefined;
-    return {
-      ...(policyRoot !== undefined ? { policyRoot } : {}),
-      pawsHome: this.options.pawsRoot,
-    };
   }
 
   private repositoryForItem(item: WorkItemRecord): Promise<RepositoryBinding | null> {
