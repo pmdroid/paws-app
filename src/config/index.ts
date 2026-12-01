@@ -2,13 +2,9 @@ export { loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
 export type { EnvSource, PawsEnv } from "./env";
 export {
   agentReadAllowed,
-  closeoutPolicyRoot,
   configSettingsSections,
   SETTINGS_CONVERSION,
   defaultAgents,
-  parseCloseoutSettings,
-  readCloseoutSettings,
-  writeCloseoutSettings,
   emptyConfigFile,
   githubMirrorsOn,
   isImplementer,
@@ -22,13 +18,7 @@ export {
   writeMemberVmProviderOff,
   IMPLEMENTERS,
 } from "./file";
-export type {
-  AgentsConfig,
-  CloseoutSettings,
-  SettingsSectionName,
-  ImplementerName,
-  PawsConfigFile,
-} from "./file";
+export type { AgentsConfig, SettingsSectionName, ImplementerName, PawsConfigFile } from "./file";
 export {
   readSettingSections,
   SETTINGS_SECTIONS,

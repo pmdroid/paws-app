@@ -1,6 +1,4 @@
 import { parseBriefTemplates } from "./brief";
-import { existsSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
 import { parseAgentSettingsSection, type AgentSettings } from "./agents";
 
 import {
@@ -66,7 +64,6 @@ export function isImplementer(value: string): value is ImplementerName {
 export type PawsConfigFile = {
   savedLinearCommentAgents?: string[];
   githubAccess?: GitHubAccess;
-  closeoutProjects?: Record<string, string>;
   agents: AgentsConfig;
   agentSettings?: AgentSettings;
   /** `[merge] order`. Missing means the merge queue. */
@@ -202,24 +199,6 @@ function assignConfig(
     if (key === "agent_read") access.agentRead = asBoolean(value, at);
     else if (key === "mirrors") access.mirrors = asBoolean(value, at);
     else throw new Error(`Saved settings have an unknown key: ${section}.${key}`);
-    return;
-  }
-  const closeoutProject = /^closeout\.projects\."([^"\\]+)"$/.exec(section);
-  if (closeoutProject) {
-    const repo = closeoutProject[1]!;
-    if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repo))
-      throw new Error(`Saved settings ${at} requires a Closeout owner/repo`);
-    if (key !== "policy_root")
-      throw new Error(`Saved settings ${at} has an unknown Closeout project key`);
-    const root = asString(value, at);
-    if (!root.trim() || root.includes("\0"))
-      throw new Error(`Saved settings ${at} requires a nonempty Closeout policy_root`);
-    (config.closeoutProjects ??= {})[repo] = root;
-    return;
-  }
-  if (section.startsWith("closeout.projects"))
-    throw new Error(`Saved settings require [closeout.projects."owner/repo"]`);
-  if (section === "closeout") {
     return;
   }
   if (section === "merge") {
@@ -393,61 +372,4 @@ function asInt(value: ConfigValue, at: string): number {
     throw new Error(`Saved settings ${at} must be a non-negative integer`);
   }
   return value;
-}
-
-export function closeoutPolicyRoot(
-  config: PawsConfigFile,
-  pawsHome: string,
-  repository: string | null,
-): string | undefined {
-  const root =
-    repository === null ? undefined : config.closeoutProjects?.[repository.toLowerCase()];
-  return root === undefined ? undefined : resolve(pawsHome, root);
-}
-
-export type CloseoutSettings = { projects: Record<string, { policyRoot: string }> };
-
-export function readCloseoutSettings(config: PawsConfigFile): CloseoutSettings {
-  return {
-    projects: Object.fromEntries(
-      Object.entries(config.closeoutProjects ?? {}).map(([repo, policyRoot]) => [
-        repo,
-        { policyRoot },
-      ]),
-    ),
-  };
-}
-
-export function parseCloseoutSettings(value: unknown): CloseoutSettings {
-  const projects =
-    typeof value === "object" && value !== null ? (value as { projects?: unknown }).projects : null;
-  if (typeof projects !== "object" || projects === null || Array.isArray(projects))
-    throw new Error("projects must be an object keyed by owner/repo");
-  const parsed: CloseoutSettings["projects"] = {};
-  for (const [key, entry] of Object.entries(projects)) {
-    const repo = key.toLowerCase();
-    if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repo))
-      throw new Error(`projects.${key} must be an owner/repo`);
-    const root = typeof entry === "object" && entry !== null ? entry.policyRoot : undefined;
-    if (typeof root !== "string" || !isAbsolute(root) || root.includes("\0"))
-      throw new Error(`projects.${key}.policyRoot must be an absolute path`);
-    if (!existsSync(root) || !statSync(root).isDirectory())
-      throw new Error(`projects.${key}.policyRoot ${root} is not a directory on the Paws host`);
-    parsed[repo] = { policyRoot: root };
-  }
-  return { projects: parsed };
-}
-
-export function writeCloseoutSettings(path: string, settings: CloseoutSettings): Promise<void> {
-  return saveSettingsSections(path, (stored) => {
-    const { projects: _projects, ...rest } = isTable(stored["closeout"]) ? stored["closeout"] : {};
-    const projects = Object.fromEntries(
-      Object.entries(settings.projects).map(([repo, { policyRoot }]) => [
-        repo,
-        { policy_root: policyRoot },
-      ]),
-    );
-    const closeout = Object.keys(projects).length > 0 ? { ...rest, projects } : rest;
-    return { closeout: Object.keys(closeout).length > 0 ? closeout : undefined };
-  });
 }

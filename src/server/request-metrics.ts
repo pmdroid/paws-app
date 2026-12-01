@@ -11,7 +11,7 @@ const ROUTES = `
 /api/closeout-artifact /api/runs/transcript /api/linear/artifacts/* /api/linear/sessions
 /api/link-asks /api/questions/answer /api/execution-controls /api/blocker-checks /api/fix-records
 /api/findings /api/finding-groups /api/review-findings/issues /api/visual-review-changes
-/api/settings/agents /api/settings/brief /api/settings/brief/preview /api/settings/closeout
+/api/settings/agents /api/settings/brief /api/settings/brief/preview
 /api/settings/findings /api/settings/hooks /api/settings/issue-vm /api/settings/splits
 /api/settings/linear-comments
 /api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
