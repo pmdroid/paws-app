@@ -71,7 +71,7 @@ import {
   readAgentCredentialSteps,
 } from "./credentials";
 import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
-import { readRepositoryVm } from "./repository-vm";
+import { readMirrorRepositoryVm } from "./repository-vm";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -1903,7 +1903,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryVm: async (name: string) => {
           const [owner, repo] = name.split("/");
-          return readRepositoryVm(mirrorPath(paths.home, owner ?? "", repo ?? ""));
+          return readMirrorRepositoryVm(mirrorPath(paths.home, owner ?? "", repo ?? ""));
         },
         highRiskFile: async (name: string) => {
           const [owner, repo] = name.split("/");

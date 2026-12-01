@@ -4,7 +4,7 @@ import {
   listWorkspaceRepositoryNamesSteps,
   repositoryVmSettingsSteps,
   workspaceVmHostsSteps,
-  writeRepositoryVmSettingSteps,
+  changeRepositoryVmSettingSteps,
   type Db,
   type RepositoryVmSettingFields,
 } from "../db";
@@ -116,7 +116,7 @@ async function offeredSizes(options: RepositoryVmSettingsOptions): Promise<Size[
 function parsed(
   body: Record<string, unknown>,
   saved: RepositoryVmSettingFields,
-  sizes: Size[],
+  sizes: Size[] | null,
 ): RepositoryVmSettingFields | string {
   const unknown = Object.keys(body).find((key) => key !== "repository" && !FIELDS.includes(key));
   if (unknown !== undefined) return `Unknown field ${unknown}. Use ${FIELDS.join(", ")}.`;
@@ -141,7 +141,7 @@ function parsed(
   if ((cpus === null) !== (memory === null))
     return "Pin both pinnedCpus and pinnedMemoryGb, or neither.";
   if (cpus === null || memory === null) return next;
-  if (!sizes.some(([c, m]) => c === cpus && m === memory))
+  if (sizes !== null && !sizes.some(([c, m]) => c === cpus && m === memory))
     return `No offered VM size is ${cpus} vCPU / ${memory} GB. Use ${sizes.map(([c, m]) => `${c}/${m}`).join(", ")}.`;
   if (
     (next.maxCpus !== null && cpus > next.maxCpus) ||
@@ -164,12 +164,9 @@ async function change(request: Request, options: RepositoryVmSettingsOptions): P
   if (!isRecord(body) || typeof body.repository !== "string")
     return json({ error: "Send the repository as owner/repo." }, 400);
   const wanted = body.repository.toLowerCase();
-  const { names, saved } = await options.store.run(function* (q) {
-    return {
-      names: yield* listWorkspaceRepositoryNamesSteps(q, options.workspaceId),
-      saved: yield* repositoryVmSettingsSteps(q, options.workspaceId, [wanted]),
-    };
-  });
+  const names = await options.store.run((q) =>
+    listWorkspaceRepositoryNamesSteps(q, options.workspaceId),
+  );
   const repository = names.find((name) => name.toLowerCase() === wanted);
   if (repository === undefined)
     return json({ error: `${body.repository} is not in this workspace's repositories.` }, 404);
@@ -180,17 +177,24 @@ async function change(request: Request, options: RepositoryVmSettingsOptions): P
     await options.audit("settings.repository-vm", `Cleared the VM settings of ${repository}`);
     return json(await listing(options));
   }
-  const next = parsed(body, saved[0] ?? EMPTY, await offeredSizes(options));
-  if (typeof next === "string") return json({ error: next }, 400);
-  await options.store.transaction((q) =>
-    writeRepositoryVmSettingSteps(q, {
-      workspaceId: options.workspaceId,
-      repository,
-      ...next,
-      now: (options.now ?? Date.now)(),
-      updatedBy: options.userId ?? null,
-    }),
-  );
+  const fields = body;
+  const sizes =
+    "pinnedCpus" in body || "pinnedMemoryGb" in body ? await offeredSizes(options) : null;
+  let next: RepositoryVmSettingFields;
+  try {
+    next = await options.store.transaction((q) =>
+      changeRepositoryVmSettingSteps(q, {
+        workspaceId: options.workspaceId,
+        repository,
+        now: (options.now ?? Date.now)(),
+        updatedBy: options.userId ?? null,
+        change: (saved) => parsed(fields, saved, sizes),
+      }),
+    );
+  } catch (error) {
+    if (error instanceof RangeError) return json({ error: error.message }, 400);
+    throw error;
+  }
   await options.audit(
     "settings.repository-vm",
     `Set the VM settings of ${repository}: cap ${next.maxCpus ?? "none"} vCPU / ${next.maxMemoryGb ?? "none"} GB, pin ${next.pinnedCpus === null ? "none" : `${next.pinnedCpus} vCPU / ${next.pinnedMemoryGb} GB`}, packages ${next.approvedPackages.join(" ") || "none"}`,

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   createFakeRepositoryVmReader,
   parseRepositoryVm,
+  readMirrorRepositoryVm,
   readRepositoryVm,
 } from "../src/repository-vm";
 
@@ -102,6 +103,17 @@ describe("readRepositoryVm", () => {
     git(repo, "commit", "-q", "--allow-empty", "-m", "main");
     git(repo, "update-ref", "refs/paws/upstream-main", "HEAD");
     expect(await readRepositoryVm(repo)).toEqual({ packages: [] });
+  });
+
+  test("reads a controller mirror's file from origin/main", async () => {
+    const repo = repository();
+    writeFileSync(join(repo, ".agents/vm.yaml"), fixture("valid.yaml"));
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "main");
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "later");
+    expect(await readMirrorRepositoryVm(repo)).toEqual(parseRepositoryVm(fixture("valid.yaml")));
+    expect((await readMirrorRepositoryVm(join(repo, "missing"))).error).toContain("is not cloned");
   });
 
   test("a repository without trusted main is reported", async () => {

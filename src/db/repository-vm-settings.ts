@@ -49,35 +49,48 @@ export function* repositoryVmSettingsSteps(
   return rows.map((row) => ({ ...row, approvedPackages: row.approvedPackages as string[] }));
 }
 
-export function* writeRepositoryVmSettingSteps(
+export function* changeRepositoryVmSettingSteps(
   q: Q,
-  input: RepositoryVmSettingFields & {
+  input: {
     workspaceId: string;
     repository: string;
     now: number;
     updatedBy: string | null;
+    change: (saved: RepositoryVmSettingFields) => RepositoryVmSettingFields | string;
   },
-): Steps<void> {
+): Steps<RepositoryVmSettingFields> {
   const t = q.t.repositoryVmSetting;
-  const written = {
-    maxCpus: input.maxCpus,
-    maxMemoryGb: input.maxMemoryGb,
-    pinnedCpus: input.pinnedCpus,
-    pinnedMemoryGb: input.pinnedMemoryGb,
-    approvedPackages: input.approvedPackages,
-    updatedAt: input.now,
-    updatedBy: input.updatedBy,
-  };
+  const key = { workspaceId: input.workspaceId, repository: input.repository.toLowerCase() };
+  const where = and(eq(t.workspaceId, key.workspaceId), eq(t.repository, key.repository));
+  const stamp = { updatedAt: input.now, updatedBy: input.updatedBy };
   yield* q.exec(
     q.orm
       .insert(t)
-      .values({
-        workspaceId: input.workspaceId,
-        repository: input.repository.toLowerCase(),
-        ...written,
-      })
-      .onConflictDoUpdate({ target: [t.workspaceId, t.repository], set: written }),
+      .values({ ...key, ...stamp })
+      .onConflictDoNothing(),
   );
+  const saved = yield* q.one(
+    q.orm
+      .select({
+        maxCpus: t.maxCpus,
+        maxMemoryGb: t.maxMemoryGb,
+        pinnedCpus: t.pinnedCpus,
+        pinnedMemoryGb: t.pinnedMemoryGb,
+        approvedPackages: t.approvedPackages,
+      })
+      .from(t)
+      .where(where)
+      .for("update"),
+  );
+  const next = input.change({ ...saved!, approvedPackages: saved!.approvedPackages as string[] });
+  if (typeof next === "string") throw new RangeError(next);
+  yield* q.exec(
+    q.orm
+      .update(t)
+      .set({ ...next, ...stamp })
+      .where(where),
+  );
+  return next;
 }
 
 export function* clearRepositoryVmSettingSteps(

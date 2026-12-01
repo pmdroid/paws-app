@@ -12,6 +12,7 @@ import { tempStore } from "./pglite";
 let db: Db;
 let close: () => Promise<void>;
 let audits: [string, string][];
+let instaBox: [number, number][] | null;
 const reader = createFakeRepositoryVmReader({
   "acme/api": "specVersion: '1'\nresources:\n  cpus: 8\n  memory_gb: 16\npackages: [libxml2]\n",
   "acme/web": "specVersion: 2\n",
@@ -31,6 +32,7 @@ beforeEach(async () => {
     ]),
   );
   audits = [];
+  instaBox = [[6, 12]];
 });
 
 afterEach(() => close());
@@ -41,7 +43,7 @@ function call(method: string, body?: unknown, role = "admin") {
     csrfToken: "csrf",
     workspaceId: "ws",
     readVm: reader.read,
-    instaBoxSizes: async () => [[6, 12]],
+    instaBoxSizes: async () => instaBox,
     now: () => 50,
     role,
     userId: "u1",
@@ -160,4 +162,30 @@ test("an invalid pin, cap or package is refused", async () => {
   expect(await refused({ size: 4 })).toContain("Unknown field size");
   expect((await call("PUT", { repository: "acme/other", maxCpus: 4 })).status).toBe(404);
   expect((await api()).repositories[0]).toMatchObject({ maxCpus: 4, pinnedCpus: null });
+});
+
+test("an unchanged pin that is no longer offered still allows other edits", async () => {
+  await call("PUT", { repository: "acme/api", pinnedCpus: 6, pinnedMemoryGb: 12 });
+  instaBox = null;
+  expect((await call("PUT", { repository: "acme/api", approvedPackages: ["git"] })).status).toBe(
+    200,
+  );
+  expect((await call("PUT", { repository: "acme/api", maxCpus: 4 })).status).toBe(400);
+  expect((await api()).repositories[0]).toMatchObject({
+    pinnedCpus: 6,
+    maxCpus: null,
+    approvedPackages: ["git"],
+  });
+});
+
+test("concurrent partial edits keep each other's fields, and a refused one stores nothing", async () => {
+  const puts = await Promise.all([
+    call("PUT", { repository: "acme/api", maxCpus: 8 }),
+    call("PUT", { repository: "acme/api", approvedPackages: ["git"] }),
+    call("PUT", { repository: "acme/web", pinnedCpus: 3, pinnedMemoryGb: 6 }),
+  ]);
+  expect(puts.map((response) => response.status)).toEqual([200, 200, 400]);
+  const [apiRow, web] = (await api()).repositories;
+  expect(apiRow).toMatchObject({ maxCpus: 8, approvedPackages: ["git"] });
+  expect(web).toMatchObject({ pinnedCpus: null, updatedAt: null });
 });

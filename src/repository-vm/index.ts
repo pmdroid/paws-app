@@ -4,5 +4,5 @@ export {
   type RepositoryVm,
   type RepositoryVmResources,
 } from "./parse";
-export { readRepositoryVm, type RepositoryVmReader } from "./read";
+export { readMirrorRepositoryVm, readRepositoryVm, type RepositoryVmReader } from "./read";
 export { createFakeRepositoryVmReader, type FakeRepositoryVmReader } from "./fake";

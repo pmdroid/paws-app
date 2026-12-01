@@ -344,6 +344,15 @@ export async function upstreamMainFile(
   return loadFileAt({ repo, git: localGitReader }, commit, path);
 }
 
+export async function trustedMainFile(
+  repo: string,
+  path: string,
+): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
+  const main = await trustedKnownMain(repo);
+  if (!main.ok) return { ok: false, message: main.message };
+  return loadFileAt({ repo, git: gitReader }, main.commit, path);
+}
+
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {
   return treeFiles(root);
 }
