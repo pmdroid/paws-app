@@ -160,11 +160,6 @@ async function handOver(options: {
             });
             if (options.attribution && prompts.length <= options.attribution) {
               handed = prompts.length === options.attribution && options.attribution > 1;
-              await input.onEvent?.({
-                type: "session_update",
-                sessionId: "claude-session",
-                update: { sessionUpdate: "tool_call", toolCallId: "commit", title: "git commit" },
-              });
               return {
                 role: input.role,
                 stopReason: "error",

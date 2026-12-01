@@ -331,6 +331,8 @@ import {
   OUT_OF_MEMORY_STOP,
   RUNNER_MOVE,
   RUNNER_OVERLOADED_REASON,
+  COAUTHOR_REJECTION,
+  IDENTITY_REJECTION,
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
@@ -4138,8 +4140,8 @@ export class Orchestrator {
         !controller.signal.aborted &&
         (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state !== "awaiting_input"
       ) {
-        if (starting && !toolCalled && typeof error === "object" && error !== null) {
-          if (!capacityWaitIn(error)) this.preparationFailures.add(error);
+        if (starting && !toolCalled && (await this.startupFailure(item.id, error))) {
+          this.preparationFailures.add(error as object);
           throw error;
         }
         if (isTransient(error)) throw error;
@@ -4289,6 +4291,7 @@ export class Orchestrator {
     let capacityWaiting = false;
     let starting = true;
     let toolCalled = false;
+    let workBefore: string[] | undefined;
 
     try {
       await this.taskAccess()?.assert(item, controller.signal);
@@ -4411,6 +4414,7 @@ export class Orchestrator {
 
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
       const turnStart = await transcriptOffset(transcript);
+      workBefore = await this.workMark(item.id);
       const executed = await executeItem({
         role: "implementer",
         profile: profiles.implementer,
@@ -4501,6 +4505,12 @@ export class Orchestrator {
         await this.keepAskedWork(finished.id, run.id);
         return;
       }
+      if (executed.run.stopReason === "error" && !toolCalled) {
+        const error = new Error(
+          executed.run.errorMessage ?? "The agent stopped before it started.",
+        );
+        if (await this.startupFailure(item.id, error, workBefore)) throw error;
+      }
       if (
         executed.run.failureReason === OUT_OF_MEMORY_REASON &&
         finished.state === "running" &&
@@ -4525,8 +4535,6 @@ export class Orchestrator {
         });
         return;
       }
-      if (executed.run.stopReason === "error" && !toolCalled)
-        throw new Error(executed.run.errorMessage ?? "The agent stopped before it started.");
       starting = false;
       if (executed.run.stopReason !== "end_turn") {
         await this.fail(
@@ -4679,14 +4687,8 @@ export class Orchestrator {
         ci,
       );
     } catch (error) {
-      if (
-        starting &&
-        !toolCalled &&
-        typeof error === "object" &&
-        error !== null &&
-        !capacityWaitIn(error)
-      )
-        this.preparationFailures.add(error);
+      if (starting && !toolCalled && (await this.startupFailure(item.id, error, workBefore)))
+        this.preparationFailures.add(error as object);
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (
         !this.askedRuns.has(run.id) &&
@@ -6161,6 +6163,26 @@ export class Orchestrator {
         retryBaseline,
         startedAt: this.now(),
       }),
+    );
+  }
+
+  private workMark(itemId: string): Promise<string[]> {
+    return this.store.run(function* (q) {
+      const candidate = yield* getItemCandidateSteps(q, itemId);
+      const item = yield* getWorkItemSteps(q, itemId);
+      return [candidate?.sha, item?.checkpoint?.baseSha, item?.checkpoint?.wipCommit].filter(
+        (sha) => sha !== undefined,
+      );
+    });
+  }
+
+  private async startupFailure(itemId: string, error: unknown, workBefore?: string[]) {
+    if (typeof error !== "object" || error === null || capacityWaitIn(error)) return false;
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes(IDENTITY_REJECTION) || message.includes(COAUTHOR_REJECTION)) return false;
+    return (
+      workBefore === undefined ||
+      (await this.workMark(itemId)).every((sha) => workBefore.includes(sha))
     );
   }
 

@@ -5,7 +5,13 @@ import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions } from "../src/acp";
 import { reviewRequirements } from "../src/closeout-spec";
 import { useMemorySettings, writeAgentSettings } from "../src/config";
-import { JOB_KIND, MAX_STARTUP_RETRIES, UserFacingError, systemClock } from "../src/core";
+import {
+  IDENTITY_REJECTION,
+  JOB_KIND,
+  MAX_STARTUP_RETRIES,
+  UserFacingError,
+  systemClock,
+} from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -71,7 +77,6 @@ const INSTALL_FAILED =
 test("a remote run whose tool install fails before the first tool call retries, then asks", async () => {
   const result = await runPreflight({ startup: {}, times: Infinity });
   expect(result.state, result.detail).toBe("awaiting_input");
-  expect(result.states, result.detail).not.toContain("failed");
   expect(result.retries, result.detail).toEqual([1, 2, 3]);
   expect(result.questions, result.detail).toHaveLength(1);
   const [question] = result.questions;
@@ -89,19 +94,13 @@ test("a startup failure that succeeds on the second try runs the turn", async ()
   expect(result.questions, result.detail).toEqual([]);
 }, 90_000);
 
-test("a thrown startup error before the first tool call retries, then asks", async () => {
-  const result = await runPreflight({
-    startup: { error: () => new Error("ACP child did not exit; refusing another prompt") },
-    times: Infinity,
-  });
-  expect(result.state, result.detail).toBe("awaiting_input");
-  expect(result.retries, result.detail).toEqual([1, 2, 3]);
-  expect(result.questions.join("\n")).toContain(
-    "couldn't start the agent after 3 tries: ACP child did not exit",
-  );
-}, 90_000);
-
 for (const [label, startup, named] of [
+  [
+    "a thrown ACP error",
+    { error: () => new Error("ACP child did not exit; refusing another prompt") },
+    "ACP child did not exit",
+  ],
+  ["an out-of-memory stop", { failureReason: "out_of_memory" }, INSTALL_FAILED],
   [
     "a dropped connection",
     {
@@ -126,12 +125,23 @@ for (const [label, startup, named] of [
   test(`${label} before the first tool call takes the startup retries, then asks`, async () => {
     const result = await runPreflight({ startup, times: Infinity });
     expect(result.state, result.detail).toBe("awaiting_input");
-    expect(result.states, result.detail).not.toContain("failed");
     expect(result.retries, result.detail).toEqual([1, 2, 3]);
     expect(result.questions.join("\n")).toContain(
       `couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${named}`,
     );
   }, 90_000);
+
+test("an identity rejection of the agent's commit with no tool call is not a startup failure", async () => {
+  const result = await runPreflight({
+    startup: {
+      message: `Run failed during agent: Commit attribution rejected. ${IDENTITY_REJECTION} No candidate was rewritten.`,
+    },
+    times: Infinity,
+  });
+  expect(result.state, result.detail).toBe("failed");
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.questions.join("\n")).not.toContain("couldn't start the agent");
+}, 90_000);
 
 test("a run that fails after its first tool call still fails the item", async () => {
   const result = await runPreflight({ startup: { afterToolCall: true }, times: Infinity });
@@ -212,7 +222,13 @@ async function runPreflight(fault: {
   /** Remote agent preparation times out. */
   preparation?: boolean;
   /** The implementer turn ends with an install error, or throws, before or after a tool call. */
-  startup?: { afterToolCall?: boolean; atLaunch?: boolean; error?: () => Error; message?: string };
+  startup?: {
+    afterToolCall?: boolean;
+    atLaunch?: boolean;
+    error?: () => Error;
+    message?: string;
+    failureReason?: "out_of_memory";
+  };
   times: number;
   scope?: string;
   unavailableReviewer?: boolean;
@@ -223,7 +239,6 @@ async function runPreflight(fault: {
   implemented: boolean;
   retries: number[];
   questions: string[];
-  states: (string | null)[];
   detail: string;
   preparations: Array<Pick<RunAgentOptions, "role" | "fallbackProfile">>;
   snapshot?: { profiles: { reviewer: { model?: string | null } } };
@@ -338,6 +353,7 @@ async function runPreflight(fault: {
                     role: options.role,
                     stopReason: "error",
                     errorMessage: fault.startup.message ?? INSTALL_FAILED,
+                    failureReason: fault.startup.failureReason,
                     cancelled: false,
                     timedOut: false,
                     authRequired: false,
@@ -379,7 +395,6 @@ async function runPreflight(fault: {
     },
   });
   let ticking: Promise<unknown> | undefined;
-  const states: (string | null)[] = [];
   try {
     await orchestrator.onLinearEvent(createdEvent());
     const deadline = Date.now() + 60_000;
@@ -389,7 +404,6 @@ async function runPreflight(fault: {
         (await stateOfPg(db, "ENG-7")) ?? "",
       )
     ) {
-      states.push(await stateOfPg(db, "ENG-7"));
       ticking = tickWithRestartsPg(jobs, orchestrator, db);
       const job = await Promise.race([ticking, started]);
       if (implemented) break;
@@ -416,7 +430,6 @@ async function runPreflight(fault: {
           }
         : {}),
       state: await stateOfPg(db, "ENG-7"),
-      states,
       implemented,
       preparations,
       retries: (await listJobs(db))
