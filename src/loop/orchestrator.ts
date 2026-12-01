@@ -4378,16 +4378,15 @@ export class Orchestrator {
         await this.askCloseoutHelp(item, undefined, summary);
         return;
       }
-      if (returned !== null)
-        await this.fetchUpstreamMain(item).catch((caughtError) =>
-          journalCaught(
-            caughtError,
-            "orchestrator.runItem.fetchUpstreamMain",
-            live.itemId,
-            undefined,
-            this.options.journal,
-          ),
-        );
+      await this.fetchUpstreamMain(item).catch((caughtError) =>
+        journalCaught(
+          caughtError,
+          "orchestrator.runItem.fetchUpstreamMain",
+          live.itemId,
+          undefined,
+          this.options.journal,
+        ),
+      );
       const launched = this.launchAgent({
         role: "implementer",
         profile: profiles.implementer,
@@ -5156,6 +5155,51 @@ export class Orchestrator {
     }
   }
 
+  private async checkAttribution(
+    item: WorkItemRecord,
+    tree: string,
+    base: string,
+    head: string,
+    policy: GitCommitPolicy | undefined,
+  ): Promise<void> {
+    const repository = await this.repositoryForItem(item);
+    const adopted =
+      (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint?.adoptedPatchIds ??
+      [];
+    if (policy && this.storedCandidates()) {
+      if (!repository) throw new Error("Candidate repository is unavailable");
+      const github = this.githubForRepository(repository);
+      if (!github) throw new Error("Candidate GitHub access is unavailable");
+      await validateGitHubCandidateAttribution(
+        { ...repository, client: github.client, ...this.gitHubCredentials(github) },
+        base,
+        head,
+        policy,
+        await this.signalForItem(item.id),
+        adopted,
+      );
+    } else if (policy) {
+      await this.fetchUpstreamMain(item).catch((caughtError) =>
+        journalCaught(
+          caughtError,
+          "orchestrator.checkAttribution.fetchUpstreamMain",
+          item.id,
+          undefined,
+          this.options.journal,
+        ),
+      );
+      await validateCandidateAttribution(
+        tree,
+        base,
+        head,
+        policy,
+        undefined,
+        await this.signalForItem(item.id),
+        adopted,
+      );
+    }
+  }
+
   private async verifyCandidate(
     item: WorkItemRecord,
     worktree: string,
@@ -5187,31 +5231,7 @@ export class Orchestrator {
           }
         : undefined;
     const policy = await this.commitPolicy(item);
-    const adopted =
-      (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint?.adoptedPatchIds ??
-      [];
-    if (policy && this.storedCandidates()) {
-      if (!repository) throw new Error("Candidate repository is unavailable");
-      const github = this.githubForRepository(repository);
-      if (!github) throw new Error("Candidate GitHub access is unavailable");
-      await validateGitHubCandidateAttribution(
-        { ...repository, client: github.client, ...this.gitHubCredentials(github) },
-        base,
-        head,
-        policy,
-        await this.signalForItem(item.id),
-        adopted,
-      );
-    } else if (policy)
-      await validateCandidateAttribution(
-        mirror?.path ?? worktree,
-        base,
-        head,
-        policy,
-        undefined,
-        await this.signalForItem(item.id),
-        adopted,
-      );
+    await this.checkAttribution(item, mirror?.path ?? worktree, base, head, policy);
     const sessionProgress = await this.sessionProgress(item);
     await sessionProgress?.phase("verifying");
     const checkoutExclusions = (await this.runCheckout(item)).checks;

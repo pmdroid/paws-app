@@ -419,7 +419,7 @@ test("a task retried after failing moves its Linear issue to started again", asy
   }
 }, 30_000);
 
-test("a retried run starts with the main that moved while it was failed", async () => {
+test("a first run starts with main fetched, and a retried run with the main that moved while it was failed", async () => {
   const layout = await repoLayout("paws-e2e-");
   const { db, close } = await tempStore();
   const tracker = createFakeTracker([
@@ -501,6 +501,9 @@ test("a retried run starts with the main that moved while it was failed", async 
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "moved"));
     running = tickWithRestarts(jobs, orchestrator, db);
     await waitFor(entered(1));
+    expect(upstreamAtLaunch[0]).toBe(
+      (await exec("git", ["--git-dir", layout.bare, "rev-parse", "main"])).stdout.trim(),
+    );
     const item = (await listWorkItems(db))[0]!;
     await failWorkItem(db, item, "run_error", "The run failed.", Date.now());
     expect((await getWorkItem(db, item.id))?.state).toBe("failed");
