@@ -558,6 +558,7 @@ import {
   type EarlierAttempt,
   type EarlierBranch,
   type IntakeResult,
+  type StartupPauses,
 } from "../intake";
 import {
   createAdmission,
@@ -983,6 +984,7 @@ export type OrchestratorOptions = {
     candidate?: { sha: string; baseSha: string },
   ) => boolean | Promise<boolean>;
   admission?: ItemAdmission;
+  startupPauses?: StartupPauses;
   journal?: (line: string) => void;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap">>;
   /**
@@ -3075,6 +3077,7 @@ export class Orchestrator {
       }
       const message = error instanceof Error ? error.message : String(error);
       const startup = this.preparationFailures.has(error as object);
+      if (startup) await this.noteStartupFailure(item, message);
       if (startup || isTransient(error)) {
         const retry = retryCount(job.payload) + 1;
         if (startup && retry > MAX_STARTUP_RETRIES) {
@@ -4078,8 +4081,10 @@ export class Orchestrator {
           postUpdate: this.updateHook(item),
           prepareInputFiles: this.prepareInputFiles(item, run.id),
           onEvent: (event, origin) => {
-            if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
+            if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
+              if (!toolCalled) this.options.startupPauses?.started(item.id);
               toolCalled = true;
+            }
             activity.onEvent(event, origin);
           },
         });
@@ -4444,8 +4449,10 @@ export class Orchestrator {
         ...(draft ? { pullRequestDraft: draft } : {}),
         prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
-          if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
+          if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
+            if (!toolCalled) this.options.startupPauses?.started(item.id);
             toolCalled = true;
+          }
           activity.onEvent(event, origin);
         },
         ...(launched.command ? { command: launched.command, args: launched.args ?? [] } : {}),
@@ -6164,6 +6171,19 @@ export class Orchestrator {
         startedAt: this.now(),
       }),
     );
+  }
+
+  private async noteStartupFailure(item: WorkItemRecord, message: string): Promise<void> {
+    const pauses = this.options.startupPauses;
+    if (!pauses) return;
+    const bound = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
+    if (bound)
+      pauses.failed({
+        repository: `${bound.owner}/${bound.repo}`,
+        itemId: item.id,
+        message,
+        at: this.now(),
+      });
   }
 
   private workMark(itemId: string): Promise<string[]> {
@@ -9374,6 +9394,7 @@ export class Orchestrator {
     await dispatch(this.store, {
       now: this.now(),
       admission: this.admission,
+      ...(this.options.startupPauses ? { pauses: this.options.startupPauses } : {}),
       ...(this.options.journal ? { log: this.options.journal } : {}),
       handoffForItem: (q, itemId) => this.dependencyHandoffSteps(q, itemId),
       sessionFor: (q, itemId) => this.itemSessionSteps(q, itemId),
@@ -9625,6 +9646,8 @@ export class Orchestrator {
       );
     else if (wait.kind === "paused")
       yield* progress.status(q, `${name}: paused by ${wait.by ?? "a workspace member"}`);
+    else if (wait.kind === "startup_pause")
+      yield* progress.wait(q, "Wait for new starts to resume", `${name}: ${wait.line}`, true);
     else yield* progress.status(q, `${name}: recovering an interrupted turn`);
     this.waitFaces.set(wait.itemId, face);
   }

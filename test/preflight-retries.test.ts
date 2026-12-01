@@ -20,6 +20,7 @@ import {
   listOutbox,
   listWorkItems,
 } from "../src/db";
+import { StartupPauses } from "../src/intake";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { RemotePreparationTimeout } from "../src/runner-backend";
@@ -131,6 +132,36 @@ for (const [label, startup, named] of [
     );
   }, 90_000);
 
+class RecordingPauses extends StartupPauses {
+  readonly calls: { repository?: string; message?: string; itemId: string }[] = [];
+  override failed(input: Parameters<StartupPauses["failed"]>[0]): void {
+    this.calls.push(input);
+    super.failed(input);
+  }
+  override started(itemId: string): void {
+    this.calls.push({ itemId });
+    super.started(itemId);
+  }
+}
+
+test("each startup failure reaches the startup pause with the item's repository", async () => {
+  const pauses = new RecordingPauses();
+  const result = await runPreflight({ startup: {}, times: 2, pauses });
+  expect(result.retries, result.detail).toEqual([1, 2]);
+  expect(pauses.calls).toHaveLength(2);
+  for (const call of pauses.calls) {
+    expect(call.repository).toBe("acme/widgets");
+    expect(call.message).toContain(INSTALL_FAILED);
+  }
+}, 90_000);
+
+test("the first tool call reports a start to the startup pause", async () => {
+  const pauses = new RecordingPauses();
+  const result = await runPreflight({ startup: { afterToolCall: true }, times: Infinity, pauses });
+  expect(result.state, result.detail).toBe("failed");
+  expect(pauses.calls).toEqual([{ itemId: expect.any(String) }]);
+}, 90_000);
+
 test("an identity rejection of the agent's commit with no tool call is not a startup failure", async () => {
   const result = await runPreflight({
     startup: {
@@ -233,6 +264,7 @@ async function runPreflight(fault: {
   scope?: string;
   unavailableReviewer?: boolean;
   reviewerFallback?: boolean;
+  pauses?: StartupPauses;
 }): Promise<{
   state: string | null;
   /** The implementer turn started. Remote runs stop here, since Closeout would also run remotely. */
@@ -294,6 +326,7 @@ async function runPreflight(fault: {
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
+    ...(fault.pauses ? { startupPauses: fault.pauses } : {}),
     jobs,
     outbox,
     tracker,

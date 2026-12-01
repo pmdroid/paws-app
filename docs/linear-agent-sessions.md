@@ -8,6 +8,8 @@ An issue blocked by another one starts once the blocker's pull request merges. L
 
 Label the blocker `needs deploy` when its change is a fix to Paws itself: the blocked issue then waits until the running Paws contains the blocker's merge commit, and shows `waiting for the` identifier `fix to be deployed`. Paws checks again each time it starts and whenever it rereads the dependencies. When Paws can't read its own revision or repository, the issue keeps waiting and the message says why the deploy can't be checked. This only holds and releases blocked issues: a failed issue doesn't restart by itself.
 
+When three issues in one repository fail to start with the same error within 30 minutes, Paws pauses new starts in that repository and raises one alert. Queued issues there show `Paused:` and the error. Every 30 minutes Paws lets the oldest one start; once its agent makes its first tool call, the rest start too. A new commit on the repository's main branch, or a Paws restart, also ends the pause. Issues already running continue.
+
 While the agent works, the session shows what it is doing now, such as the file it is reading or editing or that it is running a command.
 
 ## Answer a question

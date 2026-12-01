@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { agentQuotaExhausted, mergeStalled, normalizeFailure, sharedCheckFailures } from "./alerts";
+import { normalizeFailure } from "../core";
+import { agentQuotaExhausted, mergeStalled, sharedCheckFailures } from "./alerts";
 import { githubBudgetLow } from "./alerts";
 
 test.each([0, 1, 3])("quota alert with %i waiting issues", (count) => {

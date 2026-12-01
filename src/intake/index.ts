@@ -39,3 +39,9 @@ export { createPublicationReadiness } from "./publication";
 export type { PublicationCandidate, PublicationPhase } from "./publication";
 export { readExternalBlockerEvidence } from "./blocker-policy";
 export type { BlockerEvidence, MergeEvidence } from "./blocker-policy";
+export {
+  STARTUP_PAUSE_WINDOW_MS,
+  STARTUP_PROBE_EVERY_MS,
+  StartupPauses,
+  startupPauseLine,
+} from "./startup-pause";

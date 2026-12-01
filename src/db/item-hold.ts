@@ -11,7 +11,8 @@ export type ItemHoldReason =
   | "cap"
   | "slot"
   | "workspace"
-  | "overlap";
+  | "overlap"
+  | "paused";
 /**
  * `blockers` names the blocking issues, or for `overlap` the item it waits for to merge. `files`
  * is set only for `overlap`: the conflict-prone files both items change.
@@ -226,6 +227,47 @@ export function* pinnedRunnerBacklogsSteps(q: Q): Steps<PinnedRunnerBacklog[]> {
       });
   }
   return [...backlogs.values()];
+}
+
+export type PausedRepository = {
+  repository: string;
+  line: string;
+  since: number;
+  identifiers: string[];
+};
+
+export function* pausedRepositoriesSteps(q: Q): Steps<PausedRepository[]> {
+  const { itemHold, itemHoldInterval: i, workItem, workItemRepository: r } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        owner: r.owner,
+        repo: r.repo,
+        identifier: workItem.linearIdentifier,
+        blockers: jsonText(itemHold.blockers),
+        since: i.startedAt,
+      })
+      .from(itemHold)
+      .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
+      .innerJoin(r, eq(r.itemId, itemHold.itemId))
+      .leftJoin(i, and(eq(i.itemId, itemHold.itemId), isNull(i.endedAt)))
+      .where(and(eq(itemHold.reason, "paused"), eq(workItem.state, "queued")))
+      .orderBy(asc(i.startedAt), asc(workItem.linearIdentifier)),
+  );
+  const paused = new Map<string, PausedRepository>();
+  for (const row of rows) {
+    const repository = `${row.owner}/${row.repo}`;
+    const found = paused.get(repository.toLowerCase());
+    if (found) found.identifiers.push(row.identifier);
+    else
+      paused.set(repository.toLowerCase(), {
+        repository,
+        line: (JSON.parse(row.blockers) as string[])[0] ?? "",
+        since: row.since ?? 0,
+        identifiers: [row.identifier],
+      });
+  }
+  return [...paused.values()];
 }
 
 const MAX_BLOCKERS = 10;

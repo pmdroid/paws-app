@@ -491,7 +491,7 @@ export const itemHold = pgTable(
   () => [
     check(
       "item_hold_check_1",
-      sql`reason IN ('blocked','project','reconciling','snapshot','cap','slot','workspace','overlap')`,
+      sql`reason IN ('blocked','project','reconciling','snapshot','cap','slot','workspace','overlap','paused')`,
     ),
   ],
 );

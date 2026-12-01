@@ -165,6 +165,7 @@ const HELD_LINES: Record<HeldReason, string> = {
   slot: "no free slot on any runner",
   workspace: "no Linear workspace is configured",
   overlap: "another item that changes the same conflict-prone files has to merge first",
+  paused: "new starts in its repository are paused",
 };
 
 export function heldLine(item: WaitingItem): string | null {
@@ -177,6 +178,7 @@ export function heldLine(item: WaitingItem): string | null {
     return `Held: waiting for ${held.blockers[0]} to merge${names.length ? ` (both change ${names.join(", ")})` : ""}`;
   }
   if (held.reason === "slot" && held.blockers[0]) return `Waiting: ${held.blockers[0]}`;
+  if (held.reason === "paused" && held.blockers[0]) return held.blockers[0];
   if (held.reason === "cap" && item.queue?.ownerCap)
     return `Waiting: ${capLine(item, item.queue.ownerCap)}`;
   return `Waiting: ${HELD_LINES[held.reason]}`;

@@ -12,7 +12,7 @@ import {
 import { canAdvanceItemSteps, itemBlockersSteps, readyItemsSteps } from "./dependencies";
 
 export type ReadinessPhase = "start" | "merge";
-export type ReadinessHold = "reconciling" | "snapshot" | "cancelled" | "blocked";
+export type ReadinessHold = "reconciling" | "snapshot" | "cancelled" | "blocked" | "paused";
 
 export function* delegationReadinessSteps(
   q: Q,
