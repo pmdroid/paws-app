@@ -79,6 +79,20 @@ export function parseRuntimeFiles(files: ReadonlyMap<string, Uint8Array>): Runti
       if (chosen.has(tool)) continue;
       const versions: Runtime[] = [];
       for (const value of entry.versions) {
+        const os = osList(value);
+        if (os === undefined) {
+          notices.push(
+            `Paws refused the mise tool ${quote(tool)} in ${name}: its os is not a list of strings.`,
+          );
+          versions.length = 0;
+          break;
+        }
+        if (os !== null && !os.includes("linux")) {
+          notices.push(
+            `Paws skipped ${quote(tool)}: ${name} limits it to ${os.map(quote).join(", ")}.`,
+          );
+          continue;
+        }
         const version = plainVersion(value);
         if (version === undefined) {
           notices.push(
@@ -148,6 +162,14 @@ function allowedTool(name: string): string | undefined {
 function plainVersion(value: unknown): string | undefined {
   const version = isRecord(value) ? value.version : value;
   return typeof version === "string" && VERSION.test(version) ? version : undefined;
+}
+
+function osList(value: unknown): string[] | null | undefined {
+  if (!isRecord(value) || value.os === undefined) return null;
+  const os = value.os;
+  return Array.isArray(os) && os.length > 0 && os.every((item) => typeof item === "string")
+    ? os
+    : undefined;
 }
 
 function decode(bytes: Uint8Array): string | undefined {
