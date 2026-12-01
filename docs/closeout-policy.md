@@ -92,3 +92,21 @@ A check with `select` is a test check, and Paws admits test checks onto each run
 With `rerun.ci.run: failed`, the fix after failed GitHub CI on a commit Closeout accepted runs only what the failure needs. Each command check whose `ci:` pattern matches a failed CI check runs its `since` command with `{since}` set to that commit, or its `exec` without `since`. The other command checks that passed there are carried when the fix changes none of the files in their `paths`; reviews, evidence and rules run as before. This applies only when Paws recorded the failed CI checks for that commit, every one of them matches a `ci:` pattern, main's policy is the one the commit was verified with, and the checks the turn ran used the same policy. Otherwise every check runs. GitHub CI must still pass on the fixed commit before the merge.
 
 Runners need version 0.1.102 or newer for these keys; Paws places work only on such runners.
+
+## Declare the VM a repository needs
+
+A repository can say what machine its work needs in `.agents/vm.yaml`: how many CPUs, how much memory and disk, and which system packages its build and tests use. The file is optional. Issue VMs don't use it yet.
+
+Paws reads the file only from `main` as Paws last fetched it, at `refs/paws/upstream-main`. A copy in a pull request or an agent's work is never used, so a change to the file applies once it merges.
+
+```yaml
+specVersion: "1"
+resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
+packages: [libc6-dev, binutils, libstdc++-15-dev]
+```
+
+- `specVersion` is required and must be `"1"`.
+- `resources` is optional, and so is each of its keys. Each is a positive number: `cpus` up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000.
+- `packages` is optional: at most 100 Debian or Ubuntu package names, each matching `^[a-z0-9][a-z0-9+.-]{0,99}$`.
+
+Any other key, a value out of range, a package name that doesn't match, or a file that isn't valid YAML makes the whole file invalid. Paws reports it as "`.agents/vm.yaml` is invalid: <reason>" and uses the defaults, as it does when the file is missing.

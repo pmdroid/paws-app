@@ -22,6 +22,7 @@ import {
   loadCommitPolicy,
   confirmedOriginMain,
   filled,
+  loadFileAt,
   loadRootFilesAt,
   loadPolicy,
   loadPolicyFiles,
@@ -323,6 +324,24 @@ export function trustedRootFilesAt(
 ): Promise<RootFilesLoad> {
   const input = { repo, git: gitReader };
   return filled(input, () => loadRootFilesAt(input, commit, names));
+}
+
+const UPSTREAM_MAIN = "refs/paws/upstream-main";
+
+export async function upstreamMainFile(
+  repo: string,
+  path: string,
+): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
+  if (!statSync(repo, { throwIfNoEntry: false })?.isDirectory())
+    return { ok: false, message: `${repo} is not cloned` };
+  const main = await git(
+    repo,
+    ["rev-parse", "--verify", "--end-of-options", `${UPSTREAM_MAIN}^{commit}`],
+    definedEnv(process.env),
+  );
+  if (!main.ok) return { ok: false, message: `${repo} has no ${UPSTREAM_MAIN}` };
+  const commit = main.stdout.toString("utf8").trim().toLowerCase();
+  return loadFileAt({ repo, git: localGitReader }, commit, path);
 }
 
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {

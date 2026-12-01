@@ -1,0 +1,121 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createFakeRepositoryVmReader,
+  parseRepositoryVm,
+  readRepositoryVm,
+} from "../src/repository-vm";
+
+const FIXTURES = new URL("./fixtures/repository-vm/", import.meta.url).pathname;
+const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
+
+describe("parseRepositoryVm", () => {
+  test("a valid file gives its resources and packages", () => {
+    expect(parseRepositoryVm(fixture("valid.yaml"))).toEqual({
+      resources: { cpus: 8, memory_gb: 16, disk_gb: 40 },
+      packages: ["libc6-dev", "binutils", "libstdc++-15-dev", "libxml2"],
+    });
+    expect(parseRepositoryVm(fixture("packages-only.yaml"))).toEqual({ packages: ["libc6-dev"] });
+    expect(parseRepositoryVm('specVersion: "1"\n')).toEqual({ packages: [] });
+    expect(parseRepositoryVm('specVersion: "1"\nresources: { cpus: 0.5 }\n')).toEqual({
+      resources: { cpus: 0.5 },
+      packages: [],
+    });
+  });
+
+  test.each([
+    ["bad-package.yaml", '/packages/1 must match pattern "^[a-z0-9][a-z0-9+.-]{0,99}$"'],
+    ["too-many-cpus.yaml", "/resources/cpus must be <= 64"],
+    ["zero-memory.yaml", "/resources/memory_gb must be > 0"],
+    ["too-much-disk.yaml", "/resources/disk_gb must be <= 1000"],
+    ["unknown-key.yaml", '/resources has unknown key "gpus"'],
+    ["wrong-version.yaml", '/specVersion must be "1"'],
+  ])("%s is reported and falls back to the defaults", (name, reason) => {
+    expect(parseRepositoryVm(fixture(name))).toEqual({
+      packages: [],
+      error: `\`.agents/vm.yaml\` is invalid: ${reason}`,
+    });
+  });
+
+  test("bad YAML, a top-level unknown key and too many packages are reported", () => {
+    expect(parseRepositoryVm('specVersion: "1"\nresources: { cpus: 4\n').error).toStartWith(
+      "`.agents/vm.yaml` is invalid: invalid YAML: ",
+    );
+    expect(parseRepositoryVm('specVersion: "1"\nimage: ubuntu\n')).toEqual({
+      packages: [],
+      error: '`.agents/vm.yaml` is invalid: the file has unknown key "image"',
+    });
+    expect(parseRepositoryVm('specVersion: "1"\npackages: ["curl\\n"]\n').error).toBe(
+      '`.agents/vm.yaml` is invalid: /packages/0 must match pattern "^[a-z0-9][a-z0-9+.-]{0,99}$"',
+    );
+    const many = Array.from({ length: 101 }, (_, index) => `p${index}`);
+    expect(parseRepositoryVm(`specVersion: "1"\npackages: [${many.join(", ")}]\n`).error).toBe(
+      "`.agents/vm.yaml` is invalid: /packages must NOT have more than 100 items",
+    );
+  });
+});
+
+describe("readRepositoryVm", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function git(cwd: string, ...args: string[]): string {
+    const result = Bun.spawnSync(
+      ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      { cwd, stdout: "pipe", stderr: "pipe" },
+    );
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout.toString().trim();
+  }
+
+  function repository(): string {
+    const dir = mkdtempSync(join(tmpdir(), "repository-vm-"));
+    dirs.push(dir);
+    git(dir, "init", "-q", "-b", "main");
+    mkdirSync(join(dir, ".agents"));
+    return dir;
+  }
+
+  test("reads the file from trusted main, never from the candidate", async () => {
+    const repo = repository();
+    writeFileSync(join(repo, ".agents/vm.yaml"), fixture("valid.yaml"));
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "main");
+    git(repo, "update-ref", "refs/paws/upstream-main", "HEAD");
+    writeFileSync(
+      join(repo, ".agents/vm.yaml"),
+      'specVersion: "1"\nresources: { cpus: 64 }\npackages: [evil]\n',
+    );
+    git(repo, "commit", "-qam", "candidate");
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+    writeFileSync(join(repo, ".agents/vm.yaml"), "not: [valid");
+
+    expect(await readRepositoryVm(repo)).toEqual(parseRepositoryVm(fixture("valid.yaml")));
+  });
+
+  test("a missing file means the defaults", async () => {
+    const repo = repository();
+    git(repo, "commit", "-q", "--allow-empty", "-m", "main");
+    git(repo, "update-ref", "refs/paws/upstream-main", "HEAD");
+    expect(await readRepositoryVm(repo)).toEqual({ packages: [] });
+  });
+
+  test("a repository without trusted main is reported", async () => {
+    const repo = repository();
+    expect(await readRepositoryVm(repo)).toEqual({
+      packages: [],
+      error: `\`.agents/vm.yaml\` could not be read: ${repo} has no refs/paws/upstream-main`,
+    });
+  });
+});
+
+test("the fake parses the text it holds and records each read", async () => {
+  const fake = createFakeRepositoryVmReader({ "acme/app": fixture("valid.yaml") });
+  expect((await fake.read("acme/app")).resources).toEqual({ cpus: 8, memory_gb: 16, disk_gb: 40 });
+  expect(await fake.read("acme/other")).toEqual({ packages: [] });
+  expect(fake.calls).toEqual(["acme/app", "acme/other"]);
+});

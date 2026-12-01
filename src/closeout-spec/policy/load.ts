@@ -128,21 +128,32 @@ export async function loadRootFilesAt(
   for (const name of names) {
     if (name.includes("/") || repoPath(name) === undefined)
       return { ok: false, message: `not a repository-root file: ${name}` };
-    const listed = await input.git.listBlobs(input.repo, commit, name);
-    if (!listed.ok) return { ok: false, message: `could not read ${name}` };
-    const blob = listed.blobs.find((entry) => entry.path === name);
-    if (blob === undefined) {
-      if (listed.blobs.length > 0) return { ok: false, message: `${name} is not a file` };
-      continue;
-    }
-    if (!regularMode(blob.mode)) return { ok: false, message: `${name} is not a file` };
-    const read = await input.git.readBlob(input.repo, blob.object);
-    if (!read.ok) return { ok: false, message: `could not read ${name}` };
-    if (read.bytes.byteLength > ROOT_FILE_MAX_BYTES)
-      return { ok: false, message: `${name} is larger than ${ROOT_FILE_MAX_BYTES} bytes` };
-    files.set(name, read.bytes);
+    const read = await loadFileAt(input, commit, name);
+    if (!read.ok) return read;
+    if (read.bytes !== null) files.set(name, read.bytes);
   }
   return { ok: true, files };
+}
+
+export async function loadFileAt(
+  input: { repo: string; git: Pick<GitReader, "listBlobs" | "readBlob"> },
+  commit: string,
+  path: string,
+): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
+  if (repoPath(path) === undefined) return { ok: false, message: `not a repository file: ${path}` };
+  const listed = await input.git.listBlobs(input.repo, commit, path);
+  if (!listed.ok) return { ok: false, message: `could not read ${path}` };
+  const blob = listed.blobs.find((entry) => entry.path === path);
+  if (blob === undefined) {
+    if (listed.blobs.length > 0) return { ok: false, message: `${path} is not a file` };
+    return { ok: true, bytes: null };
+  }
+  if (!regularMode(blob.mode)) return { ok: false, message: `${path} is not a file` };
+  const read = await input.git.readBlob(input.repo, blob.object);
+  if (!read.ok) return { ok: false, message: `could not read ${path}` };
+  if (read.bytes.byteLength > ROOT_FILE_MAX_BYTES)
+    return { ok: false, message: `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes` };
+  return { ok: true, bytes: read.bytes };
 }
 
 /**

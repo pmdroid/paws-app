@@ -1,0 +1,3 @@
+specVersion: "1"
+resources: { cpus: 8, memory_gb: 16, disk_gb: 40 }
+packages: [libc6-dev, binutils, libstdc++-15-dev, libxml2]
