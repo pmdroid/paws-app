@@ -949,7 +949,7 @@ async function rebaseOntoNewMain(f: { bare: string; root: string }, worktree: st
   await exec("git", ["-C", other, "add", "."]);
   await exec("git", [...IDENTITY, "-C", other, "commit", "-m", "main moved"]);
   await exec("git", ["-C", other, "push", "origin", "HEAD:main"]);
-  await exec("git", ["-C", worktree, "fetch", "origin", "main"]);
+  await exec("git", ["-C", worktree, "fetch", "origin", "main", "+main:refs/paws/upstream-main"]);
   await exec("git", [...IDENTITY, "-C", worktree, "rebase", "origin/main"]);
 }
 
