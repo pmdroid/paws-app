@@ -165,6 +165,7 @@ export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
 export * from "./runner-results";
+export * from "./agent-usage";
 export * from "./runner-helpers";
 export * from "./session-progress-rows";
 export * from "./github-integration-holds";

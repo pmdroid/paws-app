@@ -1,0 +1,44 @@
+import { bigint, boolean, index, pgTable, text, unique } from "drizzle-orm/pg-core";
+
+const count = (name: string) => bigint(name, { mode: "number" });
+
+export const agentUsage = pgTable(
+  "agent_usage",
+  {
+    id: text().primaryKey(),
+    runId: text("run_id").notNull(),
+    generation: bigint({ mode: "number" }).notNull(),
+    commandId: text("command_id").notNull(),
+    itemId: text("item_id").notNull(),
+    workspaceId: text("workspace_id").notNull(),
+    ownerUserId: text("owner_user_id"),
+    linearProjectId: text("linear_project_id"),
+    linearProjectName: text("linear_project_name"),
+    repository: text(),
+    agent: text().notNull(),
+    model: text(),
+    accountId: text("account_id"),
+    sessionId: text("session_id"),
+    inputTokens: count("input_tokens"),
+    outputTokens: count("output_tokens"),
+    thoughtTokens: count("thought_tokens"),
+    cachedReadTokens: count("cached_read_tokens"),
+    cachedWriteTokens: count("cached_write_tokens"),
+    totalTokens: count("total_tokens"),
+    costMicros: count("cost_micros"),
+    currency: text(),
+    cumInputTokens: count("cum_input_tokens"),
+    cumOutputTokens: count("cum_output_tokens"),
+    cumThoughtTokens: count("cum_thought_tokens"),
+    cumCachedReadTokens: count("cum_cached_read_tokens"),
+    cumCachedWriteTokens: count("cum_cached_write_tokens"),
+    cumTotalTokens: count("cum_total_tokens"),
+    cumCostMicros: count("cum_cost_micros"),
+    reported: boolean().notNull(),
+    observedAt: bigint("observed_at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    unique("agent_usage_result").on(table.runId, table.generation, table.commandId),
+    index("agent_usage_session").on(table.agent, table.sessionId, table.observedAt),
+  ],
+);

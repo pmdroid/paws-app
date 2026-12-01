@@ -5,6 +5,7 @@ import { RunnerProbeResultSchema } from "./probes";
 
 export const RUNNER_RESULT_BODY_LIMIT = 1_048_576;
 const resultMetadataBudget = 131_072;
+const usageCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
 export const RunnerResultSchema = z.strictObject({
   executionId: z.string().regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
@@ -60,6 +61,31 @@ export const RunnerResultSchema = z.strictObject({
     )
     .min(1)
     .max(4)
+    .optional(),
+  usage: z
+    .strictObject({
+      tokens: z
+        .strictObject({
+          input: usageCount,
+          output: usageCount,
+          total: usageCount,
+          thought: usageCount.optional(),
+          cachedRead: usageCount.optional(),
+          cachedWrite: usageCount.optional(),
+        })
+        .optional(),
+      cost: z
+        .strictObject({
+          amount: z
+            .number()
+            .finite()
+            .min(0)
+            .max(Number.MAX_SAFE_INTEGER / 1_000_000),
+          currency: z.string().regex(/^[A-Z]{3}$/),
+        })
+        .optional(),
+      sessionId: z.string().max(256).optional(),
+    })
     .optional(),
   /** The run stopped for a handover: `candidateSha` is its WIP commit, if the worktree changed. */
   handedOver: z.literal(true).optional(),
