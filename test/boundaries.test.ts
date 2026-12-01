@@ -188,6 +188,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   ],
   settings: [
     "runner-placement",
+    "repository-vm",
     "acp",
     "metrics",
     "closeout-spec",

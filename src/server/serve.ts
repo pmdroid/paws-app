@@ -73,6 +73,9 @@ import {
   BRIEF_SETTINGS_PATH,
   REPOSITORY_DESCRIPTIONS_PATH,
   handleRepositoryDescriptionSettingsRequest,
+  REPOSITORY_VM_SETTINGS_PATH,
+  handleRepositoryVmSettingsRequest,
+  type RepositoryVmSettingsOptions,
   handleBriefSettingsRequest,
   FINDING_SETTINGS_PATH,
   HOOK_SETTINGS_PATH,
@@ -289,6 +292,7 @@ export type ServerOptions = {
     /** A repository's `.paws/high-risk-paths` in its local mirror, for Settings → Merging. */
     highRiskFile?: (repo: string) => Promise<HighRiskFile | null>;
     instaBoxSizes?: MemberVmSettingsOptions["instaBoxSizes"];
+    readRepositoryVm?: RepositoryVmSettingsOptions["readVm"];
   };
   /** Registered agent skills: bundles under `root` (`~/.paws/skills`), pins in `db`. */
   skillSettings?: {
@@ -1029,6 +1033,34 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(principal === undefined
         ? {}
         : { role: principal.role, workspaceId: principal.workspaceId }),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    }))!;
+  }
+  if (
+    path === REPOSITORY_VM_SETTINGS_PATH &&
+    secrets.agentSettings?.readRepositoryVm &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    const { home, instaBoxSizes, readRepositoryVm } = secrets.agentSettings;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    return (await handleRepositoryVmSettingsRequest(request, {
+      store,
+      csrfToken,
+      workspaceId,
+      readVm: readRepositoryVm,
+      home,
+      ...(instaBoxSizes === undefined ? {} : { instaBoxSizes }),
+      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
           workspaceId: principal?.workspaceId ?? null,

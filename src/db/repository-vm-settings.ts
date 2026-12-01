@@ -1,0 +1,94 @@
+import { and, eq, inArray } from "drizzle-orm";
+import type { Q, Steps } from "./db";
+
+export type RepositoryVmSettingFields = {
+  maxCpus: number | null;
+  maxMemoryGb: number | null;
+  pinnedCpus: number | null;
+  pinnedMemoryGb: number | null;
+  approvedPackages: string[];
+};
+
+export type RepositoryVmSetting = RepositoryVmSettingFields & {
+  repository: string;
+  updatedAt: number;
+  updatedBy: string | null;
+};
+
+export function* repositoryVmSettingsSteps(
+  q: Q,
+  workspaceId: string,
+  repositories: readonly string[],
+): Steps<RepositoryVmSetting[]> {
+  if (repositories.length === 0) return [];
+  const t = q.t.repositoryVmSetting;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        repository: t.repository,
+        maxCpus: t.maxCpus,
+        maxMemoryGb: t.maxMemoryGb,
+        pinnedCpus: t.pinnedCpus,
+        pinnedMemoryGb: t.pinnedMemoryGb,
+        approvedPackages: t.approvedPackages,
+        updatedAt: t.updatedAt,
+        updatedBy: t.updatedBy,
+      })
+      .from(t)
+      .where(
+        and(
+          eq(t.workspaceId, workspaceId),
+          inArray(
+            t.repository,
+            repositories.map((repository) => repository.toLowerCase()),
+          ),
+        ),
+      )
+      .orderBy(t.repository),
+  );
+  return rows.map((row) => ({ ...row, approvedPackages: row.approvedPackages as string[] }));
+}
+
+export function* writeRepositoryVmSettingSteps(
+  q: Q,
+  input: RepositoryVmSettingFields & {
+    workspaceId: string;
+    repository: string;
+    now: number;
+    updatedBy: string | null;
+  },
+): Steps<void> {
+  const t = q.t.repositoryVmSetting;
+  const written = {
+    maxCpus: input.maxCpus,
+    maxMemoryGb: input.maxMemoryGb,
+    pinnedCpus: input.pinnedCpus,
+    pinnedMemoryGb: input.pinnedMemoryGb,
+    approvedPackages: input.approvedPackages,
+    updatedAt: input.now,
+    updatedBy: input.updatedBy,
+  };
+  yield* q.exec(
+    q.orm
+      .insert(t)
+      .values({
+        workspaceId: input.workspaceId,
+        repository: input.repository.toLowerCase(),
+        ...written,
+      })
+      .onConflictDoUpdate({ target: [t.workspaceId, t.repository], set: written }),
+  );
+}
+
+export function* clearRepositoryVmSettingSteps(
+  q: Q,
+  workspaceId: string,
+  repository: string,
+): Steps<void> {
+  const t = q.t.repositoryVmSetting;
+  yield* q.exec(
+    q.orm
+      .delete(t)
+      .where(and(eq(t.workspaceId, workspaceId), eq(t.repository, repository.toLowerCase()))),
+  );
+}
