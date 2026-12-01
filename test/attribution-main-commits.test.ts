@@ -113,9 +113,9 @@ test("adopted patch-ids don't cover a person's other commit or a merge commit", 
 
 test("the runner worker leaves a non-bot commit to publication but still checks bot trailers", async () => {
   const r = await repository();
-  const person = await r.commit("person.txt", "A commit main gained during the turn");
-  await validateCandidateAttribution(r.tree, r.base, person, policy, r.env, undefined, [], true);
-  await expect(validateCandidateAttribution(r.tree, r.base, person, policy, r.env)).rejects.toThrow(
+  const merged = await r.commit("person.txt", "A commit main gained during the turn");
+  await validateCandidateAttribution(r.tree, r.base, merged, policy, r.env, undefined, [], true);
+  await expect(validateCandidateAttribution(r.tree, r.base, merged, policy, r.env)).rejects.toThrow(
     "attribution rejected",
   );
   const trailer = await r.commit(
