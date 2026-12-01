@@ -895,7 +895,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       store,
       workspaceId,
       pawsHome: loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      home: secrets.agentSettings.home,
       ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;

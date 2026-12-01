@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadLocalPolicy } from "../src/closeout-spec/policy/load";
+import { loadHomePolicy } from "../src/closeout-spec/policy/resolve";
 import { bunTestAdapter, type TestAdapter, type TestPlan } from "../src/closeout-spec/tests";
 import { snapshotAt, testChanges } from "../src/closeout-spec/tests/git";
 import { testFilesOf } from "../src/closeout-spec/tests/graph";
@@ -57,8 +57,8 @@ async function replay(args: string[]): Promise<number> {
   const root = process.cwd();
   const count = Number(option(args, "count", "20"));
   const mainRef = option(args, "main", "origin/main");
-  const outcome = loadLocalPolicy(root);
-  if (!outcome.ok || outcome.policy.source === "absent") throw new Error("cannot load the policy");
+  const outcome = loadHomePolicy(root);
+  if (!outcome.ok || outcome.absent) throw new Error("cannot load the policy");
   const item = outcome.policy.items.find(
     (entry): entry is SelectedCommand => entry.kind === "command" && "select" in entry,
   );

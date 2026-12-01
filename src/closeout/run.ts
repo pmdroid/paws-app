@@ -61,7 +61,6 @@ export type EvaluateInput = {
   head: string;
   candidate: CandidateIdentity;
   reviewer: CodexReviewer;
-  policyRoot?: string;
   /** `~/.paws` for the detached command worktree. */
   pawsHome?: string;
   progress?: CloseoutProgress;
@@ -107,7 +106,6 @@ export type GateInput = {
   reviewer: CodexReviewer;
   recorder?: VerdictRecorder;
   reportDir?: string;
-  policyRoot?: string;
   /** `~/.paws` for the detached command worktree. */
   pawsHome?: string;
   progress?: CloseoutProgress;
@@ -244,7 +242,6 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       task: input.taskId,
       candidate: input.candidate,
       evidenceDir,
-      ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
       ...(input.pawsHome !== undefined ? { pawsHome: input.pawsHome } : {}),
@@ -310,7 +307,6 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       task: input.taskId,
       candidate: input.candidate,
       evidenceDir,
-      ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
     });
@@ -420,7 +416,6 @@ async function decideRecorded(input: EvaluateInput): Promise<Evaluation> {
       task: input.taskId,
       candidate: input.candidate,
       evidenceDir: evidencePath(input.taskId, input.pawsHome),
-      ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
     });
@@ -455,7 +450,7 @@ async function loadReviewFindings(
     records = await reviewRecordsSince(evidenceDir, []);
   } catch (error) {
     journalCaught(error, "run.reviewOutputUnreadable", input.taskId);
-    const required = await reviewRequirements(decisionRepo(input), input.policyRoot);
+    const required = await reviewRequirements(decisionRepo(input));
     const setAside = required.ok
       ? await setAsideUnreadableReviews(
           evidenceDir,
@@ -607,7 +602,7 @@ async function heldRules(input: GateInput, evaluation: Evaluation): Promise<Map<
   if (failed.length === 0) return new Map();
   let rules;
   try {
-    rules = await approvalRules(decisionRepo(input), input.policyRoot);
+    rules = await approvalRules(decisionRepo(input));
   } catch (error) {
     journalCaught(error, "run.heldRules.approvalRules", input.taskId);
     return new Map();
@@ -695,7 +690,7 @@ async function startParallelReviews(
   reviewAttempts: Map<string, number>,
   metrics: ReviewMetrics,
 ): Promise<{ gaps: CloseoutItem[]; done: Promise<Evaluation | null> } | undefined> {
-  const required = await reviewRequirements(decisionRepo(input), input.policyRoot);
+  const required = await reviewRequirements(decisionRepo(input));
   if (!required.ok) return undefined;
   const parallel = new Set(required.items.filter((item) => item.parallel).map((item) => item.id));
   if (parallel.size === 0) return undefined;
@@ -711,7 +706,6 @@ async function startParallelReviews(
         task: input.taskId,
         candidate: input.candidate,
         evidenceDir,
-        ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
         ...(await publishedOf(input)),
       }),
@@ -816,7 +810,6 @@ async function addReviewEvidence(
         itemId: item.id,
         candidate: input.candidate,
         evidenceDir,
-        ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
         reviewer: {
           async review(request) {
@@ -891,7 +884,6 @@ async function addReviewEvidence(
           task: input.taskId,
           candidate: input.candidate,
           evidenceDir,
-          ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
           ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
           ...(await publishedOf(input)),
         }),
@@ -987,7 +979,7 @@ async function publishReviews(
   metrics: ReviewMetrics,
 ): Promise<void> {
   const identity = progressIdentity(input.taskId, decision);
-  const required = await reviewRequirements(decisionRepo(input), input.policyRoot);
+  const required = await reviewRequirements(decisionRepo(input));
   const failOn = new Map(required.ok ? required.items.map((item) => [item.id, item.failOn]) : []);
   for (const item of decision.items) {
     if (item.kind !== "review") continue;
@@ -1162,7 +1154,6 @@ async function fixesLeft(
         task: input.taskId,
         candidate: input.candidate,
         evidenceDir: evidencePath(input.taskId, input.pawsHome),
-        ...(input.policyRoot !== undefined ? { policyRoot: input.policyRoot } : {}),
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       },
       failed.map((item) => item.id),

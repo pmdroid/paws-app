@@ -370,7 +370,7 @@ test("a repository the GitHub reader does not locate keeps its local git diff", 
 
 test("remote preflight reads review requirements through an explicit cold GitHub reader", async () => {
   const { client, calls } = fixture();
-  const result = await reviewRequirements(MIRROR, undefined, apiReader(client));
+  const result = await reviewRequirements(MIRROR, apiReader(client));
   expect(result.ok).toBe(true);
   if (result.ok) expect(result.items.map((item) => item.id)).toEqual(["review"]);
   expect(calls.some((path) => path.includes("/git/ref/heads/main"))).toBe(true);

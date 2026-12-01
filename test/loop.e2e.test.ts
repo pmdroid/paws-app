@@ -3077,7 +3077,7 @@ test("a task from start to merge reads its Linear issue context once", async () 
   expect(result.linearCalls.length, result.linearCalls.join(", ")).toBeLessThanOrEqual(16);
 }, 120_000);
 
-test("a repository without a Closeout policy merges without Closeout checks or a question", async () => {
+test("a repository without a Closeout policy blocks in Closeout and asks instead of merging", async () => {
   const layout = await repoLayout("paws-no-policy-");
   const seed = path.join(layout.root, "seed");
   await exec("git", ["-C", seed, "rm", ".agents/closeout.yaml"]);
@@ -3136,16 +3136,17 @@ test("a repository without a Closeout policy merges without Closeout checks or a
     await orchestrator.onLinearEvent(linearEvent("created", null, null, "no-policy"));
     await tickWithRestarts(jobs, orchestrator, db);
     const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && (await stateOf(db, "ENG-975")) !== "merged") {
+    while (Date.now() < deadline && (await stateOf(db, "ENG-975")) !== "awaiting_input") {
       await tickWithRestarts(jobs, orchestrator, db);
       await wakeJobs(db, JOB_KIND.merge);
       await Bun.sleep(25);
     }
-    expect(await stateOf(db, "ENG-975"), await debug(layout, db)).toBe("merged");
-    expect(github.merged).toHaveLength(1);
+    expect(await stateOf(db, "ENG-975"), await debug(layout, db)).toBe("awaiting_input");
+    expect(github.merged).toHaveLength(0);
     while ((await outbox.tick()).length > 0) await outbox.idle();
-    expect(tracker.questions).toHaveLength(0);
-    expect(await listCloseoutRecoveries(db, (await listWorkItems(db))[0]!.id)).toHaveLength(0);
+    expect(JSON.stringify(tracker.questions)).toContain(
+      "no Closeout policy on origin/main: add .agents/closeout.yaml",
+    );
   } finally {
     await orchestrator.shutdown();
     await close();

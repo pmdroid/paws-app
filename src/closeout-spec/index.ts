@@ -127,6 +127,7 @@ export {
   trustedRootFilesAt,
   trustedKnownMain,
   validate,
+  validateTree,
   visualReviewRequirements,
   workspacePolicyFiles,
 } from "./facade";

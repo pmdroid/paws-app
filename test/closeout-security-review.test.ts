@@ -12,6 +12,11 @@ import {
 import { createFakeGitReader, loadPolicy } from "../src/closeout-spec/policy";
 
 const REPOSITORY = join(import.meta.dir, "..");
+const POLICY_FILES = (() => {
+  const loaded = workspacePolicyFiles(REPOSITORY);
+  if (!loaded.ok || loaded.absent) throw new Error("expected a policy");
+  return Object.fromEntries(loaded.files);
+})();
 const roots: string[] = [];
 
 afterEach(() => {
@@ -55,8 +60,7 @@ describe("security review in this repository's Closeout policy", () => {
 async function policyItems() {
   const loaded = await loadPolicy({
     repo: REPOSITORY,
-    git: createFakeGitReader(),
-    policyRoot: REPOSITORY,
+    git: createFakeGitReader(POLICY_FILES),
   });
   if (!loaded.ok || loaded.policy.source === "none") throw new Error("expected a policy");
   return loaded.policy.items;
@@ -73,9 +77,17 @@ function fixture(path: string, content: string) {
   git(root, ["config", "user.email", "test@example.com"]);
   git(root, ["config", "user.name", "Test"]);
   writeFileSync(join(root, "README.md"), "seed\n");
+  for (const [file, bytes] of Object.entries(POLICY_FILES)) {
+    mkdirSync(join(root, file, ".."), { recursive: true });
+    writeFileSync(join(root, file), bytes);
+  }
   git(root, ["add", "."]);
   git(root, ["commit", "-q", "-m", "seed"]);
-  git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+  const origin = mkdtempSync(join(tmpdir(), "paws-security-review-origin-"));
+  roots.push(origin);
+  git(origin, ["init", "-q", "--bare", "-b", "main"]);
+  git(root, ["remote", "add", "origin", origin]);
+  git(root, ["push", "-q", "origin", "main"]);
   const base = headOf(root);
   mkdirSync(join(root, path, ".."), { recursive: true });
   writeFileSync(join(root, path), content);
@@ -96,7 +108,6 @@ function fixture(path: string, content: string) {
         head: headOf(root),
         gate: "beforePR",
         task: "task",
-        policyRoot: REPOSITORY,
         evidenceDir: join(root, ".git", "closeout"),
       });
       return document.items.find((item) => item.id === "security-review")?.state;

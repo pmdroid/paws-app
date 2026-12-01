@@ -51,7 +51,6 @@ function mirror(name: string, policy: string): string {
 beforeEach(async () => {
   ({ db, close } = await tempStore());
   home = mkdtempSync(join(tmpdir(), "paws-summary-home-"));
-  writeFileSync(join(home, "config.toml"), "");
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)
@@ -78,7 +77,6 @@ function call(role?: string, now = 1000) {
     store: db,
     workspaceId: "ws",
     pawsHome: home,
-    home: home,
     now: () => now,
     ...(role ? { role } : {}),
   }) as Promise<Response>;

@@ -230,7 +230,11 @@ function fixture(evidence: string[]) {
   );
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "init"]);
-  git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+  const origin = mkdtempSync(join(tmpdir(), "paws-closeout-evidence-origin-"));
+  roots.push(origin);
+  git(origin, ["init", "-q", "--bare", "-b", "main"]);
+  git(root, ["remote", "add", "origin", origin]);
+  git(root, ["push", "-q", "origin", "main"]);
   const base = headOf(root);
   const f = {
     root,
@@ -279,7 +283,6 @@ function fixture(evidence: string[]) {
         gate: "beforePR",
         task: "task",
         candidate: { session: "s", model: "m", provider: "p" },
-        policyRoot: root,
         pawsHome: join(root, ".git", "paws"),
         evidenceDir: join(root, ".git", "closeout"),
         published,

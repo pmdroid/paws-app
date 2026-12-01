@@ -3,10 +3,8 @@ import { readSecretFile } from "../credentials";
 import { existsSync } from "node:fs";
 import { resolveAdapter } from "../acp";
 import {
-  closeoutPolicyRoot,
   gitHubWebhookSecret,
   loadGitHubAppCredentials,
-  loadSettings,
   loadRuntime,
   memberVmProvider,
   tailscaleAuthKeyStatus,
@@ -17,11 +15,9 @@ import {
   type ExeDevTokenStatus,
   type MemberVmProviderName,
   type VmSizes,
-  type PawsConfigFile,
   type RuntimeConfig,
   type TailscaleAuthKeyStatus,
 } from "../config";
-import { validate } from "../closeout-spec";
 import {
   distinctWorkspaceRepositoriesSteps,
   latestGitHubDeliverySteps,
@@ -159,7 +155,7 @@ export async function realProbeFacts(env: EnvSource, store: Db): Promise<ProbeFa
     codexAdapter: agents.has("codex") ? adapterFact("reviewer") : unused,
     claudeLogin,
     codexLogin,
-    closeout: await closeoutPolicyFact(runtime, repos),
+    closeout: CLOSEOUT_POLICY_FACT,
     linear,
     linearClient: await readPawsDb(store, async (db) => {
       const { client, webhook, error } = await resolveLinearClient(
@@ -255,59 +251,17 @@ function adapterFact(role: "implementer" | "reviewer"): { ok: boolean; detail: s
   }
 }
 
-/**
- * Repositories are checked out on the runner, so Closeout reads each policy from the repository's
- * origin/main there. Doctor can only load the local policy roots Settings › Closeout names.
- */
-async function closeoutPolicyFact(
-  runtime: RuntimeConfig,
-  repos: readonly string[],
-): Promise<ProbeFacts["closeout"]> {
-  const home = runtime.env.home;
-  let config: PawsConfigFile;
-  try {
-    config = loadSettings(home);
-  } catch (error) {
-    journalCaught(error, "probe.closeoutPolicyFact.loadSettings", null);
-    return {
-      ok: false,
-      detail: "Saved settings could not be read for local Closeout policy roots",
-      fix: oneLine(error instanceof Error ? error.message : String(error)),
-    };
-  }
-  const local = repos.flatMap((repo) => {
-    const root = closeoutPolicyRoot(config, home, repo);
-    return root === undefined ? [] : [{ repo, root }];
-  });
-  for (const { repo, root } of local) {
-    const loaded = await validate(root, root);
-    if (!loaded.ok)
-      return {
-        ok: false,
-        detail: `configured local Closeout policy for ${repo} is invalid`,
-        fix: oneLine(loaded.message),
-      };
-  }
-  return {
-    ok: true,
-    detail:
-      local.length > 0
-        ? `local policy loads for ${local.map(({ repo }) => repo).join(", ")}`
-        : "policy loads from each repository's origin/main on the runner",
-    fix: null,
-  };
-}
+const CLOSEOUT_POLICY_FACT: ProbeFacts["closeout"] = {
+  ok: true,
+  detail: "policy loads from each repository's origin/main on the runner",
+  fix: null,
+};
 
 /** Workspace repository choices from the Paws database, then `PAWS_GITHUB_REPOS`. */
 async function chosenRepositories(runtime: RuntimeConfig, store: Db | null): Promise<string[]> {
   const chosen =
     (await readPawsDb(store, (db) => db.run(distinctWorkspaceRepositoriesSteps))) ?? [];
   return [...new Set([...chosen, ...runtime.repos])];
-}
-
-function oneLine(message: string): string {
-  const line = message.replace(/\s+/g, " ").trim();
-  return line.length > 0 ? line : "Fix .agents/closeout.yaml on origin/main.";
 }
 
 async function linearFact(

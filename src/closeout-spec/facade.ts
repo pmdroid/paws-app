@@ -20,12 +20,12 @@ import { evidenceAttemptKey } from "./retry";
 import { approvalsAtHead, publishedAtHead } from "./published";
 import {
   loadCommitPolicy,
-  loadLocalPolicy,
   confirmedOriginMain,
   filled,
   loadRootFilesAt,
   loadPolicy,
   loadPolicyFiles,
+  loadTreePolicy,
   treeFiles,
   type PolicyFilesLoad,
   type RootFilesLoad,
@@ -118,7 +118,6 @@ export type DecisionInput = {
   candidate?: CandidateIdentity;
   /** Defaults to `<repo>/.closeout`. */
   evidenceDir?: string;
-  policyRoot?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
   env?: NodeJS.ProcessEnv;
@@ -137,7 +136,6 @@ export type RunRequest = {
   task?: string;
   candidate: CandidateIdentity;
   evidenceDir?: string;
-  policyRoot?: string;
   /** `~/.paws` override for the detached worktree. */
   pawsHome?: string;
   retryBaseline?: readonly string[];
@@ -169,7 +167,6 @@ export type AddReviewInput = {
   candidate: CandidateIdentity;
   reviewer: ReviewIntake;
   evidenceDir?: string;
-  policyRoot?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
   env?: NodeJS.ProcessEnv;
@@ -275,14 +272,10 @@ export async function trustedChangedPaths(
     : { ok: false, message: `changed paths are unavailable: ${read.stderr.split("\n")[0]}` };
 }
 
-export async function trustedPolicyFiles(
-  repo: string,
-  policyRoot?: string,
-): Promise<PolicyFilesLoad> {
+export async function trustedPolicyFiles(repo: string): Promise<PolicyFilesLoad> {
   return loadPolicyFiles({
     repo,
     git: gitReader,
-    ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
 }
 
@@ -336,9 +329,15 @@ export function workspacePolicyFiles(root: string): PolicyFilesLoad {
   return treeFiles(root);
 }
 
+export function validateTree(root: string): ValidateResult {
+  const loaded = loadTreePolicy(root);
+  if (!loaded.ok) return { ok: false, message: loaded.message };
+  return presentValidate(loaded.policy, loaded.warnings);
+}
+
 /** Load `.agents/closeout.yaml` from `origin/main`. */
-export async function validate(repo: string, policyRoot?: string): Promise<ValidateResult> {
-  const loaded = await loadOrigin(repo, policyRoot);
+export async function validate(repo: string): Promise<ValidateResult> {
+  const loaded = await loadOrigin(repo);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return presentValidate(loaded.policy, loaded.warnings);
 }
@@ -356,7 +355,7 @@ export type PolicySummary =
 
 export const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
 
-export async function policySummary(repo: string, policyRoot?: string): Promise<PolicySummary> {
+export async function policySummary(repo: string): Promise<PolicySummary> {
   const main = await diskMirrorMain(repo);
   if (!main.ok) return { ok: false, message: NOT_FETCHED_MESSAGE };
   const { commit } = main;
@@ -367,7 +366,6 @@ export async function policySummary(repo: string, policyRoot?: string): Promise<
       fetchOriginMain: async () => ({ ok: true, commit }),
       lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
     },
-    ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
   if (!loaded.ok) return { ok: false, commit, message: loaded.message };
   const policy = loaded.policy;
@@ -392,7 +390,6 @@ export async function policySummary(repo: string, policyRoot?: string): Promise<
 
 export async function reviewRequirements(
   repo: string,
-  policyRoot?: string,
   reader: GitReader = gitReader,
 ): Promise<
   | {
@@ -412,7 +409,6 @@ export async function reviewRequirements(
   const loaded = await loadPolicy({
     repo,
     git: reader,
-    ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return {
@@ -435,11 +431,8 @@ export async function reviewRequirements(
  * The command checks of the trusted policy that declare `ci:`, each with its CI check pattern.
  * Empty when the policy cannot be read.
  */
-export async function ciMappings(
-  repo: string,
-  policyRoot?: string,
-): Promise<Array<{ id: string; ci: string }>> {
-  const loaded = await loadOrigin(repo, policyRoot);
+export async function ciMappings(repo: string): Promise<Array<{ id: string; ci: string }>> {
+  const loaded = await loadOrigin(repo);
   if (!loaded.ok) return [];
   return loaded.policy.items.flatMap((item) =>
     item.kind === "command" && !("supported" in item) && item.ci !== undefined
@@ -454,10 +447,9 @@ export async function broadTestCheck(input: {
   base: string;
   head: string;
   covers: (ci: string) => boolean;
-  policyRoot?: string;
 }): Promise<{ broad: boolean; selection: string }> {
   const none = { broad: false, selection: "none/0" };
-  const loaded = await loadOrigin(input.repo, input.policyRoot);
+  const loaded = await loadOrigin(input.repo);
   if (!loaded.ok) return none;
   const item = loaded.policy.items.find((entry) => entry.id === input.id);
   if (item?.kind !== "command" || "supported" in item || item.gate !== "beforePR") return none;
@@ -475,9 +467,8 @@ export async function broadTestCheck(input: {
 /** Evidence requirements with `approval: human`, from the same trusted policy as Closeout. */
 export async function visualReviewRequirements(
   repo: string,
-  policyRoot?: string,
 ): Promise<{ ok: true; items: ResolvedEvidence[] } | { ok: false; message: string }> {
-  const loaded = await loadOrigin(repo, policyRoot);
+  const loaded = await loadOrigin(repo);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return {
     ok: true,
@@ -492,32 +483,26 @@ export async function visualReviewRequirements(
  * Rules with `onFail: approve`, from the same trusted policy as Closeout. Their findings wait for
  * a person instead of going back to the agent.
  */
-export async function approvalRules(repo: string, policyRoot?: string): Promise<ResolvedRule[]> {
-  const loaded = await loadOrigin(repo, policyRoot);
+export async function approvalRules(repo: string): Promise<ResolvedRule[]> {
+  const loaded = await loadOrigin(repo);
   if (!loaded.ok || loaded.policy.source === "none") return [];
   return (loaded.policy.rules ?? []).filter((rule) => rule.onFail === "approve");
 }
 
-export async function mainFixBudget(repo: string, policyRoot?: string): Promise<number | null> {
-  const retry = await mainRetry(repo, policyRoot);
+export async function mainFixBudget(repo: string): Promise<number | null> {
+  const retry = await mainRetry(repo);
   return retry === null ? null : (retry?.fix_rounds_per_item ?? 3);
 }
 
 export const DEFAULT_NARROW_AFTER_LINES = 800;
 
-export async function mainNarrowAfterLines(
-  repo: string,
-  policyRoot?: string,
-): Promise<number | null> {
-  const retry = await mainRetry(repo, policyRoot);
+export async function mainNarrowAfterLines(repo: string): Promise<number | null> {
+  const retry = await mainRetry(repo);
   return retry === null ? null : (retry?.narrow_after_lines ?? DEFAULT_NARROW_AFTER_LINES);
 }
 
-async function mainRetry(
-  repo: string,
-  policyRoot?: string,
-): Promise<RetryPolicy | undefined | null> {
-  const policy = await mainPolicy(repo, policyRoot);
+async function mainRetry(repo: string): Promise<RetryPolicy | undefined | null> {
+  const policy = await mainPolicy(repo);
   return policy === null ? null : policy?.retry;
 }
 
@@ -531,9 +516,8 @@ export type RerunCommand = {
 
 export async function mainRerun(
   repo: string,
-  policyRoot?: string,
 ): Promise<{ digest: string; rerun?: RerunPolicy; commands: RerunCommand[] } | null> {
-  const policy = await mainPolicy(repo, policyRoot);
+  const policy = await mainPolicy(repo);
   if (!policy) return null;
   return {
     digest: policy.digest,
@@ -558,10 +542,9 @@ const DEFAULT_TEST_RESOURCES: TestResources = { cpus: 4, memory_gb: 8 };
 
 export async function mainTestChecks(
   repo: string,
-  policyRoot?: string,
   changed?: readonly string[],
 ): Promise<{ id: string; resources: TestResources }[] | null> {
-  const policy = await mainPolicy(repo, policyRoot);
+  const policy = await mainPolicy(repo);
   if (policy === null) return null;
   return (policy?.items ?? []).flatMap((item) =>
     item.kind === "command" &&
@@ -578,17 +561,11 @@ export async function mainTestChecks(
 
 async function mainPolicy(
   repo: string,
-  policyRoot?: string,
 ): Promise<
   | { digest: string; retry?: RetryPolicy; rerun?: RerunPolicy; items: ResolvedRequirement[] }
   | undefined
   | null
 > {
-  if (policyRoot !== undefined) {
-    const local = loadLocalPolicy(policyRoot);
-    if (!local.ok) return null;
-    return local.policy.source === "none" ? undefined : local.policy;
-  }
   const main = await trustedMirrorMain(repo);
   if (!main.ok) return null;
   const loaded = await loadCommitPolicy({ repo, git: gitReader }, main.commit);
@@ -606,7 +583,7 @@ export async function fixesLeft(
   input: DecisionInput,
   failed: readonly string[],
 ): Promise<number | null> {
-  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
+  const loaded = await loadOrigin(input.repo, input.checkoutExclusions);
   if (!loaded.ok || loaded.policy.source === "none") return null;
   const policy = loaded.policy;
   const items = [
@@ -740,10 +717,9 @@ export async function reviewRoundFindings(
  */
 export async function candidatePolicyDigests(
   repo: string,
-  policyRoot?: string,
   checkoutExclusions: readonly string[] = [],
 ): Promise<PolicyDigests | PolicyUnreadable | null> {
-  const loaded = await loadOrigin(repo, policyRoot, checkoutExclusions);
+  const loaded = await loadOrigin(repo, checkoutExclusions);
   if (!loaded.ok) {
     if (loaded.main === undefined) return null;
     return {
@@ -786,7 +762,7 @@ async function lastPolicyChange(repo: string, main: string): Promise<string | nu
 
 /** Judge the evidence already stored for this candidate. Does not run commands. */
 export async function decision(input: DecisionInput): Promise<DecisionDocument> {
-  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
+  const loaded = await loadOrigin(input.repo, input.checkoutExclusions);
   const candidate = input.candidate ?? blankCandidate();
   if (!loaded.ok) {
     return evaluate(
@@ -804,7 +780,7 @@ export async function decision(input: DecisionInput): Promise<DecisionDocument> 
  * Review requirements stay missing until {@link addReview}.
  */
 export async function run(input: RunRequest): Promise<DecisionDocument> {
-  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
+  const loaded = await loadOrigin(input.repo, input.checkoutExclusions);
   if (loaded.ok && input.since) loaded.policy = withSince(loaded.policy, input.since);
   const candidate = withTask(input.candidate, input.task);
   if (!loaded.ok) {
@@ -891,7 +867,7 @@ export async function preExistingFindings<T extends Finding>(
 
 /** Run the reviewer and store the next review record. Does not decide acceptance. */
 export async function addReview(input: AddReviewInput): Promise<AddReviewResult> {
-  const loaded = await loadOrigin(input.repo, input.policyRoot, input.checkoutExclusions);
+  const loaded = await loadOrigin(input.repo, input.checkoutExclusions);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   if (loaded.policy.source === "none" || loaded.policy.digest === null) {
     return { ok: false, message: "no closeout policy" };
@@ -1217,14 +1193,10 @@ export async function trustedMergeResultPolicyError(
 }
 
 async function policyLoadError(
-  input: { repo: string; head: string; policyRoot?: string; env?: NodeJS.ProcessEnv },
+  input: { repo: string; head: string; env?: NodeJS.ProcessEnv },
   loaded: { source: string; message: string },
 ): Promise<string> {
-  if (
-    input.policyRoot !== undefined ||
-    loaded.source !== "repo" ||
-    loaded.message.startsWith("origin/main is unavailable")
-  )
+  if (loaded.source !== "repo" || loaded.message.startsWith("origin/main is unavailable"))
     return loaded.message;
   const head = await resolveCommit(input.repo, input.head, scrubCommandEnv(input.env));
   if (head === null) return loaded.message;
@@ -1346,13 +1318,11 @@ async function resolvePair(
 
 async function loadOrigin(
   repo: string,
-  policyRoot?: string,
   checkoutExclusions: readonly string[] = [],
 ): ReturnType<typeof loadPolicy> {
   const loaded = await loadPolicy({
     repo,
     git: gitReader,
-    ...(policyRoot !== undefined ? { policyRoot } : {}),
   });
   if (loaded.ok && loaded.policy.source !== "none" && checkoutExclusions.length) {
     loaded.policy = {

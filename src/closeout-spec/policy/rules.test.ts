@@ -65,14 +65,6 @@ describe("rules in the Closeout policy", () => {
     ]);
   });
 
-  test("a local policy root resolves rules from its own files", async () => {
-    const root = tempDir();
-    writeFile(root, PUBLIC_POLICY_PATH, policy(rule("api-contract", PROBE, ["failOn: P1"])));
-    writeFile(root, PROBE, "local probe\n");
-    const loaded = present(await loadPolicy({ policyRoot: root, repo: tempDir(), git: unused() }));
-    expect(loaded.rules?.map((entry) => entry.probeSha256)).toEqual([sha256("local probe\n")]);
-  });
-
   test("changing a probe's bytes changes the digest", async () => {
     const git = createFakeGitReader({
       [PUBLIC_POLICY_PATH]: policy(rule("api-contract", PROBE, ["failOn: P1"])),
@@ -149,9 +141,8 @@ describe("rules in the Closeout policy", () => {
     const root = tempDir();
     writeFile(root, PUBLIC_POLICY_PATH, policy(rule("api-contract", PROBE, ["failOn: P1"])));
     mkdirSync(join(root, PROBE), { recursive: true });
-    expect(await loadLocal(root)).toEqual({
+    expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
-      source: "local",
       message: `probe is missing: ${PROBE}`,
     });
   });
@@ -218,9 +209,8 @@ describe("rules in the Closeout policy", () => {
       PUBLIC_POLICY_PATH,
       policy(rule("api-contract", "../outside.ts", ["failOn: P1"])),
     );
-    expect(await loadLocal(root)).toEqual({
+    expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
-      source: "local",
       message: "probe path is not repository-relative: ../outside.ts",
     });
   });
@@ -238,9 +228,8 @@ describe("rules in the Closeout policy", () => {
     writeFile(root, PUBLIC_POLICY_PATH, policy(rule("api-contract", PROBE, ["failOn: P1"])));
     mkdirSync(join(root, ".agents", "probes"), { recursive: true });
     symlinkSync(join(parent, "outside.ts"), join(root, PROBE));
-    expect(await loadLocal(root)).toEqual({
+    expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
-      source: "local",
       message: `probe is a symlink: ${PROBE}`,
     });
 
@@ -249,9 +238,8 @@ describe("rules in the Closeout policy", () => {
     mkdirSync(join(parent, "elsewhere"));
     writeFile(parent, "elsewhere/api-contract.ts", "outside\n");
     symlinkSync(join(parent, "elsewhere"), join(linkedDir, ".agents", "probes"));
-    expect(await loadLocal(linkedDir)).toEqual({
+    expect(workspacePolicyFiles(linkedDir)).toEqual({
       ok: false,
-      source: "local",
       message: `probe is a symlink: ${PROBE}`,
     });
   });
@@ -268,9 +256,8 @@ describe("rules in the Closeout policy", () => {
     const root = tempDir();
     writeFile(root, PUBLIC_POLICY_PATH, policy(rule("api-contract", PROBE, ["failOn: P1"])));
     writeFile(root, PROBE, large);
-    expect(await loadLocal(root)).toEqual({
+    expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
-      source: "local",
       message: `probe is larger than ${POLICY_MAX_BYTES} bytes: ${PROBE}`,
     });
   });
@@ -278,9 +265,9 @@ describe("rules in the Closeout policy", () => {
 
 describe("get_closeout lists rules", () => {
   test("only rules whose paths match the change, with their summaries", async () => {
-    const policyRoot = tempDir();
+    const policyDir = tempDir();
     writeFile(
-      policyRoot,
+      policyDir,
       PUBLIC_POLICY_PATH,
       policy(
         rule("api-contract", PROBE, ['paths: ["src/server/**"]', "failOn: P1"]),
@@ -291,12 +278,12 @@ describe("get_closeout lists rules", () => {
         rule("loop-owns-restart", ".agents/probes/loop.ts", ["failOn: P1"]),
       ),
     );
-    writeFile(policyRoot, PROBE, "probe\n");
-    writeFile(policyRoot, ".agents/probes/migrations.ts", "probe\n");
-    writeFile(policyRoot, ".agents/probes/loop.ts", "probe\n");
+    writeFile(policyDir, PROBE, "probe\n");
+    writeFile(policyDir, ".agents/probes/migrations.ts", "probe\n");
+    writeFile(policyDir, ".agents/probes/loop.ts", "probe\n");
     const workspace = initRepo();
     const session = createCloseoutSession(workspace, {
-      policy: async () => workspacePolicyFiles(policyRoot),
+      policy: async () => workspacePolicyFiles(policyDir),
     });
 
     expect(JSON.parse(await session.report())).toEqual({
@@ -336,16 +323,6 @@ function rule(id: string, probe: string, fields: string[]): string {
 
 async function origin(files: Record<string, string>): Promise<PolicyLoadOutcome> {
   return await loadPolicy({ repo: tempDir(), git: createFakeGitReader(files) });
-}
-
-async function loadLocal(root: string): Promise<PolicyLoadOutcome> {
-  return await loadPolicy({ policyRoot: root, repo: tempDir(), git: unused() });
-}
-
-function unused() {
-  const git = createFakeGitReader();
-  git.listError = "the local policy root does not read git";
-  return git;
 }
 
 function present(result: PolicyLoadOutcome): ResolvedPolicyPresent {
