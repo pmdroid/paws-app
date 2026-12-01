@@ -87,12 +87,17 @@ export function* verifyAgainSteps(q: Q, question: StoredQuestion, input: VerifyI
   const item = yield* getWorkItemSteps(q, question.itemId);
   if (item?.state !== "awaiting_input") return;
   yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now: input.now });
+  const retry = input.key === "retry-closeout";
   if (item.checkpoint)
-    yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "verifying" });
+    yield* saveCheckpointSteps(q, item.id, {
+      ...item.checkpoint,
+      phase: "verifying",
+      ...(retry ? { localTestHead: undefined } : {}),
+    });
   yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
     jobKey: `${input.key ?? "time-limit"}:${question.id}`,
-    payload: { itemId: item.id },
+    payload: { itemId: item.id, ...(retry ? { retry: true } : {}) },
     now: input.now,
   });
 }

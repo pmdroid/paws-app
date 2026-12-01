@@ -1,9 +1,11 @@
 import { inflateRawSync } from "node:zlib";
 import { z } from "zod";
+import { isTransient } from "../core";
 import { journalCaught } from "../journal";
 import { acquireOperationToken } from "./auth";
 import type { CiRerunInput } from "./ci-rerun";
 import { repoApiPath } from "./client";
+import { GitHubHttpError } from "./types";
 
 export const CI_TEST_SHARDS: readonly string[] = [
   ...Array.from({ length: 6 }, (_, i) => `test (${i + 1}/6)`),
@@ -41,14 +43,18 @@ const receiptSchema = z.object({
 
 export async function candidateCiResult(input: CandidateCiInput): Promise<CandidateCiResult> {
   const token = await acquireOperationToken(input, "merge");
-  const get = (path: string, accept?: "zip") =>
-    input.client.request({
+  const get = async (path: string, accept?: "zip") => {
+    const response = await input.client.request({
       method: "GET",
       path: repoApiPath(input.owner, input.repo, path),
       token,
       signal: input.signal ?? AbortSignal.timeout(30_000),
       ...(accept ? { accept } : {}),
     });
+    const error = new GitHubHttpError(response);
+    if (response.status !== 200 && isTransient(error)) throw error;
+    return response;
+  };
   const unusable = (reason: string): CandidateCiResult => ({ state: "unusable", reason });
   const listed = await get(
     `/actions/workflows/ci.yml/runs?head_sha=${input.sha}&event=push&per_page=100`,

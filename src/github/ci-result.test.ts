@@ -62,3 +62,17 @@ test("another SHA, a missing or skipped shard, a missing artifact or a cancelled
   ])
     expect((await read(run)).state).toBe("unusable");
 });
+
+test("a 5xx or rate-limited read throws so the caller retries it, and a 404 is unusable", async () => {
+  const at = (status: number) =>
+    candidateCiResult({
+      client: { request: async () => ({ status, body: { message: "busy" } }) },
+      owner: "owner",
+      repo: "repo",
+      sha,
+      tokenProvider: { mode: "app", tokenFor: async () => "token" },
+    });
+  for (const status of [502, 429])
+    await expect(at(status)).rejects.toThrow(`GitHub HTTP ${status}`);
+  expect(await at(404)).toEqual({ state: "unusable", reason: "GitHub did not list workflow runs" });
+});

@@ -273,7 +273,7 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   }
 }, 180_000);
 
-test.each(["refused", "full", "over", "narrow", "unwritable"] as const)(
+test.each(["refused", "full", "over", "narrow", "unwritable", "transient"] as const)(
   "a %s candidate goes to paws-ci only when its test check is broad and takes test from CI there",
   pushedCandidate,
   180_000,
@@ -291,15 +291,30 @@ test(
   180_000,
 );
 
-type Selection = "refused" | "full" | "over" | "narrow" | "unwritable" | "late" | "parked";
+type Selection =
+  | "refused"
+  | "full"
+  | "over"
+  | "narrow"
+  | "unwritable"
+  | "late"
+  | "parked"
+  | "transient";
 
 async function pushedCandidate(mode: Selection): Promise<void> {
   const refused = mode === "refused";
   const unwritable = mode === "unwritable";
-  const files = { full: 0, refused: 0, over: 121, narrow: 30, unwritable: 0, late: 0, parked: 0 }[
-    mode
-  ];
-  const pushed = ["full", "over", "late", "parked"].includes(mode);
+  const files = {
+    full: 0,
+    refused: 0,
+    over: 121,
+    narrow: 30,
+    unwritable: 0,
+    late: 0,
+    parked: 0,
+    transient: 0,
+  }[mode];
+  const pushed = ["full", "over", "late", "parked", "transient"].includes(mode);
   const ci = mode === "late" || mode === "parked" ? "late" : pushed ? "passed" : mode;
   const marks: Promise<unknown>[] = [];
   const layout = await repoLayout("paws-ci-refused-");
@@ -346,6 +361,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
   const runs: FakeCiRun[] = [];
   const results: string[] = [];
   const ciRuns = createFakeCiRuns(runs);
+  let resets = 0;
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
@@ -384,6 +400,10 @@ async function pushedCandidate(mode: Selection): Promise<void> {
           if (unwritable && JSON.stringify(req.body ?? null).includes('"actions":"write"'))
             return { status: 422, body: { message: "permissions not granted" } };
           const sha = /head_sha=(\w+)/.exec(req.path)?.[1];
+          if (sha && mode === "transient" && resets++ === 0)
+            throw Object.assign(new Error("The socket connection was closed unexpectedly"), {
+              code: "ECONNRESET",
+            });
           if (sha && !runs.some((run) => run.head_sha === sha) && ci === "late") {
             runs.push({ id: 41, head_sha: sha, head_branch: "paws-ci/ENG-8", status: "queued" });
             slotFree.push(await runnerSlotFree(db, ["box"], Date.now()));
@@ -460,6 +480,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
       expect(JSON.stringify(await Promise.all(marks)), detail).not.toContain('"kind":"ci"');
     const failed = journal.filter((line) => line.includes("ci_candidate_push_failed"));
     expect(failed, detail).toHaveLength(refused ? 1 : 0);
+    expect(resets > 1, detail).toBe(mode === "transient");
     expect(
       ran.some((entry) => entry.startsWith("test@")),
       detail,

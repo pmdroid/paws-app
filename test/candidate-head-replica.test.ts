@@ -34,8 +34,11 @@ import {
   type PgliteDb,
 } from "../src/db";
 import {
+  CI_TEST_SHARDS,
+  createFakeCiRuns,
   createFakeGitHub,
   defaultGitExec,
+  type FakeCiRun,
   GitCommandError,
   pushBranch,
   type GitExec,
@@ -48,6 +51,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { seed as seedRows } from "./pglite-fixtures";
 import { cloneRunner, runnerCheckout } from "./helpers";
 import { pgliteDb } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -71,10 +75,10 @@ function instance(input: {
   bare: string;
   shared: PgliteDb;
   checksRuns: string[];
-  ciAtCheck?: string[];
   checkpointAtCheck?: unknown[];
   journal?: (line: string) => void;
   publicationGitExec?: GitExec;
+  ciRuns?: FakeCiRun[];
 }) {
   const pawsRoot = path.join(input.root, input.name);
   const home = path.join(input.root, `${input.name}-home`);
@@ -96,15 +100,6 @@ function instance(input: {
     input.checkpointAtCheck?.push((await listWorkItems(db))[0]?.checkpoint);
     input.checksRuns.push(
       `${input.name}:${await git("-C", options.worktreePath, "rev-parse", "HEAD")}`,
-    );
-    input.ciAtCheck?.push(
-      await git(
-        "--git-dir",
-        input.bare,
-        "for-each-ref",
-        "--format=%(objectname)",
-        "refs/heads/paws-ci/",
-      ),
     );
     const session = createCloseoutSession(options.worktreePath, {
       policy: async () => workspacePolicyFiles(options.worktreePath),
@@ -169,6 +164,8 @@ function instance(input: {
     return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
   };
   const github = createFakeGitHub();
+  const client = githubClient(input.bare, github, [], repository);
+  const ciRuns = createFakeCiRuns(input.ciRuns);
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
@@ -184,10 +181,13 @@ function instance(input: {
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
-      client: githubClient(input.bare, github, [], repository),
+      client: {
+        request: async (request) => ciRuns.respond(request) ?? client.request(request),
+      },
     }),
     launch,
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    ciRecheckWait: { pollMs: 10, maxWaitMs: 50 },
     ...(input.journal ? { journal: input.journal } : {}),
     ...(input.publicationGitExec ? { publicationGitExec: input.publicationGitExec } : {}),
   });
@@ -345,13 +345,13 @@ test("verification keeps the runner checkpoint's main", async () => {
 }, 120_000);
 
 test.each(["imported", "refused"])(
-  "a candidate only the runner made is %s before its paws-ci push and Closeout's first check",
+  "a candidate only the runner made is %s before its paws-ci push, and unreported CI asks instead of a local test",
   async (outcome) => {
     const root = await mkdtemp(path.join(tmpdir(), "paws-candidate-ci-"));
     const bare = await originWithPolicy(root, path.join(root, "check-ran"), true);
     const shared = await pgliteDb();
     const checksRuns: string[] = [];
-    const ciAtCheck: string[] = [];
+    const ciRuns: FakeCiRun[] = [];
     const journal: string[] = [];
     const bundles: string[][] = [];
     const real = defaultGitExec();
@@ -368,9 +368,9 @@ test.each(["imported", "refused"])(
       bare,
       shared,
       checksRuns,
-      ciAtCheck,
       journal: (line) => journal.push(line),
       publicationGitExec,
+      ciRuns,
     });
     try {
       await a.orchestrator.onLinearEvent(created());
@@ -385,18 +385,51 @@ test.each(["imported", "refused"])(
       const ref = candidateRef(itemPathId(item));
       const detail = JSON.stringify({ journal, bundles });
       const failed = journal.filter((line) => line.includes("ci_candidate_push_failed"));
-      expect(checksRuns, detail).toEqual([`a:${recorded.sha}`]);
+      expect(checksRuns, detail).toEqual([]);
       expect(
         bundles.map((args) => args.includes(ref)),
         detail,
       ).toEqual([true]);
-      if (outcome === "refused") {
-        expect(failed, detail).toHaveLength(1);
-        expect(ciAtCheck, detail).toEqual([""]);
-        return;
-      }
-      expect(failed, detail).toEqual([]);
-      expect(ciAtCheck, detail).toEqual([recorded.sha]);
+      expect(failed, detail).toHaveLength(outcome === "refused" ? 1 : 0);
+      expect(
+        await git(
+          "--git-dir",
+          bare,
+          "for-each-ref",
+          "--format=%(objectname)",
+          "refs/heads/paws-ci/",
+        ),
+        detail,
+      ).toBe(outcome === "refused" ? "" : recorded.sha);
+      const asked = a.tracker.questions.at(-1)?.body ?? "";
+      expect(asked, detail).toContain(
+        `CI didn't report test for ${recorded.sha.slice(0, 7)} within 1 min; push again or retry`,
+      );
+      expect(asked, detail).not.toContain("never started");
+      expect((await getWorkItem(a.db, item.id))?.checkpoint?.localTestHead, detail).toBeUndefined();
+      if (outcome === "refused") return;
+      const question = (await findOpenQuestion(a.db, "ses_1"))!;
+      const jobs = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
+      const receipt = { sha: recorded.sha, run_id: 41, run_attempt: 1, jobs };
+      ciRuns.push({ id: 41, head_sha: recorded.sha, head_branch: "paws-ci/acme-7", receipt });
+      await a.orchestrator.onLinearEvent({
+        ...created(),
+        dedupeKey: "retry",
+        action: "prompted",
+        body: "Retry Closeout",
+        payload: JSON.stringify({ questionId: question.id, answeredBy: "pascal" }),
+      });
+      await waitFor(
+        async () => {
+          await a.jobs.tick();
+          await a.flush();
+          return journal.some((line) => line.includes("from CI: read"));
+        },
+        { timeoutMs: 60_000, what: "Retry Closeout to read CI" },
+      );
+      expect(journal, detail).toContain(
+        `item ACME-7 test at ${recorded.sha.slice(0, 7)} from CI: read https://github.com/acme/app/actions/runs/41`,
+      );
       await pushBranch({
         worktree: mirrorPath(a.pawsRoot, repository.owner, repository.repo),
         ref,

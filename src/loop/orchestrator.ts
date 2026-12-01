@@ -4840,6 +4840,7 @@ export class Orchestrator {
       conflict?: ConflictChecks;
       ci?: CiChecks;
       ciCandidate?: boolean;
+      pushCi?: boolean;
     } = {},
   ): Promise<void> {
     const startRound =
@@ -4879,6 +4880,7 @@ export class Orchestrator {
       conflict?: ConflictChecks;
       ci?: CiChecks;
       ciCandidate?: boolean;
+      pushCi?: boolean;
     },
     assertCurrent: () => Promise<void>,
     assertOwned: () => Promise<void>,
@@ -4909,8 +4911,11 @@ export class Orchestrator {
       return;
     }
     const fromCi = ci?.kind === "check" ? ci.fromCi : [];
+    const ciCandidate =
+      options.ciCandidate ||
+      (ci === null && options.pushCi && (await this.pushCiCandidate(item, worktree, base, head)));
     const test =
-      ci === null && options.ciCandidate
+      ci === null && ciCandidate
         ? await this.candidateTest(item, worktree, head, options.fromTurn ?? [])
         : null;
     const fromCiFix = options.ci
@@ -6987,10 +6992,13 @@ export class Orchestrator {
     }
     const candidate = await this.candidateForItem(item, { base, head });
     if (!candidate) return;
+    const decide = readBoolean(payload, "decide") === true;
+    const retry = readBoolean(payload, "retry") === true;
     await this.evaluateHead(item, worktree, base, head, candidate, {
-      decide: readBoolean(payload, "decide") === true,
+      decide,
       reverifyJobId: jobId,
       onOwned,
+      pushCi: !decide && (retry || Boolean(this.options.remoteExecution)),
     });
   }
 
@@ -7808,6 +7816,8 @@ export class Orchestrator {
     base: string,
     head: string,
   ) {
+    const deferred = Boolean(this.options.remoteExecution);
+    let broad = false;
     try {
       const ci = await this.ciRepository(item, worktree);
       if (!ci) return false;
@@ -7820,11 +7830,12 @@ export class Orchestrator {
         );
         return false;
       }
+      broad = true;
       const at = await this.itemHead(item);
       const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
         throw new Error(`push failed: ${at.ref} no longer names ${head.slice(0, 7)}`);
-      if (!(await this.cancelSupersededCi(item, ci, head))) return false;
+      if (!(await this.cancelSupersededCi(item, ci, head))) return deferred;
       const push = (expected: string | null) =>
         pushBranch({
           worktree,
@@ -7851,7 +7862,7 @@ export class Orchestrator {
           error instanceof Error ? error.message : String(error)
         }`,
       );
-      return false;
+      return broad && deferred;
     }
   }
 
@@ -7866,9 +7877,10 @@ export class Orchestrator {
     const { owner, repo } = ci.repository;
     const short = head.slice(0, 7);
     const signal = await this.signalForItem(item.id);
+    const deferred = Boolean(this.options.remoteExecution);
     const later = async () => {
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-      if (current?.checkpoint?.localTestHead === head) return null;
+      if (!deferred && current?.checkpoint?.localTestHead === head) return null;
       this.options.journal?.(`item ${item.linearIdentifier} waits for CI to run test at ${short}`);
       const job = this.leasedJobs.get(item.id);
       const clock = this.options.clock ?? systemClock;
@@ -7878,19 +7890,17 @@ export class Orchestrator {
       await mark();
       const test = await testFromCandidateCi({
         id: TEST_CHECK,
-        read: async () => {
-          await this.assertJobCurrent(item.id);
-          return candidateCiResult({
+        head,
+        deferred,
+        assertCurrent: () => this.assertJobCurrent(item.id),
+        read: () =>
+          candidateCiResult({
             client: ci.github.client,
             owner,
             repo,
             sha: head,
             ...this.gitHubCredentials(ci.github),
-          }).catch((error: unknown) => ({
-            state: "unusable" as const,
-            reason: error instanceof Error ? error.message : String(error),
-          }));
-        },
+          }),
         runUrl: (run) => `https://github.com/${owner}/${repo}/actions/runs/${run}`,
         sleep: async (ms) => {
           await mark();
@@ -7900,12 +7910,13 @@ export class Orchestrator {
         ...(this.options.ciRecheckWait ?? {}),
       });
       this.options.journal?.(
-        `item ${item.linearIdentifier} test at ${short} from CI: ${test.kind === "local" ? `runs locally, ${test.reason}` : `read ${test.ci.run}`}`,
+        `item ${item.linearIdentifier} test at ${short} from CI: ${test.kind === "ci" ? `read ${test.ci.run}` : `${test.kind === "local" ? "runs locally, " : ""}${test.reason}`}`,
       );
       if (!this.options.remoteExecution)
         await clearCiWait(this.store, item.id, clock.mono(), clock.now());
       if (test.kind === "ci") return test.ci;
-      await this.store.run((q) => recordLocalTestSteps(q, item.id, head));
+      if (test.kind === "unreported") throw new Error(`${test.reason}.`);
+      if (!test.unread) await this.store.run((q) => recordLocalTestSteps(q, item.id, head));
       return null;
     };
     return { id: TEST_CHECK, later };
