@@ -6,6 +6,7 @@ import {
   lastAgentModelProbeAtSteps,
   pendingAgentModelProbesSteps,
   runnerHealthCommandOutstandingSteps,
+  runnerAgentCurrentVersionSteps,
   runnerOccupancySteps,
   runnerStandingSteps,
   saveAgentModelCatalogSteps,
@@ -107,6 +108,10 @@ export function createRunnerModels(options: {
     const rows = yield* cachedAgentModelsSteps(q, source);
     const header = rows.find((row) => row.model === "");
     const catalog = header ? RunnerHealthResultSchema.parse(JSON.parse(header.resultJson)) : null;
+    const version = yield* runnerAgentCurrentVersionSteps(q, source.runnerId, source.agent);
+    const fresh = (row: { updatedAt: number; agentVersion: string | null }) =>
+      row.updatedAt > now() - refreshMs &&
+      (row.agentVersion === null || version === null || row.agentVersion === version);
     for (const model of [
       "",
       ...(catalog?.models ?? []).map((entry) => entry.id).filter(concrete),
@@ -114,7 +119,7 @@ export function createRunnerModels(options: {
       const row =
         rows.find((entry) => entry.model === model) ??
         (model && catalog?.identity?.model === model ? header : undefined);
-      if (row && row.updatedAt > now() - refreshMs) continue;
+      if (row && fresh(row)) continue;
       const last = yield* lastAgentModelProbeAtSteps(q, source, model);
       if (!last || last <= now() - retryMs) return model;
     }

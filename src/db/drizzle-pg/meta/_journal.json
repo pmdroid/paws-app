@@ -540,6 +540,13 @@
       "when": 1796148623492,
       "tag": "0076_hold_reason_paused",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796165391583,
+      "tag": "0077_agent_model_catalog_agent_version",
+      "breakpoints": true
     }
   ]
 }

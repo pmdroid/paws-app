@@ -269,7 +269,7 @@ function* activeRunner(q: Q, runnerId: string, workspaceId: string) {
   if (!row) throw new Error("Runner is unavailable.");
 }
 
-function* currentVersion(q: Q, runnerId: string, agent: string) {
+export function* runnerAgentCurrentVersionSteps(q: Q, runnerId: string, agent: string) {
   const { runnerAgent } = q.t;
   const row = yield* q.one(
     q.orm
@@ -335,7 +335,7 @@ type UpdateRequest = Request & {
 
 export function* requestRunnerAgentUpdateSteps(q: Q, input: UpdateRequest) {
   yield* activeRunner(q, input.runnerId, input.workspaceId);
-  const current = yield* currentVersion(q, input.runnerId, input.agent);
+  const current = yield* runnerAgentCurrentVersionSteps(q, input.runnerId, input.agent);
   if (current === null)
     throw new RunnerAgentUpdateError(
       `This runner does not report ${name(input.agent)}. Update the runner package first.`,

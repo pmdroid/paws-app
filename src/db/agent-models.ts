@@ -4,6 +4,7 @@ import { jsonFromText, jsonText } from "./json-text";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { boundAgentAccountWhere } from "./agent-accounts";
 import { wakeReviewerWaitsSteps } from "./runner-capacity";
+import { runnerAgentCurrentVersionSteps } from "./runner-agents";
 
 type Agent = "claude" | "codex" | "grok" | "opencode";
 
@@ -69,6 +70,7 @@ export function* cachedAgentModelsSteps(q: Q, owner: ProbeOwner) {
         model: m.model,
         resultJson: jsonText(m.resultJson),
         updatedAt: m.updatedAt,
+        agentVersion: m.agentVersion,
       })
       .from(m)
       .where(
@@ -102,15 +104,17 @@ type AgentModelEntry = ProbeOwner & { model: string; resultJson: string; updated
 
 export function* saveAgentModelCatalogSteps(q: Q, entry: AgentModelEntry) {
   const { agentModelCatalog: m } = q.t;
+  const agentVersion = yield* runnerAgentCurrentVersionSteps(q, entry.runnerId, entry.agent);
   yield* q.exec(
     q.orm
       .insert(m)
-      .values({ ...entry, resultJson: jsonFromText(entry.resultJson) })
+      .values({ ...entry, resultJson: jsonFromText(entry.resultJson), agentVersion })
       .onConflictDoUpdate({
         target: [m.runnerId, m.userId, m.agent, m.model],
         set: {
           resultJson: sql`excluded.result_json`,
           updatedAt: sql`excluded.updated_at`,
+          agentVersion: sql`excluded.agent_version`,
         },
       }),
   );
