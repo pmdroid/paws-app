@@ -384,7 +384,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
         ),
       ),
   );
-  let woke = false;
+  let woke = yield* wakeReviewerWaitsSteps(q, now);
   for (const row of parked) {
     const payload = JSON.parse(row.payload) as Record<string, unknown>;
     const wait = runnerCapacityWait(payload);
@@ -419,6 +419,24 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
   if (!tick) return woke;
   yield* q.exec(q.orm.update(job).set({ runAt: now }).where(tickIsLater));
   return true;
+}
+
+export function* wakeReviewerWaitsSteps(q: Q, now: number): Steps<boolean> {
+  const { job } = q.t;
+  const woke = yield* q.all(
+    q.orm
+      .update(job)
+      .set({ runAt: now })
+      .where(
+        and(
+          eq(job.status, "pending"),
+          eq(job.queue, JOB_KIND.reverify),
+          isNotNull(jsonField(job.payload, "verificationWaitReason")),
+        ),
+      )
+      .returning({ id: job.id }),
+  );
+  return woke.length > 0;
 }
 
 export async function wakeRunnerSlotWaits(store: Db, runnerId: string, now: number): Promise<void> {

@@ -679,6 +679,32 @@ export function* hasOpenItemJobSteps(q: Q, queue: string, itemId: string, except
   return row !== undefined;
 }
 
+export function* newerReverifyPayloadsSteps(q: Q, itemId: string, jobId: number, target: object) {
+  const { job, workItem } = q.t;
+  const forItem = and(eq(job.queue, JOB_KIND.reverify), eq(jobItemId(q), itemId));
+  const stamp = drizzleSql`${job.payload} || ${jsonFromText(JSON.stringify({ reverifyTarget: target }))}`;
+  const unstamped = and(
+    eq(job.status, "pending"),
+    isNull(jsonField(job.payload, "reverifyTarget")),
+  );
+  yield* q.exec(q.orm.update(job).set({ payload: stamp }).where(and(forItem, unstamped)));
+  const rows = yield* q.all(
+    q.orm
+      .select({ payload: jsonText(job.payload) })
+      .from(job)
+      .innerJoin(workItem, eq(workItem.id, jobItemId(q)))
+      .where(
+        and(
+          forItem,
+          gt(job.id, jobId),
+          inArray(job.status, ["pending", "running"]),
+          or(isNull(job.itemVersion), eq(job.itemVersion, workItem.version)),
+        ),
+      ),
+  );
+  return rows.map((row) => JSON.parse(row.payload) as Record<string, unknown>);
+}
+
 export function* cancelItemPendingJobsSteps(q: Q, itemId: string, now: number) {
   const { job } = q.t;
   yield* q.exec(

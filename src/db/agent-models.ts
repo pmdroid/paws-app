@@ -3,6 +3,7 @@ import { type Q, type Db, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { boundAgentAccountWhere } from "./agent-accounts";
+import { wakeReviewerWaitsSteps } from "./runner-capacity";
 
 type Agent = "claude" | "codex" | "grok" | "opencode";
 
@@ -113,6 +114,7 @@ export function* saveAgentModelCatalogSteps(q: Q, entry: AgentModelEntry) {
         },
       }),
   );
+  yield* wakeReviewerWaitsSteps(q, entry.updatedAt);
 }
 
 export async function saveAgentModelCatalog(store: Db, entry: AgentModelEntry): Promise<void> {

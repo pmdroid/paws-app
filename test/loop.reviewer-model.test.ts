@@ -138,7 +138,7 @@ for (const [name, setup] of cases)
         await until(async () => tracker.questions.length > 1 || (await state()) === "failed");
         expect([reviewed, tracker.questions.length]).toEqual([[], 2]);
         expect(await state()).toBe("awaiting_input");
-        expect((await listWorkItems(db))[0]?.currentRunId).not.toBe(firstRun);
+        expect((await listWorkItems(db))[0]?.currentRunId).toBe(firstRun);
         return;
       }
       await until(async () => (await state()) !== "verifying");

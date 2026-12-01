@@ -484,7 +484,11 @@ import {
   moveDelegationSessionSteps,
   openTaskDependentsSteps,
   workspaceUserIdForLinearUserSteps,
+  newerReverifyPayloadsSteps,
+  wakeReviewerWaitsSteps,
+  type PlacementRefusalCode,
 } from "../db";
+import { incrementCounter } from "../metrics";
 import {
   publishAccepted,
   pushBranch,
@@ -1100,6 +1104,7 @@ export class Orchestrator {
   /** Why the current job dropped the item's Closeout result while the item stays in `verifying`. */
   private readonly verifyingStops = new Map<string, string>();
   private readonly reviewerFaults = new Map<string, string>();
+  private readonly reviewerStarts = new Map<string, number>();
   private readonly authRetries = new Map<string, number[]>();
   private readonly runtimeLists = createRuntimeLists(
     {
@@ -2267,15 +2272,22 @@ export class Orchestrator {
         !item ||
         !this.reverifyEligible(item) ||
         !(await context.isCurrent()) ||
-        !(await this.reverifyJobCurrent(job, item)) ||
-        (await this.waitingForConversation(job, context))
+        !(await this.reverifyJobCurrent(job, item))
       )
         return;
+      const kept = await this.supersededReverify(job, item);
+      if (!kept) return;
+      job = kept;
+      if (await this.waitingForConversation(job, context)) return;
       await this.failOnLastAttempt(job, context, "reverify", async () => {
         if (await this.reverifyHeld(item)) {
           await this.waitForVerification(job, context, item);
           return;
         }
+        const blocked = await this.reviewerBlocked(item);
+        if (blocked !== null && blocked !== "asked")
+          await this.waitForVerification(job, context, item, blocked);
+        if (blocked !== null) return;
         const clearWait = async () => {
           const payload = job.payload as Record<string, unknown>;
           if (!("verificationWaitSince" in payload)) return;
@@ -5033,6 +5045,7 @@ export class Orchestrator {
     if (priorRunId && (await this.options.remoteExecution.runInProgress?.(priorRunId)))
       throw new VerificationHeld();
     let ownedRunId: string | null = null;
+    const started = this.now();
     try {
       const now = () => this.now();
       const snapshotOf = (q: Q, runId: string) => this.profileSnapshotSteps(q, runId);
@@ -5120,6 +5133,11 @@ export class Orchestrator {
       await assertCurrent();
       await operation(item, assertCurrent, assertOwned);
     } finally {
+      const empty =
+        (this.reviewerStarts.get(item.id) ?? -1) < started && this.now() - started < 6e4;
+      this.reviewerStarts.delete(item.id);
+      if (recheck && ownedRunId && ownedRunId !== priorRunId && empty)
+        incrementCounter("verification.recheck_empty", {});
       if (ownedRunId) {
         const owned = ownedRunId;
         const live = this.live.get(owned);
@@ -5220,6 +5238,8 @@ export class Orchestrator {
           checkoutExclusions,
           ...(networkGit && options.role === "implementer" ? { networkGit } : {}),
         });
+        if (options.role === "reviewer" && (result.identity || result.sessionId))
+          this.reviewerStarts.set(item.id, this.now());
         await assertCurrent();
         return result;
       };
@@ -5852,6 +5872,67 @@ export class Orchestrator {
       return { implementation, alternatives };
     });
     if (found) throw new ReviewerModelConflict(found.implementation, found.alternatives);
+  }
+
+  private async reviewerBlocked(
+    item: WorkItemRecord,
+  ): Promise<PlacementRefusalCode | "asked" | null> {
+    const runId = item.currentRunId;
+    const { itemRunners } = this.options;
+    if (!this.options.remoteExecution || !runId) return null;
+    await this.reconcileWaitingProfiles();
+    const conflict = await this.checkReviewerModel(item, runId).then(
+      () => null,
+      (error: unknown) => (error instanceof ReviewerModelConflict ? error : Promise.reject(error)),
+    );
+    if (conflict) return (await this.askReviewerModel(item.id, conflict)) ? "asked" : null;
+    if (!itemRunners) return null;
+    const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
+    const [codes, reasons]: [string[], string[]] = [[], []];
+    for (const profile of reviewerFallback ? [reviewer, reviewerFallback] : [reviewer]) {
+      const verdicts = await this.store.run((q) => itemRunners(q, item.id, profile, this.now()));
+      if (!verdicts || verdicts.runners.some((runner) => !runner.rejection)) return null;
+      if (!verdicts.runners.length) codes.push("offline");
+      codes.push(...verdicts.runners.map((runner) => runner.code ?? "other"));
+      reasons.push(...verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`));
+    }
+    const wait = REVIEWER_WAITS.find((code) => codes.includes(code));
+    if (wait) return wait;
+    const body = `${item.linearIdentifier} can't start its ${reviewer.agent} reviewer: no runner can take it (${reasons.join("; ")}). Waiting won't change this. Fix it and choose Retry, or stop.`;
+    return (await this.askUnchangingError(item, body))
+      ? "asked"
+      : (codes[0] as PlacementRefusalCode);
+  }
+
+  private async supersededReverify(job: Job, item: WorkItemRecord): Promise<Job | null> {
+    let current: { head: string; policy: string } | null = null;
+    try {
+      const { repo, ref } = await this.itemHead(item);
+      const head = this.storedCandidates()
+        ? ref
+        : (await git(["-C", repo, "rev-parse", ref])).trim();
+      const policy = await this.candidatePolicy(item, repo);
+      if (head && policy && "digest" in policy) current = { head, policy: policy.digest };
+    } catch (error) {
+      const site = "orchestrator.supersededReverify";
+      journalCaught(error, site, item.id, undefined, this.options.journal);
+    }
+    if (!current) return job;
+    const payload = job.payload as Record<string, unknown>;
+    if (payload.reverifyTarget && !Bun.deepEquals(payload.reverifyTarget, current)) return null;
+    const decide = readBoolean(payload, "decide") === true;
+    const newer = await this.store.run((q) =>
+      newerReverifyPayloadsSteps(q, item.id, job.id, current),
+    );
+    const covers = (other: Record<string, unknown>) =>
+      (readBoolean(other, "decide") === true) === decide &&
+      Bun.deepEquals(other.reverifyTarget, current);
+    if (newer.some(covers)) return null;
+    const next = { ...payload, reverifyTarget: current };
+    const stamped = await this.store.run((q) =>
+      replaceLeasedJobPayloadSteps(q, job, next, this.now()),
+    );
+    return stamped ? { ...job, payload: next } : job;
   }
 
   private async askReviewerModel(itemId: string, error: unknown): Promise<boolean> {
@@ -6573,6 +6654,7 @@ export class Orchestrator {
     job: Job,
     context: JobContext,
     item: WorkItemRecord,
+    reason?: PlacementRefusalCode,
   ): Promise<void> {
     const backendBusy =
       item.currentRunId !== null &&
@@ -6586,7 +6668,7 @@ export class Orchestrator {
       !this.reverifyEligible(current)
     )
       return;
-    const payload = job.payload as Record<string, unknown>;
+    const { verificationWaitReason: _reason, ...payload } = job.payload as Record<string, unknown>;
     const since =
       typeof payload.verificationWaitSince === "number"
         ? payload.verificationWaitSince
@@ -6636,9 +6718,10 @@ export class Orchestrator {
       this.options.journal?.(`reverify job ${job.id} waiting for ownership of item ${item.id}`);
     await this.store.run((q) =>
       parkLeasedJobSteps(q, job, {
-        runAt: this.now() + VERIFICATION_OWNER_POLL_MS,
+        runAt: this.now() + (reason ? REVIEWER_WAIT_POLL_MS : VERIFICATION_OWNER_POLL_MS),
         payload: {
           ...payload,
+          ...(reason ? { verificationWaitReason: reason } : {}),
           verificationWaitSince: since,
           verificationWaitRunId: current.currentRunId,
           // The accepted head when the wait began, kept across polls (PAS-1491).
@@ -12282,6 +12365,7 @@ export class Orchestrator {
       if (!Bun.deepEquals(reviewers(saved.profiles), reviewers(profiles)))
         await this.store.run((q) => releaseReviewerFaultHoldsSteps(q, run.itemId, this.now()));
     }
+    if (changedRuns > 0) await this.store.run((q) => wakeReviewerWaitsSteps(q, this.now()));
     return changedRuns;
   }
 
@@ -13683,6 +13767,11 @@ class VerificationHeld extends Error {
 
 const VERIFICATION_OWNER_WAIT_MS = 20 * 60_000;
 const VERIFICATION_OWNER_POLL_MS = 5_000;
+const REVIEWER_WAIT_POLL_MS = 5 * 60_000;
+const REVIEWER_WAITS =
+  "no_free_capacity account_concurrency_limit offline paused quota_cooldown model_not_offered".split(
+    " ",
+  ) as PlacementRefusalCode[];
 
 const SLOTS_BUSY_RETRY_MS = 60_000;
 
