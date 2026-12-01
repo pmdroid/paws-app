@@ -741,20 +741,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const commentFilter = pullCommentFilter(runtime, paths.home, resolveApp);
   const startupMirrors = githubMirrorsOn(loadSettings(paths.home));
   useActiveGitHubMirrors(startupMirrors);
-  useGitReader(
-    !startupMirrors
-      ? createGitHubGitReader({
-          locate: async (path) => {
-            const repository = await repositoryAtPath(store, paths.home, path);
-            if (!repository) return null;
-            const { owner, repo } = repository;
-            const binding = githubBinding(authProvider(runtime, repository, "read", resolveApp));
-            return binding ? { ...binding, owner, repo } : null;
-          },
-          blobs: githubBlobCache(store),
-        })
-      : null,
-  );
+  const githubGitReader = createGitHubGitReader({
+    locate: async (path) => {
+      const repository = await repositoryAtPath(store, paths.home, path);
+      if (!repository) return null;
+      const { owner, repo } = repository;
+      const binding = githubBinding(authProvider(runtime, repository, "read", resolveApp));
+      return binding ? { ...binding, owner, repo } : null;
+    },
+    blobs: githubBlobCache(store),
+  });
+  useGitReader(!startupMirrors ? githubGitReader : null);
   // Before this instance's runs can move to another one, store the profiles only its home has.
   await backfillRunProfiles(store, paths.home);
   const recoveryWake = { armed: false };
@@ -1903,7 +1900,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryVm: async (name: string) => {
           const [owner, repo] = name.split("/");
-          return readMirrorRepositoryVm(mirrorPath(paths.home, owner ?? "", repo ?? ""));
+          return readMirrorRepositoryVm(
+            mirrorPath(paths.home, owner ?? "", repo ?? ""),
+            githubGitReader,
+          );
         },
         highRiskFile: async (name: string) => {
           const [owner, repo] = name.split("/");

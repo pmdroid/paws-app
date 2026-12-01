@@ -347,10 +347,16 @@ export async function upstreamMainFile(
 export async function trustedMainFile(
   repo: string,
   path: string,
+  remote?: GitReader,
 ): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
-  const main = await trustedKnownMain(repo);
+  const cloned = statSync(repo, { throwIfNoEntry: false })?.isDirectory() === true;
+  const reader = gitReader === mirrorReader && !cloned && remote ? remote : gitReader;
+  const main =
+    reader === mirrorReader
+      ? await diskMirrorMain(repo)
+      : await confirmedOriginMain({ repo, git: reader });
   if (!main.ok) return { ok: false, message: main.message };
-  return loadFileAt({ repo, git: gitReader }, main.commit, path);
+  return loadFileAt({ repo, git: reader }, main.commit, path);
 }
 
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {

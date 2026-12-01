@@ -8,6 +8,8 @@ import {
   readMirrorRepositoryVm,
   readRepositoryVm,
 } from "../src/repository-vm";
+import { useGitReader } from "../src/closeout-spec";
+import { createFakeGitReader } from "../src/closeout-spec/policy";
 
 const FIXTURES = new URL("./fixtures/repository-vm/", import.meta.url).pathname;
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
@@ -114,6 +116,26 @@ describe("readRepositoryVm", () => {
     git(repo, "commit", "-q", "--allow-empty", "-m", "later");
     expect(await readMirrorRepositoryVm(repo)).toEqual(parseRepositoryVm(fixture("valid.yaml")));
     expect((await readMirrorRepositoryVm(join(repo, "missing"))).error).toContain("is not cloned");
+  });
+
+  test("a missing mirror is read from GitHub, and mirrors off read main fresh", async () => {
+    const missing = join(repository(), "missing");
+    const remote = createFakeGitReader({ ".agents/vm.yaml": fixture("valid.yaml") });
+    expect(await readMirrorRepositoryVm(missing, remote)).toEqual(
+      parseRepositoryVm(fixture("valid.yaml")),
+    );
+    expect(remote.calls.slice(0, 2)).toEqual([`fetch ${missing}`, `ls-remote ${missing}`]);
+
+    useGitReader(remote);
+    try {
+      remote.mainCommit = () => "a".repeat(40);
+      remote.commit = "b".repeat(40);
+      remote.put(".agents/vm.yaml", 'specVersion: "1"\npackages: [git]\n');
+      expect(await readMirrorRepositoryVm(missing)).toEqual({ packages: ["git"] });
+      expect(remote.calls).toContain(`ls-tree ${missing} ${"b".repeat(40)} .agents/vm.yaml`);
+    } finally {
+      useGitReader(null);
+    }
   });
 
   test("a repository without trusted main is reported", async () => {

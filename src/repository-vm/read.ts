@@ -11,8 +11,12 @@ export type RepositoryVmReader = (repo: string) => Promise<RepositoryVm>;
 export const readRepositoryVm: RepositoryVmReader = async (repo) =>
   repositoryVmFrom(await upstreamMainFile(repo, REPOSITORY_VM_PATH));
 
-export const readMirrorRepositoryVm: RepositoryVmReader = async (mirror) =>
-  repositoryVmFrom(await trustedMainFile(mirror, REPOSITORY_VM_PATH));
+export async function readMirrorRepositoryVm(
+  mirror: string,
+  remote?: Parameters<typeof trustedMainFile>[2],
+): Promise<RepositoryVm> {
+  return repositoryVmFrom(await trustedMainFile(mirror, REPOSITORY_VM_PATH, remote));
+}
 
 function repositoryVmFrom(read: Awaited<ReturnType<typeof trustedMainFile>>): RepositoryVm {
   if (!read.ok)
