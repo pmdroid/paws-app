@@ -304,6 +304,7 @@ test("candidate CI passes or fails test, or leaves it to run locally when unusab
   const wait = (...results: CandidateCiResult[]) =>
     testFromCandidateCi({
       id: "test",
+      head: "5d3f8c73",
       read: async () => results.shift() ?? { state: "pending" },
       runUrl: (id) => `${RUNS}/${id}`,
       sleep: async (ms) => void sleeps.push(ms),
@@ -325,4 +326,49 @@ test("candidate CI passes or fails test, or leaves it to run locally when unusab
   sleeps.length = 0;
   expect(await wait()).toEqual({ kind: "local", reason: "CI did not finish in time" });
   expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
+});
+
+test("a transient read error waits for CI, and a deferring runner asks instead of running test locally", async () => {
+  const sleeps: number[] = [];
+  let currentChecks = 0;
+  const wait = (deferred: boolean, ...reads: (CandidateCiResult | Error)[]) =>
+    testFromCandidateCi({
+      id: "test",
+      head: "5d3f8c73",
+      deferred,
+      assertCurrent: async () => void currentChecks++,
+      read: async () => {
+        const next = reads.shift() ?? { state: "pending" };
+        if (next instanceof Error) throw next;
+        return next;
+      },
+      runUrl: (id) => `${RUNS}/${id}`,
+      sleep: async (ms) => void sleeps.push(ms),
+      now: () => sleeps.reduce((sum, ms) => sum + ms, 0),
+    });
+  const reset = Object.assign(new Error("The socket connection was closed unexpectedly"), {
+    code: "ECONNRESET",
+  });
+  for (const deferred of [false, true])
+    expect(await wait(deferred, reset, { state: "passed", run: 9 })).toMatchObject({
+      kind: "ci",
+      ci: { id: "test", run: `${RUNS}/9` },
+    });
+  expect(currentChecks).toBe(4);
+  expect(await wait(false, new Error("Bad credentials"))).toEqual({
+    kind: "local",
+    reason: "Bad credentials",
+  });
+  const unreported = {
+    kind: "unreported" as const,
+    reason: "CI didn't report test for 5d3f8c7 within 45 min; push again or retry",
+  };
+  sleeps.length = 0;
+  expect(await wait(true)).toEqual(unreported);
+  expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
+  sleeps.length = 0;
+  const cancelled = { state: "unusable" as const, reason: "CI run 9 was cancelled" };
+  expect(await wait(true, cancelled)).toEqual(unreported);
+  sleeps.length = 0;
+  expect(await wait(true, cancelled, { state: "passed", run: 9 })).toMatchObject({ kind: "ci" });
 });

@@ -233,15 +233,19 @@ const runs = async (db: Db) =>
 for (const body of ["Retry Closeout", "  RETRY "])
   test(`${JSON.stringify(body)} on a question blocked on an unreadable policy re-verifies the head without the agent`, async () => {
     const { db, asker, question } = await askedAbout([]);
+    const parkedAt = (await getWorkItem(db, asker.itemId))!.checkpoint!;
+    await saveCheckpoint(db, asker.itemId, { ...parkedAt, localTestHead: "head" });
     expect(question.options).toEqual(["Retry Closeout"]);
     expect((await delivered(db))[0]?.body).toContain("Choose Retry Closeout, or reply retry");
     await answer(db, reply(body), questionEffects(db, { now: NOW + 100 }));
-    expect((await getWorkItem(db, asker.itemId))?.state).toBe("verifying");
+    const retried = await getWorkItem(db, asker.itemId);
+    expect(retried?.state).toBe("verifying");
+    expect(retried?.checkpoint).toEqual({ ...parkedAt, phase: "verifying" });
     expect(await jobs(db)).toEqual([
       {
         queue: JOB_KIND.reverify,
         jobKey: `retry-closeout:${question.id}`,
-        payload: { itemId: asker.itemId },
+        payload: { itemId: asker.itemId, retry: true },
       },
     ]);
     expect(await runs(db)).toBe(1);
