@@ -1,4 +1,4 @@
-import { trustedMainFile } from "../closeout-spec";
+import { upstreamMainFile } from "../closeout-spec";
 import {
   invalidRepositoryVm,
   parseRepositoryVm,
@@ -9,7 +9,7 @@ import {
 export type RepositoryVmReader = (repo: string) => Promise<RepositoryVm>;
 
 export const readRepositoryVm: RepositoryVmReader = async (repo) => {
-  const read = await trustedMainFile(repo, REPOSITORY_VM_PATH);
+  const read = await upstreamMainFile(repo, REPOSITORY_VM_PATH);
   if (!read.ok)
     return { packages: [], error: `\`${REPOSITORY_VM_PATH}\` could not be read: ${read.message}` };
   if (read.bytes === null) return { packages: [] };

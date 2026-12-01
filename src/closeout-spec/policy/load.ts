@@ -136,7 +136,7 @@ export async function loadRootFilesAt(
 }
 
 export async function loadFileAt(
-  input: Pick<LoadPolicyInput, "repo" | "git">,
+  input: { repo: string; git: Pick<GitReader, "listBlobs" | "readBlob"> },
   commit: string,
   path: string,
 ): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {

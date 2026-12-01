@@ -97,7 +97,7 @@ Runners need version 0.1.102 or newer for these keys; Paws places work only on s
 
 A repository can say what machine its work needs in `.agents/vm.yaml`: how many CPUs, how much memory and disk, and which system packages its build and tests use. The file is optional. Issue VMs don't use it yet.
 
-Paws reads the file only from `main` as Paws last fetched it, the same way it reads the Closeout policy. A copy in a pull request or an agent's work is never used, so a change to the file applies once it merges.
+Paws reads the file only from `main` as Paws last fetched it, at `refs/paws/upstream-main`. A copy in a pull request or an agent's work is never used, so a change to the file applies once it merges.
 
 ```yaml
 specVersion: "1"
@@ -106,7 +106,7 @@ packages: [libc6-dev, binutils, libstdc++-15-dev]
 ```
 
 - `specVersion` is required and must be `"1"`.
-- `resources` is optional, and so is each of its keys. `cpus` is a whole number from 1 to 64. `memory_gb` is a positive number up to 256, and `disk_gb` a positive number up to 1000.
+- `resources` is optional, and so is each of its keys. Each is a positive number: `cpus` up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000.
 - `packages` is optional: at most 100 Debian or Ubuntu package names, each matching `^[a-z0-9][a-z0-9+.-]{0,99}$`.
 
 Any other key, a value out of range, a package name that doesn't match, or a file that isn't valid YAML makes the whole file invalid. Paws reports it as "`.agents/vm.yaml` is invalid: <reason>" and uses the defaults, as it does when the file is missing.

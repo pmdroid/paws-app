@@ -11,7 +11,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "cpus": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "cpus": { "type": "number", "exclusiveMinimum": 0, "maximum": 64 },
         "memory_gb": { "type": "number", "exclusiveMinimum": 0, "maximum": 256 },
         "disk_gb": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 }
       }

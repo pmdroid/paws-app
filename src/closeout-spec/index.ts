@@ -125,7 +125,7 @@ export {
   trustedChangedPaths,
   trustedOriginMain,
   trustedRootFilesAt,
-  trustedMainFile,
+  upstreamMainFile,
   trustedKnownMain,
   validate,
   validateTree,

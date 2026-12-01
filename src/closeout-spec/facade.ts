@@ -326,17 +326,22 @@ export function trustedRootFilesAt(
   return filled(input, () => loadRootFilesAt(input, commit, names));
 }
 
-export async function trustedMainFile(
+const UPSTREAM_MAIN = "refs/paws/upstream-main";
+
+export async function upstreamMainFile(
   repo: string,
   path: string,
-): Promise<
-  { ok: true; commit: string; bytes: Uint8Array | null } | { ok: false; message: string }
-> {
-  const main = await trustedMirrorMain(repo);
-  if (!main.ok) return main;
-  const input = { repo, git: gitReader };
-  const read = await filled(input, () => loadFileAt(input, main.commit, path));
-  return read.ok ? { ...read, commit: main.commit } : read;
+): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
+  if (!statSync(repo, { throwIfNoEntry: false })?.isDirectory())
+    return { ok: false, message: `${repo} is not cloned` };
+  const main = await git(
+    repo,
+    ["rev-parse", "--verify", "--end-of-options", `${UPSTREAM_MAIN}^{commit}`],
+    definedEnv(process.env),
+  );
+  if (!main.ok) return { ok: false, message: `${repo} has no ${UPSTREAM_MAIN}` };
+  const commit = main.stdout.toString("utf8").trim().toLowerCase();
+  return loadFileAt({ repo, git: localGitReader }, commit, path);
 }
 
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {

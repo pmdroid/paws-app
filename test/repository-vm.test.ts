@@ -19,6 +19,10 @@ describe("parseRepositoryVm", () => {
     });
     expect(parseRepositoryVm(fixture("packages-only.yaml"))).toEqual({ packages: ["libc6-dev"] });
     expect(parseRepositoryVm('specVersion: "1"\n')).toEqual({ packages: [] });
+    expect(parseRepositoryVm('specVersion: "1"\nresources: { cpus: 0.5 }\n')).toEqual({
+      resources: { cpus: 0.5 },
+      packages: [],
+    });
   });
 
   test.each([
@@ -43,6 +47,9 @@ describe("parseRepositoryVm", () => {
       packages: [],
       error: '`.agents/vm.yaml` is invalid: the file has unknown key "image"',
     });
+    expect(parseRepositoryVm('specVersion: "1"\npackages: ["curl\\n"]\n').error).toBe(
+      '`.agents/vm.yaml` is invalid: /packages/0 must match pattern "^[a-z0-9][a-z0-9+.-]{0,99}$"',
+    );
     const many = Array.from({ length: 101 }, (_, index) => `p${index}`);
     expect(parseRepositoryVm(`specVersion: "1"\npackages: [${many.join(", ")}]\n`).error).toBe(
       "`.agents/vm.yaml` is invalid: /packages must NOT have more than 100 items",
@@ -78,40 +85,30 @@ describe("readRepositoryVm", () => {
     writeFileSync(join(repo, ".agents/vm.yaml"), fixture("valid.yaml"));
     git(repo, "add", ".");
     git(repo, "commit", "-qm", "main");
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(repo, "update-ref", "refs/paws/upstream-main", "HEAD");
     writeFileSync(
       join(repo, ".agents/vm.yaml"),
       'specVersion: "1"\nresources: { cpus: 64 }\npackages: [evil]\n',
     );
     git(repo, "commit", "-qam", "candidate");
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
     writeFileSync(join(repo, ".agents/vm.yaml"), "not: [valid");
 
     expect(await readRepositoryVm(repo)).toEqual(parseRepositoryVm(fixture("valid.yaml")));
   });
 
-  test("a missing file means the defaults, an invalid one is reported", async () => {
+  test("a missing file means the defaults", async () => {
     const repo = repository();
-    writeFileSync(join(repo, "README.md"), "hi\n");
-    git(repo, "add", ".");
-    git(repo, "commit", "-qm", "main");
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "main");
+    git(repo, "update-ref", "refs/paws/upstream-main", "HEAD");
     expect(await readRepositoryVm(repo)).toEqual({ packages: [] });
-
-    writeFileSync(join(repo, ".agents/vm.yaml"), fixture("unknown-key.yaml"));
-    git(repo, "add", ".");
-    git(repo, "commit", "-qm", "invalid");
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
-    expect(await readRepositoryVm(repo)).toEqual({
-      packages: [],
-      error: '`.agents/vm.yaml` is invalid: /resources has unknown key "gpus"',
-    });
   });
 
   test("a repository without trusted main is reported", async () => {
     const repo = repository();
     expect(await readRepositoryVm(repo)).toEqual({
       packages: [],
-      error: `\`.agents/vm.yaml\` could not be read: ${repo} has no origin/main`,
+      error: `\`.agents/vm.yaml\` could not be read: ${repo} has no refs/paws/upstream-main`,
     });
   });
 });
