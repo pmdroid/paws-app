@@ -19,6 +19,26 @@ type StatusItemEvent = NonNullable<StatusItem["timeline"]>[number];
 const full = fullStatusFixture();
 full.source = "live";
 full.mergeQueue[0]!.detail = "CI 4 of 6 checks";
+const minute = 60_000;
+full.linearBudget = {
+  requestsRemaining: 4999,
+  requestsLimit: 5000,
+  resetAt: null,
+  holdUntil: null,
+};
+full.mergedTimes = {
+  since: new Date(Date.parse(full.generatedAt) - 24 * 60 * minute).toISOString(),
+  merged: 63,
+  medianMs: 57 * minute,
+  p90Ms: 494 * minute,
+  states: [
+    { state: "queued", ms: 62 * minute },
+    { state: "verifying", ms: 45 * minute },
+    { state: "running", ms: 34 * minute },
+    { state: "awaiting_input", ms: 9 * minute },
+    { state: "merge_queue", ms: 7 * minute },
+  ],
+};
 const at = (minutes: number) =>
   new Date(Date.parse(full.generatedAt) - minutes * 60_000).toISOString();
 const byId = (id: string) => full.items.find((entry) => entry.id === id)!;
@@ -93,6 +113,8 @@ const server = Bun.serve({
     if (path === "/api/auth/session") return new Response(null, { status: 404 });
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
+    if (path === "/api/metrics") return Response.json({ from: 0, to: 1, series: [] });
+    if (path === "/api/metrics/stages") return Response.json({ items: [], checks: [] });
     return (
       (await handleStatusRequest(request, {
         provider: fixtureProvider(full),
@@ -122,6 +144,22 @@ try {
     await expect(page.getByRole("heading", { level: 2, name: /Needs you/ })).toBeVisible();
     if (!before) {
       await expect(page.locator("h1")).toHaveCount(1);
+      await expect(page.getByRole("heading", { name: "Intake", exact: true })).toHaveCount(0);
+      await expect(page.getByText("requests left this hour")).toHaveCount(0);
+      const stats = page.getByRole("region", { name: "Last 24 hours" });
+      await expect(stats.locator("dd")).toHaveText(["63", "57 min", "8 h 14 min"]);
+      await expect(stats.getByRole("table")).toHaveCount(0);
+      await expect(stats.locator(".merged-duration-bar")).toHaveCSS("height", "8px");
+      await expect(stats.getByRole("listitem")).toHaveText([
+        "Queued 62 min",
+        "Closeout 45 min",
+        "Working 34 min",
+        "Awaiting input 9 min",
+        "Merge queue 7 min",
+      ]);
+      const segments = await stats.locator(".merged-duration-segment").all();
+      const bounds = await Promise.all(segments.map((segment) => segment.boundingBox()));
+      expect(bounds[0]!.width / bounds[2]!.width).toBeCloseTo(62 / 34, 2);
       await expect(page.locator(".ds-group")).toHaveText([
         "Needs you2",
         "In flight3",
@@ -188,6 +226,40 @@ try {
       await expect(current).toBeVisible();
       await page.keyboard.press("?");
       await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    }
+    if (!before && width === 390) {
+      full.intake = [
+        {
+          issue: "ENG-301",
+          title: "Export audit log as CSV",
+          receivedAt: at(4),
+          nextAttemptAt: null,
+          attempts: 1,
+          lastError: "unbroken-error-".repeat(12),
+        },
+      ];
+      full.linearWebhook = {
+        warning: "Linear has missed webhook deliveries.",
+        fix: "Check webhook settings in Linear.",
+        lastVerifiedAt: at(40),
+      };
+      full.linearBudget!.holdUntil = at(-15);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      const alerts = page.getByRole("alert", { name: "Linear and intake alerts" });
+      await expect(alerts).toContainText("Linear has missed webhook deliveries.");
+      await expect(alerts).toContainText("Linear rate limit: waiting until");
+      await expect(alerts).not.toContainText("requests left this hour");
+      await alerts.getByText("Intake: 1 waiting", { exact: false }).click();
+      await expect(alerts.getByText("Export audit log as CSV")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+    }
+    if (!before && scheme === "light") {
+      await page.goto(`${origin()}/workspace/performance`);
+      const services = page.getByRole("region", { name: "Linear, GitHub and the dashboard" });
+      await expect(services).toContainText("Linear budget: 4999 of 5000 requests left this hour");
+      await page.screenshot({ path: join(directory, `after-performance-${width}.png`) });
     }
     await page.close();
   }

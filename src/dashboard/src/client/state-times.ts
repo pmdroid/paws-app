@@ -9,7 +9,7 @@ import { esc } from "./format";
 
 const MINUTE = 60_000;
 
-/** Engine states in the order the bar and the 24-hour table list them. */
+/** Engine states in the order the issue duration bar lists them. */
 const STATE_ORDER = [
   "planning",
   "queued",
@@ -143,20 +143,35 @@ export function stateTimeBar(times: StatusStateTimes | undefined): string {
   </section>`;
 }
 
-/** The overview's "Last 24 hours": merged items, their median and p90, and the average per state. */
+const MERGED_STATE_STYLES: Readonly<Record<string, readonly [string, string]>> = {
+  queued: ["Queued", "g5"],
+  running: ["Working", "accent"],
+  verifying: ["Closeout", "g8"],
+  awaiting_input: ["Awaiting input", "wait"],
+  merge_queue: ["Merge queue", "ok"],
+};
+
 export function mergedTimesSection(times: StatusMergedTimes | undefined): string {
   if (!times) return "";
-  const summary = `${times.merged} merged · median ${hoursLabel(times.medianMs)} · p90 ${hoursLabel(times.p90Ms)} from start to merge`;
-  return `<section class="overview-section merged-times" aria-labelledby="merged-times-heading"><h2 id="merged-times-heading">Last 24 hours</h2>
-    <p class="muted">${esc(summary)}</p>
+  const figures = [
+    ["merged", times.merged],
+    ["median, start to merge", hoursLabel(times.medianMs)],
+    ["p90, start to merge", hoursLabel(times.p90Ms)],
+  ];
+  const states = times.states.filter(({ ms }) => ms > 0).sort((a, b) => b.ms - a.ms);
+  const durations = states.map(({ ms, state }) => {
+    const [label, tone] = Object.hasOwn(MERGED_STATE_STYLES, state)
+      ? MERGED_STATE_STYLES[state]!
+      : [state.replace(/_/g, " "), "g5"];
+    return { ms, label: label.charAt(0).toUpperCase() + label.slice(1), tone };
+  });
+  return `<section class="merged-times" aria-labelledby="merged-times-heading">
+    <h2 id="merged-times-heading">Last 24 hours</h2>
+    <dl class="merged-stats">${figures.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>
     ${
-      times.states.length
-        ? `<table class="merged-times-table"><caption class="sr-only">Average time per merged item in each state</caption><thead><tr><th scope="col">State</th><th scope="col">Average per item</th></tr></thead><tbody>${times.states
-            .map(
-              (entry) =>
-                `<tr data-state="${esc(entry.state)}"><td><i class="time-swatch" data-state="${esc(entry.state)}"></i>${esc(stateName(entry.state))}</td><td>${esc(minutesLabel(entry.ms))}</td></tr>`,
-            )
-            .join("")}</tbody></table>`
+      durations.length
+        ? `<div class="merged-duration-bar" aria-hidden="true">${durations.map(({ tone, ms }) => `<span class="merged-duration-segment" data-tone="${tone}" data-ms="${ms}"></span>`).join("")}</div>
+    <ul class="merged-duration-legend" aria-label="Average time per merged item" role="list">${durations.map(({ tone, label, ms }) => `<li><i data-tone="${tone}" aria-hidden="true"></i><span>${esc(label)} <b>${minutesLabel(ms)}</b></span></li>`).join("")}</ul>`
         : ""
     }
   </section>`;

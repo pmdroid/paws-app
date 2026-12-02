@@ -1149,8 +1149,100 @@ dialog.review-draw {
 :is(.time-seg, .time-swatch)[data-state="manual"] {
   background-color: #a5f3fc;
 }
-.merged-times-table {
-  max-width: 28rem;
+.merged-times {
+  padding: var(--s-5) var(--s-6);
+  border-top: 1px solid var(--g3);
+  color: var(--g9);
+}
+.merged-times h2 {
+  margin: 0 0 var(--s-3);
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.merged-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--g3);
+  border-radius: var(--radius-m);
+}
+.merged-stats > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: var(--s-1);
+  padding: var(--s-4);
+}
+.merged-stats > div + div {
+  border-inline-start: 1px solid var(--g3);
+}
+.merged-stats dd {
+  font-size: var(--t-title);
+  line-height: 1.1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.merged-stats dt,
+.merged-duration-legend {
+  font-size: var(--t-meta);
+  color: var(--g7);
+}
+.merged-duration-bar {
+  display: flex;
+  height: var(--s-2);
+  margin-top: var(--s-4);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+}
+.merged-duration-segment {
+  flex-basis: 0;
+}
+.merged-duration-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  margin-top: var(--s-2);
+}
+.merged-duration-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 0;
+}
+.merged-duration-legend i {
+  width: var(--s-2);
+  height: var(--s-2);
+  border-radius: var(--radius-s);
+}
+.merged-duration-legend b {
+  color: var(--g8);
+  font-weight: 500;
+}
+.merged-times [data-tone="g5"] {
+  background: var(--g5);
+}
+.merged-times [data-tone="accent"] {
+  background: var(--accent);
+}
+.merged-times [data-tone="g8"] {
+  background: var(--g8);
+}
+.merged-times [data-tone="wait"] {
+  background: var(--wait);
+}
+.merged-times [data-tone="ok"] {
+  background: var(--ok);
+}
+.overview-intake-alerts {
+  padding-block: var(--s-2);
+  border-bottom: 1px solid var(--g3);
+  color: var(--wait);
+  font-size: var(--t-body);
+  overflow-wrap: anywhere;
+}
+.overview-intake-list {
+  color: var(--g8);
+  padding-inline-start: var(--s-4);
 }
 /* The lifecycle: a dot in the `to` state's color (set by theme.tsx), then `event → state`. */
 .timeline-list {
