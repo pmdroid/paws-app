@@ -41,7 +41,7 @@ export default {
         "test/loop.closeout-stall.test.ts",
         "test/candidate-head-replica.test.ts",
         "--test-name-pattern",
-        "idle checks|a Closeout check run keeps running|a recorded Closeout CI wait|is cancelled before its paws-ci push",
+        "idle checks|a Closeout check run keeps running|a recorded Closeout CI wait|CI is unreported [(]cancelled[)]",
       ],
       { stdout: "pipe", stderr: "pipe" },
     );

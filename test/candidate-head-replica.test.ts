@@ -79,6 +79,7 @@ function instance(input: {
   journal?: (line: string) => void;
   publicationGitExec?: GitExec;
   ciRuns?: FakeCiRun[];
+  cancelFirstCiRun?: boolean;
 }) {
   const pawsRoot = path.join(input.root, input.name);
   const home = path.join(input.root, `${input.name}-home`);
@@ -182,7 +183,17 @@ function instance(input: {
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: {
-        request: async (request) => ciRuns.respond(request) ?? client.request(request),
+        async request(request) {
+          const head = /head_sha=(\w+)/.exec(request.path)?.[1];
+          if (input.cancelFirstCiRun && head && ciRuns.runs.length === 0)
+            ciRuns.runs.push({
+              id: 7,
+              head_sha: head,
+              head_branch: "paws-ci/acme-7",
+              conclusion: "cancelled",
+            });
+          return ciRuns.respond(request) ?? client.request(request);
+        },
       },
     }),
     launch,
@@ -345,7 +356,7 @@ test("verification keeps the runner checkpoint's main", async () => {
 }, 120_000);
 
 test.each(["imported", "refused", "cancelled"])(
-  "a candidate only the runner made is %s before its paws-ci push, and unreported CI asks instead of a local test",
+  "a runner-backed candidate asks when CI is unreported (%s)",
   async (outcome) => {
     const root = await mkdtemp(path.join(tmpdir(), "paws-candidate-ci-"));
     const bare = await originWithPolicy(root, path.join(root, "check-ran"), true);
@@ -360,21 +371,7 @@ test.each(["imported", "refused", "cancelled"])(
         bundles.push(args);
         if (outcome === "refused") throw new GitCommandError(args, "fatal: bundle refused");
       }
-      const result = await real(args, options);
-      if (
-        outcome === "cancelled" &&
-        args.some((arg) => arg.endsWith(":refs/heads/paws-ci/acme-7")) &&
-        ciRuns.length === 0
-      ) {
-        const head = await git("--git-dir", bare, "rev-parse", "refs/heads/paws-ci/acme-7");
-        ciRuns.push({
-          id: 7,
-          head_sha: head,
-          head_branch: "paws-ci/acme-7",
-          conclusion: "cancelled",
-        });
-      }
-      return result;
+      return real(args, options);
     };
     const a = instance({
       root,
@@ -385,6 +382,7 @@ test.each(["imported", "refused", "cancelled"])(
       journal: (line) => journal.push(line),
       publicationGitExec,
       ciRuns,
+      cancelFirstCiRun: outcome === "cancelled",
     });
     try {
       await a.orchestrator.onLinearEvent(created());
