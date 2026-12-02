@@ -66,14 +66,24 @@ EOF
 }
 
 user_data() {
-  local staged=$enroll/$id token=
+  local staged=$enroll/$id token= packages=
+  local package install=:
   if [[ -e $staged || -L $staged ]]; then
-    if [[ -f $staged && ! -L $staged ]]; then token=$(head -c 300 "$staged"); fi
+    if [[ -f $staged && ! -L $staged ]]; then
+      token=$(head -n 1 "$staged" | head -c 300)
+      packages=$(sed -n '2p' "$staged" | head -c 10100)
+    fi
     rm -f "$staged"
   fi
   if [[ ! $token =~ ^[A-Za-z0-9_-]{16,256}$ || ! -f $config || -L $config ]]; then
     printf '#cloud-config\n{}\n'
     return
+  fi
+  for package in $packages; do
+    [[ $package =~ ^[a-z0-9][a-z0-9+.-]{0,99}$ ]] || die "Invalid issue VM package"
+  done
+  if [[ -n $packages ]]; then
+    install="(apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y -- $packages) >/run/paws-apt.log 2>&1 || { (printf 'PAWS_APT_FAILURE '; tail -c 240 /run/paws-apt.log | tr '[:cntrl:]' ' '; echo) >/dev/ttyS0; exit 1; }"
   fi
   local hosts
   hosts=$(python3 -I -B "$network" hosts "$config" | grep -E '^10\.199\.0\.[0-9]+ [a-z0-9.-]+$' | sed 's/^/      /') || hosts=
@@ -95,7 +105,7 @@ write_files:
     content: |
 $hosts
 runcmd:
-  - [sh, -c, "code=1; for try in \$(seq 40); do /opt/paws-runner/bin/paws-runner runner enroll --config /etc/paws-runner/config.json --name paws-vm-${id,,} --token-file /var/lib/paws-bootstrap/enrollment-token && code=0 && break; sleep 15; done; rm -f /var/lib/paws-bootstrap/enrollment-token; [ \$code -eq 0 ] && systemctl enable --now paws-runner.service"]
+  - [sh, -c, "$install; code=1; for try in \$(seq 40); do /opt/paws-runner/bin/paws-runner runner enroll --config /etc/paws-runner/config.json --name paws-vm-${id,,} --token-file /var/lib/paws-bootstrap/enrollment-token && code=0 && break; sleep 15; done; rm -f /var/lib/paws-bootstrap/enrollment-token; [ \$code -eq 0 ] && systemctl enable --now paws-runner.service"]
 EOF
 }
 
@@ -188,7 +198,8 @@ sleep_check() {
     text="Issue VM $instance is not running"
     code=1
   else
-    text=$(ask_guest 2>&1) || code=$?
+    text=$(tail -c 65536 "$dir/serial.log" 2>/dev/null | sed -n 's/^.*\(PAWS_APT_FAILURE .*\)$/\1/p' | tail -n 1) || text=
+    if [[ -n $text ]]; then code=1; else text=$(ask_guest 2>&1) || code=$?; fi
   fi
   if [[ $code -ne 0 && -z $text ]]; then text="The sign-in check in the VM failed"; fi
   printf '%s\n' "${text:0:300}" >"$out.tmp"

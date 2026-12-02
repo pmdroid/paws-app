@@ -1384,7 +1384,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instaBox: memberVmInstaBox,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
-    vmSizes: memberVmSettings,
   });
   const issueVmProviderOn = (provider: IssueVmProvider) => {
     if (provider === "host" || options?.issueVmDrivers !== undefined) return true;
@@ -2226,7 +2225,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               issueVm: function* (q: Q, itemId: string, now: number) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
+                const binding = yield* getWorkItemRepositorySteps(q, itemId);
+                const repository = binding
+                  ? {
+                      name: `${binding.owner}/${binding.repo}`,
+                      read: () =>
+                        readMirrorRepositoryVm(
+                          mirrorPath(paths.home, binding.owner, binding.repo),
+                          githubGitReader,
+                        ),
+                    }
+                  : null;
                 return yield* issueVmPlacementSteps(q, {
+                  repository,
                   workspaceId: scope.workspaceId,
                   memberUserId: scope.ownerUserId,
                   itemId,

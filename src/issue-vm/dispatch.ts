@@ -5,14 +5,19 @@ import {
   liveIssueVmItemsSteps,
   workspaceVmHostsSteps,
   type Db,
+  type IssueVm,
   type IssueVmProvider,
+  type IssueVmSpec,
+  repositoryVmSettingsSteps,
   type Q,
   type Steps,
   type VmHostMachine,
   type VmHostRow,
 } from "../db";
 import { journal } from "../journal";
-import { vmHostSlots } from "../vm-hosts";
+import { vmHostFits } from "../vm-hosts";
+import type { RepositoryVm } from "../repository-vm";
+import { DEFAULT_ISSUE_VM, resolveIssueVm } from "./resources";
 import type { IssueVmAdmission } from "./admission";
 import { issueVmSpendLimitSteps } from "./spend";
 import {
@@ -34,7 +39,7 @@ const KEEP_ITEM_STATES = [...AWAKE_ITEM_STATES, "queued"];
 const LIVE = ["creating", "awake", "asleep", "unknown"];
 const CLOUD_PROVIDERS = ["boat", "instabox"] as const;
 
-type IssueVmPlacement = { runnerId: string } | { wait: string };
+type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
 type IssueVmDispatchInput = {
   workspaceId: string;
@@ -42,12 +47,17 @@ type IssueVmDispatchInput = {
   memberUserId: string;
   providers: readonly IssueVmProvider[];
   now: number;
+  repository?: { name: string; read: () => Promise<RepositoryVm> } | null;
 };
 
-function* freeVmHostSteps(q: Q, machines: (VmHostMachine & { host: VmHostRow })[]) {
+function* freeVmHostSteps(
+  q: Q,
+  machines: (VmHostMachine & { host: VmHostRow })[],
+  spec: IssueVmSpec,
+) {
   for (const machine of machines) {
-    const inUse = (yield* liveHostIssueVmsSteps(q, machine.runnerId)).length;
-    if (inUse < vmHostSlots(machine, machine.host).slots) return machine.runnerId;
+    const live = yield* liveHostIssueVmsSteps(q, machine.runnerId);
+    if (vmHostFits(machine, machine.host, spec, live)) return machine.runnerId;
   }
   return null;
 }
@@ -61,8 +71,9 @@ function refusalLine(refusal: Exclude<IssueVmAdmission, { ok: true }>): string {
 function* chosenProviderSteps(
   q: Q,
   input: IssueVmDispatchInput,
+  spec: IssueVmSpec,
+  latest: IssueVm | null,
 ): Steps<{ provider: IssueVmProvider; hostRunnerId: string | null } | { wait: string } | null> {
-  const latest = yield* latestItemIssueVmSteps(q, input.itemId);
   if (
     latest !== null &&
     input.providers.includes(latest.provider) &&
@@ -75,7 +86,7 @@ function* chosenProviderSteps(
     (yield* workspaceVmHostsSteps(q, input.workspaceId)).length > 0
   ) {
     const hosts = yield* workspaceVmHostsSteps(q, input.workspaceId, input.now);
-    const hostRunnerId = hosts.length === 0 ? null : yield* freeVmHostSteps(q, hosts);
+    const hostRunnerId = hosts.length === 0 ? null : yield* freeVmHostSteps(q, hosts, spec);
     if (hostRunnerId !== null) return { provider: "host", hostRunnerId };
     hostWait =
       hosts.length === 0
@@ -95,12 +106,27 @@ export function* issueVmPlacementSteps(
   q: Q,
   input: IssueVmDispatchInput,
 ): Steps<IssueVmPlacement | null> {
-  const chosen = yield* chosenProviderSteps(q, input);
+  if (input.providers.length === 0) return null;
+  const latest = yield* latestItemIssueVmSteps(q, input.itemId);
+  let spec = latest?.spec ?? DEFAULT_ISSUE_VM;
+  let chosen = yield* chosenProviderSteps(q, input, spec, latest);
+  if (chosen && (!latest || latest.deletedAt !== null)) {
+    if (input.repository === null) return { prepare: true };
+    if (input.repository) {
+      const { name, read } = input.repository;
+      const [setting] = yield* repositoryVmSettingsSteps(q, input.workspaceId, [name]);
+      const file = (yield* q.one(read().then((value) => [value])))!;
+      const resolved = resolveIssueVm(file, setting);
+      if (resolved.wait !== undefined) return { wait: resolved.wait };
+      spec = resolved.spec;
+      chosen = yield* chosenProviderSteps(q, input, spec, latest);
+    }
+  }
   if (chosen === null || "wait" in chosen) return chosen;
   const { provider, hostRunnerId } = chosen;
   const { workspaceId, itemId, memberUserId, now } = input;
   const request = { workspaceId, itemId, memberUserId, provider, now };
-  const readiness = yield* requestIssueVmAwakeSteps(q, { ...request, hostRunnerId });
+  const readiness = yield* requestIssueVmAwakeSteps(q, { ...request, hostRunnerId, spec });
   if (!readiness.ok)
     return {
       wait:
