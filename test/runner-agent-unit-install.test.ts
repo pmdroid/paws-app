@@ -27,6 +27,12 @@ test("the installer ships the agent unit, its polkit rule and its environment di
   expect(await releaseTests("AgentUnit")).toMatch(/Ran 3 tests[\s\S]*\nOK\n?$/);
 });
 
+test("the agent execution service has private temporary directories", () => {
+  const unit = readFileSync(new URL("../deploy/linux/paws-agent@.service", import.meta.url), "utf8");
+  const service = unit.split("[Service]\n")[1]?.split(/^\[/m)[0];
+  expect(service).toMatch(/^PrivateTmp=yes$/m);
+});
+
 test("an install names paws-agent only where the host config has no agent user", async () => {
   expect(await releaseTests("AgentUserDefault")).toMatch(/Ran 4 tests[\s\S]*\nOK\n?$/);
 });

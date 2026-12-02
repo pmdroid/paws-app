@@ -20,5 +20,6 @@ TimeoutStartSec=30s
 TimeoutStopSec=30s
 SendSIGKILL=yes
 UMask=0007
+PrivateTmp=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
