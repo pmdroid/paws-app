@@ -23,7 +23,7 @@ model = "fast"
     syncSteps(() => [
       { agent: "codex", models: [{ id: "gpt-6.2-sol" }, { id: newest }] },
       { agent: "claude", models: [{ id: "opus" }] },
-      { agent: "grok", models: [{ id: "grok-4-fast" }] },
+      { agent: "grok", models: turns === 0 ? [] : [{ id: "grok-4-fast" }] },
     ]),
   agent(input) {
     if (input.purpose !== "implement") return [];
@@ -40,7 +40,7 @@ model = "fast"
       .filter((launch) => launch.purpose === "implement")
       .map((launch) => launch.profile?.model);
     proof.expect(
-      "the retry keeps the original model and the next run uses the newer one",
+      "the retry keeps the original implementer and the next run uses the newer one",
       Bun.deepEquals(models, ["gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.3-sol"]),
       models,
     );
@@ -56,7 +56,7 @@ model = "fast"
         requestedModels: unknown;
       } | null;
       proof.expect(
-        `${issue.identifier} stores the request and resolution`,
+        `${issue.identifier} stores the requested families and resolves the available fallback`,
         Bun.deepEquals(saved?.profiles, {
           implementer: { agent: "codex", model },
           reviewer: { agent: "claude", model: "opus" },

@@ -9769,7 +9769,7 @@ export class Orchestrator {
     const selection = await this.resolveProfileModels(
       item.id,
       withoutLabelProblems(resolveAgentProfiles(config, profileLabels)),
-      retry && !fresh ? (previous ?? undefined) : undefined,
+      retry ? (previous ?? undefined) : undefined,
     );
     const run = await this.store.run((q) =>
       insertRunSteps(q, {
@@ -13888,10 +13888,7 @@ function resolveProfileModel(
 ): AgentProfile {
   if (profile.model === null) return profile;
   const saved = snapshot?.profiles[role];
-  if (
-    saved?.agent === profile.agent &&
-    (snapshot?.requestedModels?.[role] ?? saved.model) === profile.model
-  )
+  if (saved?.agent === profile.agent && snapshot?.requestedModels?.[role] === profile.model)
     return { ...profile, model: saved.model };
   const ids = catalogs.find(({ agent }) => agent === profile.agent)?.models.map(({ id }) => id);
   return ids ? { ...profile, model: resolveModelFamily(profile.model, ids) } : profile;
