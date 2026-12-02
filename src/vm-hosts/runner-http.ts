@@ -22,7 +22,7 @@ type HostVm = {
   want?: "awake" | "asleep";
   token?: string;
   hold?: true;
-  size?: ReturnType<typeof hostIssueVmSize>;
+  size?: NonNullable<ReturnType<typeof hostIssueVmSize>>;
   packages?: string[];
 };
 
@@ -82,13 +82,15 @@ function* viewSteps(
   const { host } = machine;
   const vms = (yield* liveHostIssueVmsSteps(q, runnerId))
     .filter(({ spec }) => disks || !spec)
-    .map(({ id, state, want, spec }) => ({
-      id,
-      state,
-      ...(want === "asleep" && report.sleepCheck !== true ? {} : { want }),
-      ...(spec && perItem ? { size: hostIssueVmSize(spec, host), packages: spec.packages } : {}),
-      ...(spec && !perItem ? { hold: true as const } : {}),
-    }));
+    .map(({ id, state, want, spec }): HostVm => {
+      const size = spec && perItem ? hostIssueVmSize(spec, host) : null;
+      return {
+        id,
+        state,
+        ...(want === "asleep" && report.sleepCheck !== true ? {} : { want }),
+        ...(spec && (size ? { size, packages: spec.packages } : { hold: true })),
+      };
+    });
   const size = { vcpus: machine.host.vmVcpus, memoryGb: machine.host.vmMemoryGb };
   if (!disks)
     return {

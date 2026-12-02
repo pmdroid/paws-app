@@ -12,6 +12,7 @@ import {
 } from "../../src/issue-vm";
 import { createFakeRepositoryConfigReader } from "../../src/repository-config";
 import { dispatch } from "../../src/scheduler";
+import { handleVmHostRunnerRequest, type VmHostRunnerView } from "../../src/vm-hosts";
 import { workspaceAdmission } from "../fake-workspace";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
 import type { Proof } from "./harness";
@@ -105,18 +106,34 @@ export default {
     );
     repo.files.set(
       REPOSITORY,
-      "version: 1\nvm:\n  resources: {cpus: 8, memory_gb: 16, disk_gb: 45}\n  packages: [binutils]",
+      "version: 1\nvm:\n  resources: {cpus: 3, memory_gb: 14, disk_gb: 45}\n  packages: [binutils]",
     );
     await queue("large");
     await pass();
     const large = await spec("large");
     proof.expect(
       "the request keeps all its resources and packages",
-      large?.vcpus === 8 &&
-        large.memoryGb === 16 &&
+      large?.vcpus === 3 &&
+        large.memoryGb === 14 &&
         large.diskGb === 45 &&
         large.packages[0] === "binutils",
       large,
+    );
+    const response = await handleVmHostRunnerRequest(
+      new Request("https://runner.paws.test/v1/issue-vms?disks=1&resources=1", {
+        method: "POST",
+        body: JSON.stringify({ running: [] }),
+      }),
+      host,
+      db,
+      () => NOW,
+    );
+    const view = (await response?.json()) as VmHostRunnerView;
+    const size = view.vmHost && view.vms.find((vm) => vm.packages?.includes("binutils"))?.size;
+    proof.expect(
+      "the VM host receives 4 vCPU and 16 GB for a 3 vCPU and 14 GB request",
+      !!size && size.vcpus === 4 && size.memoryGb === 16 && size.diskGb === 45,
+      size,
     );
     await configure(null, null);
     await queue("held");
@@ -126,7 +143,7 @@ export default {
       "an over-cap request is held without allocating a VM",
       (await spec("held")) === undefined &&
         reason ===
-          "VM request 8/16 exceeds this repository's cap 4/8; raise the cap in Settings › Repositories",
+          "VM request 3/14 exceeds this repository's cap 4/8; raise the cap in Settings › Repositories",
       reason,
     );
     await configure(2, 4);
