@@ -740,6 +740,7 @@ export function questionReaders(
 
 /** What `GET /api/overview` carries of `full`, through the response parser. */
 export function overviewOf(full: FullStatus): OverviewResponse {
+  const mergeDetails = new Map(full.mergeQueue.map((entry) => [entry.itemId, entry.detail]));
   const runs = new Map(full.runs.map((run) => [run.id, run]));
   const parsed = parseOverviewResponse(
     JSON.parse(
@@ -751,8 +752,16 @@ export function overviewOf(full: FullStatus): OverviewResponse {
           const verdict = full.verdicts.find((entry) => entry.itemId === issue.id);
           return {
             ...issue,
+            mergeDetail: mergeDetails.get(issue.id) ?? undefined,
             run: run ? { state: run.state, usagePause: run.usagePause } : null,
-            verdict: verdict ? { decision: verdict.decision } : null,
+            verdict: verdict
+              ? {
+                  decision: verdict.decision,
+                  attempt: verdict.attempt,
+                  maxAttempts: verdict.maxAttempts,
+                  failingCheck: verdict.failingCheck,
+                }
+              : null,
           };
         }),
         questions: full.questions.map((question) => ({
@@ -764,7 +773,7 @@ export function overviewOf(full: FullStatus): OverviewResponse {
         linearBudget: full.linearBudget ?? null,
         linearWebhook: full.linearWebhook ?? null,
         pushOutages: full.pushOutages ?? [],
-        mergeQueueCount: full.mergeQueue.length,
+        mergeQueueCount: full.items.filter((entry) => entry.state === "merge_queue").length,
         setup: { github: true, runner: true, agent: true, delegated: full.items.length > 0 },
       }),
     ),

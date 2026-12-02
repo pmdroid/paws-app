@@ -16,8 +16,15 @@ export const gridRow = (props: Parameters<typeof design.GridRow>[0], html: strin
   markup(<design.GridRow {...props}>{slot(html)}</design.GridRow>);
 export const groupHeader = (props: Parameters<typeof design.GroupHeader>[0]) =>
   markup(<design.GroupHeader {...props} />);
-export const toolbar = (title: string, tabs: string, filters: string) =>
-  markup(<design.Toolbar title={title} tabs={tabs && slot(tabs)} filters={slot(filters)} />);
+export const toolbar = (title: string, tabs: string, filters: string, summary = "") =>
+  markup(
+    <design.Toolbar
+      title={title}
+      tabs={tabs && slot(tabs)}
+      filters={slot(filters)}
+      summary={summary && slot(summary)}
+    />,
+  );
 export const filterTab = (props: Parameters<typeof design.FilterTab>[0]) =>
   markup(<design.FilterTab {...props} />);
 export const filterChip = (label: string, props?: Parameters<typeof design.FilterChip>[0]) =>

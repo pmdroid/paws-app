@@ -2075,6 +2075,9 @@ async function verifyDashboard() {
     });
     await expect(admin.locator('[name="root-repo"]')).toHaveValue("acme/app");
     await expect(admin.locator('[name="root-path"]')).toHaveValue("/srv/app/skills");
+    const skillRoots = admin.locator("#skill-roots");
+    if (await skillRoots.locator(":scope:not([open]) > summary").count())
+      await skillRoots.locator(":scope > summary").click();
     await admin.getByRole("button", { name: "Add repository", exact: true }).click();
     await admin.locator('[name="root-repo"]').nth(1).fill("acme/other");
     await admin.locator('[name="root-path"]').nth(1).fill("/srv/other/skills");

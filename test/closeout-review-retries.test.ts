@@ -21,7 +21,15 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
   const origin = join(root, "origin.git");
   const evidenceDir = join(root, "evidence");
   const git = (...args: string[]) =>
-    execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    execFileSync("git", args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+        GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+      },
+    }).trim();
   git("init", "--bare", "-b", "main", origin);
   git("clone", origin, repo);
   git("-C", repo, "config", "user.name", "Retry Fixture");

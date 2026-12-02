@@ -1022,7 +1022,11 @@ export interface OverviewIssue extends Pick<
 > {
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
   run: { state: RunState; usagePause?: StatusUsagePause } | null;
-  verdict: { decision: VerdictDecision } | null;
+  verdict:
+    | (Pick<StatusVerdict, "decision"> &
+        Partial<Pick<StatusVerdict, "attempt" | "maxAttempts" | "failingCheck">>)
+    | null;
+  mergeDetail?: string;
 }
 
 export interface OverviewQuestion {
@@ -1136,6 +1140,7 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
     ...optional("mergeQueue", readMergeQueue),
+    ...(body.mergeDetail === undefined ? {} : { mergeDetail: text(body, "mergeDetail", path) }),
     ...(body.timeline === undefined
       ? {}
       : {
@@ -1176,6 +1181,20 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
               VERDICT_DECISIONS,
               `${path}.verdict.decision`,
             ),
+            ...(verdict.attempt === undefined
+              ? {}
+              : { attempt: count(verdict, "attempt", `${path}.verdict`) }),
+            ...(verdict.maxAttempts === undefined
+              ? {}
+              : { maxAttempts: count(verdict, "maxAttempts", `${path}.verdict`) }),
+            ...(verdict.failingCheck === undefined
+              ? {}
+              : {
+                  failingCheck:
+                    verdict.failingCheck === null
+                      ? null
+                      : text(verdict, "failingCheck", `${path}.verdict`),
+                }),
           },
   };
 }

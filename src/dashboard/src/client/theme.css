@@ -2450,3 +2450,79 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
     padding-inline: var(--s-4);
   }
 }
+
+.overview-scroll {
+  scroll-padding-top: 44px;
+}
+.overview-home > .ds-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.overview-home .ds-toolbar h1 {
+  white-space: nowrap;
+}
+.overview-tally {
+  display: flex;
+  gap: var(--s-4);
+  overflow: auto;
+  color: var(--g7);
+  font-size: var(--t-meta);
+  white-space: nowrap;
+}
+.overview-tally span:first-child,
+.overview-wait {
+  color: var(--wait);
+}
+.overview-grid {
+  grid-template-columns: 16px 72px minmax(0, 1fr) minmax(0, 24%) 56px 52px;
+}
+.overview-grid > :is(a, span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.overview-id {
+  color: var(--g7);
+  font: 400 var(--t-meta)/1.5 var(--font-mono);
+}
+.overview-grid .overview-title {
+  font-weight: 400;
+}
+.overview-detail,
+.overview-age,
+.overview-action {
+  font-size: var(--t-meta);
+}
+.overview-age,
+.overview-action {
+  text-align: right;
+}
+.overview-age {
+  color: var(--g7);
+}
+.overview-action a {
+  color: var(--accent-fg);
+}
+.overview-home :is(.overview-title, .overview-id, .overview-all, .overview-action a) {
+  text-decoration: none;
+}
+.overview-all {
+  color: var(--g8);
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .overview-grid {
+    grid-template-columns: 14px 60px minmax(0, 1fr) 48px;
+    min-height: var(--row);
+    height: auto;
+    padding: var(--s-1) var(--s-3);
+    gap: 0 var(--s-2);
+  }
+  .overview-detail {
+    grid-area: 2 / 2 / 3 / 4;
+  }
+  .overview-age {
+    grid-column: 4;
+  }
+}

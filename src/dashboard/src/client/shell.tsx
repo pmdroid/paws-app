@@ -37,6 +37,7 @@ import {
   createShortcuts,
   ISSUE_LIST_SHORTCUTS,
   ISSUE_SHORTCUTS,
+  OVERVIEW_ROW_SHORTCUTS,
   PAGE_SHORTCUTS,
   typing,
 } from "./shortcuts";
@@ -89,10 +90,12 @@ const KBD = "rounded border border-border px-1";
 function ShortcutsHelp({
   open,
   onOpenChange,
+  overview,
   issues,
   merging,
   agentAccounts,
 }: {
+  overview: boolean;
   open: boolean;
   agentAccounts: boolean;
   onOpenChange(next: boolean): void;
@@ -100,6 +103,7 @@ function ShortcutsHelp({
   merging: boolean;
 }) {
   const rows = [
+    ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
     ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
     ...(agentAccounts ? AGENT_ACCOUNT_SHORTCUTS : []),
     ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
@@ -312,6 +316,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const merging = shownSettingsPage(route) === "merging";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [authenticated, setAuthenticated] = useState(false);
+    const overview = authenticated && route.view === "overview";
     const [detail, setDetail] = useState<{ issueId: string | null; entityId: string } | null>(null);
     breadcrumb = (value) => setDetail(value);
     const [counts, setCounts] = useState<NavigationCounts>({});
@@ -410,7 +415,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
           </Sidebar>
         )}
         <div
-          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : merging ? " merging-shell" : ""}`}
+          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : merging ? " merging-shell" : overview ? " h-dvh" : ""}`}
         >
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
@@ -480,17 +485,19 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
           </header>
           <div
             className={
-              issueList
-                ? "issue-scroll"
-                : authenticated
-                  ? issueDetail
-                    ? "issue-content flex w-full flex-1 flex-col"
-                    : merging
-                      ? "merging-scroll"
-                      : agentAccounts
-                        ? "w-full"
-                        : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
-                  : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+              overview
+                ? "overview-scroll min-h-0 flex-1 overflow-auto"
+                : issueList
+                  ? "issue-scroll"
+                  : authenticated
+                    ? issueDetail
+                      ? "issue-content flex w-full flex-1 flex-col"
+                      : merging
+                        ? "merging-scroll"
+                        : agentAccounts
+                          ? "w-full"
+                          : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                    : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
             <ControllerRegions />
@@ -509,6 +516,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                         : agentAccounts
                           ? [...AGENT_ACCOUNT_SHORTCUTS, ["?", "all shortcuts"]]
                           : [
+                              ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
                               ["g i", "Issues"],
                               ["g q", "Questions"],
                               ["g m", "Merge queue"],
@@ -522,6 +530,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             <ShortcutsHelp
               open={help}
               onOpenChange={setHelp}
+              overview={overview}
               issues={issueList}
               merging={merging}
               agentAccounts={agentAccounts}

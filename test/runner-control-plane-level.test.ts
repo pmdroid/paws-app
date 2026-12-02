@@ -186,10 +186,11 @@ test("a heartbeat a Paws without health reporting refuses is sent again without 
 
 test("a heartbeat skips the shape a Paws refused until the retry interval passes", async () => {
   const failure = "EACCES: permission denied, lstat '/var/lib/paws-agent/.local/share'";
-  let clock = Date.now();
+  let clock: number | undefined;
   await withControlPlane(
     CONTROL_PLANE_PROTOCOL_LEVEL,
     async ({ daemon, heartbeats }) => {
+      clock = Date.now();
       const sent = async () => {
         heartbeats.length = 0;
         await daemon.heartbeat();
@@ -205,7 +206,7 @@ test("a heartbeat skips the shape a Paws refused until the retry interval passes
     },
     () => ({ runnerVersion: "1.4.0", healthFailure: failure }),
     undefined,
-    { now: () => clock },
+    { now: () => clock ?? Date.now() },
   );
 }, 30_000);
 

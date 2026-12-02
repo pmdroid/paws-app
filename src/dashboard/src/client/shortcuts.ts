@@ -32,6 +32,47 @@ export function typing(target: EventTarget | null): boolean {
   return element.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName);
 }
 
+export const OVERVIEW_ROW_SHORTCUTS = [
+  ["j k", "move"],
+  ["↵", "open"],
+  ["a", "answer"],
+] as const;
+
+export function selectedOverviewRow(): HTMLElement | null {
+  return document.querySelector('.overview-grid[data-selected="true"]');
+}
+
+function overviewShortcut(event: KeyboardEvent): boolean {
+  if (event.shiftKey || !["j", "k", "Enter", "a"].includes(event.key)) return false;
+  const selected = selectedOverviewRow();
+  if (!selected) return false;
+  if (
+    (event.target as HTMLElement | null)?.closest?.(
+      event.key === "Enter"
+        ? "a, button, summary, [role], [tabindex]:not(#content)"
+        : "a:not([data-overview-open]), button, summary, [role], [tabindex]:not(#content, [data-overview-open])",
+    )
+  )
+    return false;
+  event.preventDefault();
+  if (event.key === "Enter" || event.key === "a") {
+    selected
+      .querySelector<HTMLElement>(
+        event.key === "a" ? "[data-overview-answer]" : "[data-overview-open]",
+      )
+      ?.click();
+    return true;
+  }
+  const rows = [...document.querySelectorAll<HTMLElement>(".overview-grid")];
+  const next = rows[rows.indexOf(selected) + (event.key === "j" ? 1 : -1)];
+  if (!next) return true;
+  delete selected.dataset.selected;
+  next.dataset.selected = "true";
+  next.querySelector<HTMLElement>("[data-overview-open]")?.focus({ preventScroll: true });
+  next.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
 export function focusFilterOnSlash(input: HTMLInputElement | null) {
   if (!input) return;
   const document = input.ownerDocument;
@@ -94,6 +135,8 @@ export function createShortcuts({
       navigate(routePath(shortcut));
     } else if (!waiting && key.toLowerCase() === "g" && !event.shiftKey) {
       pending = Date.now();
+    } else if (!waiting && overviewShortcut(event)) {
+      return;
     } else if (
       !waiting &&
       onPageKey?.(event.key.length === 1 ? event.key.toLowerCase() : event.key)

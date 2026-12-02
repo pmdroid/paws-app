@@ -4,8 +4,8 @@ import type {
   EvidenceListResponse,
   EvidenceMetadataResponse,
   MergeQueueResponse,
-  OverviewIssue,
   OverviewResponse,
+  OverviewIssue,
   IssueDetailResponse,
   ItemState,
   IssueListItem,
@@ -30,13 +30,12 @@ import {
   linkButtons,
   safeHref,
   linkList,
-  queueLine,
   queueHeading,
+  queueLine,
   capLine,
   heldLine,
   waitReason,
   skillVersionLabel,
-  statePill,
   utcClock,
 } from "./format";
 import { routeHref, routeResource, type Route } from "./route";
@@ -63,18 +62,15 @@ import {
 } from "./evidence";
 import { PAGES } from "./navigation";
 import { renderMergeQueue, type LaneFilter } from "./merge-queue";
-import { renderIntake } from "./intake";
-import { renderSetupChecklist } from "./setup-checklist";
 import { renderPushOutages } from "./push-outage";
-import { renderHealthAlerts, type HealthAlert } from "./health-alerts";
 import {
   compactIssueAge,
   hoursLabel,
-  itemAge,
+  itemAgeLine,
   mergedTimesSection,
   stateTimeBar,
 } from "./state-times";
-import { doingLabel, doingTimeLine, issueTimeLine, itemTimingDetail } from "./doing";
+import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { journey, journeyStepper } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
@@ -82,6 +78,9 @@ import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } fr
 import { detailLine, detailGlyph, timeInState } from "./issue-detail";
 import { riskCard } from "./risk";
 import { renderQuestions } from "./questions";
+import { renderHealthAlerts, type HealthAlert } from "./health-alerts";
+import { renderIntake } from "./intake";
+import { renderSetupChecklist } from "./setup-checklist";
 import { dashboardPath } from "../../../dashboard-links";
 
 import {
@@ -99,6 +98,7 @@ export interface RenderModel {
   route: Route;
   phase: "loading" | "ready" | "error";
   overview?: OverviewResponse | null;
+  overviewSelection?: string;
   alerts?: readonly HealthAlert[];
   mergeQueue?: MergeQueueResponse | null;
   mergeLanes?: { filter: LaneFilter; userId: string | null; query?: string };
@@ -164,7 +164,7 @@ export function render(model: RenderModel): Rendered {
                     ? renderEvidence(model)
                     : model.route.view === "overview"
                       ? model.overview
-                        ? viewOverview(model.overview, model.alerts)
+                        ? viewOverview(model.overview, model.alerts, model.overviewSelection)
                         : renderPending(model)
                       : model.route.view === "mergeQueue"
                         ? viewMergeQueue(model)
@@ -248,17 +248,15 @@ function renderEvidence(model: RenderModel): string {
   return renderPending(model);
 }
 
-/** One row of the overview's Needs you list. A primary button is a decision only a person makes. */
 type NeedsYou = {
   itemId: string;
   title: string;
   reason: string;
   action: string;
   href: string;
-  primary?: boolean;
 };
 
-function needsYou(overview: OverviewResponse): NeedsYou[] {
+function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
   const attention = overview.issues.flatMap((item): NeedsYou[] => {
     const run = item.run;
     const question = overview.questions.find((entry) => entry.itemId === item.id);
@@ -270,7 +268,6 @@ function needsYou(overview: OverviewResponse): NeedsYou[] {
           reason: question.linkAsk.detail || question.linkAsk.title,
           action: LINK_ASK_ACTIONS[question.linkAsk.kind],
           href: `${routeHref({ view: "issues", id: item.id })}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}`,
-          primary: question.linkAsk.kind !== "question" && question.linkAsk.kind !== "rounds",
         },
       ];
     if (question)
@@ -283,16 +280,22 @@ function needsYou(overview: OverviewResponse): NeedsYou[] {
           href: routeHref({ view: "questions", id: question.id }),
         },
       ];
-    if (DONE_STATES.includes(item.state)) return [];
+    if (DONE_STATES.includes(item.state) && run?.state !== "paused") return [];
     const stopped = item.state === "awaiting_input" || item.state === "needs_human";
     const verdict = stopped ? item.verdict : null;
+    const blocker =
+      item.doing?.question ||
+      (item.blockers.length ? `Blocked by ${item.blockers.join(", ")}` : null);
     const reason =
       verdict?.decision === "exhausted"
-        ? "Automatic retries are used up."
-        : item.state === "needs_human" || verdict?.decision === "blocked"
-          ? "Work is blocked and needs a person."
-          : item.state === "awaiting_input" || run?.state === "awaiting_input"
-            ? "Waiting for your input."
+        ? ["Closeout exhausted", verdict.failingCheck].filter(Boolean).join(" · ")
+        : verdict?.decision === "blocked"
+          ? ["Closeout blocked", verdict.failingCheck || blocker].filter(Boolean).join(" · ")
+          : stopped || run?.state === "awaiting_input"
+            ? blocker ||
+              (item.state === "needs_human"
+                ? "Work stopped and needs a person"
+                : "Waiting for your input")
             : run?.state === "paused"
               ? "This issue is paused."
               : null;
@@ -308,144 +311,132 @@ function needsYou(overview: OverviewResponse): NeedsYou[] {
         ]
       : [];
   });
+  const needs = new Map(attention.map((entry) => [entry.itemId, entry]));
+  const visible = new Set(overview.issues.map((item) => item.id));
   for (const question of overview.questions) {
-    if (overview.issues.some((item) => item.id === question.itemId)) continue;
-    attention.push({
+    if (visible.has(question.itemId) || needs.has(question.itemId)) continue;
+    needs.set(question.itemId, {
       itemId: question.itemId,
       title: question.title,
-      reason: "Waiting for your answer.",
-      action: "Answer question",
-      href: routeHref({ view: "questions", id: question.id }),
+      reason: question.linkAsk?.detail || question.title,
+      action: question.linkAsk ? LINK_ASK_ACTIONS[question.linkAsk.kind] : "Answer question",
+      href: question.linkAsk
+        ? `${routeHref({ view: "issues", id: question.itemId })}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}`
+        : routeHref({ view: "questions", id: question.id }),
     });
   }
-  return attention;
+  return needs;
 }
 
 const DONE_STATES: readonly string[] = ["merged", "completed", "stopped"];
-const CLOSED_STATES: readonly string[] = [...DONE_STATES, "cancelled"];
-const RECENTLY_MERGED = 5;
-const IN_FLIGHT = ["running", "verifying", "recovering"] as const;
-/** Active states lead the items table in this order; any other open state follows them, then queued. */
-const TABLE_ORDER = [...IN_FLIGHT, "awaiting_input", "paused", "merge_queue", "manual", "failed"];
-
-function tableRank(state: string): number {
-  if (state === "queued") return TABLE_ORDER.length + 1;
-  const at = TABLE_ORDER.indexOf(state);
-  return at === -1 ? TABLE_ORDER.length : at;
-}
-
-function statTile(label: string, value: number, detail: string, tone = ""): string {
-  return `<div class="card stat-tile gap-1"><div class="text-xs text-muted-foreground">${esc(label)}</div><div class="font-mono text-2xl ${tone}" data-stat-value>${value}</div><div class="font-mono text-[11px] text-muted-foreground">${esc(detail)}</div></div>`;
-}
-
-function statTiles(overview: OverviewResponse, open: OverviewIssue[]): string {
-  const inState = (state: string) => open.filter((item) => item.state === state);
-  const flight = IN_FLIGHT.map((state) => [state, inState(state).length] as const);
-  const awaiting = inState("awaiting_input");
-  const oldest = Math.max(
-    0,
-    ...awaiting.map(
-      (item) => item.stateTimes?.states.find((entry) => entry.state === "awaiting_input")?.ms ?? 0,
-    ),
-  );
-  const queued = inState("queued");
-  return `<div class="grid grid-cols-2 md:grid-cols-4 gap-3" role="group" aria-label="Work at a glance">${[
-    statTile(
-      "In flight",
-      flight.reduce((sum, [, count]) => sum + count, 0),
-      flight.map(([state, count]) => `${state} ${count}`).join(" · "),
-    ),
-    statTile(
-      "Awaiting input",
-      awaiting.length,
-      oldest > 0 ? `oldest ${hoursLabel(oldest)}` : awaiting.length ? "waiting" : "nothing waiting",
-      awaiting.length ? "text-state-awaiting" : "",
-    ),
-    statTile("Merge queue", overview.mergeQueueCount, "accepted, waiting to merge"),
-    statTile("Queued", queued.length, `${queued.filter((item) => item.held).length} held`),
-  ].join("")}</div>`;
-}
-
-function itemsTable(open: OverviewIssue[], now: number): string {
-  const rows = [...open]
-    .sort((left, right) => tableRank(left.state) - tableRank(right.state))
-    .map(
-      (item) =>
-        `<tr data-issue-id="${esc(item.id)}"><td><a href="${routeHref({ view: "issues", id: item.id })}"><span class="lin-id">${esc(item.id)}</span></a></td><td>${esc(item.title)}</td><td>${statePill(item.state, item.state)}</td><td>${waitingCell(item, now)}</td><td>${itemAge(item) || "—"}</td></tr>`,
-    )
-    .join("");
-  return `<section class="flex min-w-0 flex-col gap-3" aria-labelledby="work-heading"><div class="between"><h2 id="work-heading">Items <span class="cnt">${open.length}</span></h2><a href="${routeHref({ view: "issues", id: null })}">All issues</a></div>
-    ${
-      open.length
-        ? `<div class="overflow-x-auto [&_table]:min-w-[40rem] [&_td]:[overflow-wrap:normal] [&_th]:whitespace-nowrap [&_.lin-id]:whitespace-nowrap [&_.st]:whitespace-nowrap"><table class="run-table"><thead><tr><th>Item</th><th>Title</th><th>State</th><th>Waiting</th><th>Age</th></tr></thead><tbody>${rows}</tbody></table></div>`
-        : '<p class="muted">No open work right now.</p>'
-    }</section>`;
-}
-
-/** What the item waits on: its queue line or hold, else what its runner is doing. */
-function waitingCell(item: OverviewIssue, now: number): string {
-  const wait = waitingFor(item);
-  if (wait) return esc(wait);
-  const label = item.doing?.stalled
-    ? `Stalled: ${doingLabel(item) ?? "no live work and no change for 30 min"}`
-    : doingLabel(item);
-  const line = [label, doingTimeLine(item, now)].filter(Boolean).join(" · ");
-  return line ? `<span data-item-time>${esc(line)}</span>` : "—";
-}
-
-function viewOverview(overview: OverviewResponse, alerts?: readonly HealthAlert[]): string {
-  const warnings = `${renderHealthAlerts(alerts, overview.generatedAt)}${renderSetupChecklist(overview.setup)}${renderPushOutages(overview)}`;
-  const intake = renderIntake(overview);
-  if (!overview.issues.length && !overview.questions.length)
-    return `${pageHeading("overview")}${warnings}${intake}<div class="empty">${esc(EMPTY_ISSUES)}<p class="muted">${esc(EMPTY_PAGES)}</p></div>`;
-  const attention = needsYou(overview);
-  const now = Date.parse(overview.generatedAt);
-  const open = overview.issues.filter((item) => !CLOSED_STATES.includes(item.state));
-  const merged = overview.issues
-    .filter((item) => item.state === "merged")
-    .map((item) => ({ item, at: mergedAt(item) }))
-    .sort((left, right) => right.at.localeCompare(left.at))
-    .slice(0, RECENTLY_MERGED);
-  const count = (value: number) => ` <span class="cnt">${value}</span>`;
-  return `${pageHeading("overview")}${warnings}
-    <div class="flex min-w-0 flex-col gap-5">${statTiles(overview, open)}
-    <div class="flex flex-wrap items-start gap-5"><div class="min-w-0 flex-[2_1_36rem]">${itemsTable(open, now)}</div>
-    <div class="flex min-w-0 flex-1 basis-80 max-w-sm flex-col gap-5 max-md:max-w-none">
-    <section class="overview-section" aria-labelledby="attention-heading"><h2 id="attention-heading">Needs you${count(attention.length)}</h2>
-      ${attention.length ? `<ul class="overview-work" role="list">${attention.map((entry) => `<li class="overview-row" data-item="${esc(entry.itemId)}"><div class="overview-copy"><div><span class="lin-id">${esc(entry.itemId)}</span> <b>${esc(entry.title)}</b></div><p class="muted">${esc(entry.reason)}</p>${ageOf(overview, entry.itemId)}</div><a class="btn${entry.primary ? " primary" : ""}" href="${entry.href}" aria-label="${esc(`${entry.action}: ${entry.itemId}`)}">${esc(entry.action)}</a></li>`).join("")}</ul>` : '<p class="muted">Nothing needs your attention.</p>'}
-    </section>
-    ${intake}
-    ${
-      merged.length
-        ? `<section class="overview-section" aria-labelledby="merged-heading"><h2 id="merged-heading">Recently merged</h2><ul class="overview-work" role="list">${merged
-            .map(
-              ({ item, at }) =>
-                `<li class="work-row" data-item="${esc(item.id)}"><a class="work-title" href="${routeHref({ view: "issues", id: item.id })}"><span class="lin-id">${esc(item.id)}</span> <b>${esc(item.title)}</b></a><p class="work-facts"><span class="muted">${esc([item.pr ? `PR #${item.pr.number}` : "", at ? `merged ${ago(at, overview.generatedAt)}` : ""].filter(Boolean).join(" · "))}</span></p></li>`,
-            )
-            .join("")}</ul></section>`
-        : ""
-    }
-    ${mergedTimesSection(overview.mergedTimes ?? undefined)}
-    </div></div></div>`;
-}
-
-function waitingFor(item: OverviewIssue): string | null {
-  if (item.queue && !item.held && !item.blockers.length) return queueLine(item.queue);
-  return waitReason(item);
+function statusDetail(item: OverviewIssue): string {
+  const pr = item.pr ? `#${item.pr.number}` : "";
+  if (item.state === "merged") return pr ? `Merged ${pr}` : "Merged";
+  if (item.state === "merge_queue") {
+    const ahead = item.mergeQueue?.ahead;
+    const detail = ahead ? `behind ${ahead}` : (item.mergeDetail ?? "Waiting to merge");
+    return [pr, detail].filter(Boolean).join(" · ");
+  }
+  if (item.doing?.stalled)
+    return `Stalled: ${doingLabel(item) ?? "no live work and no change for 30 min"}`;
+  if (item.state === "verifying" && item.verdict?.attempt && item.verdict.maxAttempts)
+    return `Closeout round ${item.verdict.attempt} of ${item.verdict.maxAttempts}`;
+  if (item.queue && item.state === "queued" && !item.held && !item.blockers.length)
+    return queueLine(item.queue);
+  return waitReason(item) ?? doingLabel(item) ?? itemLabel(item.state);
 }
 
 function mergedAt(item: OverviewIssue): string {
-  const merge = [...(item.timeline ?? [])].reverse().find((event) => event.to === "merged");
-  return merge?.at ?? item.stateTimes?.until ?? "";
+  return (
+    item.timeline?.findLast((event) => event.to === "merged")?.at ?? item.stateTimes?.until ?? ""
+  );
 }
 
-function ageOf(overview: OverviewResponse, itemId: string): string {
-  const item = overview.issues.find((entry) => entry.id === itemId);
-  return item ? itemAge(item) : "";
+function viewOverview(
+  overview: OverviewResponse,
+  alerts?: readonly HealthAlert[],
+  selection?: string,
+): string {
+  const warnings = `${renderHealthAlerts(alerts, overview.generatedAt)}${renderSetupChecklist(overview.setup)}${renderPushOutages(overview)}`;
+  const intake = renderIntake(overview);
+  if (!overview.issues.length && !overview.questions.length)
+    return `<div class="mx-6">${pageHeading("overview")}${warnings}${intake}<div class="empty">${esc(EMPTY_ISSUES)}<p class="muted">${esc(EMPTY_PAGES)}</p></div></div>`;
+  const needs = needsYou(overview);
+  const items = new Map(overview.issues.map((item) => [item.id, item]));
+  const open = overview.issues.filter((item) => !needs.has(item.id));
+  const merge = overview.issues.filter((item) => item.state === "merge_queue");
+  const queued = open.filter((item) => item.state === "queued");
+  const flight = open.filter((item) => item.state === "running" || item.state === "verifying");
+  const merged = overview.issues
+    .filter((item) => item.state === "merged" && !needs.has(item.id))
+    .sort((left, right) => mergedAt(right).localeCompare(mergedAt(left)))
+    .slice(0, 5);
+  const attentionIds = [...needs.keys()].filter((id) => items.get(id)?.state !== "merge_queue");
+  const groups = [
+    ["attention", "Needs you", "awaiting_input", "need you", attentionIds],
+    ["flight", "In flight", "running", "in flight", flight.map((item) => item.id)],
+    ["merge", "Merge queue", "merge_queue", "waiting to merge", merge.map((item) => item.id)],
+    ["queued", "Queued", "queued", "queued", queued.map((item) => item.id)],
+    ["merged", "Recently merged", "merged", "", merged.map((item) => item.id)],
+  ] as const;
+  const ids = groups.flatMap((group) => group[4]);
+  const selected = selection && ids.includes(selection) ? selection : ids[0];
+  const summary = groups
+    .filter((group) => group[3])
+    .map(
+      ([id, , , tally, rows]) =>
+        `<span><b data-overview-count="${id}">${rows.length}</b> ${tally}</span>`,
+    )
+    .join("");
+  const heading = toolbar(
+    "Overview",
+    "",
+    `<a class="overview-all" href="${routeHref({ view: "issues", id: null })}">All issues</a>`,
+    `<div class="overview-tally">${summary}</div>`,
+  );
+  return `<div class="overview-home">${heading}<div class="mx-6">${warnings}</div>
+    ${groups
+      .map(
+        ([id, name, state, , rows]) =>
+          `<section aria-labelledby="${id}-heading">${groupHeader({ id: `${id}-heading`, name, state, count: rows.length })}
+      ${rows.map((key) => overviewRow(key, items.get(key), needs.get(key), key === selected, overview.generatedAt)).join("")}</section>`,
+      )
+      .join("")}
+    <div class="mx-6">${intake}${mergedTimesSection(overview.mergedTimes ?? undefined)}</div></div>`;
 }
 
-const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in Linear.";
+function overviewRow(
+  id: string,
+  item: OverviewIssue | undefined,
+  need: NeedsYou | undefined,
+  selected: boolean,
+  now: string,
+): string {
+  const href = item ? routeHref({ view: "issues", id }) : need!.href;
+  const title = item?.title ?? need!.title;
+  const detail = need?.reason ?? statusDetail(item!);
+  const since =
+    item?.state === "merged" ? mergedAt(item) : (item?.doing?.since ?? item?.stateTimes?.since);
+  const active = !need && item?.state === "running" ? item.activeMs : undefined;
+  const ms = active ?? Date.parse(now) - Date.parse(since ?? "");
+  const age = Number.isFinite(ms)
+    ? hoursLabel(Math.max(0, ms)).replace(/ min/g, "m").replace(/ h/g, "h")
+    : "";
+  const ageDetail = item ? itemAgeLine(item) : null;
+  const answer = need?.action === "Answer question";
+  return gridRow(
+    { selected, className: "overview-grid" },
+    `${statusGlyph({ state: item?.state ?? "awaiting_input", glyphOnly: true })}
+    <a class="overview-id" data-overview-open="${esc(id)}" href="${esc(href)}">${esc(id)}</a>
+    <a class="overview-title" href="${esc(href)}" tabindex="-1" title="${esc(title)}">${esc(title)}</a>
+    <span class="overview-detail${need ? " overview-wait" : ""}" title="${esc(detail)}">${esc(detail)}</span>
+    <span class="overview-action">${need ? `<a href="${esc(need.href)}" aria-label="${esc(`${need.action}: ${id}`)}"${answer ? " data-overview-answer" : ""}>${answer ? "Answer" : "Review"}</a>` : ""}</span>
+    <span class="overview-age" title="${esc(ageDetail ?? "")}">${age}</span>`,
+  );
+}
+
 const EMPTY_PAGES = "Questions, the merge queue and findings fill as work moves through Paws.";
+const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in Linear.";
 
 function viewIssues(list: IssueListResponse, id: string | null): string {
   const selected = id ? list.issues.find((item) => item.id === id) : undefined;

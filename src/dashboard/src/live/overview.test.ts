@@ -202,7 +202,7 @@ describe("overview resource", () => {
     const html = overviewHtml(overview);
     const attention = html.slice(html.indexOf('id="attention-heading"')).split("</section>")[0]!;
     expect(attention).toContain(`/issues/ENG-4#${LINK_ASK_ANCHORS.risk}`);
-    expect(overview.questions).toEqual([
+    expect(overview.questions).toMatchObject([
       {
         id: "q-risk",
         itemId: "ENG-4",
@@ -219,7 +219,7 @@ describe("overview resource", () => {
       verdict: { decision: "running" },
     });
     expect(attention).not.toContain("ENG-5");
-    expect(section(html, "work-heading", "attention-heading")).toContain("ENG-5");
+    expect(section(html, "flight-heading", "merge-heading")).toContain("ENG-5");
   });
 
   test("reads no check output, evidence, CI rounds, agent Closeout or merge queue detail", async () => {

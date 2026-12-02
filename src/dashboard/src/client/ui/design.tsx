@@ -124,16 +124,18 @@ export function GridRow({
 }
 
 export function GroupHeader({
+  id,
   state,
   name,
   count,
 }: {
   state: ItemState;
+  id?: string;
   name: string;
   count: number;
 }) {
   return (
-    <h2 className="ds-group">
+    <h2 className="ds-group" id={id}>
       <span aria-hidden="true">
         <StatusGlyph state={state} glyphOnly />
       </span>
@@ -146,15 +148,18 @@ export function GroupHeader({
 export function Toolbar({
   title,
   tabs,
+  summary,
   filters,
 }: {
   title: string;
   tabs?: ReactNode;
+  summary?: ReactNode;
   filters?: ReactNode;
 }) {
   return (
     <header className="ds-toolbar">
       <h1>{title}</h1>
+      {summary}
       {tabs && (
         <nav aria-label="Filters" className="ds-tabs">
           {tabs}
