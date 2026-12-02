@@ -567,3 +567,54 @@ test("dnf verification requires exactly one control-plane RPM per architecture",
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("runner temp cleanup preserves recent, foreign and in-use entries", () => {
+  const installer = new URL("../deploy/linux/install.py", import.meta.url).pathname;
+  const script = `
+import importlib.util, os, sys, tempfile, time
+from pathlib import Path
+from types import SimpleNamespace
+spec = importlib.util.spec_from_file_location("installer", sys.argv[1])
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
+with tempfile.TemporaryDirectory() as temporary:
+    base = Path(temporary)
+    root, foreign, process = base / "tmp", base / "foreign", base / "proc/42"
+    root.mkdir()
+    foreign.mkdir()
+    (process / "fd").mkdir(parents=True)
+    (root / "cwd/subdir").mkdir(parents=True)
+    (root / "fd").mkdir()
+    (root / "fd/file").touch()
+    (process / "cwd").symlink_to(root / "cwd/subdir")
+    (process / "fd/3").symlink_to(root / "fd/file")
+    (root / "stale").mkdir()
+    (root / "stale/file").write_bytes(b"old")
+    (root / "recent").touch()
+    (foreign / "stale").touch()
+    (root / "link").symlink_to("../foreign", target_is_directory=True)
+    now = time.time()
+    for entry in [*root.iterdir(), foreign / "stale"]:
+        timestamp = now - (5 if entry.name == "recent" else 7) * 3600
+        os.utime(entry, (timestamp, timestamp), follow_symlinks=False)
+    uid = root.stat().st_uid
+    installer.cleanup_agent_tmp((root,), lambda _: SimpleNamespace(pw_uid=uid), process.parent)
+    installer.cleanup_agent_tmp((foreign,), lambda _: SimpleNamespace(pw_uid=uid + 1), process.parent)
+    assert sorted(entry.name for entry in root.iterdir()) == ["cwd", "fd", "recent"]
+    assert (foreign / "stale").exists()
+`;
+  const child = Bun.spawnSync(["python3", "-I", "-B", "-c", script, installer], {
+    env: { PATH: "/usr/bin:/bin", LANG: "C" },
+  });
+  const stderr = child.stderr.toString();
+  expect(child.exitCode, stderr).toBe(0);
+  expect(
+    stderr
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+  ).toEqual([
+    { event: "agent_tmp_cleanup", removed: 2, skipped: 3, bytes: 13 },
+    { event: "agent_tmp_cleanup", removed: 0, skipped: 1, bytes: 0 },
+  ]);
+});
