@@ -20,6 +20,13 @@ import { settingsRequest } from "./agent-settings";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
+import {
+  saveBar,
+  settingsChoice,
+  settingsFold,
+  settingsRow,
+  settingsSection,
+} from "./ui/design-markup";
 
 const CI_FIX_ATTEMPTS_DEFAULT = 3;
 const CI_FIX_ATTEMPTS_MAX = 10;
@@ -30,8 +37,8 @@ const ORDERS: Record<MergeOrder, string> = {
   "github-queue": "Add to the GitHub merge queue",
 };
 const MAIN_MOVED: Record<MainMoved, string> = {
-  overlap: "Update and re-test only when main changed the same files or package",
-  green: "Merge on green CI without updating the branch onto main",
+  overlap: "Update when main changed the same files or package",
+  green: "Merge on green CI without a branch update",
   ci: "Always update the branch and wait for CI",
   closeout: "Always update the branch and run Closeout again",
 };
@@ -95,19 +102,77 @@ function lanePreview(data: MergeSettingsView, queue: readonly LaneItem[] | undef
 }
 
 function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | undefined): string {
-  const lanes = data.lanes ?? [];
-  const noProject = data.noProject ?? "own";
-  const check = (name: string, label: string, on: boolean, extra = "", type = "checkbox") =>
-    `<label class="flex min-w-0 items-start gap-2"><input type="${type}" name="${name}"${on ? " checked" : ""}${extra}><span class="min-w-0 break-words">${esc(label)}</span></label>`;
-  const splits = `<fieldset class="settings-field min-w-0"><legend>Give each lane its own</legend>${check("lane-repository", "Repository", true, " disabled")}${(Object.entries(LANE_SPLITS) as [MergeLaneSplit, string][]).map(([split, label]) => check(`lane-${split}`, label, lanes.includes(split))).join("")}<small class="sub break-words" id="merge-lanes-preview">${esc(lanePreview(data, queue))}</small></fieldset>`;
+  const splits = [
+    settingsChoice({
+      kind: "checkbox",
+      name: "lane-repository",
+      label: "Repository",
+      defaultChecked: true,
+      disabled: true,
+      hint: "Always on. Each repository is its own lane.",
+    }),
+    ...Object.entries(LANE_SPLITS).map(([split, label]) =>
+      settingsChoice({
+        kind: "checkbox",
+        name: `lane-${split}`,
+        label,
+        defaultChecked: data.lanes?.includes(split as MergeLaneSplit),
+      }),
+    ),
+    `<small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(data, queue))}</small>`,
+  ].join("");
   const radios =
     data.noProject === undefined
       ? ""
-      : `<fieldset class="settings-field min-w-0"><legend>Issues without a project</legend>${(Object.entries(NO_PROJECT) as [MergeNoProject, string][]).map(([value, label]) => check("lane-no-project", label, value === noProject, ` value="${value}"`, "radio")).join("")}</fieldset>`;
+      : settingsRow(
+          { label: "Issues without a project" },
+          `<div role="radiogroup" aria-label="Issues without a project">${Object.entries(NO_PROJECT)
+            .map(([value, label]) =>
+              settingsChoice({
+                kind: "radio",
+                name: "lane-no-project",
+                value,
+                label,
+                defaultChecked: data.noProject === value,
+              }),
+            )
+            .join("")}</div>`,
+        );
   const parallel = data.parallel ?? 1;
   const counts = [...new Set([...PARALLEL, parallel])].sort((a, b) => a - b);
-  const batch = `<div class="settings-field min-w-0"><label for="merge-parallel">Merges at once in a lane</label><select id="merge-parallel" name="merge-parallel" aria-describedby="merge-parallel-help"${data.parallel === undefined ? " disabled" : ""}>${counts.map((count) => `<option value="${count}"${count === parallel ? " selected" : ""}>${count}</option>`).join("")}</select><small class="sub" id="merge-parallel-help">${data.parallel === undefined ? "This Paws merges one pull request of a lane at a time." : "Green pull requests that change none of the same files merge together."}</small>${check("merge-batch-check", "Check main after a batch", true, ' disabled aria-describedby="merge-batch-check-help"')}<small class="sub" id="merge-batch-check-help">When main's CI fails after a batch, the lane merges one at a time until main is green again.</small></div>`;
-  return `<section class="settings-section" id="merge-lanes"><div class="settings-label"><h2>Merge lanes</h2><p class="sub">Pull requests in one lane merge in order. Lanes don't wait for each other.</p></div><div class="col min-w-0">${splits}${radios}${batch}</div></section>`;
+  return `<section id="merge-lanes">${settingsSection("Merge lanes")}${settingsRow(
+    {
+      label: "Give each lane its own",
+      hint: "Pull requests in one lane merge in order. Lanes don't wait for each other.",
+    },
+    `<div role="group" aria-label="Give each lane its own">${splits}</div>`,
+  )}
+    ${radios}
+    ${settingsRow(
+      {
+        label: "Merges at once in a lane",
+        controlId: "merge-parallel",
+        hint:
+          data.parallel === undefined
+            ? "This Paws merges one pull request of a lane at a time."
+            : "Green pull requests that change none of the same files merge together.",
+      },
+      `<select id="merge-parallel" name="merge-parallel" aria-describedby="merge-parallel-hint"${data.parallel === undefined ? " disabled" : ""}>${counts.map((count) => `<option value="${count}"${count === parallel ? " selected" : ""}>${count}</option>`).join("")}</select>`,
+    )}
+    ${settingsRow(
+      {
+        label: "Check main after a batch",
+        hint: "When main's CI fails after a batch, the lane merges one at a time until main is green again.",
+      },
+      settingsChoice({
+        kind: "checkbox",
+        name: "merge-batch-check",
+        label: "Check main after a batch",
+        defaultChecked: true,
+        disabled: true,
+      }),
+    )}
+  </section>`;
 }
 
 export function ciFixProblem(attempts: number): string | null {
@@ -156,8 +221,26 @@ function choiceFields(
   choice: MergeChoice,
   repos: { queues: readonly string[]; upToDate: readonly string[] },
 ): string {
-  return `<div class="settings-controls"><div class="settings-field"><label for="${scope}-order">Merge order</label><select id="${scope}-order" name="${scope}-order" aria-describedby="${scope}-order-help">${options(orderNames(repos.queues, choice.order), choice.order)}</select><small class="sub" id="${scope}-order-help">${esc(orderHelp(choice.order, repos.queues))}</small></div>
-    <div class="settings-field"><label for="${scope}-main">When main moved before the merge</label><select id="${scope}-main" name="${scope}-main" aria-describedby="${scope}-main-help">${options(MAIN_MOVED, choice.mainMoved)}</select><small class="sub" id="${scope}-main-help">${esc(mainMovedHelp(choice.mainMoved, repos.upToDate))}</small></div></div>`;
+  const order = `${scope}-order`;
+  const main = `${scope}-main`;
+  return (
+    settingsRow(
+      {
+        label: "Merge order",
+        controlId: order,
+        hint: `Used by every project. ${orderHelp(choice.order, repos.queues)}`,
+      },
+      `<select id="${order}" name="${order}" aria-describedby="${order}-hint">${options(orderNames(repos.queues, choice.order), choice.order)}</select>`,
+    ) +
+    settingsRow(
+      {
+        label: "When main moved before the merge",
+        controlId: main,
+        hint: "What Paws does if main has moved since Closeout accepted the work.",
+      },
+      `<select id="${main}" name="${main}" aria-describedby="${main}-hint ${main}-help">${options(MAIN_MOVED, choice.mainMoved)}</select><small class="ds-hint" id="${main}-help">${esc(mainMovedHelp(choice.mainMoved, repos.upToDate))}</small>`,
+    )
+  );
 }
 
 /** The globs in a High-risk paths box: one per line, blank lines dropped. */
@@ -173,16 +256,17 @@ export function markerLines(text: string): string[] {
 }
 
 /** The repository's own `.paws/high-risk-paths`, read-only. */
-function riskFile(file: HighRiskRepository["file"]): string {
-  if (file.state === "unavailable") return `<p class="sub">${esc(file.reason)}</p>`;
-  const at = `<span class="mono">${esc(file.commit.slice(0, 7))}</span>`;
-  if (file.state === "missing")
-    return `<p class="sub">No file on <span class="mono">origin/main</span> at ${at}. Add one to the repository to mark paths high-risk there.</p>`;
-  return `${
-    file.paths.length
-      ? `<ul class="risk-file">${file.paths.map((glob) => `<li><code>${esc(glob)}</code></li>`).join("")}</ul>`
-      : '<p class="sub">The file lists no glob.</p>'
-  }<p class="sub">Read-only, from <span class="mono">origin/main</span> at ${at}. Change it in the repository.</p>`;
+function riskFile(file: HighRiskRepository["file"], index: number): string {
+  const id = `risk-file-${index}`;
+  const at =
+    file.state === "unavailable" ? "" : `<span class="mono">${esc(file.commit.slice(0, 7))}</span>`;
+  const hint =
+    file.state === "unavailable"
+      ? esc(file.reason)
+      : file.state === "missing"
+        ? `No file on <span class="mono">origin/main</span> at ${at}. Add one to the repository to mark paths high-risk there.`
+        : `Read-only, from <span class="mono">origin/main</span> at ${at}. Change it in the repository.`;
+  return `<div class="settings-field"><label for="${id}">.paws/high-risk-paths</label><textarea id="${id}" rows="4" readonly aria-describedby="${id}-help">${file.state === "present" ? esc(file.paths.join("\n")) : ""}</textarea><small class="ds-hint" id="${id}-help">${hint}</small></div>`;
 }
 
 function riskSection(repositories: readonly HighRiskRepository[]): string {
@@ -190,11 +274,20 @@ function riskSection(repositories: readonly HighRiskRepository[]): string {
     ? repositories
         .map(
           (entry, index) =>
-            `<section class="settings-project"><h3>${esc(entry.repository)}</h3><div class="risk-lists"><div class="settings-field"><label for="risk-${index}">Paws settings</label><textarea id="risk-${index}" name="risk-${index}" rows="4" spellcheck="false" autocapitalize="none" placeholder="src/auth/**" aria-describedby="risk-${index}-help">${esc(entry.paths.join("\n"))}</textarea><small class="sub" id="risk-${index}-help">One glob per line, relative to the repository root.</small></div><div class="settings-field"><span class="settings-field-title">.paws/high-risk-paths</span>${riskFile(entry.file)}</div></div></section>`,
+            `<div class="merge-risk-repository"><h3 class="mono">${esc(entry.repository)}</h3><div class="merge-risk-pair"><div class="settings-field"><label for="risk-${index}">Paws settings</label><textarea id="risk-${index}" name="risk-${index}" rows="4" spellcheck="false" autocapitalize="none" placeholder="src/auth/**" aria-describedby="risk-${index}-help">${esc(entry.paths.join("\n"))}</textarea><small class="ds-hint" id="risk-${index}-help">One glob per line, relative to the repository root.</small></div>${riskFile(entry.file, index)}</div></div>`,
         )
         .join("")
-    : '<p class="sub">No repositories yet. Connect one under Integrations.</p>';
-  return `<section class="settings-section"><div class="settings-label"><h2>High-risk paths</h2><p class="sub">Paws always treats <code>.agents/**</code> and <code>.paws/**</code> as high-risk. Globs here and in the repository's <span class="mono">.paws/high-risk-paths</span> add paths. The Risk card on each issue shows which lists matched.</p></div><div class="col">${body}</div></section>`;
+    : '<p class="ds-hint">No repositories yet. Connect one under Integrations.</p>';
+  return (
+    settingsSection("High-risk paths") +
+    settingsRow(
+      {
+        label: "High-risk paths",
+        hint: "Paws always treats .agents/** and .paws/** as high-risk. Globs here and in the repository's .paws/high-risk-paths add paths. The Risk card on each issue shows which lists matched.",
+      },
+      body,
+    )
+  );
 }
 
 const IGNORED_LISTS = [
@@ -234,9 +327,12 @@ function ignoredSection(repositories: readonly IgnoredComments[], view: View): s
               view.error && view.field === `ignoredComments.${index}.${list.key}`
                 ? fieldProblem(view.error)
                 : null;
-            return `<div class="settings-field"><label for="${id}">${list.title}</label><textarea id="${id}" name="${id}" rows="4" spellcheck="false" autocapitalize="none" placeholder="${esc(list.placeholder)}" aria-describedby="${id}-help${problem ? ` ${id}-error` : ""}"${problem ? ' aria-invalid="true"' : ""}>${esc(entry[list.key].join("\n"))}</textarea><small class="sub" id="${id}-help">${list.help}</small>${problem ? `<small class="err" id="${id}-error" role="alert">${esc(problem)}</small>` : ""}</div>`;
+            return settingsRow(
+              { label: list.title, controlId: id },
+              `<textarea id="${id}" name="${id}" rows="4" spellcheck="false" autocapitalize="none" placeholder="${esc(list.placeholder)}" aria-describedby="${id}-help${problem ? ` ${id}-error` : ""}"${problem ? ' aria-invalid="true"' : ""}>${esc(entry[list.key].join("\n"))}</textarea><small class="ds-hint" id="${id}-help">${list.help}</small>${problem ? `<small class="err" id="${id}-error" role="alert">${esc(problem)}</small>` : ""}`,
+            );
           }).join("");
-          return `<section class="settings-project"><h3>${esc(entry.repository)}</h3><div class="risk-lists">${fields}</div></section>`;
+          return `<section class="merge-fold-repository"><h4 class="mono">${esc(entry.repository)}</h4>${fields}</section>`;
         })
         .join("")
     : '<p class="sub">No repositories yet. Connect one under Integrations.</p>';
@@ -251,28 +347,33 @@ function ignoredSection(repositories: readonly IgnoredComments[], view: View): s
           .join(", ")
       : "None",
     Boolean(view.error && view.field?.startsWith("ignoredComments.")),
-    `<section class="settings-section" id="merge-ignored-comments"><div class="settings-label"><p class="sub">Comments that only report status, so they never send the pull request back to the agent. One entry per line. Applies to the next comment.</p></div><div class="col">${body}</div></section>`,
+    `<section class="merge-fold-body" id="merge-ignored-comments"><p class="ds-hint">Comments that only report status, so they never send the pull request back to the agent. One entry per line. Applies to the next comment.</p>${body}</section>`,
   );
 }
 
 function repositoryProjectSection(data: MergeSettingsView): string {
   if (!data.repositories && !data.projects) return "";
   const list = (name: string, label: string, values: string[]) =>
-    `<div class="settings-field"><label for="${name}">${label}</label><textarea id="${name}" name="${name}" rows="3" spellcheck="false">${esc(values.join("\n"))}</textarea></div>`;
+    settingsRow(
+      { label, controlId: name },
+      `<textarea id="${name}" name="${name}" rows="3" spellcheck="false">${esc(values.join("\n"))}</textarea>`,
+    );
   const repositories = Object.entries(data.repositories ?? {})
     .map(
       ([name, value], i) =>
-        `<div class="settings-project"><h3>${esc(name)}</h3>${list(`repo-packages-${i}`, "Package roots, one per line", value.packages ?? [])}${list(`repo-apps-${i}`, "Review GitHub App slugs, one per line", value.reviewApps ?? [])}<div class="settings-field"><label for="repo-findings-${i}">Suggested findings</label><select id="repo-findings-${i}" name="repo-findings-${i}">${options({ default: "Default: include on the next turn", on: "Include on the next turn", off: "Off" }, value.suggestedFindings === undefined ? "default" : value.suggestedFindings ? "on" : "off")}</select></div></div>`,
+        `<div class="merge-fold-repository"><h4 class="mono">${esc(name)}</h4>${list(`repo-packages-${i}`, "Package roots, one per line", value.packages ?? [])}${list(`repo-apps-${i}`, "Review GitHub App slugs, one per line", value.reviewApps ?? [])}${settingsRow({ label: "Suggested findings", controlId: `repo-findings-${i}` }, `<select id="repo-findings-${i}" name="repo-findings-${i}">${options({ default: "Default: include on the next turn", on: "Include on the next turn", off: "Off" }, value.suggestedFindings === undefined ? "default" : value.suggestedFindings ? "on" : "off")}</select>`)}</div>`,
     )
     .join("");
   const projects = Object.entries(data.projects ?? {})
-    .map(
-      ([id, value], i) =>
-        `<div class="settings-field"><label for="project-lane-${i}">${esc(id)}</label><select id="project-lane-${i}" name="project-lane-${i}">${options({ default: "Use workspace lane settings", project: "Own project lane", repository: "Repository lane" }, value.lane ?? "default")}</select></div>`,
+    .map(([id, value], i) =>
+      settingsRow(
+        { label: id, controlId: `project-lane-${i}` },
+        `<select id="project-lane-${i}" name="project-lane-${i}">${options({ default: "Use workspace lane settings", project: "Own project lane", repository: "Repository lane" }, value.lane ?? "default")}</select>`,
+      ),
     )
     .join("");
   const add = (kind: string, label: string) =>
-    `<details id="merge-add-${kind}"><summary class="btn">Add ${kind}</summary><div class="settings-field"><label for="new-${kind}">${label}</label><input id="new-${kind}" name="new-${kind}"><button class="btn" type="button" data-merge="add-${kind}">Add ${kind}</button></div></details>`;
+    `<details id="merge-add-${kind}"><summary class="btn">Add ${kind}</summary>${settingsRow({ label, controlId: `new-${kind}` }, `<input id="new-${kind}" name="new-${kind}"><button class="btn" type="button" data-merge="add-${kind}">Add ${kind}</button>`)}</details>`;
   const counts = [
     tally(Object.keys(data.repositories ?? {}).length, "repository", "repositories"),
     tally(Object.keys(data.projects ?? {}).length, "project", "projects"),
@@ -282,7 +383,7 @@ function repositoryProjectSection(data: MergeSettingsView): string {
     "Repositories and projects",
     counts.join(", ") || "No overrides",
     false,
-    `<section class="settings-section" id="merge-repositories-projects"><div class="settings-label"><p class="sub">Package roots such as apps/* identify related changes. Review apps must approve before merging. Project overrides choose which lane a project uses.</p></div><div class="col min-w-0">${repositories}${data.repositories ? add("repository", "Repository, owner/repo") : ""}${projects}${data.projects ? add("project", "Linear project ID") : ""}</div></section>`,
+    `<section class="merge-fold-body" id="merge-repositories-projects"><p class="ds-hint">Package roots such as apps/* identify related changes. Review apps must approve before merging. Project overrides choose which lane a project uses.</p>${repositories}${data.repositories ? add("repository", "Repository, owner/repo") : ""}${projects}${data.projects ? add("project", "Linear project ID") : ""}</section>`,
   );
 }
 
@@ -298,35 +399,47 @@ function group(
   body: string,
   headingId?: string,
 ): string {
-  return `<details id="${id}-group"${open ? " open" : ""}><summary class="[&>h2]:inline"><h2${headingId ? ` id="${headingId}"` : ""}>${title}</h2> <span class="sub font-normal">${esc(summary)}</span></summary>${body}</details>`;
+  return settingsFold({ id: `${id}-group`, open, headingId, label: title, value: summary }, body);
 }
 
 export function renderMergeSettings(view: View): string {
   if (view.denied) return "";
-  const intro = '<p class="sub">An item keeps the settings it had when it started.</p>';
   if (!view.data)
-    return `${intro}<div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading merging settings…")}</div>${view.error ? '<button class="btn" type="button" data-merge="reload">Try again</button>' : ""}`;
+    return `<div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading merging settings…")}</div>${view.error ? '<button class="btn" type="button" data-merge="reload">Try again</button>' : ""}`;
   const data = view.data;
   const repos = { queues: data.githubQueue?.repositories ?? [], upToDate: data.upToDateRule ?? [] };
-  const feedback = view.error
-    ? `<p class="settings-message err" role="alert">${esc(view.field?.startsWith("ignoredComments.") ? "Merging settings were not saved. Fix the field marked under Ignored PR comments." : view.field && CONFLICT_PRONE_FIELDS.some((rule) => rule.key === view.field) ? "Merging settings were not saved. Fix the field marked under Conflict-prone files." : view.error)}</p>`
-    : view.saved
-      ? '<p class="settings-message" role="status">Merging settings saved. Items that start from now on use them.</p>'
-      : "";
-  return `${intro}${data.githubQueueError ? `<p class="settings-message" role="status">${esc(data.githubQueueError)}</p>` : ""}<form id="merge-settings-form"><div id="merge-feedback">${feedback}</div>
-    <fieldset class="settings-fields" ${view.busy ? "disabled" : ""}>
-      <section class="settings-section"><div class="settings-label"><p class="sub">Used by every project.</p></div><div class="col">${choiceFields("default", data.default, repos)}</div></section>
+  return `${data.githubQueueError ? `<p class="settings-message" role="status">${esc(data.githubQueueError)}</p>` : ""}<form id="merge-settings-form">
+    <fieldset class="merge-fields" ${view.busy ? "disabled" : ""}>
+      ${settingsSection("Merge order")}${choiceFields("default", data.default, repos)}
       ${data.lanes ? lanesSection(data, view.queue) : ""}
       ${riskApprovalSection(data)}
       ${data.highRiskRepositories ? riskSection(data.highRiskRepositories) : ""}
+      ${settingsSection("More")}
       ${repositoryProjectSection(data)}
       ${data.commentWait ? commentWaitSection(data.commentWait) : ""}
       ${checksSection(view.ciFix)}
       ${sessionSection(data, view)}
       ${data.ignoredComments ? ignoredSection(data.ignoredComments, view) : ""}
       ${data.hotFiles || data.overlapHold !== undefined || data.conflictProneAfter !== undefined || data.conflictProneDays !== undefined ? hotFileSection(data, view) : ""}
-      <div class="settings-actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-merge="reload">Discard changes</button></div>
-    </fieldset>${view.busy ? `<p class="settings-message" role="status">${esc(view.busy)}</p>` : ""}</form>`;
+
+    </fieldset></form>`;
+}
+
+function mergeFeedback(view: View): string {
+  return view.error
+    ? `<p class="merge-error" role="alert">${esc(view.field?.startsWith("ignoredComments.") ? "Merging settings were not saved. Fix the field marked under Ignored PR comments." : view.field && CONFLICT_PRONE_FIELDS.some((rule) => rule.key === view.field) ? "Merging settings were not saved. Fix the field marked under Conflict-prone files." : view.error)}</p>`
+    : view.saved
+      ? '<p role="status">Merging settings saved. Items that start from now on use them.</p>'
+      : "";
+}
+
+export function renderMergeChrome(view: View): string {
+  if (!view.data) return "";
+  const feedback = mergeFeedback(view);
+  const disabled = view.busy ? " disabled" : "";
+  return saveBar(
+    `<button class="btn primary" id="merge-save" type="submit" form="merge-settings-form"${disabled}>Save</button><button class="btn ghost" id="merge-discard" type="reset" form="merge-settings-form"${disabled}>Discard changes</button><div id="merge-feedback">${view.busy ? `<p role="status">${esc(view.busy)}</p>` : feedback}</div>`,
+  );
 }
 
 const HOT_FILES_SHOWN = 10;
@@ -370,7 +483,10 @@ function conflictProneFields(data: MergeSettingsView, view: View): string {
     const value = data[rule.key];
     if (value === undefined) return "";
     const problem = view.error && view.field === rule.key ? fieldProblem(view.error) : null;
-    return `<div class="settings-field"><label for="${rule.id}">${rule.title}</label><input id="${rule.id}" name="${rule.id}" type="number" inputmode="numeric" min="1" max="${rule.max}" step="1" required value="${Number.isFinite(value) ? value : ""}" aria-describedby="${rule.id}-help${problem ? ` ${rule.id}-error` : ""}"${problem ? ' aria-invalid="true"' : ""}><small class="sub" id="${rule.id}-help">From 1 to ${rule.max}.</small>${problem ? `<small class="err" id="${rule.id}-error" role="alert">${esc(problem)}</small>` : ""}</div>`;
+    return settingsRow(
+      { label: rule.title, controlId: rule.id },
+      `<input id="${rule.id}" name="${rule.id}" type="number" inputmode="numeric" min="1" max="${rule.max}" step="1" required value="${Number.isFinite(value) ? value : ""}" aria-describedby="${rule.id}-help${problem ? ` ${rule.id}-error` : ""}"${problem ? ' aria-invalid="true"' : ""}><small class="ds-hint" id="${rule.id}-help">From 1 to ${rule.max}.</small>${problem ? `<small class="err" id="${rule.id}-error" role="alert">${esc(problem)}</small>` : ""}`,
+    );
   }).join("");
 }
 
@@ -383,7 +499,19 @@ function hotFileRow(file: HotFile, editable: boolean, days: number): string {
         )
         .join("")
     : "";
-  const toggle = `<label><input type="checkbox" name="hot-hold" data-repository="${esc(file.repository)}" data-path="${esc(file.path)}"${held ? " checked" : ""}${editable ? "" : " disabled"}> Hold work that changes this file</label>${held ? "" : '<span class="sub">Not held</span>'}${MIGRATION_META.test(file.path) ? '<p class="sub">Migrations made side by side need a manual rebase</p>' : ""}`;
+  const toggle =
+    settingsChoice({
+      kind: "checkbox",
+      name: "hot-hold",
+      label: "Hold work that changes this file",
+      ...{ "data-repository": file.repository, "data-path": file.path },
+      defaultChecked: held,
+      disabled: !editable,
+    }) +
+    (held ? "" : '<span class="ds-hint">Not held</span>') +
+    (MIGRATION_META.test(file.path)
+      ? '<p class="ds-hint">Migrations made side by side need a manual rebase</p>'
+      : "");
   return `<li class="hot-file${held ? "" : " opacity-60"}"><code>${esc(file.path)}</code><span class="sub">${esc(file.repository)} · ${file.conflicts} ${file.conflicts === 1 ? "conflict" : "conflicts"} in ${days} days</span><span class="row wrap">${file.items.map(issueLink).join("")}</span>${toggle}${holds}</li>`;
 }
 
@@ -402,13 +530,26 @@ function hotFileSection(data: MergeSettingsView, view: View): string {
   const body = !data.hotFiles
     ? '<p class="sub">The conflict-prone files could not be listed. Reload to try again.</p>'
     : sorted.length
-      ? `${rows(sorted.slice(0, HOT_FILES_SHOWN))}${rest.length ? `<details><summary>Show all ${sorted.length}</summary>${rows(rest)}</details>` : ""}`
+      ? `${rows(sorted.slice(0, HOT_FILES_SHOWN))}${rest.length ? `<details id="merge-hot-files-all"><summary>Show all ${sorted.length}</summary>${rows(rest)}</details>` : ""}`
       : `<p class="sub">No file reached ${after} ${after === 1 ? "conflict" : "conflicts"} in the last ${days} days, so nothing is held back.</p>`;
   const hold =
     data.overlapHold === undefined
       ? ""
-      : `<label><input type="checkbox" name="overlap-hold" aria-describedby="merge-overlap-hold-help"${data.overlapHold ? " checked" : ""}> Hold work that changes conflict-prone files</label><small class="sub" id="merge-overlap-hold-help">On, a restart that changes one of these files waits until the other work on it has merged. Off, it does not wait for these files and is rebased if it conflicts.</small>`;
-  const fields = conflictProneFields(data, view);
+      : settingsRow(
+          {
+            label: "Overlap hold",
+            controlId: "merge-overlap-hold",
+            hint: "On, a restart that changes one of these files waits until the other work on it has merged. Off, it does not wait for these files and is rebased if it conflicts.",
+          },
+          settingsChoice({
+            kind: "checkbox",
+            id: "merge-overlap-hold",
+            name: "overlap-hold",
+            "aria-describedby": "merge-overlap-hold-hint",
+            label: "Hold work that changes conflict-prone files",
+            defaultChecked: data.overlapHold,
+          }),
+        );
   const holding = sorted.filter((file) => file.held !== false && file.holds?.length).length;
   return group(
     "merge-hot-files",
@@ -419,19 +560,22 @@ function hotFileSection(data: MergeSettingsView, view: View): string {
         ? "Not held"
         : "",
     CONFLICT_PRONE_FIELDS.some((rule) => view.error && view.field === rule.key),
-    `<section class="settings-section" id="merge-hot-files"><div class="settings-label"><p class="sub">These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.</p></div><div class="col min-w-0">${hold}${fields ? `<div class="settings-controls">${fields}</div>` : ""}${body}</div></section>`,
+    `<section class="merge-fold-body" id="merge-hot-files"><p class="ds-hint">These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.</p>${hold}${conflictProneFields(data, view)}${settingsRow({ label: "Files" }, body)}</section>`,
   );
 }
 
 function commentWaitSection(wait: CommentWait): string {
   const field = (name: string, id: string, title: string, value: number, help: string) =>
-    `<div class="settings-field"><label for="${id}">${title}</label><input id="${id}" name="${name}" type="number" inputmode="numeric" min="0" max="3600" step="1" value="${value}" aria-describedby="${id}-help"><small class="sub" id="${id}-help">${help}</small></div>`;
+    settingsRow(
+      { label: title, controlId: id, hint: help },
+      `<input id="${id}" name="${name}" type="number" inputmode="numeric" min="0" max="3600" step="1" value="${value}" aria-describedby="${id}-hint">`,
+    );
   return group(
     "merge-comment-wait",
     "Pull request comments",
     `Quiet ${wait.quietSeconds} s, at most ${wait.maxWaitSeconds} s`,
     false,
-    `<section class="settings-section" id="merge-comment-wait"><div class="settings-label"><p class="sub">How long Paws collects review comments, changes-requested reviews and bot reviews on a pull request before it sends them to the agent in one fix round. Applies to the next comment.</p></div><div class="col"><div class="settings-controls">${field(
+    `<section class="merge-fold-body" id="merge-comment-wait"><p class="ds-hint">How long Paws collects review comments, changes-requested reviews and bot reviews on a pull request before it sends them to the agent in one fix round. Applies to the next comment.</p>${field(
       "comment-quiet",
       "merge-comment-quiet",
       "Quiet time (seconds)",
@@ -443,20 +587,21 @@ function commentWaitSection(wait: CommentWait): string {
       "Longest wait (seconds)",
       wait.maxWaitSeconds,
       "Send them anyway this long after the first one, even while comments keep coming.",
-    )}</div></div></section>`,
+    )}</section>`,
   );
 }
 
 function checksSection(ciFix: View["ciFix"]): string {
   if (!ciFix) return "";
-  const label = `<div class="settings-label"><p class="sub">When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks in the issue's Linear session.</p></div>`;
+  const hint =
+    "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks in the issue's Linear session.";
   if ("error" in ciFix)
     return group(
       "merge-pull-request-checks",
       "Pull request checks",
       "Couldn't load",
       false,
-      `<section class="settings-section" id="merge-pull-request-checks">${label}<div class="col"><p class="settings-message err" role="status">${esc(ciFix.error)}</p></div></section>`,
+      `<section class="merge-fold-body" id="merge-pull-request-checks">${settingsRow({ label: "CI fix attempts", hint }, `<p role="status">${esc(ciFix.error)}</p>`)}</section>`,
     );
   const { attempts } = ciFix;
   const problem = ciFixProblem(attempts);
@@ -467,9 +612,11 @@ function checksSection(ciFix: View["ciFix"]): string {
       ? ""
       : `${tally(attempts, "CI fix attempt", "CI fix attempts")}${attempts === CI_FIX_ATTEMPTS_DEFAULT ? " (default)" : ""}`,
     Boolean(problem),
-    `<section class="settings-section" id="merge-pull-request-checks">${label}<div class="col">
-      <label for="merge-ci-fix-attempts">CI fix attempts</label><input id="merge-ci-fix-attempts" name="merge-ci-fix-attempts" type="number" inputmode="numeric" min="0" max="${CI_FIX_ATTEMPTS_MAX}" step="1" required value="${Number.isFinite(attempts) ? attempts : ""}" aria-describedby="merge-ci-fix-attempts-help${problem ? " merge-ci-fix-attempts-error" : ""}"${problem ? ' aria-invalid="true"' : ""}>
-      <p class="sub" id="merge-ci-fix-attempts-help">From 0 to ${CI_FIX_ATTEMPTS_MAX}. With 0, Paws asks in Linear on the first failure.</p>${problem ? `<small class="err" id="merge-ci-fix-attempts-error" role="alert">${esc(problem)}</small>` : ""}</div></section>`,
+    `<section class="merge-fold-body" id="merge-pull-request-checks">${settingsRow(
+      { label: "CI fix attempts", controlId: "merge-ci-fix-attempts", hint },
+      `<input id="merge-ci-fix-attempts" name="merge-ci-fix-attempts" type="number" inputmode="numeric" min="0" max="${CI_FIX_ATTEMPTS_MAX}" step="1" required value="${Number.isFinite(attempts) ? attempts : ""}" aria-describedby="merge-ci-fix-attempts-hint merge-ci-fix-attempts-help${problem ? " merge-ci-fix-attempts-error" : ""}"${problem ? ' aria-invalid="true"' : ""}>
+      <p class="sub" id="merge-ci-fix-attempts-help">From 0 to ${CI_FIX_ATTEMPTS_MAX}. With 0, Paws asks in Linear on the first failure.</p>${problem ? `<small class="err" id="merge-ci-fix-attempts-error" role="alert">${esc(problem)}</small>` : ""}`,
+    )}</section>`,
   );
 }
 
@@ -492,16 +639,33 @@ function sessionSection(data: MergeSettingsView, view: View): string {
       data.sessionDone === "settled" &&
       !(Number.isInteger(quiet) && quiet >= 1 && quiet <= 120),
     ),
-    `<section class="settings-section" id="merge-session"><div class="col"><div class="col" role="radiogroup" aria-labelledby="merge-session-title" aria-describedby="merge-session-help">${Object.entries(
-      choices,
-    )
-      .map(
-        ([value, label]) =>
-          `<label><input type="radio" name="session-done" value="${value}"${data.sessionDone === value ? " checked" : ""}> ${label}</label>`,
-      )
-      .join(
-        "",
-      )}</div><p class="sub" id="merge-session-help">Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</p>${data.sessionDone === "settled" ? `<div class="settings-field"><label for="merge-session-quiet">Quiet for, minutes</label><input id="merge-session-quiet" name="session-quiet" type="number" inputmode="numeric" min="1" max="120" step="1" required value="${data.sessionQuietMinutes ?? 10}"></div>` : ""}</div></section>`,
+    `<section class="merge-fold-body" id="merge-session">${settingsRow(
+      {
+        label: "Finish the Linear session",
+        hint: "Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.",
+      },
+      `<div role="radiogroup" aria-labelledby="merge-session-title">${Object.entries(choices)
+        .map(([value, label]) =>
+          settingsChoice({
+            kind: "radio",
+            name: "session-done",
+            value,
+            label,
+            defaultChecked: data.sessionDone === value,
+          }),
+        )
+        .join("")}</div>`,
+    )}${
+      data.sessionDone === "settled"
+        ? settingsRow(
+            {
+              label: "Quiet for, minutes",
+              controlId: "merge-session-quiet",
+            },
+            `<input id="merge-session-quiet" name="session-quiet" type="number" inputmode="numeric" min="1" max="120" step="1" required value="${data.sessionQuietMinutes ?? 10}">`,
+          )
+        : ""
+    }</section>`,
     "merge-session-title",
   );
 }
@@ -514,16 +678,22 @@ function riskApprovalSection(data: MergeSettingsView): string {
   const { riskGate: gate, autoApproveHighRisk: auto } = data;
   if (!gate && auto === undefined) return "";
   const on = gate?.on === true;
-  const effective = !gate
-    ? ""
-    : on
-      ? `<p>A pull request that changes a high-risk path waits for an approval on its issue page in Paws before it joins the merge queue${auto ? ", unless both reviews are clean" : ""}. The person who delegated the issue or the project lead approves each high-risk head.</p>`
-      : `<p class="settings-message" role="status">${esc(gate.reason ?? "The risk gate is off.")}</p>`;
+  const effective = on
+    ? `A pull request that changes a high-risk path waits for an approval on its issue page in Paws before it joins the merge queue${auto ? ", unless both reviews are clean" : ""}. The person who delegated the issue or the project lead approves each high-risk head.`
+    : (gate?.reason ?? (gate ? "The risk gate is off." : undefined));
   const toggle =
     auto === undefined
       ? ""
-      : `<label><input type="checkbox" name="auto-approve-high-risk" aria-describedby="auto-approve-high-risk-help"${auto ? " checked" : ""}${on ? "" : " disabled"}> Let high-risk changes through when both reviews are clean</label><small class="sub" id="auto-approve-high-risk-help">Off by default. When on, a high-risk change can merge without a person only when Closeout accepted the exact commit, neither security nor independent review has a P2-or-worse finding, including in pre-existing code, and no rule probe failed. A new commit needs its own reviews. Changes to the risk rules or agent instructions still need a person.${on ? "" : " Turn on the risk gate before changing this setting."}</small>`;
-  return `<section class="settings-section" id="merge-risk-gate"><div class="settings-label"><h2>High-risk approval</h2></div><div class="col">${effective}${toggle}</div></section>`;
+      : settingsChoice({
+          kind: "toggle",
+          name: "auto-approve-high-risk",
+          defaultChecked: auto,
+          disabled: !on,
+          label: "Let high-risk changes through when both reviews are clean",
+          "aria-describedby": "auto-approve-high-risk-help",
+        }) +
+        `<small class="ds-hint" id="auto-approve-high-risk-help">Off by default. When on, a high-risk change can merge without a person only when Closeout accepted the exact commit, neither security nor independent review has a P2-or-worse finding, including in pre-existing code, and no rule probe failed. A new commit needs its own reviews. Changes to the risk rules or agent instructions still need a person.${on ? "" : " Turn on the risk gate before changing this setting."}</small>`;
+  return `<section id="merge-risk-gate">${settingsSection("High-risk approval")}${settingsRow({ label: "High-risk approval", hint: effective }, toggle)}</section>`;
 }
 
 /**
@@ -633,7 +803,7 @@ export async function mergeQueueItems(
 }
 
 export function createMergeSettings(invalidate: () => void): {
-  mount(root: HTMLElement, engine: string | null): void;
+  mount(root: HTMLElement | null, engine: string | null): void;
 } {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
@@ -641,17 +811,9 @@ export function createMergeSettings(invalidate: () => void): {
   let view: View = { data: null, busy: null, error: null, saved: false };
   const paint = () => {
     if (!root) return;
-    const active = document.activeElement;
-    const held =
-      active instanceof HTMLElement && root.contains(active)
-        ? active.id
-          ? `#${CSS.escape(active.id)}`
-          : active.getAttribute("name")
-            ? `[name="${active.getAttribute("name")}"]`
-            : null
-        : null;
     renderMarkup(root, renderMergeSettings(view));
-    if (held) root.querySelector<HTMLElement>(held)?.focus({ preventScroll: true });
+    const chrome = document.querySelector("#page-chrome");
+    if (chrome) renderMarkup(chrome, renderMergeChrome(view));
   };
   const draft = () => {
     const form = root?.querySelector("form");
@@ -907,13 +1069,48 @@ export function createMergeSettings(invalidate: () => void): {
   const change = (event: Event) => {
     if (view.busy) return;
     const target = event.target as HTMLInputElement | HTMLSelectElement;
-    // A High-risk paths box changes on blur; repainting then would swallow the click that blurred
-    // it, such as Save. Submit and the other buttons read it.
-    if (target.name === "merge-ci-fix-attempts" || target.name === "session-quiet") return;
-    if (target.name.startsWith("merge-conflict-prone-")) return;
+    if (!target.name) return;
+    // Numeric fields commit on blur. Repainting here would swallow the click that blurred them.
+    if (target.type === "number") return;
     if (/^(repo|new|risk|ignore-bots|ignore-markers)-/.test(target.name)) return;
     draft();
     paint();
+  };
+  const reset = (event: Event) => {
+    if (view.busy || !engine) {
+      event.preventDefault();
+      return;
+    }
+    queueMicrotask(() => void load());
+  };
+  const shortcut = (event: KeyboardEvent) => {
+    const form = root?.querySelector("form");
+    if (
+      !form?.isConnected ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      document.querySelector('dialog[open], [role="dialog"]')
+    )
+      return;
+    if (
+      event.key.toLowerCase() === "s" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      if (!view.busy && !event.repeat) form.requestSubmit();
+    } else if (
+      event.key === "Escape" &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.repeat
+    ) {
+      event.preventDefault();
+      form.reset();
+    }
   };
   return {
     mount(next, nextEngine) {
@@ -921,12 +1118,21 @@ export function createMergeSettings(invalidate: () => void): {
       root?.removeEventListener("click", click);
       root?.removeEventListener("submit", submit);
       root?.removeEventListener("change", change);
+      root?.removeEventListener("reset", reset);
+      document.removeEventListener("keydown", shortcut);
       if (engine !== nextEngine) {
         generation += 1;
         view = { data: null, busy: null, error: null, saved: false };
       }
       root = next;
       engine = nextEngine;
+      if (!root) {
+        const chrome = document.querySelector("#page-chrome");
+        if (chrome?.querySelector('[form="merge-settings-form"]')) renderMarkup(chrome, "");
+        return;
+      }
+      document.addEventListener("keydown", shortcut);
+      root.addEventListener("reset", reset);
       root.addEventListener("click", click);
       root.addEventListener("submit", submit);
       root.addEventListener("change", change);

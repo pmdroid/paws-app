@@ -8,6 +8,7 @@ import {
   fieldProblem,
   markerLines,
   renderMergeSettings,
+  renderMergeChrome,
   riskGlobs,
 } from "./merge-settings";
 import { parseRoute } from "./route";
@@ -25,9 +26,10 @@ describe("Settings → Merging", () => {
     expect(parseRoute("/workspace/merging")).toEqual({ view: "workspace", page: "merging" });
   });
 
-  test("shows the defaults used by every project with no heading and no Projects or Issue rules", () => {
+  test("gives workspace defaults two labelled settings rows", () => {
     const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
-    expect(html).not.toContain("<h2>Merging</h2>");
+    expect(html).toContain('<h2 class="ds-settings-section">Merge order</h2>');
+    expect(html.match(/class="ds-setting"/g)).toHaveLength(2);
     expect(html).toContain("Used by every project.");
     for (const gone of ["Workspace default", "Projects", "Issue rules", "issue rule"])
       expect(html).not.toContain(gone);
@@ -59,7 +61,7 @@ describe("Settings → Merging", () => {
       default: { order: "github-queue", mainMoved: "ci" },
       githubQueue: { repositories: ["acme/platform"] },
     });
-    expect(help).toContain("GitHub&#39;s merge queue on acme/platform.");
+    expect(help).toContain("GitHub&#x27;s merge queue on acme/platform.");
   });
 
   test("says where GitHub's up-to-date rule makes overlap-only updates fall back", () => {
@@ -143,19 +145,17 @@ describe("Settings → Merging", () => {
       error: null,
       saved: false,
     });
-    expect(html).toContain("<h2>High-risk paths</h2>");
-    expect(html).toContain("<h3>acme/platform</h3>");
+    expect(html).toContain('<h2 class="ds-settings-section">High-risk paths</h2>');
+    expect(html).toContain('<h3 class="mono">acme/platform</h3>');
     expect(html).toMatch(
       /<textarea id="risk-0" name="risk-0"[^>]*>src\/auth\/\*\*\n\.github\/workflows\/\*\*<\/textarea>/,
     );
     const file = html.slice(
-      html.indexOf("<h3>acme/platform</h3>"),
-      html.indexOf("<h3>acme/web</h3>"),
+      html.indexOf('<h3 class="mono">acme/platform</h3>'),
+      html.indexOf('<h3 class="mono">acme/web</h3>'),
     );
-    expect(file).toContain('<ul class="risk-file"><li><code>infra/**</code></li></ul>');
+    expect(file).toMatch(/<textarea id="risk-file-0"[^>]*readonly[^>]*>infra\/\*\*<\/textarea>/);
     expect(file).toContain('at <span class="mono">a1b2c3d</span>. Change it in the repository.');
-    // The file's globs are not in an editable field.
-    expect(file).not.toMatch(/<(?:textarea|input)[^>]*>[^<]*infra/);
     expect(html).toContain(
       'No file on <span class="mono">origin/main</span> at <span class="mono">bbbbbbb</span>.',
     );
@@ -165,7 +165,7 @@ describe("Settings → Merging", () => {
   test("Pull request comments: the wait is editable and saved; an engine without it leaves it out", () => {
     const view = { ...data(), commentWait: { quietSeconds: 90, maxWaitSeconds: 600 } };
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
-    expect(html).toContain("<h2>Pull request comments</h2>");
+    expect(html).toContain("<h3>Pull request comments</h3>");
     expect(html).toContain('name="comment-quiet" type="number"');
     expect(html).toContain('value="90"');
     expect(html).toContain('name="comment-max" type="number"');
@@ -181,12 +181,9 @@ describe("Settings → Merging", () => {
     const view = { ...data(), commentWait: { quietSeconds: 90, maxWaitSeconds: 600 } };
     const ciFix = { attempts: 3, stored: 3 };
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false, ciFix });
-    expect(html).toContain("<h2>Pull request checks</h2>");
-    expect(html.indexOf("<h2>Pull request comments</h2>")).toBeLessThan(
-      html.indexOf("<h2>Pull request checks</h2>"),
-    );
-    expect(html.indexOf("<h2>Pull request checks</h2>")).toBeLessThan(
-      html.indexOf('class="settings-actions"'),
+    expect(html).toContain("<h3>Pull request checks</h3>");
+    expect(html.indexOf("<h3>Pull request comments</h3>")).toBeLessThan(
+      html.indexOf("<h3>Pull request checks</h3>"),
     );
     expect(html).toContain('<label for="merge-ci-fix-attempts">CI fix attempts</label>');
     expect(html).toMatch(
@@ -216,7 +213,7 @@ describe("Settings → Merging", () => {
       saved: false,
       ciFix: { error: "CI fix attempts could not be loaded. Reload to try again." },
     });
-    expect(failed).toContain("<h2>Pull request checks</h2>");
+    expect(failed).toContain("<h3>Pull request checks</h3>");
     expect(failed).toContain("CI fix attempts could not be loaded.");
     expect(failed).not.toContain('name="merge-ci-fix-attempts"');
     expect(
@@ -236,7 +233,7 @@ describe("Settings → Merging", () => {
       ],
     };
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
-    expect(html).toContain("<h2>Ignored PR comments</h2>");
+    expect(html).toContain("<h3>Ignored PR comments</h3>");
     expect(html).toMatch(/<textarea id="ignore-bots-0" name="ignore-bots-0"[^>]*>codecov\[bot\]</);
     expect(html).toContain(">&lt;!-- deploy-security-proof --&gt;</textarea>");
     expect(html).toContain(
@@ -328,18 +325,22 @@ describe("Settings → Merging", () => {
     expect(saved.highRiskRepositories).toEqual(view.highRiskRepositories);
     const html = renderMergeSettings({ data: saved, busy: null, error: null, saved: true });
     expect(html).toMatch(/name="risk-0"[^>]*>src\/auth\/\*\*<\/textarea>/);
-    expect(html).toContain("Merging settings saved.");
+    const chrome = renderMergeChrome({ data: saved, busy: null, error: null, saved: true });
+    expect(chrome).toContain("Merging settings saved.");
+    expect(chrome).toContain('type="submit" form="merge-settings-form"');
+    expect(chrome).toContain('type="reset" form="merge-settings-form"');
   });
 });
 
-test("Merging renders and submits the opt-in high-risk checkbox", () => {
+test("Merging renders and submits the opt-in high-risk switch", () => {
   for (const enabled of [false, true]) {
     const view = { ...data(), autoApproveHighRisk: enabled, riskGate: { on: true } };
     const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
     expect(html).toContain("Let high-risk changes through when both reviews are clean");
-    expect(html).toContain(
-      `aria-describedby="auto-approve-high-risk-help"${enabled ? " checked" : ""}>`,
-    );
+    const input = html.match(/<input[^>]*name="auto-approve-high-risk"[^>]*>/)?.[0];
+    expect(input).toContain('role="switch"');
+    expect(input).toContain('aria-describedby="auto-approve-high-risk-help"');
+    expect(input?.includes(" checked")).toBe(enabled);
     expect(html).toContain("High-risk approval");
     expect(html).toContain("Closeout accepted the exact commit");
     expect(mergeSettingsBody(view).autoApproveHighRisk).toBe(enabled);
@@ -357,7 +358,7 @@ test("automatic high-risk approval is disabled while the risk gate is off", () =
     error: null,
     saved: false,
   });
-  expect(html).toContain("checked disabled> Let high-risk");
+  expect(html).toMatch(/<input[^>]*disabled[^>]*name="auto-approve-high-risk"[^>]*checked/);
   expect(html).toContain("Turn on the risk gate before changing this setting.");
 });
 
@@ -394,7 +395,7 @@ describe("Conflict-prone files", () => {
     const html = render(
       Array.from({ length: 12 }, (_, index) => file(`src/f${index}.ts`, 12 - index)),
     );
-    expect(html).toContain("<summary>Show all 12</summary>");
+    expect(html).toContain('<details id="merge-hot-files-all"><summary>Show all 12</summary>');
     expect(html.indexOf("src/f9.ts")).toBeLessThan(html.indexOf("Show all"));
     expect(html.indexOf("src/f10.ts")).toBeGreaterThan(html.indexOf("Show all"));
   });
@@ -413,14 +414,12 @@ describe("Conflict-prone files", () => {
       error: null,
       saved: false,
     });
-    expect(html).toContain(
-      '<input type="checkbox" name="hot-hold" data-repository="acme/platform" data-path="src/index.ts"> Hold work that changes this file</label><span class="sub">Not held</span>',
-    );
+    expect(html.match(/<input[^>]*data-path="src\/index.ts"[^>]*>/)?.[0]).not.toContain("checked");
+    expect(html).toContain('<span class="ds-hint">Not held</span>');
     expect(html).toContain('<li class="hot-file opacity-60"><code>src/index.ts</code>');
     expect(html).not.toContain("Holding");
-    expect(html).toContain(
-      'data-path="src/db/drizzle-pg/meta/_journal.json" checked> Hold work that changes this file</label><p class="sub">Migrations made side by side need a manual rebase</p>',
-    );
+    expect(html).toMatch(/data-path="src\/db\/drizzle-pg\/meta\/_journal.json"[^>]*checked/);
+    expect(html).toContain("Migrations made side by side need a manual rebase");
     expect(
       mergeSettingsBody({
         ...data(),
@@ -430,7 +429,9 @@ describe("Conflict-prone files", () => {
   });
 
   test("an engine without parallel files shows the toggle disabled", () => {
-    expect(render([file("src/index.ts", 1)])).toContain(" checked disabled> Hold work");
+    expect(render([file("src/index.ts", 1)])).toMatch(
+      /<input[^>]*disabled[^>]*name="hot-hold"[^>]*checked/,
+    );
   });
 
   test("says nothing is held back without conflicts", () => {
@@ -452,9 +453,7 @@ describe("Conflict-prone files", () => {
   test("the hold switch and the rule render with a list, an empty list and no list", () => {
     for (const hotFiles of [[file("src/index.ts", 3)], [], undefined]) {
       const html = ruled(hotFiles ? { hotFiles } : {});
-      expect(html).toContain(
-        '<input type="checkbox" name="overlap-hold" aria-describedby="merge-overlap-hold-help" checked> Hold work that changes conflict-prone files</label>',
-      );
+      expect(html).toMatch(/name="overlap-hold"[^>]*checked/);
       expect(html).toContain(
         "On, a restart that changes one of these files waits until the other work on it has merged. Off, it does not wait for these files and is rebased if it conflicts.",
       );
@@ -473,9 +472,9 @@ describe("Conflict-prone files", () => {
       "No file reached 3 conflicts in the last 14 days, so nothing is held back.",
     );
     expect(ruled({})).toContain("The conflict-prone files could not be listed.");
-    expect(ruled({ overlapHold: false })).toContain(
-      'aria-describedby="merge-overlap-hold-help"> Hold work that changes conflict-prone files',
-    );
+    expect(
+      ruled({ overlapHold: false }).match(/<input[^>]*name="overlap-hold"[^>]*>/)?.[0],
+    ).not.toContain("checked");
   });
 
   test("the save body carries the switch and both numbers", () => {
@@ -497,14 +496,18 @@ describe("Conflict-prone files", () => {
         { ...file("src/busy.ts", 4), held: true },
       ],
     });
-    expect(html).toContain('data-path="src/index.ts" disabled> Hold work that changes this file');
-    expect(html).toContain('data-path="src/busy.ts" checked disabled> Hold work that changes');
-    expect(
-      ruled({
-        parallelFiles: [],
-        hotFiles: [{ ...file("src/busy.ts", 4), held: true }],
-      }),
-    ).toContain('data-path="src/busy.ts" checked> Hold work');
+    const box = (markup: string, path: string) =>
+      markup.match(new RegExp(`<input[^>]*data-path="${path}"[^>]*>`))?.[0];
+    expect(box(html, "src/index.ts")).toContain("disabled");
+    expect(box(html, "src/index.ts")).not.toContain("checked");
+    expect(box(html, "src/busy.ts")).toContain("disabled");
+    expect(box(html, "src/busy.ts")).toContain("checked");
+    const editable = ruled({
+      parallelFiles: [],
+      hotFiles: [{ ...file("src/busy.ts", 4), held: true }],
+    });
+    expect(box(editable, "src/busy.ts")).not.toContain("disabled");
+    expect(box(editable, "src/busy.ts")).toContain("checked");
   });
 
   test("an out-of-range number is named under its field and blocks the save", () => {
@@ -527,7 +530,15 @@ describe("Conflict-prone files", () => {
         `<small class="err" id="${id}-error" role="alert">Must be a whole number from 1 to ${max}</small>`,
       );
       expect(html).not.toContain(`id="${other}-error"`);
-      expect(html).toContain("Fix the field marked under Conflict-prone files.");
+      expect(
+        renderMergeChrome({
+          data: { ...data(), ...rule, ...view },
+          busy: null,
+          error: problem!.error,
+          field,
+          saved: false,
+        }),
+      ).toContain("Fix the field marked under Conflict-prone files.");
     }
   });
 });
@@ -536,7 +547,7 @@ test("Linear session controls render saved choices and save only applicable minu
   for (const sessionDone of ["pull_request", "ci_green", "settled"] as const) {
     const settings = { ...data(), sessionDone, sessionQuietMinutes: 17 };
     const html = renderMergeSettings({ data: settings, busy: null, error: null, saved: false });
-    expect(html).toContain(`value="${sessionDone}" checked`);
+    expect(html).toMatch(new RegExp(`name="session-done"[^>]*checked[^>]*value="${sessionDone}"`));
     expect(html.includes('name="session-quiet"')).toBe(sessionDone === "settled");
     expect(mergeSettingsBody(settings)).toMatchObject({
       sessionDone,
@@ -639,17 +650,17 @@ describe("grouped by the decision they control", () => {
     ["merge-hot-files", "Conflict-prone files", "0 files"],
   ] as const;
 
-  test("leads with the policy and one High-risk approval, then closed named summaries", () => {
+  test("leads with the policy and High-risk approval, then closed named summaries", () => {
     const html = render();
     const first = html.indexOf("<details");
     for (const lead of ['id="default-order"', 'id="default-main"', 'id="merge-lanes"'])
       expect(html.indexOf(lead)).toBeLessThan(html.indexOf('id="merge-risk-gate"'));
     expect(html.indexOf('id="merge-risk-gate"')).toBeLessThan(first);
-    expect(html.split("High-risk approval").length).toBe(2);
+    expect(html).toContain('<h2 class="ds-settings-section">High-risk approval</h2>');
     expect(html.split("The risk gate is off: set PAWS_PUBLIC_URL.").length).toBe(2);
     for (const [id, title, summary] of GROUPS)
       expect(html).toContain(
-        `<details id="${id}-group"><summary class="[&>h2]:inline"><h2${id === "merge-session" ? ' id="merge-session-title"' : ""}>${title}</h2> <span class="sub font-normal">${summary}</span></summary><section class="settings-section" id="${id}">`,
+        `<details class="ds-fold" id="${id}-group"><summary class="ds-setting"><h3${id === "merge-session" ? ' id="merge-session-title"' : ""}>${title}</h3><span class="ds-fold-value">${summary}`,
       );
     expect(html).toContain(
       '<details id="merge-add-repository"><summary class="btn">Add repository</summary>',
@@ -667,7 +678,9 @@ describe("grouped by the decision they control", () => {
 
   test("a rejected value opens the section that holds it", () => {
     const opened = (html: string) =>
-      GROUPS.filter(([id]) => html.includes(`<details id="${id}-group" open>`)).map(([id]) => id);
+      GROUPS.filter(([id]) =>
+        html.includes(`<details class="ds-fold" id="${id}-group" open="">`),
+      ).map(([id]) => id);
     expect(opened(render())).toEqual([]);
     expect(
       opened(

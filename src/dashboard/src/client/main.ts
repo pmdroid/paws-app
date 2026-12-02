@@ -576,7 +576,7 @@ function paint(): void {
   const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");
   if (skillsRoot) skillSettings.mount(skillsRoot, currentEngine());
   const mergeRoot = document.querySelector<HTMLElement>("#merge-settings");
-  if (mergeRoot) mergeSettings.mount(mergeRoot, currentEngine());
+  mergeSettings.mount(mergeRoot, currentEngine());
   const hooksRoot = document.querySelector<HTMLElement>("#hook-settings");
   if (hooksRoot) hookSettings.mount(hooksRoot, currentEngine());
   const accountsRoot = document.querySelector<HTMLElement>("#agent-account-settings");

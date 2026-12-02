@@ -37,6 +37,7 @@ import {
   ISSUE_LIST_SHORTCUTS,
   ISSUE_SHORTCUTS,
   PAGE_SHORTCUTS,
+  typing,
 } from "./shortcuts";
 import { KeyboardFooter } from "./ui/design";
 import { Button } from "./ui/button";
@@ -76,21 +77,30 @@ const ControllerRegions = memo(function ControllerRegions() {
   );
 });
 
+const MERGING_SHORTCUTS = [
+  ["/", "Search settings"],
+  ["⌘S", "Save"],
+  ["esc", "Discard changes"],
+] as const;
+
 const KBD = "rounded border border-border px-1";
 
 function ShortcutsHelp({
   open,
   onOpenChange,
   issues,
+  merging,
 }: {
   open: boolean;
   onOpenChange(next: boolean): void;
   issues: boolean;
+  merging: boolean;
 }) {
   const rows = [
     ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
     ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
     [shortcutLabel(), "Jump to…"],
+    ...(merging ? MERGING_SHORTCUTS : []),
     ["?", "Keyboard shortcuts"],
   ];
   return (
@@ -311,6 +321,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const [help, setHelp] = useState(false);
     const menu = useRef<HTMLButtonElement>(null);
     const navigating = useRef(false);
+    const searchOnOpen = useRef(false);
     authenticate = (value) => {
       setAuthenticated(value);
       if (!value) {
@@ -327,6 +338,27 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       });
       return shortcuts.dispose;
     }, [authenticated]);
+    useEffect(() => {
+      if (!authenticated || !merging) return;
+      const search = (event: KeyboardEvent) => {
+        if (
+          event.key !== "/" ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.defaultPrevented ||
+          typing(event.target) ||
+          document.querySelector('[role="dialog"]') ||
+          window.matchMedia("(min-width: 768px)").matches
+        )
+          return;
+        event.preventDefault();
+        searchOnOpen.current = true;
+        setOpen(true);
+      };
+      window.addEventListener("keydown", search);
+      return () => window.removeEventListener("keydown", search);
+    }, [authenticated, merging]);
     useEffect(() => {
       const media = window.matchMedia("(min-width: 768px)");
       const close = () => {
@@ -372,7 +404,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             </div>
           </Sidebar>
         )}
-        <div className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : ""}`}>
+        <div
+          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : merging ? " merging-shell" : ""}`}
+        >
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
               {authenticated && (
@@ -400,6 +434,15 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                   <SheetContent
                     side="left"
                     className="w-72 max-w-[calc(100%-2rem)] gap-0 bg-secondary-background p-0"
+                    initialFocus={() => {
+                      if (!searchOnOpen.current) return true;
+                      searchOnOpen.current = false;
+                      return (
+                        document.querySelector<HTMLElement>(
+                          '[role="dialog"] [data-settings-search]',
+                        ) ?? true
+                      );
+                    }}
                     finalFocus={() =>
                       navigating.current
                         ? document.querySelector<HTMLElement>("#content")
@@ -439,7 +482,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                 : authenticated
                   ? issueDetail
                     ? "issue-content flex w-full flex-1 flex-col"
-                    : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                    : merging
+                      ? "merging-scroll"
+                      : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
                   : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
@@ -454,17 +499,26 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                     ? ISSUE_LIST_SHORTCUTS
                     : issueDetail
                       ? ISSUE_SHORTCUTS
-                      : [
-                          ["g i", "Issues"],
-                          ["g q", "Questions"],
-                          ["g m", "Merge queue"],
-                          ["?", "Shortcuts"],
-                        ]
+                      : merging
+                        ? [...MERGING_SHORTCUTS, ["?", "Shortcuts"]]
+                        : [
+                            ["g i", "Issues"],
+                            ["g q", "Questions"],
+                            ["g m", "Merge queue"],
+                            ["?", "Shortcuts"],
+                          ]
                 }
               />
             </div>
           )}
-          {authenticated && <ShortcutsHelp open={help} onOpenChange={setHelp} issues={issueList} />}
+          {authenticated && (
+            <ShortcutsHelp
+              open={help}
+              onOpenChange={setHelp}
+              issues={issueList}
+              merging={merging}
+            />
+          )}
         </div>
       </div>
     );

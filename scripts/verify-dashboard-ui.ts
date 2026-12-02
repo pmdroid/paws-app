@@ -1005,7 +1005,7 @@ async function verifyDashboard() {
     const savedSession = admin.waitForRequest(
       (request) => request.method() === "PUT" && request.url().endsWith("/api/settings/merging"),
     );
-    await admin.locator('#merge-settings-form button[type="submit"]').click();
+    await admin.locator("#merge-save").click();
     expect((await savedSession).postDataJSON()).toMatchObject({
       sessionDone: "settled",
       sessionQuietMinutes: 17,
@@ -1029,7 +1029,7 @@ async function verifyDashboard() {
     await admin
       .locator("#ignore-markers-0")
       .fill(`<!-- deploy-security-proof -->\n${"x".repeat(201)}`);
-    await admin.locator('#merge-settings-form button[type="submit"]').click();
+    await admin.locator("#merge-save").click();
     await expect(admin.locator("#ignore-markers-0-error")).toHaveText(
       "Line 2 must be at most 200 characters",
     );

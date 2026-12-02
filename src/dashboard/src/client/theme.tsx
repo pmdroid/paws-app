@@ -354,7 +354,7 @@ function replace(node: DOMNode): ReactElement | undefined {
         className: cn(
           attribs.class,
           buttonVariants({
-            variant: has("seg")
+            variant: has("seg", "ghost")
               ? "ghost"
               : has("primary") || attribs["aria-pressed"] === "true"
                 ? "default"

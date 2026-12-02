@@ -114,7 +114,7 @@ test("settings controls retain native semantics, and chrome places actions befor
             disabled: true,
           }),
       ) +
-      markup.settingsFold("Advanced", "Manual", "<p>Details</p>") +
+      markup.settingsFold({ label: "Advanced", value: "Manual" }, "<p>Details</p>") +
       markup.saveBar('<button type="submit">Save</button>') +
       markup.keyboardFooter({
         shortcuts: [
