@@ -1,3 +1,4 @@
+import { initializeWorkspaceAccess } from "./workspace";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window, type HTMLInputElement, type HTMLButtonElement } from "happy-dom";
 import { mountRepositorySettings } from "./repository-settings";
@@ -282,4 +283,20 @@ test("the mounted page reloads both modes when the role changes", async () => {
   submit("access");
   await settleReactWork();
   expect(calls.filter(({ method }) => method === "PUT")).toHaveLength(1);
+});
+
+test("a failed session refresh clears the repository view without starting another read", async () => {
+  await mount("repositories");
+  const paths: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (url: URL | string) => {
+      paths.push(String(url));
+      return new Response(null, { status: 500 });
+    },
+    { preconnect: originalFetch.preconnect },
+  );
+  expect(await initializeWorkspaceAccess(() => "repositories")).toBe(false);
+  await settleReactWork();
+  expect(window.document.querySelector("#repositories-settings")?.textContent).toBe("");
+  expect(paths).toEqual(["/api/auth/session"]);
 });

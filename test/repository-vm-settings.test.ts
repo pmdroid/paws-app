@@ -155,6 +155,8 @@ test.each(["member", "observer"])(
     });
     for (const method of ["PUT", "DELETE"])
       expect((await call(method, { repository: "acme/api", maxCpus: 4 }, role)).status).toBe(403);
+    for (const method of ["HEAD", "OPTIONS"])
+      expect((await call(method, undefined, role)).status).toBe(403);
     expect(audits).toEqual([]);
   },
 );

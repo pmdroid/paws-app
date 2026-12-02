@@ -26,6 +26,15 @@ const counter = (text: string) => (text.length >= 250 ? `${text.length}/300` : "
 
 let repositoryMount: AbortController | undefined;
 
+export function clearRepositorySettings(): void {
+  repositoryMount?.abort();
+  repositoryMount = undefined;
+  const root = document.querySelector<HTMLElement>("#repositories-settings");
+  if (!root) return;
+  delete root.dataset.mounted;
+  renderMarkup(root, "");
+}
+
 export function mountRepositorySettings(engine: string | null): void {
   const root = document.querySelector<HTMLElement>("#repositories-settings");
   if (!root || root.dataset.mounted) return;

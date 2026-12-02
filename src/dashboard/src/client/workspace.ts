@@ -1,3 +1,4 @@
+import { clearRepositorySettings } from "./repository-settings";
 import { journalCaught } from "../journal";
 import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
@@ -61,6 +62,7 @@ export async function initializeWorkspaceAccess(page: () => SettingsPage | null)
     return ready;
   } finally {
     if (!ready) {
+      clearRepositorySettings();
       signedInReader = "";
       setSettingsAdmin(false);
     }
