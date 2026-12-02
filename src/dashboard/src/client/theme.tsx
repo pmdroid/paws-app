@@ -9,6 +9,7 @@ import parse, {
   type HTMLReactParserOptions,
 } from "html-react-parser";
 import { buttonVariants } from "./ui/button";
+import { FilterField } from "./ui/design";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Textarea } from "./ui/textarea";
@@ -252,6 +253,8 @@ function ViewTabs({ node }: { node: Element }) {
 function replace(node: DOMNode): ReactElement | undefined {
   if (!(node instanceof Element)) return;
   const { name, attribs } = node;
+  if ("data-design-primitive" in attribs)
+    return <>{domToReact(node.children as DOMNode[], designOptions)}</>;
   if ("data-view-tabs" in attribs) return <ViewTabs node={node} />;
   const classes = new Set((attribs.class ?? "").split(/\s+/));
   const has = (...names: string[]) => names.some((value) => classes.has(value));
@@ -1020,3 +1023,20 @@ function inRow(node: Element): boolean {
 }
 
 const options: HTMLReactParserOptions = { replace };
+
+const designOptions: HTMLReactParserOptions = {
+  replace(node) {
+    if (!(node instanceof Element)) return;
+    if (node.attribs.class === "ds-markup-slot")
+      return <>{domToReact(node.children as DOMNode[], options)}</>;
+    if (node.attribs.class === "ds-filter-field") {
+      const input = node.children.find(
+        (child) => child instanceof Element && child.name === "input",
+      );
+      if (input instanceof Element)
+        return (
+          <FilterField {...attributesToProps(input.attribs)} label={input.attribs["aria-label"]} />
+        );
+    }
+  },
+};

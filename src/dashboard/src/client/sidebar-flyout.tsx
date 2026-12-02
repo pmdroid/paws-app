@@ -142,7 +142,7 @@ export function SidebarFlyoutItem({
           role="menu"
           aria-label={label}
           onKeyDown={onPanelKey}
-          className="fixed z-30 w-52 gap-0.5 rounded-base border border-border bg-secondary-background p-1 shadow-lg"
+          className="ds-nav-popover fixed z-30 w-52 p-1"
         >
           {pages.map((page) => (
             <li key={page.id} role="none">
@@ -155,7 +155,6 @@ export function SidebarFlyoutItem({
                   close(false);
                   onNavigate?.();
                 }}
-                className="text-[13px]"
               >
                 {page.name}
               </SidebarMenuLink>
