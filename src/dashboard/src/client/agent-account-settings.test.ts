@@ -706,3 +706,30 @@ test("Manage saves an edited account name", async () => {
   ]);
   expect(root.querySelector("[data-account-id='A1'] strong")?.textContent).toBe("Studio");
 });
+
+test("a rejected rename keeps the draft editable and shows the error on its account", async () => {
+  const root = await mount();
+  await click(root, "A1", "open");
+  const accountRow = () => root.querySelector("[data-account-id='A1']")!;
+  const name = () => accountRow().querySelector<HTMLInputElement>("#account-name-A1")!;
+  const save = () =>
+    accountRow().querySelector<HTMLButtonElement>("[data-account-rename] button")!.click();
+  expect(name().closest("[draggable=true]")).toBeNull();
+  expect(accountRow().querySelector(".acct-row[draggable=true]")).not.toBeNull();
+
+  failure = "Another account for this agent has that label";
+  name().value = " Home ";
+  save();
+  await settle();
+  expect(name().value).toBe(" Home ");
+  expect(name().readOnly).toBe(false);
+  expect(accountRow().querySelector("[data-account-error]")?.textContent).toBe(failure);
+  expect(root.querySelector(".acct-page > [role='alert']")).toBeNull();
+
+  failure = null;
+  name().value = "Studio";
+  save();
+  await settle();
+  expect(accountRow().querySelector(".acct-title strong")?.textContent).toBe("Studio");
+  expect(accountRow().querySelector("[data-account-error]")).toBeNull();
+});

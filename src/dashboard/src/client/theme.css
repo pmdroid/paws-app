@@ -2353,9 +2353,6 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   justify-self: end;
   width: max-content;
 }
-.acct-detail:empty {
-  display: none;
-}
 .acct-detail,
 .acct-usage {
   display: grid;
@@ -2429,6 +2426,9 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 @media (max-width: 800px) {
   .acct-row.ds-row {
     grid-template-columns: minmax(0, 1fr) 88px 72px;
+  }
+  .acct-detail:empty {
+    display: none;
   }
   .acct-detail {
     grid-column: 1 / -1;

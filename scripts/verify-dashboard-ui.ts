@@ -2330,7 +2330,11 @@ async function verifyDashboard() {
           }),
         );
         const card = reader.locator('[data-account-id="A2"]');
+        const status = card.locator(".ds-status");
+        const signedOutColumn = (await status.boundingBox())!.x;
         await card.getByRole("button", { name: "Manage Personal" }).click();
+        await expect(card.locator(".acct-detail")).toBeEmpty();
+        expect((await status.boundingBox())!.x).toBe(signedOutColumn);
         await card.getByRole("button", { name: "Use an API key" }).click();
         await expect(card.getByPlaceholder("Anthropic API key")).toBeVisible();
         await card.getByPlaceholder("Anthropic API key").fill("sk-ant-api03-rejected");

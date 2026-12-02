@@ -73,7 +73,7 @@ export type AccountsView = {
   runners: Record<string, string> | null;
   busy: string | null;
   error: string | null;
-  rowError?: { id: string; message: string } | null;
+  rowError?: { id: string; message: string; renameDraft?: string } | null;
   confirm: string | null;
   removing?: string | null;
   apiKey?: string | null;
@@ -243,7 +243,8 @@ function accountPanel(
       ? tokenForm(account, busy)
       : "";
   const nameId = `account-name-${esc(account.id)}`;
-  const rename = `<form class="acct-token-form" data-account-rename><input id="${nameId}" name="label" required maxlength="80" autocomplete="off" value="${esc(account.label)}"${busy}><button class="btn" type="submit"${busy}>Save name</button></form>`;
+  const nameDraft = view.rowError?.id === account.id ? view.rowError.renameDraft : undefined;
+  const rename = `<form class="acct-token-form" data-account-rename><input id="${nameId}" name="label" required maxlength="80" autocomplete="off" value="${esc(nameDraft ?? account.label)}"${busy ? " readonly" : ""}><button class="btn" type="submit"${busy}>Save name</button></form>`;
   return `<div class="acct-panel">${status ? `<p class="sub" data-account-status>${esc(status)}</p>` : ""}${settingsRow({ label: "Account name", controlId: nameId }, rename)}${token}${actions}${move ? settingsRow({ label: "Run order" }, move) : ""}</div>`;
 }
 
@@ -288,13 +289,14 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       className: "acct-row",
       id: `account-row-${account.id}`,
       tabIndex: -1,
+      draggable: view.canManage && count > 1 ? true : undefined,
       role: "group",
       "aria-label": account.label,
     },
     `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
   );
   const panel = open || [view.confirm, view.removing, view.apiKey].includes(account.id);
-  return `<li class="acct-item" data-account-id="${esc(account.id)}"${view.canManage && count > 1 ? ' draggable="true"' : ""}>${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
+  return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
 }
 
 export function renderAgentAccountSettings(view: AccountsView): string {
@@ -378,7 +380,12 @@ export function createAgentAccountSettings(): {
       : null;
     if (!listed) view.error = "Your runners could not be loaded. Reload to try again.";
   };
-  const run = async (busy: string, change?: () => Promise<void>, id?: string) => {
+  const run = async (
+    busy: string,
+    change?: () => Promise<void>,
+    id?: string,
+    renameDraft?: string,
+  ) => {
     if (!engine || (view.busy && change)) return;
     Object.assign(view, { busy, error: null, confirm: null, removing: null, rowError: null });
     paint();
@@ -389,8 +396,13 @@ export function createAgentAccountSettings(): {
       journalCaught(error, "agent-account-settings.run", null);
       const message = error instanceof Error ? error.message : "Try again.";
       const status = (error as { status?: number }).status;
-      if (id && ((status === 403 && NOT_YOURS.has(message)) || view.apiKey === id))
-        view.rowError = { id, message };
+      if (
+        id &&
+        ((status === 403 && NOT_YOURS.has(message)) ||
+          view.apiKey === id ||
+          renameDraft !== undefined)
+      )
+        view.rowError = { id, message, renameDraft };
       else view.error = message;
     }
     view.busy = null;
@@ -509,13 +521,15 @@ export function createAgentAccountSettings(): {
     if (form.matches("[data-account-rename]")) {
       event.preventDefault();
       const id = form.closest<HTMLElement>("[data-account-id]")?.dataset.accountId;
-      const label = form.querySelector<HTMLInputElement>("input")!.value.trim();
+      const draft = form.querySelector<HTMLInputElement>("input")!.value;
+      const label = draft.trim();
       if (id && label)
         void run(
           "Saving the name…",
           () =>
             request(`/api/runners/agent-accounts/${encodeURIComponent(id)}`, "PATCH", { label }),
           id,
+          draft,
         );
       return;
     }
