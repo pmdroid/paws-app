@@ -59,6 +59,7 @@
     "@libsql/client": "0.18.0",
     "@octokit/graphql-schema": "15.26.1",
     "@playwright/test": "^1.64.0",
+    "@pmdroid/rulecheck": "0.2.0",
     "@tailwindcss/cli": "^4.3.3",
     "@types/bun": "^1.4.2",
     "@types/react": "^19.3.0",
