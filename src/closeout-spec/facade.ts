@@ -785,6 +785,23 @@ export type PolicyUnreadable = {
   commit: string | null;
 };
 
+export async function readMainPolicy(
+  repo: string,
+  main: string,
+  reader: GitReader = mirrorReader,
+): Promise<{ digest: string } | PolicyUnreadable> {
+  const input = { repo, git: reader };
+  const loaded = await filled(input, () => loadCommitPolicy(input, main));
+  if (loaded.ok && loaded.policy) return { digest: loaded.policy.digest };
+  return {
+    ok: false,
+    message: loaded.ok ? `no ${PUBLIC_POLICY_PATH} on main` : loaded.message,
+    path: PUBLIC_POLICY_PATH,
+    main,
+    commit: loaded.ok ? null : await lastPolicyChange(repo, main),
+  };
+}
+
 async function lastPolicyChange(repo: string, main: string): Promise<string | null> {
   const logged = await git(
     repo,

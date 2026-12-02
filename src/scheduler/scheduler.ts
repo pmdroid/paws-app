@@ -54,6 +54,7 @@ import {
   RUNNER_FULL,
   type ConflictProneRule,
   type ItemHold,
+  listPolicyOutagesSteps,
   type ItemRunnerVerdicts,
   type QueueWaitingFor,
   type ReadinessInputs,
@@ -124,6 +125,8 @@ export type SchedulerOptions = {
   conflictProne?: ConflictProneRule;
   log?: (line: string) => void;
 };
+
+const loggedPolicyHolds = new WeakMap<Db, Map<string, string>>();
 
 const HOLD_LINES: Record<ItemHold["reason"], string> = {
   blocked: "blocked by another issue",
@@ -623,12 +626,23 @@ async function admit(
         )
       : undefined;
     const starts: { item: Item; start: StartAdmission; pause?: string }[] = [];
+    const policyHolds = new Map<string, string>();
+    const outages = new Map(
+      (yield* listPolicyOutagesSteps(q)).map((row) => [row.repository.toLowerCase(), row]),
+    );
     // A runner-setup hold waits for the delegator, not for a slot: it is neither started nor
     // counted as waiting, so no queue notice or start timeout reaches it. Only the
     // `runner_setup.check` job ends it, after a runner write, never this tick.
     for (const item of items)
-      if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld)
-        starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
+      if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld) {
+        const outage = outages.get(`${item.owner}/${item.repo}`.toLowerCase());
+        if (outage)
+          policyHolds.set(
+            item.id,
+            `item ${item.identifier ?? item.id} held: ${outage.repository} has no usable Closeout policy on main (${outage.error}); Paws starts it once main has one`,
+          );
+        else starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
+      }
     const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));
     for (const entry of starts) {
       const pause = pauses.get(`${entry.item.owner}/${entry.item.repo}`.toLowerCase());
@@ -1198,6 +1212,7 @@ async function admit(
     yield* postConflictHoldsSteps(q, waits, now);
     return {
       armed,
+      policyHolds,
       admitted,
       waits,
       waiting: waiting.map(({ item }) => item.id),
@@ -1218,7 +1233,12 @@ async function admit(
   for (const [pair, at] of journaled) if (at <= now - SKIP_JOURNAL_MS) journaled.delete(pair);
   for (const line of result.moves) journal(line);
   if (result.armed) emitJobReady(store);
-  if (options.log) for (const line of result.changes) options.log(line);
+  if (options.log) {
+    for (const line of result.changes) options.log(line);
+    const previous = loggedPolicyHolds.get(store);
+    for (const [id, line] of result.policyHolds) if (previous?.get(id) !== line) options.log(line);
+    loggedPolicyHolds.set(store, result.policyHolds);
+  }
   await options.onWaiting?.(result.waiting);
   await options.onRunnerSetup?.(result.setup);
   await options.onWaits?.(result.waits);

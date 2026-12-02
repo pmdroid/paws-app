@@ -644,7 +644,7 @@ export const closeoutPolicyBlock = pgTable(
   },
   (table) => [
     index("closeout_policy_block_repository").on(table.repository),
-    check("closeout_policy_block_check_1", sql`cause = 'policy_unreadable'`),
+    check("closeout_policy_block_check_1", sql`cause IN ('policy_unreadable','policy_missing')`),
   ],
 );
 

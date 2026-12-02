@@ -25,7 +25,7 @@ export async function retryPolicyBlocks(
     now: number;
   },
 ): Promise<string[]> {
-  if (input.policy === null || "ok" in input.policy) return [];
+  if (input.policy === null || "ok" in input.policy || !input.policy.digest) return [];
   const answer = `${POLICY_LOADS_ANSWER} ${shortCommit(input.main)}.`;
   const answered = await store.transaction(function* (q) {
     const retried: string[] = [];

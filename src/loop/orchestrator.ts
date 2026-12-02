@@ -15,6 +15,8 @@ import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
 import {
   bindWorkItemRepositorySteps,
+  listPolicyOutagesSteps,
+  policyOutageBindingSteps,
   listRepositoryCandidates,
   reviewerFaultHolds,
   recordReviewerFaultSteps,
@@ -282,6 +284,7 @@ import {
   type TurnPass,
   broadTestCheck,
   candidatePolicyDigests,
+  readMainPolicy,
   ciMappings,
   trustedMergeResultPolicyError,
   mainTestChecks,
@@ -3744,21 +3747,22 @@ export class Orchestrator {
     const sessionId = loaded.sessionKey;
     if (sessionId && (await this.store.run((q) => getLinearSessionSteps(q, sessionId))))
       await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, loaded.id));
-    if (loaded.state === "queued")
-      await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "dispatched"));
     if (loaded.state === "recovering")
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
-    if (item === null || item.state !== "running") return;
+    if (item === null || (item.state !== "queued" && item.state !== "running")) return;
 
     {
       const handoff = readString(payload, "handoff") ?? undefined;
       if (this.options.linearTaskModes && item.sessionKey) {
         if (!(await this.resolveTaskMode(item, handoff))) return;
         item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
-        if (!item || item.state !== "running" || item.cancelRequested) return;
+        if (!item || (item.state !== "queued" && item.state !== "running") || item.cancelRequested)
+          return;
         const mode = await this.store.run((q) => getTaskModeSteps(q, loaded.id));
         if (isResponseTaskMode(mode)) {
+          item = await this.beginQueuedItem(item);
+          if (!item) return;
           if (
             (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) &&
             !(await this.selectRepository(item, "read"))
@@ -3777,6 +3781,13 @@ export class Orchestrator {
         return yield* issueVm(q, itemId, at);
       });
       if (!(await this.selectRepository(item))) return;
+      if ((item.state === "queued" || !item.currentRunId) && !(await this.startPolicyReady(item))) {
+        if (item.state === "running")
+          await this.requeueForModel(item, job, "Wait for a usable Closeout policy on main.");
+        return;
+      }
+      item = await this.beginQueuedItem(item);
+      if (!item) return;
       if (prepareVm && !("runnerId" in prepareVm)) {
         await this.requeueForModel(item, job, "Wait for the repository's issue VM.");
         return;
@@ -3804,6 +3815,64 @@ export class Orchestrator {
           readString(payload, "runId") === item.currentRunId,
       );
     }
+  }
+
+  private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {
+    return this.store.transaction(function* (q) {
+      const current = yield* getWorkItemSteps(q, item.id);
+      if (!current || current.version !== item.version || current.cancelRequested) return null;
+      if (current.state === "queued")
+        return yield* applyWorkItemEventSteps(q, item.id, "dispatched");
+      return current.state === "running" ? current : null;
+    });
+  }
+
+  private async startPolicyReady(item: WorkItemRecord): Promise<boolean> {
+    const repository = await this.repositoryForItem(item);
+    if (!repository) return false;
+    const signal = (await this.signalForItem(item.id)) ?? AbortSignal.timeout(120_000);
+    const policy = await this.readRepositoryMainPolicy(repository, item, signal);
+    if (!("ok" in policy)) return true;
+    await holdForPolicyOutage(this.store, {
+      repository: `${repository.owner}/${repository.repo}`,
+      unreadable: policy,
+      now: this.now(),
+    });
+    return false;
+  }
+
+  private async readRepositoryMainPolicy(
+    repository: RepositoryBinding,
+    item?: WorkItemRecord,
+    signal?: AbortSignal,
+  ) {
+    const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
+    const github = this.githubForRepository(repository);
+    if (this.mirrorsOff() && github) {
+      const reader = createGitHubGitReader({
+        locate: () => ({ ...repository, client: github.client, ...this.gitHubCredentials(github) }),
+      });
+      const main = await reader.fetchOriginMain(path);
+      if (!main.ok) throw new Error(main.stderr);
+      return readMainPolicy(path, main.commit, reader);
+    }
+    if (!item && github && existsSync(path)) {
+      const main = await fetchUpstreamMain({
+        ...repository,
+        client: github.client,
+        ...this.gitHubCredentials(github),
+        worktree: path,
+      });
+      return readMainPolicy(path, main);
+    }
+    await ensureBareMirror({
+      ...repository,
+      pawsRoot: this.options.pawsRoot,
+      networkGit:
+        item && signal ? await this.repositoryGit(item, repository, signal, "read") : undefined,
+    });
+    const main = await git(["-C", path, "rev-parse", "refs/remotes/origin/main"]);
+    return readMainPolicy(path, main.trim());
   }
 
   private helperRunner(
@@ -3969,6 +4038,9 @@ export class Orchestrator {
       );
       return true;
     }
+    const running = await this.beginQueuedItem(item);
+    if (!running) return false;
+    item = running;
     const run = await this.ensureRun(item);
     if (!(await this.checkProfileLabels(item, run.id))) return false;
     if (!handoff) {
@@ -6778,7 +6850,19 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     const repositoryName = repository ? `${repository.owner}/${repository.repo}` : null;
     const policyFailed = repositoryName !== null && policyLoadFailed(result?.decision);
-    const unreadable = policyFailed ? await this.unreadableMainPolicy(item) : null;
+    const missingPolicy =
+      result?.decision?.decision === "blocked" &&
+      result.decision.message?.startsWith("no Closeout policy on origin/main");
+    const unreadable = missingPolicy
+      ? {
+          message: "no .agents/closeout.yaml on main",
+          path: ".agents/closeout.yaml",
+          main: context.base,
+          commit: null,
+        }
+      : policyFailed
+        ? await this.unreadableMainPolicy(item)
+        : null;
     const brokenMain =
       repositoryName && policyFailed
         ? await policyOutageNote(
@@ -6793,7 +6877,13 @@ export class Orchestrator {
       now: this.now(),
       ...(brokenMain ? { error: brokenMain } : {}),
       ...(repositoryName && unreadable
-        ? { policyBlock: { repository: repositoryName, unreadable } }
+        ? {
+            policyBlock: {
+              repository: repositoryName,
+              unreadable,
+              cause: missingPolicy ? "policy_missing" : "policy_unreadable",
+            },
+          }
         : {}),
       version: current.version,
       publicUrl: this.options.publicUrl ?? null,
@@ -6809,7 +6899,7 @@ export class Orchestrator {
         ? "reviewer_fault"
         : rules.length > 0
           ? "rule_approval"
-          : exhausted || rounds >= limit
+          : !missingPolicy && (exhausted || rounds >= limit)
             ? "budget_spent"
             : result?.outcome === "blocked"
               ? "blocked_check"
@@ -9458,6 +9548,28 @@ export class Orchestrator {
   }
 
   async checkPolicyBlocks(): Promise<void> {
+    for (const { repository, questionId } of await this.store.run(listPolicyOutagesSteps)) {
+      try {
+        const binding = await this.store.run((q) => policyOutageBindingSteps(q, repository));
+        if (!binding) continue;
+        const policy = await this.readRepositoryMainPolicy(binding);
+        if (!("ok" in policy)) await policyLoads(this.store, repository, this.now());
+        else if (!questionId)
+          await holdForPolicyOutage(this.store, {
+            repository,
+            unreadable: policy,
+            now: this.now(),
+          });
+      } catch (error) {
+        journalCaught(
+          error,
+          "orchestrator.checkPolicyOutages",
+          repository,
+          undefined,
+          this.options.journal,
+        );
+      }
+    }
     for (const { itemId } of await policyBlockedRepositories(this.store)) {
       const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (!item) continue;
@@ -10789,7 +10901,7 @@ export class Orchestrator {
     const sessionId = this.activitySession(current);
     if (sessionId === null || body.trim() === "") return;
     if (
-      !(yield* this.canReportProgressSteps(q, item.id)) &&
+      !(yield* this.canReportProgressSteps(q, item.id, key === `${item.id}:repository`)) &&
       (kind === "thought" ||
         kind === "action" ||
         (yield* this.hasPublishedPullRequestSteps(q, sessionId))) &&
@@ -10846,11 +10958,19 @@ export class Orchestrator {
     );
   }
 
-  private *canReportProgressSteps(q: Q, itemId: string): Steps<boolean> {
+  private *canReportProgressSteps(
+    q: Q,
+    itemId: string,
+    repositorySelection = false,
+  ): Steps<boolean> {
     if (!(yield* this.jobCurrentSteps(q, itemId))) return false;
     const item = yield* getWorkItemSteps(q, itemId);
     if (item === null || item.cancelRequested) return false;
-    if (!["running", "verifying", "merge_queue"].includes(item.state)) return false;
+    if (
+      !["running", "verifying", "merge_queue"].includes(item.state) &&
+      !(repositorySelection && item.state === "queued")
+    )
+      return false;
     const sessionId = this.activitySession(item);
     return (
       sessionId === null ||
@@ -13831,6 +13951,11 @@ export class Orchestrator {
       throw new Error("Prior ACP process cleanup could not be verified");
     const bound = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
     if (bound !== null && access === "write") return true;
+    const failSelection = async () => {
+      const running = await this.beginQueuedItem(item);
+      if (running)
+        await this.fail(running, "no_repository", "No configured GitHub repository is accessible.");
+    };
     const liveKey = `repository:${item.id}`;
     const live = await this.beginLive(item.id, liveKey);
     const controller = live.controller;
@@ -13961,7 +14086,7 @@ export class Orchestrator {
         candidates.splice(selectedIndex, 1);
       }
       if (candidates.length === 0) {
-        await this.fail(item, "no_repository", "No configured GitHub repository is accessible.");
+        await failSelection();
         return false;
       }
       if (candidates.length === 1 && savedAnswer === null) {
@@ -13976,7 +14101,7 @@ export class Orchestrator {
         controller.signal.throwIfAborted();
         if (!(await current())) return false;
         if (!accessible) {
-          await this.fail(item, "no_repository", "No configured GitHub repository is accessible.");
+          await failSelection();
           return false;
         }
         await this.store.transaction((q) =>
@@ -14116,16 +14241,18 @@ export class Orchestrator {
           .slice(0, 3);
       }
       if (ranked.length === 0) {
-        await this.fail(item, "no_repository", "No configured GitHub repository is accessible.");
+        await failSelection();
         return false;
       }
-      const sessionId = this.activitySession(item);
+      const running = await this.beginQueuedItem(item);
+      if (!running) return false;
+      const sessionId = this.activitySession(running);
       if (sessionId === null) throw new Error("Repository selection has no tracker session");
       const now = this.now();
       await this.store.transaction(function* (q) {
         const { question } = yield* askSteps(
           q,
-          { itemId: item.id, runId: null, sessionId, version: item.version },
+          { itemId: item.id, runId: null, sessionId, version: running.version },
           "repository",
           "Which repository should I use? Choose one of the configured repositories or describe your choice.",
           {
@@ -14139,6 +14266,9 @@ export class Orchestrator {
       });
       await this.flush();
       return false;
+    } catch (error) {
+      await this.beginQueuedItem(item);
+      throw error;
     } finally {
       this.endLive(liveKey, live);
     }
