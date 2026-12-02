@@ -15,9 +15,7 @@ export default {
     const outage = () => getPolicyOutage(proof.store, ACME.repository);
     const line =
       "item ACME-7 held: acme/widgets has no usable Closeout policy on main (no .agents/closeout.yaml on main); Paws starts it once main has one";
-    const held = await proof.waitFor("the scheduler logs the hold", () =>
-      proof.journal.includes(line),
-    );
+    const held = await proof.waitFor("the hold is logged", () => proof.journal.includes(line));
     const recorded = await outage();
     proof.expect(
       "the issue remains queued without a turn or question and the hold names the missing policy",
