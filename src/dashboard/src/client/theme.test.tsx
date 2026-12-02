@@ -103,16 +103,13 @@ test("question options separate the number, label, and recommendation", () => {
   expect(head).toContain("[&amp;&gt;.title]:col-span-full");
 });
 
-test("overview keeps action rows responsive without delivery columns", () => {
+test("overview keeps shared groups, glyphs and selected rows after markup rendering", () => {
   const html = markup(ready("overview").content);
-  const rows = classNames(html, "overview-row");
-  expect(rows.length).toBeGreaterThan(0);
-  for (const value of rows) {
-    expect(value).toContain("flex-wrap");
-    expect(value).toContain("justify-between");
-  }
-  expect(classNames(html, "overview-copy")[0]).toContain("break-words");
-  expect(html).not.toContain("overview-columns");
+  expect(classNames(html, "ds-group")).toHaveLength(5);
+  expect(classNames(html, "ds-row")).toHaveLength(6);
+  expect(classNames(html, "ds-glyph-awaiting").length).toBeGreaterThan(0);
+  expect(html).toContain('data-selected="true"');
+  expect(html).not.toContain("data-stat-value");
 });
 
 test("run checks, transcripts, and stop controls keep their columns aligned", () => {
@@ -174,7 +171,7 @@ test("issues list shows blockers without positioned CSS", () => {
   expect(rendered.content).toContain("Blocked by");
   expect(rendered.content).not.toContain("style=");
   expect(markup(rendered.content)).toMatch(
-    /<tr data-slot="table-row" class="[^"]* issue-row" data-issue-state=/,
+    /<div role="row" data-issue-state=[^>]+class="ds-row issue-columns issue-row"/,
   );
 });
 

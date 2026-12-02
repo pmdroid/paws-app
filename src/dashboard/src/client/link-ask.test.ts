@@ -33,7 +33,7 @@ function model(
 test("Needs you shows a link ask with its kind's button, linking to the card", () => {
   const html = render(model({})).content;
   expect(html).toContain('href="/issues/ENG-103#closeout"');
-  expect(html).toContain("Review bypass</a>");
+  expect(html).toContain('aria-label="Review bypass: ENG-103">Review</a>');
   expect(html).toContain("independent-review failed (P1, docs/smoke-test.md).");
   expect(html).not.toContain('href="/questions/Q-41"');
 });
@@ -153,7 +153,7 @@ function withRisk() {
 test("Needs you shows a rounds ask with Answer question, linking to the rounds card", () => {
   const html = render(model({ snapshot: withRounds() })).content;
   expect(html).toContain('href="/issues/ENG-103#review-rounds"');
-  expect(html).toContain("Answer question</a>");
+  expect(html).toContain('aria-label="Answer question: ENG-103" data-overview-answer>Answer</a>');
   expect(html).toContain("unchecked null");
 });
 
@@ -176,7 +176,7 @@ test("the item page shows each round, the open findings and the three choices", 
 test("Needs you shows a high-risk item with a Review risk button", () => {
   const html = render(model({ snapshot: withRisk() })).content;
   expect(html).toContain('href="/issues/ENG-103#risk"');
-  expect(html).toContain("Review risk</a>");
+  expect(html).toContain('aria-label="Review risk: ENG-103">Review</a>');
 });
 
 test("the Risk card shows the paths, Closeout and findings, and three decisions", () => {
@@ -258,7 +258,7 @@ function withRule(): FullStatus {
 test("Needs you shows a rule ask with Review rule, linking to the rule card", () => {
   const html = render(model({ snapshot: withRule() })).content;
   expect(html).toContain('href="/issues/ENG-103#rule"');
-  expect(html).toContain("Review rule</a>");
+  expect(html).toContain('aria-label="Review rule: ENG-103">Review</a>');
 });
 
 test("the rule card shows the finding, a reason field, Approve and Send back", () => {

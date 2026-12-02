@@ -544,8 +544,36 @@
     {
       "idx": 77,
       "version": "7",
-      "when": 1796166309827,
-      "tag": "0077_agent_usage",
+      "when": 1796165391583,
+      "tag": "0077_agent_model_catalog_agent_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796190270723,
+      "tag": "0078_repository_vm_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796194947295,
+      "tag": "0079_issue_vm_spec",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1796215550522,
+      "tag": "0080_infra_costs",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1796232119759,
+      "tag": "0081_agent_usage",
       "breakpoints": true
     }
   ]

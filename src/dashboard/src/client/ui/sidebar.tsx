@@ -39,9 +39,7 @@ export function SidebarContent({ className, ...props }: ComponentProps<"div">) {
 }
 
 export function SidebarGroup({ className, ...props }: ComponentProps<"section">) {
-  return (
-    <section data-slot="sidebar-group" className={cn("mb-5 space-y-2", className)} {...props} />
-  );
+  return <section data-slot="sidebar-group" className={className} {...props} />;
 }
 
 export function SidebarMenu({ className, ...props }: ComponentProps<"ul">) {

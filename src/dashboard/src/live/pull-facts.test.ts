@@ -94,7 +94,7 @@ function results(issue: IssueDetailResponse): string {
   const route = parseRoute(`/issues/${issue.issue.id}`);
   const page = { route, phase: "ready" as const, issue, error: null, engineUrl: null };
   const html = render({ ...page, closeout: openedView() }).content.replace(/\s+/g, " ");
-  return html.slice(html.indexOf('id="results-heading"'));
+  return html.slice(html.indexOf('aria-label="Results"'));
 }
 
 test.each([
@@ -144,8 +144,8 @@ test.each([
       size: SIZE,
     });
     const html = results(issue);
-    expect(html).toContain('<span class="lin-id">#41</span> Cache it</a>');
-    expect(html).toContain(`class="st ${state}"`);
+    expect(html).toContain(">Cache it</a>");
+    expect(html).toContain(`data-pull-state="${state}"`);
     expect(html).toContain(line);
     expect(html).toContain("+3 −1 in 2 files");
     expect(html.includes(`Merged as <a href="https://github.com/acme/app/commit/${SHA}"`)).toBe(
@@ -161,7 +161,7 @@ test("missing text, CI, branch and mirror leave those fields out", async () => {
   const openedAt = new Date(NOW + 2).toISOString();
   expect(bare.issue.pr).toEqual({ number: 41, url: URL41, state: "open", openedAt });
   const html = results(bare);
-  expect(html).toContain('<span class="lin-id">#41</span> Work ENG-4</a>');
+  expect(html).toContain(">Work ENG-4</a>");
   expect(html).not.toContain("data-result-size");
   await withPull(db, "ENG-5", "a".repeat(40), "b".repeat(40));
   const lost = (await detail(db, home, "ENG-5")).issue.pr;

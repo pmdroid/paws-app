@@ -1,11 +1,13 @@
 import {
   agentModelSourcesSteps,
   cachedAgentModelsSteps,
+  latestModelCatalogRowSteps,
   finishAgentModelProbeSteps,
   insertAgentModelProbeSteps,
   lastAgentModelProbeAtSteps,
   pendingAgentModelProbesSteps,
   runnerHealthCommandOutstandingSteps,
+  runnerAgentCurrentVersionSteps,
   runnerOccupancySteps,
   runnerStandingSteps,
   saveAgentModelCatalogSteps,
@@ -19,7 +21,12 @@ import {
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
-import { resolveRunnerAccountSteps } from "../runner-placement";
+import {
+  PlacementUnavailableError,
+  resolveRunnerAccountSteps,
+  type RunnerPlacement,
+} from "../runner-placement";
+import type { AgentProfile } from "../config";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
 import { BUNDLED_MODELS, MODELS_DEV_URL, bundledList, mergeModelsDev } from "./defaults";
 
@@ -45,6 +52,88 @@ const refreshMs = 6 * 60 * 60_000;
 const retryMs = 10 * 60_000;
 const concrete = (id: string) =>
   !["default", "auto", "claude", "codex", "grok", "opencode"].includes(id.toLowerCase());
+
+function compareVersions(left: bigint[], right: bigint[]): number {
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const difference = (left[i] ?? 0n) - (right[i] ?? 0n);
+    if (difference !== 0n) return difference > 0n ? 1 : -1;
+  }
+  return 0;
+}
+
+export function resolveModelFamily(value: string, catalogIds: readonly string[]): string {
+  if (catalogIds.includes(value)) return value;
+  const family = value.toLowerCase();
+  let selected = value;
+  let newest: bigint[] | undefined;
+  for (const id of catalogIds) {
+    const match = /^[a-z]+-(\d+(?:\.\d+)*)-(.+)$/.exec(id);
+    if (!match || match[2]!.toLowerCase() !== family) continue;
+    const version = match[1]!.split(".").map(BigInt);
+    if (newest && compareVersions(version, newest) <= 0) continue;
+    selected = id;
+    newest = version;
+  }
+  return selected;
+}
+
+export function* repositoryProfileSteps(
+  q: Q,
+  placement: RunnerPlacement,
+  itemId: string,
+  role: "implementer" | "reviewer",
+  profile: AgentProfile,
+  repository?: { owner: string; repo: string },
+): Steps<AgentProfile | string> {
+  const preview = placement.previewSteps;
+  if (!preview) return "no usable agent account";
+  const request = { itemId, role, repository, purpose: "work" as const };
+  const { agent, model, effort } = profile;
+  try {
+    const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
+    if (!candidates.length) return "no usable agent account";
+    if (model === null && effort === undefined) return profile;
+    const listed = new Set<string>();
+    const supported = new Map<string, Set<string>>();
+    for (const runner of candidates) {
+      const row = yield* latestModelCatalogRowSteps(q, runner.id, agent);
+      if (!row) continue;
+      const header = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson));
+      const ids = model === null ? [header.identity?.model] : header.models?.map(({ id }) => id);
+      for (const id of ids ?? []) {
+        if (!id) continue;
+        listed.add(id);
+        if (effort !== undefined) {
+          const probe = yield* latestModelCatalogRowSteps(q, runner.id, agent, id);
+          const result = probe
+            ? RunnerHealthResultSchema.parse(JSON.parse(probe.resultJson))
+            : header.identity?.model === id
+              ? header
+              : null;
+          if (!result?.efforts?.some((choice) => choice.id === effort)) continue;
+        }
+        let runners = supported.get(id);
+        if (!runners) supported.set(id, (runners = new Set()));
+        runners.add(runner.id);
+      }
+    }
+    if (model === null)
+      return supported.size ? profile : "the default model has no matching probed effort";
+    const selected = resolveModelFamily(model, [...supported.keys()]);
+    const runners = supported.get(selected);
+    if (!runners)
+      return listed.has(resolveModelFamily(model, [...listed]))
+        ? "the model has no matching probed effort"
+        : "the model is missing from eligible runners' probed catalogs";
+    const matching = yield* preview(q, { ...request, profile: { agent, model: selected } });
+    return matching.some(({ id }) => runners.has(id))
+      ? { ...profile, model: selected }
+      : "no usable agent account for the model";
+  } catch (error) {
+    if (error instanceof PlacementUnavailableError) return "no usable agent account";
+    throw error;
+  }
+}
 
 export function createRunnerModels(options: {
   store: Db;
@@ -107,6 +196,10 @@ export function createRunnerModels(options: {
     const rows = yield* cachedAgentModelsSteps(q, source);
     const header = rows.find((row) => row.model === "");
     const catalog = header ? RunnerHealthResultSchema.parse(JSON.parse(header.resultJson)) : null;
+    const version = yield* runnerAgentCurrentVersionSteps(q, source.runnerId, source.agent);
+    const fresh = (row: { updatedAt: number; agentVersion: string | null }) =>
+      row.updatedAt > now() - refreshMs &&
+      (row.agentVersion === null || version === null || row.agentVersion === version);
     for (const model of [
       "",
       ...(catalog?.models ?? []).map((entry) => entry.id).filter(concrete),
@@ -114,7 +207,7 @@ export function createRunnerModels(options: {
       const row =
         rows.find((entry) => entry.model === model) ??
         (model && catalog?.identity?.model === model ? header : undefined);
-      if (row && row.updatedAt > now() - refreshMs) continue;
+      if (row && fresh(row)) continue;
       const last = yield* lastAgentModelProbeAtSteps(q, source, model);
       if (!last || last <= now() - retryMs) return model;
     }

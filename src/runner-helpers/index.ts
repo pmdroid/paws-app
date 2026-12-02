@@ -8,6 +8,7 @@ import {
   linearSessionClientIdSteps,
   openSessionHelperSteps,
   recordCommandAccountSteps,
+  recordAgentUsageSteps,
   runnerHelperAcknowledgedSteps,
   runnerHelperAvailabilitySteps,
   runnerHelperResultMatchesSteps,
@@ -486,12 +487,27 @@ export function createRunnerHelpers(options: {
         if (parsed.probe && parsed.probe.path !== command.probe?.path)
           throw new Error("Runner helper result probe does not match its command");
         const payload = JSON.stringify(parsed);
-        if (row.result !== null) {
+        if (
+          row.result !== null ||
+          !(yield* storeRunnerHelperResultSteps(q, parsed.commandId, payload))
+        ) {
           if (!(yield* runnerHelperResultMatchesSteps(q, parsed.commandId, payload)))
             throw new Error("Runner helper result is immutable");
           return { duplicate: true };
         }
-        yield* storeRunnerHelperResultSteps(q, parsed.commandId, payload);
+        yield* recordAgentUsageSteps(q, {
+          runId: command.conversation?.runId ?? null,
+          generation: null,
+          commandId: command.id,
+          itemId: command.conversation?.itemId ?? null,
+          workspaceId: command.workspaceId,
+          repository: command.summary?.repository ?? command.probe?.repository ?? null,
+          agent: command.profile.agent,
+          model: parsed.identity?.model ?? command.profile.model ?? null,
+          accountId: command.account?.accountId ?? null,
+          observedAt: now(),
+          ...(parsed.usage ? { usage: parsed.usage } : {}),
+        });
         return { duplicate: false };
       });
     },

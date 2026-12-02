@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,10 +44,12 @@ async function withControlPlane(
     logged: string[];
     level: string | undefined;
     heartbeats: Record<string, unknown>[];
+    daemonRoot: string;
+    packages?: string[];
   }) => Promise<void>,
   sampleHost?: () => RunnerHostStatus,
   packageManifest?: string,
-  fake: { refuses?: readonly string[]; now?: () => number } = {},
+  fake: { refuses?: readonly string[]; now?: () => number; manageSystemPackages?: boolean } = {},
 ) {
   const refuses = fake.refuses ?? ["healthFailure", "upgradingTo"];
   const root = mkdtempSync(join(tmpdir(), "paws-control-plane-level-"));
@@ -102,7 +104,12 @@ async function withControlPlane(
         heartbeats.push(body);
         if (refuses.some((field) => field in body))
           return Response.json({ error: "denied" }, { status: 403 });
-        return Response.json({ leases: [], fenced: [], protocolLevel: plane.level });
+        return Response.json({
+          leases: [],
+          fenced: [],
+          protocolLevel: plane.level,
+          packages: plane.packages,
+        });
       }
       if (path === "/v1/helper-commands") {
         const signed = signRunnerCommand({
@@ -122,8 +129,10 @@ async function withControlPlane(
   });
   const address = enrollment.address();
   if (!address || typeof address === "string") throw new Error("Enrollment has no port");
+  const daemonRoot = join(root, "daemon");
   const daemon = openRunnerDaemon({
-    root: join(root, "daemon"),
+    root: daemonRoot,
+    manageSystemPackages: fake.manageSystemPackages,
     controlPlaneUrl: `https://localhost:${address.port}`,
     runnerApiUrl: `https://localhost:${listener.port}`,
     serverCa: server.cert,
@@ -131,7 +140,15 @@ async function withControlPlane(
     ...(packageManifest ? { packageManifest } : {}),
     ...(fake.now ? { now: fake.now } : {}),
   });
-  const plane = { daemon, accepted, logged, level, heartbeats };
+  const plane = {
+    daemon,
+    accepted,
+    logged,
+    level,
+    heartbeats,
+    daemonRoot,
+    packages: undefined as string[] | undefined,
+  };
   try {
     await daemon.enroll("level-proof", "t".repeat(43));
     await daemon.pollHelperCommands();
@@ -169,10 +186,11 @@ test("a heartbeat a Paws without health reporting refuses is sent again without 
 
 test("a heartbeat skips the shape a Paws refused until the retry interval passes", async () => {
   const failure = "EACCES: permission denied, lstat '/var/lib/paws-agent/.local/share'";
-  let clock = Date.now();
+  let clock: number | undefined;
   await withControlPlane(
     CONTROL_PLANE_PROTOCOL_LEVEL,
     async ({ daemon, heartbeats }) => {
+      clock = Date.now();
       const sent = async () => {
         heartbeats.length = 0;
         await daemon.heartbeat();
@@ -188,7 +206,7 @@ test("a heartbeat skips the shape a Paws refused until the retry interval passes
     },
     () => ({ runnerVersion: "1.4.0", healthFailure: failure }),
     undefined,
-    { now: () => clock },
+    { now: () => clock ?? Date.now() },
   );
 }, 30_000);
 
@@ -259,5 +277,38 @@ test("a runner below the control plane's level says so after a heartbeat, in eit
       expect(plane.daemon.belowMinimum()).toBe(false);
     },
     () => ({ runnerVersion: "0.1.107" }),
+  );
+}, 30_000);
+
+test("personal runner heartbeats stage changed package lists and fall back when status is refused", async () => {
+  await withControlPlane(
+    CONTROL_PLANE_PROTOCOL_LEVEL,
+    async (plane) => {
+      const requests = join(plane.daemonRoot, "package-requests.json");
+      plane.packages = ["libc6-dev"];
+      await plane.daemon.heartbeat();
+      expect(JSON.parse(readFileSync(requests, "utf8"))).toEqual(["libc6-dev"]);
+      const inode = statSync(requests).ino;
+      const status = [{ name: "libc6-dev", state: "installed", version: "2.39", error: null }];
+      writeFileSync(join(plane.daemonRoot, "package-status.json"), JSON.stringify(status));
+      plane.heartbeats.length = 0;
+      await plane.daemon.heartbeat();
+      expect(plane.heartbeats.map((body) => body.packages)).toEqual([status, undefined]);
+      expect(statSync(requests).ino).toBe(inode);
+      plane.packages = undefined;
+      plane.heartbeats.length = 0;
+      await plane.daemon.heartbeat();
+      expect(plane.heartbeats.map((body) => body.packages)).toEqual([undefined]);
+      expect(statSync(requests).ino).toBe(inode);
+      plane.packages = ["libc6-dev\n"];
+      await expect(plane.daemon.heartbeat()).rejects.toThrow();
+      expect(statSync(requests).ino).toBe(inode);
+      plane.packages = [];
+      await plane.daemon.heartbeat();
+      expect(JSON.parse(readFileSync(requests, "utf8"))).toEqual([]);
+    },
+    undefined,
+    undefined,
+    { refuses: ["packages"], manageSystemPackages: true },
   );
 }, 30_000);

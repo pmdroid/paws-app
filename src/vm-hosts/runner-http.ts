@@ -14,7 +14,7 @@ import {
 import { journalCaught } from "../journal";
 import { readWebhookBody } from "../webhook-body";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
-import { vmHostSlots } from "./slots";
+import { hostIssueVmSize, vmHostSlots } from "./slots";
 
 type HostVm = {
   id: string;
@@ -22,6 +22,8 @@ type HostVm = {
   want?: "awake" | "asleep";
   token?: string;
   hold?: true;
+  size?: ReturnType<typeof hostIssueVmSize>;
+  packages?: string[];
 };
 
 const ENROLLMENT_MS = 10 * 60_000;
@@ -57,7 +59,14 @@ type UnitReport = z.infer<typeof UnitReportSchema>;
  * before that stop says `sleepCheck: true`; any other host never hears that a VM wants asleep,
  * so it keeps the VM running and the sleep fails at its deadline instead of losing sign-ins.
  */
-function* viewSteps(q: Q, runnerId: string, report: UnitReport, now: number, disks: boolean) {
+function* viewSteps(
+  q: Q,
+  runnerId: string,
+  report: UnitReport,
+  now: number,
+  disks: boolean,
+  perItem: boolean,
+) {
   const { running } = report;
   const runner = yield* getRunnerSteps(q, runnerId);
   const machine = runner ? yield* vmHostMachineSteps(q, runner.workspaceId, runnerId) : null;
@@ -70,9 +79,16 @@ function* viewSteps(q: Q, runnerId: string, report: UnitReport, now: number, dis
   });
   if (report.disks)
     yield* recordVmHostDisksSteps(q, { runnerId, disks: report.disks, reportedAt: now });
-  const vms = (yield* liveHostIssueVmsSteps(q, runnerId)).map(({ id, state, want }) =>
-    want === "asleep" && report.sleepCheck !== true ? { id, state } : { id, state, want },
-  );
+  const { host } = machine;
+  const vms = (yield* liveHostIssueVmsSteps(q, runnerId))
+    .filter(({ spec }) => disks || !spec)
+    .map(({ id, state, want, spec }) => ({
+      id,
+      state,
+      ...(want === "asleep" && report.sleepCheck !== true ? {} : { want }),
+      ...(spec && perItem ? { size: hostIssueVmSize(spec, host), packages: spec.packages } : {}),
+      ...(spec && !perItem ? { hold: true as const } : {}),
+    }));
   const size = { vcpus: machine.host.vmVcpus, memoryGb: machine.host.vmMemoryGb };
   if (!disks)
     return {
@@ -81,12 +97,13 @@ function* viewSteps(q: Q, runnerId: string, report: UnitReport, now: number, dis
       size,
       vms,
     } as VmHostRunnerView;
-  const tokens = yield* enrollmentTokensSteps(q, runnerId, running, now);
+  const tokens = yield* enrollmentTokensSteps(q, runnerId, running, now, perItem);
   return {
     vmHost: true,
-    slots: vmHostSlots(machine, machine.host).slots,
+    slots: perItem ? (machine.host.slotCap ?? 254) : vmHostSlots(machine, machine.host).slots,
     size: { ...size, diskGb: machine.host.vmDiskGb },
     vms: vms.map((vm) => {
+      if (vm.hold) return vm;
       const token = tokens.get(vm.id);
       if (token === null) return { ...vm, hold: true };
       return token === undefined ? vm : { ...vm, token };
@@ -101,10 +118,16 @@ function* viewSteps(q: Q, runnerId: string, report: UnitReport, now: number, dis
  * A VM that can't get one (its member may no longer own a runner, or the workspace is at its
  * pending enrollment limit) maps to null: the host holds it rather than boot it unenrolled.
  */
-function* enrollmentTokensSteps(q: Q, hostRunnerId: string, running: string[], now: number) {
+function* enrollmentTokensSteps(
+  q: Q,
+  hostRunnerId: string,
+  running: string[],
+  now: number,
+  perItem: boolean,
+) {
   const tokens = new Map<string, string | null>();
   for (const vm of yield* hostIssueVmsAwaitingEnrollmentSteps(q, hostRunnerId)) {
-    if (running.includes(vm.id)) continue;
+    if (running.includes(vm.id) || (!perItem && vm.spec)) continue;
     if (!vm.memberUsable) {
       tokens.set(vm.id, null);
       continue;
@@ -141,6 +164,7 @@ export async function handleVmHostRunnerRequest(
   const url = new URL(request.url);
   if (url.pathname !== "/v1/issue-vms") return null;
   const disks = url.searchParams.get("disks") === "1";
+  const perItem = disks && url.searchParams.get("resources") === "1";
   if (request.method !== "POST") return Response.json({ error: "Use POST." }, { status: 405 });
   const body = await readWebhookBody(request, 65_536);
   if (body instanceof Response) return body;
@@ -154,6 +178,6 @@ export async function handleVmHostRunnerRequest(
   if (!report.success)
     return Response.json({ error: "The unit report is not valid." }, { status: 400 });
   return Response.json(
-    await db.transaction((q) => viewSteps(q, runnerId, report.data, now(), disks)),
+    await db.transaction((q) => viewSteps(q, runnerId, report.data, now(), disks, perItem)),
   );
 }

@@ -10,6 +10,7 @@ export type ItemActivityFacts = {
   liveRunner: string | null;
   pinnedRunner: string | null;
   liveJob: boolean;
+  ciWaitSince: number | null;
   slotWait: { since: number | null; runners: string[] } | null;
   usagePause: UsagePause | null;
   heldSince: number | null;
@@ -79,11 +80,12 @@ export function* itemActivityFactsForItemsSteps(
   const facts = new Map<string, ItemActivityFacts>();
   for (const item of items) {
     let liveJob = false;
+    let ciWaitSince: number | null = null;
     let slotWait: ItemActivityFacts["slotWait"] = null;
     for (const row of jobs) {
       if (row.itemId !== item.id) continue;
       const payload = row.payload as {
-        awakeWait?: { kind?: string; worker?: string; attempt?: number };
+        awakeWait?: { kind?: string; worker?: string; attempt?: number; since?: number };
       };
       const claimed = row.status === "running" && (row.lockedUntil ?? 0) > now;
       const wait = payload.awakeWait;
@@ -91,6 +93,8 @@ export function* itemActivityFactsForItemsSteps(
         claimed && wait?.worker === row.lockedBy && wait?.attempt === row.attempts
           ? wait?.kind
           : null;
+      if (waits === "ci" && typeof wait?.since === "number")
+        ciWaitSince = Math.max(ciWaitSince ?? wait.since, wait.since);
       const capacity = runnerCapacityWait(payload);
       if (capacity && !claimed)
         slotWait = {
@@ -109,6 +113,7 @@ export function* itemActivityFactsForItemsSteps(
       liveRunner: live ? current.name : null,
       pinnedRunner: current?.name ?? null,
       liveJob,
+      ciWaitSince,
       slotWait,
       usagePause: item.currentRunId === null ? null : (pauses.get(item.currentRunId) ?? null),
       heldSince: held.get(item.id) ?? null,

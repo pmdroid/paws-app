@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import pwd
+import re
 import grp
 import hashlib
 import shutil
@@ -1663,7 +1664,135 @@ def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=A
         sleep(AGENT_POLL_SECONDS)
 
 
+PACKAGE_REQUESTS = pathlib.Path("/var/lib/paws-runner/package-requests.json")
+PACKAGE_STATUS = PACKAGE_REQUESTS.with_name("package-status.json")
+PACKAGE_NAME = re.compile(r"[a-z0-9][a-z0-9+.-]{0,99}")
+PACKAGE_INDEX_STAMP = STATE / "apt-update"
+APT_PERIODIC_STAMP = pathlib.Path("/var/lib/apt/periodic/update-success-stamp")
+
+
+def package_command(arguments):
+    return subprocess.run(
+        arguments,
+        env={**release.COMMAND_ENV, "DEBIAN_FRONTEND": "noninteractive"},
+        cwd="/",
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        errors="replace",
+        timeout=900,
+    )
+
+
+def installed_package(name):
+    result = package_command(["/usr/bin/dpkg-query", "-W", "-f=${Status}\t${Version}\n", "--", name])
+    for line in result.stdout.splitlines():
+        status, _, version = line.partition("\t")
+        if status.split()[-2:] == ["ok", "installed"] and version:
+            return version[:128]
+    return None
+
+
+def refresh_package_index(stamp):
+    for path in (stamp, APT_PERIODIC_STAMP):
+        try:
+            if time.time() - path.stat().st_mtime < 24 * 60 * 60:
+                return None
+        except FileNotFoundError:
+            continue
+    try:
+        result = package_command(["/usr/bin/apt-get", "-o", "APT::Update::Error-Mode=any", "update"])
+        if result.returncode:
+            return f"apt-get update failed (exit {result.returncode})"
+        write_atomic(stamp, b"", 0o600)
+    except subprocess.TimeoutExpired:
+        return "apt-get update timed out"
+    except OSError:
+        return "could not run apt-get update or record apt index refresh"
+    return None
+
+
+def install_requested_packages(names, stamp):
+    apt = os.access("/usr/bin/apt-get", os.X_OK)
+    index_checked = False
+    index_error = None
+    statuses = []
+    for name in dict.fromkeys(names):
+        version = None
+        error = None
+        if not apt:
+            error = "this runner's OS has no apt"
+        elif not PACKAGE_NAME.fullmatch(name):
+            error = "invalid package name"
+        else:
+            try:
+                version = installed_package(name)
+                if version is None:
+                    if not index_checked:
+                        index_checked = True
+                        index_error = refresh_package_index(stamp)
+                    error = index_error
+                    if error is None:
+                        exact_name = "^" + name.replace(".", "[.]").replace("+", "[+]") + "$"
+                        result = package_command([
+                            "/usr/bin/apt-get", "install", "-y", "--no-install-recommends",
+                            "--no-remove", "-o", "DPkg::Lock::Timeout=120", "--", exact_name,
+                        ])
+                        version = installed_package(name)
+                        if version is None:
+                            error = f"apt-get install failed (exit {result.returncode})" if result.returncode else "package was not installed"
+            except subprocess.TimeoutExpired:
+                error = "package command timed out"
+            except OSError:
+                error = "could not run package command"
+        statuses.append({
+            "name": name[:100], "state": "installed" if version is not None else "failed",
+            "version": version, "error": error,
+        })
+    return statuses
+
+
+def process_package_requests(requests=PACKAGE_REQUESTS, status_path=PACKAGE_STATUS, stamp=PACKAGE_INDEX_STAMP):
+    def read():
+        try:
+            return release.read_regular(requests, 65536)
+        except FileNotFoundError:
+            return None
+
+    content = read()
+    while content is not None:
+        names = json.loads(content)
+        if not isinstance(names, list) or len(names) > 200 or not all(isinstance(name, str) for name in names):
+            raise ValueError("Invalid system package request list")
+        statuses = install_requested_packages(names, stamp)
+        descriptor, temporary = tempfile.mkstemp(prefix=".package-status-", dir=status_path.parent)
+        try:
+            with os.fdopen(descriptor, "w") as stream:
+                os.fchmod(stream.fileno(), 0o644)
+                json.dump(statuses, stream)
+            os.replace(temporary, status_path)
+        finally:
+            pathlib.Path(temporary).unlink(missing_ok=True)
+        latest = read()
+        if latest == content:
+            return
+        content = latest
+
+
+def trusted_package_config(path=RUNNER_CONFIG):
+    try:
+        info = path.lstat()
+        return info.st_uid == 0 and not info.st_mode & 0o022 and configured_agent_user(path) == "paws-agent"
+    except FileNotFoundError:
+        return False
+
+
 def main():
+    if sys.argv[1:] == ["package-requests"]:
+        if not pathlib.Path("/etc/paws-runner/issue-vm").exists() and trusted_package_config():
+            process_package_requests()
+        return
     if sys.argv[1:] == ["docker-check"]:
         print(json.dumps(docker_check()))
         return

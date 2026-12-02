@@ -127,3 +127,48 @@ test("the runner worker leaves a non-bot commit to publication but still checks 
     validateCandidateAttribution(r.tree, r.base, trailer, policy, r.env, undefined, [], true),
   ).rejects.toThrow("Co-authored-by");
 });
+
+async function updatedBranch(conflict = false) {
+  const r = await repository();
+  await r.run(["checkout", "-q", "main"]);
+  const newer = await r.commit(conflict ? "item.txt" : "newer.txt", "Main moved");
+  await r.run(["update-ref", "refs/paws/upstream-main", newer]);
+  await r.run(["checkout", "-q", "paws/item"]);
+  const merge = (...args: string[]) =>
+    r.run(["merge", "-q", "--no-ff", "--no-edit", ...args]).catch(() => "conflict");
+  return { ...r, newer, merge };
+}
+
+const validate = (r: { tree: string; main: string; env: object }, head: string) =>
+  validateCandidateAttribution(r.tree, r.main, head, policy, r.env as NodeJS.ProcessEnv);
+
+test("a person's clean Update-branch merge of main passes; an edited one doesn't", async () => {
+  const r = await updatedBranch();
+  await r.merge("main");
+  await validate(r, (await r.run(["rev-parse", "HEAD"])).trim());
+  await r.run(["reset", "-q", "--hard", r.head]);
+  await r.merge("--no-commit", "main");
+  writeFileSync(join(r.tree, "newer.txt"), "Main moved\nand one more line\n");
+  await r.run(["commit", "-qam", "Merge branch 'main' into paws/item"]);
+  await expect(validate(r, (await r.run(["rev-parse", "HEAD"])).trim())).rejects.toThrow(
+    "attribution rejected",
+  );
+});
+
+test("a merge of a branch that isn't on main, or one with resolved conflicts, is rejected", async () => {
+  const r = await updatedBranch();
+  await r.run(["checkout", "-q", "-b", "side", r.main]);
+  await r.commit("side.txt", "Side work", bot);
+  await r.run(["checkout", "-q", "paws/item"]);
+  await r.merge("side");
+  await expect(validate(r, (await r.run(["rev-parse", "HEAD"])).trim())).rejects.toThrow(
+    "attribution rejected",
+  );
+  const c = await updatedBranch(true);
+  expect(await c.merge("main")).toBe("conflict");
+  writeFileSync(join(c.tree, "item.txt"), "Resolved by hand");
+  await c.run(["commit", "-qam", "Merge branch 'main' into paws/item"]);
+  await expect(validate(c, (await c.run(["rev-parse", "HEAD"])).trim())).rejects.toThrow(
+    "attribution rejected",
+  );
+});

@@ -1,3 +1,4 @@
+import { typing } from "./shortcuts";
 import { mountRepositorySettings } from "./repository-settings";
 import { createStorageSettings } from "./storage-settings";
 import { createTelemetrySettings } from "./telemetry-settings";
@@ -41,6 +42,7 @@ import {
   type IssueListFilter,
   type RenderModel,
 } from "./render";
+import { selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import {
   issueListRedirect,
@@ -90,7 +92,7 @@ import {
 } from "./workspace";
 import { aliasApiPath, parseAliasResponse } from "../aliases";
 
-const shell = mountShell();
+const shell = mountShell(issueShortcut);
 const router = shell.router;
 
 const settings = createAgentSettings(() => paint());
@@ -142,6 +144,9 @@ let workspaceReady = false;
 let booted = false;
 let shownPath = router.state.location.pathname;
 let shownSearch = router.state.location.search;
+const selectedIssueIds = new Set<string>();
+let currentIssueId: string | undefined;
+let showAllDone = false;
 
 document.addEventListener("click", onClick);
 document.addEventListener("submit", (event) => {
@@ -181,6 +186,9 @@ router.subscribe((state) => {
   const within = [shownPath, state.location.pathname].every(
     (path) => parseRoute(path.slice(routerBase(path).length)).view === "improvements",
   );
+  selectedIssueIds.clear();
+  currentIssueId = undefined;
+  showAllDone = false;
   shownPath = state.location.pathname;
   shownSearch = state.location.search;
   routeChanged();
@@ -193,6 +201,12 @@ document.addEventListener("change", (event) => {
   const target = event.target;
   if (target instanceof HTMLSelectElement && target.dataset.issueProjectFilter !== undefined) {
     setIssueFilter({ project: target.value });
+    closeIssuePicker(target);
+    return;
+  }
+  if (target instanceof HTMLSelectElement && target.dataset.issueAgentFilter !== undefined) {
+    setIssueFilter({ agent: target.value });
+    closeIssuePicker(target);
     return;
   }
   if (!(target instanceof HTMLSelectElement) || target.dataset.routePicker === undefined) return;
@@ -306,6 +320,7 @@ async function signedIn(response: Response): Promise<boolean> {
 function readerChanged(): void {
   if (workspaceReader() === shownReader) return;
   shownReader = workspaceReader();
+  if (document.getElementById("repositories-settings")) painted.delete("#page-content");
   loader.reset();
   closeout.logs = {};
   closeout.filing = {};
@@ -460,6 +475,47 @@ function signedInUserId(): string | null {
   return reader.startsWith("[") ? ((JSON.parse(reader) as [string | null])[0] ?? null) : null;
 }
 
+let visibleIssueIds: string[] = [];
+let issueListSearch = "";
+
+function issueShortcut(key: string): boolean {
+  const route = currentRoute();
+  if (route.view !== "issues" || route.id === null) return false;
+  if (key === "Escape") {
+    void router.navigate(routePath({ view: "issues", id: null }) + issueListSearch);
+    return true;
+  }
+  if (key === "o" || key === "p") {
+    const link = document.querySelector<HTMLAnchorElement>(`[data-issue-key="${key}"]`);
+    link?.click();
+    return link !== null;
+  }
+  if (key === "e") {
+    const control = document.querySelector<HTMLElement>(
+      "#execution-controls:not([hidden]) :is(button:not(:disabled), summary)",
+    );
+    control?.focus();
+    return control !== null;
+  }
+  if (key === "[" || key === "]") {
+    void navigateAdjacentIssue(route.id, key === "[" ? -1 : 1);
+    return true;
+  }
+  return false;
+}
+
+async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<void> {
+  if (!visibleIssueIds.includes(id) && !page.issues)
+    await loader.load({ view: "issues", id: null });
+  const ids = visibleIssueIds.includes(id)
+    ? visibleIssueIds
+    : (page.issues?.issues.map((item) => item.id) ?? []);
+  const index = ids.indexOf(id);
+  const target = ids[index + direction];
+  if (index >= 0 && target && openIssue(currentRoute()) === id)
+    await router.navigate(routePath({ view: "issues", id: target }));
+}
+
 function paint(): void {
   if (!workspaceReady) return;
   if (followIssueRedirect()) return;
@@ -469,6 +525,9 @@ function paint(): void {
     issues: page.issues,
     issue: page.issue,
     overview: page.overview,
+    overviewSelection:
+      selectedOverviewRow()?.querySelector<HTMLElement>("[data-overview-open]")?.dataset
+        .overviewOpen,
     alerts: page.alerts,
     mergeQueue: page.mergeQueue,
     mergeLanes: { ...mergeSearch(), userId: signedInUserId() },
@@ -493,7 +552,9 @@ function paint(): void {
   if (route.view === "overview" && page.overview !== null)
     shell.setCounts({ mergeQueue: page.overview.mergeQueueCount });
   else if (route.view === "mergeQueue" && page.mergeQueue !== null)
-    shell.setCounts({ mergeQueue: page.mergeQueue.entries.length });
+    shell.setCounts({
+      mergeQueue: page.mergeQueue.entries.filter((entry) => entry.waitingFor !== "closeout").length,
+    });
   shell.setBreadcrumb(
     shown
       ? { issueId: shown.itemId, entityId: shown.id }
@@ -522,7 +583,7 @@ function paint(): void {
   const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");
   if (skillsRoot) skillSettings.mount(skillsRoot, currentEngine());
   const mergeRoot = document.querySelector<HTMLElement>("#merge-settings");
-  if (mergeRoot) mergeSettings.mount(mergeRoot, currentEngine());
+  mergeSettings.mount(mergeRoot, currentEngine());
   const hooksRoot = document.querySelector<HTMLElement>("#hook-settings");
   if (hooksRoot) hookSettings.mount(hooksRoot, currentEngine());
   const accountsRoot = document.querySelector<HTMLElement>("#agent-account-settings");
@@ -635,6 +696,14 @@ function followLink(event: MouseEvent, target: Element): void {
     return;
   const path = appPath(link.href);
   if (path === null) return;
+  const route = currentRoute();
+  if (route.view === "issues" && route.id === null && openIssue(parseRoute(path))) {
+    visibleIssueIds = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-issue-id]:not([hidden])"),
+      (row) => row.dataset.issueId!,
+    );
+    issueListSearch = router.state.location.search;
+  }
   event.preventDefault();
   void router.navigate(`${path}${new URL(link.href).hash}`);
 }
@@ -766,6 +835,10 @@ function onClick(event: MouseEvent): void {
     const filter = target.closest("[data-issue-filter]")?.getAttribute("data-issue-filter");
     if (filter === "all" || filter === "active" || filter === "needs" || filter === "done")
       setIssueFilter({ state: filter });
+  }
+  if (action === "issue-more") {
+    showAllDone = !showAllDone;
+    applyIssueFilter();
   }
   if (action === "merge-lanes") {
     const filter = target.closest("[data-merge-lanes]")?.getAttribute("data-merge-lanes");
@@ -1001,20 +1074,63 @@ function openLinkedCheck(): boolean {
   return true;
 }
 
+function closeIssuePicker(select: HTMLSelectElement): void {
+  select.closest<HTMLElement>("[popover]")?.hidePopover();
+  document.getElementById(`${select.id}-chip`)?.focus();
+}
+
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
-  const active = document.activeElement;
   if (
-    active instanceof HTMLElement &&
-    (active.isContentEditable || active.closest("input, textarea, select, [role=dialog]"))
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey ||
+    typing(event.target) ||
+    document.querySelector('dialog[open], [role="dialog"], .issue-picker:popover-open')
   )
     return;
-  const field = document.querySelector<HTMLInputElement>("#content [data-issue-search-field]");
-  if (!field) return;
+  if (!["j", "k", "x"].includes(event.key)) return;
+  const target = event.target instanceof Element ? event.target : null;
+  const rows = [...document.querySelectorAll<HTMLElement>(".issue-row:not([hidden])")];
+  const focused = target?.closest<HTMLElement>(".issue-row")?.dataset.issueId;
+  const index = rows.findIndex((row) => row.dataset.issueId === (focused ?? currentIssueId));
+  const next =
+    index < 0
+      ? event.key === "k"
+        ? rows.length - 1
+        : 0
+      : Math.max(
+          0,
+          Math.min(rows.length - 1, index + (event.key === "j" ? 1 : event.key === "k" ? -1 : 0)),
+        );
+  const row = rows[next];
+  const id = row?.dataset.issueId;
+  const link = row?.querySelector<HTMLAnchorElement>("[data-issue-open]");
+  if (!id || !link || !row) return;
   event.preventDefault();
-  field.focus();
-  field.select();
+  currentIssueId = id;
+  if (event.key === "x") {
+    if (event.repeat) return;
+    if (selectedIssueIds.has(id)) selectedIssueIds.delete(id);
+    else selectedIssueIds.add(id);
+    markIssueSelection(row);
+    link.focus();
+  } else {
+    link.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 });
+
+function markIssueSelection(row: HTMLElement): void {
+  const selected = selectedIssueIds.has(row.dataset.issueId ?? "");
+  if (selected) row.dataset.selected = "true";
+  else delete row.dataset.selected;
+  row
+    .querySelector("[data-issue-open]")
+    ?.setAttribute("aria-description", selected ? "Selected" : "");
+}
 
 function setIssueFilter(change: Partial<IssueListFilter>): void {
   const search = router.state.location.search;
@@ -1029,40 +1145,65 @@ function setIssueFilter(change: Partial<IssueListFilter>): void {
 }
 
 function applyIssueFilter(search = router.state.location.search): void {
-  const root = document.querySelector("#content");
+  const root = document.querySelector(".issue-list");
   if (!root) return;
-  const rows = [...root.querySelectorAll<HTMLElement>("[data-issue-state]")];
-  if (!rows.length) return;
   const filter = issueFilterFromSearch(search);
-  const picker = root.querySelector<HTMLSelectElement>("select[data-issue-project-filter]");
-  if (picker) {
-    if (![...picker.options].some((option) => option.value === filter.project)) filter.project = "";
-    picker.value = filter.project;
-  } else filter.project = "";
+  for (const [kind, label] of [
+    ["project", "Project"],
+    ["agent", "Agent"],
+  ] as const) {
+    const picker = root.querySelector<HTMLSelectElement>(`select[data-issue-${kind}-filter]`);
+    const match = [...(picker?.options ?? [])].find((option) => option.value === filter[kind]);
+    if (!match) filter[kind] = "";
+    if (picker) picker.value = filter[kind];
+    const chip = root.querySelector(`#issue-${kind}-chip`);
+    if (chip) {
+      chip.textContent = filter[kind] ? `${label}: ${match?.textContent}` : `+ ${label}`;
+      chip.setAttribute("title", chip.textContent);
+    }
+  }
   const field = root.querySelector<HTMLInputElement>("[data-issue-search-field]");
   if (field && field.value !== filter.query) field.value = filter.query;
+
+  const counts = { all: 0, active: 0, needs: 0, done: 0 };
   let visible = 0;
-  for (const row of rows) {
-    const show = issueRowMatches(
-      {
-        state: row.dataset.issueState,
-        project: row.dataset.issueProject,
-        text: row.dataset.issueSearch,
-      },
-      filter,
-    );
-    row.hidden = !show;
-    if (show) visible += 1;
+  for (const group of root.querySelectorAll<HTMLElement>("[data-issue-group]")) {
+    let count = 0;
+    for (const row of group.querySelectorAll<HTMLElement>(".issue-row")) {
+      const {
+        issueState: state,
+        issueProject: project,
+        issueAgent: agent,
+        issueSearch: text,
+      } = row.dataset;
+      const matches = issueRowMatches({ state, project, agent, text }, { ...filter, state: "all" });
+      if (matches) {
+        counts.all += 1;
+        if (state === "active" || state === "needs" || state === "done") counts[state] += 1;
+      }
+      const show = matches && (filter.state === "all" || filter.state === state);
+      if (show) count += 1;
+      row.hidden = !show || (state === "done" && count > 4 && !showAllDone);
+      markIssueSelection(row);
+    }
+    const groupCount = group.querySelector(".ds-count");
+    if (groupCount) groupCount.textContent = String(count);
+    group.hidden = count === 0;
+    visible += count;
+    const more = group.querySelector<HTMLButtonElement>('[data-action="issue-more"]');
+    if (more) {
+      more.closest<HTMLElement>(".ds-row")!.hidden = count <= 4;
+      more.textContent = showAllDone ? "Show fewer" : `Show ${count - 4} more…`;
+      more.setAttribute("aria-expanded", String(showAllDone));
+    }
   }
   const empty = root.querySelector<HTMLElement>(".issue-filter-empty");
   if (empty) empty.hidden = visible > 0;
   for (const button of root.querySelectorAll<HTMLButtonElement>("[data-issue-filter]")) {
-    const on = button.dataset.issueFilter === filter.state;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("bg-main", on);
-    button.classList.toggle("text-main-foreground", on);
-    button.classList.toggle("bg-secondary-background", !on);
-    button.classList.toggle("text-foreground", !on);
+    const state = button.dataset.issueFilter as IssueListFilter["state"];
+    button.setAttribute("aria-pressed", String(state === filter.state));
+    const count = button.querySelector(".ds-count");
+    if (count) count.textContent = String(counts[state]);
   }
 }
 

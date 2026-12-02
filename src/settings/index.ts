@@ -6,6 +6,8 @@ export {
   handleRepositoryDescriptionSettingsRequest,
 } from "./repository-descriptions";
 export type { RepositoryDescriptionSettingsOptions } from "./repository-descriptions";
+export { REPOSITORY_VM_SETTINGS_PATH, handleRepositoryVmSettingsRequest } from "./repository-vm";
+export type { RepositoryVmSettingsOptions } from "./repository-vm";
 export type { AgentSettingsOptions } from "./handler";
 export { activeRunnerReadiness } from "./reviewer-runners";
 export { activeAgentFleet } from "./agent-fleet";

@@ -323,6 +323,11 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET PUT DELETE", "/api/settings/repository-descriptions", "preserved", "src/settings", {
     sample: "/api/settings/repository-descriptions",
   }),
+  api("GET", "/api/settings/repository-vm", "preserved", "src/settings", {
+    sample: "/api/settings/repository-vm",
+    member: 200,
+  }),
+  api("PUT DELETE", "/api/settings/repository-vm", "preserved", "src/settings"),
   api("GET", "/api/settings/issue-vm/members", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/members",
     member: 200,
@@ -372,6 +377,10 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   }),
   api("POST", "/api/settings/storage-usage/refresh", "preserved", "src/settings", {
     sample: "/api/settings/storage-usage/refresh",
+  }),
+  api("GET PUT", "/api/settings/runner-prices", "canonical", "src/infra-costs", {
+    sample: "/api/settings/runner-prices",
+    member: 403,
   }),
   api("GET", "/api/settings/storage-cleanup", "preserved", "src/settings", {
     sample: "/api/settings/storage-cleanup",
@@ -483,7 +492,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     ["PUT", "/api/runners/agent-accounts/order"],
     ["PUT", "/api/runners/agent-accounts/:id/extra-usage"],
     ["PUT", "/api/runners/agent-accounts/:id/enabled"],
-    ["DELETE", "/api/runners/agent-accounts/:id"],
+    ["PATCH DELETE", "/api/runners/agent-accounts/:id"],
     ["POST", "/api/runners/agent-accounts/:id/sign-in"],
     ["GET POST", "/api/runners/agent-accounts/:id/device"],
     ["DELETE", "/api/runners/agent-accounts/:id/credential"],

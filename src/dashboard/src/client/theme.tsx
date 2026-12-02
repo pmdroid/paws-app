@@ -9,6 +9,8 @@ import parse, {
   type HTMLReactParserOptions,
 } from "html-react-parser";
 import { buttonVariants } from "./ui/button";
+import { focusFilterOnSlash } from "./shortcuts";
+import { FilterField, GridRow, StatusGlyph } from "./ui/design";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Textarea } from "./ui/textarea";
@@ -153,8 +155,12 @@ function sameControl(
     element.closest("form")?.id === form;
 }
 
-export function renderMarkup(root: globalThis.Element, html: string): void {
-  const held = typeof document === "undefined" ? [] : captureFields(root);
+export function renderMarkup(
+  root: globalThis.Element,
+  html: string,
+  { preserveEdits = true } = {},
+): void {
+  const held = preserveEdits && typeof document !== "undefined" ? captureFields(root) : [];
   const opened = [...root.querySelectorAll("details[id][open]")].map((details) => details.id);
   const refocus = sameControl(
     root,
@@ -252,6 +258,8 @@ function ViewTabs({ node }: { node: Element }) {
 function replace(node: DOMNode): ReactElement | undefined {
   if (!(node instanceof Element)) return;
   const { name, attribs } = node;
+  if ("data-design-primitive" in attribs)
+    return <>{domToReact(node.children as DOMNode[], designOptions)}</>;
   if ("data-view-tabs" in attribs) return <ViewTabs node={node} />;
   const classes = new Set((attribs.class ?? "").split(/\s+/));
   const has = (...names: string[]) => names.some((value) => classes.has(value));
@@ -260,6 +268,19 @@ function replace(node: DOMNode): ReactElement | undefined {
   const children = () => domToReact(node.children as DOMNode[], options);
   const styled = (className: string) =>
     createElement(name, { ...props, className: cn(attribs.class, className) }, children());
+  if ("data-issue-glyph" in attribs)
+    return (
+      <StatusGlyph
+        state={attribs["data-issue-glyph"] as Parameters<typeof StatusGlyph>[0]["state"]}
+        glyphOnly={!("data-label" in attribs)}
+      />
+    );
+  if (has("issue-line"))
+    return (
+      <GridRow className={attribs.class} role={attribs.role}>
+        {children()}
+      </GridRow>
+    );
   if (name === "svg")
     return createElement(
       "svg",
@@ -315,6 +336,8 @@ function replace(node: DOMNode): ReactElement | undefined {
         defaultValue={node.children.map((child) => ("data" in child ? child.data : "")).join("")}
       />
     );
+  if ((name === "button" && has("issue-more")) || (name === "a" && "data-issue-link" in attribs))
+    return createElement(name, props, children());
   if (name === "button") {
     if (has("chk"))
       return styled(
@@ -335,12 +358,13 @@ function replace(node: DOMNode): ReactElement | undefined {
         className: cn(
           attribs.class,
           buttonVariants({
-            variant: has("seg")
-              ? "ghost"
-              : has("primary") || attribs["aria-pressed"] === "true"
-                ? "default"
-                : "neutral",
-            size: has("btn") ? (has("sm") ? "xs" : "sm") : "default",
+            variant:
+              has("seg") || attribs["data-variant"] === "ghost"
+                ? "ghost"
+                : has("primary") || attribs["aria-pressed"] === "true"
+                  ? "default"
+                  : "neutral",
+            size: has("compact") ? "compact" : has("btn") ? (has("sm") ? "xs" : "sm") : "default",
           }),
           has("seg") && "text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
           has("destructive") && "border-current/35 text-state-failed",
@@ -389,6 +413,7 @@ function replace(node: DOMNode): ReactElement | undefined {
       ),
     );
   if (has("improvement-label")) return styled("text-sm font-normal text-muted-foreground");
+  if (has("acct-heading", "acct-lede", "acct-item", "acct-add", "ds-hint")) return styled("");
   if (/^h[1-6]$/.test(name))
     return styled(
       name === "h1"
@@ -400,7 +425,10 @@ function replace(node: DOMNode): ReactElement | undefined {
   if (name === "summary" && (has("btn") || inRow(node)))
     return styled(
       cn(
-        buttonVariants({ variant: has("on") ? "default" : "neutral", size: "default" }),
+        buttonVariants({
+          variant: has("on") ? "default" : "neutral",
+          size: has("compact") ? "compact" : "default",
+        }),
         "list-none [&::-webkit-details-marker]:hidden [&::marker]:content-none",
       ),
     );
@@ -770,35 +798,13 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "rounded-base border border-current/35 px-3 py-2 text-sm leading-relaxed text-state-failed",
     );
-  if (has("acct-page"))
-    return styled("flex min-w-0 max-w-5xl flex-col items-start gap-6 [&>*]:w-full");
-  if (has("acct-add")) return styled("flex min-w-0 flex-col items-start gap-3");
-  if (has("acct-group")) return styled("flex min-w-0 flex-col gap-2 [&>h2]:text-lg");
-  if (name === "ol" && has("acct-list"))
-    return styled(
-      "m-0 flex min-w-0 list-none flex-col divide-y-2 divide-border border-y-2 border-border p-0",
-    );
-  if (has("acct-item")) return styled("flex min-w-0 flex-col gap-3 py-3");
-  if (has("acct-row"))
-    return styled(
-      "grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 md:grid-cols-[1.75rem_12rem_minmax(0,1fr)_8.5rem_12rem] md:items-center [&>.pill]:justify-self-end md:[&>.pill]:justify-self-start",
-    );
-  if (has("acct-detail"))
-    return styled(
-      "flex min-w-0 flex-col items-start gap-2 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 [&>.acct-usage]:w-full",
-    );
-  if (has("acct-title"))
-    return styled(
-      "flex min-w-0 flex-col gap-1 [&>strong]:text-base [&>strong]:leading-tight max-md:[&>[data-account-role]]:sr-only",
-    );
-  if (has("acct-usage")) return styled("flex min-w-0 flex-col gap-2");
-  if (has("meter-row"))
-    return styled(
-      "grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)_minmax(2.75rem,max-content)] items-center gap-x-3 gap-y-0.5 text-sm",
-    );
-  if (has("meter-name")) return styled("font-medium");
-  if (has("meter-value")) return styled("max-w-28 text-right font-mono text-xs tabular-nums");
-  if (has("meter-reset")) return styled("col-start-2 col-span-2 text-xs text-muted-foreground");
+  if (
+    name === "progress" &&
+    has("meter") &&
+    node.parent instanceof Element &&
+    node.parent.attribs.class === "meter-row"
+  )
+    return styled("");
   if (name === "progress")
     return styled(
       cn(
@@ -828,15 +834,10 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "grid min-w-0 grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto] [&>button]:justify-self-start",
     );
-  if (has("acct-panel"))
-    return styled("flex min-w-0 flex-col gap-3 rounded-base bg-background p-3 md:ml-10");
+  if (has("acct-panel")) return styled("flex min-w-0 flex-col gap-3");
   if (has("acct-actions")) return styled("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2");
   if (has("acct-extra"))
     return styled("flex items-center gap-2 text-sm font-normal text-muted-foreground");
-  if (has("acct-move"))
-    return styled(
-      "flex items-center gap-1 max-md:col-span-2 max-md:col-start-2 max-md:row-start-3 [&>.btn:first-child]:mr-1 [&>.btn:first-child]:min-w-24",
-    );
   if (has("acct-confirm"))
     return styled(
       "flex min-w-0 flex-col gap-3 rounded-base border border-current/35 p-3 text-sm text-state-failed [&_button]:text-foreground",
@@ -1020,3 +1021,24 @@ function inRow(node: Element): boolean {
 }
 
 const options: HTMLReactParserOptions = { replace };
+
+const designOptions: HTMLReactParserOptions = {
+  replace(node) {
+    if (!(node instanceof Element)) return;
+    if (node.attribs.class === "ds-markup-slot")
+      return <>{domToReact(node.children as DOMNode[], options)}</>;
+    if (node.attribs.class === "ds-filter-field") {
+      const input = node.children.find(
+        (child) => child instanceof Element && child.name === "input",
+      );
+      if (input instanceof Element)
+        return (
+          <FilterField
+            {...attributesToProps(input.attribs)}
+            label={input.attribs["aria-label"]}
+            ref={focusFilterOnSlash}
+          />
+        );
+    }
+  },
+};

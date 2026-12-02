@@ -1,9 +1,10 @@
 CREATE TABLE "agent_usage" (
 	"id" text PRIMARY KEY NOT NULL,
-	"run_id" text NOT NULL,
-	"generation" bigint NOT NULL,
+	"run_id" text,
+	"generation" bigint,
+	"receipt_order" bigint GENERATED ALWAYS AS IDENTITY (sequence name "agent_usage_receipt_order_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"command_id" text NOT NULL,
-	"item_id" text NOT NULL,
+	"item_id" text,
 	"workspace_id" text NOT NULL,
 	"owner_user_id" text,
 	"linear_project_id" text,
@@ -30,7 +31,7 @@ CREATE TABLE "agent_usage" (
 	"cum_cost_micros" bigint,
 	"reported" boolean NOT NULL,
 	"observed_at" bigint NOT NULL,
-	CONSTRAINT "agent_usage_result" UNIQUE("run_id","generation","command_id")
+	CONSTRAINT "agent_usage_result" UNIQUE NULLS NOT DISTINCT("run_id","generation","command_id")
 );
 --> statement-breakpoint
-CREATE INDEX "agent_usage_session" ON "agent_usage" USING btree ("agent","session_id","observed_at");
+CREATE INDEX "agent_usage_session" ON "agent_usage" USING btree ("workspace_id","agent","session_id","receipt_order");

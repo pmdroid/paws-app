@@ -35,7 +35,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "merging",
     name: "Merging",
-    description: "Choose how accepted pull requests reach main.",
+    description:
+      "Choose how accepted pull requests reach main. An item keeps the settings it had when it started.",
 
     sections: [
       "Merge lanes",
@@ -177,8 +178,9 @@ export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
-const MEMBER_PAGES: readonly string[] = ["splits", "issue-vms"];
-const SELF_EXPLAINING_PAGES: readonly string[] = ["agent-accounts", "integrations"];
+const settingsRoleListeners = new Set<() => void>();
+const MEMBER_PAGES: readonly string[] = ["repositories", "splits", "issue-vms"];
+const SELF_EXPLAINING_PAGES: readonly string[] = ["integrations"];
 const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
 
 function memberCanOpen(page: string | null | undefined): boolean {
@@ -194,7 +196,14 @@ export function settingsAreEditable(): boolean {
 }
 
 export function setSettingsAdmin(admin: boolean): void {
+  if (settingsAdmin === admin) return;
   settingsAdmin = admin;
+  for (const listener of [...settingsRoleListeners]) listener();
+}
+
+export function onSettingsRoleChange(listener: () => void, signal: AbortSignal): void {
+  settingsRoleListeners.add(listener);
+  signal.addEventListener("abort", () => settingsRoleListeners.delete(listener), { once: true });
 }
 
 export function isUserSettingsPage(page: string | null | undefined): page is UserSettingsPage {
@@ -260,8 +269,17 @@ export function settingsRedirect(path: string): string | null {
   return head === "workspace" && !settingsAdmin && !memberPage(page) ? "/settings/account" : null;
 }
 
+export function agentAccountsHeader(add = ""): string {
+  const page = USER_SETTINGS_PAGES.find((entry) => entry.id === "agent-accounts")!;
+  return `<header class="acct-header"><div><h1 class="acct-heading">${page.name}</h1><p class="acct-lede">${page.description}</p></div>${add}</header>`;
+}
+
 export function renderSettingsPage(requested: SettingsPage = "account"): string {
   const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
   const current = SETTINGS_PAGES.find((entry) => entry.id === page)!;
-  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "agent-accounts" ? '<div id="agent-account-settings" class="agent-settings"></div>' : page === "merging" ? '<div id="merge-settings" class="agent-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : ""}</div>`;
+  if (page === "merging")
+    return `<div class="merging-page"><h1>${current.name}</h1><p class="merging-lede">${current.description}</p><div id="merge-settings"></div></div>`;
+  if (page === "agent-accounts")
+    return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
+  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : ""}</div>`;
 }

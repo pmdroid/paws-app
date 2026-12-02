@@ -17,7 +17,7 @@ const MAX_REFUSAL = 300;
  * Runners released before it parse the answer strictly, so Paws adds those only when asked, and
  * a Paws release that doesn't know the query ignores it and answers without them.
  */
-export const ISSUE_VM_DISKS_QUERY = "disks=1";
+export const ISSUE_VM_DISKS_QUERY = "disks=1&resources=1";
 
 export type IssueVmUnits = {
   active(): Promise<string[]>;
@@ -81,7 +81,7 @@ function machine(unit: string): IssueVmMachine | null {
 export async function reconcileIssueVms(
   units: IssueVmUnits,
   host: IssueVmHostView,
-  stage?: (id: string, token: string) => void,
+  stage?: (id: string, token: string, packages?: string[]) => void,
   disks?: Pick<IssueVmDisks, "clone" | "list" | "remove"> | null,
 ): Promise<IssueVmReconcile> {
   const known = host.vmHost ? host.vms : [];
@@ -124,6 +124,11 @@ export async function reconcileIssueVms(
       ids.add(found.id);
       used.add(found.slot);
       if (refusal === null) result.kept.push(found);
+      if (row?.state === "creating" && row.packages?.length) {
+        const failure = await sleepRefusal(units, found);
+        if (failure?.startsWith("PAWS_APT_FAILURE "))
+          result.refused.push({ machine: found, reason: failure });
+      }
       continue;
     }
     await units.stop(found.unit);
@@ -159,11 +164,13 @@ export async function reconcileIssueVms(
     }
     let slot = 1;
     while (used.has(slot)) slot += 1;
-    const size = { vcpus: host.size.vcpus, memoryGb: host.size.memoryGb };
+    const { vcpus, memoryGb } = row.size ?? host.size;
+    const size = { vcpus, memoryGb };
+    const vmDiskGb = row.size?.diskGb ?? diskGb;
     const started = { id: row.id, slot, ...size, unit: issueVmUnit(row.id, slot, size) };
     try {
-      if (disks && diskGb !== undefined && row.state === "creating") {
-        const disk = await disks.clone(row.id, { diskGb, memoryGb: size.memoryGb });
+      if (disks && vmDiskGb !== undefined && row.state === "creating") {
+        const disk = await disks.clone(row.id, { diskGb: vmDiskGb, memoryGb });
         if (!disk.ok) {
           journal(
             `issue_vm_waiting vm=${row.id} reason=${disk.reason} need=${disk.needBytes} free=${disk.freeBytes}`,
@@ -173,7 +180,7 @@ export async function reconcileIssueVms(
         }
         if (result.disks && !result.disks.includes(row.id)) result.disks.push(row.id);
       }
-      if (row.token !== undefined) stage?.(row.id, row.token);
+      if (row.token !== undefined) stage?.(row.id, row.token, row.packages);
       await units.start(started.unit);
     } catch (error) {
       journalCaught(error, "runner-daemon.reconcileIssueVms.start", null);
@@ -311,6 +318,17 @@ export const IssueVmHostViewSchema = z.discriminatedUnion("vmHost", [
           .regex(/^[A-Za-z0-9_-]{16,256}$/)
           .optional(),
         hold: z.literal(true).optional(),
+        size: z
+          .strictObject({
+            vcpus: z.number().int().min(1).max(32),
+            memoryGb: z.number().int().min(1).max(128),
+            diskGb: z.number().int().min(10).max(500),
+          })
+          .optional(),
+        packages: z
+          .array(z.string().regex(/^[a-z0-9][a-z0-9+.-]{0,99}$/))
+          .max(100)
+          .optional(),
       }),
     ),
   }),

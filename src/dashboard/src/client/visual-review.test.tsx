@@ -108,8 +108,13 @@ function classNames(html: string, marker: string): string[] {
 }
 
 function steps(html: string): string[] {
-  return [...html.matchAll(/<li class="run-step ([a-z]+)"[^>]*>([^<]*)<\/li>/g)].map(
-    (match) => `${match[1]} ${match[2]}`,
+  return [...html.matchAll(/<li class="run-step[^"]*"([^>]*)>(.*?)<\/li>/g)].map(
+    ([, attributes, body]) => {
+      return `${attributes!.includes('aria-current="step"') ? "Current: " : ""}${body!
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()}`;
+    },
   );
 }
 
@@ -174,17 +179,19 @@ const partlyCarried = () =>
   );
 
 describe("visual review on the run page", () => {
-  test("desktop, waiting: a Visual review step with its round, the pill and an Answer in Linear link", () => {
+  test("desktop, waiting: a Visual review step with its round, the status glyph and an Answer in Linear link", () => {
     const { snapshot, runId } = waiting();
     const html = runPage(snapshot, runId);
     expect(steps(html)).toEqual([
-      "done ✓ Queued",
-      "needs Visual review · round 1",
-      "wait Closeout",
-      "wait Merge queue",
-      "wait Merged",
+      "Queued",
+      "Current: Working visual review · round 1",
+      "Closeout",
+      "Merge queue",
+      "Merged",
     ]);
-    expect(html).toContain('<span class="st awaiting_input">awaiting_input</span>');
+    expect(html).toContain("Awaiting input");
+    expect(html).not.toContain(">awaiting_input<");
+    expect(html.match(/class="issue-blocking"/g)).toHaveLength(1);
     expect(html).toContain("Waiting for Ada Reviewer or the project lead · round 1");
     expect(html).toContain(`href="${LINK}"`);
     expect(html).toContain("Answer in Linear");
@@ -196,11 +203,11 @@ describe("visual review on the run page", () => {
     const { snapshot, runId } = accepted();
     const html = runPage(snapshot, runId);
     expect(steps(html)).toEqual([
-      "done ✓ Queued",
-      "done ✓ Working · visual review",
-      "now Closeout",
-      "wait Merge queue",
-      "wait Merged",
+      "Queued",
+      "Working visual review · round 2",
+      "Current: Closeout",
+      "Merge queue",
+      "Merged",
     ]);
     expect(html).toContain("Accepted by Ada Reviewer · 20m ago");
     expect(html).toContain("Ada Reviewer requested changes · 50m ago");
@@ -216,11 +223,11 @@ describe("visual review on the run page", () => {
     const { snapshot, runId } = changes();
     const html = runPage(snapshot, runId);
     expect(steps(html)).toEqual([
-      "done ✓ Queued",
-      "now Working · visual review",
-      "wait Closeout",
-      "wait Merge queue",
-      "wait Merged",
+      "Queued",
+      "Current: Working visual review · round 1",
+      "Closeout",
+      "Merge queue",
+      "Merged",
     ]);
     expect(html).toContain('<span class="tag bad">Changes requested</span>');
     expect(html).toContain("The agent is addressing these changes.");
@@ -266,7 +273,7 @@ describe("visual review on the run page", () => {
   test("carried over: the review passes and names the approval it came from", () => {
     const { snapshot, runId } = carried();
     const html = runPage(snapshot, runId);
-    expect(steps(html)).toContain("done ✓ Working · visual review");
+    expect(steps(html)).toContain("Working visual review · round 1");
     expect(html).toContain("Carried over from Ada Reviewer's approval in round 1 · 50m ago");
     expect(html).toContain("look the same as the ones Ada Reviewer accepted");
     expect(html).toContain("<b>Carried over</b>");
@@ -287,7 +294,7 @@ describe("visual review on the run page", () => {
     const { snapshot, runId } = fixture([], "running");
     const html = runPage(snapshot, runId);
     expect(steps(html)).toHaveLength(5);
-    expect(html).not.toContain("visual-review");
+    expect(html).not.toContain('class="card visual-review');
   });
 
   test("390 px: every state wraps and breaks instead of widening the page", () => {
@@ -302,7 +309,7 @@ describe("visual review on the run page", () => {
     expect(css).toMatch(
       /\.journey-stepper \{[^}]*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);/,
     );
-    expect(css).toMatch(/\.journey-stepper \.run-step \{[^}]*overflow-wrap: anywhere;/);
+    expect(css).toMatch(/\.issue-page \{[^}]*overflow-wrap:anywhere/);
     expect(css).toContain(".evidence-more {\n  display: grid;");
   });
 });
@@ -362,6 +369,6 @@ describe("visual review asked with a link", () => {
     }).content;
     expect(html).toContain("2 changed screens for visual-proof: shot-1.png, shot-2.png.");
     expect(html).toContain("#visual-review");
-    expect(html).toContain(">Review screenshots</a>");
+    expect(html).toMatch(/aria-label="Review screenshots: [^"]+">Review<\/a>/);
   });
 });

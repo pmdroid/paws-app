@@ -5,6 +5,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   uniqueIndex,
@@ -13,6 +14,13 @@ import { sql } from "drizzle-orm";
 import { workspace, workspaceUser } from "./workspace";
 import { workItem } from "./items";
 import { runner } from "./runners";
+
+export type IssueVmSpec = {
+  vcpus: number;
+  memoryGb: number;
+  diskGb: number | null;
+  packages: string[];
+};
 
 export const issueVm = pgTable(
   "issue_vm",
@@ -44,6 +52,7 @@ export const issueVm = pgTable(
     sleepRefusal: text("sleep_refusal"),
     sleepRefusedAt: bigint("sleep_refused_at", { mode: "number" }),
     tokenMintedAt: bigint("token_minted_at", { mode: "number" }),
+    spec: jsonb().$type<IssueVmSpec>(),
     providerVmId: text("provider_vm_id"),
   },
   (table) => [

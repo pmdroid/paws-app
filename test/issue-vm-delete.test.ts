@@ -237,7 +237,6 @@ test("a provider 404 for the VM id Paws holds counts as deleted", async () => {
     store: db,
     getVm: () => Promise.reject(new Error("not used")),
     snapshot: () => "paws-base",
-    vmSizes: () => undefined,
     mintToken: () => Promise.reject(new Error("not used")),
   });
   await createIssueVmSweep(db, { drivers: { boat: driver }, now: () => now })();

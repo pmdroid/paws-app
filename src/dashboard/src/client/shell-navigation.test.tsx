@@ -86,6 +86,7 @@ test("admins and members see the Settings submenu on a Settings page, marking th
     }));
     const member = (
       [
+        ["Repositories", "repositories"],
         ["Issue splits", "splits"],
         ["Issue VMs", "issue-vms"],
       ] as const
@@ -117,7 +118,7 @@ test("the breadcrumb names the settings page and keeps its ancestors for screen 
     </MemoryRouter>,
   );
   const crumb = document.querySelector("nav")!;
-  expect(crumb.textContent).toBe("paws/Workspace/Agent instructions");
+  expect(crumb.textContent).toBe("Workspace/Agent instructions");
   expect(crumb.querySelector("[aria-current=page]")?.textContent).toBe("Agent instructions");
-  expect(crumb.querySelector("a")?.className).toContain("max-md:sr-only");
+  expect(crumb.querySelector("span")?.className).toContain("max-md:sr-only");
 });

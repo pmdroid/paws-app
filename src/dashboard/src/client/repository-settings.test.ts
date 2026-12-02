@@ -1,3 +1,4 @@
+import { initializeWorkspaceAccess } from "./workspace";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window, type HTMLInputElement, type HTMLButtonElement } from "happy-dom";
 import { mountRepositorySettings } from "./repository-settings";
@@ -46,6 +47,24 @@ beforeEach(() => {
       body,
       csrf: (init.headers as Record<string, string>)["x-paws-csrf"],
     });
+    if (path.endsWith("repository-vm"))
+      return Response.json({
+        repositories: [
+          {
+            repository: "owner/repo",
+            maxCpus: 4,
+            maxMemoryGb: 8,
+            pinnedCpus: 2,
+            pinnedMemoryGb: 4,
+            request: { resources: { cpus: 8, memory_gb: 16 }, packages: ["binutils"] },
+          },
+        ],
+        sizes: [
+          [2, 4],
+          [4, 8],
+          [8, 16],
+        ],
+      });
     if (path.endsWith("repository-descriptions")) {
       if (invalid) return Response.json({ error: "Descriptions are unavailable" }, { status: 503 });
       descriptions = descriptions.map((entry) =>
@@ -226,9 +245,58 @@ test("a description error appears beside the field and keeps the typed text", as
     "Typed text",
   );
 });
-test("members who are not admins see descriptions without editing controls", async () => {
+test("members see VM values without requesting admin settings or rendering edit controls", async () => {
   await mount("repositories", false);
-  expect(window.document.body.textContent).toContain("Billing service");
-  expect(window.document.querySelector("#description-0")).toBeNull();
-  expect(window.document.querySelector("[data-description-clear]")).toBeNull();
+  expect(calls).toEqual([
+    expect.objectContaining({ path: "/api/settings/repository-vm", method: "GET" }),
+  ]);
+  const text = window.document.body.textContent;
+  expect(text).toContain("Requested 8 vCPU / 16 GB");
+  expect(text).toContain("Packages: binutils");
+  expect(text).toContain("VM cap: 4 vCPU / 8 GB");
+  expect(text).toContain("VM pin: 2 vCPU / 4 GB");
+  expect(window.document.querySelector("#repositories-settings form")).toBeNull();
+  expect(window.document.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("the mounted page reloads both modes when the role changes", async () => {
+  await mount("repositories");
+  const root = window.document.querySelector("#repositories-settings")!;
+  expect(root.querySelector("[data-repository-vm]")).not.toBeNull();
+
+  calls.length = 0;
+  setSettingsAdmin(false);
+  await settleReactWork();
+  expect(window.document.querySelector("#repositories-settings")).toBe(root);
+  expect(root.querySelector("form")).toBeNull();
+  expect(root.textContent).toContain("VM cap: 4 vCPU / 8 GB");
+  expect(root.textContent).not.toContain("Billing service");
+  expect(calls.map(({ method, path }) => [method, path])).toEqual([
+    ["GET", "/api/settings/repository-vm"],
+  ]);
+
+  setSettingsAdmin(true);
+  await settleReactWork();
+  expect(root.querySelector("[data-repository-vm]")).not.toBeNull();
+  expect(root.textContent).toContain("Billing service");
+  calls.length = 0;
+  submit("access");
+  await settleReactWork();
+  expect(calls.filter(({ method }) => method === "PUT")).toHaveLength(1);
+});
+
+test("a failed session refresh clears the repository view without starting another read", async () => {
+  await mount("repositories");
+  const paths: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (url: Parameters<typeof fetch>[0]) => {
+      paths.push(String(url));
+      return new Response(null, { status: 500 });
+    },
+    { preconnect: originalFetch.preconnect },
+  );
+  expect(await initializeWorkspaceAccess(() => "repositories")).toBe(false);
+  await settleReactWork();
+  expect(window.document.querySelector("#repositories-settings")?.textContent).toBe("");
+  expect(paths).toEqual(["/api/auth/session"]);
 });

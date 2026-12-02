@@ -6,10 +6,11 @@ export const agentUsage = pgTable(
   "agent_usage",
   {
     id: text().primaryKey(),
-    runId: text("run_id").notNull(),
-    generation: bigint({ mode: "number" }).notNull(),
+    runId: text("run_id"),
+    generation: bigint({ mode: "number" }),
+    receiptOrder: bigint("receipt_order", { mode: "bigint" }).generatedAlwaysAsIdentity(),
     commandId: text("command_id").notNull(),
-    itemId: text("item_id").notNull(),
+    itemId: text("item_id"),
     workspaceId: text("workspace_id").notNull(),
     ownerUserId: text("owner_user_id"),
     linearProjectId: text("linear_project_id"),
@@ -25,7 +26,7 @@ export const agentUsage = pgTable(
     cachedReadTokens: count("cached_read_tokens"),
     cachedWriteTokens: count("cached_write_tokens"),
     totalTokens: count("total_tokens"),
-    costMicros: count("cost_micros"),
+    costMicros: bigint("cost_micros", { mode: "bigint" }),
     currency: text(),
     cumInputTokens: count("cum_input_tokens"),
     cumOutputTokens: count("cum_output_tokens"),
@@ -33,12 +34,19 @@ export const agentUsage = pgTable(
     cumCachedReadTokens: count("cum_cached_read_tokens"),
     cumCachedWriteTokens: count("cum_cached_write_tokens"),
     cumTotalTokens: count("cum_total_tokens"),
-    cumCostMicros: count("cum_cost_micros"),
+    cumCostMicros: bigint("cum_cost_micros", { mode: "bigint" }),
     reported: boolean().notNull(),
     observedAt: bigint("observed_at", { mode: "number" }).notNull(),
   },
   (table) => [
-    unique("agent_usage_result").on(table.runId, table.generation, table.commandId),
-    index("agent_usage_session").on(table.agent, table.sessionId, table.observedAt),
+    unique("agent_usage_result")
+      .on(table.runId, table.generation, table.commandId)
+      .nullsNotDistinct(),
+    index("agent_usage_session").on(
+      table.workspaceId,
+      table.agent,
+      table.sessionId,
+      table.receiptOrder,
+    ),
   ],
 );

@@ -93,12 +93,14 @@ export function* runnerHelperResultMatchesSteps(q: Q, id: string, payload: strin
 
 export function* storeRunnerHelperResultSteps(q: Q, id: string, payload: string) {
   const { runnerHelper: helper } = q.t;
-  yield* q.exec(
+  const row = yield* q.one(
     q.orm
       .update(helper)
       .set({ result: jsonFromText(payload) })
-      .where(eq(helper.id, id)),
+      .where(and(eq(helper.id, id), isNull(helper.result)))
+      .returning({ id: helper.id }),
   );
+  return row !== undefined;
 }
 
 export function* endRunnerHelperSteps(q: Q, id: string, at: number) {

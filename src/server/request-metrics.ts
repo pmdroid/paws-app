@@ -13,9 +13,9 @@ const ROUTES = `
 /api/findings /api/finding-groups /api/review-findings/issues /api/visual-review-changes
 /api/settings/agents /api/settings/brief /api/settings/brief/preview
 /api/settings/findings /api/settings/hooks /api/settings/issue-vm /api/settings/splits
-/api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
+/api/settings/runner-prices /api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
 /api/settings/github-access /api/settings/storage /api/settings/closeout-summary
-/api/settings/repository-descriptions /api/settings/issue-vm/members
+/api/settings/repository-descriptions /api/settings/repository-vm /api/settings/issue-vm/members
 /api/settings/issue-vm/grants /api/settings/issue-vm/spend /api/settings/issue-vm/grants/:id
 /api/settings/runner-vm-keys /api/settings/linear-client/webhook-secret /api/settings/linear-client
 /api/settings/vm-providers /api/settings/vm-providers/check /api/settings/doctor

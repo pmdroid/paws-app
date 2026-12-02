@@ -57,6 +57,7 @@ export type FakeStep =
     }
   | { type: "get_closeout" }
   | { type: "run_closeout"; id: string; model?: string }
+  | { type: "opencode_reply"; chunks: string[] }
   | { type: "hang" }
   | { type: "auth_error" }
   | { type: "turn_error"; message: string; data: Record<string, unknown> }

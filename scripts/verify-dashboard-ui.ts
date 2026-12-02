@@ -2,6 +2,8 @@ import { chromium, expect, type Page, type Route } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { IssueListItem } from "../src/dashboard/src/contract";
+import { fullStatusFixture, issueList } from "../src/dashboard/test/fixtures";
 import { startDashboardFixture } from "../test/dashboard-fixture";
 import {
   applyWorkItemEvent,
@@ -14,10 +16,26 @@ import {
   replaceWorkspaceRepositories,
 } from "../src/db";
 
+const args = process.argv.slice(2);
+const repositoriesOnly = args.includes("--repository-vm");
+const screenshotsOnly = args.includes("--screenshots");
 const out =
-  process.argv[2] ?? join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
+  args.find((arg) => arg !== "--screenshots" && arg !== "--repository-vm") ??
+  join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
 mkdirSync(out, { recursive: true });
-const f = await startDashboardFixture();
+const f = await startDashboardFixture(
+  repositoriesOnly
+    ? {
+        readRepositoryVm: async (repository) =>
+          repository === "acme/app"
+            ? {
+                resources: { cpus: 16, memory_gb: 32, disk_gb: 80 },
+                packages: ["binutils", "libc6-dev"],
+              }
+            : { packages: [] },
+      }
+    : {},
+);
 
 const browser = await chromium.launch({
   headless: true,
@@ -50,19 +68,63 @@ const AGENT_ACCOUNTS = [
     index === 0
       ? {
           observedAt: Date.now() - 120_000,
-          limits: [{ window: "5h", usedPercent: 62, resetsAt: Date.now() + 7_200_000 }],
+          limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 7_200_000 }],
         }
       : null,
   ...(index === 2 ? { auth: "api_key" } : {}),
 }));
 
+const mergingFixture = {
+  default: { order: "queue", mainMoved: "overlap" },
+  lanes: ["project"],
+  noProject: "own",
+  parallel: 1,
+  riskGate: { on: true },
+  autoApproveHighRisk: false,
+  ignoredComments: [
+    {
+      repository: "acme/platform",
+      ignoreCommentBots: ["codecov[bot]"],
+      ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
+    },
+  ],
+  sessionDone: "pull_request",
+  sessionQuietMinutes: 10,
+  repositories: {
+    "acme/platform": {
+      packages: ["apps/*"],
+      reviewApps: ["review-bot"],
+      suggestedFindings: false,
+    },
+  },
+  projects: { "project-one": { lane: "repository" } },
+};
+
 async function open(width: number, cookie = f.cookie) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   await context.setExtraHTTPHeaders({ cookie });
+  await context.route("**/api/workspaces/github-connect", (route) =>
+    route.fulfill({
+      json: {
+        status: "connected",
+        canManage: cookie === f.adminCookie,
+        requiresSignIn: false,
+        repositoryCount: 1,
+      },
+    }),
+  );
+  await context.route("**/api/workspaces/github-setup*", (route) =>
+    route.fulfill({ json: { signedIn: false, mappings: [] } }),
+  );
   const page = await context.newPage();
   await page.route("**/api/workspaces/github-app", (route) =>
     route.fulfill({
       json: { configured: true, canManage: true, webhookUrl: "", permissions: {}, events: [] },
+    }),
+  );
+  await page.route(/\/api\/workspaces\/github-connect$/, (route) =>
+    route.fulfill({
+      json: { status: "setup_required", canManage: cookie === f.adminCookie },
     }),
   );
   page.on("pageerror", (error) => errors.push(error.message));
@@ -109,54 +171,136 @@ async function follow(page: Page, from: string, expected: string, text?: string)
   });
 }
 
-const REFUSAL = "Your GitHub account can't read acme/widgets.";
-try {
-  for (const [name, cookie, text, width] of (
-    [
-      ["setup-admin", f.adminCookie, "Choose repositories"],
-      ["setup-member", f.cookie, "An admin is still setting up Paws."],
-      ["sign-in", "", "After setup, other people only need to sign in with Linear."],
-    ] as const
-  ).flatMap((screen) => [1440, 390].map((size) => [...screen, size] as const))) {
-    current = `${name}@${width}`;
-    const page = await open(width, cookie);
-    await page.route("**/api/workspaces/github-connect", (route) =>
-      route.fulfill({
-        json: { status: "needs_repositories", canManage: true, requiresSignIn: false },
-      }),
-    );
-    await page.route("**/api/workspaces/github-setup*", (route) =>
-      route.request().method() === "PUT"
-        ? route.fulfill({ status: 409, json: { error: REFUSAL } })
-        : route.fulfill({
-            json: {
-              signedIn: true,
-              login: "octo",
-              installations: [{ id: "1", account: "acme" }],
-              installationId: "1",
-              repositories: [{ repository: "acme/app", private: true }],
-              teams: [{ id: "team", name: "Team", key: "TEAM" }],
-              mappings: [],
-            },
-          }),
-    );
-    for (const path of ["/dashboard", "/dashboard/workspace/merging", "/dashboard/runners"]) {
-      await page.goto(f.origin + path);
-      await expect(page.locator("#content")).toContainText(text);
-      await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
-      await expect(page.locator("[data-setup-github] #workspace-github-integration")).toHaveCount(
-        name === "setup-admin" ? 1 : 0,
-      );
-    }
-    if (name === "setup-admin") {
-      await page.getByLabel("Match acme/app to Team").check();
-      await page.getByRole("button", { name: "Save repository access" }).click();
-      await expect(page.locator("[data-setup-github] [data-feedback]")).toHaveText(REFUSAL);
-    }
-    await page.evaluate(() => scrollTo(0, 0));
-    await page.screenshot({ path: join(out, `${name}-${width}.png`), fullPage: true });
-    await page.context().close();
+async function verifyRepositoryVm() {
+  await replaceWorkspaceRepositories(f.db, {
+    workspaceId: "workspace",
+    actorId: "admin",
+    repositories: [
+      { repository: "acme/app", teamId: "team" },
+      { repository: "acme/docs", teamId: "team" },
+      { repository: "acme/internal", teamId: "other-team" },
+    ],
+    now: Date.now(),
+  });
+  const path = "/dashboard/workspace/repositories";
+  for (const width of [1440, 390]) {
+    const admin = await open(width, f.adminCookie);
+    await admin.goto(`${f.origin}${path}`);
+    const row = admin
+      .getByRole("listitem")
+      .filter({ has: admin.getByRole("heading", { name: "acme/app", exact: true }) });
+    await expect(row.getByText("Requested 16 vCPU / 32 GB / 80 GB disk")).toBeVisible();
+    await expect(row.getByText("Packages: binutils, libc6-dev")).toBeVisible();
+    await expect(row.getByText("Installed in issue VMs only")).toBeVisible();
+    await expect(admin.getByText("No vm.yaml: default 4 vCPU / 8 GB").first()).toBeVisible();
+    await row.getByLabel("VM cap").selectOption("8/16");
+    await row.getByLabel("VM pin").selectOption("4/8");
+    await row.getByRole("button", { name: "Save VM settings" }).click();
+    await expect(row.getByText("VM settings saved.")).toBeVisible();
+    await expect(row.getByRole("button", { name: "Save VM settings" })).toBeFocused();
+    await admin.reload();
+    await expect(row.getByLabel("VM cap")).toHaveValue("8/16");
+    await expect(row.getByLabel("VM pin")).toHaveValue("4/8");
+    await expect(row.getByText("The VM request exceeds the cap.")).toBeVisible();
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await admin.screenshot({ path: join(out, `repository-vm-${width}.png`), fullPage: true });
+    const member = await open(width);
+    await member.goto(`${f.origin}${path}`);
+    await expect(member).toHaveURL(`${f.origin}${path}`);
+    if (width > 390)
+      await expect(member.getByRole("link", { name: "Repositories", exact: true })).toBeVisible();
+    await expect(member.getByText("Requested 16 vCPU / 32 GB / 80 GB disk")).toBeVisible();
+    await expect(member.getByText("Packages: binutils, libc6-dev")).toBeVisible();
+    await expect(member.getByText("VM cap: 8 vCPU / 16 GB")).toBeVisible();
+    await expect(member.getByText("VM pin: 4 vCPU / 8 GB")).toBeVisible();
+    await expect(member.getByText("The VM request exceeds the cap.")).toBeVisible();
+    await expect(member.getByText("No vm.yaml: default 4 vCPU / 8 GB")).toBeVisible();
+    await expect(member.getByText("acme/internal")).toHaveCount(0);
+    await expect(member.locator("#repositories-settings form")).toHaveCount(0);
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await member.screenshot({ path: join(out, `repository-vm-member-${width}.png`) });
+    await member.context().close();
+    await row.getByLabel("VM cap").selectOption("/");
+    await row.getByLabel("VM pin").selectOption("/");
+    await row.getByRole("button", { name: "Save VM settings" }).click();
+    await expect(row.getByText("VM settings saved.")).toBeVisible();
+    await expect(row.getByText("The VM request exceeds the cap.")).toHaveCount(0);
+    await admin.context().close();
   }
+  const vmUrl = `${f.origin}/api/settings/repository-vm`;
+  expect((await fetch(vmUrl)).status).toBe(401);
+  const headers = { cookie: f.cookie, origin: f.origin, "x-paws-csrf": f.csrfToken };
+  const read = await fetch(vmUrl, { headers });
+  expect(read.status).toBe(200);
+  expect(
+    (await read.json()).repositories.map(({ repository }: { repository: string }) => repository),
+  ).toEqual(["acme/app", "acme/docs"]);
+  expect((await fetch(`${vmUrl}?workspaceId=other`, { headers })).status).toBe(403);
+  for (const method of ["PUT", "DELETE"])
+    expect(
+      (
+        await fetch(vmUrl, {
+          method,
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({ repository: "acme/app", maxCpus: 2, maxMemoryGb: 4 }),
+        })
+      ).status,
+    ).toBe(403);
+  expect(errors).toEqual([]);
+  console.log(
+    `PASS: repository VM save, reload, cap warning and member access. Evidence in ${out}`,
+  );
+}
+
+const REFUSAL = "Your GitHub account can't read acme/widgets.";
+async function prepareDashboard() {
+  if (!screenshotsOnly)
+    for (const [name, cookie, text, width] of (
+      [
+        ["setup-admin", f.adminCookie, "Choose repositories"],
+        ["setup-member", f.cookie, "An admin is still setting up Paws."],
+        ["sign-in", "", "After setup, other people only need to sign in with Linear."],
+      ] as const
+    ).flatMap((screen) => [1440, 390].map((size) => [...screen, size] as const))) {
+      current = `${name}@${width}`;
+      const page = await open(width, cookie);
+      await page.route("**/api/workspaces/github-connect", (route) =>
+        route.fulfill({
+          json: { status: "needs_repositories", canManage: true, requiresSignIn: false },
+        }),
+      );
+      await page.route("**/api/workspaces/github-setup*", (route) =>
+        route.request().method() === "PUT"
+          ? route.fulfill({ status: 409, json: { error: REFUSAL } })
+          : route.fulfill({
+              json: {
+                signedIn: true,
+                login: "octo",
+                installations: [{ id: "1", account: "acme" }],
+                installationId: "1",
+                repositories: [{ repository: "acme/app", private: true }],
+                teams: [{ id: "team", name: "Team", key: "TEAM" }],
+                mappings: [],
+              },
+            }),
+      );
+      for (const path of ["/dashboard", "/dashboard/workspace/merging", "/dashboard/runners"]) {
+        await page.goto(f.origin + path);
+        await expect(page.locator("#content")).toContainText(text);
+        await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
+        await expect(page.locator("[data-setup-github] #workspace-github-integration")).toHaveCount(
+          name === "setup-admin" ? 1 : 0,
+        );
+      }
+      if (name === "setup-admin") {
+        await page.getByLabel("Match acme/app to Team").check();
+        await page.getByRole("button", { name: "Save repository access" }).click();
+        await expect(page.locator("[data-setup-github] [data-feedback]")).toHaveText(REFUSAL);
+      }
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.screenshot({ path: join(out, `${name}-${width}.png`), fullPage: true });
+      await page.context().close();
+    }
   await replaceWorkspaceRepositories(f.db, {
     workspaceId: "workspace",
     actorId: "admin",
@@ -229,6 +373,351 @@ try {
   ] as const;
   for (const [event, record] of rounds) await applyWorkItemEvent(f.db, "PAS-7", event, record);
   await pull("PAS-7", 15);
+}
+
+try {
+  if (repositoriesOnly) await verifyRepositoryVm();
+  else {
+    await prepareDashboard();
+    await verifyIssuesList();
+    if (screenshotsOnly) await captureDesignScreens();
+    else await verifyDashboard();
+  }
+} finally {
+  await browser.close();
+  await f.close();
+}
+
+async function verifyIssuesList() {
+  const snapshot = issueList(fullStatusFixture());
+  const audit = { id: "linear-audit", name: "Audit log export" };
+  const linui = { id: "linear-linui", name: "LinUI" };
+  const hardening = { id: "linear-runner", name: "Runner hardening" };
+  const search = { id: "linear-search", name: "Dashboard search" };
+  const at = (minutes: number) =>
+    new Date(Date.parse(snapshot.generatedAt) - minutes * 60_000).toISOString();
+  const person = (question: string, minutes: number): IssueListItem["doing"] => ({
+    kind: "person",
+    runners: [],
+    question,
+    since: at(minutes),
+  });
+  const running: IssueListItem["doing"] = { kind: "running", runners: ["agentbox"], since: null };
+  snapshot.issues = [
+    {
+      id: "PAS-103",
+      title: "Signed URL delivery",
+      state: "awaiting_input",
+      project: audit,
+      agent: "Claude",
+      doing: person("How long should export links stay valid?", 14),
+    },
+    {
+      id: "PAS-100",
+      title: "Retention policy enforcement job",
+      state: "needs_human",
+      project: audit,
+      agent: "Claude",
+      doing: person("Closeout exhausted 3/3 · unit failing", 95),
+    },
+    {
+      id: "PAS-3016",
+      title: "LinUI: ship schema-only GraphQL models for issues and cycles",
+      state: "awaiting_input",
+      project: linui,
+      agent: "Claude",
+      doing: person("Ship schema-only?", 52),
+    },
+    {
+      id: "PAS-2432",
+      title: "Run the probe collector under a workspace agent account",
+      state: "awaiting_input",
+      project: hardening,
+      agent: "Claude",
+      doing: person("Choose option A, B or C", 180),
+    },
+    {
+      id: "PAS-2119",
+      title: "Find out how the five largest Paws tables are pruned",
+      state: "needs_human",
+      project: hardening,
+      agent: "Claude",
+      doing: person("Drop unread runner events?", 1440),
+    },
+    {
+      id: "PAS-102",
+      title: "CSV / JSON formatters",
+      state: "running",
+      project: null,
+      agent: "Gemini",
+      doing: running,
+      activeMs: 52 * 60_000,
+    },
+    {
+      id: "PAS-3015",
+      title: "LinUI: wire the Linear OAuth client ID into local config",
+      state: "running",
+      project: linui,
+      agent: "Claude",
+      doing: running,
+      activeMs: 34 * 60_000,
+    },
+    {
+      id: "PAS-3029",
+      title: "LinUI: poll Linear once a minute and merge the delta",
+      state: "verifying",
+      project: linui,
+      agent: "Codex",
+      doing: { kind: "running", runners: [], since: null },
+      activeMs: 6 * 60_000,
+    },
+    {
+      id: "PAS-101",
+      title: "Export job worker",
+      state: "merge_queue",
+      project: audit,
+      agent: "Codex",
+      pullNumber: 479,
+    },
+    {
+      id: "PAS-2366",
+      title: "Enroll issue VMs automatically with a narrow identity",
+      state: "merge_queue",
+      project: hardening,
+      agent: "Codex",
+      pullNumber: 2481,
+    },
+    {
+      id: "PAS-104",
+      title: "Admin export UI",
+      state: "queued",
+      project: audit,
+      agent: "Gemini",
+      blockers: ["PAS-101", "PAS-102", "PAS-103"],
+    },
+    {
+      id: "PAS-3018",
+      title: "LinUI: sign in with PKCE through the https callback",
+      state: "queued",
+      project: linui,
+      agent: "Codex",
+      blockers: ["PAS-3015"],
+    },
+    {
+      id: "PAS-3032",
+      title: "LinUI: inbox view with keyboard triage",
+      state: "queued",
+      project: linui,
+      agent: "Claude",
+      blockers: ["PAS-3028", "PAS-3029"],
+    },
+    ...[
+      [2478, "Extend the ⌘K palette into a global search of settings, issues and PRs", "Claude"],
+      [2476, "Add a search field to settings and workspace pages", "Codex"],
+      [2475, "Add a text search to the merge queue", "Claude"],
+      [2470, "Add a text search to the issues list", "Claude"],
+      [2469, "Show linked pull requests in search", "Codex"],
+      [2468, "Make settings discoverable from the command palette", "Claude"],
+    ].map(([number, title, agent], index) => ({
+      id: `PAS-${number}`,
+      title: String(title),
+      state: "merged" as const,
+      project: search,
+      agent: String(agent),
+      pullNumber: Number(number),
+      finishedAt: at((index + 1) * 60),
+    })),
+  ].map((item): IssueListItem => ({ blockers: [], ...item }) as IssueListItem);
+
+  for (const width of [1440, 390]) {
+    current = `grouped-issues@${width}`;
+    const page = await open(width, f.adminCookie);
+    await page.route(/\/api\/issues(?:\?.*)?$/, (route) => route.fulfill({ json: snapshot }));
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    const rows = page.locator(".issue-row:visible");
+    const groups = page.locator("[data-issue-group] .ds-group");
+    const tabs = page.locator("[data-issue-filter]");
+    await expect(groups).toHaveText([
+      "Needs you5",
+      "In flight3",
+      "Merge queue2",
+      "Queued3",
+      "Done6",
+    ]);
+    await expect(tabs).toHaveText(["All19", "Active5", "Needs you5", "Done6"]);
+    await expect(rows).toHaveCount(17);
+    await expect(rows.first()).toHaveCSS("height", "32px");
+    await expect(page.locator(".issue-grid .ds-column-head")).toHaveCSS("position", "sticky");
+    if (width === 1440)
+      await expect(page.locator(".issue-list .ds-toolbar")).toHaveCSS("height", "44px");
+    const title = page.locator('[data-issue-id="PAS-2478"] .issue-title');
+    await expect(title).toHaveAttribute("title", snapshot.issues[13]!.title);
+    await expect(title.locator("a")).toHaveCSS("text-overflow", "ellipsis");
+    await expect(title.locator("a")).toHaveCSS("white-space", "nowrap");
+    await page.keyboard.press("j");
+    await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
+    await page.keyboard.press("x");
+    await expect(rows.first()).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("j");
+    await expect(rows.nth(1).locator("[data-issue-open]")).toBeFocused();
+    await page.keyboard.press("k");
+    await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
+    await rows.first().locator("[data-issue-open]").blur();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await page.screenshot({ path: join(out, `issues-grouped-${width}.png`) });
+
+    await page.getByRole("button", { name: "Show 2 more…" }).click();
+    await expect(rows).toHaveCount(19);
+    const field = page.getByRole("searchbox", { name: "Filter issues" });
+    await field.fill("signed");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute("data-selected", "true");
+    await field.fill("");
+    await expect(rows).toHaveCount(19);
+    await page.getByRole("button", { name: "Show fewer" }).click();
+    await expect(rows).toHaveCount(17);
+    await page.getByRole("button", { name: "+ Project", exact: true }).click();
+    await page.getByLabel("Filter by project").selectOption(audit.id);
+    await page.getByRole("button", { name: "+ Agent", exact: true }).click();
+    await page.getByLabel("Filter by agent").selectOption("Claude");
+    await tabs.filter({ hasText: "Needs you" }).click();
+    await page.keyboard.press("/");
+    await expect(field).toBeFocused();
+    await field.fill("signed");
+    await expect(rows).toHaveCount(1);
+    await expect(page).toHaveURL(
+      /state=needs.*project=linear-audit.*agent=Claude.*q=signed|project=linear-audit.*agent=Claude.*state=needs.*q=signed/,
+    );
+    const first = snapshot.issues[0]!;
+    const original = first.title;
+    first.title += " and expiration";
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(rows.locator(".issue-title")).toHaveText(first.title);
+    first.title = original;
+    await expect(field).toBeFocused();
+    await field.blur();
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeHidden();
+    await page.locator("#content").focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/issues\?/);
+    await page.keyboard.press("j");
+    await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/issues\/PAS-103$/);
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await expect(rows.first()).toBeVisible();
+    await page.keyboard.press("g");
+    await page.keyboard.press("m");
+    await expect(page).toHaveURL(/\/merge-queue$/);
+    await page.context().close();
+  }
+}
+
+async function captureDesignScreens() {
+  for (const width of [1440, 390]) {
+    const page = await open(width, f.adminCookie);
+    const now = new Date(2026, 11, 2, 20, 35).getTime();
+    const accounts = [
+      {
+        ...AGENT_ACCOUNTS[0],
+        label: "Pascal · Max",
+        usage: {
+          observedAt: now - 120_000,
+          limits: [
+            {
+              window: "5-hour",
+              usedPercent: 62,
+              resetsAt: new Date(2026, 11, 2, 22, 35).getTime(),
+            },
+            {
+              window: "Weekly",
+              usedPercent: 41,
+              resetsAt: new Date(2026, 11, 4, 20, 35).getTime(),
+            },
+          ],
+        },
+      },
+      {
+        ...AGENT_ACCOUNTS[2],
+        auth: undefined,
+        label: "Pascal · Pro",
+        usage: {
+          observedAt: now - 60_000,
+          limits: [
+            { window: "5-hour", usedPercent: 12, resetsAt: new Date(2026, 11, 2, 23, 5).getTime() },
+          ],
+        },
+      },
+    ];
+    await page.route("**/api/runners/agent-accounts", (route) =>
+      route.fulfill({ json: { canManage: true, accounts } }),
+    );
+    await page.route("**/api/settings/merging", (route) => route.fulfill({ json: mergingFixture }));
+    for (const [name, path, heading] of [
+      ["overview", "/", "Overview"],
+      ["issues", "/dashboard/issues", "Issues"],
+      ["issue", "/dashboard/issues/PAS-1", "Issues"],
+      ["settings-agent-accounts", "/dashboard/settings/agent-accounts", "Agent accounts"],
+      ["settings-merging", "/dashboard/workspace/merging", "Merging"],
+    ] as const) {
+      if (name === "settings-agent-accounts") await page.clock.setFixedTime(now);
+      if (name === "settings-merging") await page.clock.setFixedTime(Date.now());
+      await page.goto(f.origin + f.fill(path));
+      await expect(page.locator("#content h1").first()).toHaveText(heading);
+      if (name === "settings-agent-accounts") {
+        await expect(page.getByRole("progressbar")).toHaveCount(3);
+        await expect(page.getByRole("button", { name: "Manage Pascal · Max" })).toBeVisible();
+      }
+      if (name === "settings-merging") await expect(page.locator("#default-order")).toBeVisible();
+      const fontsReady = await page.evaluate(async () => {
+        const results = await Promise.all([
+          document.fonts.load('400 13px "Inter"'),
+          document.fonts.load('500 12px "Geist Mono"'),
+        ]);
+        await document.fonts.ready;
+        return results.every(
+          (faces) => faces.length > 0 && faces.every((face) => face.status === "loaded"),
+        );
+      });
+      expect(fontsReady).toBe(true);
+      if (width === 1440) await expect(page.locator(".ds-sidebar")).toHaveCSS("width", "216px");
+      await expect(page.locator(".ds-topbar")).toHaveCSS("height", "44px");
+      await page.screenshot({ path: join(out, `${name}-${width}x900.png`) });
+      if (name === "settings-agent-accounts") {
+        await expect(page.locator(".meter").first()).toHaveCSS("height", "4px");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        await page.keyboard.press("j");
+        await expect(page.locator("#account-row-A1")).toBeFocused();
+        await page.keyboard.press("j");
+        await expect(page.locator("#account-row-A3")).toBeFocused();
+        await page.keyboard.press("k");
+        await expect(page.locator("#account-row-A1")).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(page.getByRole("button", { name: "Close Pascal · Max" })).toBeVisible();
+        await page.keyboard.press("n");
+        await expect(page.locator("#agent-account-add select[name=agent]")).toBeFocused();
+        await page.locator("[data-account-add-cancel]").click();
+        await page.keyboard.press("?");
+        const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+        await expect(help).toContainText("add account");
+        await page.keyboard.press("Escape");
+        await expect(help).toBeHidden();
+        if (width === 1440) {
+          await page.keyboard.press("/");
+          await expect(page.getByRole("searchbox", { name: "Search settings" })).toBeFocused();
+        }
+      }
+    }
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
+  console.log(`Captured dashboard screenshots in ${out}`);
+}
+
+async function verifyDashboard() {
   for (const width of [1440, 390]) {
     const page = await open(width);
     const resources = (seen: Request[]) => [
@@ -281,14 +770,14 @@ try {
     await visit(page, width, "results-queued", "/dashboard/issues/PAS-5", "Issues");
     await expect(page.locator("#results-heading")).toHaveCount(0);
     await visit(page, width, "results-open", "/dashboard/issues/PAS-1", "Issues");
-    await expect(page.locator("[data-result-pull]")).toContainText(/#12\s*Fixture PAS-1\s*open/);
+    await expect(page.locator("[data-result-pull]")).toContainText(/#12\s*Fixture PAS-1.*Open/i);
     await expect(page.locator("[data-follow-up-pull]")).toHaveText(["#13"]);
     await visit(page, width, "results-merged", "/dashboard/issues/PAS-6", "Issues");
-    await expect(page.locator("[data-result-pull]")).toContainText(/#14\s*Fixture PAS-6\s*merged/);
+    await expect(page.locator("[data-result-pull]")).toContainText(/#14\s*Fixture PAS-6.*Merged/i);
     await expect(page.locator("[data-result-follow-ups]")).toHaveCount(0);
     await visit(page, width, "history", "/dashboard/issues/PAS-7", "Issues");
     const history = page.locator('section[aria-label="History"]');
-    await expect(history.locator(".history-list li")).toHaveText([
+    await expect(history.locator(".history-list [role=listitem] > span:nth-child(3)")).toHaveText([
       /Started$/,
       /Closeout round 1: sent back for Closeout findings$/,
       /Closeout round 2: asked a person$/,
@@ -578,31 +1067,7 @@ try {
       throw new Error(`Runner VMs scrolls sideways (${scroll}px)`);
     await admin.setViewportSize({ width, height: 900 });
 
-    let merging = {
-      default: { order: "queue", mainMoved: "overlap" },
-      lanes: ["project"],
-      noProject: "own",
-      parallel: 1,
-      riskGate: { on: true },
-      autoApproveHighRisk: false,
-      ignoredComments: [
-        {
-          repository: "acme/platform",
-          ignoreCommentBots: ["codecov[bot]"],
-          ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
-        },
-      ],
-      sessionDone: "pull_request",
-      sessionQuietMinutes: 10,
-      repositories: {
-        "acme/platform": {
-          packages: ["apps/*"],
-          reviewApps: ["review-bot"],
-          suggestedFindings: false,
-        },
-      },
-      projects: { "project-one": { lane: "repository" } },
-    };
+    let merging = { ...mergingFixture };
     await admin.route("**/api/settings/merging", async (route) => {
       if (route.request().method() === "PUT") {
         const body = route.request().postDataJSON();
@@ -640,7 +1105,7 @@ try {
     const savedSession = admin.waitForRequest(
       (request) => request.method() === "PUT" && request.url().endsWith("/api/settings/merging"),
     );
-    await admin.locator('#merge-settings-form button[type="submit"]').click();
+    await admin.locator("#merge-save").click();
     expect((await savedSession).postDataJSON()).toMatchObject({
       sessionDone: "settled",
       sessionQuietMinutes: 17,
@@ -664,7 +1129,7 @@ try {
     await admin
       .locator("#ignore-markers-0")
       .fill(`<!-- deploy-security-proof -->\n${"x".repeat(201)}`);
-    await admin.locator('#merge-settings-form button[type="submit"]').click();
+    await admin.locator("#merge-save").click();
     await expect(admin.locator("#ignore-markers-0-error")).toHaveText(
       "Line 2 must be at most 200 characters",
     );
@@ -1467,6 +1932,9 @@ try {
           saved = { ...route.request().postDataJSON(), restartRequired: true };
         await route.fulfill({ json: saved });
       });
+      await viewer.route("**/api/settings/repository-vm", (route) =>
+        route.fulfill({ json: { repositories: [], sizes: [] } }),
+      );
       await viewer.route("**/api/settings/repository-descriptions", async (route) => {
         const body = route.request().postDataJSON();
         const text = route.request().method() === "PUT" ? body.text : null;
@@ -1512,9 +1980,9 @@ try {
       width,
       "settings-repositories-member",
       "/dashboard/workspace/repositories",
-      "Your account",
+      "Repositories",
     );
-    await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
+    await expect(page.locator("#repositories-settings form")).toHaveCount(0);
     const commit = "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345";
     await admin.route("**/api/settings/closeout-summary", (route) =>
       route.fulfill({
@@ -1602,8 +2070,14 @@ try {
       "/dashboard/settings/brief",
       "Agent instructions",
     );
+    await admin.locator("#skill-roots").evaluate((details: HTMLDetailsElement) => {
+      details.open = true;
+    });
     await expect(admin.locator('[name="root-repo"]')).toHaveValue("acme/app");
     await expect(admin.locator('[name="root-path"]')).toHaveValue("/srv/app/skills");
+    const skillRoots = admin.locator("#skill-roots");
+    if (await skillRoots.locator(":scope:not([open]) > summary").count())
+      await skillRoots.locator(":scope > summary").click();
     await admin.getByRole("button", { name: "Add repository", exact: true }).click();
     await admin.locator('[name="root-repo"]').nth(1).fill("acme/other");
     await admin.locator('[name="root-path"]').nth(1).fill("/srv/other/skills");
@@ -1673,7 +2147,7 @@ try {
         .getByRole("link");
       const own = ["Your account", "Agent accounts"];
       await expect(settingsMenu).toHaveText(
-        viewer === admin ? own : [...own, "Issue splits", "Issue VMs"],
+        viewer === admin ? own : [...own, "Repositories", "Issue splits", "Issue VMs"],
       );
       await expect(settingsMenu.and(viewer.locator('[aria-current="page"]'))).toHaveText(
         "Your account",
@@ -1868,9 +2342,7 @@ try {
       );
       await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Agent accounts");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
-      await expect(reader.locator("#agent-account-settings button")).toHaveCount(
-        canManage ? 10 : 0,
-      );
+      await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
       expect(last!.y + last!.height).toBeLessThanOrEqual(900);
       await expect(reader.locator("#agent-account-settings")).toContainText(
@@ -1884,7 +2356,21 @@ try {
           }),
         );
         const card = reader.locator('[data-account-id="A2"]');
+        const status = card.locator(".ds-status");
+        const signedOutColumn = (await status.boundingBox())!.x;
+        const extraUsage = reader.locator('[data-account-id="A1"] .ds-status');
+        await expect(extraUsage).toHaveText("On extra usage");
+        const usageStatus = (await extraUsage.boundingBox())!;
+        expect(usageStatus.x).toBe(signedOutColumn);
+        expect(usageStatus.height).toBe(28);
+        const manage = card.locator("[data-account-manage]");
+        const actionColumn = (await manage.boundingBox())!;
         await card.getByRole("button", { name: "Manage Personal" }).click();
+        await expect(card.locator(".acct-detail")).toBeEmpty();
+        expect((await status.boundingBox())!.x).toBe(signedOutColumn);
+        expect((await manage.boundingBox())!.x + (await manage.boundingBox())!.width).toBeCloseTo(
+          actionColumn.x + actionColumn.width,
+        );
         await card.getByRole("button", { name: "Use an API key" }).click();
         await expect(card.getByPlaceholder("Anthropic API key")).toBeVisible();
         await card.getByPlaceholder("Anthropic API key").fill("sk-ant-api03-rejected");
@@ -1988,16 +2474,16 @@ try {
     await page.goto(`${f.origin}/dashboard/issues?q=PAS-7`);
     const search = page.locator("#issue-search");
     await expect(search).toHaveValue("PAS-7");
-    await expect(page.locator("tr.issue-row:visible")).toHaveCount(1);
-    await expect(page.locator('tr.issue-row[data-issue-id="PAS-7"]')).toBeVisible();
+    await expect(page.locator(".issue-row:visible")).toHaveCount(1);
+    await expect(page.locator('.issue-row[data-issue-id="PAS-7"]')).toBeVisible();
     await search.fill("no such issue");
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues?q=no+such+issue`);
     await expect(page.locator(".issue-filter-empty")).toBeVisible();
     await search.fill("");
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues`);
     await expect(page.locator(".issue-filter-empty")).toBeHidden();
-    await expect(page.locator("tr.issue-row:visible")).toHaveCount(
-      await page.locator("tr.issue-row").count(),
+    await expect(page.locator(".issue-row:visible")).toHaveCount(
+      await page.locator(".issue-row").count(),
     );
     await page.locator("body").click({ position: { x: 1, y: 1 } });
     await page.keyboard.press("/");
@@ -2109,7 +2595,4 @@ try {
   console.log(
     `PASS: dashboard pages, old links, history, stale responses, keyboard, Retry Closeout and revocation. Evidence in ${out}`,
   );
-} finally {
-  await browser.close();
-  await f.close();
 }

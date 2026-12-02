@@ -80,7 +80,7 @@ export const RunnerResultSchema = z.strictObject({
             .number()
             .finite()
             .min(0)
-            .max(Number.MAX_SAFE_INTEGER / 1_000_000),
+            .refine((amount) => Math.round(amount * 1_000_000) < 2 ** 63),
           currency: z.string().regex(/^[A-Z]{3}$/),
         })
         .optional(),

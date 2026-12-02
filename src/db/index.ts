@@ -32,6 +32,7 @@ export { PG_MIGRATIONS_FOLDER, migrationTags } from "./migrate";
 export * from "./repositories";
 export * from "./repository-catalog";
 export * from "./repository-descriptions";
+export * from "./repository-vm-settings";
 export * from "./pull-request-drafts";
 export * from "./candidate-risk";
 export * from "./review-findings";
@@ -52,7 +53,16 @@ export {
 } from "./postgres";
 export { refuseOlderDatabase, UnknownDatabaseError } from "./db-check";
 export * from "./linear-budget";
-export { observeDb, postgresDb, type Db, type PgOrm, type Q, syncSteps, type Steps } from "./db";
+export {
+  afterCommit,
+  observeDb,
+  postgresDb,
+  type Db,
+  type PgOrm,
+  type Q,
+  syncSteps,
+  type Steps,
+} from "./db";
 export * as pgSchema from "./schema-pg";
 export * from "./journal";
 export * from "./outbox";
@@ -195,3 +205,4 @@ export * from "./linear-project-team";
 export * from "./storage-snapshots";
 export * from "./storage-cleanups";
 export * from "./pglite-maintenance";
+export * from "./infra-costs";

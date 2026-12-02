@@ -62,8 +62,7 @@ async function fixture(connect: () => Promise<PgliteTestDb>) {
       return { command, branch: "paws/item" };
     },
   } as unknown as RunnerWork;
-  let clock = 1_000;
-  const results = createRunnerResults({ store: db, work, now: () => (clock += 1_000) });
+  const results = createRunnerResults({ store: db, work, now: () => 1_000 });
   function submit(next: RunnerCommand, extra: Partial<RunnerResult> = {}) {
     command = next;
     const generation = "generation" in next ? next.generation : 1;
@@ -138,7 +137,7 @@ describePglite((connect) => {
       outputTokens: 20,
       totalTokens: 120,
       thoughtTokens: null,
-      costMicros: 100_000,
+      costMicros: 100_000n,
       currency: "USD",
       reported: true,
     });
@@ -150,9 +149,9 @@ describePglite((connect) => {
       row.reported,
     ]);
     expect(deltas).toEqual([
-      [100, 20, 120, 100_000, true],
-      [150, 30, 180, 150_000, true],
-      [40, 10, 50, 50_000, true],
+      [100, 20, 120, 100_000n, true],
+      [150, 30, 180, 150_000n, true],
+      [40, 10, 50, 50_000n, true],
       [null, null, null, null, false],
     ]);
     expect(rows[1]).toMatchObject({ model: "profile-model", cumTotalTokens: 300 });

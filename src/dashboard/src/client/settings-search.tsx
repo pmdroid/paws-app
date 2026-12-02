@@ -10,6 +10,7 @@ import {
   type SettingsPage,
 } from "./settings-pages";
 import { typing } from "./shortcuts";
+import { FilterField } from "./ui/design";
 import { openEnclosingDetails } from "./theme";
 import { SidebarMenu, SidebarMenuLink } from "./ui/sidebar";
 
@@ -42,7 +43,12 @@ export function SettingsSubmenu({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (typing(event.target) || document.querySelector('[role="dialog"]')) return;
+      if (
+        typing(event.target) ||
+        document.querySelector('[role="dialog"]') ||
+        !field.current?.getClientRects().length
+      )
+        return;
       event.preventDefault();
       field.current?.focus();
     };
@@ -51,12 +57,10 @@ export function SettingsSubmenu({
   }, []);
 
   return (
-    <div className="mt-1 ml-4 space-y-1 border-l border-border pl-2">
-      <input
+    <div className="ds-subnav">
+      <FilterField
         ref={field}
-        type="search"
-        aria-label="Search settings"
-        placeholder="Search settings"
+        label="Search settings"
         autoComplete="off"
         spellCheck={false}
         value={query}
@@ -66,10 +70,9 @@ export function SettingsSubmenu({
           refocus = !next.startsWith(`/${route.view}`);
           void navigate(next, { replace: true });
         }}
-        className="h-8 w-full rounded-base border border-border bg-background px-2 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-ring"
       />
       {matches?.length === 0 ? (
-        <p role="status" className="px-2 py-1.5 text-[13px] text-muted-foreground">
+        <p role="status" className="px-2 py-1.5 text-muted-foreground">
           No settings match this search.
         </p>
       ) : (
@@ -80,7 +83,6 @@ export function SettingsSubmenu({
                 to={`${routePath(settingsPageRoute(page.id))}${suffix}`}
                 active={shownSettingsPage(route) === page.id}
                 onClick={onNavigate}
-                className="text-[13px]"
               >
                 {page.name}
               </SidebarMenuLink>

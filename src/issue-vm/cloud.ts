@@ -1,4 +1,3 @@
-import type { VmSizes } from "../config";
 import {
   createRunnerEnrollmentSteps,
   issueVmByIdSteps,
@@ -33,7 +32,6 @@ export type CloudIssueVmDriverOptions = {
   instaBox: Omit<InstaBox, "listVms" | "listSizes">;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
   bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
-  vmSizes: () => VmSizes | undefined;
   now?: () => number;
   clock?: BootstrapClock;
 };
@@ -111,7 +109,6 @@ export function createCloudIssueVmDrivers(
     store,
     getVm,
     snapshot: (id: string) => snapshot(provider, id),
-    vmSizes: options.vmSizes,
     mintToken,
   });
 

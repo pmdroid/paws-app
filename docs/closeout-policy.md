@@ -93,20 +93,27 @@ With `rerun.ci.run: failed`, the fix after failed GitHub CI on a commit Closeout
 
 Runners need version 0.1.102 or newer for these keys; Paws places work only on such runners.
 
-## Declare the VM a repository needs
+## Configure a repository in `.agents/paws.yaml`
 
-A repository can say what machine its work needs in `.agents/vm.yaml`: how many CPUs, how much memory and disk, and which system packages its build and tests use. The file is optional. Issue VMs don't use it yet.
-
-Paws reads the file only from `main` as Paws last fetched it, at `refs/paws/upstream-main`. A copy in a pull request or an agent's work is never used, so a change to the file applies once it merges.
+The optional `.agents/paws.yaml` file lets a repository request CPU, memory, disk and system packages through its `vm` section. Paws reads the file from trusted `main`. Changes to the file in a pull request take effect after they merge.
 
 ```yaml
-specVersion: "1"
-resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
-packages: [libc6-dev, binutils, libstdc++-15-dev]
+version: 1
+agents:
+  implementer: { agent: codex, model: gpt-6.2-sol, effort: high, fast: false }
+  reviewer: { agent: claude, model: opus }
+vm:
+  resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
+  packages: [libc6-dev, binutils, libstdc++-15-dev]
 ```
 
-- `specVersion` is required and must be `"1"`.
-- `resources` is optional, and so is each of its keys. Each is a positive number: `cpus` up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000.
-- `packages` is optional: at most 100 Debian or Ubuntu package names, each matching `^[a-z0-9][a-z0-9+.-]{0,99}$`.
+- `version` is required and must be the number `1`.
+- `vm` is optional. Omit it to use the default VM settings.
+- `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000.
+- `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`.
 
-Any other key, a value out of range, a package name that doesn't match, or a file that isn't valid YAML makes the whole file invalid. Paws reports it as "`.agents/vm.yaml` is invalid: <reason>" and uses the defaults, as it does when the file is missing.
+Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and uses the same defaults as when the file is missing.
+
+Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
+
+Issue preset labels take precedence. Paws uses a repository profile when an eligible runner has a usable account and offers the requested model and effort. Otherwise Paws explains the fallback in the Linear session and uses the workspace profile. Paws saves the effective profiles and the trusted `main` commit with the run.

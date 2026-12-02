@@ -63,16 +63,13 @@ function page(snapshot: FullStatus, id = "ENG-101"): string {
 describe("issue page", () => {
   test("desktop: state, project, runner and agent, then the timeline and the pull request", () => {
     const html = page(redelegated());
-    const meta = html.slice(
-      html.indexOf('<p class="issue-facts'),
-      html.indexOf("</p>", html.indexOf('<p class="issue-facts')),
-    );
-    for (const fact of ["acme/platform", "runner ", "Linear session", "started "])
-      expect(meta).toContain(fact);
+    const rail = html.slice(html.indexOf('<aside class="issue-rail '));
+    for (const fact of ["acme/platform", "Runner", "Linear session", "Started"])
+      expect(rail).toContain(fact);
     expect(html).not.toContain('<span class="tag">agent: ');
     expect(html).toContain('id="activity-heading">History</h2>');
-    expect(html).toContain('id="results-heading" class="text-base font-semibold">Results</h2>');
-    expect(html).toContain('shared with <a class="lin-id" href="/issues/ENG-102">ENG-102</a>');
+    expect(html).toContain('id="results-pull">Pull request</h2>');
+    expect(html).toContain('shared with <a href="/issues/ENG-102">ENG-102</a>');
     expect(html.match(/<article /g)).toHaveLength(1);
   });
 
@@ -143,7 +140,7 @@ describe("issue page", () => {
     const html = renderToStaticMarkup(
       createElement(Fragment, null, themedMarkup(page(redelegated()))),
     );
-    expect(html).toMatch(/class="issue-facts [^"]*flex-wrap/);
+    expect(html).toContain('class="issue-rail ');
     expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
     expect(html).not.toMatch(/style="[^"]*width:\s*\d{3,}px/);
   });
@@ -176,18 +173,16 @@ describe("issue page", () => {
     const entries = section.slice(0, section.indexOf("</ol>")).match(/<li /g);
     expect(entries).toHaveLength(6);
     expect(section).toContain(
-      'restart <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> queued</span></p>',
+      'restart <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> Queued</span></p>',
     );
     expect(section).toContain("Back to the agent for Closeout findings.");
     expect(section).toContain(
       '<li data-kind="restart"><span class="timeline-dot" data-state="queued"',
     );
     expect(section).toContain(
-      'closeout_accepted <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> merge_queue</span>',
+      'closeout accepted <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> In merge queue</span>',
     );
-    expect(html.indexOf('id="results-heading"')).toBeLessThan(
-      html.indexOf("item-timeline-heading"),
-    );
+    expect(html.indexOf('id="results-pull"')).toBeLessThan(html.indexOf("item-timeline-heading"));
   });
 
   test("Every event holds the facts, a dotted state timeline and the run setup as panels", () => {
@@ -242,7 +237,7 @@ describe("issue page", () => {
     expect(body).toContain(
       '<p class="timeline-meta mono muted text-muted-foreground"><time datetime="2026-10-09T21:01:00.000Z"',
     );
-    expect(body).toMatch(/runner_lost .*recovering.* · recovered .*running/);
+    expect(body).toMatch(/runner lost .*recovering.* · recovered .*Running/);
   });
 
   test("the header shows the state badge and project chip, and opens Linear and GitHub", () => {
@@ -259,24 +254,19 @@ describe("issue page", () => {
       html.indexOf('<header class="issue-heading'),
       html.indexOf("</header>"),
     );
-    expect(header).toContain(`<span class="st ${item.state}">${item.state}</span>`);
-    expect(header).toContain('<span class="min-w-0">Exports</span>');
-    expect(header).toMatch(
-      /<a class="btn" href="https:\/\/linear\.app\/acme\/issue\/ENG-101"[^>]*>Open in Linear <svg/,
-    );
-    expect(header).toMatch(
-      /<a class="btn" href="https:\/\/github\.com\/acme\/platform\/pull\/479"[^>]*>Open GitHub <svg/,
-    );
-    expect(header).toContain(">Docs</a>");
-    expect(html).toMatch(
-      /<a href="https:\/\/github\.com\/acme\/platform\/pull\/479"[^>]*><span class="lin-id">#479<\/span> /,
-    );
+    expect(header).toContain("In merge queue");
+    expect(header).not.toContain(">merge_queue<");
+    expect(html).toContain("<dt>Project</dt><dd>Exports</dd>");
+    expect(header).toContain('data-issue-key="o" href="https://linear.app/acme/issue/ENG-101"');
+    expect(header).toContain('data-issue-key="p" href="https://github.com/acme/platform/pull/479"');
+    expect(header).toContain("Open PR #479");
+    expect(html).toContain(">Docs</a>");
 
     item.links = [{ label: "Docs", href: "https://docs.example.com/exports" }];
     item.pr = null;
     const bare = page(snapshot);
     expect(bare).not.toContain("Open in Linear");
-    expect(bare).not.toContain("Open GitHub");
+    expect(bare).not.toContain("Open PR");
   });
 
   test("an item without recorded state changes has no item timeline", () => {
@@ -320,10 +310,10 @@ describe("issue page", () => {
       engineUrl: null,
       closeout: openedView(),
     }).content;
-    expect(html).toContain('<article class="run-page issue-page">');
+    expect(html).toContain('<article class="issue-page">');
     expect(html).toContain('id="activity-heading">History</h2>');
     expect(html).not.toContain("Earlier attempt");
-    expect(html).toContain('blocks <a href="/issues/ENG-105">ENG-105</a>');
+    expect(html).toContain('<dt>Blocks</dt><dd><a href="/issues/ENG-105">ENG-105</a>');
     expect(html).toContain('aria-label="Closeout"');
     const other = render({
       route: { view: "issues", id: "ENG-102" },
@@ -345,7 +335,7 @@ describe("issue page", () => {
     expect(page(fullStatusFixture())).not.toContain("data-host-disk-full");
   });
 
-  test("Results: absent before a pull request or follow-up, then both cards and the merge notices", () => {
+  test("Results: absent before a pull request or follow-up, then line lists and merge notices", () => {
     const detailPage = (
       id: string,
       followUps: IssueDetailResponse["followUps"] = [],
@@ -361,7 +351,7 @@ describe("issue page", () => {
         closeout: openedView(),
       }).content;
     };
-    expect(detailPage("ENG-104")).not.toContain("results-heading");
+    expect(detailPage("ENG-104")).not.toContain('aria-label="Results"');
 
     const open = detailPage(
       "ENG-101",
@@ -392,20 +382,16 @@ describe("issue page", () => {
       },
     );
     const results = open.slice(
-      open.indexOf('id="results-heading"'),
-      open.indexOf('class="issue-folds"'),
+      open.indexOf('aria-label="Results"'),
+      open.indexOf('id="issue-closeout"'),
     );
-    expect(results).toContain("md:grid-cols-2");
-    expect(results).toMatch(
-      /<a href="https:\/\/github\.com\/acme\/platform\/pull\/479"[^>]*><span class="lin-id">#479<\/span> Export job worker<\/a><span class="st open">open<\/span>/,
-    );
-    expect(results).toContain("CI running");
-    expect(results).toContain("Waiting to merge.");
+    expect(results).toContain('id="results-pull">Pull request</h2>');
+    expect(results).toContain('href="https://github.com/acme/platform/pull/479"');
+    expect(results).toContain("CI 4 of 6");
+    expect(results).not.toContain("Waiting to merge.");
     expect(results).toMatch(/data-result-pull[^]*class="merge-steps/);
-    expect(results).toContain("Second in the acme/platform queue");
-    expect(results).toContain(
-      "Second in the acme/platform GitHub merge queue, waiting for checks.",
-    );
+    expect(open).toContain("Second in the acme/platform queue");
+    expect(open).toContain("Second in the acme/platform GitHub merge queue, waiting for checks.");
     const rows = results.match(/<li[^>]*data-follow-up>.*?<\/li>/g)!;
     expect(rows[0]).toContain(
       '<a href="/issues/ENG-120"><span class="lin-id">ENG-120</span> Retry exports</a>',
@@ -418,13 +404,13 @@ describe("issue page", () => {
     expect(open).not.toContain('aria-label="Pull request and merge"');
 
     const merged = detailPage("ENG-99");
-    expect(merged).toContain('<span class="st merged">merged</span>');
+    expect(merged).toContain("Merged");
     expect(merged).toContain("Merged.");
     expect(merged).not.toContain("data-result-follow-ups");
     expect(merged).not.toContain("md:grid-cols-2");
 
     const followUpsOnly = detailPage("ENG-104", [{ identifier: "ENG-122" }]);
-    expect(followUpsOnly).toContain("results-heading");
+    expect(followUpsOnly).toContain('aria-label="Results"');
     expect(followUpsOnly).not.toContain("data-result-pull");
   });
 

@@ -1,3 +1,4 @@
+import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-settings";
 import { memo, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -32,7 +33,15 @@ import {
 } from "./settings-pages";
 import { AppearanceControl, initializeAppearance } from "./appearance";
 import { CommandPalette, shortcutLabel } from "./command-palette";
-import { createShortcuts, PAGE_SHORTCUTS } from "./shortcuts";
+import {
+  createShortcuts,
+  ISSUE_LIST_SHORTCUTS,
+  ISSUE_SHORTCUTS,
+  OVERVIEW_ROW_SHORTCUTS,
+  PAGE_SHORTCUTS,
+  typing,
+} from "./shortcuts";
+import { KeyboardFooter } from "./ui/design";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "./ui/sheet";
 import {
@@ -70,18 +79,36 @@ const ControllerRegions = memo(function ControllerRegions() {
   );
 });
 
+const MERGING_SHORTCUTS = [
+  ["/", "Search settings"],
+  ["⌘S", "Save"],
+  ["esc", "Discard changes"],
+] as const;
+
 const KBD = "rounded border border-border px-1";
 
 function ShortcutsHelp({
   open,
   onOpenChange,
+  overview,
+  issues,
+  merging,
+  agentAccounts,
 }: {
+  overview: boolean;
   open: boolean;
+  agentAccounts: boolean;
   onOpenChange(next: boolean): void;
+  issues: boolean;
+  merging: boolean;
 }) {
   const rows = [
+    ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
+    ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
+    ...(agentAccounts ? AGENT_ACCOUNT_SHORTCUTS : []),
     ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
     [shortcutLabel(), "Jump to…"],
+    ...(merging ? MERGING_SHORTCUTS : []),
     ["?", "Keyboard shortcuts"],
   ];
   return (
@@ -121,12 +148,10 @@ export function Navigation({
   flyout?: boolean;
 }) {
   return (
-    <nav aria-label="Main navigation">
+    <nav aria-label="Main navigation" className="ds-nav">
       {NAVIGATION.map((group) => (
         <SidebarGroup key={group.label} aria-label={group.label}>
-          <h2 className="px-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-            {group.label}
-          </h2>
+          <h2 className="ds-nav-heading">{group.label}</h2>
           <SidebarMenu>
             {group.views.map((view) => {
               const Icon = ICONS[view];
@@ -142,11 +167,8 @@ export function Navigation({
                     <span>{PAGES[view].title}</span>
                     {count > 0 && (
                       <span
-                        className={
-                          view === "questions"
-                            ? "ml-auto font-mono text-[11px] text-state-awaiting"
-                            : "ml-auto font-mono text-[11px] text-muted-foreground"
-                        }
+                        className="ds-nav-count"
+                        data-attention={view === "questions" || undefined}
                         aria-label={
                           view === "improvements" ? `${count} need attention` : `${count} waiting`
                         }
@@ -182,7 +204,7 @@ export function Navigation({
           </SidebarMenu>
         </SidebarGroup>
       ))}
-      <SidebarMenu className="mt-5">
+      <SidebarMenu>
         <SidebarFlyoutItem
           to={routePath({ view: "settings" })}
           active={
@@ -222,7 +244,7 @@ export function Breadcrumb({
   const detail = settingsPage
     ? { issueId: null, entityId: SETTINGS_PAGES.find((page) => page.id === settingsPage)!.name }
     : shown;
-  const current = "truncate text-foreground";
+  const current = "truncate text-foreground font-medium";
   const ancestor = "shrink-0 hover:text-foreground max-md:sr-only max-md:focus-visible:not-sr-only";
   const slash = (
     <span aria-hidden="true" className="max-md:hidden">
@@ -233,18 +255,11 @@ export function Breadcrumb({
   return (
     <nav
       aria-label="Breadcrumb"
-      className="flex min-w-0 items-center gap-x-2 whitespace-nowrap font-mono text-xs text-muted-foreground"
+      className="flex min-w-0 items-center gap-x-2 whitespace-nowrap ds-crumbs"
     >
-      {authenticated ? (
-        <Link to={routePath({ view: "overview" })} className={ancestor}>
-          paws
-        </Link>
-      ) : (
-        <span className={current}>paws</span>
-      )}
+      {!authenticated && <span className={current}>Paws</span>}
       {authenticated && (
         <>
-          {slash}
           {detail && route.view === "issues" ? (
             <Link to={routePath({ view: route.view, id: null })} className={ancestor}>
               {title}
@@ -264,7 +279,7 @@ export function Breadcrumb({
                 <>
                   <Link
                     to={routePath({ view: "issues", id: detail.issueId })}
-                    className="shrink-0 hover:text-foreground"
+                    className="shrink-0 font-mono hover:text-foreground"
                   >
                     {detail.issueId}
                   </Link>
@@ -282,7 +297,7 @@ export function Breadcrumb({
   );
 }
 
-export function mountShell(): {
+export function mountShell(onPageKey?: (key: string) => boolean): {
   router: DataRouter;
   setAuthenticated(value: boolean): void;
   setBreadcrumb(value: { issueId: string | null; entityId: string } | null): void;
@@ -297,7 +312,11 @@ export function mountShell(): {
   function Shell() {
     const { pathname } = useLocation();
     const route = parseRoute(pathname);
+    const issueDetail = route.view === "issues" && route.id !== null;
+    const merging = shownSettingsPage(route) === "merging";
+    const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [authenticated, setAuthenticated] = useState(false);
+    const overview = authenticated && route.view === "overview";
     const [detail, setDetail] = useState<{ issueId: string | null; entityId: string } | null>(null);
     breadcrumb = (value) => setDetail(value);
     const [counts, setCounts] = useState<NavigationCounts>({});
@@ -325,9 +344,31 @@ export function mountShell(): {
       const shortcuts = createShortcuts({
         navigate: (path) => void router.navigate(path),
         openHelp: () => setHelp(true),
+        onPageKey: (key) =>
+          agentAccounts ? agentAccountShortcut(key) : (onPageKey?.(key) ?? false),
       });
       return shortcuts.dispose;
-    }, [authenticated]);
+    }, [authenticated, agentAccounts]);
+    useEffect(() => {
+      if (!authenticated || !merging) return;
+      const search = (event: KeyboardEvent) => {
+        if (
+          event.key !== "/" ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.defaultPrevented ||
+          typing(event.target) ||
+          document.querySelector('[role="dialog"]') ||
+          window.matchMedia("(min-width: 768px)").matches
+        )
+          return;
+        event.preventDefault();
+        setOpen(true);
+      };
+      window.addEventListener("keydown", search);
+      return () => window.removeEventListener("keydown", search);
+    }, [authenticated, merging]);
     useEffect(() => {
       const media = window.matchMedia("(min-width: 768px)");
       const close = () => {
@@ -343,6 +384,7 @@ export function mountShell(): {
       navigating.current = true;
       setOpen(false);
     }, [pathname]);
+    const issueList = authenticated && route.view === "issues" && !route.id;
     return (
       <div className="flex min-h-dvh bg-background text-foreground">
         <a
@@ -356,17 +398,14 @@ export function mountShell(): {
           Skip to content
         </a>
         {authenticated && (
-          <Sidebar className="hidden md:block">
+          <Sidebar className="ds-sidebar hidden shrink-0 md:block">
             <div className="sticky top-0 flex h-dvh min-h-0 flex-col">
               <SidebarHeader>
                 <Link to="/" className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="flex size-7 items-center justify-center rounded-base bg-main font-mono text-main-foreground"
-                  >
-                    p
+                  <span aria-hidden="true" className="ds-brand">
+                    P
                   </span>
-                  <span className="text-sm font-semibold">Paws</span>
+                  <span className="font-semibold">Paws</span>
                 </Link>
               </SidebarHeader>
               <SidebarContent>
@@ -375,8 +414,10 @@ export function mountShell(): {
             </div>
           </Sidebar>
         )}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex min-h-13 items-center justify-between gap-3 border-b border-border bg-background px-4 py-2">
+        <div
+          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : merging ? " merging-shell" : overview ? " h-dvh" : ""}`}
+        >
+          <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
               {authenticated && (
                 <Sheet
@@ -403,6 +444,13 @@ export function mountShell(): {
                   <SheetContent
                     side="left"
                     className="w-72 max-w-[calc(100%-2rem)] gap-0 bg-secondary-background p-0"
+                    initialFocus={() =>
+                      (merging &&
+                        document.querySelector<HTMLElement>(
+                          '[role="dialog"] [data-settings-search]',
+                        )) ||
+                      true
+                    }
                     finalFocus={() =>
                       navigating.current
                         ? document.querySelector<HTMLElement>("#content")
@@ -437,29 +485,57 @@ export function mountShell(): {
           </header>
           <div
             className={
-              authenticated
-                ? "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
-                : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+              overview
+                ? "overview-scroll min-h-0 flex-1 overflow-auto"
+                : issueList
+                  ? "issue-scroll"
+                  : authenticated
+                    ? issueDetail
+                      ? "issue-content flex w-full flex-1 flex-col"
+                      : merging
+                        ? "merging-scroll"
+                        : agentAccounts
+                          ? "w-full"
+                          : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                    : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
             <ControllerRegions />
           </div>
           {authenticated && (
-            <footer className="mt-auto hidden flex-wrap gap-x-5 gap-y-1 border-t border-border px-4 py-3 font-mono text-[11px] text-subtle-foreground sm:px-6 md:flex lg:px-8">
-              {[
-                ["g i", "issues"],
-                ["g q", "questions"],
-                ["g m", "merge queue"],
-                ["?", "shortcuts"],
-              ].map(([keys, label]) => (
-                <span key={keys} className="flex items-center gap-1.5">
-                  <kbd className={KBD}>{keys}</kbd>
-                  {label}
-                </span>
-              ))}
-            </footer>
+            <div className={issueDetail ? "issue-page-footer sticky bottom-0 mt-auto" : "mt-auto"}>
+              <div id="page-chrome" />
+              <KeyboardFooter
+                shortcuts={
+                  issueList
+                    ? ISSUE_LIST_SHORTCUTS
+                    : issueDetail
+                      ? ISSUE_SHORTCUTS
+                      : merging
+                        ? [...MERGING_SHORTCUTS, ["?", "Shortcuts"]]
+                        : agentAccounts
+                          ? [...AGENT_ACCOUNT_SHORTCUTS, ["?", "all shortcuts"]]
+                          : [
+                              ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
+                              ["g i", "Issues"],
+                              ["g q", "Questions"],
+                              ["g m", "Merge queue"],
+                              ["?", "Shortcuts"],
+                            ]
+                }
+              />
+            </div>
           )}
-          {authenticated && <ShortcutsHelp open={help} onOpenChange={setHelp} />}
+          {authenticated && (
+            <ShortcutsHelp
+              open={help}
+              onOpenChange={setHelp}
+              overview={overview}
+              issues={issueList}
+              merging={merging}
+              agentAccounts={agentAccounts}
+            />
+          )}
         </div>
       </div>
     );

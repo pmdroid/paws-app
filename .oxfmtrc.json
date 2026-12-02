@@ -5,6 +5,7 @@
   "singleQuote": false,
   "trailingComma": "all",
   "ignorePatterns": [
+    "docs/design-system.md",
     "src/closeout-spec/schema/*.schema.json",
     "test/fixtures/closeout-conformance/**"
   ]

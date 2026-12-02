@@ -95,6 +95,7 @@ export type PlacementRequest = {
   /** Workspace maintenance helpers run only on active admins own runners. */
   findingGroups?: boolean;
   itemId?: string;
+  repository?: { owner: string; repo: string };
   sessionId?: string;
   profile?: PlacementProfile;
   role: "implementer" | "reviewer";
@@ -173,6 +174,7 @@ export {
   LOAD_HALF_LIFE_MS,
   LOAD_HISTORY_MS,
   PlacementRaceError,
+  PlacementUnavailableError,
   SESSION_GRACE_MS,
 } from "./placement";
 

@@ -46,14 +46,17 @@ test("the Issues project filter lists the listed issues' projects and shows only
   const expected = snapshot.items
     .filter((item) => item.project?.id === "linear-audit")
     .map((item) => item.id);
-  expect(shown.map((row) => row.id)).toEqual(expected);
+  expect(shown.map((row) => row.id).sort()).toEqual(expected.sort());
   expect(shown.length).toBeGreaterThan(0);
   expect(shown.length).toBeLessThan(listed.length);
   const none = listed.filter((row) =>
     issueRowMatches(row, { state: "all", project: NO_PROJECT_FILTER }),
   );
-  expect(none.map((row) => row.id)).toEqual(
-    snapshot.items.filter((item) => !item.project).map((item) => item.id),
+  expect(none.map((row) => row.id).sort()).toEqual(
+    snapshot.items
+      .filter((item) => !item.project)
+      .map((item) => item.id)
+      .sort(),
   );
   expect(listed.filter((row) => issueRowMatches(row, { state: "all", project: "" }))).toEqual(
     listed,

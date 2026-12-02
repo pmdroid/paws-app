@@ -219,15 +219,18 @@ export function* resolveRunnerAccountSteps(
 }
 
 type SignInChecks = Parameters<typeof resolveRunnerAccountSteps>[4];
+type ItemRunnerProfile = {
+  itemId: string;
+  agent: string;
+  model?: string | null;
+  now: number;
+  repository?: { owner: string; repo: string };
+};
 
-function* runnerVerdictsSteps(
-  q: Q,
-  input: { itemId: string; agent: string; model?: string | null; now: number },
-  checks: SignInChecks = {},
-) {
+function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChecks = {}) {
   const scope = yield* itemOwnerScopeSteps(q, input.itemId);
   if (!scope) return null;
-  const binding = yield* getWorkItemRepositorySteps(q, input.itemId);
+  const binding = (yield* getWorkItemRepositorySteps(q, input.itemId)) ?? input.repository;
   const repository = binding ? `${binding.owner}/${binding.repo}` : null;
   const runners: ItemRunnerVerdict[] = [];
   for (const runner of yield* eligibleRunnersSteps(q, {
@@ -310,7 +313,7 @@ function* runnerVerdictsSteps(
 export function* itemRunnerVerdictsSteps(
   q: Q,
   store: Db,
-  input: { itemId: string; agent: string; model?: string | null; now: number },
+  input: ItemRunnerProfile,
   checks: SignInChecks = {},
 ): Steps<ItemRunnerVerdicts | null> {
   const found = yield* runnerVerdictsSteps(q, input, checks);
@@ -326,6 +329,7 @@ export function* itemRunnerVerdictsSteps(
       q,
       {
         itemId: input.itemId,
+        repository: input.repository,
         profile: { agent: input.agent as RunnerCodingAgent, model: input.model },
         role: "implementer",
         purpose: "work",

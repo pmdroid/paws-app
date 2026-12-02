@@ -1,3 +1,4 @@
+import { registerInfraCosts } from "./infra-costs";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { checkApiKey, checkClaudeToken, createAccountUsage, createAgentAuth } from "./agent-auth";
 import {
@@ -70,7 +71,9 @@ import {
   migrateAgentCredentials,
   readAgentCredentialSteps,
 } from "./credentials";
-import { ArtifactRejectedError, git, mirrorFiles } from "./acp";
+import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
+import { repositoryProfileSteps } from "./runner-models";
+import { readMirrorRepositoryConfig, type RepositoryVm } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -192,6 +195,7 @@ import {
   workspaceUserLinearIdSteps,
   type Db,
   clearUsagePausesSteps,
+  afterCommit,
   emitJobReady,
   heartbeatInstanceSteps,
   isLinearAppRevokedSteps,
@@ -740,20 +744,36 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const commentFilter = pullCommentFilter(runtime, paths.home, resolveApp);
   const startupMirrors = githubMirrorsOn(loadSettings(paths.home));
   useActiveGitHubMirrors(startupMirrors);
-  useGitReader(
-    !startupMirrors
-      ? createGitHubGitReader({
-          locate: async (path) => {
-            const repository = await repositoryAtPath(store, paths.home, path);
-            if (!repository) return null;
-            const { owner, repo } = repository;
-            const binding = githubBinding(authProvider(runtime, repository, "read", resolveApp));
-            return binding ? { ...binding, owner, repo } : null;
-          },
-          blobs: githubBlobCache(store),
-        })
-      : null,
-  );
+  const githubGitReader = createGitHubGitReader({
+    locate: async (path) => {
+      const repository = await repositoryAtPath(store, paths.home, path);
+      if (!repository) return null;
+      const { owner, repo } = repository;
+      const binding = githubBinding(authProvider(runtime, repository, "read", resolveApp));
+      return binding ? { ...binding, owner, repo } : null;
+    },
+    blobs: githubBlobCache(store),
+  });
+  const issueVmFiles = new Map<string, { file?: RepositoryVm; expires: number }>();
+  const issueVmRepositoryFile = (q: Q, mirror: string, now: number): RepositoryVm | undefined => {
+    const cached = issueVmFiles.get(mirror);
+    if (cached && now < cached.expires) return cached.file;
+    afterCommit(q, () => {
+      if ((issueVmFiles.get(mirror)?.expires ?? 0) > Date.now()) return;
+      issueVmFiles.set(mirror, { expires: Infinity });
+      const save = (file: RepositoryVm) =>
+        issueVmFiles.set(mirror, { file, expires: Date.now() + 60_000 });
+      void readMirrorRepositoryConfig(mirror, githubGitReader).then(
+        ({ vm }) => save(vm),
+        (error: unknown) => {
+          journalCaught(error, "index.issueVmRepositoryFile", null);
+          save({ packages: [] });
+        },
+      );
+    });
+    return undefined;
+  };
+  useGitReader(!startupMirrors ? githubGitReader : null);
   // Before this instance's runs can move to another one, store the profiles only its home has.
   await backfillRunProfiles(store, paths.home);
   const recoveryWake = { armed: false };
@@ -1386,7 +1406,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instaBox: memberVmInstaBox,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
-    vmSizes: memberVmSettings,
   });
   const issueVmProviderOn = (provider: IssueVmProvider) => {
     if (provider === "host" || options?.issueVmDrivers !== undefined) return true;
@@ -1900,6 +1919,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ? null
             : (await memberVmInstaBox.listSizes()).map((spec) => [spec.vcpus, spec.memMiB / 1024]),
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
+        readRepositoryVm: async (name: string) => {
+          const [owner, repo] = name.split("/");
+          const { vm, error } = await readMirrorRepositoryConfig(
+            mirrorPath(paths.home, owner ?? "", repo ?? ""),
+            githubGitReader,
+          );
+          return { ...vm, ...(error === undefined ? {} : { error }) };
+        },
         highRiskFile: async (name: string) => {
           const [owner, repo] = name.split("/");
           if (!owner || !repo) return null;
@@ -2199,6 +2226,29 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
+        readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
+        repositoryProfile: function* (q, itemId, role, profile, repository) {
+          if (!placement) return "no usable agent account";
+          try {
+            return yield* repositoryProfileSteps(q, placement, itemId, role, profile, repository);
+          } catch (error) {
+            journalCaught(error, "index.repositoryProfile", itemId);
+            return "agent availability could not be checked";
+          }
+        },
+        modelCatalogs: function* (q, itemId) {
+          if (!runner) return null;
+          const scope = yield* itemOwnerScopeSteps(q, itemId);
+          if (!scope) return null;
+          const principal = { workspaceId: scope.workspaceId, userId: scope.ownerUserId };
+          if (
+            !workspaceMemberUsable(
+              yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId),
+            )
+          )
+            return null;
+          return yield* runner.models.readSteps(q, principal);
+        },
         ...(placeOnRunner
           ? {
               remoteFollowUp: async (itemId: string, body: string) =>
@@ -2216,12 +2266,32 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 itemId: string,
                 profile: { agent: string; model?: string | null },
                 now: number,
-              ) => itemRunnerVerdictsSteps(q, store, { itemId, ...profile, now }, signInChecks),
+                repository?: { owner: string; repo: string },
+              ) =>
+                itemRunnerVerdictsSteps(
+                  q,
+                  store,
+                  { itemId, ...profile, now, repository },
+                  signInChecks,
+                ),
               onRunnerHostRefusals: runnerHostRefusals.report,
               issueVm: function* (q: Q, itemId: string, now: number) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
+                const binding = yield* getWorkItemRepositorySteps(q, itemId);
+                const repository = binding
+                  ? {
+                      name: `${binding.owner}/${binding.repo}`,
+                      read: () =>
+                        issueVmRepositoryFile(
+                          q,
+                          mirrorPath(paths.home, binding.owner, binding.repo),
+                          now,
+                        ),
+                    }
+                  : null;
                 return yield* issueVmPlacementSteps(q, {
+                  repository,
                   workspaceId: scope.workspaceId,
                   memberUserId: scope.ownerUserId,
                   itemId,
@@ -2814,6 +2884,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       await maintainPglite(store, created.jobs, journal);
+      await registerInfraCosts(store, created.jobs);
       created.jobs.register(STORAGE_CLEANUP_JOB, () => storageCleanup.tick());
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));

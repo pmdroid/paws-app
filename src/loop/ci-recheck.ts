@@ -50,8 +50,8 @@ export async function testFromCandidateCi(input: {
           : result.jobs.map((name) => ({ name, conclusion: "failure", url }));
       return { kind: "ci", ci: { id: input.id, run: url, checks } };
     }
-    if (result.state === "unusable" && !input.deferred)
-      return { kind: "local", reason: result.reason };
+    if (result.state === "unusable")
+      return { kind: input.deferred ? "unreported" : "local", reason: result.reason };
     if (input.now() >= deadline && input.deferred) {
       const limit = `${Math.max(1, Math.round(wait / 60_000))} min`;
       const reason = `CI didn't report ${input.id} for ${input.head.slice(0, 7)} within ${limit}; push again or retry`;
