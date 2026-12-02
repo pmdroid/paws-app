@@ -82,6 +82,7 @@ full.items.push(
 Object.assign(byId("ENG-99"), { timeline: [event(55, "merge_queue", "merged", "merged")] });
 
 full.mergeQueue.push({ ...full.mergeQueue[0]!, itemId: "ENG-105", waitingFor: "closeout" });
+full.questions.push({ ...full.questions[0]!, id: "Q-merge", itemId: "ENG-101" });
 const origin = () => `http://127.0.0.1:${server.port}/dashboard`;
 
 const server = Bun.serve({
@@ -138,6 +139,7 @@ try {
         "How long should export download links stay valid?",
       );
       if (width === 1440) {
+        await expect(page.locator(".ds-nav-count").filter({ hasText: /^1$/ })).toBeVisible();
         const last = await page.locator(".overview-grid").last().boundingBox();
         expect(last!.y + last!.height).toBeLessThan(868);
         await expect(page.locator(".overview-grid").first()).toHaveCSS("height", "32px");
