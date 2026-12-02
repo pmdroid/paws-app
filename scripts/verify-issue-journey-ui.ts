@@ -3,9 +3,7 @@ import {
   fullStatusFixture,
   withRuleResults,
 } from "../src/dashboard/test/fixtures";
-// The issue page of a task fixing a merge conflict after Closeout accepted it, against the real
-// status handler: the stepper names the phase and the details stay folded until opened.
-// Usage: bun run build:dashboard && bun --no-env-file scripts/verify-issue-journey-ui.ts <screenshot dir> [--before]
+// Verify the redesigned issue detail against the real dashboard using fake status data.
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -13,41 +11,22 @@ import { handleStatusRequest } from "../src/dashboard";
 
 const directory = process.argv[2];
 if (!directory) throw new Error("Provide a directory for the screenshots");
-const before = process.argv.includes("--before");
 mkdirSync(directory, { recursive: true });
 
 const full = withRuleResults(fullStatusFixture());
 full.source = "live";
 const item = full.items.find((entry) => entry.id === "ENG-101")!;
-const run = full.runs.find((entry) => entry.itemId === "ENG-101")!;
-const at = (minutes: number) =>
-  new Date(Date.parse(full.generatedAt) - minutes * 60_000).toISOString();
-item.state = "running";
-run.state = "running";
-item.timeline = [
-  ...(item.timeline ?? []),
-  {
-    at: at(9),
-    kind: "restart",
-    from: "merge_queue",
-    to: "queued",
-    event: "restart",
-    reason: "conflict",
-    actor: null,
-  },
-  {
-    at: at(8),
-    kind: "transition",
-    from: "queued",
-    to: "running",
-    event: "dispatched",
-    reason: null,
-    actor: null,
-  },
-];
-item.doing = { kind: "running", runners: ["agentbox"], since: at(8), stalled: false };
-item.activeMs = 74 * 60_000;
-
+item.mergeQueue = { position: 1, total: 3, repository: "acme/platform", ahead: null };
+item.stateTimes = {
+  since: "2026-10-09T19:10:00.000Z",
+  until: full.generatedAt,
+  current: "merge_queue",
+  states: [
+    { state: "running", ms: 6_720_000 },
+    { state: "verifying", ms: 1_860_000 },
+    { state: "merge_queue", ms: 660_000 },
+  ],
+};
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -70,80 +49,68 @@ const browser = await chromium.launch({
     ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE }
     : {}),
 });
-const errors: string[] = [];
-const prefix = before ? "before" : "after";
+
 try {
-  for (const [width, scheme] of [
-    [1440, "light"],
-    [1440, "dark"],
-    [390, "light"],
-  ] as const) {
-    const page = await browser.newPage({ viewport: { width, height: 1000 } });
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.emulateMedia({ colorScheme: scheme });
-    await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-101`);
-    await expect(page.getByRole("heading", { level: 1, name: /Export job worker/ })).toBeVisible();
-    if (!before) {
-      const stepper = page.getByRole("list", { name: "Issue progress" });
-      await expect(stepper.locator("li")).toHaveText([
-        "✓ Queued",
-        "Working · 3 turns · 2 fixes",
-        "Closeout · 2 rounds",
-        "Merge queue",
-        "Merged",
-      ]);
-      await expect(stepper.locator('[aria-current="step"]')).toHaveText(/^Working/);
-      await expect(page.locator("#journey-now")).toHaveText("Fixing merge conflicts");
-      await expect(page.getByRole("button", { name: /Run details/ })).toHaveCount(0);
-      await expect(page.getByRole("link", { name: "Open full agent transcript" })).toHaveText(
-        "Transcript",
-      );
-      const pull = page.locator("[data-result-pull]");
-      await expect(pull.getByRole("list", { name: "Merge steps" })).toContainText(
-        "Rebase onto main",
-      );
-      for (const name of ["Results", "Closeout", "History"])
-        await expect(page.locator(`.issue-card:has(h2:text-is("${name}"))`).first()).toHaveCSS(
-          "border-top-style",
-          "solid",
-        );
-      await expect(page.getByText(/Main moved under this pull request/)).toBeVisible();
-      await expect(page.getByRole("button", { name: /View verification details/ })).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
-      await expect(page.getByRole("button", { name: /Every event/ })).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
-      await expect
-        .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-        .toBe(true);
-    }
-    await page.screenshot({
-      path: join(directory, `${prefix}-issue-${width}-${scheme}.png`),
-      fullPage: true,
-    });
-    if (width === 1440 && scheme === "light") {
-      await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-100`);
-      await expect(page.getByRole("heading", { level: 1, name: /Retention policy/ })).toBeVisible();
-      if (!before) {
-        const stepper = page.getByRole("list", { name: "Issue progress" });
-        await expect(stepper.locator('[aria-current="step"]')).toHaveClass(/needs/);
-        await expect(page.locator("#journey-now")).toHaveText("Closeout exhausted");
-        const rules = page.getByRole("button", { name: /View verification details/ });
-        if ((await rules.getAttribute("aria-expanded")) === "false") await rules.click();
-        await expect(rules).toHaveAttribute("aria-expanded", "true");
-      }
-      await page.screenshot({
-        path: join(directory, `${prefix}-needs-you-${width}.png`),
-        fullPage: true,
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: "light",
+  });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const address = `http://127.0.0.1:${server.port}/dashboard/issues`;
+  await page.route("**/api/execution-controls?*", (route) => {
+    const running = new URL(route.request().url()).searchParams.get("itemId") === "ENG-102";
+    return route.fulfill({ json: { available: running, actions: running ? ["pause"] : [] } });
+  });
+  await page.goto(`${address}/ENG-101`);
+  await expect(page.getByRole("heading", { name: "Export job worker", exact: true })).toBeVisible();
+  await expect(page.locator(".issue-blocking")).toHaveCount(0);
+  await expect(page.locator(".issue-rail")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: join(directory, "pas-3125-merge-queue.png") });
+  await page.locator("[data-issue-key]").evaluateAll((links) => {
+    for (const link of links)
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        link.setAttribute("data-activated", "");
       });
-    }
-    await page.close();
+  });
+  for (const key of ["o", "p"]) {
+    await page.keyboard.press(key);
+    await expect(page.locator(`[data-issue-key="${key}"]`)).toHaveAttribute("data-activated", "");
   }
+  await page.goto(`${address}/ENG-102`);
+  await expect(page.locator("#execution-controls button").first()).toBeVisible();
+  await page.keyboard.press("e");
+  await expect(page.locator("#execution-controls button").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(address);
+  await page.goto(`${address}/ENG-101`);
+  await expect(page.locator(".issue-title")).toHaveText("Export job worker");
+  await page.keyboard.press("]");
+  await expect(page).not.toHaveURL(`${address}/ENG-101`);
+  await page.keyboard.press("[");
+  await expect(page).toHaveURL(`${address}/ENG-101`);
+  await page.goto(`${address}/ENG-100`);
+  await expect(page.locator(".issue-blocking")).toHaveCount(1);
+  await expect(page.locator(".issue-blocking")).toContainText("Closeout exhausted");
+  await page.screenshot({ path: join(directory, "pas-3125-exhausted.png") });
+  const details = page.getByRole("button", { name: "Verification details" });
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await details.click();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator('[data-action="toggle-check"]').first()).toBeVisible();
+  await page.getByRole("button", { name: /^Every event/ }).click();
+  await expect(page.locator(".history-section [data-log]")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(`${address}/ENG-101`);
+  await expect(page.locator(".issue-rail")).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .toBe(true);
+  await page.screenshot({ path: join(directory, "pas-3125-mobile.png") });
   expect(errors).toEqual([]);
-  console.log(`Issue page checks passed. Screenshots in ${directory}`);
+  console.log(`Issue detail layout, disclosures and shortcuts passed. Screenshots in ${directory}`);
 } finally {
   await browser.close();
   server.stop(true);

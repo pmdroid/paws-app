@@ -6,7 +6,7 @@ import type {
   VerdictDecision,
 } from "../contract";
 import { attemptsOf, roundAttempt } from "./closeout";
-import { esc, statePill } from "./format";
+import { esc } from "./format";
 import { LINK_ASK_ANCHORS } from "./link-ask";
 import { riskReason } from "./risk";
 
@@ -49,11 +49,6 @@ function outcome(check: StatusCheck): string {
       : check.state;
 }
 
-export function closeoutPill(verdict: StatusVerdict | undefined): string {
-  const latest = verdict ? attemptsOf(verdict).at(-1) : undefined;
-  return latest ? statePill(latest.decision, DECISIONS[latest.decision]) : "";
-}
-
 export function closeoutOverview(
   verdict: StatusVerdict | undefined,
   risk: StatusItemRisk | null | undefined,
@@ -74,7 +69,7 @@ export function closeoutOverview(
     risk ? `${risk.tier ? `${esc(risk.tier)} · ` : ""}${riskReason(risk)}` : "Not classified",
   ];
   if (!verdict)
-    return `<p class="text-sm" data-closeout-summary>Closeout hasn't run yet.</p>${blockerList(asks)}${risk ? rowList([riskRow]) : ""}`;
+    return `<p class="text-sm">Closeout hasn't run yet.</p>${blockerList(asks)}${risk ? rowList([riskRow]) : ""}`;
   const attempts = attemptsOf(verdict);
   const latest = attempts.at(-1)!;
   const kind = (wanted: string) => latest.checks.filter((check) => check.kind === wanted);
@@ -123,7 +118,7 @@ export function closeoutOverview(
     ...asks,
   ];
   const count = (state: string) => checks.filter((check) => check.state === state).length;
-  return `<p class="text-sm font-medium" data-closeout-summary>${esc(summary.join(" · "))}</p>${blockerList(blockers)}${rowList(
+  return `<p class="text-sm font-medium">${esc(summary.join(" · "))}</p>${blockerList(blockers)}${rowList(
     [
       [
         "Checks",

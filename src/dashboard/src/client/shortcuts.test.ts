@@ -95,3 +95,31 @@ test("an open dialog or a modifier key stops a sequence", () => {
   expect(paths).toEqual(["/issues"]);
   dispose();
 });
+
+test("issue keys dispatch only when a global sequence, input or dialog has not claimed them", () => {
+  const window = installWindow();
+  const keys: string[] = [];
+  const paths: string[] = [];
+  const { dispose } = createShortcuts({
+    navigate: (path) => paths.push(path),
+    openHelp: () => {},
+    onPageKey: (key) => {
+      keys.push(key);
+      return true;
+    },
+  });
+  const input = window.document.createElement("input");
+  window.document.body.append(input);
+  press(window, "p", input as never);
+  const dialog = window.document.createElement("dialog");
+  dialog.open = true;
+  window.document.body.append(dialog);
+  press(window, "Escape");
+  dialog.remove();
+  for (const key of ["[", "]", "o", "p", "e", "Escape"]) press(window, key);
+  press(window, "g");
+  press(window, "p");
+  expect(keys).toEqual(["[", "]", "o", "p", "e", "Escape"]);
+  expect(paths).toEqual(["/improvements"]);
+  dispose();
+});

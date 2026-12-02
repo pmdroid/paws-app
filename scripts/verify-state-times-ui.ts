@@ -1,5 +1,5 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// The issue page's time bar, the overview's ages and its Last 24 hours, against the real status
+// The issue page's state durations, the overview's ages and its Last 24 hours, against the real status
 // handler, in light and dark mode.
 // Usage: bun run build:dashboard && bun --no-env-file scripts/verify-state-times-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
@@ -108,14 +108,17 @@ try {
       await page.emulateMedia({ colorScheme: scheme });
 
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-101`);
-      // The bar sits in the History section, folded until opened.
+      const rail = page.locator(".issue-rail");
+      await expect(rail.locator(".issue-time-bar")).toHaveCount(3);
       const timeline = page.getByRole("button", { name: /^Every event/ });
       if ((await timeline.getAttribute("aria-expanded")) === "false") await timeline.click();
       const bar = page.locator("section.state-times");
       await expect(bar).toBeVisible();
       await expect(bar).toContainText("10 h 21 min since delegation");
-      await expect(bar.locator(".time-seg")).toHaveCount(7);
-      await expect(bar.locator('.time-seg[data-state="recovering"]')).toHaveText("187 min");
+      await expect(bar.getByRole("listitem")).toHaveCount(7);
+      await expect(bar.getByRole("listitem").filter({ hasText: "recovering" })).toContainText(
+        "187 min",
+      );
       await assertNoOverflow(page, `issue page ${scheme} ${width}`);
       await bar.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(directory, `state-times-issue-${scheme}-${width}.png`) });

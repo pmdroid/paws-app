@@ -26,14 +26,17 @@ export function typing(target: EventTarget | null): boolean {
 export function createShortcuts({
   navigate,
   openHelp,
+  onPageKey,
 }: {
   navigate(path: string): void;
   openHelp(): void;
+  onPageKey?(key: string): boolean;
 }): { dispose(): void } {
   let pending = 0;
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (typing(event.target) || document.querySelector('[role="dialog"]')) return;
+    if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey)
+      return;
+    if (typing(event.target) || document.querySelector('[role="dialog"], dialog[open]')) return;
     const waiting = pending > 0 && Date.now() - pending <= SEQUENCE_WINDOW_MS;
     pending = 0;
     const key = event.key.length === 1 ? event.key : "";
@@ -46,8 +49,18 @@ export function createShortcuts({
       navigate(routePath(shortcut));
     } else if (!waiting && key.toLowerCase() === "g" && !event.shiftKey) {
       pending = Date.now();
+    } else if (!waiting && onPageKey?.(event.key)) {
+      event.preventDefault();
     }
   };
   window.addEventListener("keydown", onKeyDown);
   return { dispose: () => window.removeEventListener("keydown", onKeyDown) };
 }
+
+export const ISSUE_SHORTCUTS: [string, string][] = [
+  ["[ ]", "Previous / next issue"],
+  ["o", "Open in Linear"],
+  ["p", "Open PR"],
+  ["e", "Controls"],
+  ["esc", "Back"],
+];

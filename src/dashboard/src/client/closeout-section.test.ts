@@ -26,8 +26,11 @@ function issuePage(full: Full, id: string, closeout: CloseoutView = emptyCloseou
 }
 
 function section(html: string): string {
-  const start = html.indexOf('<section class="issue-fold closeout-overview');
-  return html.slice(start, html.indexOf('<section class="issue-fold history-section', start));
+  const start = html.indexOf('<section id="issue-closeout"');
+  return html.slice(
+    start,
+    html.indexOf('<section class="issue-line-section history-section', start),
+  );
 }
 
 function text(html: string): string {
@@ -40,20 +43,24 @@ function text(html: string): string {
 describe("the issue page's Closeout section", () => {
   test("an accepted verdict says the decision, commit, round, counts and risk", () => {
     const html = section(issuePage(fullStatusFixture(), "ENG-101"));
-    expect(text(html)).toContain(
-      "Accepted at b7e21aa in round 1 of 3 · 2 checks · 1 review · normal risk",
-    );
-    expect(text(html)).toContain("Checks 2 passed");
-    expect(text(html)).toContain("Reviews adversarial-review passed · 0 open findings");
-    expect(text(html)).toContain("Rules No rules ran");
-    expect(text(html)).toContain("Risk normal · Commit b7e21aa changes no high-risk path.");
-    expect(html).not.toContain("data-closeout-blocker");
-    expect(html).toContain("View verification details");
+    expect(text(html)).toContain("Accepted at b7e21aa · round 1 of 3");
+    expect(text(html)).toContain("typecheck bun run typecheck 8.4s");
+    expect(text(html)).toContain("unit bun test 21.3s");
+    expect(text(html)).toContain("adversarial-review");
+    expect(text(html)).toContain("Rules: none ran · Risk: normal");
+    expect(html).toContain("Verification details");
     expect(html).not.toContain('data-action="toggle-check"');
   });
 
-  test("a failing check, an open P1 finding and a broken rule show above the folded details", () => {
-    const html = section(issuePage(withOpenP1(withRuleResults(fullStatusFixture())), "ENG-100"));
+  test("the exhausted issue shows one callout and retains failure, finding and rule details", () => {
+    const page = issuePage(
+      withOpenP1(withRuleResults(fullStatusFixture())),
+      "ENG-100",
+      openedView(),
+    );
+    expect(page.match(/class="issue-blocking"/g)).toHaveLength(1);
+    expect(page).toContain("<strong>Closeout exhausted</strong>");
+    const html = section(page);
     const blockers = [...html.matchAll(/<li data-closeout-blocker>(.*?)<\/li>/g)].map((match) =>
       text(match[1]!),
     );
@@ -77,8 +84,8 @@ describe("the issue page's Closeout section", () => {
     verdict.attempts = undefined;
     verdict.checks[1] = { ...verdict.checks[1]!, state: "running" } as StatusCheck;
     const html = section(issuePage(full, "ENG-101"));
-    expect(text(html)).toContain(`· running ${verdict.checks[1]!.id}`);
-    expect(text(html)).toContain("1 passed · 1 running");
+    expect(text(html)).toContain("Running at");
+    expect(text(html)).toContain(verdict.checks[1]!.id);
   });
 
   test("no verdict says Closeout hasn't run yet", () => {

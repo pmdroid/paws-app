@@ -6,6 +6,7 @@ import type {
   OverviewIssue,
   OverviewResponse,
   IssueDetailResponse,
+  ItemState,
   IssueListItem,
   IssueListResponse,
   StatusItem,
@@ -21,6 +22,7 @@ import type {
 } from "../contract";
 import {
   ago,
+  durationLabel,
   clock,
   clock24,
   esc,
@@ -39,16 +41,17 @@ import {
 import { routeHref, routeResource, type Route } from "./route";
 import { itemLabel, parseEngineUrl } from "./format";
 import {
+  attemptsOf,
+  roundAttempt,
   emptyCloseoutView,
   renderCloseoutChecks,
   sectionOpen,
-  sectionToggle,
   type CloseoutView,
 } from "./closeout";
 import { renderRuleResults } from "./rules";
-import { closeoutOverview, closeoutPill } from "./closeout-section";
+import { closeoutOverview } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
-import { resultsSection } from "./results";
+import { issueQueueDetails, resultsSection } from "./results";
 import { reviewFindingsSection } from "./review-findings";
 import {
   evidenceSlot,
@@ -62,12 +65,14 @@ import { renderIntake } from "./intake";
 import { renderSetupChecklist } from "./setup-checklist";
 import { renderPushOutages } from "./push-outage";
 import { renderHealthAlerts, type HealthAlert } from "./health-alerts";
-import { hoursLabel, itemAge, mergedTimesSection, stateTimeBar } from "./state-times";
+import { hoursLabel, itemAge, mergedTimesSection, stateTimeDetails } from "./state-times";
 import { doingLabel, doingTimeLine, issueTimeLine, itemPill, itemTime } from "./doing";
 import { journey, journeyStepper } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
+import { detailLine, detailToggle, detailGlyph, issueCi, timeInState } from "./issue-detail";
+import { statusGlyph } from "./ui/design-row-markup";
 import { riskCard } from "./risk";
 import { renderQuestions } from "./questions";
 import { dashboardPath } from "../../../dashboard-links";
@@ -582,7 +587,6 @@ function issuePage(
       : engine === null
         ? transcriptPath
         : new URL(transcriptPath, engine).href;
-  const blocked = snapshot.blocks;
   const now = journey(item, run, verdict);
   const time = issueTimeLine(item, Date.parse(snapshot.generatedAt));
   const asked = snapshot.questions.filter(
@@ -591,40 +595,64 @@ function issuePage(
       (run === undefined || question.runId === null || inRun(run, question.runId)) &&
       !item.visualReviews?.some((review) => review.questionId === question.id),
   );
-  return `${pageHeading("issues")}<article class="run-page issue-page">
-    <nav class="crumbs" aria-label="Breadcrumb"><a href="${routeHref({ view: "issues", id: null })}">Issues</a><span>/</span><span class="lin-id">${esc(item.id)}</span></nav>
-    <header class="issue-heading flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-      <div class="flex min-w-0 flex-col gap-2"><div class="flex flex-wrap gap-2 items-center"><span class="lin-id">${esc(item.id)}</span>${statePill(item.state, item.state)}${time ? `<span class="muted" data-item-now>${esc(time)}</span>` : ""}</div>
-      <h1 class="issue-title text-xl font-semibold">${esc(item.title)}</h1>
-      ${metaLine(issueFacts(snapshot, item, run, blocked))}${filedFromLine(snapshot)}</div>
-      ${issueActions(item, run)}
+  const linear = issueLinearUrl(item);
+  const delegated = item.stateTimes?.since;
+  const openQuestion = asked[0];
+  const exhausted =
+    verdict?.decision === "exhausted" && item.state !== "merged" && item.state !== "completed";
+  const waitingReview =
+    item.state === "awaiting_input" && item.visualReviews?.at(-1)?.state === "waiting";
+  const action = openQuestion?.linkAsk
+    ? `#${LINK_ASK_ANCHORS[openQuestion.linkAsk.kind]}`
+    : openQuestion
+      ? "#issue-questions"
+      : waitingReview
+        ? "#issue-visual-review"
+        : "#issue-closeout";
+  const blocking =
+    exhausted || openQuestion || waitingReview
+      ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>${exhausted ? "Closeout exhausted" : "Waiting for your input"}</strong><p>${esc(plainTask(openQuestion?.title ?? (exhausted ? verdict.summary : now.reason)))}</p><a href="${action}">${openQuestion || waitingReview ? "Review request" : "Review Closeout"}</a></div></aside>`
+      : "";
+  return `<article class="issue-page">
+    <div class="issue-document">
+    <header class="issue-heading">
+      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${statusGlyph({ state: item.state })}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, linear)}</div>
+      <h1 class="issue-title">${esc(item.title)}</h1>
     </header>
     ${journeyStepper(now, {
-      ...(item.state === "merge_queue" && item.mergeQueue
-        ? { queue: item.mergeQueue.position }
-        : {}),
-      ...(item.timeline ? { timeline: item.timeline } : {}),
+      queue: item.mergeQueue?.position,
+      timeline: item.timeline,
+      delegated: delegated ? ago(delegated, snapshot.generatedAt) : undefined,
+      closeout: verdict?.decision,
+      ci: issueCi(snapshot, item),
       merged: item.state !== "completed",
     })}
+    ${blocking}
     ${hostDiskFullNotice(item)}
     ${usageWaitLine(item)}
     ${queueNotice(item, snapshot.generatedAt)}
     ${deadDeliveriesSection(snapshot, item.id)}
-    ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : ""}
-    ${asked
-      .map((question) =>
-        question.linkAsk
-          ? linkAskCard(question)
-          : `<section class="closeout-result blocked"><div class="min-w-0"><h2>${esc(question.title)}</h2><p>${esc(plainTask(question.body))}</p><div class="row wrap">${linkList(question.links)}</div></div></section>`,
-      )
-      .join("")}
-    ${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}
+    ${
+      asked.length
+        ? `<div id="issue-questions">${asked
+            .map((question) =>
+              question.linkAsk
+                ? linkAskCard(question)
+                : `<section class="issue-line-section"><h2>${esc(question.title)}</h2>${detailLine(`<span></span><span>${esc(plainTask(question.body))}</span>`)}<div class="row wrap">${linkList(question.links)}</div></section>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+    <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
     ${resultsSection(snapshot, item)}
-    <div class="issue-folds">
     ${closeoutSection(snapshot, item, verdict, run, closeout, engineUrl, asked)}
     ${verdict || !run ? "" : evidenceSlot(snapshot, run.id)}
     ${historySection(snapshot, item, run, closeout, transcriptHref)}
+    ${issueQueueDetails(item)}
+    ${filedFromLine(snapshot)}
+    ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
     </div>
+    ${issueProperties(snapshot, item, run, verdict, linear, time)}
   </article>`;
 }
 
@@ -654,10 +682,45 @@ function closeoutSection(
         (question.linkAsk?.kind === "rule" || question.linkAsk?.kind === "risk"),
     ),
   );
-  const disclosure = details
-    ? `${sectionToggle(key, open, "<b>View verification details</b>", "")}${open ? `<div class="issue-fold-body">${details}</div>` : ""}`
-    : "";
-  return `<section class="issue-fold closeout-overview issue-card flex min-w-0 flex-col gap-3" aria-label="Closeout"><div class="between"><h2>Closeout</h2>${closeoutPill(verdict)}</div>${closeoutOverview(verdict, snapshot.risk, asked)}${disclosure}</section>`;
+  const attempts = verdict ? attemptsOf(verdict) : [];
+  const latest = attempts.at(-1);
+  const disclosure = details ? detailToggle(key, open, "Verification details") : "";
+  const summary =
+    verdict && latest
+      ? `${esc(latest.decision[0]!.toUpperCase() + latest.decision.slice(1))}${latest.headSha ? ` at <code>${esc(latest.headSha.slice(0, 7))}</code>` : ""} · round ${roundAttempt(attempts, latest)} of ${verdict.maxAttempts}`
+      : "Closeout hasn't run yet.";
+  const checks = latest?.checks.filter((check) => check.kind !== "rule") ?? [];
+  const rules = latest?.checks.filter((check) => check.kind === "rule") ?? [];
+  const rows = checks.map((check) => {
+    const passed =
+      check.state === "passed" ||
+      check.approval?.state === "approved" ||
+      check.approval?.state === "bypassed";
+    const state = passed
+      ? "merged"
+      : check.state === "running"
+        ? "running"
+        : check.state === "skipped" || check.state === "pending"
+          ? "queued"
+          : "needs_human";
+    return detailLine(
+      `<span aria-hidden="true">${detailGlyph(state)}</span><span>${esc(check.id)} <span class="issue-meta">${esc(check.kind === "review" ? [check.command, check.detail].filter(Boolean).join(" · ") || "Independent review" : check.command)}</span></span><span class="issue-line-end">${check.elapsedMs == null ? esc(check.state) : esc(durationLabel(check.elapsedMs))}</span>`,
+    );
+  });
+  for (const review of verdict?.reviews ?? []) {
+    if (checks.some((check) => check.id === review.id)) continue;
+    const findings = review.rounds.at(-1)?.findings.filter((finding) => !finding.preExisting) ?? [];
+    rows.push(
+      detailLine(
+        `${detailGlyph(findings.some((finding) => finding.blocking) ? "needs_human" : "merged")}<span>${esc(review.id)}</span><span class="issue-line-end">${findings.length} open findings</span>`,
+      ),
+    );
+  }
+  return `<section id="issue-closeout" class="issue-line-section closeout-overview" aria-label="Closeout">
+    <div class="issue-section-heading"><h2>Closeout</h2><span class="issue-meta" data-closeout-summary>${summary}</span>${disclosure}</div>
+    <div class="issue-lines">${rows.join("")}${detailLine(`<span></span><span class="issue-meta">Rules: ${rules.length ? `${rules.length} ran` : "none ran"} · Risk: ${esc(snapshot.risk?.tier ?? "not classified")}</span>`)}</div>
+    ${open && details ? `<div class="issue-fold-body">${closeoutOverview(verdict, snapshot.risk, asked)}${details}</div>` : ""}
+    </section>`;
 }
 
 /** The kept approval, unless a risk ask on the item is open again. */
@@ -669,35 +732,65 @@ function riskCarryOverSection(snapshot: IssueDetailResponse, item: StatusItem): 
   return asking ? "" : riskCarryOverCard(item.riskCarryOver);
 }
 
-function issueFacts(
+function issueProperties(
   snapshot: IssueDetailResponse,
   item: StatusItem,
   run: StatusRun | undefined,
-  blocked: readonly string[],
-): string[] {
-  const facts = [
-    item.project ? esc(item.project.name) : "No project",
-    `<span${item.branch ? ` title="${esc(`Branch ${item.branch}`)}"` : ""}>${esc(snapshot.project.repo)}</span>`,
-    esc(run?.agent ?? item.agent),
+  verdict: StatusVerdict | undefined,
+  linear: string | null,
+  time: string | null,
+): string {
+  const repository = snapshot.project.repo;
+  const properties: [string, string][] = [
+    [
+      "Status",
+      statusGlyph({ state: item.state }) +
+        (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
+    ],
+    ["Project", esc(item.project?.name ?? "No project")],
+    ["Repository", `<code>${esc(repository)}</code>`],
+    [
+      "Branch",
+      item.branch ? `<code title="${esc(item.branch)}">${esc(item.branch)}</code>` : "Unassigned",
+    ],
+    ["Delegated by", esc(item.owner ?? "Unknown")],
+    [
+      "Agent",
+      esc(run?.agent ?? item.agent) +
+        (run?.reviewer ? ` <span class="issue-meta">· reviewer ${esc(run.reviewer)}</span>` : ""),
+    ],
+    ["Runner", esc(run?.runner ?? "Not placed yet")],
   ];
-  if (item.owner) facts.push(`delegated by ${esc(item.owner)}`);
-  facts.push(`runner ${esc(run?.runner ?? "not placed yet")}`);
-  if (run) facts.push(`started ${esc(ago(run.startedAt, snapshot.generatedAt))}`);
-  if (item.blockers.length) facts.push(`blocked by ${issueLinks(item.blockers, ", ")}`);
-  if (blocked.length) facts.push(`blocks ${issueLinks(blocked, ", ")}`);
-  if (item.session) {
-    const link = `<a href="${esc(item.session.url)}" target="_blank" rel="noopener noreferrer">Linear session</a>`;
-    facts.push(
-      item.session.shared.length
-        ? `${link} shared with ${item.session.shared.map((other) => `<a class="lin-id" href="${routeHref({ view: "issues", id: other })}">${esc(other)}</a>`).join(", ")}`
-        : link,
-    );
+  const reviews = verdict?.reviews?.map((review) => review.id) ?? [];
+  if (reviews.length) properties.push(["Reviews", esc(reviews.join(", "))]);
+  if (run && run.startedAt !== item.stateTimes?.since)
+    properties.push(["Started", esc(ago(run.startedAt, snapshot.generatedAt))]);
+  if (time)
+    properties.push(["Time budget", `<span class="muted" data-item-now>${esc(time)}</span>`]);
+  const relations: [string, string][] = [];
+  if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks, ", ")]);
+  if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers, ", ")]);
+  const external = (url: string, label: string) =>
+    `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+  const links: [string, string][] = [];
+  if (linear) links.push(["Linear", external(linear, item.id)]);
+  const github = item.pr && safeHref(item.pr.url);
+  if (github && item.pr) links.push(["GitHub", external(github, `PR #${item.pr.number}`)]);
+  const session = item.session && safeHref(item.session.url);
+  if (session && item.session) {
+    links.push([
+      "Session",
+      external(session, "Linear session") +
+        (item.session.shared.length ? ` shared with ${issueLinks(item.session.shared, ", ")}` : ""),
+    ]);
   }
-  return facts;
-}
-
-function metaLine(facts: readonly string[]): string {
-  return `<p class="issue-facts text-sm text-muted-foreground [overflow-wrap:anywhere]">${facts.map((fact) => `<span class="min-w-0">${fact}</span>`).join('<span aria-hidden="true">·</span>')}</p>`;
+  const rest = item.links.filter((link) => link.href !== linear && link.href !== item.pr?.url);
+  return `<aside class="issue-rail" aria-label="Issue properties">
+    <h2>Properties</h2>${factList(properties)}
+    ${relations.length ? `<h2>Relations</h2>${factList(relations)}` : ""}
+    ${timeInState(item.stateTimes)}
+    ${links.length || rest.length ? `<h2>Links</h2>${factList(links)}${linkButtons(rest)}` : ""}
+    </aside>`;
 }
 
 const EXTERNAL_LINK =
@@ -711,22 +804,16 @@ function isLinear(href: string): boolean {
   }
 }
 
-/** Execution controls, then Open in Linear and Open GitHub when their URLs exist, then other links. */
-function issueActions(item: StatusItem, run: StatusRun | undefined): string {
-  const linear = item.links.find((link) => isLinear(link.href) && safeHref(link.href));
+function issueLinearUrl(item: StatusItem): string | null {
+  const link = item.links.find((candidate) => isLinear(candidate.href) && safeHref(candidate.href));
+  return link ? safeHref(link.href) : null;
+}
+
+function issueActions(item: StatusItem, linear: string | null): string {
   const github = item.pr ? safeHref(item.pr.url) : null;
-  const open = (href: string, label: string) =>
-    `<a class="btn" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${EXTERNAL_LINK}</a>`;
-  const rest = item.links.filter((link) => link !== linear && link.href !== item.pr?.url);
-  const actions = [
-    run && !run.usagePause ? executionControls(item, run) : "",
-    linear ? open(safeHref(linear.href)!, "Open in Linear") : "",
-    github ? open(github, "Open GitHub") : "",
-    linkButtons(rest),
-  ].join("");
-  return actions
-    ? `<div class="issue-actions flex flex-wrap gap-2 items-center lg:shrink-0 lg:justify-end">${actions}</div>`
-    : "";
+  const open = (href: string, label: string, key: string) =>
+    `<a class="btn" data-issue-key="${key}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${EXTERNAL_LINK}</a>`;
+  return `<div class="issue-actions">${linear ? open(linear, "Open in Linear", "o") : ""}${github && item.pr ? open(github, `Open PR #${item.pr.number}`, "p") : ""}</div>`;
 }
 
 function factList(facts: ReadonlyArray<[string, string]>): string {
@@ -792,7 +879,7 @@ const plainWords = (value: string) => esc(value.replaceAll("_", " "));
 
 /** `event → state` in mono: what happened and the state it led to. */
 function timelineMove(event: string, to: string, extra = ""): string {
-  return `<p class="timeline-move font-mono text-xs">${esc(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(to)}</span>${extra}</p>`;
+  return `<p class="timeline-move font-mono text-xs">${plainWords(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(timelineStateLabel(to))}</span>${extra}</p>`;
 }
 
 function timelineTime(at: string): string {
@@ -817,7 +904,7 @@ function timelineLoop(group: readonly StatusItemEvent[]): string {
     timelineMove(
       first.event,
       first.to,
-      ` · ${esc(second.event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(second.to)}</span> <span class="tag">${group.length / 2} times</span>`,
+      ` · ${plainWords(second.event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(timelineStateLabel(second.to))}</span> <span class="tag">${group.length / 2} times</span>`,
     ),
     [`${timelineTime(first.at)}–${timelineTime(last.at)}`],
   );
@@ -851,6 +938,34 @@ function itemTimelineEntry(entry: StatusItemEvent): string {
   ]);
 }
 
+function timelineStateLabel(state: string): string {
+  return ["recovering", "paused", "cancelled", "manual", "failed"].includes(state)
+    ? state[0]!.toUpperCase() + state.slice(1)
+    : itemLabel(timelineState(state));
+}
+
+function timelineState(state: string): ItemState {
+  switch (state) {
+    case "queued":
+    case "planning":
+    case "running":
+    case "awaiting_input":
+    case "verifying":
+    case "merge_queue":
+    case "merged":
+    case "completed":
+      return state;
+    case "manual":
+    case "failed":
+      return "needs_human";
+    case "paused":
+    case "cancelled":
+      return "stopped";
+    default:
+      return "running";
+  }
+}
+
 const HISTORY_ENDS: Record<string, string> = {
   merged: "Merged",
   completed: "Completed",
@@ -859,15 +974,20 @@ const HISTORY_ENDS: Record<string, string> = {
   manual: "Taken over",
 };
 
-function historyEvents(item: StatusItem, run: StatusRun | undefined): [string, string][] {
+function historyEvents(
+  item: StatusItem,
+  run: StatusRun | undefined,
+): [string, ItemState, string, string][] {
   const timeline = (item.timeline ?? []).filter((entry) => entry.kind !== "ci_rerun");
-  const events: [string, string][] = [];
+  const events: [string, ItemState, string, string][] = [];
   const start = timeline.find((entry) => entry.event === "dispatched")?.at ?? run?.startedAt;
-  if (start) events.push([start, "Started"]);
+  if (start) events.push([start, "running", "Started", run?.runner ?? ""]);
   let round = 0;
   let opened = false;
   timeline.forEach((entry, at) => {
-    const reason = RESTART_REASON_LABELS[entry.reason ?? ""] ?? plainWords(entry.reason ?? "");
+    const state = timelineState(entry.to);
+    const reason =
+      RESTART_REASON_LABELS[entry.reason ?? ""] ?? (entry.reason ?? "").replaceAll("_", " ");
     if (
       entry.event === "closeout_accepted" ||
       (entry.from === "verifying" && (entry.event === "restart" || entry.kind === "ask"))
@@ -879,29 +999,35 @@ function historyEvents(item: StatusItem, run: StatusRun | undefined): [string, s
           : entry.event === "restart"
             ? `sent back for ${reason || "a restart"}`
             : "asked a person";
-      events.push([entry.at, `Closeout round ${round}: ${outcome}`]);
+      events.push([entry.at, state, `Closeout round ${round}: ${outcome}`, ""]);
     } else if (entry.event === "restart" && entry.from !== "awaiting_input") {
-      events.push([entry.at, `Sent back to the agent for ${reason || "a restart"}`]);
+      events.push([entry.at, state, `Sent back to the agent for ${reason || "a restart"}`, ""]);
     }
+    if (entry.event === "turn_ended" && entry.to === "verifying")
+      events.push([entry.at, state, "Turn ended, Closeout started", `round ${round + 1}`]);
     if (entry.kind === "ask") {
       const answer = timeline
         .slice(at + 1)
         .find((next) => next.from === "awaiting_input" && next.kind !== "ask");
       events.push([
         entry.at,
-        `Asked: ${plainWords(entry.reason ?? "a question")} · ${answer ? `answered ${clock24(answer.at)}` : "waiting"}`,
+        state,
+        `Asked: ${(entry.reason ?? "a question").replaceAll("_", " ")} · ${answer ? `answered ${clock24(answer.at)}` : "waiting"}`,
+        "",
       ]);
     }
     if (entry.event === "closeout_accepted" && item.pr && !opened) {
       opened = true;
       events.push([
         run?.activity.find((line) => line.text.includes(item.pr!.url))?.at ?? entry.at,
+        state,
         `Opened pull request #${item.pr.number}`,
+        "",
       ]);
     }
-    if (HISTORY_ENDS[entry.to]) events.push([entry.at, HISTORY_ENDS[entry.to]!]);
+    if (HISTORY_ENDS[entry.to]) events.push([entry.at, state, HISTORY_ENDS[entry.to]!, ""]);
   });
-  return events;
+  return events.toSorted((left, right) => right[0].localeCompare(left[0]));
 }
 
 function historySection(
@@ -922,17 +1048,24 @@ function historySection(
       ? ""
       : `<a class="history-transcript text-sm" href="${esc(transcriptHref)}" target="_blank" rel="noopener" aria-label="Open full agent transcript">Transcript</a>`;
   const list = events.length
-    ? `<ol class="history-list" role="list">${events.map(([at, text]) => `<li>${timelineTime(at)}<span>${text}</span></li>`).join("")}</ol>`
+    ? `<div class="issue-lines history-list" role="list">${events
+        .map(([at, state, label, detail]) =>
+          detailLine(
+            `${timelineTime(at)}${detailGlyph(state)}<span>${esc(label)} <span class="issue-meta">${esc(detail)}</span></span><span class="issue-line-end">${esc(ago(at, snapshot.generatedAt))}</span>`,
+            { role: "listitem", className: "issue-history-line" },
+          ),
+        )
+        .join("")}</div>`
     : "";
   const details = `${
     run
-      ? `${stateTimeBar(item.stateTimes)}${activityActions(
+      ? `${stateTimeDetails(item.stateTimes)}${activityActions(
           null,
           run.links.filter((link) => !item.links.some((shown) => shown.href === link.href)),
         )}${activityLog(`activity-${run.id}`, run)}`
       : ""
   }${rounds}${extra}`;
-  return `<section class="issue-fold history-section issue-card flex min-w-0 flex-col gap-3" aria-label="History"><div class="between"><h2 id="activity-heading">History</h2>${transcript}</div>${list}${sectionToggle(key, open, `<b>Every event (${run?.activity.length ?? 0})</b>`, "")}${open ? `<div class="issue-fold-body">${details}</div>` : ""}</section>`;
+  return `<section class="issue-line-section history-section" aria-label="History"><div class="issue-section-heading"><h2 id="activity-heading">History</h2>${transcript}</div>${list}${detailToggle(key, open, `Every event (${run?.activity.length ?? 0})`)}${open ? `<div class="issue-fold-body">${details}</div>` : ""}</section>`;
 }
 
 /** CI reads that failed on the pull request, and what Paws did next. */

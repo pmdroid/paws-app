@@ -214,7 +214,7 @@ describe("status views", () => {
     const entry = page.slice(page.indexOf('<li data-kind="restart">'));
     expect(entry).toContain('<span class="timeline-dot" data-state="queued" aria-hidden="true">');
     expect(entry).toContain(
-      '<p class="timeline-move font-mono text-xs">restart <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> queued</span></p>',
+      '<p class="timeline-move font-mono text-xs">restart <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> Queued</span></p>',
     );
     expect(entry).toContain(
       `>${clock24("2026-10-09T20:58:00.000Z")}</time> · Back to the agent for Closeout findings. · by Ada</p>`,
@@ -506,7 +506,7 @@ describe("status views", () => {
     expect(page).toContain("Queued, 2nd in line. 4 of 4 runner slots are busy.");
     expect(page).toContain('<span class="result-icon" aria-hidden="true">2</span>');
     expect(page).toContain(`Paws starts ${item.id} when a slot frees.`);
-    expect(page).toContain('<span class="st queued">queued</span>');
+    expect(page).toContain('<span class="ds-status">');
     item.queue = { position: 11, busySlots: 1, totalSlots: 1 };
     const issue = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
     expect(issue).toContain("Queued, 11th in line. 1 of 1 runner slot is busy.");
@@ -637,7 +637,7 @@ describe("status views", () => {
     item.mergeQueue = { repository: "acme/platform", position: 2, total: 3, ahead: "ENG-101" };
     const page = render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content;
     expect(page).toContain("Second in the acme/platform queue");
-    expect(page).toContain("Merge queue · #2");
+    expect(page).toContain("position 2");
     expect(page).toContain("ENG-101 merges first.");
     item.mergeQueue = { repository: "acme/platform", position: 1, total: 1, ahead: null };
     const issue = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
@@ -678,7 +678,6 @@ describe("status views", () => {
     };
     const page = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
     expect(page).toContain("Second in the acme/platform GitHub merge queue, waiting for checks.");
-    expect(page).toContain('<span class="result-icon" aria-hidden="true">2</span>');
     expect(page).toContain("Paws does not rebase it or run Closeout again.");
     delete item.githubQueue;
     expect(
@@ -692,7 +691,7 @@ describe("status views", () => {
     expect(html).toContain("Exhausted");
     expect(html).toContain('data-action="toggle-check"');
     expect(html).not.toContain('aria-label="Candidate"');
-    expect(html).toContain('aria-label="Breadcrumb"');
+    expect(html).toContain('class="issue-blocking"');
     expect(html).not.toContain("/verdicts");
   });
 
@@ -864,7 +863,7 @@ function issueRow(html: string, id: string): string {
 }
 
 function activitySection(html: string): string {
-  const start = html.indexOf('<section class="issue-fold history-section');
+  const start = html.indexOf('<section class="issue-line-section history-section');
   if (start < 0) throw new Error("missing item activity");
   return html.slice(start, html.indexOf("</section>", start));
 }

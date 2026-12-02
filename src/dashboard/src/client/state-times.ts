@@ -1,5 +1,6 @@
 import type { StatusItem, StatusMergedTimes, StatusStateTime, StatusStateTimes } from "../contract";
 import { esc } from "./format";
+import { gridRow } from "./ui/design-row-markup";
 
 const MINUTE = 60_000;
 
@@ -90,31 +91,22 @@ export function itemAge(item: Pick<StatusItem, "stateTimes">): string {
   return line ? `<span class="muted item-age" data-item-age>${esc(line)}</span>` : "";
 }
 
-/**
- * The issue page's time bar: one segment per state the item spent time in, sized by that time
- * and labelled with its minutes, then the same as a list. The current state counts up to now.
- */
-export function stateTimeBar(times: StatusStateTimes | undefined): string {
+/** All recorded state durations, including waiting states omitted from the rail. */
+export function stateTimeDetails(times: StatusStateTimes | undefined): string {
   const states = times ? ordered(times.states) : [];
   if (!times || states.length === 0) return "";
-  const total = age(times);
-  const label = (entry: StatusStateTime) =>
-    `${stateName(entry.state)} ${minutesLabel(entry.ms)}${entry.state === times.current ? ", now" : ""}`;
-  return `<section class="state-times" aria-labelledby="state-times-heading">
-    <div class="between"><h2 id="state-times-heading">Time in each state</h2><span class="muted">${esc(times.current === null ? `${hoursLabel(total)} in all` : `${hoursLabel(total)} since delegation`)}</span></div>
-    <div class="time-bar" aria-hidden="true">${states
-      .map(
-        (entry) =>
-          `<span class="time-seg" data-state="${esc(entry.state)}" data-ms="${entry.ms}"${entry.state === times.current ? " data-current" : ""} title="${esc(label(entry))}"><span class="time-seg-label">${esc(minutesLabel(entry.ms))}</span></span>`,
+  const total = hoursLabel(age(times));
+  const summary = times.current === null ? `${total} in all` : `${total} since delegation`;
+  return `<section class="state-times issue-line-section" aria-labelledby="state-times-heading">
+    <div class="issue-section-heading"><h2 id="state-times-heading">Time in each state</h2><span class="issue-meta">${esc(summary)}</span></div>
+    <div class="issue-lines" role="list">${states
+      .map((entry) =>
+        gridRow(
+          { className: "issue-line", role: "listitem" },
+          `<span></span><span>${esc(stateName(entry.state))}${entry.state === times.current ? ' <span class="issue-meta">· current</span>' : ""}</span><span class="issue-line-end">${esc(minutesLabel(entry.ms))}</span>`,
+        ),
       )
-      .join("")}</div>
-    <ul class="time-legend" role="list">${states
-      .map(
-        (entry) =>
-          `<li data-state="${esc(entry.state)}"><i class="time-swatch" data-state="${esc(entry.state)}"></i>${esc(stateName(entry.state))} <b>${esc(minutesLabel(entry.ms))}</b>${entry.state === times.current ? ' <span class="muted">now</span>' : ""}</li>`,
-      )
-      .join("")}</ul>
-  </section>`;
+      .join("")}</div></section>`;
 }
 
 /** The overview's "Last 24 hours": merged items, their median and p90, and the average per state. */

@@ -90,7 +90,7 @@ import {
 } from "./workspace";
 import { aliasApiPath, parseAliasResponse } from "../aliases";
 
-const shell = mountShell();
+const shell = mountShell(issueShortcut);
 const router = shell.router;
 
 const settings = createAgentSettings(() => paint());
@@ -460,6 +460,40 @@ function signedInUserId(): string | null {
   return reader.startsWith("[") ? ((JSON.parse(reader) as [string | null])[0] ?? null) : null;
 }
 
+function issueShortcut(key: string): boolean {
+  const route = currentRoute();
+  if (route.view !== "issues" || route.id === null) return false;
+  if (key === "Escape") {
+    void router.navigate(routePath({ view: "issues", id: null }));
+    return true;
+  }
+  if (key === "o" || key === "p") {
+    const link = document.querySelector<HTMLAnchorElement>(`[data-issue-key="${key}"]`);
+    link?.click();
+    return link !== null;
+  }
+  if (key === "e") {
+    const control = document.querySelector<HTMLElement>(
+      "#execution-controls:not([hidden]) :is(button:not(:disabled), summary)",
+    );
+    control?.focus();
+    return control !== null;
+  }
+  if (key === "[" || key === "]") {
+    void navigateAdjacentIssue(route.id, key === "[" ? -1 : 1);
+    return true;
+  }
+  return false;
+}
+
+async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<void> {
+  const ids = await loader.issueOrder();
+  const index = ids.indexOf(id);
+  const target = ids[index + direction];
+  if (index >= 0 && target && openIssue(currentRoute()) === id)
+    await router.navigate(routePath({ view: "issues", id: target }));
+}
+
 function paint(): void {
   if (!workspaceReady) return;
   if (followIssueRedirect()) return;
@@ -669,7 +703,7 @@ type HeldFocus =
       kind: "action";
       action: string;
       item: string;
-      check: string;
+      check: string | null;
       stream: string | null;
       attempt: string | null;
     }
@@ -677,6 +711,9 @@ type HeldFocus =
   | { kind: "href"; href: string }
   | { kind: "tab"; text: string }
   | { kind: "picker"; label: string };
+
+const FOCUSABLE_DETAIL_ACTION =
+  '[data-action][data-item][data-check], [data-action="section-toggle"][data-item]';
 
 function captureFocus(root: Element): HeldFocus | null {
   const active = document.activeElement;
@@ -690,12 +727,12 @@ function captureFocus(root: Element): HeldFocus | null {
     return { kind: "picker", label: active.getAttribute("aria-label") ?? "" };
   const log = active.closest("[data-log]")?.getAttribute("data-log");
   if (log) return { kind: "log", key: log };
-  const holder = active.closest("[data-action][data-item][data-check]");
+  const holder = active.closest(FOCUSABLE_DETAIL_ACTION);
   if (!(holder instanceof HTMLElement)) return null;
   const action = holder.getAttribute("data-action");
   const item = holder.getAttribute("data-item");
   const check = holder.getAttribute("data-check");
-  if (!action || !item || !check) return null;
+  if (!action || !item) return null;
   return {
     kind: "action",
     action,
@@ -736,7 +773,7 @@ function findHeld(root: Element, held: HeldFocus): Element | null {
     }
     return null;
   }
-  for (const node of root.querySelectorAll("[data-action][data-item][data-check]")) {
+  for (const node of root.querySelectorAll(FOCUSABLE_DETAIL_ACTION)) {
     if (
       node.getAttribute("data-action") === held.action &&
       node.getAttribute("data-item") === held.item &&

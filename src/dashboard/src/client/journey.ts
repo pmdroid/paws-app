@@ -1,4 +1,11 @@
-import type { StatusItem, StatusItemEvent, StatusRun, StatusVisualReview } from "../contract";
+import { detailGlyph } from "./issue-detail";
+import type {
+  ItemState,
+  StatusItem,
+  StatusItemEvent,
+  StatusRun,
+  StatusVisualReview,
+} from "../contract";
 
 type JourneyItem = Pick<StatusItem, "state" | "timeline" | "doing" | "mergeQueue"> & {
   visualReviews?: readonly Pick<StatusVisualReview, "round" | "state">[];
@@ -300,8 +307,11 @@ function count(value: number, word: string): string {
 export function journeyStepper(
   value: Journey,
   notes: {
-    queue?: number;
-    timeline?: readonly StatusItemEvent[];
+    queue?: number | undefined;
+    timeline?: readonly StatusItemEvent[] | undefined;
+    delegated?: string | undefined;
+    closeout?: string | undefined;
+    ci?: string | undefined;
     merged?: boolean;
   } = {},
 ): string {
@@ -310,40 +320,42 @@ export function journeyStepper(
   const rounds = events.filter(
     (event) => event.kind !== "ci_rerun" && event.to === "verifying",
   ).length;
-  const names: Record<BarStep, string> = {
-    queued: "Queued",
-    working:
-      value.step === "review"
-        ? `Visual review · round ${value.review?.round ?? 1}`
-        : [
-            "Working",
-            turns ? count(turns, "turn") : "",
-            value.fixRounds ? `${value.fixRounds} fix${value.fixRounds === 1 ? "" : "es"}` : "",
-            value.review ? "visual review" : "",
-          ]
-            .filter(Boolean)
-            .join(" · "),
-    closeout: rounds ? `Closeout · ${count(rounds, "round")}` : "Closeout",
-    merging: notes.queue ? `Merge queue · #${notes.queue}` : "Merge queue",
-    done: notes.merged === false ? "Done" : "Merged",
+  const details: Record<BarStep, string[]> = {
+    queued: [notes.delegated ?? ""],
+    working: [
+      turns ? count(turns, "turn") : "",
+      value.fixRounds ? `${value.fixRounds} ${value.fixRounds === 1 ? "fix" : "fixes"}` : "",
+      value.review ? `visual review · round ${value.review.round}` : "",
+    ],
+    closeout: [rounds ? count(rounds, "round") : "", notes.closeout ?? ""],
+    merging: [notes.queue ? `position ${notes.queue}` : "", notes.ci ?? ""],
+    done: [],
   };
+  const names = [
+    "Queued",
+    "Working",
+    "Closeout",
+    "Merge queue",
+    notes.merged === false ? "Done" : "Merged",
+  ];
+  const glyphs: ItemState[] = ["queued", "running", "verifying", "merge_queue", "merged"];
   const current = BAR_ORDER.indexOf(BAR_OF[value.step]);
   const marks = BAR_ORDER.map((id, index) => {
     const here = index === current;
-    const cls = here
-      ? value.tone === "done"
-        ? "done"
-        : value.tone === "failed"
-          ? "failed"
+    const glyph =
+      index < current
+        ? "merged"
+        : index > current
+          ? "queued"
           : value.tone === "needs"
-            ? "needs"
-            : "now"
-      : index < current
-        ? "done"
-        : "wait";
-    const mark = cls === "done" ? "✓ " : cls === "failed" ? "✕ " : "";
-    return `<li class="run-step ${cls}"${here ? ' aria-current="step"' : ""}>${mark}${esc(names[id])}</li>`;
+            ? "awaiting_input"
+            : value.tone === "failed"
+              ? "needs_human"
+              : glyphs[index]!;
+    const detail = details[id].filter(Boolean).join(" · ");
+    return `<li class="run-step${index > current ? " wait" : ""}"${here ? ' aria-current="step"' : ""}><span class="issue-step-label"><span aria-hidden="true">${detailGlyph(glyph)}</span>${names[index]}</span><span class="issue-step-detail" title="${esc(detail)}">${esc(detail)}</span></li>`;
   }).join("");
-  return `<section class="journey" aria-labelledby="journey-now"><ol class="run-stepper journey-stepper" aria-label="Issue progress">${marks}</ol>
-    <p class="journey-activity journey-${value.tone}"><b id="journey-now">${esc(value.headline)}</b> <span>${esc(value.reason)}</span></p></section>`;
+  return `<section class="journey" aria-labelledby="journey-now">
+    <p class="journey-activity"><b id="journey-now">${esc(value.headline)}${/[.!?]$/.test(value.headline) ? "" : "."}</b> <span>${esc(value.reason)}</span></p>
+    <ol class="journey-stepper" aria-label="Issue progress">${marks}</ol></section>`;
 }
