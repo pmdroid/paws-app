@@ -116,6 +116,7 @@ export {
   CHECKPOINT_COMMIT_MESSAGE,
   checkpointRef,
   checkpointStart,
+  cleanMainMerge,
   COAUTHOR_REJECTION,
   commitAttributionCheck,
   commitUsesAppBot,

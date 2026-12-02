@@ -5297,6 +5297,7 @@ export class Orchestrator {
         await this.signalForItem(item.id),
         adopted,
         main ?? undefined,
+        mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
       );
     } else
       await validateCandidateAttribution(

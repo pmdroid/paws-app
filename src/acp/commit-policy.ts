@@ -1,5 +1,6 @@
 import {
   assertDescendsFromAny,
+  cleanMainMerge,
   commitCoauthorTrailers,
   policyCoauthors,
   commitAttributionCheck,
@@ -41,6 +42,25 @@ export async function validateCandidateAttribution(
     .split("\n")
     .filter(Boolean);
   const adopted = new Set(adoptedPatchIds);
+  const firstParents = new Set([...bases, ...commits]);
+  const mainMerge = async (sha: string) => {
+    const [parents = "", mergedTree = ""] = (
+      await invoke(["show", "-s", "--format=%P%n%T", sha])
+    ).split("\n");
+    return cleanMainMerge({
+      parents: parents.split(" ").filter(Boolean),
+      tree: mergedTree,
+      firstParents,
+      onMain: (second) =>
+        /^[a-f0-9]{40}$/.test(main)
+          ? invoke(["merge-base", "--is-ancestor", second, main]).then(
+              () => true,
+              () => false,
+            )
+          : Promise.resolve(false),
+      mergeTree: (first, second) => invoke(["merge-tree", "--write-tree", first, second]),
+    });
+  };
   const check = commitAttributionCheck(policy);
   for (const sha of commits) {
     if (adopted.size > 0 && adopted.has((await commitPatchId(tree, sha, env, signal)) ?? ""))
@@ -49,6 +69,7 @@ export async function validateCandidateAttribution(
       .trimEnd()
       .split("\n");
     if (identityAtPublish && !commitUsesAppBot(policy, metadata)) continue;
+    if (!commitUsesAppBot(policy, metadata) && (await mainMerge(sha))) continue;
     const message = await invoke(["show", "-s", "--format=%B", sha]);
     check.add(metadata, commitCoauthorTrailers(message), sha);
   }
