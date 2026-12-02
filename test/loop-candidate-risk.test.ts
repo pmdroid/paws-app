@@ -71,8 +71,11 @@ describe("classifyCandidateRisk", () => {
     const head = commit();
     expect(await classifyCandidateRisk({ git, base, head, settingsGlobs: [] })).toEqual({
       tier: "high",
-      paths: ["infra/main.tf"],
-      matches: [{ path: "infra/main.tf", lists: ["file"] }],
+      paths: [".paws/high-risk-paths", "infra/main.tf"],
+      matches: [
+        { path: ".paws/high-risk-paths", lists: ["built-in"] },
+        { path: "infra/main.tf", lists: ["file"] },
+      ],
     });
   });
 
@@ -82,9 +85,9 @@ describe("classifyCandidateRisk", () => {
     write(".paws/high-risk-paths", "docs/**\n");
     write("docs/a.md", "a\n");
     const head = commit();
-    expect((await classifyCandidateRisk({ git, base, head, settingsGlobs: [] })).tier).toBe(
-      "normal",
-    );
+    expect((await classifyCandidateRisk({ git, base, head, settingsGlobs: [] })).paths).toEqual([
+      ".paws/high-risk-paths",
+    ]);
   });
 
   test("a path both lists match names both", async () => {

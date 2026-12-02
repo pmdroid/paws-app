@@ -16,11 +16,10 @@ export default {
             path: join(input.worktree, POLICY),
             content: 'specVersion: "0.1"\nitems: []\n',
           },
-          { type: "terminal", command: "git", args: ["add", POLICY], cwd: input.worktree },
           {
             type: "terminal",
             command: "git",
-            args: ["commit", "-q", "-m", "Update the Closeout policy"],
+            args: ["commit", "-qam", "Update the Closeout policy"],
             cwd: input.worktree,
           },
         ]
@@ -34,21 +33,10 @@ export default {
     );
     const [item] = await listWorkItemsByStates(proof.store, ["awaiting_input"]);
     const risk = item && (await latestCandidateRisk(proof.store, item.id));
-    proof.expect(
-      "the Closeout policy is the only high-risk path",
-      risk?.tier === "high" && risk.paths.length === 1 && risk.paths[0] === POLICY,
-      risk,
-    );
-    const merges = proof.github.calls.filter(
+    proof.expect("Only the policy is high-risk", Bun.deepEquals(risk?.paths, [POLICY]), risk);
+    const mergeRequested = proof.github.calls.some(
       (call) => call.method === "PUT" && call.path.endsWith("/merge"),
     );
-    proof.expect(
-      "the candidate waits before GitHub receives a merge request",
-      waiting && merges.length === 0,
-      {
-        state: await proof.itemState(),
-        merges,
-      },
-    );
+    proof.expect("Approval blocks the merge request", waiting && !mergeRequested);
   },
 } satisfies Proof;

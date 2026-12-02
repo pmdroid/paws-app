@@ -405,8 +405,7 @@ test("remote risk classification reads changed paths and the base policy without
     settingsGlobs: [],
   });
   expect(risk.tier).toBe("high");
-  expect(risk.paths).toEqual(["src/app.ts"]);
-  expect(input.changed).toContain(".paws/high-risk-paths");
+  expect(risk.paths).toEqual([".paws/high-risk-paths", "src/app.ts"]);
   expect(calls.some((path) => path.includes(`/git/trees/${base}`))).toBe(true);
   expect(calls.some((path) => path.includes("/git/blobs/"))).toBe(true);
 });
