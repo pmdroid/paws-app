@@ -10,6 +10,7 @@ import {
   setAgentAccountEnabledSteps,
   setAgentAccountExtraUsageSteps,
   removeAgentAccountSteps,
+  renameAgentAccountSteps,
   signOutAgentAccountSteps,
   emitJobReady,
   type Db,
@@ -31,7 +32,8 @@ const CENTRAL =
   /^\/api\/runners\/agent-accounts(?:\/(order)|\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|api-key))?)?$/;
 
 const agent = z.enum(RUNNER_CODING_AGENTS);
-const Create = z.strictObject({ agent, label: z.string().trim().min(1).max(80) });
+const Rename = z.strictObject({ label: z.string().trim().min(1).max(80) });
+const Create = Rename.extend({ agent });
 const Order = z.strictObject({ agent, ids: z.array(z.string().min(1).max(128)).max(64) });
 const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
 const Enabled = z.strictObject({ enabled: z.boolean() });
@@ -187,6 +189,13 @@ export function createAccountManagement(
           }),
         );
         return json({ ok: true });
+      }
+      if (accountId && !action && method === "PATCH") {
+        const { label } = Rename.parse(await request.json());
+        const account = await store.transaction((q) =>
+          renameAgentAccountSteps(q, { workspaceId, accountId, label, now: now() }),
+        );
+        return json({ id: account.id, label: account.label });
       }
       if (accountId && !action && method === "DELETE") {
         await store.transaction((q) =>

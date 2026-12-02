@@ -68,7 +68,7 @@ const AGENT_ACCOUNTS = [
     index === 0
       ? {
           observedAt: Date.now() - 120_000,
-          limits: [{ window: "5h", usedPercent: 62, resetsAt: Date.now() + 7_200_000 }],
+          limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 7_200_000 }],
         }
       : null,
   ...(index === 2 ? { auth: "api_key" } : {}),
@@ -595,8 +595,41 @@ async function verifyIssuesList() {
 async function captureDesignScreens() {
   for (const width of [1440, 390]) {
     const page = await open(width, f.adminCookie);
+    const now = new Date(2026, 11, 2, 20, 35).getTime();
+    const accounts = [
+      {
+        ...AGENT_ACCOUNTS[0],
+        label: "Pascal · Max",
+        usage: {
+          observedAt: now - 120_000,
+          limits: [
+            {
+              window: "5-hour",
+              usedPercent: 62,
+              resetsAt: new Date(2026, 11, 2, 22, 35).getTime(),
+            },
+            {
+              window: "Weekly",
+              usedPercent: 41,
+              resetsAt: new Date(2026, 11, 4, 20, 35).getTime(),
+            },
+          ],
+        },
+      },
+      {
+        ...AGENT_ACCOUNTS[2],
+        auth: undefined,
+        label: "Pascal · Pro",
+        usage: {
+          observedAt: now - 60_000,
+          limits: [
+            { window: "5-hour", usedPercent: 12, resetsAt: new Date(2026, 11, 2, 23, 5).getTime() },
+          ],
+        },
+      },
+    ];
     await page.route("**/api/runners/agent-accounts", (route) =>
-      route.fulfill({ json: { canManage: true, accounts: AGENT_ACCOUNTS } }),
+      route.fulfill({ json: { canManage: true, accounts } }),
     );
     await page.route("**/api/settings/merging", (route) => route.fulfill({ json: mergingFixture }));
     for (const [name, path, heading] of [
@@ -606,8 +639,14 @@ async function captureDesignScreens() {
       ["settings-agent-accounts", "/dashboard/settings/agent-accounts", "Agent accounts"],
       ["settings-merging", "/dashboard/workspace/merging", "Merging"],
     ] as const) {
+      if (name === "settings-agent-accounts") await page.clock.setFixedTime(now);
+      if (name === "settings-merging") await page.clock.setFixedTime(Date.now());
       await page.goto(f.origin + f.fill(path));
       await expect(page.locator("#content h1").first()).toHaveText(heading);
+      if (name === "settings-agent-accounts") {
+        await expect(page.getByRole("progressbar")).toHaveCount(3);
+        await expect(page.getByRole("button", { name: "Manage Pascal · Max" })).toBeVisible();
+      }
       if (name === "settings-merging") await expect(page.locator("#default-order")).toBeVisible();
       const fontsReady = await page.evaluate(async () => {
         const results = await Promise.all([
@@ -623,6 +662,30 @@ async function captureDesignScreens() {
       if (width === 1440) await expect(page.locator(".ds-sidebar")).toHaveCSS("width", "216px");
       await expect(page.locator(".ds-topbar")).toHaveCSS("height", "44px");
       await page.screenshot({ path: join(out, `${name}-${width}x900.png`) });
+      if (name === "settings-agent-accounts") {
+        await expect(page.locator(".meter").first()).toHaveCSS("height", "4px");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        await page.keyboard.press("j");
+        await expect(page.locator("#account-row-A1")).toBeFocused();
+        await page.keyboard.press("j");
+        await expect(page.locator("#account-row-A3")).toBeFocused();
+        await page.keyboard.press("k");
+        await expect(page.locator("#account-row-A1")).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(page.getByRole("button", { name: "Close Pascal · Max" })).toBeVisible();
+        await page.keyboard.press("n");
+        await expect(page.locator("#agent-account-add select[name=agent]")).toBeFocused();
+        await page.locator("[data-account-add-cancel]").click();
+        await page.keyboard.press("?");
+        const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+        await expect(help).toContainText("add account");
+        await page.keyboard.press("Escape");
+        await expect(help).toBeHidden();
+        if (width === 1440) {
+          await page.keyboard.press("/");
+          await expect(page.getByRole("searchbox", { name: "Search settings" })).toBeFocused();
+        }
+      }
     }
     await page.context().close();
   }
@@ -2252,9 +2315,7 @@ async function verifyDashboard() {
       );
       await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Agent accounts");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
-      await expect(reader.locator("#agent-account-settings button")).toHaveCount(
-        canManage ? 10 : 0,
-      );
+      await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
       expect(last!.y + last!.height).toBeLessThanOrEqual(900);
       await expect(reader.locator("#agent-account-settings")).toContainText(
@@ -2268,7 +2329,21 @@ async function verifyDashboard() {
           }),
         );
         const card = reader.locator('[data-account-id="A2"]');
+        const status = card.locator(".ds-status");
+        const signedOutColumn = (await status.boundingBox())!.x;
+        const extraUsage = reader.locator('[data-account-id="A1"] .ds-status');
+        await expect(extraUsage).toHaveText("On extra usage");
+        const usageStatus = (await extraUsage.boundingBox())!;
+        expect(usageStatus.x).toBe(signedOutColumn);
+        expect(usageStatus.height).toBe(28);
+        const manage = card.locator("[data-account-manage]");
+        const actionColumn = (await manage.boundingBox())!;
         await card.getByRole("button", { name: "Manage Personal" }).click();
+        await expect(card.locator(".acct-detail")).toBeEmpty();
+        expect((await status.boundingBox())!.x).toBe(signedOutColumn);
+        expect((await manage.boundingBox())!.x + (await manage.boundingBox())!.width).toBeCloseTo(
+          actionColumn.x + actionColumn.width,
+        );
         await card.getByRole("button", { name: "Use an API key" }).click();
         await expect(card.getByPlaceholder("Anthropic API key")).toBeVisible();
         await card.getByPlaceholder("Anthropic API key").fill("sk-ant-api03-rejected");

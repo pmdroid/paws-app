@@ -19,6 +19,8 @@ const buttonVariants = cva(
       },
       size: {
         default: "min-h-control px-4 py-1.5",
+        compact:
+          "min-h-[var(--control)] whitespace-nowrap rounded-[var(--radius-s)] px-3 py-0 text-[length:var(--t-body)] leading-none",
         xs: "min-h-control gap-1.5 px-2.5 py-1",
         sm: "min-h-control px-3 py-1.5",
         lg: "min-h-control px-6 py-2",
