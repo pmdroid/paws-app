@@ -3,7 +3,9 @@ import { ExportResultCode, type ExportResult } from "@opentelemetry/core";
 import { InMemoryLogRecordExporter, type ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import { exportAlerts } from "../src/alerts";
 import {
+  deliveredAlertEventsSteps,
   exportedAlertsSteps,
+  pruneAlertEventsSteps,
   insertMetricMinutesSteps,
   pendingAlertEventsSteps,
   type Db,
@@ -16,7 +18,7 @@ import {
   type Telemetry,
   type TelemetrySettings,
 } from "../src/telemetry";
-import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const MINUTE = 60_000;
@@ -32,7 +34,6 @@ afterEach(async () => {
 async function store(): Promise<Db> {
   const opened = await tempStore();
   closers.push(opened.close);
-  await withoutForeignKeys(opened.db);
   return opened.db;
 }
 
@@ -78,7 +79,8 @@ function runnerErrors(db: Db, route: string, minute = NOW - MINUTE) {
 }
 
 const stored = (db: Db) => db.run((q) => exportedAlertsSteps(q));
-const queued = (db: Db) => db.run((q) => pendingAlertEventsSteps(q, 10));
+const queued = (db: Db, destination = "otlp") =>
+  db.run((q) => pendingAlertEventsSteps(q, destination, 10));
 
 test("a new alert raises once, stays quiet while unchanged and clears once when gone", async () => {
   const db = await store();
@@ -104,19 +106,24 @@ test("a restart with stored state emits nothing new", async () => {
   expect(after.sent()).toEqual([]);
 });
 
-test("export off records nothing, and turning it on raises every open alert", async () => {
+test("alerts raise and clear with their details while telemetry is off", async () => {
   const db = await store();
   await runnerErrors(db, "/v1/heartbeat");
-  await runnerErrors(db, "/v1/commands");
   const { handle, sent } = await telemetry(null);
   await exportAlerts(db, handle, NOW);
+  const detail = "/v1/heartbeat answered 30 4xx responses in the last 10 minutes.";
+  expect(await stored(db)).toMatchObject([{ key: HEARTBEAT, detail }]);
+  expect(await queued(db)).toMatchObject([{ event: "paws.alert.raised", detail }]);
+  await exportAlerts(db, handle, NOW + 20 * MINUTE);
+  expect(await queued(db)).toMatchObject([
+    { event: "paws.alert.raised", detail },
+    { event: "paws.alert.cleared", detail },
+  ]);
   expect(await stored(db)).toEqual([]);
-  await handle.apply(on(), null);
-  await exportAlerts(db, handle, NOW);
-  expect(sent()).toHaveLength(2);
+  expect(sent()).toEqual([]);
 });
 
-test("alerts below minSeverity are dropped, and sendCleared false still forgets a gone alert", async () => {
+test("OTLP acknowledges warnings below its severity floor and suppressed clears", async () => {
   const db = await store();
   await runnerErrors(db, "/v1/heartbeat");
   await seed(db, (q) =>
@@ -128,9 +135,14 @@ test("alerts below minSeverity are dropped, and sendCleared false still forgets 
   const { handle, sent } = await telemetry(on({ minSeverity: "critical", sendCleared: false }));
   await exportAlerts(db, handle, NOW);
   expect(sent()).toEqual([`paws.alert.raised ${HEARTBEAT} ERROR`]);
+  expect(await queued(db)).toEqual([]);
+  expect((await queued(db, "other")).map((event) => event.severity)).toEqual([
+    "critical",
+    "warning",
+  ]);
   await exportAlerts(db, handle, NOW + 20 * MINUTE);
   expect(sent()).toEqual([]);
-  expect(await stored(db)).toEqual([]);
+  expect(await queued(db)).toEqual([]);
 });
 
 test("a run emits at most 200 records and the next run sends the rest", async () => {
@@ -162,7 +174,7 @@ test("every start and end seen while delivery fails is kept and sent in order", 
   expect(sent()).toEqual([]);
 });
 
-test("accepted trade-off: a crash after sendAlerts() and before the sent events are removed resends each record once with the same paws.alert.event_id", async () => {
+test("accepted trade-off: a crash after sendAlerts() and before delivery is recorded resends each record once with the same paws.alert.event_id", async () => {
   const db = await store();
   await runnerErrors(db, "/v1/heartbeat");
   const { handle, sent } = await telemetry();
@@ -199,26 +211,28 @@ test("a full item-log queue neither drops nor falsely confirms alert records", a
   expect(await queued(db)).toEqual([]);
 });
 
-test("turning export off during an in-flight run doesn't restore the stored set", async () => {
+test("destinations acknowledge independently and pruning waits for every destination", async () => {
   const db = await store();
+  const { handle } = await telemetry();
   await runnerErrors(db, "/v1/heartbeat");
-  const { handle, sent } = await telemetry();
-  await saveTelemetrySettings(db, on(), NOW);
-  let calls = 0;
-  const racing: Db = {
-    ...db,
-    run: async (body) => {
-      if (++calls === 4) await saveTelemetrySettings(db, { ...on(), enabled: false }, NOW);
-      return db.run(body);
-    },
-  };
-  await exportAlerts(racing, handle, NOW);
-  expect(sent()).toEqual([]);
-  expect(await stored(db)).toEqual([]);
+  await exportAlerts(db, handle, NOW);
+  const [event] = await queued(db, "other");
+  expect(event?.key).toBe(HEARTBEAT);
   expect(await queued(db)).toEqual([]);
+  const prune = (before: number) =>
+    db.run((q) => pruneAlertEventsSteps(q, ["otlp", "other"], before));
+  await prune(NOW + 1);
+  expect(await queued(db, "other")).toEqual([event!]);
+  await db.run((q) => deliveredAlertEventsSteps(q, "other", [event!.id]));
+  expect(await queued(db, "other")).toEqual([]);
+  const week = 7 * 24 * 60 * MINUTE;
+  await exportAlerts(db, handle, NOW + week - 1);
+  expect(await queued(db, "new")).toContainEqual(event!);
+  await exportAlerts(db, handle, NOW + week + 1);
+  expect(await queued(db, "new")).toMatchObject([{ event: "paws.alert.cleared" }]);
 });
 
-test("turning export off and on between runs raises the open alerts again", async () => {
+test("toggling telemetry preserves open alerts and their delivery history", async () => {
   const db = await store();
   await runnerErrors(db, "/v1/heartbeat");
   const { handle, sent } = await telemetry();
@@ -228,5 +242,6 @@ test("turning export off and on between runs raises the open alerts again", asyn
   await saveTelemetrySettings(db, { ...on(), enabled: false }, NOW);
   await saveTelemetrySettings(db, on(), NOW);
   await exportAlerts(db, handle, NOW + MINUTE);
-  expect(sent()).toEqual([`paws.alert.raised ${HEARTBEAT} ERROR`]);
+  expect(sent()).toEqual([]);
+  expect(await queued(db, "other")).toHaveLength(1);
 });

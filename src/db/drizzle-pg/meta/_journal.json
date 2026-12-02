@@ -568,6 +568,13 @@
       "when": 1796215550522,
       "tag": "0080_infra_costs",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1796237240605,
+      "tag": "0081_alert_event_delivery",
+      "breakpoints": true
     }
   ]
 }
