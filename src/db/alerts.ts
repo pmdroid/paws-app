@@ -10,9 +10,11 @@ import {
   isNotNull,
   isNull,
   like,
+  lt,
   lte,
   max,
   min,
+  notExists,
   or,
   sql,
 } from "drizzle-orm";
@@ -290,6 +292,7 @@ export type ExportedAlertRow = {
   key: string;
   severity: string;
   title: string;
+  detail: string;
   since: number;
   count: number;
 };
@@ -304,48 +307,75 @@ export function* observeAlertsSteps(
     raised: readonly ExportedAlertRow[];
     gone: readonly string[];
     events: readonly (ExportedAlertRow & { eventId: string; event: string })[];
-    settings: { key: string; value: string | null };
+    now: number;
   },
 ) {
-  const { exportedAlert: e, alertEvent, setting } = q.t;
+  const { exportedAlert: e, alertEvent } = q.t;
   return yield* q.transaction(function* (tx) {
-    const current = yield* tx.one(
-      tx.orm
-        .select({ value: setting.value })
-        .from(setting)
-        .where(eq(setting.key, change.settings.key))
-        .for("update"),
-    );
-    if ((current?.value ?? null) !== change.settings.value) return false;
+    const changed = new Set<string>();
     if (change.gone.length > 0)
-      yield* tx.exec(tx.orm.delete(e).where(inArray(e.key, [...change.gone])));
+      for (const row of yield* tx.all(
+        tx.orm
+          .delete(e)
+          .where(inArray(e.key, [...change.gone]))
+          .returning(),
+      ))
+        changed.add(row.key);
     if (change.raised.length > 0)
-      yield* tx.exec(
+      for (const row of yield* tx.all(
         tx.orm
           .insert(e)
           .values([...change.raised])
-          .onConflictDoNothing(),
+          .onConflictDoNothing()
+          .returning(),
+      ))
+        changed.add(row.key);
+    const events = change.events.filter((row) => changed.has(row.key));
+    if (events.length > 0)
+      yield* tx.exec(
+        tx.orm.insert(alertEvent).values(events.map((row) => ({ ...row, observedAt: change.now }))),
       );
-    if (change.events.length > 0)
-      yield* tx.exec(tx.orm.insert(alertEvent).values([...change.events]));
-    return true;
   });
 }
 
-export function* pendingAlertEventsSteps(q: Q, limit: number) {
-  const { alertEvent } = q.t;
-  return yield* q.all(q.orm.select().from(alertEvent).orderBy(asc(alertEvent.id)).limit(limit));
+function alertDelivery(q: Q, destination: string) {
+  const { alertEvent, alertEventDelivery: d } = q.t;
+  return q.orm
+    .select({ id: d.eventRowId })
+    .from(d)
+    .where(and(eq(d.eventRowId, alertEvent.id), eq(d.destination, destination)));
 }
 
-export function* deliveredAlertEventsSteps(q: Q, ids: readonly number[]) {
+export function* pendingAlertEventsSteps(q: Q, destination: string, limit: number) {
   const { alertEvent } = q.t;
-  if (ids.length > 0)
-    yield* q.exec(q.orm.delete(alertEvent).where(inArray(alertEvent.id, [...ids])));
+  return yield* q.all(
+    q.orm
+      .select()
+      .from(alertEvent)
+      .where(notExists(alertDelivery(q, destination)))
+      .orderBy(asc(alertEvent.id))
+      .limit(limit),
+  );
 }
 
-export function* clearExportedAlertsSteps(q: Q) {
-  yield* q.exec(q.orm.delete(q.t.exportedAlert));
-  yield* q.exec(q.orm.delete(q.t.alertEvent));
+export function* deliveredAlertEventsSteps(q: Q, destination: string, ids: readonly number[]) {
+  if (ids.length > 0) {
+    const deliveredAt = Date.now();
+    yield* q.exec(
+      q.orm
+        .insert(q.t.alertEventDelivery)
+        .values(ids.map((eventRowId) => ({ eventRowId, destination, deliveredAt })))
+        .onConflictDoNothing(),
+    );
+  }
+}
+
+export function* pruneAlertEventsSteps(q: Q, destinations: readonly string[], before: number) {
+  const { alertEvent } = q.t;
+  const delivered = destinations.map((destination) => exists(alertDelivery(q, destination)));
+  yield* q.exec(
+    q.orm.delete(alertEvent).where(and(lt(alertEvent.observedAt, before), ...delivered)),
+  );
 }
 
 export type QuotaExhaustionFacts = {

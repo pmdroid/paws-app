@@ -1,0 +1,71 @@
+import { expect, test } from "bun:test";
+import type { Db } from "../db";
+import { ALERT_KINDS, alertKind, createDeployLagCheck, readAlerts } from "./index";
+
+test("the alert catalog covers every kind raised by readAlerts", async () => {
+  const minute = 60_000;
+  const now = Date.UTC(2026, 11, 2);
+  const recent = now - minute;
+  const since = now - 60 * minute;
+  const old = now - 5 * 60 * minute;
+  const at = recent;
+  const labels = {};
+  const failures = ["PAS-4", "PAS-5"].map((identifier) => ({
+    identifier,
+    base: "main",
+    at,
+    failedTests: [{ file: "example.test.ts", name: "example" }],
+  }));
+  const causes = ["PAS-6", "PAS-7"].map((itemId) => ({
+    itemId,
+    identifier: itemId,
+    at,
+    text: "same error",
+  }));
+  const front = { since, identifier: "C" };
+  const facts = [
+    [{ minute: recent, labels: { route: "/v1/heartbeat", status_class: "4xx" }, count: 30 }],
+    [
+      { name: "github.rate_remaining", gauge: 1, minute: recent, labels },
+      { name: "github.rate_limit", gauge: 100, minute: recent, labels },
+    ],
+    {
+      jobs: [{ itemId: "a", status: "failed", attempts: 5, lastError: "failed", at }],
+      testTimeouts: [at, at, at],
+      deadOutbox: [{ id: 1, op: "plan", error: "failed", at }],
+      queuedNow: false,
+      lastQueuedAt: null,
+      freeSlots: 2,
+    },
+    { depth: 1, oldestAt: since },
+    [{ blocker: "A", blocked: "B", state: "cancelled", endedAt: since, heldSince: since }],
+    {
+      accounts: [{ agent: "codex", accountId: "ac", resetsAt: null, since }],
+      paused: [],
+      queued: [],
+    },
+    { waiting: [{ ...front, hold: null }], lastMergeAt: null, mainFailedChecks: null },
+    [{ behind: 5, runnerId: "r", runnerName: "runner", pinned: 1, front }],
+    [{ repository: "paws/app", since }],
+    failures,
+    causes,
+    [{ agent: "codex", model: "test", message: "failed", since: recent, count: 3 }],
+    [], // Later test passes
+    [], // Merged paths
+    [{ version: "git:abcdef" }], // Revision availability
+    [{ version: "git:abcdef" }], // Running refs
+    [{ id: "r", name: "runner", version: "1.0.0" }],
+  ];
+  const db = { run: async () => facts.shift() } as Db;
+  const source = {
+    name: "paws/app",
+    defaultBranch: async () => "main",
+    missing: async () => ({ count: 1, committedAt: [old] }),
+    contains: async () => false,
+    latestRelease: async () => ({ version: "2.0.0", publishedAt: old }),
+  };
+  const deployLag = createDeployLagCheck(db, source, () => now);
+  const alerts = await readAlerts(db, now, deployLag);
+  expect(facts).toEqual([]);
+  expect(alerts.map(({ id }) => alertKind(id)).sort()).toEqual(ALERT_KINDS.map(({ id }) => id));
+});
