@@ -172,8 +172,9 @@ def configure():
         configure_user_namespaces()
     try:
         installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-packages.path"])
-    finally:
-        restore()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Warning: Could not enable paws-runner-packages.path: {error}", file=sys.stderr)
+    restore()
     installer.clear_pending_configure(applying)
     journal.end("stop-to-start")
     # Agent versions sent from the Runners page install through this path unit (install.py agent-requests).

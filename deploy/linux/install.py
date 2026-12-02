@@ -1717,7 +1717,7 @@ def install_requested_packages(names, stamp):
     apt = os.access("/usr/bin/apt-get", os.X_OK)
     index_checked = False
     index_error = None
-    statuses = {}
+    statuses = []
     for name in dict.fromkeys(names):
         version = None
         error = None
@@ -1734,9 +1734,10 @@ def install_requested_packages(names, stamp):
                         index_error = refresh_package_index(stamp)
                     error = index_error
                     if error is None:
+                        exact_name = "^" + name.replace(".", "[.]").replace("+", "[+]") + "$"
                         result = package_command([
                             "/usr/bin/apt-get", "install", "-y", "--no-install-recommends",
-                            "--no-remove", "-o", "DPkg::Lock::Timeout=120", "--", f"?exact-name({name})",
+                            "--no-remove", "-o", "DPkg::Lock::Timeout=120", "--", exact_name,
                         ])
                         version = installed_package(name)
                         if version is None:
@@ -1745,11 +1746,11 @@ def install_requested_packages(names, stamp):
                 error = "package command timed out"
             except OSError:
                 error = "could not run package command"
-        statuses[name] = {
+        statuses.append({
             "name": name[:100], "state": "installed" if version is not None else "failed",
             "version": version, "error": error,
-        }
-    return [statuses[name] for name in names]
+        })
+    return statuses
 
 
 def process_package_requests(requests=PACKAGE_REQUESTS, status_path=PACKAGE_STATUS, stamp=PACKAGE_INDEX_STAMP):

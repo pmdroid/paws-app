@@ -1528,6 +1528,8 @@ class DockerAccess(unittest.TestCase):
         installer = deb.installer
         def command(arguments):
             order.append(("systemctl", *arguments[1:]))
+            if arguments[-1] == "paws-runner-packages.path":
+                raise ValueError("systemctl failed")
             return b""
         def configure_docker_access(choice):
             order.append(("docker", choice))
@@ -1553,9 +1555,12 @@ class DockerAccess(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             for patch in patches:
                 stack.enter_context(patch)
-            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            warnings = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             deb.configure()
+        self.assertIn("Could not enable paws-runner-packages.path", warnings.getvalue())
+        self.assertEqual(json.loads(output.getvalue())["pruned"], {"removed": []})
+        self.assertFalse(state.exists())
         self.assertEqual(order[0][1], "list-units")
         self.assertEqual(order[1:8], [("prepare_agents",), ("install",), ("finish_agents",), ("docker", "grant"), ("linger",), ("systemctl", "enable", "--now", "--", "paws-runner-packages.path"), ("systemctl", "start", "--", "paws-runner.service")])
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "maybe"}), mock.patch.object(installer.release, "verify_release", lambda arguments, root: self.fail("configured with an invalid choice")):
@@ -2199,7 +2204,9 @@ class RunnerPackages(unittest.TestCase):
         self.assertEqual(command, "/usr/bin/apt-get")
         self.apt_calls.append(arguments)
         if arguments[0] == "install":
-            name = arguments[-1].removeprefix("?exact-name(").removesuffix(")")
+            selector = arguments[-1]
+            self.assertTrue(selector.startswith("^") and selector.endswith("$"))
+            name = selector[1:-1].replace("[.]", ".").replace("[+]", "+")
             if name == "unavailable":
                 return SimpleNamespace(returncode=100)
             self.installed[name] = "2.0"
@@ -2212,19 +2219,19 @@ class RunnerPackages(unittest.TestCase):
                 self.installer.process_package_requests(self.requests, self.status, self.stamp)
             return json.loads(self.status.read_text())
 
-        self.assertEqual(reconcile(["git", "libc6-dev", "--remove", "unavailable"]), [
+        self.assertEqual(reconcile(["git", "libc6-dev", "--remove", "unavailable", "libc6-dev"]), [
             {"name": "git", "state": "installed", "version": "1.0", "error": None},
             {"name": "libc6-dev", "state": "installed", "version": "2.0", "error": None},
             {"name": "--remove", "state": "failed", "version": None, "error": "invalid package name"},
             {"name": "unavailable", "state": "failed", "version": None, "error": "apt-get install failed (exit 100)"},
         ])
         self.assertEqual([args[-1] for args in self.apt_calls], [
-            "update", "?exact-name(libc6-dev)", "?exact-name(unavailable)",
+            "update", "^libc6-dev$", "^unavailable$",
         ])
         self.assertIn("--no-remove", self.apt_calls[1])
         self.assertIn("--no-install-recommends", self.apt_calls[1])
-        reconcile(["git", "libcurl4-openssl-dev"])
-        self.assertEqual(self.apt_calls[-1][-1], "?exact-name(libcurl4-openssl-dev)")
+        reconcile(["git", "libc++1.0"])
+        self.assertEqual(self.apt_calls[-1][-1], "^libc[+][+]1[.]0$")
         self.assertEqual(sum(args[-1] == "update" for args in self.apt_calls), 1)
         self.assertIn("libc6-dev", self.installed)
         self.assertEqual(reconcile([]), [])

@@ -24,7 +24,6 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const empty = z.strictObject({});
 const WORK_BODY_LIMIT = 73_728;
-const HEARTBEAT_BODY_LIMIT = 262_144;
 const heartbeat = RunnerHostStatusSchema.extend({
   upgradingTo: RunnerReleaseVersionSchema.optional(),
   filesystems: RunnerFilesystemsSchema.optional(),
@@ -79,7 +78,7 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
           conversationConcurrency,
           packages: _,
           ...host
-        } = heartbeat.parse(await readBoundedJson(request, HEARTBEAT_BODY_LIMIT));
+        } = heartbeat.parse(await readBoundedJson(request, WORK_BODY_LIMIT));
         return jsonResponse(
           await work.heartbeat(
             runnerId,
