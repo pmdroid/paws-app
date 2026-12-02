@@ -36,7 +36,6 @@ import {
   heldLine,
   waitReason,
   skillVersionLabel,
-  statePill,
   utcClock,
 } from "./format";
 import { routeHref, routeResource, type Route } from "./route";
@@ -67,12 +66,11 @@ import { renderPushOutages } from "./push-outage";
 import {
   compactIssueAge,
   hoursLabel,
-  itemAge,
   itemAgeLine,
   mergedTimesSection,
   stateTimeBar,
 } from "./state-times";
-import { doingLabel, doingTimeLine, issueTimeLine, itemTimingDetail } from "./doing";
+import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { journey, journeyStepper } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
