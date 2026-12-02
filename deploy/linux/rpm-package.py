@@ -199,8 +199,8 @@ def build(arguments):
             "_source_filedigest_algorithm": "8",
         }
         command = ["rpmbuild", "-bb", "--quiet", "--target", architecture]
-        for name, value in defines.items():
-            command += ["--define", f"{name} {value}"]
+        for macro, value in defines.items():
+            command += ["--define", f"{macro} {value}"]
         subprocess.run([*command, str(specification)], check=True, stdout=subprocess.DEVNULL)
     destination = output / f"{name}-{version}-1.{architecture}.rpm"
     with destination.open("rb") as completed:
