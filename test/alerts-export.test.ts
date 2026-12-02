@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ExportResultCode, type ExportResult } from "@opentelemetry/core";
 import { InMemoryLogRecordExporter, type ReadableLogRecord } from "@opentelemetry/sdk-logs";
-import { exportAlerts } from "../src/alerts";
+import { exportAlerts, readAlerts } from "../src/alerts";
 import {
   deliveredAlertEventsSteps,
   exportedAlertsSteps,
@@ -93,6 +93,21 @@ test("a new alert raises once, stays quiet while unchanged and clears once when 
   await exportAlerts(db, handle, NOW + 20 * MINUTE);
   expect(sent()).toEqual([`paws.alert.cleared ${HEARTBEAT} ERROR`]);
   expect(await stored(db)).toEqual([]);
+});
+
+test("muted alerts stay visible and are marked delivered without sending to OTLP", async () => {
+  const db = await store();
+  const { handle, sent } = await telemetry();
+  await runnerErrors(db, "/v1/heartbeat");
+
+  await exportAlerts(db, handle, NOW, ["runner_http_4xx"]);
+
+  expect(sent()).toEqual([]);
+  expect(await queued(db)).toEqual([]);
+  expect((await queued(db, "slack")).map(({ event, key }) => ({ event, key }))).toEqual([
+    { event: "paws.alert.raised", key: HEARTBEAT },
+  ]);
+  expect((await readAlerts(db, NOW)).map(({ id }) => id)).toContain(HEARTBEAT);
 });
 
 test("a restart with stored state emits nothing new", async () => {

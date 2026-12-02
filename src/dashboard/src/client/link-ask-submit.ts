@@ -1,8 +1,9 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import {
-  bypassLabel,
+  linkAskMessage,
   linkAskPending,
+  setBypassMode,
   setBypassReason,
   setBypassSelection,
   setLinkAskDraft,
@@ -23,35 +24,27 @@ export function rememberLinkAskDraft(target: EventTarget | null): void {
   const id = form?.dataset["linkAsk"];
   if (!form || !id) return;
   if (target instanceof HTMLInputElement) {
-    if (target.type === "checkbox") updateBypassButton(form, id);
+    if (target.name === "bypass-mode" && target.checked) setBypassMode(id, target.value);
+    if (target.name === "check" && target.type === "checkbox") updateBypassSelection(form, id);
     return;
   }
   const checkId = target.dataset["check"];
-  if (checkId) setBypassReason(id, checkId, target.value);
+  if (checkId !== undefined || (form.dataset["bypass"] !== undefined && target.name === "reason"))
+    setBypassReason(id, checkId ?? "", target.value);
   else setLinkAskDraft(id, target.value);
 }
 
-/** The checks ticked in a bypass card, each with the reason typed for it. */
-function chosenBypasses(form: HTMLFormElement): { checkId: string; reason: string }[] {
-  return [...form.querySelectorAll<HTMLInputElement>('input[name="check"]:checked')].map((box) => ({
-    checkId: box.value,
-    reason:
-      [...form.querySelectorAll<HTMLTextAreaElement>('textarea[name="reason"]')]
-        .find((field) => field.dataset["check"] === box.value)
-        ?.value.trim() ?? "",
-  }));
+function chosenChecks(form: HTMLFormElement): string[] {
+  return [
+    ...form.querySelectorAll<HTMLInputElement>('input[name="check"]:is(:checked, [type="hidden"])'),
+  ].map((check) => check.value);
 }
 
-function updateBypassButton(form: HTMLFormElement, questionId: string): void {
-  const chosen = chosenBypasses(form);
-  setBypassSelection(
-    questionId,
-    chosen.map((entry) => entry.checkId),
-  );
-  const button = form.querySelector<HTMLButtonElement>("[data-bypass-submit]");
-  if (!button) return;
-  button.textContent = bypassLabel(chosen.length, form.dataset["bypass"] ?? "");
-  button.disabled = chosen.length === 0 || linkAskPending(questionId);
+function updateBypassSelection(form: HTMLFormElement, questionId: string): void {
+  const chosen = chosenChecks(form);
+  setBypassSelection(questionId, chosen);
+  const button = form.querySelector<HTMLButtonElement>('button[value="approve"]');
+  if (button) button.disabled = chosen.length === 0 || linkAskPending(questionId);
 }
 
 export function linkAskBody(input: {
@@ -99,17 +92,19 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
   }
   const bypassing =
     (form.dataset["bypass"] !== undefined || rule !== undefined) && decision === "approve";
+  const reason =
+    form.querySelector<HTMLTextAreaElement>('textarea[name="reason"]')?.value.trim() ?? "";
   const bypasses =
     rule !== undefined
       ? [{ checkId: rule, reason: ruleReason }]
       : bypassing
-        ? chosenBypasses(form)
+        ? chosenChecks(form).map((checkId) => ({ checkId, reason }))
         : [];
   if (bypassing && (bypasses.length === 0 || bypasses.some((entry) => entry.reason === ""))) {
     const message =
       bypasses.length === 0
         ? "Select a failed check to bypass."
-        : "Write why each selected check may be bypassed.";
+        : "Write why the selected checks may be bypassed.";
     setLinkAskStatus(questionId, message, false);
     if (status) status.textContent = message;
     return true;
@@ -142,6 +137,7 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
         false,
       );
     }
+    if (status) status.textContent = linkAskMessage(questionId);
     await reload();
   })();
   return true;
@@ -157,7 +153,9 @@ export function stopFromLinkAsk(event: MouseEvent, reload: () => Promise<void>):
   const questionId = form?.dataset["linkAsk"];
   if (!button || !itemId || !questionId) return false;
   if (linkAskPending(questionId)) return true;
+  const status = form?.querySelector("[role=status]");
   setLinkAskStatus(questionId, "Stopping…", true);
+  if (status) status.textContent = "Stopping…";
   void (async () => {
     try {
       const response = await fetch("/api/execution-controls", {
@@ -181,6 +179,7 @@ export function stopFromLinkAsk(event: MouseEvent, reload: () => Promise<void>):
         false,
       );
     }
+    if (status) status.textContent = linkAskMessage(questionId);
     await reload();
   })();
   return true;

@@ -131,40 +131,84 @@ function reviewRounds(rounds: StatusReviewRounds): string {
   return `<h3>Rounds</h3><ol class="review-rounds">${list}</ol>${open ? `<h3>Still open</h3><ul class="review-open">${open}</ul>` : ""}<p class="muted"><b>Rethink the approach</b> restarts the agent with these findings and your note. <b>Keep going</b> allows ${esc(more)}. <b>Stop</b> ends the work; the branch keeps it.</p>`;
 }
 
-/** "Bypass 2 checks for 7f65200 and re-verify". */
-export function bypassLabel(count: number, head: string): string {
-  return `Bypass ${count} ${count === 1 ? "check" : "checks"} for ${head.slice(0, 7)} and re-verify`;
+const BYPASS_MODES = [
+  ["approve", "Bypass", "Bypass and re-verify"],
+  ["changes", "Send guidance", "Send guidance"],
+  ["stop", "Stop", "Confirm stop"],
+] as const;
+const bypassModes = new Map<string, string>();
+
+export function setBypassMode(questionId: string, mode: string): void {
+  bypassModes.set(questionId, mode);
 }
 
 const STATE_LABELS: Record<string, string> = {
-  failed: "Failed",
-  exhausted: "Out of attempts",
-  independence: "Needs another model",
+  failed: "failed",
+  exhausted: "ran out of attempts",
+  independence: "needs another model",
 };
 
-/**
- * "Closeout needs your help": each failed check with its state, attempt and
- * finding, a checkbox and a required reason; bypass the selected checks for
- * this head and re-verify, send guidance instead, or stop.
- */
+function bypassLog(id: string, check: StatusBypassAsk["checks"][number]): string {
+  if (!check.finding.trim()) return "";
+  const lines = check.finding.trimEnd().split("\n");
+  return `<div class="decision-log"><pre class="decision-log-tail">${esc(lines.slice(-3).join("\n"))}</pre><details id="bypass-log-${esc(id)}-${esc(check.id)}"><summary ><span class="decision-show-log">Show full log</span><span class="decision-hide-log">Hide full log</span></summary><pre>${esc(check.finding)}</pre></details></div>`;
+}
+
 function bypassCard(question: StatusQuestion, bypass: StatusBypassAsk): string {
   const ask = question.linkAsk!;
   const id = question.id;
   const busy = pending.has(id) ? ' disabled=""' : "";
-  const head = ask.head.slice(0, 7);
+  const head = `<span class="mono">${esc(ask.head.slice(0, 7))}</span>`;
+  const mode = bypassModes.get(id) ?? "approve";
+  const single = bypass.checks.length === 1 ? bypass.checks[0] : undefined;
   const chosen = selectedChecks(id, bypass);
-  const checks = bypass.checks
-    .map((check) => {
-      const field = `${id}:${check.id}`;
-      const attempt = check.attempt === null ? "" : `attempt ${check.attempt}`;
-      const meta = [attempt, check.kind].filter(Boolean).join(" · ");
-      return `<div class="bypass-check"><label><input type="checkbox" name="check" value="${esc(check.id)}"${chosen.has(check.id) ? ' checked=""' : ""}${busy}> <b>${esc(check.id)}</b> <span class="tag failed">${esc(STATE_LABELS[check.state] ?? check.state)}</span>${meta ? ` <span class="mono muted">${esc(meta)}</span>` : ""}</label>${check.finding ? `<div class="bypass-finding">${esc(check.finding)}</div>` : ""}<label class="field"><span>Why bypass ${esc(check.id)}?</span><span class="muted">Required when selected. Saved with your name in Audit history and in the pull request body.</span><textarea id="bypass-reason-${esc(id)}-${esc(check.id)}" name="reason" data-check="${esc(check.id)}" rows="2" maxlength="10000">${esc(drafts.get(field) ?? "")}</textarea></label></div>`;
-    })
-    .join("");
+  const title = single
+    ? `<span class="mono">${esc(single.id)}</span> ${esc(STATE_LABELS[single.state] ?? single.state)}${single.attempt === null ? "" : ` · attempt ${single.attempt}`}`
+    : `${bypass.checks.length} failed checks`;
+  const logs = single
+    ? bypassLog(id, single)
+    : bypass.checks
+        .map(
+          (check) =>
+            `<div><h3><span class="mono">${esc(check.id)}</span> ${esc(STATE_LABELS[check.state] ?? check.state)}${check.attempt === null ? "" : ` · attempt ${check.attempt}`}</h3>${bypassLog(id, check)}</div>`,
+        )
+        .join("");
   const passed = bypass.passed.length
-    ? `<p class="row wrap"><span class="tag passed">Passed</span> <span>${esc(bypass.passed.join(", "))}</span></p>`
+    ? `<p class="decision-meta" title="${esc(bypass.passed.join(", "))}">${bypass.passed.length} other ${bypass.passed.length === 1 ? "check" : "checks"} passed</p>`
     : "";
-  return `<section id="closeout" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">Closeout needs your help</h2></div>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}<form class="link-ask-form" data-link-ask="${esc(id)}" data-bypass="${esc(ask.head)}">${checks}${passed}<label class="field"><span>Guidance for the agent instead</span><textarea name="note" rows="2" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><p class="muted">${LINK_ASK_ANSWERERS} A reply in Linear never bypasses a check.</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve" data-bypass-submit=""${busy || (chosen.size === 0 ? ' disabled=""' : "")}>${esc(bypassLabel(chosen.size, ask.head))}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send guidance instead</button><details><summary class="btn">Stop</summary><p>Stop this item and keep its branch?</p><button class="btn" type="button" data-link-ask-stop="${esc(question.itemId)}"${busy}>Confirm stop</button></details></div><p class="muted">The bypass covers commit <span class="mono">${esc(head)}</span> and policy <span class="mono">${esc(shortDigest(bypass.policyDigest))}</span> only. A new commit runs every check again.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
+  const picker = BYPASS_MODES.map(
+    ([value, label]) =>
+      `<label class="decision-chip"><input type="radio" name="bypass-mode" value="${value}"${mode === value ? ' checked=""' : ""}${busy}><span>${label}</span></label>`,
+  ).join("");
+  const checks = single
+    ? `<input type="hidden" name="check" value="${esc(single.id)}">`
+    : `<fieldset class="decision-picker"><legend class="sr-only">Checks to bypass</legend>${bypass.checks
+        .map(
+          (check) =>
+            `<label class="decision-chip"><input type="checkbox" name="check" value="${esc(check.id)}"${chosen.has(check.id) ? ' checked=""' : ""}${busy}><span class="mono">${esc(check.id)}</span></label>`,
+        )
+        .join("")}</fieldset>`;
+  const help = `${LINK_ASK_ANSWERERS} ${LINEAR_REPLY.bypass}`;
+  const reasonLabel = single ? `Why bypass ${esc(single.id)}?` : "Why bypass the selected checks?";
+  const panels = BYPASS_MODES.map(([value, , button]) => {
+    const field =
+      value === "approve"
+        ? `${checks}<label class="decision-field"><span>${reasonLabel}</span><textarea id="bypass-reason-${esc(id)}" name="reason" rows="3" maxlength="10000" aria-required="true" placeholder="Required. Saved with your name in Audit history and the pull request body.">${esc(bypassReason(id, ""))}</textarea></label>`
+        : value === "changes"
+          ? `<label class="decision-field"><span>Guidance for the agent</span><textarea id="bypass-guidance-${esc(id)}" name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label>`
+          : `<p>Stop this item and keep its branch?</p>`;
+    const scope =
+      value === "approve"
+        ? ` The bypass covers commit ${head} and policy <span class="mono">${esc(shortDigest(bypass.policyDigest))}</span> only. A new commit runs every check again.`
+        : "";
+    const action =
+      value === "stop"
+        ? `type="button" data-link-ask-stop="${esc(question.itemId)}"`
+        : `type="submit" name="decision" value="${value}"`;
+    const disabled = value === "approve" && chosen.size === 0 ? ' disabled=""' : busy;
+    return `<div class="decision-panel" data-mode="${value}">${field}<p class="decision-meta">${help}${scope}</p><button class="btn primary decision-submit" ${action}${disabled}>${button}</button></div>`;
+  }).join("");
+  return `<section id="closeout" class="issue-line-section closeout-decision" aria-labelledby="link-ask-${esc(id)}"><h2 id="link-ask-${esc(id)}">Closeout decision <span class="decision-meta">${title} · ${head}</span></h2>${logs}${passed}<form id="bypass-${esc(id)}" class="decision-form" data-link-ask="${esc(id)}" data-bypass="${esc(ask.head)}"><fieldset class="decision-picker"><legend class="sr-only">Closeout action</legend>${picker}</fieldset>${panels}<p class="decision-meta" role="status">${esc(messages.get(id) ?? "")}</p></form></section>`;
 }
 
 /** "Approve 7f65200". */
@@ -239,6 +283,7 @@ export function setLinkAskDraft(questionId: string, note: string | null): void {
   if (note === null) {
     drafts.delete(questionId);
     selections.delete(questionId);
+    bypassModes.delete(questionId);
     for (const key of [...drafts.keys()]) if (key.startsWith(`${questionId}:`)) drafts.delete(key);
   } else drafts.set(questionId, note);
 }

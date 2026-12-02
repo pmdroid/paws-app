@@ -2,6 +2,7 @@ import {
   changeRepositoryVmSettingSteps,
   insertIssueVmGrantSteps,
   listItemHolds,
+  listIssueVmOversizeSteps,
   recordRunnerHostStatusSteps,
   saveVmHostSteps,
 } from "../../src/db";
@@ -97,7 +98,21 @@ export default {
         }),
       );
     await queue("default");
+    repo.files.set(REPOSITORY, "version: 1\nvm:\n  resources: {cpus: 24, memory_gb: 32}\n");
     await pass();
+    const [oversize] = await db.run((q) => listIssueVmOversizeSteps(q, workspace.id));
+    const hold = (await listItemHolds(db)).find((entry) => entry.itemId === "default");
+    proof.expect(
+      "an oversized request stays queued and is recorded without allocating a VM",
+      (await spec("default")) === undefined &&
+        oversize?.vcpus === 24 &&
+        hold?.blockers[0]?.includes("larger than any available issue VM") === true,
+      { oversize, hold },
+    );
+    repo.files.set(REPOSITORY, "version: 2\n");
+    await pass();
+    const remaining = await db.run((q) => listIssueVmOversizeSteps(q, workspace.id));
+    proof.expect("a fitting request clears the record", remaining.length === 0, remaining);
     const defaultSize = await spec("default");
     proof.expect(
       "an invalid config gives 4 vCPU and 8 GB",
@@ -138,7 +153,7 @@ export default {
     await configure(null, null);
     await queue("held");
     await pass();
-    const reason = (await listItemHolds(db)).find((hold) => hold.itemId === "held")?.blockers[0];
+    const reason = (await listItemHolds(db)).find((entry) => entry.itemId === "held")?.blockers[0];
     proof.expect(
       "an over-cap request is held without allocating a VM",
       (await spec("held")) === undefined &&

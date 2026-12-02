@@ -77,6 +77,7 @@ const MODULES = [
   "runtimes",
   "runner-mise",
   "agent-catalog",
+  "agent-updates",
   "provisioning",
   "member-vm",
   "issue-vm",
@@ -189,6 +190,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "alerts",
   ],
   settings: [
+    "alerts",
     "agent-catalog",
     "runner-placement",
     "repository-config",
@@ -236,6 +238,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "closeout-spec",
   ],
   "agent-catalog": ["journal", "db"],
+  "agent-updates": ["agent-catalog", "core", "db", "settings"],
   host: ["journal", "core", "db", "host-operation"],
   loop: [
     "repository-config",

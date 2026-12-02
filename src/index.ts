@@ -377,7 +377,12 @@ import {
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
 import { startServer } from "./server";
-import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
+import {
+  activeAgentFleet,
+  activeRunnerReadiness,
+  linearWebhookSecret,
+  readAlertSettings,
+} from "./settings";
 import {
   createRetroDispatcher,
   createRetroPreviewHttp,
@@ -417,6 +422,7 @@ import {
 import { itemReviews } from "./dashboard";
 import { createSkillResolver, createSkillUpdates, SKILL_UPDATE_INTERVAL } from "./skills";
 import { createAgentCatalog, createNpmRegistry } from "./agent-catalog";
+import { AGENT_UPDATES_JOB, AGENT_UPDATES_TICK_MS, createAgentUpdates } from "./agent-updates";
 import {
   loadPublicTls,
   loadRunnerTls,
@@ -854,8 +860,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
-  if (options?.refreshAgentCatalog) {
-    const agentCatalog = createAgentCatalog({ store, registry: createNpmRegistry() });
+  const agentCatalog = options?.refreshAgentCatalog
+    ? createAgentCatalog({ store, registry: createNpmRegistry() })
+    : null;
+  if (agentCatalog) {
     // Hourly checks keep the daily read on schedule across sleep and restarts.
     periodic.push({
       queue: "agent.catalog.refresh",
@@ -2802,7 +2810,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: TRACES_EXPORT_EVERY_MS,
         now: Date.now(),
       });
-      created.jobs.register(ALERTS_EXPORT_JOB, () => exportAlerts(store, telemetry));
+      created.jobs.register(ALERTS_EXPORT_JOB, async () => {
+        const { muted } = await readAlertSettings(store);
+        await exportAlerts(store, telemetry, Date.now(), muted);
+      });
       await enqueueJobOnce(store, {
         queue: ALERTS_EXPORT_JOB,
         jobKey: ALERTS_EXPORT_JOB,
@@ -2885,6 +2896,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
+      if (agentCatalog) {
+        const agentUpdates = createAgentUpdates({ store, catalog: agentCatalog, journal });
+        created.jobs.register(AGENT_UPDATES_JOB, (_job, context) =>
+          agentUpdates.tick(AbortSignal.any([context.signal, abort.signal])),
+        );
+        await enqueueJobOnce(store, {
+          queue: AGENT_UPDATES_JOB,
+          jobKey: AGENT_UPDATES_JOB,
+          recurringEveryMs: AGENT_UPDATES_TICK_MS,
+          now: Date.now(),
+        });
+      }
       created.jobs.register(STORAGE_CLEANUP_JOB, () => storageCleanup.tick());
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));

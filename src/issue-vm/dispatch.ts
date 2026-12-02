@@ -1,5 +1,8 @@
 import {
+  deleteIssueVmOversizeSteps,
   errorText,
+  listIssueVmOversizeSteps,
+  upsertIssueVmOversizeSteps,
   latestItemIssueVmSteps,
   liveHostIssueVmsSteps,
   liveIssueVmItemsSteps,
@@ -17,7 +20,14 @@ import {
 import { journal } from "../journal";
 import { vmHostFits } from "../vm-hosts";
 import type { RepositoryVm } from "../repository-config";
-import { DEFAULT_ISSUE_VM, resolveIssueVm } from "./resources";
+import {
+  boatIssueVmFits,
+  DEFAULT_ISSUE_VM,
+  IssueVmTooLargeError,
+  largestBoatSize,
+  largestIssueVmSize,
+  resolveIssueVm,
+} from "./resources";
 import type { IssueVmAdmission } from "./admission";
 import { issueVmSpendLimitSteps } from "./spend";
 import {
@@ -37,7 +47,6 @@ export const ISSUE_VM_SWEEP_EVERY_MS = 15_000;
 const AWAKE_ITEM_STATES = ["running", "verifying", "recovering"];
 const KEEP_ITEM_STATES = [...AWAKE_ITEM_STATES, "queued"];
 const LIVE = ["creating", "awake", "asleep", "unknown"];
-const CLOUD_PROVIDERS = ["boat", "instabox"] as const;
 
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
@@ -68,11 +77,16 @@ function refusalLine(refusal: Exclude<IssueVmAdmission, { ok: true }>): string {
   return `Waiting for an issue VM: ${whose} already has ${refusal.inUse} of ${refusal.limit}`;
 }
 
+function sameSize(a: Omit<IssueVmSpec, "packages">, b: IssueVmSpec) {
+  return a.vcpus === b.vcpus && a.memoryGb === b.memoryGb && a.diskGb === b.diskGb;
+}
+
 function* chosenProviderSteps(
   q: Q,
   input: IssueVmDispatchInput,
   spec: IssueVmSpec,
   latest: IssueVm | null,
+  repository?: string,
 ): Steps<{ provider: IssueVmProvider; hostRunnerId: string | null } | { wait: string } | null> {
   if (
     latest !== null &&
@@ -80,24 +94,68 @@ function* chosenProviderSteps(
     (LIVE.includes(latest.state) || (latest.state === "failed" && latest.deletedAt === null))
   )
     return { provider: latest.provider, hostRunnerId: null };
-  let hostWait: string | null = null;
+  const configuredHosts = input.providers.includes("host")
+    ? yield* workspaceVmHostsSteps(q, input.workspaceId)
+    : [];
+  const fittingHosts = configuredHosts.filter((machine) =>
+    vmHostFits(machine, machine.host, spec, []),
+  );
+  const prices = input.providers.some((provider) => provider === "boat" || provider === "instabox")
+    ? (yield* issueVmSpendLimitSteps(q, input.workspaceId)).prices
+    : null;
+  const boat = input.providers.includes("boat") && prices?.boat != null;
+  const instabox = input.providers.includes("instabox") && prices?.instabox != null;
+  const boatFits = boat && boatIssueVmFits(spec);
+  const { workspaceId, now } = input;
+  if (repository !== undefined && (boatFits || fittingHosts.length > 0))
+    yield* deleteIssueVmOversizeSteps(q, workspaceId, repository);
   if (
-    input.providers.includes("host") &&
-    (yield* workspaceVmHostsSteps(q, input.workspaceId)).length > 0
+    repository !== undefined &&
+    !boatFits &&
+    fittingHosts.length === 0 &&
+    !instabox &&
+    configuredHosts.every((host) => host.cpuCount !== null && host.memoryTotalBytes !== null) &&
+    (boat || configuredHosts.length > 0)
   ) {
-    const hosts = yield* workspaceVmHostsSteps(q, input.workspaceId, input.now);
-    const hostRunnerId = hosts.length === 0 ? null : yield* freeVmHostSteps(q, hosts, spec);
+    const sizes = configuredHosts.map(({ cpuCount, memoryTotalBytes, host }) => {
+      const cpu = Math.min(32, Math.max(0, cpuCount! - host.reserveVcpus));
+      const memory = Math.floor(memoryTotalBytes! / 1024 ** 3 - host.reserveMemoryGb);
+      return [cpu, Math.min(128, Math.max(0, memory)), 500] as const;
+    });
+    const largest = largestIssueVmSize(boat ? [...sizes, largestBoatSize] : sizes);
+    const row = { ...spec, workspaceId, repository, largest, since: now };
+    yield* upsertIssueVmOversizeSteps(q, row);
+    return { wait: new IssueVmTooLargeError(spec, largest).message };
+  }
+  let hostWait: string | null = null;
+  if (configuredHosts.length > 0) {
+    const online = yield* workspaceVmHostsSteps(q, input.workspaceId, input.now);
+    const candidates = online.filter(
+      (host) =>
+        repository === undefined || fittingHosts.some((fit) => fit.runnerId === host.runnerId),
+    );
+    const hostRunnerId = yield* freeVmHostSteps(q, candidates, spec);
     if (hostRunnerId !== null) return { provider: "host", hostRunnerId };
     hostWait =
-      hosts.length === 0
+      candidates.length === 0
         ? "Waiting for a VM host to come online"
         : "Waiting for a free slot on a VM host";
   }
-  const cloud = CLOUD_PROVIDERS.filter((provider) => input.providers.includes(provider));
-  if (cloud.length > 0) {
-    const { prices } = yield* issueVmSpendLimitSteps(q, input.workspaceId);
-    const provider = cloud.find((name) => prices[name] !== null);
-    if (provider !== undefined) return { provider, hostRunnerId: null };
+  if (boat && (repository === undefined || boatFits))
+    return { provider: "boat", hostRunnerId: null };
+  if (instabox) {
+    const [held] =
+      repository === undefined ? [] : yield* listIssueVmOversizeSteps(q, workspaceId, repository);
+    if (held && sameSize(held, spec))
+      return { wait: new IssueVmTooLargeError(spec, held.largest).message };
+    if (
+      fittingHosts.length === 0 ||
+      latest?.provider !== "instabox" ||
+      latest.state !== "deleted" ||
+      !latest.failure?.includes("is larger than any available issue VM") ||
+      !sameSize(latest.spec ?? DEFAULT_ISSUE_VM, spec)
+    )
+      return { provider: "instabox", hostRunnerId: null };
   }
   return hostWait === null ? null : { wait: hostWait };
 }
@@ -120,7 +178,7 @@ export function* issueVmPlacementSteps(
       const resolved = resolveIssueVm(file, setting);
       if (resolved.wait !== undefined) return { wait: resolved.wait };
       spec = resolved.spec;
-      chosen = yield* chosenProviderSteps(q, input, spec, latest);
+      chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
     }
   }
   if (chosen === null || "wait" in chosen) return chosen;

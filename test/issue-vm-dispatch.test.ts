@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  bindWorkItemRepository,
+  getWorkItemSteps,
   issueVmsInUseSteps,
   listItemHolds,
+  listIssueVmOversizeSteps,
   saveIssueVmSpendSettingsSteps,
   schedulerRunnerSlotsSteps,
   setIssueVmRunnerSteps,
@@ -57,7 +60,7 @@ async function world() {
   return db;
 }
 
-function vmHost(db: Db) {
+function vmHost(db: Db, cpuCount = 16) {
   const size = { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30, reserveVcpus: 4, reserveMemoryGb: 8 };
   return seed(
     db,
@@ -65,7 +68,7 @@ function vmHost(db: Db) {
     (q) =>
       q.orm
         .insert(q.t.runnerHostStatus)
-        .values({ runnerId: "host", cpuCount: 16, memoryTotalBytes: 64 * GIB, reportedAt: 0 }),
+        .values({ runnerId: "host", cpuCount, memoryTotalBytes: 64 * GIB, reportedAt: 0 }),
     (q) =>
       q.orm
         .insert(q.t.vmHost)
@@ -73,7 +76,12 @@ function vmHost(db: Db) {
   );
 }
 
-const tick = (db: Db, drivers: IssueVmDrivers) =>
+const repository = (cpus: number, memory_gb: number, disk_gb?: number) => ({
+  name: "acme/web",
+  read: () => ({ resources: { cpus, memory_gb, disk_gb }, packages: [] }),
+});
+
+const tick = (db: Db, drivers: IssueVmDrivers, request?: ReturnType<typeof repository>) =>
   workspaceDispatchPg(db, {
     now: Date.now(),
     issueVm: (q: Q, itemId: string) =>
@@ -81,6 +89,7 @@ const tick = (db: Db, drivers: IssueVmDrivers) =>
         workspaceId: "ws",
         memberUserId: "owner",
         itemId,
+        repository: request,
         providers: Object.keys(drivers) as (keyof IssueVmDrivers)[],
         now: Date.now(),
       }),
@@ -399,4 +408,101 @@ test("an awake issue VM that never enrolled a runner is failed after the create 
     state: "failed",
     failure: "The VM did not enroll a runner before its deadline",
   });
+});
+
+const oversize = (db: Db) => db.run((q) => listIssueVmOversizeSteps(q, "ws"));
+
+test.each([false, true])(
+  "boat holds oversize and admits a reduced request (host enabled: %s)",
+  async (host) => {
+    const db = await world();
+    await member(db);
+    await spendSettings(db, { boatHourlyUsd: 1 });
+    if (host) await vmHost(db);
+    const boat = createFakeIssueVmDriver();
+    const drivers = host ? { boat, host: createFakeIssueVmDriver() } : { boat };
+    const [cpus, memory] = host ? ([20, 40] as const) : ([32, 64] as const);
+    await tick(db, drivers, repository(cpus, memory, 25));
+    const [blocked] = await listItemHolds(db);
+    expect(blocked?.blockers[0]).toContain("largest: 16/32/251");
+    expect(await vms(db)).toEqual([]);
+    const rows = await oversize(db);
+    expect(rows[0]).toMatchObject({ repository: "acme/web", vcpus: cpus, diskGb: 25 });
+    await tick(db, drivers, repository(cpus, memory, 26));
+    expect(await oversize(db)).toEqual([{ ...rows[0]!, diskGb: 26 }]);
+    await tick(db, drivers, repository(16, 32));
+    await createIssueVmSweep(db, { drivers })();
+    expect(await vms(db)).toEqual([expect.objectContaining({ provider: "boat", state: "awake" })]);
+    expect(await oversize(db)).toEqual([]);
+  },
+);
+
+test("an empty host's fit separates oversize from a full host", async () => {
+  const db = await world();
+  await vmHost(db);
+  const drivers = { host: createFakeIssueVmDriver() };
+  await tick(db, drivers, repository(24, 32));
+  expect(await oversize(db)).toHaveLength(1);
+  expect(await vms(db)).toEqual([]);
+  await seed(db, (q) => q.orm.update(q.t.vmHost).set({ slotCap: 1 }));
+  await db.run((q) =>
+    recordIssueVmSteps(q, {
+      workspaceId: "ws",
+      itemId: "PAS-8",
+      memberUserId: "owner",
+      provider: "host",
+      hostRunnerId: "host",
+      now: Date.now(),
+    }),
+  );
+  await tick(db, drivers, repository(8, 16));
+  expect(await listItemHolds(db)).toEqual(hold("Waiting for a free slot on a VM host"));
+  await tick(db, drivers, repository(24, 32));
+  await spendSettings(db, { instaboxHourlyUsd: 1 });
+  await tick(db, { ...drivers, instabox: createFakeIssueVmDriver() }, repository(8, 16));
+  expect((await vms(db)).find((vm) => vm.itemId === "PAS-1")?.provider).toBe("instabox");
+  expect(await oversize(db)).toEqual([]);
+});
+
+test("InstaBox holds after a plan refusal and a smaller disk-aware request clears the record", async () => {
+  const db = await world();
+  await member(db);
+  await bindWorkItemRepository(db, "PAS-1", {
+    owner: "acme",
+    repo: "web",
+    remoteUrl: "https://github.com/acme/web.git",
+  });
+  await spendSettings(db, { instaboxHourlyUsd: 1 });
+  const instaBox = createFakeInstaBox({
+    plan: {
+      sizes: [
+        { vcpus: 4, memMiB: 8192, persistentDiskGiB: 50 },
+        { vcpus: 8, memMiB: 16384, persistentDiskGiB: 100 },
+      ],
+    },
+  });
+  const drivers = createIssueVmDrivers(db, undefined, { ...cloud(), instaBox });
+  const sweep = createIssueVmSweep(db, { drivers });
+  await tick(db, drivers, repository(16, 32));
+  await sweep();
+  expect(await tick(db, drivers, repository(16, 32))).toEqual([]);
+  expect(await listItemHolds(db)).toEqual(hold(expect.stringContaining("largest: 8/16/100")));
+  expect(await vms(db)).toEqual([expect.objectContaining({ state: "deleted" })]);
+  expect(await oversize(db)).toEqual([expect.objectContaining({ vcpus: 16, memoryGb: 32 })]);
+  expect((await db.run((q) => getWorkItemSteps(q, "PAS-1")))?.state).toBe("queued");
+  expect(instaBox.machines.size).toBe(0);
+  await vmHost(db, 32);
+  await seed(db, (q) =>
+    q.orm.update(q.t.runner).set({ status: "paused" }).where(eq(q.t.runner.id, "host")),
+  );
+  await tick(db, drivers, repository(16, 32));
+  expect(await oversize(db)).toEqual([]);
+  expect(await listItemHolds(db)).toEqual(hold("Waiting for a VM host to come online"));
+  expect(await vms(db)).toHaveLength(1);
+  await tick(db, drivers, repository(4, 8, 80));
+  await sweep();
+  expect([...instaBox.machines.values()]).toEqual([
+    expect.objectContaining({ size: { cpu: 8, memoryGb: 16, diskGb: 80 } }),
+  ]);
+  expect(await oversize(db)).toEqual([]);
 });

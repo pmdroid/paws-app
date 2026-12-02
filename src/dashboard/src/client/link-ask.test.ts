@@ -1,6 +1,5 @@
 import { openedView, fullStatusFixture, pageData, type FullStatus } from "../../test/fixtures";
 import { expect, test } from "bun:test";
-import { bypassLabel } from "./link-ask";
 import { render, type RenderModel } from "./render";
 
 function withLinkAsk(): FullStatus {
@@ -76,36 +75,40 @@ function withBypass() {
   return snapshot;
 }
 
-test("the bypass card lists each failed check with its finding, a checkbox and a reason", () => {
+test("the bypass card replaces the blocking banner and preselects a single failed check", () => {
   const html = render(
     model({ snapshot: withBypass(), route: { view: "issues", id: "ENG-103" } }),
   ).content;
-  expect(html).toContain("Closeout needs your help");
+  expect(html).toContain("Closeout decision");
+  expect(html).not.toContain('class="issue-blocking"');
+  expect(html).not.toContain("Closeout needs your help");
+  expect(html).not.toContain("A decision is waiting below.");
   expect(html).toContain('id="closeout"');
   expect(html).toContain('data-bypass="7f65200aa1"');
-  expect(html).toContain('name="check" value="independent-review" checked=""');
-  expect(html).toContain("attempt 1 · review");
+  expect(html).toContain('type="hidden" name="check" value="independent-review"');
+  expect(html).toContain("failed · attempt 1");
   expect(html).toContain("The required live smoke runs remain incomplete.");
-  expect(html).toContain('name="reason" data-check="independent-review"');
-  expect(html).toContain("Saved with your name in Audit history and in the pull request body.");
-  expect(html).toContain("Bypass 1 check for 7f65200 and re-verify");
-  expect(html).toContain("Send guidance instead");
+  expect(html).toContain("Show full log");
+  expect(html).toContain("Why bypass independent-review?");
+  expect(html).toContain("Saved with your name in Audit history and the pull request body.");
+  expect(html).toContain("Bypass and re-verify");
+  expect(html).toContain("Guidance for the agent");
   expect(html).toContain('data-link-ask-stop="ENG-103"');
-  expect(html).toContain("install, lint, test");
+  expect(html).toContain('title="install, lint, test">3 other checks passed');
   expect(html).toContain("sha256:0eadf4c</span> only. A new commit runs every check again.");
-  expect(html).toContain("A reply in Linear never bypasses a check.");
+  expect(html).toContain("A reply in Linear only sends the agent guidance.");
 });
 
-test("with several failed checks none starts selected and the bypass button waits", () => {
+test("several failed checks start unselected and share one reason", () => {
   const snapshot = withBypass();
   const bypass = snapshot.questions[0]!.linkAsk!.bypass!;
   bypass.checks.push({ id: "test", kind: "command", state: "exhausted", attempt: 3, finding: "" });
   const html = render(model({ snapshot, route: { view: "issues", id: "ENG-103" } })).content;
-  expect(html).not.toContain('checked=""');
-  expect(html).toContain('data-bypass-submit="" disabled=""');
-  expect(html).toContain("Bypass 0 checks for 7f65200 and re-verify");
-  expect(html).toContain("Out of attempts");
-  expect(bypassLabel(2, "7f65200aa1")).toBe("Bypass 2 checks for 7f65200 and re-verify");
+  expect(html).toContain("2 failed checks");
+  expect(html).toContain('name="check" value="test">');
+  expect(html).toContain('name="check" value="independent-review">');
+  expect(html).toContain('value="approve" disabled="">Bypass and re-verify');
+  expect(html.match(/<textarea[^>]*name="reason"/g)).toHaveLength(1);
 });
 
 function withRounds() {

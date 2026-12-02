@@ -220,7 +220,7 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
         input.size.cpu === undefined && input.size.memoryGb === undefined
           ? input.size
           : smallestIssueVmSize(
-              plan.sizes.map((s) => [s.vcpus, s.memMiB / 1024]),
+              plan.sizes.map((s) => [s.vcpus, s.memMiB / 1024, s.persistentDiskGiB]),
               {
                 vcpus: input.size.cpu ?? 0,
                 memoryGb: input.size.memoryGb ?? 0,

@@ -295,6 +295,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...[
     "agents",
     "agent-updates",
+    "alerts",
     "brief",
     "brief/preview",
     "findings",

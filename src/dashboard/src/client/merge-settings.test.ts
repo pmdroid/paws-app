@@ -146,7 +146,9 @@ describe("Settings → Merging", () => {
       saved: false,
     });
     expect(html).toContain('<h2 class="ds-settings-section">High-risk paths</h2>');
-    expect(html).toContain("Paws always treats .agents/** and .paws/** as high-risk.");
+    expect(html).toContain(
+      "Paws always treats .agents/**, .paws/** and .rulecheck/** as high-risk.",
+    );
     expect(html).toContain('<h3 class="mono">acme/platform</h3>');
     expect(html).toMatch(
       /<textarea id="risk-0" name="risk-0"[^>]*>src\/auth\/\*\*\n\.github\/workflows\/\*\*<\/textarea>/,

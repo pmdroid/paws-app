@@ -18,6 +18,19 @@ mkdirSync(directory, { recursive: true });
 const snapshot = fullStatusFixture();
 snapshot.source = "live";
 const template = snapshot.items.find((item) => item.id === "ENG-103")!;
+template.title = "Closeout docs-site check";
+snapshot.verdicts.push({
+  ...snapshot.verdicts[0]!,
+  itemId: template.id,
+  decision: "blocked",
+  attempt: 3,
+  headSha: "f582072aa1",
+  failingCheck: "docs-site-check",
+  summary: "docs-site-check failed.",
+  sealed: false,
+  checks: [],
+  links: [],
+});
 const question = snapshot.questions[0]!;
 const add = (id: string, title: string) =>
   snapshot.items.push({ ...template, id, title, runId: null, links: [] });
@@ -55,9 +68,9 @@ const questions = [
     "Q-50",
     "ENG-103",
     "bypass",
-    "7f65200aa1",
-    "Closeout needs your decision on 7f65200.",
-    "Closeout stopped on 7f65200: 1 check failed (independent-review). Bypass a failed check for this commit with a reason, send the agent guidance, or stop.",
+    "f582072aa1",
+    "Closeout needs your decision on f582072.",
+    "Closeout stopped on f582072: 1 check failed (docs-site-check). Bypass a failed check for this commit with a reason, send the agent guidance, or stop.",
     "closeout",
   ),
   linkAsk(
@@ -92,15 +105,24 @@ questions[0]!.linkAsk = {
   ...questions[0]!.linkAsk,
   bypass: {
     policyDigest: "sha256:0eadf4c9d1e2f3",
-    passed: ["install", "lint", "format", "typecheck", "test", "build-dashboard", "links"],
+    passed: [
+      "install",
+      "lint",
+      "format",
+      "typecheck",
+      "test",
+      "build-dashboard",
+      "links",
+      "independent-review",
+    ],
     checks: [
       {
-        id: "independent-review",
-        kind: "review",
+        id: "docs-site-check",
+        kind: "command",
         state: "failed",
-        attempt: 1,
+        attempt: 3,
         finding:
-          "docs/smoke-test.md: Recorded runs\nThe required live smoke runs remain incomplete. The fake-based rehearsal cannot verify Linear rendering, GitHub webhook delivery or live merge behaviour.",
+          "bun run docs:build\nBuilding documentation…\nError: docs site build failed\nerror TS2307: Cannot find module './missing' or its corresponding type declarations.\nerror: script docs:build exited with code 1",
       },
     ],
   },
@@ -157,7 +179,7 @@ const errors: string[] = [];
 try {
   for (const scheme of ["light", "dark"] as const)
     for (const width of [1440, 390]) {
-      const page = await browser.newPage({ viewport: { width, height: 1000 } });
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/`);
@@ -173,24 +195,79 @@ try {
       await page.getByRole("link", { name: /^Review bypass/ }).click();
       await expect(page).toHaveURL(/\/dashboard\/issues\/ENG-103#closeout$/);
       const card = page.locator("#closeout");
-      await expect(card.getByRole("heading", { name: "Closeout needs your help" })).toBeVisible();
-      await expect(card.getByRole("checkbox", { name: /independent-review/ })).toBeChecked();
-      await card
-        .getByLabel("Why bypass independent-review?")
-        .fill("The live smoke run cannot run from a runner and moved to PAS-744.");
       await expect(
-        card.getByRole("button", { name: "Bypass 1 check for 7f65200 and re-verify" }),
-      ).toBeEnabled();
-      await expect(card.getByRole("button", { name: "Send guidance instead" })).toBeVisible();
-      await expect(card.getByText("Stop", { exact: true })).toBeVisible();
+        card.getByRole("heading", { name: /Closeout decision docs-site-check failed/ }),
+      ).toBeVisible();
+      await expect(page.locator(".issue-blocking")).toHaveCount(0);
+      await expect(card.getByRole("checkbox")).toHaveCount(0);
+      await expect(card.getByText("8 other checks passed")).toBeVisible();
+      await expect(card.getByText("Building documentation…")).toBeHidden();
+      await expect(card.getByText(/TS2307/).filter({ visible: true })).toHaveCount(1);
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.screenshot({ path: join(directory, `closeout-decision-${scheme}-${width}.png`) });
+      await card.getByText("Show full log", { exact: true }).click();
+      await expect(card.getByText("Building documentation…")).toBeVisible();
+      await card.getByText("Hide full log", { exact: true }).click();
+
+      const posts: { path: string; body: unknown }[] = [];
+      await page.route(/\/api\/(link-asks|execution-controls)$/, async (route) => {
+        posts.push({
+          path: new URL(route.request().url()).pathname,
+          body: route.request().postDataJSON(),
+        });
+        await route.fulfill({ json: {} });
+      });
+      const reason = card.getByRole("textbox", { name: "Why bypass docs-site-check?" });
+      const bypass = card.getByRole("button", { name: "Bypass and re-verify" });
+      await expect(card.getByRole("textbox")).toHaveCount(1);
+      await expect(card.getByRole("button")).toHaveCount(1);
+      await bypass.click();
+      await expect(card.getByRole("status")).toHaveText(
+        "Write why the selected checks may be bypassed.",
+      );
+      expect(posts).toHaveLength(0);
+      await reason.fill("The docs fix is tracked separately.");
+      await card.getByRole("radio", { name: "Send guidance" }).check();
+      await expect(card.getByRole("textbox")).toHaveCount(1);
+      await expect(card.getByRole("button")).toHaveCount(1);
+      await card
+        .getByRole("textbox", { name: "Guidance for the agent" })
+        .fill("Fix the missing module.");
+      await card.getByRole("radio", { name: "Bypass" }).check();
+      await expect(reason).toHaveValue("The docs fix is tracked separately.");
+      await bypass.click();
+      await expect(card.getByRole("status")).toHaveText("Decision sent.");
+      expect(posts[0]).toEqual({
+        path: "/api/link-asks",
+        body: {
+          questionId: "Q-50",
+          decision: "approve",
+          note: "",
+          bypasses: [{ checkId: "docs-site-check", reason: "The docs fix is tracked separately." }],
+        },
+      });
+      await card.getByRole("radio", { name: "Send guidance" }).check();
+      await card.getByRole("textbox").fill("Fix the missing module.");
+      await card.getByRole("button", { name: "Send guidance" }).click();
+      await expect(card.getByRole("status")).toHaveText("Decision sent.");
+      expect(posts[1]).toEqual({
+        path: "/api/link-asks",
+        body: { questionId: "Q-50", decision: "changes", note: "Fix the missing module." },
+      });
+      await card.getByRole("radio", { name: "Stop" }).check();
+      await expect(card.getByRole("textbox")).toHaveCount(0);
+      await expect(card.getByRole("button")).toHaveCount(1);
+      await expect(card.getByText("Stop this item and keep its branch?")).toBeVisible();
+      expect(posts).toHaveLength(2);
+      await card.getByRole("button", { name: "Confirm stop" }).click();
+      await expect(card.getByRole("status")).toHaveText("Item stopped.");
+      expect(posts[2]).toEqual({
+        path: "/api/execution-controls",
+        body: { itemId: "ENG-103", action: "stop" },
+      });
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
         .toBe(true);
-      await page.evaluate(() => scrollTo(0, 0));
-      await page.screenshot({
-        path: join(directory, `closeout-help-${scheme}-${width}.png`),
-        fullPage: true,
-      });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/`);
       await page.getByRole("link", { name: /^Review risk/ }).click();
       await expect(page).toHaveURL(/\/dashboard\/issues\/ENG-106#risk$/);
