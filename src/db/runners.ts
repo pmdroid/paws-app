@@ -8,6 +8,7 @@ import {
   exists,
   getTableColumns,
   gt,
+  gte,
   inArray,
   isNull,
   lte,
@@ -1249,6 +1250,21 @@ export function* runnerExecutionHistorySteps(q: Q, runnerId: string, from: numbe
       .where(and(eq(u.runnerId, runnerId), gt(u.endedAt, from), lte(u.endedAt, to))),
   );
   return rows.map((row) => ({ startedAt: row.startedAt, endedAt: row.endedAt as number }));
+}
+
+export function* recentReviewerExecutionSteps(q: Q, itemId: string, since: number) {
+  const { runnerExecutionUsage: u } = q.t;
+  return yield* q.one(
+    q.orm
+      .select({
+        agent: u.agent,
+        model: sql<string | null>`coalesce(${u.resolvedModel}, ${u.model})`,
+      })
+      .from(u)
+      .where(and(eq(u.itemId, itemId), eq(u.role, "reviewer"), gte(u.startedAt, since)))
+      .orderBy(desc(u.startedAt), usageNewest(q))
+      .limit(1),
+  );
 }
 
 /** The runner and resolved model of an item's latest successful implementer turn. */

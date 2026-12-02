@@ -56,7 +56,12 @@ import {
   planEditHandoff,
   planOptions,
 } from "./plan-proposal";
-import { RETRY_CLOSEOUT, retriesCloseout, rewrittenRestart } from "./closeout-recovery";
+import {
+  RETRY_CLOSEOUT,
+  RETRY_REVIEW,
+  retriesCloseout,
+  rewrittenRestart,
+} from "./closeout-recovery";
 import { retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
 import { answerRunnerRepositorySteps } from "./runner-repository";
@@ -199,7 +204,26 @@ export function questionEffects(
     );
     if (recovery === undefined) return;
     if (retriesCloseout(question)) {
-      yield* retryCloseoutSteps(q, question, { now: input.now });
+      yield* retryCloseoutSteps(q, question, {
+        now: input.now,
+        ...(question.reason === "reviewer_fault" ? { answer: RETRY_REVIEW } : {}),
+      });
+      return;
+    }
+    if (question.reason === "reviewer_fault" && question.answer?.trim().toLowerCase() === "stop") {
+      yield* consumeTurn(q, question);
+      const item = yield* getWorkItemSteps(q, question.itemId);
+      if (item?.state === "awaiting_input")
+        yield* failWorkItemSteps(
+          q,
+          item,
+          "review",
+          "Stopped after repeated reviewer failures.",
+          input.now,
+          {
+            stoppedByAnswer: true,
+          },
+        );
       return;
     }
     const restartFrom = rewrittenRestart(recovery.summary, question.answer);

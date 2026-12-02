@@ -17,6 +17,8 @@ import {
   bindWorkItemRepositorySteps,
   listRepositoryCandidates,
   reviewerFaultHolds,
+  recordReviewerFaultSteps,
+  recentReviewerExecutionSteps,
   getWorkItemRepositoryAnswerSteps,
   getWorkItemRepositoryChoiceSteps,
   listRepositoryCandidatesSteps,
@@ -1114,7 +1116,10 @@ export class Orchestrator {
   private readonly turnWaiters = new Map<string, Set<number>>();
   /** Why the current job dropped the item's Closeout result while the item stays in `verifying`. */
   private readonly verifyingStops = new Map<string, string>();
-  private readonly reviewerFaults = new Map<string, string>();
+  private readonly reviewerFaults = new Map<
+    string,
+    { message: string; since: number; base: string; head: string }
+  >();
   private readonly reviewerStarts = new Map<string, number>();
   private readonly authRetries = new Map<string, number[]>();
   private readonly runtimeLists = createRuntimeLists(
@@ -4954,6 +4959,7 @@ export class Orchestrator {
     let decide = options.decide ?? false;
     for (let pass = 0; ; pass++) {
       const before = (await this.store.run((q) => getWorkItemSteps(q, item.id))) ?? item;
+      const since = this.now();
       const result = await this.verifyCandidate(
         item,
         worktree,
@@ -5029,7 +5035,12 @@ export class Orchestrator {
         continue;
       }
       if (verdict.result?.reviewerFault && after.state === "verifying") {
-        this.reviewerFaults.set(item.id, verdict.result.reviewerFault);
+        this.reviewerFaults.set(item.id, {
+          message: verdict.result.reviewerFault,
+          since,
+          base,
+          head,
+        });
         return;
       }
       if (await this.cancelVisualReview(after))
@@ -6492,6 +6503,7 @@ export class Orchestrator {
     item: WorkItemRecord,
     result: GateResult | undefined,
     summary: string,
+    reviewerFault?: { base: string; head: string },
   ): Promise<void> {
     if ((await this.closeoutStopped(item.id)) !== null) return;
     await this.assertJobCurrent(item.id);
@@ -6587,8 +6599,8 @@ export class Orchestrator {
     const context = {
       itemId: item.id,
       taskId: itemPathId(item),
-      base: result?.base ?? item.checkpoint?.baseSha ?? "",
-      head: result?.head ?? item.checkpoint?.wipCommit ?? "",
+      base: reviewerFault?.base ?? result?.base ?? item.checkpoint?.baseSha ?? "",
+      head: reviewerFault?.head ?? result?.head ?? item.checkpoint?.wipCommit ?? "",
       policyDigest: result?.decision?.policy.digest ?? "",
       failedChecks:
         result?.decision?.items
@@ -6642,8 +6654,9 @@ export class Orchestrator {
         ...(check.attempt === undefined ? {} : { attempt: check.attempt }),
         message: check.message,
       })),
-      reason:
-        rules.length > 0
+      reason: reviewerFault
+        ? "reviewer_fault"
+        : rules.length > 0
           ? "rule_approval"
           : exhausted || rounds >= limit
             ? "budget_spent"
@@ -11341,10 +11354,16 @@ export class Orchestrator {
     this.reviewerFaults.delete(itemId);
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (item?.state !== "verifying" || !(await context.isCurrent())) return;
-    const reason = note ?? reviewerFault ?? "the job ended without a Closeout result";
+    const reason = note ?? reviewerFault?.message ?? "the job ended without a Closeout result";
     this.options.journal?.(
       `job ${job.id} ${job.queue} left item ${item.id} (${item.linearIdentifier ?? "-"}) in verifying: ${reason}`,
     );
+    const failedReview = reviewerFault && (await this.failedReviewer(item, reviewerFault.since));
+    if (failedReview && reviewerFault) {
+      await this.store.run((q) =>
+        recordReviewerFaultSteps(q, job, { ...failedReview, message: reviewerFault.message }),
+      );
+    }
     const sessionId = this.activitySession(item);
     const moving =
       this.shuttingDown ||
@@ -11354,15 +11373,12 @@ export class Orchestrator {
       (await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId))).length > 0 ||
       (await this.store.run((q) => hasOpenItemJobSteps(q, JOB_KIND.reverify, item.id, job.id)));
     if (moving) return;
-    const head = item.checkpoint?.wipCommit ?? "";
+    const head = reviewerFault?.head ?? item.checkpoint?.wipCommit ?? "";
     const prior = closeoutFaults(job.payload);
-    const seen = [...(prior?.head === head ? prior.reasons : []), reason];
-    const reasons =
-      reviewerFault === undefined ? seen : seen.slice(-CLOSEOUT_FAULT_DELAYS_MS.length);
+    const reasons = [...(prior?.head === head ? prior.reasons : []), reason];
     const delayMs = CLOSEOUT_FAULT_DELAYS_MS[reasons.length - 1];
     if (delayMs !== undefined && head !== "" && item.checkpoint?.phase === "verifying") {
-      const reviewer =
-        reviewerFault === undefined ? null : await this.reviewerHold(item, reviewerFault);
+      const reviewer = reviewerFault && (await this.reviewerHold(item, reviewerFault.message));
       await deferWorkItem(this.store, item, {
         retry: reasons.length,
         delayMs,
@@ -11380,6 +11396,15 @@ export class Orchestrator {
       });
       return;
     }
+    if (failedReview && reviewerFault) {
+      await this.askCloseoutHelp(
+        item,
+        undefined,
+        `The reviewer ${failedReview.agent} ${failedReview.model} failed: ${reviewerFault.message}\n\nChange the reviewer in Settings › Agents, then retry.`,
+        reviewerFault,
+      );
+      return;
+    }
     const faults =
       reasons.length > 1
         ? `\nCloseout stopped without a result ${reasons.length} times on this head:\n${reasons.map((entry) => `- ${entry}`).join("\n")}`
@@ -11389,6 +11414,15 @@ export class Orchestrator {
       undefined,
       `Closeout: blocked\nVerification stopped without moving the task on: ${reason}.${faults}`,
     );
+  }
+
+  private async failedReviewer(item: WorkItemRecord, since: number) {
+    const execution = await this.store.run((q) => recentReviewerExecutionSteps(q, item.id, since));
+    const { reviewer } = await this.profileSnapshot(item.currentRunId ?? "");
+    return {
+      agent: execution?.agent ?? reviewer.agent,
+      model: execution?.model ?? reviewer.model ?? "agent default",
+    };
   }
 
   private async reviewerHold(
@@ -11414,7 +11448,7 @@ export class Orchestrator {
     const names = held.map((entry) => entry.linearIdentifier ?? entry.id).join(", ");
     return {
       key,
-      alert: `The reviewer ${reviewer.agent} ${reviewer.model ?? "agent default"} can't run its review (${fault}). Closeout holds ${names} and retries every 15 min at most. Change the reviewer in Settings to re-verify them now.`,
+      alert: `The reviewer ${reviewer.agent} ${reviewer.model ?? "agent default"} can't run its review (${fault}). Closeout will retry ${names} on its backoff schedule. Change the reviewer in Settings › Agents to retry sooner.`,
     };
   }
 
