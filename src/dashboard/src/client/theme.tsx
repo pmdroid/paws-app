@@ -9,7 +9,7 @@ import parse, {
   type HTMLReactParserOptions,
 } from "html-react-parser";
 import { buttonVariants } from "./ui/button";
-import { FilterField } from "./ui/design";
+import { FilterField, GridRow, StatusGlyph } from "./ui/design";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Textarea } from "./ui/textarea";
@@ -263,6 +263,19 @@ function replace(node: DOMNode): ReactElement | undefined {
   const children = () => domToReact(node.children as DOMNode[], options);
   const styled = (className: string) =>
     createElement(name, { ...props, className: cn(attribs.class, className) }, children());
+  if ("data-issue-glyph" in attribs)
+    return (
+      <StatusGlyph
+        state={attribs["data-issue-glyph"] as Parameters<typeof StatusGlyph>[0]["state"]}
+        glyphOnly={!("data-label" in attribs)}
+      />
+    );
+  if (has("issue-line"))
+    return (
+      <GridRow className={attribs.class} role={attribs.role}>
+        {children()}
+      </GridRow>
+    );
   if (name === "svg")
     return createElement(
       "svg",

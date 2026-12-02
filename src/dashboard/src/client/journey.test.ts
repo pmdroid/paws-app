@@ -111,10 +111,10 @@ describe("issue journey", () => {
     ]);
     const value = journey(subject, undefined, undefined);
     const html = journeyStepper(value, { queue: 2, timeline: subject.timeline ?? [] });
-    expect(html).toContain('<li class="run-step done">✓ Working · 2 turns · 1 fix</li>');
-    expect(html).toContain('<li class="run-step done">✓ Closeout · 2 rounds</li>');
-    expect(html).toContain('<li class="run-step now" aria-current="step">Merge queue · #2</li>');
-    expect(html).toContain('<li class="run-step wait">Merged</li>');
+    expect(html).toContain("2 turns · 1 fix");
+    expect(html).toContain("2 rounds");
+    expect(html).toMatch(/aria-current="step"[^]*?Merge queue[^]*?position 2/);
+    expect(html).toMatch(/class="run-step wait"[^]*?Merged/);
   });
 });
 
@@ -155,7 +155,7 @@ describe("issue page sections", () => {
       closeout: emptyCloseoutView(),
       ...pageData(snapshot, { view: "issues", id: "ENG-100" }),
     }).content;
-    const rules = html.slice(html.indexOf('class="issue-fold closeout-overview'));
+    const rules = html.slice(html.indexOf('id="issue-closeout"'));
     expect(rules).toContain('aria-expanded="true"');
     expect(rules).toContain("api-contract");
   });

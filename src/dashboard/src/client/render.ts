@@ -1,4 +1,5 @@
 import { SETTINGS_PAGES, renderSettingsPage, shownSettingsPage } from "./settings-pages";
+import { ITEM_STATES } from "../contract";
 import type {
   EvidenceListResponse,
   EvidenceMetadataResponse,
@@ -6,6 +7,7 @@ import type {
   OverviewIssue,
   OverviewResponse,
   IssueDetailResponse,
+  ItemState,
   IssueListItem,
   IssueListResponse,
   StatusItem,
@@ -21,6 +23,7 @@ import type {
 } from "../contract";
 import {
   ago,
+  durationLabel,
   clock,
   clock24,
   esc,
@@ -39,6 +42,8 @@ import {
 import { routeHref, routeResource, type Route } from "./route";
 import { itemLabel, parseEngineUrl } from "./format";
 import {
+  attemptsOf,
+  roundAttempt,
   emptyCloseoutView,
   renderCloseoutChecks,
   sectionOpen,
@@ -46,9 +51,9 @@ import {
   type CloseoutView,
 } from "./closeout";
 import { renderRuleResults } from "./rules";
-import { closeoutOverview, closeoutPill } from "./closeout-section";
+import { closeoutOverview } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
-import { resultsSection } from "./results";
+import { issueCi, resultsSection } from "./results";
 import { reviewFindingsSection } from "./review-findings";
 import {
   evidenceSlot,
@@ -68,6 +73,7 @@ import { journey, journeyStepper } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
+import { detailLine, detailGlyph, timeInState } from "./issue-detail";
 import { riskCard } from "./risk";
 import { renderQuestions } from "./questions";
 import { dashboardPath } from "../../../dashboard-links";
@@ -582,7 +588,6 @@ function issuePage(
       : engine === null
         ? transcriptPath
         : new URL(transcriptPath, engine).href;
-  const blocked = snapshot.blocks;
   const now = journey(item, run, verdict);
   const time = issueTimeLine(item, Date.parse(snapshot.generatedAt));
   const asked = snapshot.questions.filter(
@@ -591,40 +596,64 @@ function issuePage(
       (run === undefined || question.runId === null || inRun(run, question.runId)) &&
       !item.visualReviews?.some((review) => review.questionId === question.id),
   );
-  return `${pageHeading("issues")}<article class="run-page issue-page">
-    <nav class="crumbs" aria-label="Breadcrumb"><a href="${routeHref({ view: "issues", id: null })}">Issues</a><span>/</span><span class="lin-id">${esc(item.id)}</span></nav>
-    <header class="issue-heading flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-      <div class="flex min-w-0 flex-col gap-2"><div class="flex flex-wrap gap-2 items-center"><span class="lin-id">${esc(item.id)}</span>${statePill(item.state, item.state)}${time ? `<span class="muted" data-item-now>${esc(time)}</span>` : ""}</div>
-      <h1 class="issue-title text-xl font-semibold">${esc(item.title)}</h1>
-      ${metaLine(issueFacts(snapshot, item, run, blocked))}${filedFromLine(snapshot)}</div>
-      ${issueActions(item, run)}
+  const linear = issueLinearUrl(item);
+  const delegated = item.stateTimes?.since;
+  const openQuestion = asked[0];
+  const exhausted =
+    verdict?.decision === "exhausted" && item.state !== "merged" && item.state !== "completed";
+  const waitingReview =
+    item.state === "awaiting_input" && item.visualReviews?.at(-1)?.state === "waiting";
+  const action = openQuestion?.linkAsk
+    ? `#${LINK_ASK_ANCHORS[openQuestion.linkAsk.kind]}`
+    : openQuestion
+      ? "#issue-questions"
+      : waitingReview
+        ? "#issue-visual-review"
+        : "#issue-closeout";
+  const blocking =
+    exhausted || openQuestion || waitingReview
+      ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>${exhausted ? "Closeout exhausted" : "Waiting for your input"}</strong><p>${esc(plainTask(openQuestion?.title ?? (exhausted ? verdict.summary : now.reason)))}</p><a href="${action}">${openQuestion || waitingReview ? "Review request" : "Review Closeout"}</a></div></aside>`
+      : "";
+  return `${pageHeading("issues")}<article class="issue-page">
+    <div class="issue-document">
+    <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
+    <header class="issue-heading">
+      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${detailGlyph(item.state, true)}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, linear)}</div>
+      <h1 class="issue-title">${esc(item.title)}</h1>
     </header>
     ${journeyStepper(now, {
-      ...(item.state === "merge_queue" && item.mergeQueue
-        ? { queue: item.mergeQueue.position }
-        : {}),
-      ...(item.timeline ? { timeline: item.timeline } : {}),
+      queue: item.mergeQueue?.position,
+      timeline: item.timeline,
+      delegated: delegated ? ago(delegated, snapshot.generatedAt) : undefined,
+      closeout: verdict?.decision,
+      ci: issueCi(snapshot, item),
       merged: item.state !== "completed",
     })}
+    ${blocking}
     ${hostDiskFullNotice(item)}
     ${usageWaitLine(item)}
     ${queueNotice(item, snapshot.generatedAt)}
     ${deadDeliveriesSection(snapshot, item.id)}
-    ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : ""}
-    ${asked
-      .map((question) =>
-        question.linkAsk
-          ? linkAskCard(question)
-          : `<section class="closeout-result blocked"><div class="min-w-0"><h2>${esc(question.title)}</h2><p>${esc(plainTask(question.body))}</p><div class="row wrap">${linkList(question.links)}</div></div></section>`,
-      )
-      .join("")}
-    ${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}
+    ${
+      asked.length
+        ? `<div id="issue-questions">${asked
+            .map((question) =>
+              question.linkAsk
+                ? linkAskCard(question)
+                : `<section class="issue-line-section"><h2>${esc(question.title)}</h2>${detailLine(`<span></span><span>${esc(plainTask(question.body))}</span>`)}<div class="row wrap">${linkList(question.links)}</div></section>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+    <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
     ${resultsSection(snapshot, item)}
-    <div class="issue-folds">
     ${closeoutSection(snapshot, item, verdict, run, closeout, engineUrl, asked)}
     ${verdict || !run ? "" : evidenceSlot(snapshot, run.id)}
     ${historySection(snapshot, item, run, closeout, transcriptHref)}
+    ${filedFromLine(snapshot)}
+    ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : run ? executionControls(item, run) : ""}
     </div>
+    ${issueProperties(snapshot, item, run, linear, time)}
   </article>`;
 }
 
@@ -654,10 +683,27 @@ function closeoutSection(
         (question.linkAsk?.kind === "rule" || question.linkAsk?.kind === "risk"),
     ),
   );
-  const disclosure = details
-    ? `${sectionToggle(key, open, "<b>View verification details</b>", "")}${open ? `<div class="issue-fold-body">${details}</div>` : ""}`
-    : "";
-  return `<section class="issue-fold closeout-overview issue-card flex min-w-0 flex-col gap-3" aria-label="Closeout"><div class="between"><h2>Closeout</h2>${closeoutPill(verdict)}</div>${closeoutOverview(verdict, snapshot.risk, asked)}${disclosure}</section>`;
+  const attempts = verdict ? attemptsOf(verdict) : [];
+  const latest = attempts.at(-1);
+  const disclosure = details ? sectionToggle(key, open, "View verification details", "") : "";
+  const summary =
+    verdict && latest
+      ? `${esc(latest.decision[0]!.toUpperCase() + latest.decision.slice(1))}${latest.headSha ? ` at <code>${esc(latest.headSha.slice(0, 7))}</code>` : ""} · round ${roundAttempt(attempts, latest)} of ${verdict.maxAttempts}`
+      : "Closeout hasn't run yet.";
+  const checks = latest?.checks.filter((check) => check.kind !== "rule") ?? [];
+  const rules = latest?.checks.filter((check) => check.kind === "rule").length ?? 0;
+  const rows = checks.map((check) => {
+    const state =
+      check.state === "passed" ? "merged" : check.state === "running" ? "running" : "queued";
+    return detailLine(
+      `<span aria-hidden="true">${detailGlyph(state)}</span><span>${esc(check.id)} <span class="issue-meta">${esc(check.kind === "review" ? [check.command, check.detail].filter(Boolean).join(" · ") || "Independent review" : check.command)}</span></span><span class="issue-line-end">${check.elapsedMs == null ? esc(check.state) : esc(durationLabel(check.elapsedMs))}</span>`,
+    );
+  });
+  return `<section id="issue-closeout" class="issue-line-section closeout-overview" aria-label="Closeout">
+    <div class="issue-section-heading"><h2>Closeout</h2><span class="issue-meta" data-closeout-summary>${summary}</span>${disclosure}</div>
+    <div class="issue-lines">${rows.join("")}${detailLine(`<span></span><span class="issue-meta">Rules: ${rules ? `${rules} ran` : "none ran"} · Risk: ${esc(snapshot.risk?.tier ?? "not classified")}</span>`)}</div>
+    ${open && details ? `<div class="issue-fold-body">${closeoutOverview(verdict, snapshot.risk, asked)}${details}</div>` : ""}
+    </section>`;
 }
 
 /** The kept approval, unless a risk ask on the item is open again. */
@@ -669,35 +715,57 @@ function riskCarryOverSection(snapshot: IssueDetailResponse, item: StatusItem): 
   return asking ? "" : riskCarryOverCard(item.riskCarryOver);
 }
 
-function issueFacts(
+function issueProperties(
   snapshot: IssueDetailResponse,
   item: StatusItem,
   run: StatusRun | undefined,
-  blocked: readonly string[],
-): string[] {
-  const facts = [
-    item.project ? esc(item.project.name) : "No project",
-    `<span${item.branch ? ` title="${esc(`Branch ${item.branch}`)}"` : ""}>${esc(snapshot.project.repo)}</span>`,
-    esc(run?.agent ?? item.agent),
-  ];
-  if (item.owner) facts.push(`delegated by ${esc(item.owner)}`);
-  facts.push(`runner ${esc(run?.runner ?? "not placed yet")}`);
-  if (run) facts.push(`started ${esc(ago(run.startedAt, snapshot.generatedAt))}`);
-  if (item.blockers.length) facts.push(`blocked by ${issueLinks(item.blockers, ", ")}`);
-  if (blocked.length) facts.push(`blocks ${issueLinks(blocked, ", ")}`);
-  if (item.session) {
-    const link = `<a href="${esc(item.session.url)}" target="_blank" rel="noopener noreferrer">Linear session</a>`;
-    facts.push(
-      item.session.shared.length
-        ? `${link} shared with ${item.session.shared.map((other) => `<a class="lin-id" href="${routeHref({ view: "issues", id: other })}">${esc(other)}</a>`).join(", ")}`
-        : link,
-    );
-  }
-  return facts;
-}
-
-function metaLine(facts: readonly string[]): string {
-  return `<p class="issue-facts text-sm text-muted-foreground [overflow-wrap:anywhere]">${facts.map((fact) => `<span class="min-w-0">${fact}</span>`).join('<span aria-hidden="true">·</span>')}</p>`;
+  linear: string | null,
+  time: string | null,
+): string {
+  const github = item.pr && safeHref(item.pr.url);
+  const external = (url: string, label: string) =>
+    `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+  const relations: [string, string][] = [];
+  if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks, ", ")]);
+  if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers, ", ")]);
+  const links: [string, string][] = [];
+  if (linear) links.push(["Linear", external(linear, item.id)]);
+  if (github && item.pr) links.push(["GitHub", external(github, `PR #${item.pr.number}`)]);
+  if (item.session)
+    links.push([
+      "Session",
+      external(item.session.url, "Linear session") +
+        (item.session.shared.length ? ` shared with ${issueLinks(item.session.shared, ", ")}` : ""),
+    ]);
+  return `<aside class="issue-rail border-s border-[var(--g3)] bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties">
+    <h2>Properties</h2>${factList([
+      [
+        "Status",
+        detailGlyph(item.state, true) + (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
+      ],
+      ["Project", esc(item.project?.name ?? "No project")],
+      ["Repository", `<code>${esc(snapshot.project.repo)}</code>`],
+      [
+        "Branch",
+        item.branch
+          ? `<code>${esc(item.branch.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "…"))}</code>`
+          : "Unassigned",
+      ],
+      ["Delegated by", esc(item.owner ?? "Unknown")],
+      [
+        "Agent",
+        esc(run?.agent ?? item.agent) + (run?.reviewer ? ` · reviewer ${esc(run.reviewer)}` : ""),
+      ],
+      ["Runner", esc(run?.runner ?? "Not placed yet")],
+      ...(run ? [["Started", esc(ago(run.startedAt, snapshot.generatedAt))] as const] : []),
+      ...(time
+        ? [["Time budget", `<span class="muted" data-item-now>${esc(time)}</span>`] as const]
+        : []),
+    ])}
+    ${relations.length ? `<h2>Relations</h2>${factList(relations)}` : ""}
+    ${timeInState(item.stateTimes)}
+    <h2>Links</h2>${factList(links)}${linkButtons(item.links.filter((link) => link.href !== linear && link.href !== item.pr?.url))}
+    </aside>`;
 }
 
 const EXTERNAL_LINK =
@@ -711,25 +779,19 @@ function isLinear(href: string): boolean {
   }
 }
 
-/** Execution controls, then Open in Linear and Open GitHub when their URLs exist, then other links. */
-function issueActions(item: StatusItem, run: StatusRun | undefined): string {
-  const linear = item.links.find((link) => isLinear(link.href) && safeHref(link.href));
-  const github = item.pr ? safeHref(item.pr.url) : null;
-  const open = (href: string, label: string) =>
-    `<a class="btn" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${EXTERNAL_LINK}</a>`;
-  const rest = item.links.filter((link) => link !== linear && link.href !== item.pr?.url);
-  const actions = [
-    run && !run.usagePause ? executionControls(item, run) : "",
-    linear ? open(safeHref(linear.href)!, "Open in Linear") : "",
-    github ? open(github, "Open GitHub") : "",
-    linkButtons(rest),
-  ].join("");
-  return actions
-    ? `<div class="issue-actions flex flex-wrap gap-2 items-center lg:shrink-0 lg:justify-end">${actions}</div>`
-    : "";
+function issueLinearUrl(item: StatusItem): string | null {
+  const link = item.links.find((candidate) => isLinear(candidate.href) && safeHref(candidate.href));
+  return link ? safeHref(link.href) : null;
 }
 
-function factList(facts: ReadonlyArray<[string, string]>): string {
+function issueActions(item: StatusItem, linear: string | null): string {
+  const github = item.pr ? safeHref(item.pr.url) : null;
+  const open = (href: string, label: string, key: string) =>
+    `<a class="btn" data-issue-key="${key}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${EXTERNAL_LINK}</a>`;
+  return `<div class="issue-actions">${linear ? open(linear, "Open in Linear", "o") : ""}${github && item.pr ? open(github, `Open PR #${item.pr.number}`, "p") : ""}</div>`;
+}
+
+function factList(facts: ReadonlyArray<readonly [string, string]>): string {
   return `<dl class="issue-facts-grid">${facts.map(([term, value]) => `<div><dt>${term}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
@@ -792,7 +854,7 @@ const plainWords = (value: string) => esc(value.replaceAll("_", " "));
 
 /** `event → state` in mono: what happened and the state it led to. */
 function timelineMove(event: string, to: string, extra = ""): string {
-  return `<p class="timeline-move font-mono text-xs">${esc(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(to)}</span>${extra}</p>`;
+  return `<p class="timeline-move font-mono text-xs">${plainWords(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(to as ItemState) ?? to.replaceAll("_", " "))}</span>${extra}</p>`;
 }
 
 function timelineTime(at: string): string {
@@ -817,7 +879,7 @@ function timelineLoop(group: readonly StatusItemEvent[]): string {
     timelineMove(
       first.event,
       first.to,
-      ` · ${esc(second.event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(second.to)}</span> <span class="tag">${group.length / 2} times</span>`,
+      ` · ${plainWords(second.event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(second.to as ItemState) ?? second.to.replaceAll("_", " "))}</span> <span class="tag">${group.length / 2} times</span>`,
     ),
     [`${timelineTime(first.at)}–${timelineTime(last.at)}`],
   );
@@ -849,6 +911,10 @@ function itemTimelineEntry(entry: StatusItemEvent): string {
     why,
     entry.actor ? `by ${esc(entry.actor)}` : "",
   ]);
+}
+
+function timelineState(state: string): ItemState {
+  return ITEM_STATES.find((value) => value === state) ?? "stopped";
 }
 
 const HISTORY_ENDS: Record<string, string> = {
@@ -922,7 +988,14 @@ function historySection(
       ? ""
       : `<a class="history-transcript text-sm" href="${esc(transcriptHref)}" target="_blank" rel="noopener" aria-label="Open full agent transcript">Transcript</a>`;
   const list = events.length
-    ? `<ol class="history-list" role="list">${events.map(([at, text]) => `<li>${timelineTime(at)}<span>${text}</span></li>`).join("")}</ol>`
+    ? `<div class="issue-lines history-list" role="list">${events
+        .map(([at, label]) =>
+          detailLine(
+            `${timelineTime(at)}${detailGlyph(timelineState(item.timeline?.find((event) => event.at === at)?.to ?? "running"))}<span>${label}</span><span class="issue-line-end">${esc(ago(at, snapshot.generatedAt))}</span>`,
+            ' role="listitem"',
+          ),
+        )
+        .join("")}</div>`
     : "";
   const details = `${
     run
@@ -932,7 +1005,7 @@ function historySection(
         )}${activityLog(`activity-${run.id}`, run)}`
       : ""
   }${rounds}${extra}`;
-  return `<section class="issue-fold history-section issue-card flex min-w-0 flex-col gap-3" aria-label="History"><div class="between"><h2 id="activity-heading">History</h2>${transcript}</div>${list}${sectionToggle(key, open, `<b>Every event (${run?.activity.length ?? 0})</b>`, "")}${open ? `<div class="issue-fold-body">${details}</div>` : ""}</section>`;
+  return `<section class="issue-line-section history-section" aria-label="History"><div class="issue-section-heading"><h2 id="activity-heading">History</h2>${transcript}</div>${list}${sectionToggle(key, open, `<b>Every event (${run?.activity.length ?? 0})</b>`, "")}${open ? `<div class="issue-fold-body">${details}</div>` : ""}</section>`;
 }
 
 /** CI reads that failed on the pull request, and what Paws did next. */

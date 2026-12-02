@@ -32,7 +32,7 @@ import {
 } from "./settings-pages";
 import { AppearanceControl, initializeAppearance } from "./appearance";
 import { CommandPalette, shortcutLabel } from "./command-palette";
-import { createShortcuts, PAGE_SHORTCUTS } from "./shortcuts";
+import { createShortcuts, ISSUE_SHORTCUTS, PAGE_SHORTCUTS } from "./shortcuts";
 import { KeyboardFooter } from "./ui/design";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "./ui/sheet";
@@ -271,7 +271,7 @@ export function Breadcrumb({
   );
 }
 
-export function mountShell(): {
+export function mountShell(onPageKey?: (key: string) => boolean): {
   router: DataRouter;
   setAuthenticated(value: boolean): void;
   setBreadcrumb(value: { issueId: string | null; entityId: string } | null): void;
@@ -286,6 +286,7 @@ export function mountShell(): {
   function Shell() {
     const { pathname } = useLocation();
     const route = parseRoute(pathname);
+    const issueDetail = route.view === "issues" && route.id !== null;
     const [authenticated, setAuthenticated] = useState(false);
     const [detail, setDetail] = useState<{ issueId: string | null; entityId: string } | null>(null);
     breadcrumb = (value) => setDetail(value);
@@ -314,6 +315,7 @@ export function mountShell(): {
       const shortcuts = createShortcuts({
         navigate: (path) => void router.navigate(path),
         openHelp: () => setHelp(true),
+        ...(onPageKey ? { onPageKey } : {}),
       });
       return shortcuts.dispose;
     }, [authenticated]);
@@ -424,22 +426,28 @@ export function mountShell(): {
           <div
             className={
               authenticated
-                ? "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                ? issueDetail
+                  ? "issue-content flex w-full flex-1 flex-col"
+                  : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
                 : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
             <ControllerRegions />
           </div>
           {authenticated && (
-            <div className="mt-auto">
+            <div className={issueDetail ? "issue-page-footer sticky bottom-0 mt-auto" : "mt-auto"}>
               <div id="page-chrome" />
               <KeyboardFooter
-                shortcuts={[
-                  ["g i", "Issues"],
-                  ["g q", "Questions"],
-                  ["g m", "Merge queue"],
-                  ["?", "Shortcuts"],
-                ]}
+                shortcuts={
+                  issueDetail
+                    ? ISSUE_SHORTCUTS
+                    : [
+                        ["g i", "Issues"],
+                        ["g q", "Questions"],
+                        ["g m", "Merge queue"],
+                        ["?", "Shortcuts"],
+                      ]
+                }
               />
             </div>
           )}

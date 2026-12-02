@@ -1978,3 +1978,83 @@ a.visual-review-frame:focus-visible {
 .ds-topbar [data-slot="button"]:hover {
   background: var(--g2);
 }
+
+.issue-page {
+  @apply grid grid-cols-[minmax(0,1fr)_280px] bg-[var(--g0)] [overflow-wrap:anywhere];
+  min-height: calc(100dvh - 44px - var(--row));
+  font-size: var(--t-body);
+}
+.issue-document {
+  @apply flex min-w-0 max-w-[880px] flex-col px-8 py-6;
+}
+.issue-page :is(.issue-id-row, .issue-actions, .issue-section-heading, .issue-step-label) {
+  @apply flex flex-wrap items-center gap-2;
+}
+.issue-page :is(.issue-actions, .issue-section-heading > a, .issue-section-heading > button) {
+  margin-inline-start: auto;
+}
+.issue-page :is(.issue-meta, .issue-line-end, .issue-id-row, .issue-rail h2, .issue-step-detail) {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-page .issue-line-section {
+  @apply mt-6;
+}
+.issue-page .issue-results {
+  display: contents;
+}
+.issue-results > .queue-notice {
+  order: 1;
+}
+.issue-line-section h2 {
+  font-size: var(--t-head);
+  font-weight: 600;
+}
+.issue-line-section :is(.issue-text-action, .history-transcript, .section-toggle) {
+  color: var(--accent);
+  font-size: var(--t-meta);
+}
+.issue-page .issue-section-heading .section-toggle {
+  @apply w-auto border-0 py-0 text-[var(--accent)];
+}
+.issue-page .ds-row.issue-line {
+  @apply h-auto grid-cols-[16px_minmax(0,1fr)_auto] px-0;
+  min-height: var(--row);
+}
+.issue-page .history-list .issue-line {
+  grid-template-columns: 56px 16px minmax(0, 1fr) auto;
+}
+.issue-page .journey-stepper {
+  @apply gap-0 rounded-[var(--radius-m)] border border-[var(--g4)];
+}
+.issue-page .journey-stepper .run-step {
+  @apply border-0 p-2 font-medium;
+  font-size: var(--t-body);
+}
+.issue-page .journey-activity {
+  margin-block: var(--s-2);
+  color: var(--g8);
+  font-size: var(--t-body);
+}
+.issue-blocking {
+  @apply mt-6 flex items-start gap-3 rounded-[var(--radius-m)] bg-[var(--bad-bg)] p-3;
+}
+.issue-page
+  :is(.card, .closeout-result, .results-card, .review-finding, .chk, .closeout-blockers li) {
+  @apply rounded-none border-0 border-t border-[var(--g3)] bg-transparent px-0 text-[var(--g9)] shadow-none;
+}
+body:not(:has([data-issue-key="o"])) .issue-page-footer [data-key="o"],
+body:not(:has([data-issue-key="p"])) .issue-page-footer [data-key="p"],
+body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summary)))
+  .issue-page-footer
+  [data-key="e"] {
+  display: none;
+}
+@media (max-width: 1040px) {
+  .issue-page {
+    @apply grid-cols-1;
+  }
+  .issue-document {
+    @apply px-4;
+  }
+}

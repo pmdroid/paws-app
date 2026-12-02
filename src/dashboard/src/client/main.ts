@@ -90,7 +90,7 @@ import {
 } from "./workspace";
 import { aliasApiPath, parseAliasResponse } from "../aliases";
 
-const shell = mountShell();
+const shell = mountShell(issueShortcut);
 const router = shell.router;
 
 const settings = createAgentSettings(() => paint());
@@ -460,6 +460,47 @@ function signedInUserId(): string | null {
   return reader.startsWith("[") ? ((JSON.parse(reader) as [string | null])[0] ?? null) : null;
 }
 
+let visibleIssueIds: string[] = [];
+let issueListSearch = "";
+
+function issueShortcut(key: string): boolean {
+  const route = currentRoute();
+  if (route.view !== "issues" || route.id === null) return false;
+  if (key === "Escape") {
+    void router.navigate(routePath({ view: "issues", id: null }) + issueListSearch);
+    return true;
+  }
+  if (key === "o" || key === "p") {
+    const link = document.querySelector<HTMLAnchorElement>(`[data-issue-key="${key}"]`);
+    link?.click();
+    return link !== null;
+  }
+  if (key === "e") {
+    const control = document.querySelector<HTMLElement>(
+      "#execution-controls:not([hidden]) :is(button:not(:disabled), summary)",
+    );
+    control?.focus();
+    return control !== null;
+  }
+  if (key === "[" || key === "]") {
+    void navigateAdjacentIssue(route.id, key === "[" ? -1 : 1);
+    return true;
+  }
+  return false;
+}
+
+async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<void> {
+  if (!visibleIssueIds.includes(id) && !page.issues)
+    await loader.load({ view: "issues", id: null });
+  const ids = visibleIssueIds.includes(id)
+    ? visibleIssueIds
+    : (page.issues?.issues.map((item) => item.id) ?? []);
+  const index = ids.indexOf(id);
+  const target = ids[index + direction];
+  if (index >= 0 && target && openIssue(currentRoute()) === id)
+    await router.navigate(routePath({ view: "issues", id: target }));
+}
+
 function paint(): void {
   if (!workspaceReady) return;
   if (followIssueRedirect()) return;
@@ -635,6 +676,14 @@ function followLink(event: MouseEvent, target: Element): void {
     return;
   const path = appPath(link.href);
   if (path === null) return;
+  const route = currentRoute();
+  if (route.view === "issues" && route.id === null && openIssue(parseRoute(path))) {
+    visibleIssueIds = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-issue-id]:not([hidden])"),
+      (row) => row.dataset.issueId!,
+    );
+    issueListSearch = router.state.location.search;
+  }
   event.preventDefault();
   void router.navigate(`${path}${new URL(link.href).hash}`);
 }

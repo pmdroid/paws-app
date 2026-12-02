@@ -54,9 +54,8 @@ try {
     const picker = page.locator("select[data-issue-project-filter]");
     await picker.waitFor();
     await picker.selectOption("linear-audit");
-    const visible = await page
-      .locator(".issue-row:visible")
-      .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-issue-id")));
+    const rows = await page.locator(".issue-row:visible").all();
+    const visible = await Promise.all(rows.map((row) => row.getAttribute("data-issue-id")));
     const overflow = Number(
       await page.evaluate(
         "document.documentElement.scrollWidth - document.documentElement.clientWidth",

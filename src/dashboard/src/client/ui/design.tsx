@@ -321,7 +321,7 @@ export function KeyboardFooter({
   return (
     <footer className="ds-keyboard-footer" aria-label="Keyboard shortcuts">
       {shortcuts.map(([key, label]) => (
-        <span key={key}>
+        <span key={key} data-key={key}>
           <kbd className="ds-key">{key}</kbd>
           {label}
         </span>

@@ -9,6 +9,7 @@ import type {
   StepState,
 } from "../contract";
 import { clock24, esc, itemLabel, mergeQueueLine, safeHref, statePill } from "./format";
+import { detailGlyph, detailLine } from "./issue-detail";
 import { routeHref } from "./route";
 
 const NOT_HANDED = "In Linear, not handed to Paws";
@@ -19,12 +20,7 @@ export function resultsSection(snapshot: IssueDetailResponse, item: StatusItem):
   const followUps = followUpsCard(snapshot.followUps);
   const below = (item.pr ? "" : steps) + mergeQueueNotice(item) + githubQueueNotice(item);
   if (!pull && !followUps && !below) return "";
-  const cards =
-    pull && followUps ? "grid grid-cols-1 gap-4 md:grid-cols-2" : "grid grid-cols-1 gap-4";
-  return `<section class="issue-results issue-card flex min-w-0 flex-col gap-3" aria-labelledby="results-heading">
-    <h2 id="results-heading" class="text-base font-semibold">Results</h2>
-    ${pull || followUps ? `<div class="${cards}">${pull}${followUps}</div>` : ""}
-    ${below}</section>`;
+  return `<div class="issue-results" aria-label="Results">${pull}${followUps}${below}</div>`;
 }
 
 function pullState(snapshot: IssueDetailResponse, item: StatusItem): PullState {
@@ -40,20 +36,29 @@ function pullPill(state: PullState): string {
 function pullRequestCard(snapshot: IssueDetailResponse, item: StatusItem, steps: string): string {
   if (!item.pr) return "";
   const state = pullState(snapshot, item);
-  const ci = item.pr.ci ? pullCiLine(item.pr.ci) : state === "open" ? ciLine(snapshot, item) : "";
+  const ci = issueCi(snapshot, item);
   const size = item.pr.size ? sizeLine(item.pr.size) : "";
-  return `<section class="results-card" aria-labelledby="results-pull-${esc(item.id)}" data-result-pull>
-    <h3 id="results-pull-${esc(item.id)}" class="text-sm font-semibold text-muted-foreground">Pull request</h3>
-    <p class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]"><a href="${esc(item.pr.url)}" target="_blank" rel="noopener noreferrer"><span class="lin-id">#${item.pr.number}</span> ${esc(item.pr.title ?? item.title)}</a>${pullPill(state)}</p>
-    ${ci ? `<p class="text-sm text-muted-foreground" data-result-ci>${esc(ci)}</p>` : ""}
-    ${size ? `<p class="text-sm text-muted-foreground" data-result-size>${esc(size)}</p>` : ""}
-    ${mergedAs(item.pr, state) || mergeLine(snapshot, item, state)}${steps}
-  </section>`;
+  const outcome = mergedAs(item.pr, state) || mergeLine(snapshot, item, state);
+  const title = esc(item.pr.title ?? item.title);
+  const href = safeHref(item.pr.url);
+  const link = href
+    ? `<a class="issue-pr-title" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${title}</a>`
+    : title;
+  return `<section class="issue-line-section" aria-labelledby="results-pull" data-result-pull data-pull-state="${state}">
+    <div class="issue-section-heading"><h2 id="results-pull">Pull request</h2><span class="lin-id">#${item.pr.number}</span>${ci && href ? `<a class="issue-text-action" href="${esc(href.replace(/\/$/, "") + "/checks")}" target="_blank" rel="noopener noreferrer">View CI</a>` : ""}</div>
+    <div class="issue-lines">${detailLine(`${detailGlyph(state === "merged" ? "merged" : "running")}<span>${link} <span class="issue-meta">· ${esc(snapshot.project.repo)}</span></span><span class="issue-line-end" data-result-ci>${state === "open" ? "Open" : state === "merged" ? "Merged" : "Closed"}${ci ? ` · ${esc(ci)}` : ""}</span>`)}
+    ${size || outcome ? detailLine(`<span></span><div>${size ? `<p class="issue-meta" data-result-size>${esc(size)}</p>` : ""}${outcome}</div>`) : ""}
+    ${steps}</div></section>`;
 }
 
-function ciLine(snapshot: IssueDetailResponse, item: StatusItem): string {
+export function issueCi(snapshot: IssueDetailResponse, item: StatusItem): string {
   const entry = snapshot.mergeQueue.find((candidate) => candidate.itemId === item.id);
-  if (entry?.waitingFor === "ci") return "CI running";
+  if (entry?.waitingFor === "ci" && (!item.pr?.ci || item.pr.ci.state === "pending")) {
+    const progress = /(\d+ of \d+) checks/.exec(entry.detail ?? "");
+    return progress ? `CI ${progress[1]}` : "CI running";
+  }
+  if (item.pr?.ci) return pullCiLine(item.pr.ci);
+  if (pullState(snapshot, item) !== "open") return "";
   const round = snapshot.ciRounds.findLast((candidate) => candidate.itemId === item.id);
   return round ? `CI failed on ${round.head.slice(0, 7)}` : "";
 }
@@ -89,7 +94,7 @@ function mergeLine(snapshot: IssueDetailResponse, item: StatusItem, state: PullS
         : outcome?.outcome === "back_with_agent" && item.state !== "merge_queue"
           ? `Back with the agent after ${outcome.reason === "conflict" ? "a branch update conflicted" : "CI failed"}.`
           : item.state === "merge_queue"
-            ? "Waiting to merge."
+            ? ""
             : item.mergeQueue?.rechecking
               ? "Re-checking, keeps its place in the merge queue."
               : state === "open"
@@ -98,16 +103,24 @@ function mergeLine(snapshot: IssueDetailResponse, item: StatusItem, state: PullS
   return line ? `<p class="text-sm" data-result-merge>${esc(line)}</p>` : "";
 }
 
-const STEP_MARKS: Record<StepState, [string, string]> = {
-  done: ["✓", "done"],
-  run: ["●", "in progress"],
-  wait: ["○", "waiting"],
-};
+const STEP_MARKS = {
+  done: ["merged", "Done"],
+  run: ["running", "Running"],
+  wait: ["queued", "Waiting"],
+} as const satisfies Record<StepState, readonly [string, string]>;
 
 function mergeSteps(snapshot: IssueDetailResponse, item: StatusItem): string {
   const entry = snapshot.mergeQueue.find((candidate) => candidate.itemId === item.id);
   if (!entry?.steps.length) return "";
-  return `<ol class="merge-steps text-sm" role="list" aria-label="Merge steps">${entry.steps.map((step) => `<li data-step="${esc(step.state)}"><span class="merge-step-mark" aria-hidden="true">${STEP_MARKS[step.state][0]}</span><span>${esc(step.name)}${step.detail ? ` <span class="text-muted-foreground">${esc(step.detail)}</span>` : ""}</span><span class="sr-only">, ${STEP_MARKS[step.state][1]}</span></li>`).join("")}</ol>`;
+  return `<div class="merge-steps" role="list" aria-label="Merge steps">${entry.steps
+    .map((step) => {
+      const [glyph, label] = STEP_MARKS[step.state];
+      return detailLine(
+        `${detailGlyph(glyph)}<span>${esc(step.name)}${step.detail ? ` <span class="issue-meta">${esc(step.detail)}</span>` : ""}</span><span class="issue-line-end">${label}</span>`,
+        ' role="listitem"',
+      );
+    })
+    .join("")}</div>`;
 }
 
 function mergeQueueNotice(item: StatusItem): string {

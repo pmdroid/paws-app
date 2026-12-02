@@ -357,14 +357,14 @@ async function verifyDashboard() {
     await visit(page, width, "results-queued", "/dashboard/issues/PAS-5", "Issues");
     await expect(page.locator("#results-heading")).toHaveCount(0);
     await visit(page, width, "results-open", "/dashboard/issues/PAS-1", "Issues");
-    await expect(page.locator("[data-result-pull]")).toContainText(/#12\s*Fixture PAS-1\s*open/);
+    await expect(page.locator("[data-result-pull]")).toContainText(/#12\s*Fixture PAS-1.*Open/i);
     await expect(page.locator("[data-follow-up-pull]")).toHaveText(["#13"]);
     await visit(page, width, "results-merged", "/dashboard/issues/PAS-6", "Issues");
-    await expect(page.locator("[data-result-pull]")).toContainText(/#14\s*Fixture PAS-6\s*merged/);
+    await expect(page.locator("[data-result-pull]")).toContainText(/#14\s*Fixture PAS-6.*Merged/i);
     await expect(page.locator("[data-result-follow-ups]")).toHaveCount(0);
     await visit(page, width, "history", "/dashboard/issues/PAS-7", "Issues");
     const history = page.locator('section[aria-label="History"]');
-    await expect(history.locator(".history-list li")).toHaveText([
+    await expect(history.locator(".history-list [role=listitem] > span:nth-child(3)")).toHaveText([
       /Started$/,
       /Closeout round 1: sent back for Closeout findings$/,
       /Closeout round 2: asked a person$/,
