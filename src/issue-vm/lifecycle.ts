@@ -1,5 +1,8 @@
 import {
+  deleteIssueVmOversizeSteps,
   errorText,
+  getWorkItemRepositorySteps,
+  upsertIssueVmOversizeSteps,
   getWorkItemSteps,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
@@ -26,6 +29,8 @@ import {
   revokeIssueVmRunnerSteps,
   setIssueVmStateSteps,
 } from "./records";
+
+import { DEFAULT_ISSUE_VM, IssueVmTooLargeError } from "./resources";
 
 export const ISSUE_VM_DEADLINE_MS: Record<IssueVmOperation, number> = {
   create: 15 * 60_000,
@@ -178,12 +183,29 @@ export function createIssueVmLifecycle(
     }
   }
 
-  async function move(vm: IssueVm, set: IssueVmMove, note: string) {
+  async function move(
+    vm: IssueVm,
+    set: IssueVmMove,
+    note: string,
+    oversize?: IssueVmTooLargeError,
+  ) {
     const at = now();
     const moved = await store.transaction(function* (q) {
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
       if (set.state !== undefined) yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
+      if (oversize) {
+        const binding = yield* getWorkItemRepositorySteps(q, vm.itemId);
+        if (binding) {
+          yield* upsertIssueVmOversizeSteps(q, {
+            workspaceId: vm.workspaceId,
+            repository: `${binding.owner}/${binding.repo}`,
+            ...(vm.spec ?? DEFAULT_ISSUE_VM),
+            largest: oversize.largest,
+            since: at,
+          });
+        }
+      }
       if (vm.operation === "create" && set.state === "failed" && set.failure)
         yield* startupFailedSteps(q, { itemId: vm.itemId, message: set.failure, at });
       return true;
@@ -213,6 +235,11 @@ export function createIssueVmLifecycle(
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return "ended" as const;
       yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
+      if (op === "create" && vm.provider === "instabox") {
+        const binding = yield* getWorkItemRepositorySteps(q, vm.itemId);
+        if (binding)
+          yield* deleteIssueVmOversizeSteps(q, vm.workspaceId, `${binding.owner}/${binding.repo}`);
+      }
       return "moved" as const;
     });
     if (outcome === "moved") return journal(`issue_vm_${SETTLED[op]} vm=${vm.id} op=${op}`);
@@ -231,6 +258,20 @@ export function createIssueVmLifecycle(
       if (result === TIMED_OUT) await unknown(begun, MISSED[op]);
       else await settle(begun, op);
     } catch (error) {
+      if (op === "create" && error instanceof IssueVmTooLargeError) {
+        await move(
+          begun,
+          {
+            state: "deleted",
+            operation: null,
+            deadlineAt: null,
+            failure: error.message,
+          },
+          "reason=oversize",
+          error,
+        );
+        return;
+      }
       const set: IssueVmMove =
         op === "create"
           ? { state: "failed", operation: null, deadlineAt: null }

@@ -29,7 +29,7 @@ type Operation = Extract<
 
 export type InstaBoxMachine = { id: string; state: VmState };
 
-export type InstaBoxSpec = { vcpus: number; memMiB: number };
+export type InstaBoxSpec = { vcpus: number; memMiB: number; persistentDiskGiB?: number };
 
 export type InstaBoxPlan = {
   tier: string;
@@ -208,7 +208,12 @@ export function createInstaBox(options: InstaBoxOptions): InstaBox {
       const memMiB = isRecord(spec) ? spec["memMiB"] : undefined;
       if (!Number.isInteger(vcpus) || !Number.isInteger(memMiB))
         throw invalid("listVms", "orgs", status);
-      return { vcpus: vcpus as number, memMiB: memMiB as number };
+      const disk = isRecord(spec) ? spec["persistentDiskGiB"] : undefined;
+      return {
+        vcpus: vcpus as number,
+        memMiB: memMiB as number,
+        ...(typeof disk === "number" && Number.isFinite(disk) ? { persistentDiskGiB: disk } : {}),
+      };
     });
     return { org, sizes };
   }

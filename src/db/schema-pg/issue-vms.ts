@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
@@ -125,3 +126,19 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
   updatedBy: text("updated_by").references(() => workspaceUser.id),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
+
+export const issueVmOversize = pgTable(
+  "issue_vm_oversize",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    repository: text().notNull(),
+    vcpus: doublePrecision().notNull(),
+    memoryGb: doublePrecision("memory_gb").notNull(),
+    diskGb: doublePrecision("disk_gb"),
+    largest: text().notNull(),
+    since: bigint({ mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.repository] })],
+);

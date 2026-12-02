@@ -164,6 +164,7 @@ export * from "./runner-health";
 export * from "./agent-models";
 export * from "./member-vms";
 export * from "./issue-vms";
+export * from "./issue-vm-oversize";
 export * from "./vm-hosts";
 export * from "./vm-provider-checks";
 export * from "./metrics";
