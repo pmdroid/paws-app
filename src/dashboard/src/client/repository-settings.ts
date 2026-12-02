@@ -1,7 +1,7 @@
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
 import { renderMarkup } from "./theme";
-import { settingsAreEditable } from "./settings-pages";
+import { onSettingsRoleChange, settingsAreEditable } from "./settings-pages";
 import {
   repositoryVmMarkup,
   vmUpdate,
@@ -34,16 +34,12 @@ export function mountRepositorySettings(engine: string | null): void {
   repositoryMount = controller;
   const { signal } = controller;
   root.dataset.mounted = "true";
-  document.addEventListener(
-    "paws:settings-role-changed",
-    () => {
-      controller.abort();
-      if (!root.isConnected) return;
-      delete root.dataset.mounted;
-      mountRepositorySettings(engine);
-    },
-    { signal },
-  );
+  onSettingsRoleChange(() => {
+    controller.abort();
+    if (!root.isConnected) return;
+    delete root.dataset.mounted;
+    mountRepositorySettings(engine);
+  }, signal);
   let access: Access = { agentRead: true, mirrors: false };
   let busy = true;
   let loaded = false;
