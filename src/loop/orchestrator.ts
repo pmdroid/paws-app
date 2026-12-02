@@ -9961,7 +9961,7 @@ export class Orchestrator {
         undefined,
         this.options.journal,
       );
-      return { vm: { packages: [] }, error: "Could not read \`.agents/paws.yaml\`." };
+      return { vm: { packages: [] }, error: "Could not read `.agents/paws.yaml`." };
     }
   }
 
