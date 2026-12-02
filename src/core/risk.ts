@@ -7,7 +7,7 @@ export type RiskClassification = {
 
 /** The repository file read from the candidate's base commit. One glob per line, `#` comments. */
 export const HIGH_RISK_PATHS_FILE = ".paws/high-risk-paths";
-export const BUILT_IN_HIGH_RISK_GLOBS = [".agents/**", ".paws/**"] as const;
+export const BUILT_IN_HIGH_RISK_GLOBS = [".agents/**", ".paws/**", ".rulecheck/**"] as const;
 export const HIGH_RISK_PATHS_FILE_MAX_BYTES = 65_536;
 export const HIGH_RISK_GLOB_MAX = 300;
 export const HIGH_RISK_GLOBS_MAX = 200;
