@@ -248,9 +248,9 @@ test("settings keep the confirmed role during a session refresh and update when 
       workspaceId: "w",
       csrfToken: "t",
       workspaces: [],
-    })) as typeof fetch;
+    })) as unknown as typeof fetch;
   expect(await initializeWorkspaceAccess(() => null)).toBe(true);
-  globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+  globalThis.fetch = (async () => new Response(null, { status: 500 })) as unknown as typeof fetch;
   expect(await initializeWorkspaceAccess(() => null)).toBe(false);
   expect(mergingHeading()).toBe("Your account");
 });
