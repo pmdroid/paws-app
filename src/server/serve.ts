@@ -78,6 +78,7 @@ import {
   handleRepositoryVmSettingsRequest,
   type RepositoryVmSettingsOptions,
   handleBriefSettingsRequest,
+  ALERT_SETTINGS_PATH,
   FINDING_SETTINGS_PATH,
   AGENT_UPDATE_SETTINGS_PATH,
   handleAgentUpdateSettingsRequest,
@@ -85,6 +86,7 @@ import {
   SKILL_SETTINGS_PATH,
   handleAgentSettingsRequest,
   handleMergeSettingsRequest,
+  handleAlertSettingsRequest,
   handleFindingSettingsRequest,
   handleHookSettingsRequest,
   handleSkillSettingsRequest,
@@ -818,6 +820,23 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === AGENT_UPDATE_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     return (await handleAgentUpdateSettingsRequest(request, {
+      store,
+      csrfToken,
+      ...(principal === undefined ? {} : { role: principal.role }),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    }))!;
+  }
+  if (path === ALERT_SETTINGS_PATH && secrets.store) {
+    const store = secrets.store;
+    return (await handleAlertSettingsRequest(request, {
       store,
       csrfToken,
       ...(principal === undefined ? {} : { role: principal.role }),

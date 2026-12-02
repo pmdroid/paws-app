@@ -10,6 +10,7 @@ import {
 } from "../db";
 import type { Telemetry } from "../telemetry";
 import { readAlerts, type AlertSeverity } from "./alerts";
+import { alertKind } from "./kinds";
 
 export const ALERTS_EXPORT_JOB = "alerts.export";
 export const ALERTS_EXPORT_EVERY_MS = 60_000;
@@ -42,7 +43,12 @@ const logRecord = (event: string, alert: ExportedAlertRow, now: number): LogReco
   };
 };
 
-export async function exportAlerts(db: Db, telemetry: Telemetry, now = Date.now()): Promise<void> {
+export async function exportAlerts(
+  db: Db,
+  telemetry: Telemetry,
+  now = Date.now(),
+  muted: readonly string[] = [],
+): Promise<void> {
   const open = new Map<string, ExportedAlertRow>();
   for (const alert of await readAlerts(db, now))
     open.set(alert.id, {
@@ -81,10 +87,12 @@ export async function exportAlerts(db: Db, telemetry: Telemetry, now = Date.now(
   const pending = await db.run((q) =>
     pendingAlertEventsSteps(q, "otlp", ALERTS_EXPORT_MAX_RECORDS),
   );
+  const mutedKinds = new Set(muted);
   const send: typeof pending = [];
   const skipped: number[] = [];
   for (const row of pending) {
     if (
+      mutedKinds.has(alertKind(row.key)) ||
       (RANK[row.severity as AlertSeverity] ?? 0) < RANK[settings.alerts.minSeverity] ||
       (!settings.alerts.sendCleared && row.event === "paws.alert.cleared")
     )

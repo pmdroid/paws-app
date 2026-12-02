@@ -189,6 +189,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "alerts",
   ],
   settings: [
+    "alerts",
     "agent-catalog",
     "runner-placement",
     "repository-config",

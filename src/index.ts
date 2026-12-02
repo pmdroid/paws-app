@@ -377,7 +377,12 @@ import {
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
 import { startServer } from "./server";
-import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
+import {
+  activeAgentFleet,
+  activeRunnerReadiness,
+  linearWebhookSecret,
+  readAlertSettings,
+} from "./settings";
 import {
   createRetroDispatcher,
   createRetroPreviewHttp,
@@ -2802,7 +2807,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: TRACES_EXPORT_EVERY_MS,
         now: Date.now(),
       });
-      created.jobs.register(ALERTS_EXPORT_JOB, () => exportAlerts(store, telemetry));
+      created.jobs.register(ALERTS_EXPORT_JOB, async () => {
+        const { muted } = await readAlertSettings(store);
+        await exportAlerts(store, telemetry, Date.now(), muted);
+      });
       await enqueueJobOnce(store, {
         queue: ALERTS_EXPORT_JOB,
         jobKey: ALERTS_EXPORT_JOB,
