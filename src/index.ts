@@ -2226,15 +2226,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
-        repositoryProfile: (itemId, role, profile, repository) =>
-          placement
-            ? store
-                .run((q) => repositoryProfileSteps(q, placement, itemId, role, profile, repository))
-                .catch((error: unknown) => {
-                  journalCaught(error, "index.repositoryProfile", itemId);
-                  return "agent availability could not be checked";
-                })
-            : Promise.resolve("no usable agent account"),
+        repositoryProfile: function* (q, itemId, role, profile, repository) {
+          if (!placement) return "no usable agent account";
+          try {
+            return yield* repositoryProfileSteps(q, placement, itemId, role, profile, repository);
+          } catch (error) {
+            journalCaught(error, "index.repositoryProfile", itemId);
+            return "agent availability could not be checked";
+          }
+        },
         modelCatalogs: function* (q, itemId) {
           if (!runner) return null;
           const scope = yield* itemOwnerScopeSteps(q, itemId);

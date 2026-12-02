@@ -256,7 +256,6 @@ test("applying Settings refreshes the reviewer while keeping the repository impl
         agents: { implementer },
         mainCommit: "a".repeat(40),
       },
-      repositoryChecks: { implementer },
     }),
   );
   await f.save(true);

@@ -12,6 +12,7 @@ let reads = 0;
 let turns = 0;
 let commit = initial;
 let availableAgent = "codex";
+let reviewerAvailable = false;
 let runnerId: string;
 
 export default {
@@ -43,12 +44,13 @@ agents:
       mainCommit: commit,
     };
   },
-  repositoryProfile: async (_itemId, _role, profile) => {
-    if (profile.agent === "grok") return "no usable agent account";
-    if (profile.model === "missing")
-      return "the model is missing from eligible runners' probed catalogs";
-    return profile;
-  },
+  repositoryProfile: (_q, _itemId, _role, profile) =>
+    syncSteps(() => {
+      if (profile.agent === "grok" && !reviewerAvailable) return "no usable agent account";
+      if (profile.model === "missing")
+        return "the model is missing from eligible runners' probed catalogs";
+      return profile;
+    }),
   agent(input) {
     if (input.purpose !== "implement") return [];
     turns++;
@@ -113,12 +115,14 @@ agents:
       },
     });
     availableAgent = "grok";
+    reviewerAvailable = true;
     await proof.waitFor("replacement retry picks up Settings", () => turns >= 4);
     const retried = await snapshot(ACME_B.issueId);
     proof.expect(
-      "the replacement retry uses the new workspace implementer and original repository commit",
+      "the retry uses current Settings and accepts the now-available repository reviewer",
       reads === 2 &&
         retried?.mainCommit === updated &&
+        Bun.deepEquals(retried?.sources, { implementer: "workspace", reviewer: "repository" }) &&
         proof.launches.some(
           ({ purpose, profile }) => purpose === "implement" && profile?.agent === "grok",
         ),

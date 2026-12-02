@@ -465,7 +465,7 @@ import {
   listItemIdsSteps,
   listPresentDelegationItemsSteps,
   listWorkItemsSteps,
-  listWorkItemsByStatesSteps,
+  afterCommit,
   getWorkItemRepositorySteps,
   acceptLinearStopSteps,
   advanceLinearSessionGenerationSteps,
@@ -1000,11 +1000,12 @@ export type OrchestratorOptions = {
   ownerHasRunner?: (q: Q, itemId: string, agent: string, now: number) => Steps<boolean | null>;
   readRepositoryConfig?: RepositoryConfigReader;
   repositoryProfile?: (
+    q: Q,
     itemId: string,
     role: ProfileRole,
     profile: AgentProfile,
     repository?: RepositoryBinding,
-  ) => Promise<AgentProfile | string>;
+  ) => Steps<AgentProfile | string>;
   modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
   itemRunners?: (
     q: Q,
@@ -1146,12 +1147,13 @@ export class Orchestrator {
   private readonly repositoryAdmissions = new Map<
     string,
     {
-      repository: RepositoryBinding;
-      file: Promise<RepositoryConfig>;
+      version: number;
+      repository: RepositoryBinding | null;
+      file?: RepositoryConfig;
       expires: number;
-      profile?: AgentProfile;
     }
   >();
+  private readonly repositoryReads = new Set<string>();
   private readonly admissionLabelReads = new Set<string>();
   private readonly activitySeqs = new Map<string, Map<string, number>>();
   private readonly posts: (() => Promise<void>)[] = [];
@@ -3868,7 +3870,11 @@ export class Orchestrator {
       classification = await this.taskPlanner.plan({
         taskKey,
         sessionId: sessionKey,
-        profile: this.repositoryAdmissions.get(item.id)?.profile,
+        profile: this.repositoryAdmissions.has(item.id)
+          ? await this.store.run((q) =>
+              this.admissionProfileSteps(q, item, loadSettings(this.options.pawsRoot)),
+            )
+          : undefined,
         onLaneWait: this.helperLaneWait(item.id),
         request: async (signal) =>
           this.classificationRequest(
@@ -9469,8 +9475,8 @@ export class Orchestrator {
       );
       config = null;
     }
-    if (config && itemRunners && this.options.readRepositoryConfig)
-      await this.prepareRepositoryAdmissions(config);
+    for (const [id, entry] of this.repositoryAdmissions)
+      if (entry.expires <= this.now()) this.repositoryAdmissions.delete(id);
     await dispatch(this.store, {
       now: this.now(),
       admission: this.admission,
@@ -9518,73 +9524,116 @@ export class Orchestrator {
     });
   }
 
-  private async prepareRepositoryAdmissions(config: ReturnType<typeof loadSettings>) {
-    const items = await this.store.run((q) =>
-      listWorkItemsByStatesSteps(q, ["queued", "running", "recovering"]),
+  private repositoryAdmission(q: Q, item: WorkItemRecord) {
+    if (!this.options.readRepositoryConfig || !this.options.itemRunners) return null;
+    const entry = this.repositoryAdmissions.get(item.id);
+    if (entry?.version === item.version) return entry;
+    afterCommit(q, () => {
+      if (this.shuttingDown || this.repositoryReads.has(item.id) || this.repositoryReads.size >= 4)
+        return;
+      this.repositoryReads.add(item.id);
+      this.readRepositoryAdmission(item).then(
+        () => {
+          this.repositoryReads.delete(item.id);
+          if (!this.shuttingDown)
+            return this.dispatch().catch((error: unknown) =>
+              journalCaught(
+                error,
+                "orchestrator.repositoryAdmission.dispatch",
+                item.id,
+                undefined,
+                this.options.journal,
+              ),
+            );
+        },
+        (error: unknown) => {
+          this.repositoryReads.delete(item.id);
+          journalCaught(
+            error,
+            "orchestrator.readRepositoryAdmission",
+            item.id,
+            undefined,
+            this.options.journal,
+          );
+        },
+      );
+    });
+    return undefined;
+  }
+
+  private async readRepositoryAdmission(item: WorkItemRecord) {
+    const repository = await this.repositoryBeforeSelection(item).catch((error: unknown) => {
+      journalCaught(
+        error,
+        "orchestrator.readRepositoryAdmission",
+        item.id,
+        undefined,
+        this.options.journal,
+      );
+      return null;
+    });
+    const file = repository ? await this.readRepositoryProfileFile(item.id, repository) : undefined;
+    const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
+    const labels = await this.readProfileLabels(
+      item,
+      previous?.profileLabels,
+      previous?.defaultRoles,
     );
-    const active = new Set(items.map(({ id }) => id));
-    for (const id of this.repositoryAdmissions.keys())
-      if (!active.has(id)) this.repositoryAdmissions.delete(id);
-    for (const item of items) {
-      if (item.state !== "queued") continue;
-      const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
-      const repository = await this.repositoryBeforeSelection(item).catch((error: unknown) => {
-        journalCaught(
-          error,
-          "orchestrator.prepareRepositoryAdmissions",
-          item.id,
-          undefined,
-          this.options.journal,
-        );
-        return null;
-      });
-      if (!repository) {
-        this.repositoryAdmissions.delete(item.id);
-        continue;
-      }
-      let entry = this.repositoryAdmissions.get(item.id);
-      if (!entry || entry.expires <= this.now() || !sameRepository(entry.repository, repository)) {
-        entry = {
-          repository,
-          file: this.readRepositoryProfileFile(item.id, repository),
-          expires: this.now() + 60_000,
-        };
-        this.repositoryAdmissions.set(item.id, entry);
-      }
-      const labels = await this.store.run((q) => this.keptAdmissionLabelsSteps(q, item));
-      const profileLabels = labels
-        ? labels.labels
-        : await this.readProfileLabels(item, previous?.profileLabels, previous?.defaultRoles);
-      if (!labels)
-        await this.store.run((q) =>
-          saveAdmissionLabelsSteps(q, item.id, item.version, profileLabels),
-        );
-      entry.profile = (
-        await this.selectRunProfiles(
-          item.id,
-          config,
-          profileLabels,
-          await entry.file,
-          undefined,
-          repository,
-        )
-      ).profiles.implementer;
-    }
+    await this.store.run((q) => saveAdmissionLabelsSteps(q, item.id, item.version, labels));
+    this.repositoryAdmissions.set(item.id, {
+      version: item.version,
+      repository,
+      file,
+      expires: this.now() + 60_000,
+    });
   }
 
   private async implementerAgent(item: WorkItemRecord, config: ReturnType<typeof loadSettings>) {
-    return this.store.run((q) => this.admissionAgentSteps(q, item, config));
+    return (
+      (await this.store.run((q) => this.admissionProfileSteps(q, item, config)))?.agent ??
+      resolveAgentProfiles(config).implementer.agent
+    );
   }
 
-  private *admissionAgentSteps(
+  private *admissionProfileSteps(
     q: Q,
     item: WorkItemRecord,
     config: ReturnType<typeof loadSettings>,
-  ) {
-    return (
-      this.repositoryAdmissions.get(item.id)?.profile?.agent ??
-      resolveAgentProfiles(config, yield* this.knownProfileLabelsSteps(q, item)).implementer.agent
-    );
+  ): Steps<AgentProfile | undefined> {
+    const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
+    const saved =
+      current && (current.status === "active" || current.status === "ended")
+        ? yield* this.profileSnapshotSteps(q, current.id)
+        : null;
+    if (saved?.sources?.implementer === "repository") return saved.profiles.implementer;
+    const entry =
+      item.state === "queued"
+        ? this.repositoryAdmission(q, item)
+        : this.repositoryAdmissions.get(item.id);
+    if (
+      entry === undefined &&
+      item.state === "queued" &&
+      this.options.readRepositoryConfig &&
+      this.options.itemRunners
+    )
+      return undefined;
+    const labels = yield* this.knownProfileLabelsSteps(q, item);
+    if (entry?.file?.agents)
+      return (yield* this.selectRunProfileSteps(
+        q,
+        item.id,
+        config,
+        labels,
+        entry.file,
+        undefined,
+        entry.repository ?? undefined,
+      )).profiles.implementer;
+    const requested = resolveAgentProfiles(config, labels).implementer;
+    const catalogs =
+      requested.model && this.options.modelCatalogs
+        ? yield* this.options.modelCatalogs(q, item.id)
+        : null;
+    return resolveProfileModel(requested, catalogs ?? [], "implementer", saved);
   }
 
   private *itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
@@ -9600,24 +9649,16 @@ export class Orchestrator {
   ): Steps<ItemRunnerVerdicts | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || !config) return null;
-    const labels = yield* this.knownProfileLabelsSteps(q, item);
-    const requested = resolveAgentProfiles(config, labels).implementer;
-    const run = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
-    const saved =
-      run && (run.status === "active" || run.status === "ended")
-        ? yield* this.profileSnapshotSteps(q, run.id)
-        : null;
-    if (saved?.sources?.implementer === "repository")
-      return yield* itemRunners(q, itemId, saved.profiles.implementer, this.now());
-    const admitted = this.repositoryAdmissions.get(item.id);
-    if (admitted?.profile)
-      return yield* itemRunners(q, itemId, admitted.profile, this.now(), admitted.repository);
-    const catalogs =
-      requested.model && this.options.modelCatalogs
-        ? yield* this.options.modelCatalogs(q, item.id)
-        : null;
-    const profile = resolveProfileModel(requested, catalogs ?? [], "implementer", saved);
-    return yield* itemRunners(q, itemId, profile, this.now());
+    const profile = yield* this.admissionProfileSteps(q, item, config);
+    return profile
+      ? yield* itemRunners(
+          q,
+          itemId,
+          profile,
+          this.now(),
+          this.repositoryAdmissions.get(itemId)?.repository ?? undefined,
+        )
+      : null;
   }
 
   private *ownerHasRunnerSteps(
@@ -9628,18 +9669,14 @@ export class Orchestrator {
   ): Steps<boolean | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return null;
-    return yield* ownerHasRunner(
-      q,
-      itemId,
-      yield* this.admissionAgentSteps(q, item, config),
-      this.now(),
-    );
+    const profile = yield* this.admissionProfileSteps(q, item, config);
+    return profile ? yield* ownerHasRunner(q, itemId, profile.agent, this.now()) : null;
   }
 
   /** The labels read for this queue entry, or else the ones the last run used. */
   private *knownProfileLabelsSteps(q: Q, item: WorkItemRecord): Steps<ProfileLabels | undefined> {
     const kept = yield* this.keptAdmissionLabelsSteps(q, item);
-    if (kept?.labels) return kept.labels;
+    if (kept) return kept.labels;
     if (!item.currentRunId) return undefined;
     return (yield* this.profileSnapshotSteps(q, item.currentRunId))?.profileLabels;
   }
@@ -9940,7 +9977,7 @@ export class Orchestrator {
     const admission = this.repositoryAdmissions.get(item.id);
     this.repositoryAdmissions.delete(item.id);
     if (!repository) return undefined;
-    return admission && sameRepository(admission.repository, repository)
+    return admission?.repository && sameRepository(admission.repository, repository)
       ? admission.file
       : this.readRepositoryProfileFile(item.id, repository);
   }
@@ -9965,33 +10002,63 @@ export class Orchestrator {
     }
   }
 
-  private async selectRunProfiles(
+  private selectRunProfiles(
+    itemId: string,
+    config: ReturnType<typeof loadSettings>,
+    labels: ProfileLabels | undefined,
+    repository: RepositoryConfig | undefined,
+    previous?: ProfileSnapshot,
+    keepRepository = false,
+  ) {
+    return this.store.run((q) =>
+      this.selectRunProfileSteps(
+        q,
+        itemId,
+        config,
+        labels,
+        repository,
+        previous,
+        undefined,
+        keepRepository,
+      ),
+    );
+  }
+
+  private *selectRunProfileSteps(
+    q: Q,
     itemId: string,
     config: ReturnType<typeof loadSettings>,
     labels: ProfileLabels | undefined,
     repository: RepositoryConfig | undefined,
     previous?: ProfileSnapshot,
     binding?: RepositoryBinding,
-  ): Promise<ProfileSnapshot> {
+    keepRepository = false,
+  ): Steps<ProfileSnapshot> {
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
     const preset = !problems && Boolean(labels?.implementer || labels?.reviewer);
     const source = preset ? "label" : "workspace";
-    const selection = await this.resolveProfileModels(
+    const selection = yield* this.resolveProfileModelSteps(
+      q,
       itemId,
       withoutLabelProblems(resolved),
       previous,
     );
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
-    const checked = { ...previous?.repositoryChecks };
+    const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
     const refused: string[] = [];
     if (!preset && !problems) {
       for (const role of ["implementer", "reviewer"] as const) {
         const profile = repository?.agents?.[role];
         if (!profile) continue;
-        const result = (checked[role] ??=
-          (await this.options.repositoryProfile?.(itemId, role, profile, binding)) ??
-          "no usable agent account");
+        const result = keepRepository
+          ? previous?.sources?.[role] === "repository"
+            ? previous.profiles[role]
+            : undefined
+          : this.options.repositoryProfile
+            ? yield* this.options.repositoryProfile(q, itemId, role, profile, binding)
+            : "no usable agent account";
+        checked[role] = result;
         if (typeof result !== "string") accepted[role] = result;
       }
       const base = selection.profiles;
@@ -10012,7 +10079,7 @@ export class Orchestrator {
         if (chosen) {
           selection.profiles[role] = chosen;
           delete selection.requestedModels?.[role];
-        } else if (profile) {
+        } else if (profile && (checked[role] || !keepRepository)) {
           const result = checked[role];
           const reason =
             typeof result === "string"
@@ -10046,9 +10113,10 @@ export class Orchestrator {
         ? [repository.error]
         : refused.length
           ? refused
-          : undefined,
+          : keepRepository
+            ? previous?.profileThoughts
+            : undefined,
       repositoryConfig: repository,
-      repositoryChecks: Object.keys(checked).length ? checked : undefined,
     };
   }
 
@@ -12731,10 +12799,19 @@ export class Orchestrator {
     requested: AgentProfiles,
     saved?: ProfileSnapshot,
   ): Promise<ProfileSelection> {
+    return this.store.run((q) => this.resolveProfileModelSteps(q, itemId, requested, saved));
+  }
+
+  private *resolveProfileModelSteps(
+    q: Q,
+    itemId: string,
+    requested: AgentProfiles,
+    saved?: ProfileSnapshot,
+  ): Steps<ProfileSelection> {
     const { modelCatalogs } = this.options;
     if (!modelCatalogs || !Object.values(requested).some((profile) => profile.model))
       return { profiles: requested, requestedModels: undefined };
-    const catalogs = (await this.store.run((q) => modelCatalogs(q, itemId))) ?? [];
+    const catalogs = (yield* modelCatalogs(q, itemId)) ?? [];
     const profiles = { ...requested };
     const requestedModels: NonNullable<ProfileSelection["requestedModels"]> = {};
     for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
@@ -12814,6 +12891,7 @@ export class Orchestrator {
             saved.profileLabels,
             saved.repositoryConfig,
             saved,
+            true,
           )
         : await this.resolveProfileModels(
             run.itemId,
@@ -14187,7 +14265,7 @@ type ProfileSnapshot = ProfileSelection & {
   mainCommit?: string | null;
   profileThoughts?: string[];
   repositoryConfig?: RepositoryConfig;
-  repositoryChecks?: Partial<Record<ProfileRole, AgentProfile | string>>;
+
   profileLabels?: ProfileLabels;
   profileQuestion?: string;
   defaultRoles?: ProfileRole[];
