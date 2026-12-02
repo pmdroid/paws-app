@@ -1233,12 +1233,11 @@ async function admit(
   for (const [pair, at] of journaled) if (at <= now - SKIP_JOURNAL_MS) journaled.delete(pair);
   for (const line of result.moves) journal(line);
   if (result.armed) emitJobReady(store);
-  if (options.log) {
-    for (const line of result.changes) options.log(line);
-    const previous = loggedPolicyHolds.get(store);
-    for (const [id, line] of result.policyHolds) if (previous?.get(id) !== line) options.log(line);
-    loggedPolicyHolds.set(store, result.policyHolds);
-  }
+  if (options.log) for (const line of result.changes) options.log(line);
+  const previous = loggedPolicyHolds.get(store);
+  for (const [id, line] of result.policyHolds)
+    if (previous?.get(id) !== line) (options.log ?? journal)(line);
+  loggedPolicyHolds.set(store, result.policyHolds);
   await options.onWaiting?.(result.waiting);
   await options.onRunnerSetup?.(result.setup);
   await options.onWaits?.(result.waits);
