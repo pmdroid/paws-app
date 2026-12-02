@@ -546,6 +546,7 @@ import {
   UPSTREAM_MAIN_REF,
   pushOutageCause,
   GitHubHttpError,
+  GitHubTokenError,
   SquashServerError,
   githubRateLimitResetAt,
   type GitExec,
@@ -2403,7 +2404,8 @@ export class Orchestrator {
         if (
           !this.shuttingDown &&
           (await context.isCurrent()) &&
-          (await this.holdForPushOutage(job, error))
+          ((await this.holdForMissingInstallation(job, error)) ||
+            (await this.holdForPushOutage(job, error)))
         )
           return;
         const resetAt = githubRateLimitResetAt(error, this.now());
@@ -3632,6 +3634,31 @@ export class Orchestrator {
     const asked = (await askAboutPushOutage(this.store, repositoryName, this.now())) === "asked";
     if ((await parkForPushOutage(this.store, job, outage, this.now())) === "lost") throw error;
     if (asked) await this.flush();
+    return true;
+  }
+
+  private async holdForMissingInstallation(job: Job, error: unknown): Promise<boolean> {
+    if (!(error instanceof GitHubTokenError) || error.status !== 404) return false;
+    const itemId = readString(job.payload, "itemId");
+    const firstHold = !readBoolean(job.payload, "missingInstallationLogged");
+    const heldJob = {
+      ...job,
+      payload: { ...(job.payload as Record<string, unknown>), missingInstallationLogged: true },
+    };
+    const item =
+      firstHold && itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
+    const repository = item ? await this.repositoryForItem(item) : null;
+    const installation = repository ? this.githubForRepository(repository)?.installationId : null;
+    if ((await waitForMergeTurn(this.store, heldJob, this.now(), 5 * 60_000)) === "lost")
+      throw error;
+    if (firstHold)
+      journalCaught(
+        error,
+        "orchestrator.holdForMissingInstallation",
+        itemId,
+        `GitHub App installation ${installation || "unknown"} is unavailable. Merge will retry in 5 minutes.`,
+        this.options.journal,
+      );
     return true;
   }
 
