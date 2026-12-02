@@ -4,7 +4,9 @@ import {
   closeoutTestFailuresSteps,
   closeoutTestPassesSteps,
   failureOccurrencesSteps,
+  firstWorkspaceIdSteps,
   inboxBacklogSteps,
+  listIssueVmOversizeSteps,
   mergeStallFactsSteps,
   mergedPathsSinceSteps,
   metricMinutesSteps,
@@ -509,6 +511,7 @@ export async function readAlerts(
   now = Date.now(),
   deployLag?: DeployLagCheck,
   agents?: AgentRoles,
+  workspaceId?: string,
 ): Promise<Alert[]> {
   const from = Math.floor((now - RUNNER_4XX_WINDOW_MS) / MINUTE_MS) * MINUTE_MS;
   const metrics = await db.run((q) =>
@@ -538,6 +541,10 @@ export async function readAlerts(
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
   const paused = await db.run((q) => listStartupPausesSteps(q));
+  const oversize = await db.run(function* (q) {
+    const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
+    return id === null ? [] : yield* listIssueVmOversizeSteps(q, id);
+  });
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
@@ -568,6 +575,13 @@ export async function readAlerts(
     ...mergeStalled(merges, now),
     ...runnerPinnedBacklog(pinned, now),
     ...startupPauses(paused),
+    ...oversize.map(({ repository, vcpus, memoryGb, diskGb, largest, since }): Alert => ({
+      id: `issue_vm_oversize:${repository}`,
+      severity: "critical",
+      title: `${repository} asks for a larger issue VM than any available`,
+      detail: `Requested ${vcpus} vCPU / ${memoryGb} GB / ${diskGb ?? 0} GB disk; the largest available is ${largest}. Its items wait until .agents/paws.yaml asks for less or a larger provider is added.`,
+      since,
+    })),
     ...sharedCheckFailures(failures, passes, now, fixes),
     ...sharedFailureCauses(causes, now),
     ...reviews.map(({ agent, model, message, since, count }): Alert => ({

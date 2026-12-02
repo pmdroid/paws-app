@@ -5,6 +5,7 @@ export const ALERT_KINDS = [
   { id: "github_budget_low", label: "GitHub API budget is low" },
   { id: "idle_capacity", label: "Runner slots are idle" },
   { id: "intake_backlog", label: "Linear intake is backed up" },
+  { id: "issue_vm_oversize", label: "A repository requests an issue VM larger than available" },
   { id: "merge_stalled", label: "Merge queue is stalled" },
   { id: "orphaned_blocker", label: "A blocker has no active Paws item" },
   { id: "repeated_failure", label: "An item repeatedly failed with the same error" },

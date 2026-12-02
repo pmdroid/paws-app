@@ -1012,7 +1012,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     const home = secrets.agentSettings?.home;
     const agents = home === undefined ? undefined : resolveAgentProfiles(loadSettings(home));
-    return Response.json(await readAlerts(secrets.store, Date.now(), secrets.deployLag, agents));
+    return Response.json(
+      await readAlerts(
+        secrets.store,
+        Date.now(),
+        secrets.deployLag,
+        agents,
+        principal?.workspaceId,
+      ),
+    );
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
     if (request.method !== "GET")
