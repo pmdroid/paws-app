@@ -25,7 +25,7 @@ export function renderIntakeAlerts(data: {
     );
   if (!waiting.length && !webhook && !holdUntil && !low) return "";
   return `<section class="overview-intake-alerts" role="alert" aria-label="Linear and intake alerts">
-    ${waiting.length ? `<details><summary>${esc(summary(waiting, now, holdUntil))}</summary><ul class="overview-intake-list" role="list">${waiting.map((entry) => row(entry, now)).join("")}</ul></details>` : ""}
+    ${waiting.length ? `<details id="overview-intake-waiting"><summary>${esc(summary(waiting, now, holdUntil))}</summary><ul class="overview-intake-list" role="list">${waiting.map((entry) => row(entry, now)).join("")}</ul></details>` : ""}
     ${webhook ? `<p>${esc(`${webhook.warning} Last verified delivery ${span(now - Date.parse(webhook.lastVerifiedAt))} ago. ${webhook.fix}`)}</p>` : ""}
     ${holdUntil ? `<p>Linear rate limit: waiting until ${esc(utcClock(holdUntil))} UTC</p>` : ""}
     ${low ? `<p>Linear request budget is low. ${esc(linearBudgetText(budget))}</p>` : ""}

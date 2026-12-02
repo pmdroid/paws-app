@@ -1187,6 +1187,17 @@ dialog.review-draw {
   font-size: var(--t-meta);
   color: var(--g7);
 }
+.merged-stats dt {
+  line-height: var(--s-4);
+}
+@media (max-width: 639px) {
+  .merged-times {
+    padding-inline: var(--s-4);
+  }
+  .merged-stats > div {
+    padding-inline: var(--s-2);
+  }
+}
 .merged-duration-bar {
   display: flex;
   height: var(--s-2);

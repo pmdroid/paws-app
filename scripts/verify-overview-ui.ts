@@ -189,6 +189,8 @@ try {
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
         .toBe(true);
     }
+    if (!before && width === 390)
+      await page.getByRole("region", { name: "Last 24 hours" }).scrollIntoViewIfNeeded();
     await page.screenshot({
       path: join(directory, `${prefix}-overview-${width}-${scheme}.png`),
       fullPage: before,
@@ -251,6 +253,9 @@ try {
       await expect(alerts).not.toContainText("requests left this hour");
       await alerts.getByText("Intake: 1 waiting", { exact: false }).click();
       await expect(alerts.getByText("Export audit log as CSV")).toBeVisible();
+      full.intake[0]!.attempts = 2;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect(alerts.getByText(/2 failed attempts/)).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
