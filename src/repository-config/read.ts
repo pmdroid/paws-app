@@ -24,7 +24,10 @@ export async function readMirrorRepositoryConfig(
   if (!pending) reads.set(remote, (pending = new Map()));
   const existing = pending.get(mirror);
   if (existing) return existing;
-  const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote).then(repositoryConfigFrom);
+  const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote).then((file) => ({
+    ...repositoryConfigFrom(file),
+    ...(file.ok ? { mainCommit: file.commit } : {}),
+  }));
   pending.set(mirror, read);
   try {
     return await read;
@@ -34,7 +37,9 @@ export async function readMirrorRepositoryConfig(
   }
 }
 
-function repositoryConfigFrom(read: Awaited<ReturnType<typeof trustedMainFile>>): RepositoryConfig {
+function repositoryConfigFrom(
+  read: Awaited<ReturnType<typeof upstreamMainFile>>,
+): RepositoryConfig {
   if (!read.ok)
     return {
       vm: { packages: [] },

@@ -237,6 +237,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "agent-catalog": ["journal", "db"],
   host: ["journal", "core", "db", "host-operation"],
   loop: [
+    "repository-config",
     "runner-models",
     "journal",
     "project-context",
@@ -481,7 +482,14 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-protocol",
     "workspace",
   ],
-  "runner-models": ["journal", "db", "runner-work", "runner-protocol", "runner-placement"],
+  "runner-models": [
+    "config",
+    "journal",
+    "db",
+    "runner-work",
+    "runner-protocol",
+    "runner-placement",
+  ],
   provisioning: ["journal", "config"],
   "member-vm": ["journal", "config", "db", "provisioning", "vm-provider-checks", "workspace"],
   "infra-costs": ["db", "settings", "workspace"],
@@ -498,7 +506,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   ],
   "vm-hosts": ["db", "journal", "webhook-body", "workspace"],
   "vm-provider-checks": ["config", "db", "journal", "provisioning"],
-  "repository-config": ["closeout-spec"],
+  "repository-config": ["closeout-spec", "config"],
   "review-score": ["db"],
   alerts: ["core", "db", "telemetry"],
 };

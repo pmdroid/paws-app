@@ -3,12 +3,15 @@ import { eq } from "drizzle-orm";
 import {
   getWorkItem,
   listItemHolds,
+  latestModelCatalogSteps,
+  saveAgentModelCatalog,
   noRunnerOffersLine,
   quotaCooldownLine,
   type Db,
   type PlacementRefusalCode,
 } from "../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
+import { repositoryProfileSteps } from "../src/runner-models";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -203,4 +206,28 @@ test("a quota cooldown names the usage limit and its reset ahead of an unoffered
   };
   expect(quotaCooldownLine(unoffered)).toBeNull();
   expect(noRunnerOffersLine(unoffered)).toBe("No runner offers claude opus");
+});
+
+test("repository profiles need a signed-in runner with the model and effort probes", async () => {
+  const { db, pair, queue, userId } = await fixture();
+  const runnerId = await pair("runner", 2, null);
+  await queue("item");
+  const placement = createRunnerPlacement({ store: db, now: () => NOW });
+  const profile = { agent: "claude" as const, model: MODEL, effort: "high" };
+  const select = (role: "implementer" | "reviewer", input = profile) =>
+    db.run((q) => repositoryProfileSteps(q, placement, "item", role, input));
+  expect(await select("implementer")).toContain("missing");
+  await offer(db, runnerId, [MODEL]);
+  expect(await select("reviewer")).toContain("no matching probed effort");
+  const header = await db.run((q) => latestModelCatalogSteps(q, runnerId, "claude"));
+  await saveAgentModelCatalog(db, {
+    agent: "claude",
+    runnerId,
+    userId,
+    model: MODEL,
+    updatedAt: NOW,
+    resultJson: JSON.stringify({ ...JSON.parse(header!), efforts: [{ id: "high", name: "High" }] }),
+  });
+  expect(await select("implementer")).toEqual(profile);
+  expect(await select("reviewer", { ...profile, model: "sol" })).toEqual(profile);
 });

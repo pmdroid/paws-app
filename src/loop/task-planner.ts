@@ -43,6 +43,7 @@ export function createTaskPlanner(options: {
     async plan(input: {
       taskKey: string;
       sessionId: string;
+      profile?: AgentProfile;
       request: (signal: AbortSignal) => Promise<string | readonly PromptPart[]>;
       onLaneWait?: (waiting: boolean) => Promise<void>;
     }): Promise<StoredTaskClassification> {
@@ -93,7 +94,7 @@ export function createTaskPlanner(options: {
           request,
           pawsRoot: options.pawsRoot,
           home: options.home,
-          profile: options.profile(),
+          profile: input.profile ?? options.profile(),
           signal: controller.signal,
           launch: options.launch,
           agentRunner: options.agentForSession?.(input.sessionId, input.onLaneWait),

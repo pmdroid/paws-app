@@ -182,7 +182,8 @@ export function createRunnerPlacement(options: {
     const found = yield* workspaceForOrganizationSteps(q, session.organizationId);
     if (!found) throw new PlacementUnavailableError("Runner workspace is unavailable");
     const workspace = { id: found.id };
-    const repository = item ? yield* getWorkItemRepositorySteps(q, item.id) : null;
+    const repository =
+      (item ? yield* getWorkItemRepositorySteps(q, item.id) : null) ?? input.repository ?? null;
     const issueId =
       item?.linearIssueId ?? session.issueId ?? (input.findingGroups ? session.sessionId : null);
     if (!issueId) throw new PlacementUnavailableError("Runner issue authority is unavailable");

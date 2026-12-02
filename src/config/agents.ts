@@ -42,6 +42,10 @@ const profileSchema = z.strictObject({
     .optional(),
   fast: z.boolean().optional(),
 });
+export const repositoryAgentProfileSchema = profileSchema.extend({
+  model: profileSchema.shape.model.default(null),
+});
+
 const settingsSchema = z.strictObject({
   defaults: z.strictObject({
     implementer: profileSchema,

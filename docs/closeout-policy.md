@@ -99,6 +99,9 @@ The optional `.agents/paws.yaml` file lets a repository request CPU, memory, dis
 
 ```yaml
 version: 1
+agents:
+  implementer: { agent: codex, model: gpt-6.2-sol, effort: high, fast: false }
+  reviewer: { agent: claude, model: opus }
 vm:
   resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
   packages: [libc6-dev, binutils, libstdc++-15-dev]
@@ -110,3 +113,7 @@ vm:
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`.
 
 Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and uses the same defaults as when the file is missing.
+
+Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
+
+Issue preset labels take precedence. Paws uses a repository profile when an eligible runner has a usable account and offers the requested model and effort. Otherwise Paws explains the fallback in the Linear session and uses the workspace profile. Paws saves the effective profiles and the trusted `main` commit with the run.
