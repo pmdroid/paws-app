@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Db } from "../src/db";
-import { createFakeRepositoryVmReader } from "../src/repository-vm";
+import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import {
   REPOSITORY_VM_SETTINGS_PATH,
   handleRepositoryVmSettingsRequest,
@@ -13,9 +13,9 @@ let db: Db;
 let close: () => Promise<void>;
 let audits: [string, string][];
 let instaBox: [number, number][] | null;
-const reader = createFakeRepositoryVmReader({
-  "acme/api": "specVersion: '1'\nresources:\n  cpus: 8\n  memory_gb: 16\npackages: [libxml2]\n",
-  "acme/web": "specVersion: 2\n",
+const reader = createFakeRepositoryConfigReader({
+  "acme/api": "version: 1\nvm:\n  resources: { cpus: 8, memory_gb: 16 }\n  packages: [libxml2]\n",
+  "acme/web": "version: 2\n",
 });
 
 beforeEach(async () => {
@@ -42,7 +42,10 @@ function call(method: string, body?: unknown, role = "admin") {
     store: db,
     csrfToken: "csrf",
     workspaceId: "ws",
-    readVm: reader.read,
+    readVm: async (repository) => {
+      const { vm, error } = await reader.read(repository);
+      return { ...vm, ...(error === undefined ? {} : { error }) };
+    },
     instaBoxSizes: async () => instaBox,
     now: () => 50,
     role,
@@ -90,7 +93,7 @@ test("GET shows each repository's file request beside its settings", async () =>
     },
     expect.objectContaining({
       repository: "acme/web",
-      request: { packages: [], error: expect.stringContaining("`.agents/vm.yaml` is invalid") },
+      request: { packages: [], error: expect.stringContaining("`.agents/paws.yaml` is invalid") },
     }),
   ]);
 });

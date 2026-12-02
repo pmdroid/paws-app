@@ -1,2 +1,3 @@
-specVersion: "1"
-resources: { disk_gb: 1001 }
+version: 1
+vm:
+  resources: { disk_gb: 1001 }
