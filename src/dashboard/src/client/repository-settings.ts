@@ -36,6 +36,7 @@ export function mountRepositorySettings(engine: string | null): void {
   let descriptions: Description[] | null = null;
   let descriptionsError = "";
   let describing = false;
+  const canReadVm = settingsAreEditable();
   let vmSettings: VmSettings | null = null;
   let vmError = "";
   const vmDrafts = new Map<string, VmDraft>();
@@ -75,7 +76,6 @@ export function mountRepositorySettings(engine: string | null): void {
             vmSettings!.repositories[vmIndex]!,
             vmIndex,
             vmSettings!.sizes,
-            settingsAreEditable(),
             vmDrafts.get(entry.repository),
             savingVm.has(entry.repository),
             vmFeedback.get(entry.repository),
@@ -111,7 +111,7 @@ export function mountRepositorySettings(engine: string | null): void {
       }));
     renderMarkup(
       root,
-      `<form><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${loaded ? controls : ""}</fieldset>${busy ? '<p role="status">Loading settings…</p>' : ""}${error ? `<p class="err" role="alert">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</form><section class="settings-section"><div class="settings-label"><h2>Repository descriptions</h2><p class="sub">Agents see this when they choose which repository to read.</p></div><div class="col">${vmError ? `<p class="err" role="alert">${esc(vmError)}</p>` : !vmSettings ? '<p role="status">Loading VM settings…</p>' : ""}${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : ""}${!rows ? '<p role="status">Loading descriptions…</p>' : rows.length ? `<ul role="list" class="repository-descriptions" aria-label="Repository descriptions">${rows.map(describe).join("")}</ul>` : '<p class="sub">No repositories yet.</p>'}</div></section>`,
+      `<form><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${loaded ? controls : ""}</fieldset>${busy ? '<p role="status">Loading settings…</p>' : ""}${error ? `<p class="err" role="alert">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</form><section class="settings-section"><div class="settings-label"><h2>Repository descriptions</h2><p class="sub">Agents see this when they choose which repository to read.</p></div><div class="col">${vmError ? `<p class="err" role="alert">${esc(vmError)}</p>` : canReadVm && !vmSettings ? '<p role="status">Loading VM settings…</p>' : ""}${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : ""}${!rows ? '<p role="status">Loading descriptions…</p>' : rows.length ? `<ul role="list" class="repository-descriptions" aria-label="Repository descriptions">${rows.map(describe).join("")}</ul>` : '<p class="sub">No repositories yet.</p>'}</div></section>`,
     );
   };
   const draft = () => {
@@ -263,14 +263,16 @@ export function mountRepositorySettings(engine: string | null): void {
     busy = false;
     paint();
   }
-  void request<VmSettings>(VM_SETTINGS_PATH)
-    .then((data) => {
-      vmSettings = data;
-    })
-    .catch((e) => {
-      vmError = e instanceof Error ? e.message : "Could not load VM settings.";
-    })
-    .then(paint);
+  if (canReadVm) {
+    void request<VmSettings>(VM_SETTINGS_PATH)
+      .then((data) => {
+        vmSettings = data;
+      })
+      .catch((e) => {
+        vmError = e instanceof Error ? e.message : "Could not load VM settings.";
+      })
+      .then(paint);
+  }
   void request<{ repositories: Description[] }>(DESCRIPTIONS_PATH)
     .then((data) => {
       descriptions = data.repositories;

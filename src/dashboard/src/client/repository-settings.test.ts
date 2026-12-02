@@ -251,11 +251,10 @@ test("members who are not admins see descriptions without editing controls", asy
   expect(window.document.querySelector("[data-description-clear]")).toBeNull();
 });
 
-test("member rendering presents repository VM values as text when available", async () => {
+test("members do not request admin-only repository VM data", async () => {
   await mount("repositories", false);
-  expect(project(0)).toContain("VM cap: 4 vCPU / 8 GB");
-  expect(project(0)).toContain("VM pin: 2 vCPU / 4 GB");
-  expect(project(0)).toContain("The VM request exceeds the cap.");
-  expect(project(0)).toContain("Packages: binutils");
+  expect(calls.some(({ path }) => path.endsWith("repository-vm"))).toBe(false);
+  expect(window.document.body.textContent).not.toContain("Loading VM settings");
   expect(window.document.querySelector("[data-repository-vm]")).toBeNull();
+  expect(window.document.querySelector('[role="alert"]')).toBeNull();
 });
