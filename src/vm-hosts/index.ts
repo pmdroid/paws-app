@@ -1,4 +1,4 @@
-export { vmHostFits, vmHostSlots } from "./slots";
+export { MICROVM_SIZES, vmHostFits, vmHostSlots } from "./slots";
 export type { VmHostMetrics, VmHostSlotReason, VmHostSlots } from "./slots";
 export { handleVmHostRequest, isVmHostPath, parseVmHostSettings } from "./http";
 export type { VmHostHttpOptions, VmHostView } from "./http";

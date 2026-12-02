@@ -10,6 +10,11 @@ export type VmHostSlotReason = "cpu" | "memory" | "disk" | "cap" | "unknown";
 
 export type VmHostSlots = { slots: number; reason: VmHostSlotReason };
 
+export const MICROVM_SIZES = {
+  vcpus: [2, 4, 8, 16, 32],
+  memoryGb: [4, 8, 16, 32, 64, 128],
+} as const;
+
 const GIB = 1024 ** 3;
 
 const POOL_FREE_SHARE = 0.2;
@@ -37,10 +42,16 @@ export function vmHostSlots(host: VmHostMetrics, size: VmHostSettings): VmHostSl
   return fits;
 }
 
-export function hostIssueVmSize(spec: IssueVmSpec, host: VmHostSettings) {
+export function hostIssueVmSize(
+  spec: IssueVmSpec,
+  host: VmHostSettings,
+): { vcpus: number; memoryGb: number; diskGb: number } | null {
+  const vcpus = MICROVM_SIZES.vcpus.find((size) => size >= spec.vcpus);
+  const memoryGb = MICROVM_SIZES.memoryGb.find((size) => size >= spec.memoryGb);
+  if (vcpus === undefined || memoryGb === undefined) return null;
   return {
-    vcpus: Math.ceil(spec.vcpus),
-    memoryGb: Math.ceil(spec.memoryGb),
+    vcpus,
+    memoryGb,
     diskGb: Math.max(host.vmDiskGb, Math.ceil(spec.diskGb ?? 0)),
   };
 }
@@ -52,18 +63,17 @@ export function vmHostFits(
   live: { spec: IssueVmSpec | null }[],
 ): boolean {
   const size = hostIssueVmSize(requested, settings);
-  if (size.vcpus > 32 || size.memoryGb > 128 || size.diskGb > 500) return false;
+  if (!size || size.diskGb > 500) return false;
   if (live.length >= Math.min(settings.slotCap ?? 254, 254)) return false;
-  const used = live.map(({ spec }) =>
-    spec
+  for (const { spec } of live) {
+    const vm = spec
       ? hostIssueVmSize(spec, settings)
       : {
           vcpus: settings.vmVcpus,
           memoryGb: settings.vmMemoryGb,
           diskGb: settings.vmDiskGb,
-        },
-  );
-  for (const vm of used) {
+        };
+    if (!vm) return false;
     size.vcpus += vm.vcpus;
     size.memoryGb += vm.memoryGb;
     size.diskGb += vm.diskGb;

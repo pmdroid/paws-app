@@ -5,7 +5,14 @@ import {
   recordRunnerHostStatusSteps,
   type Db,
 } from "../src/db";
-import { handleVmHostRequest, vmHostSlots, type VmHostView } from "../src/vm-hosts";
+import {
+  handleVmHostRequest,
+  MICROVM_SIZES,
+  vmHostFits,
+  vmHostSlots,
+  type VmHostView,
+} from "../src/vm-hosts";
+import { hostIssueVmSize } from "../src/vm-hosts/slots";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -64,6 +71,43 @@ test("the thin pool limits slots to its size less 20%, counting each VM's memory
     slots: 0,
     reason: "disk",
   });
+});
+
+test.each([
+  [3, 5, 4, 8],
+  [2, 4, 2, 4],
+  [3, 14, 4, 16],
+  [4, 16, 4, 16],
+  [20, 40, 32, 64],
+  [32, 100, 32, 128],
+])("%i vCPU and %i GB round independently to %i vCPU and %i GB", (vcpus, memoryGb, cpu, memory) => {
+  expect(hostIssueVmSize({ vcpus, memoryGb, diskGb: 30.5, packages: [] }, DEFAULTS)).toEqual({
+    vcpus: cpu,
+    memoryGb: memory,
+    diskGb: 31,
+  });
+});
+
+test("requests beyond the standard CPU, memory or disk limits do not fit", () => {
+  const host = { cpuCount: 128, memoryTotalBytes: 512 * GIB };
+  const largest = { vcpus: 32, memoryGb: 128, diskGb: 500, packages: [] };
+  expect(MICROVM_SIZES.vcpus.at(-1)).toBe(32);
+  expect(MICROVM_SIZES.memoryGb.at(-1)).toBe(128);
+  expect(vmHostFits(host, DEFAULTS, largest, [])).toBe(true);
+  for (const spec of [
+    { ...largest, vcpus: 33, memoryGb: 8 },
+    { ...largest, vcpus: 8, memoryGb: 129 },
+    { ...largest, diskGb: 500.1 },
+  ]) {
+    expect(vmHostFits(host, DEFAULTS, spec, [])).toBe(false);
+  }
+});
+
+test("host capacity counts rounded resources for both requested and live VMs", () => {
+  const host = { cpuCount: 11, memoryTotalBytes: 23 * GIB };
+  const spec = { vcpus: 3, memoryGb: 5, diskGb: null, packages: [] };
+  expect(vmHostFits(host, DEFAULTS, spec, [])).toBe(true);
+  expect(vmHostFits(host, DEFAULTS, spec, [{ spec }])).toBe(false);
 });
 
 const cleanups: (() => Promise<void>)[] = [];
