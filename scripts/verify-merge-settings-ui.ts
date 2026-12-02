@@ -104,6 +104,12 @@ try {
     if (width === 1440) expect(widths[0]).toBe(400);
     await expect(page.locator("#merge-repositories-projects-group")).not.toHaveAttribute("open");
     await page.screenshot({ path: join(directory, `merging-${width}.png`) });
+    const repositories = page.locator("#merge-repositories-projects-group > summary");
+    await repositories.click();
+    await expect(
+      page.locator('[data-slot="native-select-wrapper"]:has(#repo-findings-0)'),
+    ).toHaveCSS("max-width", "400px");
+    await repositories.click();
 
     await page.keyboard.press("/");
     const search =

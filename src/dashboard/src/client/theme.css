@@ -2231,7 +2231,9 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.merge-fields .ds-fold :is(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+.merge-fields
+  .ds-fold
+  :is([data-slot="native-select-wrapper"], textarea, input:not([type="checkbox"], [type="radio"])) {
   width: 100%;
   max-width: 400px;
 }
