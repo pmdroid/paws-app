@@ -91,8 +91,8 @@ test.each([
 test("requests beyond the standard CPU, memory or disk limits do not fit", () => {
   const host = { cpuCount: 128, memoryTotalBytes: 512 * GIB };
   const largest = { vcpus: 32, memoryGb: 128, diskGb: 500, packages: [] };
-  expect(MICROVM_SIZES.vcpus.at(-1)).toBe(largest.vcpus);
-  expect(MICROVM_SIZES.memoryGb.at(-1)).toBe(largest.memoryGb);
+  expect(MICROVM_SIZES.vcpus.at(-1)).toBe(32);
+  expect(MICROVM_SIZES.memoryGb.at(-1)).toBe(128);
   expect(vmHostFits(host, DEFAULTS, largest, [])).toBe(true);
   for (const spec of [
     { ...largest, vcpus: 33, memoryGb: 8 },
