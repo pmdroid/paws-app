@@ -321,7 +321,6 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const [help, setHelp] = useState(false);
     const menu = useRef<HTMLButtonElement>(null);
     const navigating = useRef(false);
-    const searchOnOpen = useRef(false);
     authenticate = (value) => {
       setAuthenticated(value);
       if (!value) {
@@ -353,7 +352,6 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
         )
           return;
         event.preventDefault();
-        searchOnOpen.current = true;
         setOpen(true);
       };
       window.addEventListener("keydown", search);
@@ -434,15 +432,13 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                   <SheetContent
                     side="left"
                     className="w-72 max-w-[calc(100%-2rem)] gap-0 bg-secondary-background p-0"
-                    initialFocus={() => {
-                      if (!searchOnOpen.current) return true;
-                      searchOnOpen.current = false;
-                      return (
+                    initialFocus={() =>
+                      (merging &&
                         document.querySelector<HTMLElement>(
                           '[role="dialog"] [data-settings-search]',
-                        ) ?? true
-                      );
-                    }}
+                        )) ||
+                      true
+                    }
                     finalFocus={() =>
                       navigating.current
                         ? document.querySelector<HTMLElement>("#content")

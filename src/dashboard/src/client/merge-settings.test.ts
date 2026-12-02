@@ -395,7 +395,7 @@ describe("Conflict-prone files", () => {
     const html = render(
       Array.from({ length: 12 }, (_, index) => file(`src/f${index}.ts`, 12 - index)),
     );
-    expect(html).toContain('<details id="merge-hot-files-all"><summary>Show all 12</summary>');
+    expect(html).toContain("<summary>Show all 12</summary>");
     expect(html.indexOf("src/f9.ts")).toBeLessThan(html.indexOf("Show all"));
     expect(html.indexOf("src/f10.ts")).toBeGreaterThan(html.indexOf("Show all"));
   });
@@ -414,12 +414,14 @@ describe("Conflict-prone files", () => {
       error: null,
       saved: false,
     });
-    expect(html.match(/<input[^>]*data-path="src\/index.ts"[^>]*>/)?.[0]).not.toContain("checked");
-    expect(html).toContain('<span class="ds-hint">Not held</span>');
+    expect(html).toContain(
+      '<input type="checkbox" name="hot-hold" data-repository="acme/platform" data-path="src/index.ts"> Hold work that changes this file</label><span class="sub">Not held</span>',
+    );
     expect(html).toContain('<li class="hot-file opacity-60"><code>src/index.ts</code>');
     expect(html).not.toContain("Holding");
-    expect(html).toMatch(/data-path="src\/db\/drizzle-pg\/meta\/_journal.json"[^>]*checked/);
-    expect(html).toContain("Migrations made side by side need a manual rebase");
+    expect(html).toContain(
+      'data-path="src/db/drizzle-pg/meta/_journal.json" checked> Hold work that changes this file</label><p class="sub">Migrations made side by side need a manual rebase</p>',
+    );
     expect(
       mergeSettingsBody({
         ...data(),
@@ -429,9 +431,7 @@ describe("Conflict-prone files", () => {
   });
 
   test("an engine without parallel files shows the toggle disabled", () => {
-    expect(render([file("src/index.ts", 1)])).toMatch(
-      /<input[^>]*disabled[^>]*name="hot-hold"[^>]*checked/,
-    );
+    expect(render([file("src/index.ts", 1)])).toContain(" checked disabled> Hold work");
   });
 
   test("says nothing is held back without conflicts", () => {
@@ -453,7 +453,9 @@ describe("Conflict-prone files", () => {
   test("the hold switch and the rule render with a list, an empty list and no list", () => {
     for (const hotFiles of [[file("src/index.ts", 3)], [], undefined]) {
       const html = ruled(hotFiles ? { hotFiles } : {});
-      expect(html).toMatch(/name="overlap-hold"[^>]*checked/);
+      expect(html).toContain(
+        '<input type="checkbox" name="overlap-hold" aria-describedby="merge-overlap-hold-help" checked> Hold work that changes conflict-prone files</label>',
+      );
       expect(html).toContain(
         "On, a restart that changes one of these files waits until the other work on it has merged. Off, it does not wait for these files and is rebased if it conflicts.",
       );
@@ -472,9 +474,9 @@ describe("Conflict-prone files", () => {
       "No file reached 3 conflicts in the last 14 days, so nothing is held back.",
     );
     expect(ruled({})).toContain("The conflict-prone files could not be listed.");
-    expect(
-      ruled({ overlapHold: false }).match(/<input[^>]*name="overlap-hold"[^>]*>/)?.[0],
-    ).not.toContain("checked");
+    expect(ruled({ overlapHold: false })).toContain(
+      'aria-describedby="merge-overlap-hold-help"> Hold work that changes conflict-prone files',
+    );
   });
 
   test("the save body carries the switch and both numbers", () => {
@@ -496,18 +498,14 @@ describe("Conflict-prone files", () => {
         { ...file("src/busy.ts", 4), held: true },
       ],
     });
-    const box = (markup: string, path: string) =>
-      markup.match(new RegExp(`<input[^>]*data-path="${path}"[^>]*>`))?.[0];
-    expect(box(html, "src/index.ts")).toContain("disabled");
-    expect(box(html, "src/index.ts")).not.toContain("checked");
-    expect(box(html, "src/busy.ts")).toContain("disabled");
-    expect(box(html, "src/busy.ts")).toContain("checked");
-    const editable = ruled({
-      parallelFiles: [],
-      hotFiles: [{ ...file("src/busy.ts", 4), held: true }],
-    });
-    expect(box(editable, "src/busy.ts")).not.toContain("disabled");
-    expect(box(editable, "src/busy.ts")).toContain("checked");
+    expect(html).toContain('data-path="src/index.ts" disabled> Hold work that changes this file');
+    expect(html).toContain('data-path="src/busy.ts" checked disabled> Hold work that changes');
+    expect(
+      ruled({
+        parallelFiles: [],
+        hotFiles: [{ ...file("src/busy.ts", 4), held: true }],
+      }),
+    ).toContain('data-path="src/busy.ts" checked> Hold work');
   });
 
   test("an out-of-range number is named under its field and blocks the save", () => {
@@ -547,7 +545,7 @@ test("Linear session controls render saved choices and save only applicable minu
   for (const sessionDone of ["pull_request", "ci_green", "settled"] as const) {
     const settings = { ...data(), sessionDone, sessionQuietMinutes: 17 };
     const html = renderMergeSettings({ data: settings, busy: null, error: null, saved: false });
-    expect(html).toMatch(new RegExp(`name="session-done"[^>]*checked[^>]*value="${sessionDone}"`));
+    expect(html).toContain(`value="${sessionDone}" checked`);
     expect(html.includes('name="session-quiet"')).toBe(sessionDone === "settled");
     expect(mergeSettingsBody(settings)).toMatchObject({
       sessionDone,

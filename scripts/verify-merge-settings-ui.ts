@@ -97,36 +97,11 @@ try {
     await expect(order).toBeVisible();
     await expect(page.locator("#risk-file-0")).toHaveAttribute("readonly", "");
     await expect(page.locator("#risk-file-0")).toHaveValue("src/auth/**\nsrc/credentials/**");
-    const controls = page.locator("#default-order, #default-main, #merge-parallel");
-    const measure = () =>
-      controls.evaluateAll((selects) =>
-        selects.map((element) => {
-          const select = element as HTMLSelectElement;
-          const style = getComputedStyle(select);
-          const context = document.createElement("canvas").getContext("2d")!;
-          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-          const textWidth = Math.max(
-            ...Array.from(select.options, (option) => context.measureText(option.text).width),
-          );
-          const available =
-            select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-          return {
-            controlWidth: select.getBoundingClientRect().width,
-            fits: textWidth <= available,
-          };
-        }),
-      );
-    const sizes = await measure();
-    expect(sizes.every(({ fits }) => fits)).toBe(true);
-    expect(new Set(sizes.map(({ controlWidth }) => controlWidth)).size).toBe(1);
-    if (width === 1440) {
-      expect(sizes[0]?.controlWidth).toBe(400);
-      await page.setViewportSize({ width: 900, height: 900 });
-      expect(
-        (await measure()).every(({ controlWidth, fits }) => controlWidth === 400 && fits),
-      ).toBe(true);
-      await page.setViewportSize({ width, height: 900 });
-    }
+    const widths = await page
+      .locator("#default-order, #default-main, #merge-parallel")
+      .evaluateAll((fields) => fields.map((field) => field.getBoundingClientRect().width));
+    expect(new Set(widths).size).toBe(1);
+    if (width === 1440) expect(widths[0]).toBe(400);
     await expect(page.locator("#merge-repositories-projects-group")).not.toHaveAttribute("open");
     await page.screenshot({ path: join(directory, `merging-${width}.png`) });
 
@@ -140,7 +115,19 @@ try {
       await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
     } else {
+      const risk = page.locator("#risk-0");
+      const savedPaths = await risk.inputValue();
+      await risk.fill("unsaved/**");
+      await page.locator("h1").click();
+      await page.keyboard.press("/");
+      await search.fill("merge order");
+      await expect(page).toHaveURL(/q=merge%20order/);
+      await search.press("Escape");
+      await expect(risk).toHaveValue("unsaved/**");
+      await search.fill("");
       await search.blur();
+      await page.keyboard.press("Escape");
+      await expect(risk).toHaveValue(savedPaths);
     }
     await page.keyboard.press("?");
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();

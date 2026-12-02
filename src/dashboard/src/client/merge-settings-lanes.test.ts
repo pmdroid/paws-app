@@ -236,5 +236,5 @@ test("Add repository opens on request and closes once the repository is added", 
   expect(field<HTMLDetailsElement>(root, "#merge-repositories-projects-group").open).toBe(true);
   expect(field<HTMLDetailsElement>(root, "#merge-add-repository").open).toBe(false);
   expect(field(root, "#new-repository").value).toBe("");
-  expect(field<HTMLElement>(root, "#merge-repositories-projects h4").textContent).toBe("acme/web");
+  expect(field<HTMLElement>(root, "#merge-repositories-projects h3").textContent).toBe("acme/web");
 });

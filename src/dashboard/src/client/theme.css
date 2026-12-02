@@ -2227,15 +2227,16 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .merge-fields > .ds-settings-section:first-child {
   margin-top: 0;
 }
-.merge-fold-body {
-  padding-block: var(--s-2);
+.merge-fields .settings-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
-.merge-fold-body > .ds-hint {
-  margin-bottom: var(--s-2);
+.merge-fields .ds-fold :is(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+  width: 100%;
+  max-width: 400px;
 }
-.merge-fold-repository h4 {
-  margin-block: var(--s-2);
-  font: 500 var(--t-meta)/18px var(--font-mono);
+.merge-fields .ds-fold :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--accent);
 }
 .merge-risk-repository {
   width: 100%;
