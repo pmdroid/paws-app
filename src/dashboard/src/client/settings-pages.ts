@@ -178,7 +178,7 @@ export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
-const MEMBER_PAGES: readonly string[] = ["splits", "issue-vms"];
+const MEMBER_PAGES: readonly string[] = ["repositories", "splits", "issue-vms"];
 const SELF_EXPLAINING_PAGES: readonly string[] = ["integrations"];
 const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
 

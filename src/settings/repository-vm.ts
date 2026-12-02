@@ -2,6 +2,7 @@ import { BOAT_SIZES, loadSettings, MEMBER_VM_PROVIDERS } from "../config";
 import {
   clearRepositoryVmSettingSteps,
   listWorkspaceRepositoryNamesSteps,
+  listWorkspaceRepositoriesSteps,
   repositoryVmSettingsSteps,
   workspaceVmHostsSteps,
   changeRepositoryVmSettingSteps,
@@ -24,6 +25,7 @@ export type RepositoryVmSettingsOptions = {
   instaBoxSizes?: () => Promise<[number, number][] | null>;
   trustedOrigin?: string;
   role?: string;
+  teamIds?: readonly string[];
   userId?: string;
   audit: (action: string, subject: string) => Promise<void>;
   now?: () => number;
@@ -50,10 +52,11 @@ export async function handleRepositoryVmSettingsRequest(
       { error: "Repository VM settings are only available on the local Paws origin" },
       403,
     );
-  if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can read or change repository VM settings." }, 403);
+  const admin = options.role === undefined || isWorkspaceAdmin(options.role);
+  if (!admin && (request.method !== "GET" || options.role !== "member"))
+    return json({ error: "Only workspace admins can change repository VM settings." }, 403);
   try {
-    if (request.method === "GET") return json(await listing(options));
+    if (request.method === "GET") return json(await listing(options, admin));
     if (request.method !== "PUT" && request.method !== "DELETE")
       return json({ error: "Method not allowed" }, 405);
     return await change(request, options);
@@ -63,9 +66,17 @@ export async function handleRepositoryVmSettingsRequest(
   }
 }
 
-async function listing(options: RepositoryVmSettingsOptions) {
+async function listing(options: RepositoryVmSettingsOptions, admin = true) {
   const { names, stored } = await options.store.run(function* (q) {
-    const listed = yield* listWorkspaceRepositoryNamesSteps(q, options.workspaceId);
+    const listed = admin
+      ? yield* listWorkspaceRepositoryNamesSteps(q, options.workspaceId)
+      : [
+          ...new Map(
+            (yield* listWorkspaceRepositoriesSteps(q, options.workspaceId))
+              .filter(({ teamId }) => options.teamIds?.includes(teamId))
+              .map(({ repository }) => [repository.toLowerCase(), repository]),
+          ).values(),
+        ];
     return {
       names: listed,
       stored: yield* repositoryVmSettingsSteps(q, options.workspaceId, listed),
@@ -85,7 +96,7 @@ async function listing(options: RepositoryVmSettingsOptions) {
       }),
     })),
   );
-  return { repositories, sizes: await offeredSizes(options) };
+  return { repositories, sizes: admin ? await offeredSizes(options) : [] };
 }
 
 async function offeredSizes(options: RepositoryVmSettingsOptions): Promise<Size[]> {

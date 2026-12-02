@@ -639,6 +639,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           !(
             (path === ISSUE_VM_MEMBERS_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
+              path === REPOSITORY_VM_SETTINGS_PATH ||
               path === SPLIT_SETTINGS_PATH) &&
             request.method === "GET"
           )) ||
@@ -1060,7 +1061,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       readVm: readRepositoryVm,
       home,
       ...(instaBoxSizes === undefined ? {} : { instaBoxSizes }),
-      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
+      ...(principal === undefined
+        ? {}
+        : { role: principal.role, userId: principal.userId, teamIds: principal.teamIds }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
           workspaceId: principal?.workspaceId ?? null,

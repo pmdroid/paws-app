@@ -244,17 +244,16 @@ test("a description error appears beside the field and keeps the typed text", as
     "Typed text",
   );
 });
-test("members who are not admins see descriptions without editing controls", async () => {
+test("members see VM values without requesting admin settings or rendering edit controls", async () => {
   await mount("repositories", false);
-  expect(window.document.body.textContent).toContain("Billing service");
-  expect(window.document.querySelector("#description-0")).toBeNull();
-  expect(window.document.querySelector("[data-description-clear]")).toBeNull();
-});
-
-test("members do not request admin-only repository VM data", async () => {
-  await mount("repositories", false);
-  expect(calls.some(({ path }) => path.endsWith("repository-vm"))).toBe(false);
-  expect(window.document.body.textContent).not.toContain("Loading VM settings");
-  expect(window.document.querySelector("[data-repository-vm]")).toBeNull();
+  expect(calls).toEqual([
+    expect.objectContaining({ path: "/api/settings/repository-vm", method: "GET" }),
+  ]);
+  const text = window.document.body.textContent;
+  expect(text).toContain("Requested 8 vCPU / 16 GB");
+  expect(text).toContain("Packages: binutils");
+  expect(text).toContain("VM cap: 4 vCPU / 8 GB");
+  expect(text).toContain("VM pin: 2 vCPU / 4 GB");
+  expect(window.document.querySelector("#repositories-settings form")).toBeNull();
   expect(window.document.querySelector('[role="alert"]')).toBeNull();
 });

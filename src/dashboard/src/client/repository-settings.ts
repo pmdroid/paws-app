@@ -36,7 +36,7 @@ export function mountRepositorySettings(engine: string | null): void {
   let descriptions: Description[] | null = null;
   let descriptionsError = "";
   let describing = false;
-  const canReadVm = settingsAreEditable();
+  const editable = settingsAreEditable();
   let vmSettings: VmSettings | null = null;
   let vmError = "";
   const vmDrafts = new Map<string, VmDraft>();
@@ -76,12 +76,13 @@ export function mountRepositorySettings(engine: string | null): void {
             vmSettings!.repositories[vmIndex]!,
             vmIndex,
             vmSettings!.sizes,
+            editable,
             vmDrafts.get(entry.repository),
             savingVm.has(entry.repository),
             vmFeedback.get(entry.repository),
           );
     const disabled = describing ? "disabled" : "";
-    if (!settingsAreEditable() || !descriptions)
+    if (!editable || !descriptions)
       return `<li class="repository-description">${name}${current}${label}${vm}</li>`;
     if (!editing.has(entry.repository))
       return `<li class="repository-description">${name}<button class="btn" type="button" data-description-edit="${i}" ${disabled}>${entry.text ? "Edit" : "Add description"}</button>${current}${label}${vm}</li>`;
@@ -109,9 +110,20 @@ export function mountRepositorySettings(engine: string | null): void {
         text: null,
         source: null,
       }));
+    const github = editable
+      ? `<form><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${loaded ? controls : ""}</fieldset>${busy ? '<p role="status">Loading settings…</p>' : ""}${error ? `<p class="err" role="alert">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</form>`
+      : "";
+    const listLabel = editable ? "Repository descriptions" : "Repository VM settings";
+    const list = rows
+      ? rows.length
+        ? `<ul role="list" class="repository-descriptions" aria-label="${listLabel}">${rows.map(describe).join("")}</ul>`
+        : '<p class="sub">No repositories yet.</p>'
+      : editable && !descriptionsError
+        ? '<p role="status">Loading descriptions…</p>'
+        : "";
     renderMarkup(
       root,
-      `<form><fieldset class="settings-fields" ${busy ? "disabled" : ""}>${loaded ? controls : ""}</fieldset>${busy ? '<p role="status">Loading settings…</p>' : ""}${error ? `<p class="err" role="alert">${esc(error)}</p>` : message ? `<p role="status">${esc(message)}</p>` : ""}</form><section class="settings-section"><div class="settings-label"><h2>Repository descriptions</h2><p class="sub">Agents see this when they choose which repository to read.</p></div><div class="col">${vmError ? `<p class="err" role="alert">${esc(vmError)}</p>` : canReadVm && !vmSettings ? '<p role="status">Loading VM settings…</p>' : ""}${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : ""}${!rows ? (descriptionsError ? "" : '<p role="status">Loading descriptions…</p>') : rows.length ? `<ul role="list" class="repository-descriptions" aria-label="Repository descriptions">${rows.map(describe).join("")}</ul>` : '<p class="sub">No repositories yet.</p>'}</div></section>`,
+      `${github}<section class="settings-section"><div class="settings-label"><h2>${editable ? "Repository descriptions" : "VM settings"}</h2>${editable ? '<p class="sub">Agents see this when they choose which repository to read.</p>' : ""}</div><div class="col">${vmError ? `<p class="err" role="alert">${esc(vmError)}</p>` : !vmSettings ? '<p role="status">Loading VM settings…</p>' : ""}${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : ""}${list}</div></section>`,
     );
   };
   const draft = () => {
@@ -132,7 +144,7 @@ export function mountRepositorySettings(engine: string | null): void {
   });
   const saveVm = async (form: HTMLFormElement) => {
     const entry = vmSettings?.repositories[Number(form.dataset.repositoryVm)];
-    if (!entry || !settingsAreEditable() || savingVm.has(entry.repository)) return;
+    if (!entry || !editable || savingVm.has(entry.repository)) return;
     const { repository } = entry;
     const values = vmForm(form);
     vmDrafts.set(repository, values);
@@ -264,7 +276,6 @@ export function mountRepositorySettings(engine: string | null): void {
     paint();
   }
   const loadVm = async () => {
-    if (!canReadVm) return;
     try {
       vmSettings = await request<VmSettings>(VM_SETTINGS_PATH);
     } catch (e) {
@@ -280,6 +291,10 @@ export function mountRepositorySettings(engine: string | null): void {
     }
   };
   void run(async () => {
+    if (!editable) {
+      await loadVm();
+      return;
+    }
     const [githubAccess] = await Promise.allSettled([
       request<Access>("/api/settings/github-access"),
       loadDescriptions(),
