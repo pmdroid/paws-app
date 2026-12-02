@@ -289,7 +289,7 @@ test("a failed session refresh clears the repository view without starting anoth
   await mount("repositories");
   const paths: string[] = [];
   globalThis.fetch = Object.assign(
-    async (url: URL | string) => {
+    async (url: Parameters<typeof fetch>[0]) => {
       paths.push(String(url));
       return new Response(null, { status: 500 });
     },
