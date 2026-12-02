@@ -128,6 +128,7 @@ export interface RunAgentOptions {
   reviewFindings?: readonly ReviewFindingGroup[];
   hostAccess?: boolean;
   prepareOnly?: boolean;
+  captureReply?: boolean;
   role: AgentRole;
   itemId: string;
   runId: string;

@@ -1802,6 +1802,7 @@ export async function executeRunnerCommand(
         : {}),
       ...commandTools(command, emit, options.answer, options.signal),
       ...(repositories.addRepository ? { addRepository: repositories.addRepository } : {}),
+      captureReply: command.type === "review" || command.type === "helper",
       prepareOnly: !repository && command.type !== "helper" && !task,
       itemId: repository || task ? command.itemId : (talk?.itemId ?? job.executionId),
       runId: job.executionId,

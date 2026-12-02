@@ -609,6 +609,20 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       });
       return true;
     }
+    if (step.type === "opencode_reply") {
+      send({ jsonrpc: "2.0", id: prompt, result: { stopReason: "end_turn" } });
+      await Bun.sleep(20);
+      for (const text of step.chunks)
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId,
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+          },
+        });
+      return true;
+    }
     if (step.type === "end") {
       send({ jsonrpc: "2.0", id: prompt, result: { stopReason: step.stopReason ?? "end_turn" } });
       for (const update of step.updatesAfterResponse ?? [])

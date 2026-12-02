@@ -17,6 +17,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type StopReason,
+  type SessionNotification,
   type AnyMessage,
   type Stream,
 } from "@agentclientprotocol/sdk";
@@ -59,6 +60,8 @@ import {
   type RunAgentResult,
 } from "./types";
 import type { OwnedProcess } from "./process";
+
+const OPENCODE_REPLY_DRAIN_MS = 250;
 
 const CLIENT_INFO = { name: "paws", version: "0.0.0" };
 
@@ -468,16 +471,20 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     }
     assertRunning();
     if (!child.stdin || !child.stdout) throw new Error("agent stdio pipes were not created");
+    const drainReply = profile.agent === "opencode" && options.captureReply === true;
+    let drainingReply = false;
     const stream = endTurnAtPromptResponse(
       ndJsonStream(
         Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
         Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
       ),
+      drainReply,
     );
     const exit = new Promise<never>((_, reject) => {
-      child.once("exit", (code, signal) =>
-        reject(new Error(`Agent exited (${signal ?? code}) before completing the session`)),
-      );
+      child.once("exit", (code, signal) => {
+        if (!drainingReply)
+          reject(new Error(`Agent exited (${signal ?? code}) before completing the session`));
+      });
       child.once("error", reject);
     });
     result = await Promise.race([
@@ -638,6 +645,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           clock,
         });
 
+        if (drainReply && outcome.stopReason === "end_turn" && !state.cancelling) {
+          drainingReply = true;
+          await waitForExit(child, OPENCODE_REPLY_DRAIN_MS);
+        }
+
         if (
           outcome.errorMessage &&
           !outcome.cancelled &&
@@ -784,14 +796,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   return result;
 }
 
-/**
- * The `session/prompt` response ends the ACP turn, and the connection closes
- * right after it. An update the agent sends after its response would race
- * teardown, so drop every one that follows the response in stream order.
- */
-function endTurnAtPromptResponse(stream: Stream): Stream {
-  const prompts = new Set<unknown>();
+function endTurnAtPromptResponse(stream: Stream, drainReply: boolean): Stream {
+  const prompts = new Map<unknown, string | undefined>();
   let ended = false;
+  let lateReplySession: string | undefined;
   const writer = stream.writable.getWriter();
   return {
     writable: new WritableStream<AnyMessage>({
@@ -801,7 +809,7 @@ function endTurnAtPromptResponse(stream: Stream): Stream {
           "method" in message &&
           message.method === methods.agent.session.prompt
         )
-          prompts.add(message.id);
+          prompts.set(message.id, (message.params as { sessionId?: string })?.sessionId);
         return writer.write(message);
       },
       close: () => writer.close(),
@@ -811,9 +819,25 @@ function endTurnAtPromptResponse(stream: Stream): Stream {
       new TransformStream<AnyMessage, AnyMessage>({
         transform(message, controller) {
           if ("method" in message) {
-            if (ended && message.method === methods.client.session.update && !("id" in message))
-              return;
-          } else if (prompts.has(message.id)) ended = true;
+            if (ended && message.method === methods.client.session.update && !("id" in message)) {
+              if (!lateReplySession) return;
+              const update = message.params as SessionNotification | undefined;
+              if (
+                update?.sessionId !== lateReplySession ||
+                update.update?.sessionUpdate !== "agent_message_chunk" ||
+                update.update.content?.type !== "text"
+              )
+                return;
+            }
+          } else if (prompts.has(message.id)) {
+            ended = true;
+            if (
+              drainReply &&
+              "result" in message &&
+              (message.result as { stopReason?: string })?.stopReason === "end_turn"
+            )
+              lateReplySession = prompts.get(message.id);
+          }
           controller.enqueue(message);
         },
       }),
