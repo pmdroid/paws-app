@@ -5,15 +5,18 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
   lt,
   lte,
   max,
+  ne,
   notInArray,
   or,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q } from "./db";
 
@@ -81,6 +84,49 @@ export function* insertIssueVmSteps(q: Q, input: NewIssueVm) {
     }),
   );
   return id;
+}
+
+export function* listIssueVmsSteps(
+  q: Q,
+  workspaceId: string,
+  failedSince: number,
+  sessionIds: readonly string[] | undefined,
+) {
+  const { issueVm: vm, workItem: item, workspaceUser: member, runner } = q.t;
+  const host = alias(runner, "host_runner");
+  return yield* q.all(
+    q.orm
+      .select({
+        id: vm.id,
+        provider: vm.provider,
+        state: vm.state,
+        stateSince: vm.stateAt,
+        createdAt: vm.createdAt,
+        operation: vm.operation,
+        spec: vm.spec,
+        failure: vm.failure,
+        identifier: item.linearIdentifier,
+        title: item.title,
+        memberName: member.name,
+        hostRunnerName: host.name,
+        runnerName: runner.name,
+      })
+      .from(vm)
+      .innerJoin(item, eq(item.id, vm.itemId))
+      .innerJoin(member, eq(member.id, vm.memberUserId))
+      .leftJoin(host, eq(host.id, vm.hostRunnerId))
+      .leftJoin(runner, eq(runner.id, vm.runnerId))
+      .where(
+        and(
+          eq(vm.workspaceId, workspaceId),
+          ne(vm.state, "deleted"),
+          or(ne(vm.state, "failed"), gte(vm.stateAt, failedSince)),
+          sessionIds === undefined ? undefined : inArray(item.sessionKey, sessionIds),
+        ),
+      )
+      .orderBy(desc(vm.createdAt), desc(vm.id))
+      .limit(100),
+  );
 }
 
 export function* issueVmByIdSteps(q: Q, id: string) {

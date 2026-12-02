@@ -489,6 +489,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
       sample: pattern!.replaceAll(":id", "01JRUNNER0000000000000000A"),
     }),
   ),
+  api("GET", "/api/runners/issue-vms", "delegated", "src/issue-vm"),
   api("GET POST", "/api/runners/agent-accounts", "delegated", "src/account-management"),
   ...[
     ["PUT", "/api/runners/agent-accounts/order"],

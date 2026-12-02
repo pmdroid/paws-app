@@ -14,6 +14,8 @@ export { DEFAULT_MONTHLY_LIMIT_USD, issueVmSpendSteps } from "./spend";
 export type { IssueVmStateChange } from "./records";
 export {
   handleIssueVmGrantRequest,
+  handleIssueVmListRequest,
+  ISSUE_VMS_PATH,
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
   ISSUE_VM_SPEND_PATH,
