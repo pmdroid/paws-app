@@ -1201,7 +1201,7 @@ dialog.review-draw {
 .merge-steps > li[data-step="done"] .merge-step-mark {
   color: var(--state-ok);
 }
-/* The finding or output tail of a check the "Closeout needs your help" card offers to bypass. */
+/* Findings in rule and risk decisions. */
 .bypass-finding {
   margin: 0.5rem 0;
   border: 1px solid var(--border);
@@ -2525,4 +2525,136 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   .overview-age {
     grid-column: 4;
   }
+}
+
+.closeout-decision,
+.closeout-decision .decision-form,
+.closeout-decision .decision-panel {
+  display: grid;
+  gap: var(--s-3);
+  min-width: 0;
+}
+.closeout-decision h2,
+.closeout-decision h3,
+.closeout-decision p {
+  margin: 0;
+}
+.closeout-decision h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--s-2);
+}
+.closeout-decision h3 {
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+.closeout-decision .decision-meta {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  font-weight: 400;
+}
+.decision-log pre {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  margin: var(--s-2) 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--g8);
+  font-size: var(--t-meta);
+  font-family: var(--font-mono);
+}
+.decision-log details[open] pre {
+  max-height: calc(12 * var(--control));
+  overflow: auto;
+}
+.decision-log summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--accent-fg);
+  font-size: var(--t-meta);
+}
+.decision-log:not(:has(details[open])) .decision-hide-log,
+.decision-log:has(details[open]) :is(.decision-log-tail, .decision-show-log) {
+  display: none;
+}
+.closeout-decision .decision-picker {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.decision-chip {
+  position: relative;
+}
+.decision-chip input {
+  position: absolute;
+  opacity: 0;
+}
+.decision-chip span {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0 var(--s-2);
+  border: 1px solid var(--g4);
+  border-radius: var(--radius-s);
+  color: var(--g8);
+  font-size: var(--t-meta);
+  cursor: pointer;
+}
+.decision-chip input:checked + span {
+  background: var(--accent-bg);
+  color: var(--accent-fg);
+}
+.decision-chip input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.decision-chip input:disabled + span {
+  opacity: 0.6;
+  cursor: default;
+}
+.decision-form:not(:has([name="bypass-mode"][value="approve"]:checked)) [data-mode="approve"],
+.decision-form:not(:has([name="bypass-mode"][value="changes"]:checked)) [data-mode="changes"],
+.decision-form:not(:has([name="bypass-mode"][value="stop"]:checked)) [data-mode="stop"],
+.decision-form [role="status"]:empty {
+  display: none;
+}
+.closeout-decision .decision-field {
+  display: grid;
+  gap: var(--s-1);
+  width: min(100%, 36rem);
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+.closeout-decision .decision-field textarea {
+  min-height: calc(3 * var(--control) + var(--s-1));
+  border-color: var(--g4);
+  border-radius: var(--radius-s);
+  background: var(--g0);
+  color: var(--g9);
+  font: 400 var(--t-body) / 1.5 var(--font-sans);
+  box-shadow: none;
+}
+.closeout-decision .decision-field textarea::placeholder {
+  color: var(--g7);
+}
+.closeout-decision .decision-submit {
+  justify-self: start;
+  height: var(--control);
+  min-height: 0;
+  padding-inline: var(--s-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-s);
+  background: var(--accent);
+  color: var(--g0);
+  font-size: var(--t-body);
+  box-shadow: none;
+}
+
+.closeout-decision .decision-submit:hover {
+  background: var(--accent-hover);
 }

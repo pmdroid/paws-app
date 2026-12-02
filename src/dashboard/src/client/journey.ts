@@ -313,6 +313,7 @@ export function journeyStepper(
     closeout?: string | undefined;
     ci?: string | undefined;
     merged?: boolean;
+    showActivity?: boolean;
   } = {},
 ): string {
   const events = notes.timeline ?? [];
@@ -346,7 +347,11 @@ export function journeyStepper(
     const detail = details[id].filter(Boolean).join(" · ");
     return `<li class="run-step${index > current ? " wait" : here ? " bg-[var(--g1)]" : ""}"${here ? ' aria-current="step"' : ""}><span class="issue-step-label"><span aria-hidden="true">${detailGlyph(glyph)}</span>${names[index]}</span><span class="issue-step-detail" title="${esc(detail)}">${esc(detail)}</span></li>`;
   }).join("");
-  return `<section class="journey" aria-labelledby="journey-now">
-    <p class="journey-activity"><b id="journey-now">${esc(value.headline)}${/[.!?]$/.test(value.headline) ? "" : "."}</b> <span>${esc(value.reason)}</span></p>
+  const activity =
+    notes.showActivity === false
+      ? ""
+      : `<p class="journey-activity"><b id="journey-now">${esc(value.headline)}${/[.!?]$/.test(value.headline) ? "" : "."}</b> <span>${esc(value.reason)}</span></p>`;
+  return `<section class="journey"${activity ? ' aria-labelledby="journey-now"' : ""}>
+    ${activity}
     <ol class="journey-stepper" aria-label="Issue progress">${marks}</ol></section>`;
 }
