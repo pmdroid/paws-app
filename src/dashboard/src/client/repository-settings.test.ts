@@ -46,6 +46,24 @@ beforeEach(() => {
       body,
       csrf: (init.headers as Record<string, string>)["x-paws-csrf"],
     });
+    if (path.endsWith("repository-vm"))
+      return Response.json({
+        repositories: [
+          {
+            repository: "owner/repo",
+            maxCpus: 4,
+            maxMemoryGb: 8,
+            pinnedCpus: 2,
+            pinnedMemoryGb: 4,
+            request: { resources: { cpus: 8, memory_gb: 16 }, packages: ["binutils"] },
+          },
+        ],
+        sizes: [
+          [2, 4],
+          [4, 8],
+          [8, 16],
+        ],
+      });
     if (path.endsWith("repository-descriptions")) {
       if (invalid) return Response.json({ error: "Descriptions are unavailable" }, { status: 503 });
       descriptions = descriptions.map((entry) =>
@@ -231,4 +249,12 @@ test("members who are not admins see descriptions without editing controls", asy
   expect(window.document.body.textContent).toContain("Billing service");
   expect(window.document.querySelector("#description-0")).toBeNull();
   expect(window.document.querySelector("[data-description-clear]")).toBeNull();
+});
+
+test("members do not request admin-only repository VM data", async () => {
+  await mount("repositories", false);
+  expect(calls.some(({ path }) => path.endsWith("repository-vm"))).toBe(false);
+  expect(window.document.body.textContent).not.toContain("Loading VM settings");
+  expect(window.document.querySelector("[data-repository-vm]")).toBeNull();
+  expect(window.document.querySelector('[role="alert"]')).toBeNull();
 });

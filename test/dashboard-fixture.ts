@@ -13,7 +13,7 @@ import {
 import { createEvidenceStore } from "../src/evidence";
 import type { LinearUsage } from "../src/linear";
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";
-import { startServer } from "../src/server";
+import { startServer, type ServerOptions } from "../src/server";
 import { seed } from "./pglite-fixtures";
 import { pgliteDb } from "./pglite";
 import { screenshotPng } from "./png";
@@ -26,6 +26,7 @@ export type DashboardFixture = Awaited<ReturnType<typeof startDashboardFixture>>
 export async function startDashboardFixture(
   options: {
     linearUsage?: () => Promise<LinearUsage>;
+    readRepositoryVm?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryVm"];
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), "paws-dashboard-fixture-"));
@@ -181,7 +182,10 @@ export async function startDashboardFixture(
         sessionIds,
         submit: async (input) => (answers.push(input), "answered"),
       }),
-    ...options,
+    ...(options.linearUsage ? { linearUsage: options.linearUsage } : {}),
+    ...(options.readRepositoryVm
+      ? { agentSettings: { home, readRepositoryVm: options.readRepositoryVm } }
+      : {}),
   });
   const session = await issueWorkspaceSession(db, {
     workspaceId: "workspace",
