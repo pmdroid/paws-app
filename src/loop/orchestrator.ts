@@ -994,7 +994,7 @@ export type OrchestratorOptions = {
    * item out of the slot line and its start timeout. Null when it cannot tell. SQLite only.
    */
   ownerHasRunner?: (q: Q, itemId: string, agent: string, now: number) => Steps<boolean | null>;
-  modelCatalogs?: (q: Q, itemId: string) => Steps<AgentModelCatalog[] | null>;
+  modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
   itemRunners?: (
     q: Q,
     itemId: string,
@@ -9761,9 +9761,15 @@ export class Orchestrator {
     const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
     const defaultRoles = previous?.defaultRoles;
     const profileLabels = await this.readProfileLabels(item, previous?.profileLabels, defaultRoles);
+    const payload = this.leasedJobs.get(item.id)?.payload;
+    const retry =
+      !fresh &&
+      readString(payload, "reason") === "transient_failure" &&
+      readString(payload, "runId") === item.currentRunId;
     const selection = await this.resolveProfileModels(
       item.id,
       withoutLabelProblems(resolveAgentProfiles(config, profileLabels)),
+      retry && !fresh ? (previous ?? undefined) : undefined,
     );
     const run = await this.store.run((q) =>
       insertRunSteps(q, {
@@ -13864,6 +13870,11 @@ type ProfileRole = "implementer" | "reviewer";
 type ProfileLabels = Partial<Record<ProfileRole, string>>;
 
 /** What a run saved about its agents, in `run_profile`. */
+type ProfileModelCatalog = {
+  agent: AgentModelCatalog["agent"];
+  models: readonly { id: string }[];
+};
+
 type ProfileSelection = {
   profiles: AgentProfiles;
   requestedModels?: Partial<Record<keyof AgentProfiles, string>>;
@@ -13871,7 +13882,7 @@ type ProfileSelection = {
 
 function resolveProfileModel(
   profile: AgentProfile,
-  catalogs: readonly AgentModelCatalog[],
+  catalogs: readonly ProfileModelCatalog[],
   role: keyof AgentProfiles,
   snapshot?: ProfileSelection | null,
 ): AgentProfile {

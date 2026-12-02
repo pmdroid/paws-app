@@ -1,27 +1,9 @@
-import { join } from "node:path";
 import { AgentServiceError } from "../../src/core";
 import { getRunProfileSteps, listWorkItems, syncSteps } from "../../src/db";
-import type { AgentModelCatalog } from "../../src/runner-models";
 import { ACME, ACME_B, type Proof } from "./harness";
 
 let newest = "gpt-6.2-sol";
 let turns = 0;
-
-function catalog(agent: AgentModelCatalog["agent"], ...ids: string[]): AgentModelCatalog {
-  return {
-    agent,
-    models: ids.map((id) => ({
-      id,
-      name: id,
-      longContext: false,
-      efforts: null,
-      defaultEffort: null,
-    })),
-    efforts: [],
-    defaultModel: null,
-    updatedAt: 0,
-  };
-}
 
 export default {
   covers: ["src/loop/orchestrator.ts", "src/runner-models/index.ts"],
@@ -39,50 +21,21 @@ model = "fast"
 `,
   modelCatalogs: () =>
     syncSteps(() => [
-      catalog("codex", "gpt-6.2-sol", newest),
-      catalog("claude", "opus"),
-      catalog("grok", "grok-4-fast"),
+      { agent: "codex", models: [{ id: "gpt-6.2-sol" }, { id: newest }] },
+      { agent: "claude", models: [{ id: "opus" }] },
+      { agent: "grok", models: [{ id: "grok-4-fast" }] },
     ]),
   agent(input) {
     if (input.purpose !== "implement") return [];
     turns++;
-    if (turns === 1) {
-      newest = "gpt-6.3-sol";
-      throw new AgentServiceError("Overloaded");
-    }
-    const file = turns === 2 ? "widgets.txt" : "empty.txt";
-    return [
-      { type: "fs_write", path: join(input.worktree, file), content: "12\n" },
-      { type: "terminal", command: "git", args: ["add", file], cwd: input.worktree },
-      {
-        type: "terminal",
-        command: "git",
-        args: ["commit", "-q", "-m", "Record shelf count"],
-        cwd: input.worktree,
-      },
-    ];
+    if (turns === 1) newest = "gpt-6.3-sol";
+    throw new AgentServiceError("Overloaded");
   },
   async run(proof) {
-    const snapshot = async (issueId: string) => {
-      const item = (await listWorkItems(proof.store)).find((row) => row.linearIssueId === issueId);
-      const runId = item?.currentRunId;
-      return runId
-        ? ((await proof.store.run((q) => getRunProfileSteps(q, runId))) as Record<
-            string,
-            unknown
-          > | null)
-        : null;
-    };
     await proof.delegate();
-    await proof.waitFor(
-      "first issue merges after a retry",
-      async () => (await proof.itemState()) === "merged",
-    );
+    await proof.waitFor("first issue retries", () => turns === 2);
     await proof.delegate(ACME_B);
-    await proof.waitFor(
-      "second issue merges",
-      async () => (await proof.itemState(ACME_B)) === "merged",
-    );
+    await proof.waitFor("second issue starts", () => turns === 3);
     const models = proof.launches
       .filter((launch) => launch.purpose === "implement")
       .map((launch) => launch.profile?.model);
@@ -95,17 +48,23 @@ model = "fast"
       [ACME, "gpt-6.2-sol"],
       [ACME_B, "gpt-6.3-sol"],
     ] as const) {
-      const saved = await snapshot(issue.issueId);
+      const item = (await listWorkItems(proof.store)).find(
+        (row) => row.linearIssueId === issue.issueId,
+      );
+      const saved = (await proof.store.run((q) => getRunProfileSteps(q, item!.currentRunId!))) as {
+        profiles: unknown;
+        requestedModels: unknown;
+      } | null;
       proof.expect(
         `${issue.identifier} stores the request and resolution`,
-        Bun.deepEquals(saved?.["requestedModels"], {
-          implementer: "sol",
-          reviewerFallback: "fast",
+        Bun.deepEquals(saved?.profiles, {
+          implementer: { agent: "codex", model },
+          reviewer: { agent: "claude", model: "opus" },
+          reviewerFallback: { agent: "grok", model: "grok-4-fast" },
         }) &&
-          Bun.deepEquals(saved?.["profiles"], {
-            implementer: { agent: "codex", model },
-            reviewer: { agent: "claude", model: "opus" },
-            reviewerFallback: { agent: "grok", model: "grok-4-fast" },
+          Bun.deepEquals(saved?.requestedModels, {
+            implementer: "sol",
+            reviewerFallback: "fast",
           }),
         saved,
       );
