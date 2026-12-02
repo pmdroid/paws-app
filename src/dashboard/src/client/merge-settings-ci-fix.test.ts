@@ -34,6 +34,7 @@ beforeEach(() => {
     (globalThis as Record<string, unknown>)[name] =
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
+  window.document.body.innerHTML = '<div id="page-chrome"></div>';
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   requests = [];
   stored = undefined;
@@ -94,7 +95,9 @@ test("Merging saves CI fix attempts with the agent settings, as the Agents page 
   expect(writes[0]!.body).toEqual({ ...AGENTS, merge: { ciFixAttempts: 5 } });
   expect(writes[1]!.body).not.toHaveProperty("merge");
   expect(root.querySelector<HTMLInputElement>('[name="merge-ci-fix-attempts"]')!.value).toBe("5");
-  expect(root.innerHTML).toContain("Merging settings saved.");
+  expect(document.querySelector("#merge-feedback [role=status]")?.textContent).toContain(
+    "Merging settings saved.",
+  );
 });
 
 test("an unchanged count leaves the agent settings alone, and an invalid one saves nothing", async () => {
@@ -141,7 +144,9 @@ test("repository and project drafts survive server validation and then save", as
   setValue(root, "project-lane-0", "project");
   submit(root);
   await settle();
-  expect(root.textContent).toContain("reviewApps must be a GitHub App slug");
+  expect(document.querySelector("#merge-feedback [role=alert]")?.textContent).toContain(
+    "reviewApps must be a GitHub App slug",
+  );
   expect(root.querySelector<HTMLTextAreaElement>("#repo-apps-0")!.value).toBe("bad slug");
   invalid = false;
   setValue(root, "repo-apps-0", "review-bot");

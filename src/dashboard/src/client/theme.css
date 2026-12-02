@@ -1707,7 +1707,7 @@ a.visual-review-frame:focus-visible {
   display: none;
 }
 .ds-fold summary h3 {
-  font: inherit;
+  font-size: var(--t-body);
 }
 .ds-fold-value {
   display: flex;
