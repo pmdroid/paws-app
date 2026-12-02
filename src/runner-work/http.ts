@@ -11,6 +11,7 @@ import {
   RunnerTerminationSchema,
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
+  RunnerPackageStatusSchema,
   RunnerInstalledSkillsSchema,
   RunnerSkillSchema,
   withRejectedFields,
@@ -23,6 +24,7 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const empty = z.strictObject({});
 const WORK_BODY_LIMIT = 73_728;
+const HEARTBEAT_BODY_LIMIT = 262_144;
 const heartbeat = RunnerHostStatusSchema.extend({
   upgradingTo: RunnerReleaseVersionSchema.optional(),
   filesystems: RunnerFilesystemsSchema.optional(),
@@ -33,6 +35,7 @@ const heartbeat = RunnerHostStatusSchema.extend({
   skills: RunnerInstalledSkillsSchema.optional(),
   runtimes: RunnerInstalledRuntimesSchema.optional(),
   agents: RunnerInstalledAgentsSchema.optional(),
+  packages: RunnerPackageStatusSchema.optional(),
   /** The work the runner still runs, from runners that report it. */
   live: z
     .array(z.strictObject({ runId: id, generation }))
@@ -74,8 +77,9 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
           liveAfter,
           accounts,
           conversationConcurrency,
+          packages: _,
           ...host
-        } = heartbeat.parse(await readBoundedJson(request, WORK_BODY_LIMIT));
+        } = heartbeat.parse(await readBoundedJson(request, HEARTBEAT_BODY_LIMIT));
         return jsonResponse(
           await work.heartbeat(
             runnerId,

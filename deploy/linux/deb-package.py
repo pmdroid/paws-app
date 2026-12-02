@@ -67,6 +67,7 @@ case "$1" in
   remove|purge)
     if command -v systemctl >/dev/null 2>&1; then
       systemctl disable --now -- paws-runner-agents.path || true
+      systemctl disable --now -- paws-runner-packages.path || true
       systemctl disable -- paws-runner.service paws-runner-broker.socket paws-runner-broker.service || true
       for unit in paws-docker.service paws-agent-docker.service; do
         if [ -e {root}/etc/systemd/system/$unit ]; then
@@ -103,9 +104,25 @@ fi
 """
 
 
+def verified_launcher():
+    return release.verify_dockerd_rootless(release.read_regular(ROOT / "dockerd-rootless.sh", 1_048_576))
+
+
+def stage_runner(package, artifact, manifest_path, manifest, fingerprint, launcher):
+    payload = package / "usr/lib/paws-runner-package"
+    payload.mkdir(parents=True)
+    for source, name in ((artifact, "artifact.tar"), (manifest_path, "manifest.json"), *((ROOT / name, name) for name in ("install.py", "release.py", "deb-control.py"))):
+        shutil.copyfile(source, payload / name)
+        (payload / name).chmod(0o644)
+    (payload / "dockerd-rootless.sh").write_bytes(launcher)
+    (payload / "dockerd-rootless.sh").chmod(0o755)
+    admission = json.dumps({"version": manifest["version"], "artifactSha256": manifest["artifactSha256"], "releaseKeyFingerprint": fingerprint})
+    write(payload / "admission.json", admission)
+    return payload
+
+
 def build(arguments):
-    # The vendored rootless Docker launcher must be the pinned upstream file before anything is built.
-    launcher = release.verify_dockerd_rootless(release.read_regular(ROOT / "dockerd-rootless.sh", 1_048_576))
+    launcher = verified_launcher()
     output = pathlib.Path(arguments.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="paws-deb-") as temporary:
@@ -113,16 +130,8 @@ def build(arguments):
         manifest, artifact, fingerprint = release.verify_release(arguments, root)
         architecture = {"linux-x64": "amd64", "linux-arm64": "arm64"}[manifest["platform"]]
         package = root / "package"
-        payload = package / "usr/lib/paws-runner-package"
-        payload.mkdir(parents=True)
-        for source, name in ((artifact, "artifact.tar"), (root / "manifest.json", "manifest.json"), *((ROOT / name, name) for name in ("install.py", "release.py", "deb-control.py"))):
-            shutil.copyfile(source, payload / name)
-            (payload / name).chmod(0o644)
-        (payload / "dockerd-rootless.sh").write_bytes(launcher)
-        (payload / "dockerd-rootless.sh").chmod(0o755)
-        admission = json.dumps({"version": manifest["version"], "artifactSha256": manifest["artifactSha256"], "releaseKeyFingerprint": fingerprint})
-        # For preinst under dpkg-reconfigure, which runs the installed deb-control.py.
-        write(payload / "admission.json", admission)
+        payload = stage_runner(package, artifact, root / "manifest.json", manifest, fingerprint, launcher)
+        admission = (payload / "admission.json").read_text()
         size = sum(path.stat().st_size for path in payload.iterdir())
         write(package / "DEBIAN/control", f"Package: paws-runner\nVersion: {manifest['version']}\nArchitecture: {architecture}\nMaintainer: pmdroid <pmdroid@users.noreply.github.com>\nSection: devel\nPriority: optional\nDepends: git, openssl (>= 3), python3, util-linux, coreutils (>= 8.28), systemd\nRecommends: prometheus-node-exporter\nInstalled-Size: {(size + 1023) // 1024}\nHomepage: https://github.com/pmdroid/paws-app\nDescription: Paws remote Linux runner\n Runs paired coding agents and isolated verification for Paws.\n")
         # dpkg keeps no control file with a dot in its name once the package is unpacked: these exist for preinst only.

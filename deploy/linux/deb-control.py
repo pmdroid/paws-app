@@ -170,7 +170,10 @@ def configure():
         installed["docker"] = installer.configure_docker_access(docker)
         installed["linger"] = installer.configure_agent_linger()
         configure_user_namespaces()
-    restore()
+    try:
+        installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-packages.path"])
+    finally:
+        restore()
     installer.clear_pending_configure(applying)
     journal.end("stop-to-start")
     # Agent versions sent from the Runners page install through this path unit (install.py agent-requests).

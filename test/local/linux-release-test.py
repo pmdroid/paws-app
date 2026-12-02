@@ -1557,7 +1557,7 @@ class DockerAccess(unittest.TestCase):
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             deb.configure()
         self.assertEqual(order[0][1], "list-units")
-        self.assertEqual(order[1:7], [("prepare_agents",), ("install",), ("finish_agents",), ("docker", "grant"), ("linger",), ("systemctl", "start", "--", "paws-runner.service")])
+        self.assertEqual(order[1:8], [("prepare_agents",), ("install",), ("finish_agents",), ("docker", "grant"), ("linger",), ("systemctl", "enable", "--now", "--", "paws-runner-packages.path"), ("systemctl", "start", "--", "paws-runner.service")])
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "maybe"}), mock.patch.object(installer.release, "verify_release", lambda arguments, root: self.fail("configured with an invalid choice")):
             with self.assertRaisesRegex(ValueError, "grant or deny"):
                 deb.configure()
@@ -2176,6 +2176,67 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertEqual(self.prune(), {"skipped": "the execution state is unreadable"})
         self.assertEqual(sorted(path.name for path in claude.iterdir()), ["0.88.0", "0.90.0", "0.99.1", "current"])
         self.assertEqual(sorted(path.name for path in (self.base / "releases").iterdir()), ["1.2.2"])
+
+
+class RunnerPackages(unittest.TestCase):
+    def setUp(self):
+        self.installer = load("install")
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name)
+        self.requests = self.root / "package-requests.json"
+        self.status = self.root / "package-status.json"
+        self.stamp = self.root / "apt-update"
+        self.installed = {"git": "1.0"}
+        self.apt_calls = []
+
+    def fake_command(self, args):
+        command, *arguments = args
+        if command == "/usr/bin/dpkg-query":
+            name = arguments[-1]
+            version = self.installed.get(name)
+            return SimpleNamespace(returncode=0 if version else 1, stdout=f"install ok installed\t{version}\n" if version else "")
+        self.assertEqual(command, "/usr/bin/apt-get")
+        self.apt_calls.append(arguments)
+        if arguments[0] == "install":
+            name = arguments[-1].removeprefix("?exact-name(").removesuffix(")")
+            if name == "unavailable":
+                return SimpleNamespace(returncode=100)
+            self.installed[name] = "2.0"
+        return SimpleNamespace(returncode=0)
+
+    def test_installs_only_missing_packages_and_records_each_result(self):
+        def reconcile(names):
+            self.requests.write_text(json.dumps(names))
+            with mock.patch.object(self.installer, "package_command", self.fake_command), mock.patch.object(self.installer.os, "access", return_value=True), mock.patch.object(self.installer, "APT_PERIODIC_STAMP", self.root / "periodic"), mock.patch.object(self.installer, "write_atomic", side_effect=lambda path, data, mode: path.write_bytes(data)):
+                self.installer.process_package_requests(self.requests, self.status, self.stamp)
+            return json.loads(self.status.read_text())
+
+        self.assertEqual(reconcile(["git", "libc6-dev", "--remove", "unavailable"]), [
+            {"name": "git", "state": "installed", "version": "1.0", "error": None},
+            {"name": "libc6-dev", "state": "installed", "version": "2.0", "error": None},
+            {"name": "--remove", "state": "failed", "version": None, "error": "invalid package name"},
+            {"name": "unavailable", "state": "failed", "version": None, "error": "apt-get install failed (exit 100)"},
+        ])
+        self.assertEqual([args[-1] for args in self.apt_calls], [
+            "update", "?exact-name(libc6-dev)", "?exact-name(unavailable)",
+        ])
+        self.assertIn("--no-remove", self.apt_calls[1])
+        self.assertIn("--no-install-recommends", self.apt_calls[1])
+        reconcile(["git", "libcurl4-openssl-dev"])
+        self.assertEqual(self.apt_calls[-1][-1], "?exact-name(libcurl4-openssl-dev)")
+        self.assertEqual(sum(args[-1] == "update" for args in self.apt_calls), 1)
+        self.assertIn("libc6-dev", self.installed)
+        self.assertEqual(reconcile([]), [])
+
+    def test_systems_without_apt_report_failure(self):
+        self.requests.write_text('["libc6-dev"]')
+        with mock.patch.object(self.installer.os, "access", return_value=False), mock.patch.object(self.installer, "package_command") as command:
+            self.installer.process_package_requests(self.requests, self.status, self.stamp)
+        command.assert_not_called()
+        self.assertEqual(json.loads(self.status.read_text()), [
+            {"name": "libc6-dev", "state": "failed", "version": None, "error": "this runner's OS has no apt"},
+        ])
 
 
 class AgentUnit(unittest.TestCase):
