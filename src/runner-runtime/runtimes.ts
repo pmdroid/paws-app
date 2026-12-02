@@ -11,6 +11,7 @@ import {
 
 /** The most runtimes a runner remembers and reports; the oldest reports drop off first. */
 export const RUNNER_RUNTIME_INVENTORY_LIMIT = 64;
+const FAILED_RUNTIME_KEEP_MS = 24 * 60 * 60 * 1000;
 
 const StoredSchema = z.array(
   z.strictObject({ ...RunnerInstalledRuntimeSchema.shape, at: z.number().int().nonnegative() }),
@@ -29,7 +30,7 @@ export function openRunnerRuntimeInventory(options: {
 }) {
   const now = options.now ?? Date.now;
   const path = join(options.root, "runtimes.json");
-  const entries = new Map<string, Stored>();
+  let entries = new Map<string, Stored>();
   try {
     for (const entry of StoredSchema.parse(JSON.parse(readFileSync(path, "utf8"))))
       entries.set(key(entry), entry);
@@ -43,10 +44,10 @@ export function openRunnerRuntimeInventory(options: {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT")
       options.onError?.(new Error("Runner runtime inventory was unreadable and starts empty."));
   }
-  function save() {
+  function save(inventory = entries) {
     mkdirSync(options.root, { recursive: true, mode: 0o700 });
     const partial = `${path}.${randomUUID()}.partial`;
-    writeFileSync(partial, JSON.stringify([...entries.values()]), { mode: 0o600 });
+    writeFileSync(partial, JSON.stringify([...inventory.values()]), { mode: 0o600 });
     renameSync(partial, path);
   }
   return {
@@ -64,7 +65,20 @@ export function openRunnerRuntimeInventory(options: {
     },
     /** What the heartbeat reports, sorted by tool and version. */
     installed(): RunnerInstalledRuntime[] {
-      return [...entries.values()]
+      const cutoff = now() - FAILED_RUNTIME_KEEP_MS;
+      const current = new Map(
+        [...entries].filter(([, runtime]) => runtime.status !== "failed" || runtime.at >= cutoff),
+      );
+      if (current.size < entries.size) {
+        try {
+          save(current);
+          entries = current;
+        } catch (error) {
+          journalCaught(error, "runtimes.openRunnerRuntimeInventory.prune", null);
+          options.onError?.(new Error("Runner runtime inventory could not save expired failures."));
+        }
+      }
+      return [...current.values()]
         .map(({ at: _, ...runtime }) => runtime)
         .sort((a, b) => a.tool.localeCompare(b.tool) || a.version.localeCompare(b.version));
     },
