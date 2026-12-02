@@ -47,7 +47,7 @@ type IssueVmDispatchInput = {
   memberUserId: string;
   providers: readonly IssueVmProvider[];
   now: number;
-  repository?: { name: string; read: () => Promise<RepositoryVm> } | null;
+  repository?: { name: string; read: () => RepositoryVm | undefined } | null;
 };
 
 function* freeVmHostSteps(
@@ -114,8 +114,9 @@ export function* issueVmPlacementSteps(
     if (input.repository === null) return { prepare: true };
     if (input.repository) {
       const { name, read } = input.repository;
+      const file = read();
+      if (!file) return { wait: "Reading the repository VM requirements" };
       const [setting] = yield* repositoryVmSettingsSteps(q, input.workspaceId, [name]);
-      const file = (yield* q.one(read().then((value) => [value])))!;
       const resolved = resolveIssueVm(file, setting);
       if (resolved.wait !== undefined) return { wait: resolved.wait };
       spec = resolved.spec;

@@ -61,8 +61,9 @@ export default {
     );
     const repo = createFakeRepositoryVmReader();
     const driver = createFakeIssueVmDriver();
-    const pass = () =>
-      dispatch(db, {
+    const pass = async () => {
+      const file = await repo.read(REPOSITORY);
+      return dispatch(db, {
         now: NOW,
         admission: workspaceAdmission(db),
         issueVm: (q, itemId) =>
@@ -72,9 +73,10 @@ export default {
             itemId,
             providers: ["host"],
             now: NOW,
-            repository: { name: REPOSITORY, read: () => repo.read(REPOSITORY) },
+            repository: { name: REPOSITORY, read: () => file },
           }),
       });
+    };
     const spec = async (id: string) =>
       (await db.run((q) => q.all(q.orm.select().from(q.t.issueVm)))).find((vm) => vm.itemId === id)
         ?.spec;
