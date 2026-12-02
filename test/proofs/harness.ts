@@ -34,6 +34,7 @@ import {
   type FakeGitHub,
   type FakeMergeQueue,
   type GitHubClient,
+  type GitHubBinding,
 } from "../../src/github";
 import {
   acceptGitHubDelivery,
@@ -527,6 +528,7 @@ export type ProofContext = {
 };
 
 export type Proof = {
+  githubApp?: Pick<GitHubBinding, "appId" | "installationId" | "privateKeyPem">;
   covers: string[];
   summary: string;
   ciPending?: boolean;
@@ -692,7 +694,9 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         installationId: "",
         privateKeyPem: "",
         client: github.client,
-        tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
+        ...(proof.githubApp ?? {
+          tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
+        }),
       }),
       launch,
       publicationGitExec: async (args, options) => {
