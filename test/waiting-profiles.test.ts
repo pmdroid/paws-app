@@ -242,6 +242,37 @@ test("agent change announces once at session start, including after a new run", 
   ]);
 });
 
+test("applying Settings refreshes the reviewer while keeping the repository implementer", async () => {
+  const f = await fixture();
+  const waiting = await f.seed("awaiting_input");
+  const implementer = { agent: "grok", model: "repo" };
+  writeFileSync(
+    waiting.file,
+    JSON.stringify({
+      profiles: { ...oldProfiles, implementer },
+      sources: { implementer: "repository", reviewer: "workspace" },
+      repositoryConfig: {
+        vm: { packages: [] },
+        agents: { implementer },
+        mainCommit: "a".repeat(40),
+      },
+      repositoryChecks: { implementer },
+    }),
+  );
+  await f.save(true);
+  expect(await waiting.stored()).toMatchObject({
+    profiles: { implementer, reviewer: profiles.reviewer },
+    sources: { implementer: "repository", reviewer: "workspace" },
+  });
+  const reviewer = { agent: "grok", model: "repo" } as const;
+  await writeAgentSettings(f.root, { defaults: { implementer: profiles.implementer, reviewer } });
+  await f.orchestrator.applyAgentSettingsToWaiting();
+  expect(await waiting.stored()).toMatchObject({
+    profiles: { implementer: profiles.implementer, reviewer },
+    sources: { implementer: "workspace", reviewer: "workspace" },
+  });
+});
+
 test("a retry resolves profiles from Settings, not the previous run's snapshot", async () => {
   const f = await fixture();
   const failed = await f.seed("running");

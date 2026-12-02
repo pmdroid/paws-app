@@ -83,10 +83,11 @@ export function* repositoryProfileSteps(
   itemId: string,
   role: "implementer" | "reviewer",
   profile: AgentProfile,
+  repository?: { owner: string; repo: string },
 ): Steps<AgentProfile | string> {
   const preview = placement.previewSteps;
   if (!preview) return "no usable agent account";
-  const request = { itemId, role, purpose: "work" as const };
+  const request = { itemId, role, repository, purpose: "work" as const };
   const { agent, model, effort } = profile;
   try {
     const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });

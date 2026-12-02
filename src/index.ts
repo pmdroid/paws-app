@@ -2226,10 +2226,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
-        repositoryProfile: (itemId, role, profile) =>
+        repositoryProfile: (itemId, role, profile, repository) =>
           placement
             ? store
-                .run((q) => repositoryProfileSteps(q, placement, itemId, role, profile))
+                .run((q) => repositoryProfileSteps(q, placement, itemId, role, profile, repository))
                 .catch((error: unknown) => {
                   journalCaught(error, "index.repositoryProfile", itemId);
                   return "agent availability could not be checked";
@@ -2265,7 +2265,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 itemId: string,
                 profile: { agent: string; model?: string | null },
                 now: number,
-              ) => itemRunnerVerdictsSteps(q, store, { itemId, ...profile, now }, signInChecks),
+                repository?: { owner: string; repo: string },
+              ) =>
+                itemRunnerVerdictsSteps(
+                  q,
+                  store,
+                  { itemId, ...profile, now, repository },
+                  signInChecks,
+                ),
               onRunnerHostRefusals: runnerHostRefusals.report,
               issueVm: function* (q: Q, itemId: string, now: number) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);

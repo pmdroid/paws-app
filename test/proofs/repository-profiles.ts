@@ -1,6 +1,9 @@
+import { writeAgentSettings } from "../../src/config";
 import { AgentServiceError } from "../../src/core";
-import { getRunProfileSteps, listWorkItems } from "../../src/db";
+import { getRunProfileSteps, listWorkItems, syncSteps } from "../../src/db";
 import { parseRepositoryConfig } from "../../src/repository-config";
+import { seed } from "../pglite-fixtures";
+import { workspaceWithRunners } from "../runner-slot-fixture";
 import { ACME, ACME_B, type Proof } from "./harness";
 
 const initial = "a".repeat(40);
@@ -8,12 +11,25 @@ const updated = "b".repeat(40);
 let reads = 0;
 let turns = 0;
 let commit = initial;
+let availableAgent = "codex";
+let runnerId: string;
 
 export default {
   covers: ["src/repository-config/**", "src/runner-models/index.ts", "src/loop/orchestrator.ts"],
   summary:
     "Trusted repository profiles survive a retry and unusable profiles produce one thought per role.",
   secondIssue: true,
+  ownerHasRunner: (_q, _id, agent) => syncSteps(() => agent === availableAgent),
+  itemRunners: (_q, _id, profile) =>
+    syncSteps(() => ({
+      repository: ACME.repository,
+      agent: profile.agent,
+      model: profile.model ?? null,
+      runners:
+        profile.agent === availableAgent
+          ? [{ id: runnerId, name: "test", rejection: null, hostConfig: null }]
+          : [],
+    })),
   readRepositoryConfig: async () => {
     reads++;
     const model = commit === initial ? "gpt-6.2-sol" : "missing";
@@ -40,6 +56,9 @@ agents:
     throw new AgentServiceError("Overloaded");
   },
   async run(proof) {
+    const { pair } = await workspaceWithRunners(proof.store);
+    runnerId = await pair("test", 2, null);
+    await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     const snapshot = async (issueId: string) => {
       const item = (await listWorkItems(proof.store)).find((row) => row.linearIssueId === issueId);
       return proof.store.run(function* (q) {
@@ -64,6 +83,7 @@ agents:
         proof.launches.filter((launch) => launch.profile?.model === "gpt-6.2-sol").length === 2,
       { reads, first },
     );
+    availableAgent = "claude";
     await proof.delegate(ACME_B);
     const thoughts = () =>
       proof.linear.progress.filter(
@@ -85,6 +105,24 @@ agents:
         thoughts().some(({ body }) => body.includes("the model is missing")) &&
         thoughts().some(({ body }) => body.includes("no usable agent account")),
       { second, thoughts: thoughts() },
+    );
+    await writeAgentSettings(process.env.PAWS_HOME!, {
+      defaults: {
+        implementer: { agent: "grok", model: null },
+        reviewer: { agent: "codex", model: null },
+      },
+    });
+    availableAgent = "grok";
+    await proof.waitFor("replacement retry picks up Settings", () => turns >= 4);
+    const retried = await snapshot(ACME_B.issueId);
+    proof.expect(
+      "the replacement retry uses the new workspace implementer and original repository commit",
+      reads === 2 &&
+        retried?.mainCommit === updated &&
+        proof.launches.some(
+          ({ purpose, profile }) => purpose === "implement" && profile?.agent === "grok",
+        ),
+      retried,
     );
   },
 } satisfies Proof;

@@ -95,6 +95,7 @@ export type PlacementRequest = {
   /** Workspace maintenance helpers run only on active admins own runners. */
   findingGroups?: boolean;
   itemId?: string;
+  repository?: { owner: string; repo: string };
   sessionId?: string;
   profile?: PlacementProfile;
   role: "implementer" | "reviewer";

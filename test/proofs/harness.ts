@@ -550,6 +550,8 @@ export type Proof = {
   modelCatalogs?: OrchestratorOptions["modelCatalogs"];
   readRepositoryConfig?: OrchestratorOptions["readRepositoryConfig"];
   repositoryProfile?: OrchestratorOptions["repositoryProfile"];
+  itemRunners?: OrchestratorOptions["itemRunners"];
+  ownerHasRunner?: OrchestratorOptions["ownerHasRunner"];
   linearProject?: { id: string; name: string };
   delegatePayload?: Record<string, unknown>;
   /** An error message to throw instead of running this Paws git call, or null to run it. */
@@ -676,6 +678,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       modelCatalogs: proof.modelCatalogs,
       readRepositoryConfig: proof.readRepositoryConfig,
       repositoryProfile: proof.repositoryProfile,
+      itemRunners: proof.itemRunners,
+      ownerHasRunner: proof.ownerHasRunner,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
