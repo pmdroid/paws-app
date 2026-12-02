@@ -173,6 +173,7 @@ async function verifyRepositoryVm() {
     await row.getByLabel("VM pin").selectOption("4/8");
     await row.getByRole("button", { name: "Save VM settings" }).click();
     await expect(row.getByText("VM settings saved.")).toBeVisible();
+    await expect(row.getByRole("button", { name: "Save VM settings" })).toBeFocused();
     await admin.reload();
     await expect(row.getByLabel("VM cap")).toHaveValue("8/16");
     await expect(row.getByLabel("VM pin")).toHaveValue("4/8");
