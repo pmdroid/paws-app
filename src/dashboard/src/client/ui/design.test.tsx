@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ITEM_STATES } from "../../contract";
 import { themedMarkup } from "../theme";
 import * as markup from "./design-markup";
-import { focusFilterOnSlash } from "./filter-field";
+import { focusFilterOnSlash } from "../shortcuts";
 
 function render(html: string) {
   const document = new Window().document;
@@ -87,11 +87,11 @@ test("slash focuses the filter from the page and leaves text entry alone", () =>
     other.focus();
     other.dispatchEvent(slash());
     expect(page.activeElement).toBe(other);
-    dispose();
+    dispose?.();
     page.querySelector("button")!.dispatchEvent(slash());
     expect(page.activeElement).toBe(other);
   } finally {
-    dispose();
+    dispose?.();
   }
 });
 
@@ -114,7 +114,7 @@ test("settings controls retain native semantics, and chrome places actions befor
             disabled: true,
           }),
       ) +
-      markup.settingsFold("Advanced", "Manual", "<p>Details</p>") +
+      markup.settingsFold({ label: "Advanced", value: "Manual" }, "<p>Details</p>") +
       markup.saveBar('<button type="submit">Save</button>') +
       markup.keyboardFooter({
         shortcuts: [

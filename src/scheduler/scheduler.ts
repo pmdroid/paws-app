@@ -88,7 +88,7 @@ type Admission = {
   repositoryKey: string;
   sessionId: string | null;
 };
-export type IssueVmPlacement = { runnerId: string } | { wait: string };
+export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 export type SchedulerOptions = {
   now?: number;
   issueVm?: (q: Q, itemId: string) => Steps<IssueVmPlacement | null>;
@@ -974,7 +974,9 @@ async function admit(
         outcomes.set(item.id, "slot");
         continue;
       }
-      const runnerId = vm ? vm.runnerId : yield* openRunner(item.id);
+      const prepare = vm !== null && "prepare" in vm;
+      const runnerId =
+        vm && "runnerId" in vm ? vm.runnerId : prepare ? null : yield* openRunner(item.id);
       const reused = runnerId && !vm ? credit(item.id, runnerId) : 0;
       if (!vm && free + reused <= 0) {
         outcomes.set(item.id, "slot");
@@ -994,8 +996,8 @@ async function admit(
         continue;
       }
       overlaps.delete(item.id);
-      if (vm) choices.set(item.id, vm.runnerId);
-      else if (!(yield* takeSlot(item.id))) {
+      if (vm && "runnerId" in vm) choices.set(item.id, vm.runnerId);
+      else if (!prepare && !(yield* takeSlot(item.id))) {
         outcomes.set(item.id, "slot");
         continue;
       }
@@ -1025,7 +1027,7 @@ async function admit(
       held.push(next);
       occupants.push(item);
       admitted.push(item.id);
-      if (!vm || slots?.open.has(vm.runnerId)) free -= 1 - reused;
+      if (!vm || (runnerId && slots?.open.has(runnerId))) free -= 1 - reused;
     }
     for (const [itemId, { previous, from, minutes }] of tentative) {
       const to = choices.get(itemId);

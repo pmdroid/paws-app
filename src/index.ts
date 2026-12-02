@@ -71,7 +71,7 @@ import {
   readAgentCredentialSteps,
 } from "./credentials";
 import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
-import { readMirrorRepositoryVm } from "./repository-vm";
+import { readMirrorRepositoryConfig, type RepositoryVm } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -193,6 +193,7 @@ import {
   workspaceUserLinearIdSteps,
   type Db,
   clearUsagePausesSteps,
+  afterCommit,
   emitJobReady,
   heartbeatInstanceSteps,
   isLinearAppRevokedSteps,
@@ -751,6 +752,25 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     blobs: githubBlobCache(store),
   });
+  const issueVmFiles = new Map<string, { file?: RepositoryVm; expires: number }>();
+  const issueVmRepositoryFile = (q: Q, mirror: string, now: number): RepositoryVm | undefined => {
+    const cached = issueVmFiles.get(mirror);
+    if (cached && now < cached.expires) return cached.file;
+    afterCommit(q, () => {
+      if ((issueVmFiles.get(mirror)?.expires ?? 0) > Date.now()) return;
+      issueVmFiles.set(mirror, { expires: Infinity });
+      const save = (file: RepositoryVm) =>
+        issueVmFiles.set(mirror, { file, expires: Date.now() + 60_000 });
+      void readMirrorRepositoryConfig(mirror, githubGitReader).then(
+        ({ vm }) => save(vm),
+        (error: unknown) => {
+          journalCaught(error, "index.issueVmRepositoryFile", null);
+          save({ packages: [] });
+        },
+      );
+    });
+    return undefined;
+  };
   useGitReader(!startupMirrors ? githubGitReader : null);
   // Before this instance's runs can move to another one, store the profiles only its home has.
   await backfillRunProfiles(store, paths.home);
@@ -1384,7 +1404,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instaBox: memberVmInstaBox,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
-    vmSizes: memberVmSettings,
   });
   const issueVmProviderOn = (provider: IssueVmProvider) => {
     if (provider === "host" || options?.issueVmDrivers !== undefined) return true;
@@ -1900,10 +1919,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryVm: async (name: string) => {
           const [owner, repo] = name.split("/");
-          return readMirrorRepositoryVm(
+          const { vm, error } = await readMirrorRepositoryConfig(
             mirrorPath(paths.home, owner ?? "", repo ?? ""),
             githubGitReader,
           );
+          return { ...vm, ...(error === undefined ? {} : { error }) };
         },
         highRiskFile: async (name: string) => {
           const [owner, repo] = name.split("/");
@@ -2204,6 +2224,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
+        modelCatalogs: function* (q, itemId) {
+          if (!runner) return null;
+          const scope = yield* itemOwnerScopeSteps(q, itemId);
+          if (!scope) return null;
+          const principal = { workspaceId: scope.workspaceId, userId: scope.ownerUserId };
+          if (
+            !workspaceMemberUsable(
+              yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId),
+            )
+          )
+            return null;
+          return yield* runner.models.readSteps(q, principal);
+        },
         ...(placeOnRunner
           ? {
               remoteFollowUp: async (itemId: string, body: string) =>
@@ -2226,7 +2259,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               issueVm: function* (q: Q, itemId: string, now: number) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
+                const binding = yield* getWorkItemRepositorySteps(q, itemId);
+                const repository = binding
+                  ? {
+                      name: `${binding.owner}/${binding.repo}`,
+                      read: () =>
+                        issueVmRepositoryFile(
+                          q,
+                          mirrorPath(paths.home, binding.owner, binding.repo),
+                          now,
+                        ),
+                    }
+                  : null;
                 return yield* issueVmPlacementSteps(q, {
+                  repository,
                   workspaceId: scope.workspaceId,
                   memberUserId: scope.ownerUserId,
                   itemId,

@@ -91,6 +91,8 @@ ASSETS = {
     "paws-runner.service",
     "paws-runner-agents.path",
     "paws-runner-agents.service",
+    "paws-runner-packages.path",
+    "paws-runner-packages.service",
     "paws-runner.sysusers",
     "paws-runner.tmpfiles",
     "paws-runner.polkit",

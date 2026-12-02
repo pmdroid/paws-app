@@ -1,3 +1,4 @@
+import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-settings";
 import { memo, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -32,7 +33,14 @@ import {
 } from "./settings-pages";
 import { AppearanceControl, initializeAppearance } from "./appearance";
 import { CommandPalette, shortcutLabel } from "./command-palette";
-import { createShortcuts, OVERVIEW_ROW_SHORTCUTS, PAGE_SHORTCUTS } from "./shortcuts";
+import {
+  createShortcuts,
+  ISSUE_LIST_SHORTCUTS,
+  ISSUE_SHORTCUTS,
+  OVERVIEW_ROW_SHORTCUTS,
+  PAGE_SHORTCUTS,
+  typing,
+} from "./shortcuts";
 import { KeyboardFooter } from "./ui/design";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "./ui/sheet";
@@ -71,21 +79,36 @@ const ControllerRegions = memo(function ControllerRegions() {
   );
 });
 
+const MERGING_SHORTCUTS = [
+  ["/", "Search settings"],
+  ["⌘S", "Save"],
+  ["esc", "Discard changes"],
+] as const;
+
 const KBD = "rounded border border-border px-1";
 
 function ShortcutsHelp({
   open,
   onOpenChange,
   overview,
+  issues,
+  merging,
+  agentAccounts,
 }: {
   overview: boolean;
   open: boolean;
+  agentAccounts: boolean;
   onOpenChange(next: boolean): void;
+  issues: boolean;
+  merging: boolean;
 }) {
   const rows = [
     ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
+    ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
+    ...(agentAccounts ? AGENT_ACCOUNT_SHORTCUTS : []),
     ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
     [shortcutLabel(), "Jump to…"],
+    ...(merging ? MERGING_SHORTCUTS : []),
     ["?", "Keyboard shortcuts"],
   ];
   return (
@@ -274,7 +297,7 @@ export function Breadcrumb({
   );
 }
 
-export function mountShell(): {
+export function mountShell(onPageKey?: (key: string) => boolean): {
   router: DataRouter;
   setAuthenticated(value: boolean): void;
   setBreadcrumb(value: { issueId: string | null; entityId: string } | null): void;
@@ -289,6 +312,9 @@ export function mountShell(): {
   function Shell() {
     const { pathname } = useLocation();
     const route = parseRoute(pathname);
+    const issueDetail = route.view === "issues" && route.id !== null;
+    const merging = shownSettingsPage(route) === "merging";
+    const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [authenticated, setAuthenticated] = useState(false);
     const overview = authenticated && route.view === "overview";
     const [detail, setDetail] = useState<{ issueId: string | null; entityId: string } | null>(null);
@@ -318,9 +344,31 @@ export function mountShell(): {
       const shortcuts = createShortcuts({
         navigate: (path) => void router.navigate(path),
         openHelp: () => setHelp(true),
+        onPageKey: (key) =>
+          agentAccounts ? agentAccountShortcut(key) : (onPageKey?.(key) ?? false),
       });
       return shortcuts.dispose;
-    }, [authenticated]);
+    }, [authenticated, agentAccounts]);
+    useEffect(() => {
+      if (!authenticated || !merging) return;
+      const search = (event: KeyboardEvent) => {
+        if (
+          event.key !== "/" ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.defaultPrevented ||
+          typing(event.target) ||
+          document.querySelector('[role="dialog"]') ||
+          window.matchMedia("(min-width: 768px)").matches
+        )
+          return;
+        event.preventDefault();
+        setOpen(true);
+      };
+      window.addEventListener("keydown", search);
+      return () => window.removeEventListener("keydown", search);
+    }, [authenticated, merging]);
     useEffect(() => {
       const media = window.matchMedia("(min-width: 768px)");
       const close = () => {
@@ -336,6 +384,7 @@ export function mountShell(): {
       navigating.current = true;
       setOpen(false);
     }, [pathname]);
+    const issueList = authenticated && route.view === "issues" && !route.id;
     return (
       <div className="flex min-h-dvh bg-background text-foreground">
         <a
@@ -365,7 +414,9 @@ export function mountShell(): {
             </div>
           </Sidebar>
         )}
-        <div className={`flex min-w-0 flex-1 flex-col${overview ? " h-dvh" : ""}`}>
+        <div
+          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : merging ? " merging-shell" : overview ? " h-dvh" : ""}`}
+        >
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
               {authenticated && (
@@ -393,6 +444,13 @@ export function mountShell(): {
                   <SheetContent
                     side="left"
                     className="w-72 max-w-[calc(100%-2rem)] gap-0 bg-secondary-background p-0"
+                    initialFocus={() =>
+                      (merging &&
+                        document.querySelector<HTMLElement>(
+                          '[role="dialog"] [data-settings-search]',
+                        )) ||
+                      true
+                    }
                     finalFocus={() =>
                       navigating.current
                         ? document.querySelector<HTMLElement>("#content")
@@ -429,29 +487,54 @@ export function mountShell(): {
             className={
               overview
                 ? "overview-scroll min-h-0 flex-1 overflow-auto"
-                : authenticated
-                  ? "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
-                  : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+                : issueList
+                  ? "issue-scroll"
+                  : authenticated
+                    ? issueDetail
+                      ? "issue-content flex w-full flex-1 flex-col"
+                      : merging
+                        ? "merging-scroll"
+                        : agentAccounts
+                          ? "w-full"
+                          : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                    : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
             <ControllerRegions />
           </div>
           {authenticated && (
-            <div className="mt-auto">
+            <div className={issueDetail ? "issue-page-footer sticky bottom-0 mt-auto" : "mt-auto"}>
               <div id="page-chrome" />
               <KeyboardFooter
-                shortcuts={[
-                  ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
-                  ["g i", "Issues"],
-                  ["g q", "Questions"],
-                  ["g m", "Merge queue"],
-                  ["?", "Shortcuts"],
-                ]}
+                shortcuts={
+                  issueList
+                    ? ISSUE_LIST_SHORTCUTS
+                    : issueDetail
+                      ? ISSUE_SHORTCUTS
+                      : merging
+                        ? [...MERGING_SHORTCUTS, ["?", "Shortcuts"]]
+                        : agentAccounts
+                          ? [...AGENT_ACCOUNT_SHORTCUTS, ["?", "all shortcuts"]]
+                          : [
+                              ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
+                              ["g i", "Issues"],
+                              ["g q", "Questions"],
+                              ["g m", "Merge queue"],
+                              ["?", "Shortcuts"],
+                            ]
+                }
               />
             </div>
           )}
           {authenticated && (
-            <ShortcutsHelp overview={overview} open={help} onOpenChange={setHelp} />
+            <ShortcutsHelp
+              open={help}
+              onOpenChange={setHelp}
+              overview={overview}
+              issues={issueList}
+              merging={merging}
+              agentAccounts={agentAccounts}
+            />
           )}
         </div>
       </div>

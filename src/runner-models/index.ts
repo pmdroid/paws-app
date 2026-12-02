@@ -47,6 +47,30 @@ const retryMs = 10 * 60_000;
 const concrete = (id: string) =>
   !["default", "auto", "claude", "codex", "grok", "opencode"].includes(id.toLowerCase());
 
+function compareVersions(left: bigint[], right: bigint[]): number {
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const difference = (left[i] ?? 0n) - (right[i] ?? 0n);
+    if (difference !== 0n) return difference > 0n ? 1 : -1;
+  }
+  return 0;
+}
+
+export function resolveModelFamily(value: string, catalogIds: readonly string[]): string {
+  if (catalogIds.includes(value)) return value;
+  const family = value.toLowerCase();
+  let selected = value;
+  let newest: bigint[] | undefined;
+  for (const id of catalogIds) {
+    const match = /^[a-z]+-(\d+(?:\.\d+)*)-(.+)$/.exec(id);
+    if (!match || match[2]!.toLowerCase() !== family) continue;
+    const version = match[1]!.split(".").map(BigInt);
+    if (newest && compareVersions(version, newest) <= 0) continue;
+    selected = id;
+    newest = version;
+  }
+  return selected;
+}
+
 export function createRunnerModels(options: {
   store: Db;
   work: RunnerWork;

@@ -104,7 +104,7 @@ describe("dashboard route coverage", () => {
 describe("dashboard routes on the production server", () => {
   let fixture: DashboardFixture;
   beforeAll(async () => {
-    fixture = await startDashboardFixture();
+    fixture = await startDashboardFixture({ readRepositoryVm: async () => ({ packages: [] }) });
   });
   afterAll(async () => {
     await fixture.close();

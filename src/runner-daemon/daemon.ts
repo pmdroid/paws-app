@@ -7,6 +7,7 @@ import { openDatabase, sqliteDb, type Q } from "../runner-journal";
 import type { Changes } from "bun:sqlite";
 import { and, desc, eq, gt, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import { readPackageStatus, writePackageRequests } from "./packages";
 import { createCommandStore } from "./commands-ddl";
 import { attachCredentialStore } from "./credential-store";
 import {
@@ -190,6 +191,7 @@ export type RunnerDaemonOptions = {
   conversationConcurrency?: number;
   agentUser?: RunnerAgentUser;
   packageManifest?: string;
+  manageSystemPackages?: boolean;
   now?: () => number;
   /** Host metrics sent with every heartbeat. */
   sampleHost?: () => RunnerHostStatus;
@@ -1080,6 +1082,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (upgradingTo) attempts.unshift({ ...(attempts[0] as object), upgradingTo });
       const filesystems = options.sampleFilesystems?.();
       if (filesystems?.length) attempts.unshift({ ...(attempts[0] as object), filesystems });
+      const packages = options.manageSystemPackages ? readPackageStatus(options.root) : undefined;
+      if (packages !== undefined) attempts.unshift({ ...(attempts[0] as object), packages });
       if (refusedFields.length && now() - refusedAt >= HEARTBEAT_SHAPE_RETRY_MS) refusedFields = [];
       const shapes = attempts.filter(
         (attempt, index) =>
@@ -1114,6 +1118,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         }
       }
       const response = RunnerHeartbeatSchema.parse(reply);
+      if (options.manageSystemPackages && response.packages !== undefined)
+        writePackageRequests(options.root, response.packages);
       const level = response.protocolLevel?.split(".").map(Number);
       belowMinimum =
         body.runnerVersion !== undefined &&

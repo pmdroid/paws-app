@@ -3,6 +3,7 @@ import { esc } from "./format";
 
 /** Where each list is edited, as the card names it. */
 const LISTS: Record<RiskList, string> = {
+  "built-in": "Paws built-in globs",
   settings: "Workspace › Merging",
   file: ".paws/high-risk-paths",
 };
@@ -35,7 +36,7 @@ export function riskCard(risk: StatusItemRisk | null | undefined): string {
         )
         .join("")}</ul>`
     : "";
-  return `<section id="risk-tier" class="card risk-card" aria-labelledby="risk-heading"><div class="row wrap"><h2 id="risk-heading">Risk</h2>${tier}</div><p>${summary}</p>${paths}${risk.automaticApproval || risk.tier === "high" ? `<p>${esc(risk.automaticApproval ?? "Manual approval required")}</p>` : ""}<p class="risk-review">${securityReviewLine(risk)}</p><p class="muted">A path is high-risk when a glob in ${LISTS.settings} or in the repository's ${LISTS.file} matches it.</p></section>`;
+  return `<section id="risk-tier" class="card risk-card" aria-labelledby="risk-heading"><div class="row wrap"><h2 id="risk-heading">Risk</h2>${tier}</div><p>${summary}</p>${paths}${risk.automaticApproval || risk.tier === "high" ? `<p>${esc(risk.automaticApproval ?? "Manual approval required")}</p>` : ""}<p class="risk-review">${securityReviewLine(risk)}</p><p class="muted">Paws always treats <code>.agents/**</code> and <code>.paws/**</code> as high-risk. ${LISTS.settings} and the repository's <code>${LISTS.file}</code> can add paths.</p></section>`;
 }
 
 export function riskReason(risk: StatusItemRisk): string {

@@ -221,7 +221,7 @@ describe("status views", () => {
     const entry = page.slice(page.indexOf('<li data-kind="restart">'));
     expect(entry).toContain('<span class="timeline-dot" data-state="queued" aria-hidden="true">');
     expect(entry).toContain(
-      '<p class="timeline-move font-mono text-xs">restart <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> queued</span></p>',
+      '<p class="timeline-move font-mono text-xs">restart <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> Queued</span></p>',
     );
     expect(entry).toContain(
       `>${clock24("2026-10-09T20:58:00.000Z")}</time> · Back to the agent for Closeout findings. · by Ada</p>`,
@@ -410,21 +410,28 @@ describe("status views", () => {
     expect(detail).toContain('href="/issues/ENG-104"');
   });
 
-  test("the issues list is one table row per issue with blockers under the title", () => {
+  test("the issues list groups rows and puts blockers in status detail", () => {
     const snapshot = fullStatusFixture();
-    snapshot.items = snapshot.items.filter((item) =>
-      ["ENG-101", "ENG-102", "ENG-104"].includes(item.id),
-    );
     snapshot.items.find((item) => item.id === "ENG-104")!.blockers = ["ENG-101", "ENG-102"];
     const html = render(model({ snapshot, route: { view: "issues", id: null } })).content;
-    expect(html).toContain('<table class="run-table issues-table">');
-    const rows = [...html.matchAll(/<tr class="issue-row"[^>]*data-issue-id="([^"]+)"[^>]*>/g)];
-    expect(rows.map((row) => row[1]).sort()).toEqual(["ENG-101", "ENG-102", "ENG-104"]);
-    const title = issueRow(html, "ENG-104").split("<td>")[2]!;
-    expect(title).toContain('<div class="text-xs text-muted-foreground" data-blockers>');
-    expect(title).toContain('href="/issues/ENG-101">ENG-101</a>');
-    expect(title).toContain('href="/issues/ENG-102">ENG-102</a>');
-    expect(issueRow(html, "ENG-102").split("<td>")[2]).not.toContain("data-blockers");
+    expect(html).toContain('role="table" aria-label="Issues"');
+    expect([...html.matchAll(/data-issue-group="([^"]+)"/g)].map(([, group]) => group)).toEqual([
+      "needs",
+      "flight",
+      "merge",
+      "queued",
+      "done",
+    ]);
+    const rows = [
+      ...html.matchAll(
+        /<div[^>]*data-issue-id="([^"]+)"[^>]*class="ds-row issue-columns issue-row"[^>]*>/g,
+      ),
+    ];
+    expect(rows.map((row) => row[1]).sort()).toEqual(snapshot.items.map((item) => item.id).sort());
+    const blocked = issueRow(html, "ENG-104");
+    expect(blocked).toContain('class="issue-title" title="Admin export UI"');
+    expect(blocked).toContain("data-wait-reason>Blocked by ENG-101, ENG-102</span>");
+    expect(blocked).not.toContain('href="/issues/ENG-101"');
     const filtered = rows.filter((row) =>
       issueRowMatches(
         {
@@ -450,7 +457,11 @@ describe("status views", () => {
     expect(html).toContain('id="issue-search"');
     expect(html).toContain("data-issue-search-field");
     expect(html).toContain('<p class="empty issue-filter-empty" hidden>');
-    const rows = [...html.matchAll(/<tr class="issue-row"[^>]*>/g)].map((row) => ({
+    const rows = [
+      ...html.matchAll(
+        /<div[^>]*data-issue-id="[^"]+"[^>]*class="ds-row issue-columns issue-row"[^>]*>/g,
+      ),
+    ].map((row) => ({
       id: /data-issue-id="([^"]+)"/.exec(row[0])![1]!,
       state: /data-issue-state="([^"]+)"/.exec(row[0])?.[1],
       project: /data-issue-project="([^"]+)"/.exec(row[0])?.[1],
@@ -482,11 +493,13 @@ describe("status views", () => {
     expect(issueFilterFromSearch("?q=PAS-7")).toEqual({
       state: "all",
       project: "",
+      agent: "",
       query: "PAS-7",
     });
-    expect(issueFilterFromSearch("?state=needs&project=p1&q=a%20b")).toEqual({
+    expect(issueFilterFromSearch("?state=needs&project=p1&agent=Claude&q=a%20b")).toEqual({
       state: "needs",
       project: "p1",
+      agent: "Claude",
       query: "a b",
     });
     expect(issueFilterFromSearch("?state=bogus").state).toBe("all");
@@ -495,9 +508,9 @@ describe("status views", () => {
       "?x=1",
     );
     expect(issueFilterSearch("?q=x", { state: "all", project: "", query: "" })).toBe("");
-    expect(issueFilterSearch("", { state: "done", project: "none", query: "a" })).toBe(
-      "?state=done&project=none&q=a",
-    );
+    expect(
+      issueFilterSearch("", { state: "done", project: "none", agent: "Codex", query: "a" }),
+    ).toBe("?state=done&project=none&agent=Codex&q=a");
   });
 
   test("a queued item shows its place in line on the run and issue pages", () => {
@@ -513,7 +526,7 @@ describe("status views", () => {
     expect(page).toContain("Queued, 2nd in line. 4 of 4 runner slots are busy.");
     expect(page).toContain('<span class="result-icon" aria-hidden="true">2</span>');
     expect(page).toContain(`Paws starts ${item.id} when a slot frees.`);
-    expect(page).toContain('<span class="st queued">queued</span>');
+    expect(page).toContain('data-issue-glyph="queued" data-label');
     item.queue = { position: 11, busySlots: 1, totalSlots: 1 };
     const issue = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
     expect(issue).toContain("Queued, 11th in line. 1 of 1 runner slot is busy.");
@@ -592,7 +605,7 @@ describe("status views", () => {
     }
     item.held = { reason: "workspace", blockers: [] };
     expect(render(model({ snapshot, route: { view: "issues", id: null } })).content).toContain(
-      '<span class="muted" data-wait-reason>Waiting: no Linear workspace is configured</span>',
+      "data-wait-reason>Waiting: no Linear workspace is configured</span>",
     );
     item.held = { reason: "slot", blockers: [] };
     item.queue = { position: 2, busySlots: 4, totalSlots: 4 };
@@ -644,7 +657,7 @@ describe("status views", () => {
     item.mergeQueue = { repository: "acme/platform", position: 2, total: 3, ahead: "ENG-101" };
     const page = render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content;
     expect(page).toContain("Second in the acme/platform queue");
-    expect(page).toContain("Merge queue · #2");
+    expect(page).toContain("position 2");
     expect(page).toContain("ENG-101 merges first.");
     item.mergeQueue = { repository: "acme/platform", position: 1, total: 1, ahead: null };
     const issue = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
@@ -685,7 +698,6 @@ describe("status views", () => {
     };
     const page = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
     expect(page).toContain("Second in the acme/platform GitHub merge queue, waiting for checks.");
-    expect(page).toContain('<span class="result-icon" aria-hidden="true">2</span>');
     expect(page).toContain("Paws does not rebase it or run Closeout again.");
     delete item.githubQueue;
     expect(
@@ -699,7 +711,7 @@ describe("status views", () => {
     expect(html).toContain("Exhausted");
     expect(html).toContain('data-action="toggle-check"');
     expect(html).not.toContain('aria-label="Candidate"');
-    expect(html).toContain('aria-label="Breadcrumb"');
+    expect(html).toContain('class="issue-blocking"');
     expect(html).not.toContain("/verdicts");
   });
 
@@ -865,13 +877,13 @@ function issueRow(html: string, id: string): string {
   const marker = `data-issue-id="${id}"`;
   const at = html.indexOf(marker);
   if (at < 0) throw new Error(`missing issue row ${id}`);
-  const start = html.lastIndexOf("<tr", at);
-  const end = html.indexOf("</tr>", at);
+  const start = html.lastIndexOf("<div", at);
+  const end = html.indexOf("</div></div></div>", html.indexOf('class="issue-age"', at));
   return html.slice(start, end);
 }
 
 function activitySection(html: string): string {
-  const start = html.indexOf('<section class="issue-fold history-section');
+  const start = html.indexOf('<section class="issue-line-section history-section');
   if (start < 0) throw new Error("missing item activity");
   return html.slice(start, html.indexOf("</section>", start));
 }

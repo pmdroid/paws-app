@@ -27,7 +27,8 @@ export const toolbar = (title: string, tabs: string, filters: string, summary = 
   );
 export const filterTab = (props: Parameters<typeof design.FilterTab>[0]) =>
   markup(<design.FilterTab {...props} />);
-export const filterChip = (label: string) => markup(<design.FilterChip>{label}</design.FilterChip>);
+export const filterChip = (label: string, props?: Parameters<typeof design.FilterChip>[0]) =>
+  markup(<design.FilterChip {...props}>{label}</design.FilterChip>);
 export const filterField = (props: Parameters<typeof design.FilterField>[0]) =>
   markup(<design.FilterField {...props} />);
 export const settingsSection = (label: string) =>
@@ -36,12 +37,10 @@ export const settingsRow = (
   props: Omit<Parameters<typeof design.SettingsRow>[0], "children">,
   controls: string,
 ) => markup(<design.SettingsRow {...props}>{slot(controls)}</design.SettingsRow>);
-export const settingsFold = (label: string, value: string, html: string) =>
-  markup(
-    <design.SettingsFold label={label} value={value}>
-      {slot(html)}
-    </design.SettingsFold>,
-  );
+export const settingsFold = (
+  props: Omit<Parameters<typeof design.SettingsFold>[0], "children">,
+  html: string,
+) => markup(<design.SettingsFold {...props}>{slot(html)}</design.SettingsFold>);
 export const settingsChoice = (props: Parameters<typeof design.SettingsChoice>[0]) =>
   markup(<design.SettingsChoice {...props} />);
 export const saveBar = (html: string) => markup(<design.SaveBar>{slot(html)}</design.SaveBar>);

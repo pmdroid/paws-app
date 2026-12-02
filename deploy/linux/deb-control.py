@@ -170,6 +170,10 @@ def configure():
         installed["docker"] = installer.configure_docker_access(docker)
         installed["linger"] = installer.configure_agent_linger()
         configure_user_namespaces()
+    try:
+        installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-packages.path"])
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Warning: Could not enable paws-runner-packages.path: {error}", file=sys.stderr)
     restore()
     installer.clear_pending_configure(applying)
     journal.end("stop-to-start")

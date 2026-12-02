@@ -41,6 +41,7 @@ import {
   closeClosedIssueTasks,
   repositoryAtPath,
   type AgentLaunch,
+  type OrchestratorOptions,
 } from "../../src/loop";
 import type { FakeResult, FakeScript, FakeStep } from "../../src/acp/testing/script";
 import { workspaceAdmission } from "../fake-workspace";
@@ -538,6 +539,7 @@ export type Proof = {
   policy?: string;
   /** Appended to the scenario's saved settings. */
   config?: string;
+  publicUrl?: string;
   forbidRepos?: boolean;
   files?: Record<string, string>;
   reviewer?: CodexReviewer;
@@ -545,6 +547,7 @@ export type Proof = {
   member?: { login: string; token: string; refused?: number };
   runnerSignIn?: { runner: string; signedIn: boolean };
   secondIssue?: boolean;
+  modelCatalogs?: OrchestratorOptions["modelCatalogs"];
   linearProject?: { id: string; name: string };
   delegatePayload?: Record<string, unknown>;
   /** An error message to throw instead of running this Paws git call, or null to run it. */
@@ -668,6 +671,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
           }
         : {}),
       store: db,
+      modelCatalogs: proof.modelCatalogs,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
@@ -691,6 +695,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         if (fault !== null) throw new Error(fault);
         return defaultGitExec()(args, options);
       },
+      publicUrl: proof.publicUrl,
       githubMirrors: proof.forbidRepos ? false : undefined,
       ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),

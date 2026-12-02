@@ -7,10 +7,12 @@ import {
   type ExeDevTokenReader,
   type InstaBox,
   type InstaBoxPlan,
+  type ExeDevVmSize,
   type ProviderVm,
 } from "../provisioning";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver";
+import { issueVmAptCommand, smallestIssueVmSize } from "./resources";
 import type { StartQueue } from "./start-queue";
 
 export const INSTABOX_BOOT_HOOK = "/usr/local/lib/instabox/data-init.d/50-paws-runner";
@@ -68,7 +70,8 @@ export type InstaBoxIssueVmCreate = {
   name: string;
   key: string;
   snapshot: string | null;
-  size: { cpu?: number; memoryGb?: number };
+  size: ExeDevVmSize;
+  packages?: string[];
   mintToken: () => Promise<string>;
 };
 
@@ -86,10 +89,7 @@ const SYSTEM_CLOCK: BootstrapClock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-function instaBoxPlanRefusal(
-  plan: InstaBoxPlan,
-  size: InstaBoxIssueVmCreate["size"],
-): InstaBoxIssueVmError | null {
+function instaBoxPlanRefusal(plan: InstaBoxPlan): InstaBoxIssueVmError | null {
   if (plan.tier === "free")
     return new InstaBoxIssueVmError(
       "plan",
@@ -100,14 +100,7 @@ function instaBoxPlanRefusal(
       "plan",
       `InstaBox's ${plan.tier} plan doesn't allow turning idle pause off, so an issue VM would pause in the middle of a turn. Use an InstaBox plan that allows always on.`,
     );
-  if (size.cpu === undefined && size.memoryGb === undefined) return null;
-  const memMiB = (size.memoryGb ?? 0) * 1024;
-  if (plan.sizes.some((spec) => spec.vcpus === size.cpu && spec.memMiB === memMiB)) return null;
-  const allowed = plan.sizes.map((spec) => `${spec.vcpus} vCPU / ${spec.memMiB / 1024} GB`);
-  return new InstaBoxIssueVmError(
-    "size",
-    `InstaBox's ${plan.tier} plan has no ${size.cpu} vCPU / ${size.memoryGb} GB size. It allows ${allowed.length === 0 ? "no size" : allowed.join(", ")}.`,
-  );
+  return null;
 }
 
 export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBoxIssueVms {
@@ -170,8 +163,13 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
     );
   }
 
-  async function exec(name: string, command: string, step: string): Promise<void> {
-    const result = await instaBox.execVm(name, command, { timeoutMs: 60_000 });
+  async function exec(
+    name: string,
+    command: string,
+    step: string,
+    timeoutMs = 60_000,
+  ): Promise<void> {
+    const result = await instaBox.execVm(name, command, { timeoutMs });
     if (result.exitCode !== 0)
       throw new InstaBoxIssueVmError(
         "failed",
@@ -215,12 +213,32 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
 
   return {
     async create(input) {
-      const refusal = instaBoxPlanRefusal(await instaBox.readPlan(), input.size);
+      const plan = await instaBox.readPlan();
+      const refusal = instaBoxPlanRefusal(plan);
       if (refusal !== null) throw refusal;
-      const id = await createMachine(input);
+      const size =
+        input.size.cpu === undefined && input.size.memoryGb === undefined
+          ? input.size
+          : smallestIssueVmSize(
+              plan.sizes.map((s) => [s.vcpus, s.memMiB / 1024]),
+              {
+                vcpus: input.size.cpu ?? 0,
+                memoryGb: input.size.memoryGb ?? 0,
+                diskGb: input.size.diskGb ?? null,
+                packages: [],
+              },
+            );
+      const id = await createMachine({ ...input, size });
       await options.remember(input.name, id);
       await wake(input.name);
       await exec(input.name, INSTABOX_PREPARE_COMMAND, "Preparing the machine for the runner");
+      if (input.packages?.length)
+        await exec(
+          input.name,
+          issueVmAptCommand(input.packages),
+          "Installing issue VM packages",
+          300_000,
+        );
       await install(input.name, await input.mintToken());
       await exec(input.name, `sudo ${INSTABOX_BOOT_HOOK}`, "The boot step");
       await bootstrap.stageToken(input.name, await input.mintToken());

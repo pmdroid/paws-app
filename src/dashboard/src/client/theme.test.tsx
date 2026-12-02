@@ -171,7 +171,7 @@ test("issues list shows blockers without positioned CSS", () => {
   expect(rendered.content).toContain("Blocked by");
   expect(rendered.content).not.toContain("style=");
   expect(markup(rendered.content)).toMatch(
-    /<tr data-slot="table-row" class="[^"]* issue-row" data-issue-state=/,
+    /<div role="row" data-issue-state=[^>]+class="ds-row issue-columns issue-row"/,
   );
 });
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Db } from "../src/db";
-import { createFakeRepositoryVmReader } from "../src/repository-vm";
+import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import {
   REPOSITORY_VM_SETTINGS_PATH,
   handleRepositoryVmSettingsRequest,
@@ -13,9 +13,9 @@ let db: Db;
 let close: () => Promise<void>;
 let audits: [string, string][];
 let instaBox: [number, number][] | null;
-const reader = createFakeRepositoryVmReader({
-  "acme/api": "specVersion: '1'\nresources:\n  cpus: 8\n  memory_gb: 16\npackages: [libxml2]\n",
-  "acme/web": "specVersion: 2\n",
+const reader = createFakeRepositoryConfigReader({
+  "acme/api": "version: 1\nvm:\n  resources: { cpus: 8, memory_gb: 16 }\n  packages: [libxml2]\n",
+  "acme/web": "version: 2\n",
 });
 
 beforeEach(async () => {
@@ -28,7 +28,7 @@ beforeEach(async () => {
   await seed(db, (q) =>
     q.orm.insert(q.t.workspaceRepository).values([
       { workspaceId: "ws", repository: "acme/api", teamId: "t" },
-      { workspaceId: "ws", repository: "acme/web", teamId: "t" },
+      { workspaceId: "ws", repository: "acme/web", teamId: "other" },
     ]),
   );
   audits = [];
@@ -42,10 +42,14 @@ function call(method: string, body?: unknown, role = "admin") {
     store: db,
     csrfToken: "csrf",
     workspaceId: "ws",
-    readVm: reader.read,
+    readVm: async (repository) => {
+      const { vm, error } = await reader.read(repository);
+      return { ...vm, ...(error === undefined ? {} : { error }) };
+    },
     instaBoxSizes: async () => instaBox,
     now: () => 50,
     role,
+    teamIds: ["t"],
     userId: "u1",
     audit: async (action, subject) => {
       audits.push([action, subject]);
@@ -90,7 +94,7 @@ test("GET shows each repository's file request beside its settings", async () =>
     },
     expect.objectContaining({
       repository: "acme/web",
-      request: { packages: [], error: expect.stringContaining("`.agents/vm.yaml` is invalid") },
+      request: { packages: [], error: expect.stringContaining("`.agents/paws.yaml` is invalid") },
     }),
   ]);
 });
@@ -129,11 +133,33 @@ test("an admin sets and clears a cap and a pin", async () => {
   );
 });
 
-test("a member gets 403 and nothing changes", async () => {
-  for (const method of ["GET", "PUT", "DELETE"])
-    expect((await call(method, { repository: "acme/api", maxCpus: 4 }, "member")).status).toBe(403);
-  expect(audits).toEqual([]);
-});
+test.each(["member", "observer"])(
+  "%s can read team repositories and cannot write their VM settings",
+  async (role) => {
+    await call("PUT", { repository: "acme/api", maxCpus: 8, pinnedCpus: 6, pinnedMemoryGb: 12 });
+    audits.length = 0;
+    const response = await call("GET", undefined, role);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      repositories: [
+        {
+          repository: "acme/api",
+          maxCpus: 8,
+          maxMemoryGb: null,
+          pinnedCpus: 6,
+          pinnedMemoryGb: 12,
+          request: { resources: { cpus: 8, memory_gb: 16 }, packages: ["libxml2"] },
+        },
+      ],
+      sizes: [],
+    });
+    for (const method of ["PUT", "DELETE"])
+      expect((await call(method, { repository: "acme/api", maxCpus: 4 }, role)).status).toBe(403);
+    for (const method of ["HEAD", "OPTIONS"])
+      expect((await call(method, undefined, role)).status).toBe(403);
+    expect(audits).toEqual([]);
+  },
+);
 
 test("an invalid pin or cap is refused", async () => {
   await call("PUT", { repository: "acme/api", maxCpus: 4, maxMemoryGb: 8 });
