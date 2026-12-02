@@ -720,8 +720,9 @@ function issuePage(
       : waitingReview
         ? "#issue-visual-review"
         : "#issue-closeout";
+  const decisionCard = openQuestion?.linkAsk?.kind === "bypass" && openQuestion.linkAsk.bypass;
   const blocking =
-    exhausted || openQuestion || waitingReview
+    !decisionCard && (exhausted || openQuestion || waitingReview)
       ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>${exhausted ? "Closeout exhausted" : "Waiting for your input"}</strong><p>${esc(plainTask(openQuestion?.title ?? (exhausted ? verdict.summary : now.reason)))}</p><a href="${action}">${openQuestion || waitingReview ? "Review request" : "Review Closeout"}</a></div></aside>`
       : "";
   return `${pageHeading("issues")}<article class="issue-page">
@@ -732,6 +733,7 @@ function issuePage(
       <h1 class="issue-title">${esc(item.title)}</h1>
     </header>
     ${journeyStepper(now, {
+      showActivity: !decisionCard,
       queue: item.mergeQueue?.position,
       timeline: item.timeline,
       delegated: delegated ? ago(delegated, snapshot.generatedAt) : undefined,
