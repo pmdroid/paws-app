@@ -20,7 +20,6 @@ import {
   settingsAreEditable,
   settingsPageRoute,
 } from "./settings-pages";
-import { Button } from "./ui/button";
 import { cn } from "./ui/utils";
 
 export type PaletteGroup = "Pages" | "Settings" | "Issues" | "PRs";
@@ -204,15 +203,11 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger
-        render={
-          <Button ref={trigger} type="button" variant="neutral" size="sm" aria-label="Jump to…" />
-        }
+        render={<button ref={trigger} type="button" className="ds-jump" aria-label="Jump to…" />}
       >
         <Search aria-hidden="true" />
-        <span className="hidden text-muted-foreground sm:inline">Jump to…</span>
-        <kbd className="hidden rounded-base border border-border px-1.5 font-mono text-xs text-muted-foreground sm:inline">
-          {shortcutLabel()}
-        </kbd>
+        <span className="hidden sm:inline">Search or jump to…</span>
+        <kbd className="ds-key hidden sm:inline">{shortcutLabel()}</kbd>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-overlay" />
