@@ -7,7 +7,7 @@ import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import { renderPushOutages } from "./push-outage";
 import { routeHref } from "./route";
 import { renderSetupChecklist } from "./setup-checklist";
-import { mergedTimesSection } from "./state-times";
+import { itemAgeLine, mergedTimesSection } from "./state-times";
 import { gridRow, groupHeader, statusGlyph, toolbar } from "./ui/design-markup";
 
 const GROUPS = [
@@ -27,6 +27,7 @@ interface Row {
   detail: string;
   since?: string | null;
   activeMs?: number;
+  ageDetail?: string | null;
   href?: string;
   action?: { href: string; label: string; description: string };
 }
@@ -73,7 +74,7 @@ function attentionDetail(item: OverviewIssue): string | null {
       : "Waiting for your input";
   }
   if (item.run?.state === "paused")
-    return (item.doing?.kind === "paused" && doingLabel(item)) || "This issue is paused";
+    return (item.doing?.kind === "paused" && doingLabel(item)) || "This issue is paused.";
   if (item.run?.state === "awaiting_input") return item.doing?.question || "Waiting for your input";
   return null;
 }
@@ -121,6 +122,7 @@ export function overviewGroups(overview: OverviewResponse) {
       state: item.state,
       detail: statusDetail(item),
       since: item.doing?.since ?? item.stateTimes?.since,
+      ageDetail: itemAgeLine(item),
       ...(item.state === "running" && item.activeMs !== undefined
         ? { activeMs: item.activeMs }
         : {}),
@@ -178,6 +180,7 @@ function renderRow(row: Row, selected: boolean, attention: boolean, now: string)
   const href = esc(row.href ?? issueHref(row.id));
   const age = ageLabel(row, now);
   const action = row.action;
+  const ageDetail = row.ageDetail ?? (row.activeMs === undefined ? "" : `${age} active`);
   return gridRow(
     { selected, className: "overview-grid" },
     `${statusGlyph({ state: row.state, glyphOnly: true })}
@@ -185,7 +188,7 @@ function renderRow(row: Row, selected: boolean, attention: boolean, now: string)
     <a class="overview-title" href="${href}" tabindex="-1" title="${esc(row.title)}">${esc(row.title)}</a>
     <span class="overview-detail${attention ? " overview-wait" : ""}" title="${esc(row.detail)}">${esc(row.detail)}</span>
     <span class="overview-action">${action ? `<a href="${esc(action.href)}" aria-label="${esc(`${action.description}: ${row.id}`)}"${action.label === "Answer" ? " data-overview-answer" : ""}>${action.label}</a>` : ""}</span>
-    <span class="overview-age"${row.activeMs === undefined ? "" : ` title="${age} active"`}>${age}</span>`,
+    <span class="overview-age"${ageDetail ? ` title="${esc(ageDetail)}"` : ""}>${age}</span>`,
   );
 }
 

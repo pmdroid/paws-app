@@ -362,6 +362,6 @@ describe("visual review asked with a link", () => {
     }).content;
     expect(html).toContain("2 changed screens for visual-proof: shot-1.png, shot-2.png.");
     expect(html).toContain("#visual-review");
-    expect(html).toContain(">Review screenshots</a>");
+    expect(html).toMatch(/aria-label="Review screenshots: [^"]+">Review<\/a>/);
   });
 });
