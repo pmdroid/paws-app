@@ -1,4 +1,5 @@
 import { getPolicyOutage } from "../../src/db";
+import { setJournalSink } from "../../src/journal";
 import { findOpenQuestion } from "../../src/questions";
 import { ACME, type Proof } from "./harness";
 import happyPath from "./happy-path";
@@ -14,7 +15,9 @@ export default {
     const outage = () => getPolicyOutage(proof.store, ACME.repository);
     const line =
       "item ACME-7 held: acme/widgets has no usable Closeout policy on main (no .agents/closeout.yaml on main); Paws starts it once main has one";
-    const held = await proof.waitFor("the hold is logged", () => proof.journal.includes(line));
+    let logged = false;
+    const restore = setJournalSink((entry) => (logged ||= entry === line));
+    const held = await proof.waitFor("the hold is logged", () => logged).finally(restore);
     const recorded = await outage();
     proof.expect(
       "the issue remains queued without a turn or question and the hold names the missing policy",

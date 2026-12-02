@@ -511,7 +511,6 @@ export type ProofContext = {
   /** Someone else pushes a commit to origin main. */
   pushToMain(path: string, content: string, message: string): Promise<void>;
   checkPolicyBlocks(): Promise<void>;
-  journal: string[];
   storedReviewFindings(): Promise<number>;
   closeoutReports(): string[];
   hostTools(launch: LaunchInput): string[];
@@ -667,7 +666,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         },
       }),
     );
-  const journal: string[] = [];
   const { launch, launches } = scriptedAgent(dir, pawsRoot, proof.agent, proof.agentOptions);
   const [owner, repo] = ACME.repository.split("/") as [string, string];
   const attach = () => {
@@ -705,7 +703,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         }),
       }),
       launch,
-      journal: (line) => journal.push(line),
       publicationGitExec: async (args, options) => {
         github.git.calls.push(args);
         if (github.git.failRemote && REMOTE_GIT.some((command) => args.includes(command)))
@@ -815,7 +812,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       });
     },
     checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
-    journal,
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>
       launches.flatMap((_, index) => {
