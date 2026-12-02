@@ -42,7 +42,7 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
   const agents = agentsSchema.optional().safeParse(value.agents);
   if (!agents.success) {
     const issue = agents.error.issues[0]!;
-    return invalidRepositoryConfig(`/agents/${issue.path.join("/")} ${issue.message}`);
+    return invalidRepositoryConfig(`${["", "agents", ...issue.path].join("/")} ${issue.message}`);
   }
   return {
     vm: { ...(resources !== undefined ? { resources } : {}), packages },

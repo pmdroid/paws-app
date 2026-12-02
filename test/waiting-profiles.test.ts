@@ -27,6 +27,11 @@ import { tempStore } from "./pglite";
 
 const basis = expect.any(String);
 const profilesAt = expect.any(Number);
+const workspaceSnapshot = {
+  basis,
+  profilesAt,
+  sources: { implementer: "workspace", reviewer: "workspace" },
+};
 
 const oldProfiles = {
   implementer: { agent: "claude", model: "old" },
@@ -249,7 +254,10 @@ test("a retry resolves profiles from Settings, not the previous run's snapshot",
   const next = await internals.ensureRun((await getWorkItem(f.db, failed.item.id))!);
   expect(next.id).not.toBe(failed.run.id);
   expect((await getWorkItem(f.db, failed.item.id))!.currentRunId).toBe(next.id);
-  expect(await internals.readProfileSnapshot(next.id)).toEqual({ profiles, basis, profilesAt });
+  expect(await internals.readProfileSnapshot(next.id)).toEqual({
+    profiles,
+    ...workspaceSnapshot,
+  });
   // Reading the failed run's legacy file stored it, so another instance reads the same profile.
   expect(await f.db.run((q) => getRunProfileSteps(q, failed.run.id))).toEqual({
     profiles: oldProfiles,
@@ -278,8 +286,7 @@ test("a pending agent switch announcement carries to a retry's new run", async (
   expect(await internals.readProfileSnapshot(next.id)).toEqual({
     profiles,
     settingsSwitch: pending,
-    basis,
-    profilesAt,
+    ...workspaceSnapshot,
   });
   // Settings moved back to the original agent: there is no switch left to announce.
   await writeAgentSettings(f.root, { defaults: oldProfiles });
@@ -287,8 +294,7 @@ test("a pending agent switch announcement carries to a retry's new run", async (
   const back = await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
   expect(await internals.readProfileSnapshot(back.id)).toEqual({
     profiles: oldProfiles,
-    basis,
-    profilesAt,
+    ...workspaceSnapshot,
   });
 });
 

@@ -9879,13 +9879,9 @@ export class Orchestrator {
     repository: RepositoryConfig | undefined,
     previous?: ProfileSnapshot,
   ): Promise<ProfileSnapshot> {
-    const resolved = resolveAgentProfiles(config, labels);
-    const problems = resolved.labelProblems?.length;
+    const problems = resolveAgentProfiles(config, labels).labelProblems?.length;
     const preset = !problems && Boolean(labels?.implementer || labels?.reviewer);
-    const sources: NonNullable<ProfileSnapshot["sources"]> = {
-      implementer: preset ? "label" : "workspace",
-      reviewer: preset ? "label" : "workspace",
-    };
+    const source = preset ? "label" : "workspace";
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const refused: { role: ProfileRole; profile: AgentProfile; reason: string }[] = [];
     if (!preset && !problems) {
@@ -9896,10 +9892,7 @@ export class Orchestrator {
           (await this.options.repositoryProfile?.(item.id, role, profile)) ??
           "no usable agent account";
         if (typeof result === "string") refused.push({ role, profile, reason: result });
-        else {
-          sources[role] = "repository";
-          accepted[role] = result;
-        }
+        else accepted[role] = result;
       }
     }
     const selection = await this.resolveProfileModels(
@@ -9925,7 +9918,10 @@ export class Orchestrator {
     );
     return {
       ...selection,
-      sources,
+      sources: {
+        implementer: accepted.implementer ? "repository" : source,
+        reviewer: accepted.reviewer ? "repository" : source,
+      },
       mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
       profileThoughts: profileThoughts.length ? profileThoughts : undefined,
       pendingRepository: problems ? repository : undefined,

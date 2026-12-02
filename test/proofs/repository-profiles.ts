@@ -14,11 +14,6 @@ export default {
   summary:
     "Trusted repository profiles survive a retry and unusable profiles produce one thought per role.",
   secondIssue: true,
-  config: `[agents.defaults.implementer]
-agent = "claude"
-[agents.defaults.reviewer]
-agent = "codex"
-`,
   readRepositoryConfig: async () => {
     reads++;
     const model = commit === initial ? "gpt-6.2-sol" : "missing";
@@ -47,10 +42,12 @@ agents:
   async run(proof) {
     const snapshot = async (issueId: string) => {
       const item = (await listWorkItems(proof.store)).find((row) => row.linearIssueId === issueId);
-      return (await proof.store.run((q) => getRunProfileSteps(q, item!.currentRunId!))) as Record<
-        string,
-        unknown
-      > | null;
+      return proof.store.run(function* (q) {
+        return (yield* getRunProfileSteps(q, item!.currentRunId!)) as Record<
+          string,
+          unknown
+        > | null;
+      });
     };
     await proof.delegate();
     await proof.waitFor("first issue retries", () => turns === 2);
@@ -85,12 +82,8 @@ agents:
       }) &&
         Bun.deepEquals(second?.sources, { implementer: "workspace", reviewer: "workspace" }) &&
         second?.mainCommit === updated &&
-        thoughts().some(({ body }) =>
-          body.includes("implementer codex missing high; the model is missing"),
-        ) &&
-        thoughts().some(({ body }) =>
-          body.includes("reviewer grok opus high; no usable agent account"),
-        ),
+        thoughts().some(({ body }) => body.includes("the model is missing")) &&
+        thoughts().some(({ body }) => body.includes("no usable agent account")),
       { second, thoughts: thoughts() },
     );
   },

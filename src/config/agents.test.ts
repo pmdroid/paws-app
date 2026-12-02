@@ -67,21 +67,11 @@ test("fast = true parses, renders and round trips on a profile", () => {
 
 test("a preset label in either group sets both roles, ignoring case and surrounding spaces", () => {
   for (const labels of [{ implementer: " opus " }, { reviewer: "Opus" }]) {
-    const result = resolveAgentProfiles(config(), labels);
+    const result = resolveAgentProfiles(config(), labels, settings.presets.Codex);
     expect(result.implementer).toEqual(settings.presets.Opus.implementer);
     expect(result.reviewer).toEqual(settings.presets.Opus.reviewer);
     expect(result.labelProblems).toEqual([]);
   }
-  expect(
-    resolveAgentProfiles(
-      config(),
-      { implementer: "Codex" },
-      {
-        implementer: { agent: "grok", model: null },
-        reviewer: { agent: "grok", model: "fast" },
-      },
-    ),
-  ).toEqual(resolveAgentProfiles(config(), { implementer: "Codex" }));
   expect(resolveAgentProfiles(config(), { implementer: "Codex", reviewer: "codex" })).toMatchObject(
     { ...settings.presets.Codex, labelProblems: [] },
   );
