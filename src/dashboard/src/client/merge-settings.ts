@@ -438,7 +438,7 @@ export function renderMergeChrome(view: View): string {
   const feedback = mergeFeedback(view);
   const disabled = view.busy ? " disabled" : "";
   return saveBar(
-    `<button class="btn primary" id="merge-save" type="submit" form="merge-settings-form"${disabled}>Save</button><button class="btn ghost" id="merge-discard" type="reset" form="merge-settings-form"${disabled}>Discard changes</button><div id="merge-feedback">${view.busy ? `<p role="status">${esc(view.busy)}</p>` : feedback}</div>`,
+    `<button class="btn primary" id="merge-save" type="submit" form="merge-settings-form"${disabled}>Save</button><button class="btn" data-variant="ghost" id="merge-discard" type="reset" form="merge-settings-form"${disabled}>Discard changes</button><div id="merge-feedback">${view.busy ? `<p role="status">${esc(view.busy)}</p>` : feedback}</div>`,
   );
 }
 
