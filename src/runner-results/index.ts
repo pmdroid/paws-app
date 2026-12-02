@@ -7,6 +7,7 @@ import {
   insertRunnerQuestionAnswerSteps,
   insertRunnerResultSteps,
   itemRunnerFollowUpTargetSteps,
+  recordAgentUsageSteps,
   recordRunnerAgentUsageSteps,
   runnerEventPageSteps,
   runnerFollowUpsAfterSteps,
@@ -143,6 +144,21 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
             limits: result.agentLimits,
             observedAt: at,
           });
+        yield* recordAgentUsageSteps(q, {
+          runId: input.runId,
+          generation: input.generation,
+          commandId: command.id,
+          itemId: command.itemId,
+          workspaceId: command.workspaceId,
+          repository: command.repository
+            ? `${command.repository.owner}/${command.repository.repo}`
+            : null,
+          agent: command.profile.agent,
+          model: result.identity?.model ?? command.profile.model ?? null,
+          accountId: command.account?.accountId ?? null,
+          observedAt: at,
+          ...(result.usage ? { usage: result.usage } : {}),
+        });
         return { duplicate: false };
       });
       if (woke) emitJobReady(store);

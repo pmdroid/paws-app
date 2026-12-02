@@ -128,6 +128,30 @@ test("daily helper uses an admin runner, accepts a stopped reporting session, an
       prompt: "Group findings",
     };
     const dispatched = await f.helpers.dispatch(input);
+    const result = {
+      commandId: dispatched.command.id,
+      account: dispatched.command.account,
+      executionId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      role: "implementer" as const,
+      stopReason: "end_turn" as const,
+      timedOut: false,
+      cancelled: false,
+      authRequired: false,
+      agentExited: true,
+      text: '{"groups":[]}',
+      usage: { tokens: { input: 10, output: 2, total: 12 } },
+    };
+    expect(await f.helpers.submit("runner", result)).toEqual({ duplicate: false });
+    expect(await f.helpers.submit("runner", result)).toEqual({ duplicate: true });
+    const usage = await f.db.run((q) => q.all(q.orm.select().from(q.t.agentUsage)));
+    expect(usage).toHaveLength(2);
+    expect(usage.find((row) => row.commandId === result.commandId)).toMatchObject({
+      workspaceId: "ws",
+      runId: null,
+      itemId: null,
+      reported: true,
+      totalTokens: 12,
+    });
     await exec(f.db, sql`UPDATE workspace_member SET role='member'`);
     await expect(f.helpers.current(dispatched.command.id)).rejects.toThrow("authority changed");
     await f.helpers.finish(dispatched.command.id);
