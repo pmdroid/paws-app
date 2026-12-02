@@ -223,21 +223,36 @@ beforeEach(() => {
   }) as typeof fetch;
 });
 
-test("Workspace pages show only once the session says admin", async () => {
-  for (const role of ["admin", "member"]) {
-    let respond = (_: Response) => {};
-    globalThis.fetch = (() =>
-      new Promise((resolve) => (respond = resolve))) as unknown as typeof fetch;
+test("settings keep the confirmed role during a session refresh and update when it settles", async () => {
+  setSettingsAdmin(false);
+  const mergingHeading = () => {
+    window.document.body.innerHTML = renderSettingsPage("merging");
+    return window.document.querySelector("h1")?.textContent;
+  };
+  for (const [role, before, after] of [
+    ["admin", "Your account", "Merging"],
+    ["admin", "Merging", "Merging"],
+    ["member", "Merging", "Your account"],
+  ] as const) {
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    globalThis.fetch = (() => promise) as unknown as typeof fetch;
     const loaded = initializeWorkspaceAccess(() => null);
-    window.document.body.innerHTML = renderSettingsPage("merging");
-    expect(window.document.querySelector("h1")?.textContent).toBe("Your account");
-    respond(Response.json({ role, workspaceId: "w", csrfToken: "t", workspaces: [] }));
+    expect(mergingHeading()).toBe(before);
+    resolve(Response.json({ role, workspaceId: "w", csrfToken: "t", workspaces: [] }));
     expect(await loaded).toBe(true);
-    window.document.body.innerHTML = renderSettingsPage("merging");
-    expect(window.document.querySelector("h1")?.textContent).toBe(
-      role === "admin" ? "Merging" : "Your account",
-    );
+    expect(mergingHeading()).toBe(after);
   }
+  globalThis.fetch = (async () =>
+    Response.json({
+      role: "admin",
+      workspaceId: "w",
+      csrfToken: "t",
+      workspaces: [],
+    })) as typeof fetch;
+  expect(await initializeWorkspaceAccess(() => null)).toBe(true);
+  globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+  expect(await initializeWorkspaceAccess(() => null)).toBe(false);
+  expect(mergingHeading()).toBe("Your account");
 });
 
 afterEach(async () => {

@@ -55,8 +55,19 @@ export function takeSignInReturn(): string | null {
 }
 
 export async function initializeWorkspaceAccess(page: () => SettingsPage | null): Promise<boolean> {
-  signedInReader = "";
-  setSettingsAdmin(false);
+  let ready = false;
+  try {
+    ready = await loadWorkspaceAccess(page);
+    return ready;
+  } finally {
+    if (!ready) {
+      signedInReader = "";
+      setSettingsAdmin(false);
+    }
+  }
+}
+
+async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boolean> {
   const root = document.querySelector<HTMLElement>("#workspace-access");
   let response: Response;
   try {
