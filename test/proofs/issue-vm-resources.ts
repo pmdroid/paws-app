@@ -64,7 +64,7 @@ export default {
         now: NOW,
       }),
     );
-    const repo = createFakeRepositoryConfigReader();
+    const repo = createFakeRepositoryConfigReader({ [REPOSITORY]: "version: 2\n" });
     const driver = createFakeIssueVmDriver();
     const pass = async () => {
       const { vm: file } = await repo.read(REPOSITORY);
@@ -99,7 +99,7 @@ export default {
     await pass();
     const defaultSize = await spec("default");
     proof.expect(
-      "no VM file gives 4 vCPU and 8 GB",
+      "an invalid config gives 4 vCPU and 8 GB",
       defaultSize?.vcpus === 4 && defaultSize.memoryGb === 8,
       defaultSize,
     );

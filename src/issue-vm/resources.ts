@@ -33,7 +33,6 @@ export function resolveIssueVm(file: RepositoryVm, setting?: RepositoryVmSetting
     return {
       wait: `VM request ${size.vcpus}/${size.memoryGb} exceeds this repository's cap ${setting?.maxCpus ?? "unlimited"}/${setting?.maxMemoryGb ?? "unlimited"}; raise the cap in Settings › Repositories`,
     };
-  if (file.error) return { wait: file.error };
   return { spec: { ...size, packages: file.packages } satisfies IssueVmSpec };
 }
 
