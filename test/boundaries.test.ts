@@ -191,6 +191,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   ],
   settings: [
     "alerts",
+    "slack",
     "agent-catalog",
     "runner-placement",
     "repository-config",
@@ -512,7 +513,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "vm-provider-checks": ["config", "db", "journal", "provisioning"],
   "repository-config": ["closeout-spec", "config"],
   "review-score": ["db"],
-  alerts: ["core", "db", "telemetry"],
+  alerts: ["core", "dashboard-links", "db", "slack", "telemetry"],
 };
 
 describe("module boundaries", () => {

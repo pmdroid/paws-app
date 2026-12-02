@@ -19,6 +19,8 @@ import {
   acceptSlackInteraction,
   acceptSlackMention,
   acceptSlackSessionStop,
+  createSlackAuth,
+  slackCaller,
   createSlackChannelAccess,
   createSlackConnect,
   createSlackLinkPage,
@@ -78,7 +80,7 @@ import {
   handleRepositoryVmSettingsRequest,
   type RepositoryVmSettingsOptions,
   handleBriefSettingsRequest,
-  ALERT_SETTINGS_PATH,
+  ALERT_SETTINGS_PATHS,
   FINDING_SETTINGS_PATH,
   AGENT_UPDATE_SETTINGS_PATH,
   handleAgentUpdateSettingsRequest,
@@ -834,11 +836,24 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path === ALERT_SETTINGS_PATH && secrets.store) {
+  if (ALERT_SETTINGS_PATHS.includes(path) && secrets.store) {
     const store = secrets.store;
     return (await handleAlertSettingsRequest(request, {
       store,
       csrfToken,
+      ...(principal === undefined ? {} : { workspaceId: principal.workspaceId }),
+      slackCall: async () => {
+        const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+        if (!workspaceId) return null;
+        const env = secrets.statusEnv ?? process.env;
+        const auth = createSlackAuth({
+          home: loadRuntime(env).env.home,
+          db: store,
+          env,
+          workspaceId,
+        });
+        return slackCaller(fetch, await auth.ensureFresh());
+      },
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {

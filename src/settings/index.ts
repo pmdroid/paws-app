@@ -30,7 +30,12 @@ export type {
 } from "./merging";
 export { HOOK_SETTINGS_PATH, handleHookSettingsRequest } from "./hooks";
 export type { HookSettingsOptions } from "./hooks";
-export { ALERT_SETTINGS_PATH, handleAlertSettingsRequest, readAlertSettings } from "./alerts";
+export {
+  ALERT_SETTINGS_PATH,
+  ALERT_SETTINGS_PATHS,
+  handleAlertSettingsRequest,
+  readAlertSettings,
+} from "./alerts";
 export { FINDING_SETTINGS_PATH, handleFindingSettingsRequest } from "./findings";
 export type { FindingSettingsOptions } from "./findings";
 export { TIME_LIMIT_SETTINGS_PATH, handleTimeLimitSettingsRequest } from "./time-limits";

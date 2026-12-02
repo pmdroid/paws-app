@@ -72,6 +72,7 @@ import {
   SlackApiError,
   SlackNotSentError,
   slackCaller,
+  postSlackAlert,
   slackChannelAudience,
   slackChannelReaders,
   type SlackAudience,
@@ -115,7 +116,7 @@ import {
   type SlackFetch,
 } from "./oauth";
 import type { SlackInteraction, SlackMention, SlackSessionStop } from "./webhook";
-import type { SlackTaskPost } from "./delivery";
+import type { SlackAlertPost, SlackTaskPost } from "./delivery";
 import { saveSlackWorkTsSteps, slackWorkTsSteps } from "./work-message";
 import {
   reconcileSlackStatusSteps,
@@ -2038,7 +2039,14 @@ export function createSlackThreads<Profile>(options: {
     row: OutboxRow,
     context: { signal: AbortSignal; isCurrent(): Promise<boolean> },
   ): Promise<void> {
-    const payload = row.payload as Payload;
+    const message = row.payload as Payload | SlackAlertPost;
+    if (message.kind === "alert") {
+      const call = await slackFor(message.workspaceId);
+      if (await context.isCurrent())
+        await postSlackAlert(call, message.channelId, message.text, context.signal);
+      return;
+    }
+    const payload = message;
     const settle = (outcome: SlackSendOutcome) => {
       if ("note" in outcome) journal(`slack outbox ${row.id}: ${outcome.kind}; ${outcome.note}`);
       return store.run((q) => settleSlackOutboxSteps(q, row, outcome, now()));

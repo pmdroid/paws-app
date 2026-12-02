@@ -319,6 +319,14 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
       },
     ),
   ),
+  api("GET", "/api/settings/alerts/slack-channels", "preserved", "src/settings", {
+    sample: "/api/settings/alerts/slack-channels",
+    member: 403,
+  }),
+  api("POST", "/api/settings/alerts/test", "preserved", "src/settings", {
+    sample: "/api/settings/alerts/test",
+    member: 403,
+  }),
   api("GET", "/api/settings/closeout-summary", "preserved", "src/settings", {
     sample: "/api/settings/closeout-summary",
   }),
