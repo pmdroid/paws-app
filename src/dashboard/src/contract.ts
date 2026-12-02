@@ -735,9 +735,8 @@ export interface StatusProject {
 export const GENERATED_AT_HEADER = "Paws-Generated-At";
 
 export const RISK_TIERS = ["high", "normal"] as const;
-export const RISK_LISTS = ["settings", "file"] as const;
+export const RISK_LISTS = ["settings", "file", "built-in"] as const;
 export type RiskTier = (typeof RISK_TIERS)[number];
-/** `settings` is Settings › Merging › High-risk paths, `file` is `.paws/high-risk-paths`. */
 export type RiskList = (typeof RISK_LISTS)[number];
 
 /** A changed path a high-risk glob matched. `lists` is empty for a head classified before Paws recorded it. */

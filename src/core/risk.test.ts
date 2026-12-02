@@ -68,6 +68,7 @@ describe("classifyRiskByList", () => {
       expect(classifyRiskByList([path], { settings: [], file: [] })).toMatchObject({
         tier: "high",
         paths: [path],
+        matches: [{ path, lists: ["built-in"] }],
       });
     },
   );
@@ -83,14 +84,14 @@ describe("classifyRiskByList", () => {
   test("settings and repository globs add paths to the built-ins", () => {
     expect(
       classifyRiskByList([".agents/closeout.yaml", "src/auth.ts", "infra/app.tf"], {
-        settings: ["src/auth.ts"],
+        settings: ["src/auth.ts", ".agents/**"],
         file: parseHighRiskPathsFile("infra/**"),
       }),
     ).toEqual({
       tier: "high",
       paths: [".agents/closeout.yaml", "infra/app.tf", "src/auth.ts"],
       matches: [
-        { path: ".agents/closeout.yaml", lists: [] },
+        { path: ".agents/closeout.yaml", lists: ["built-in", "settings"] },
         { path: "infra/app.tf", lists: ["file"] },
         { path: "src/auth.ts", lists: ["settings"] },
       ],

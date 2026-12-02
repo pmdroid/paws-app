@@ -59,8 +59,7 @@ export function classifyRisk(
   return { tier: paths.length > 0 ? "high" : "normal", paths };
 }
 
-/** Where a high-risk glob came from: Settings › Merging, or the repository's file. */
-export type RiskList = "settings" | "file";
+export type RiskList = "settings" | "file" | "built-in";
 /** One matched path and every list with a glob that matched it. */
 export type RiskMatch = { path: string; lists: RiskList[] };
 
@@ -73,6 +72,7 @@ export function classifyRiskByList(
     ...globs.settings,
     ...globs.file,
   ]);
+  const builtIn = classifyRisk(risk.paths, BUILT_IN_HIGH_RISK_GLOBS).paths;
   const settings = classifyRisk(risk.paths, globs.settings).paths;
   const file = classifyRisk(risk.paths, globs.file).paths;
   return {
@@ -80,6 +80,7 @@ export function classifyRiskByList(
     matches: risk.paths.map((path) => ({
       path,
       lists: [
+        ...(builtIn.includes(path) ? (["built-in"] as const) : []),
         ...(settings.includes(path) ? (["settings"] as const) : []),
         ...(file.includes(path) ? (["file"] as const) : []),
       ],

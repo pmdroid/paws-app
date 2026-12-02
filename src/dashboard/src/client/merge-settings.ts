@@ -194,7 +194,7 @@ function riskSection(repositories: readonly HighRiskRepository[]): string {
         )
         .join("")
     : '<p class="sub">No repositories yet. Connect one under Integrations.</p>';
-  return `<section class="settings-section"><div class="settings-label"><h2>High-risk paths</h2><p class="sub">A changed path is high-risk when a glob here or in the repository's <span class="mono">.paws/high-risk-paths</span> matches it. The file can only add paths. The Risk card on each issue names the list that matched.</p></div><div class="col">${body}</div></section>`;
+  return `<section class="settings-section"><div class="settings-label"><h2>High-risk paths</h2><p class="sub">Paws always treats <code>.agents/**</code> and <code>.paws/**</code> as high-risk. Globs here and in the repository's <span class="mono">.paws/high-risk-paths</span> add paths. The Risk card on each issue shows which lists matched.</p></div><div class="col">${body}</div></section>`;
 }
 
 const IGNORED_LISTS = [
