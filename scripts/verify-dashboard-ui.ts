@@ -113,6 +113,9 @@ async function open(width: number, cookie = f.cookie) {
       },
     }),
   );
+  await context.route("**/api/workspaces/github-setup*", (route) =>
+    route.fulfill({ json: { signedIn: false, mappings: [] } }),
+  );
   const page = await context.newPage();
   await page.route("**/api/workspaces/github-app", (route) =>
     route.fulfill({
