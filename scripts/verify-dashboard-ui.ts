@@ -103,6 +103,16 @@ const mergingFixture = {
 async function open(width: number, cookie = f.cookie) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   await context.setExtraHTTPHeaders({ cookie });
+  await context.route("**/api/workspaces/github-connect", (route) =>
+    route.fulfill({
+      json: {
+        status: "connected",
+        canManage: cookie === f.adminCookie,
+        requiresSignIn: false,
+        repositoryCount: 1,
+      },
+    }),
+  );
   const page = await context.newPage();
   await page.route("**/api/workspaces/github-app", (route) =>
     route.fulfill({
