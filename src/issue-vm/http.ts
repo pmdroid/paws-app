@@ -5,6 +5,7 @@ import {
   failingIssueVmDeletesSteps,
   insertIssueVmGrantSteps,
   issueVmStateCountsSteps,
+  listIssueVmsSteps,
   listWorkspaceMembersSteps,
   readSettingSectionsSteps,
   revokeIssueVmGrantSteps,
@@ -21,6 +22,7 @@ import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { DEFAULT_MONTHLY_LIMIT_USD, issueVmSpendSteps } from "./spend";
 
+export const ISSUE_VMS_PATH = "/api/runners/issue-vms";
 export const ISSUE_VM_MEMBERS_PATH = "/api/settings/issue-vm/members";
 export const ISSUE_VM_GRANTS_PATH = "/api/settings/issue-vm/grants";
 export const ISSUE_VM_SPEND_PATH = "/api/settings/issue-vm/spend";
@@ -47,6 +49,19 @@ export type IssueVmHttpOptions = {
   trustedOrigin?: string;
   now?: () => number;
 };
+
+export async function handleIssueVmListRequest(
+  request: Request,
+  db: Db,
+  principal: WorkspacePrincipal,
+  sessionIds: readonly string[],
+): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  const scope = isWorkspaceAdmin(principal.role) ? undefined : sessionIds;
+  const failedSince = Date.now() - DAY;
+  const vms = await db.run((q) => listIssueVmsSteps(q, principal.workspaceId, failedSince, scope));
+  return json({ vms });
+}
 
 export function isIssueVmGrantPath(path: string): boolean {
   return (

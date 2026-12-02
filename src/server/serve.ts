@@ -164,6 +164,8 @@ import {
 import { createNotebookHttp, type NotebookChannelAccess } from "../notebook";
 import {
   handleIssueVmGrantRequest,
+  handleIssueVmListRequest,
+  ISSUE_VMS_PATH,
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
   ISSUE_VM_SPEND_PATH,
@@ -702,6 +704,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.blockerChecks(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
+      if (path === ISSUE_VMS_PATH)
+        return handleIssueVmListRequest(request, store, access.principal, sessionIds);
       if (isVmHostPath(path))
         return (await handleVmHostRequest(request, { db: store, principal: access.principal }))!;
       if (path === VM_HOSTS_PATH)
