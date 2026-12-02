@@ -1,0 +1,11 @@
+[Unit]
+Description=Install requested system packages for the Paws runner
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/etc/paws-runner/issue-vm
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /usr/lib/paws-runner-package/install.py package-requests
+TimeoutStartSec=infinity
+UMask=0022

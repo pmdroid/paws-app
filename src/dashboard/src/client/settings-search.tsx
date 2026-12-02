@@ -10,6 +10,7 @@ import {
   type SettingsPage,
 } from "./settings-pages";
 import { typing } from "./shortcuts";
+import { FilterField } from "./ui/design";
 import { openEnclosingDetails } from "./theme";
 import { SidebarMenu, SidebarMenuLink } from "./ui/sidebar";
 
@@ -42,7 +43,12 @@ export function SettingsSubmenu({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (typing(event.target) || document.querySelector('[role="dialog"]')) return;
+      if (
+        typing(event.target) ||
+        document.querySelector('[role="dialog"]') ||
+        !field.current?.getClientRects().length
+      )
+        return;
       event.preventDefault();
       field.current?.focus();
     };
@@ -52,11 +58,9 @@ export function SettingsSubmenu({
 
   return (
     <div className="ds-subnav">
-      <input
+      <FilterField
         ref={field}
-        type="search"
-        aria-label="Search settings"
-        placeholder="Search settings"
+        label="Search settings"
         autoComplete="off"
         spellCheck={false}
         value={query}

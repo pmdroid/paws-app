@@ -1,4 +1,5 @@
-import { bigint, date, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { bigint, date, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
 import { runner } from "./runners";
 import { workspaceUser } from "./workspace";
 
@@ -8,9 +9,7 @@ export const runnerPrice = pgTable("runner_price", {
     .references(() => runner.id),
   monthlyMicros: bigint("monthly_micros", { mode: "bigint" }).notNull(),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
-  updatedBy: text("updated_by")
-    .notNull()
-    .references(() => workspaceUser.id),
+  updatedBy: text("updated_by").references(() => workspaceUser.id),
 });
 
 export const infraCostDay = pgTable("infra_cost_day", {
@@ -37,5 +36,10 @@ export const infraCost = pgTable(
       .default("USD")
       .notNull(),
   },
-  (table) => [unique().on(table.day, table.kind, table.sourceId, table.itemId).nullsNotDistinct()],
+  (table) => [
+    unique().on(table.day, table.kind, table.sourceId, table.itemId),
+    uniqueIndex("infra_cost_unused")
+      .on(table.day, table.kind, table.sourceId)
+      .where(sql`${table.itemId} IS NULL`),
+  ],
 );

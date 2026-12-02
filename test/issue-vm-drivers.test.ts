@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseConfigToml } from "../src/config";
 import {
   enrollRunnerSteps,
   recordRunnerHostStatusSteps,
@@ -38,10 +37,6 @@ import { workspaceTokenHash } from "../src/workspace";
 import { describePglite, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
 
 const NOW = Date.UTC(2026, 10, 10);
-const SIZES = parseConfigToml(
-  "[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n\n[vm_sizes.instabox]\ncpu = 4\nmemory_gb = 8\n",
-).vmSizes;
-
 const opened: PgliteTestDb[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
@@ -84,7 +79,6 @@ function boatSubject(store: Db): Subject {
     store,
     getVm: (name) => boat.getVm(name),
     snapshot: () => "paws-issue-vm",
-    vmSizes: () => SIZES,
     mintToken: async (id) => `token-${id}`,
   });
   return {
@@ -110,7 +104,6 @@ function instaBoxSubject(store: Db): Subject {
     store,
     getVm: (name) => instaBox.getVm(name),
     snapshot: () => "snap_paws-issue-vm",
-    vmSizes: () => SIZES,
     mintToken: async (id) => `token-${id}`,
   });
   return {
@@ -166,14 +159,15 @@ async function hostSubject(store: Db): Promise<Subject> {
   const disk = createFakeIssueVmDiskHelper({ poolBytes: 400 * GIB, baseBytes: 8 * GIB });
   const enrollDir = mkdtempSync(join(tmpdir(), "paws-issue-vm-enroll-"));
   dirs.push(enrollDir);
-  // The guest's first boot: it enrolls with the token the host staged for it, once.
+  const packages: string[] = [];
   const boot = async () => {
     for (const id of readdirSync(enrollDir)) {
-      const token = readFileSync(join(enrollDir, id), "utf8");
+      const [token, names] = readFileSync(join(enrollDir, id), "utf8").split("\n");
+      if (names) packages.push(...names.split(" "));
       rmSync(join(enrollDir, id));
       await store.transaction((q) =>
         enrollRunnerSteps(q, {
-          tokenHash: workspaceTokenHash(token),
+          tokenHash: workspaceTokenHash(token!),
           runnerId: GUEST,
           name: `paws-vm-${id.toLowerCase()}`,
           certificate: { fingerprint: "guest", serial: "1", pem: "pem", notBefore: 0, notAfter: 1 },
@@ -184,7 +178,7 @@ async function hostSubject(store: Db): Promise<Subject> {
   };
   const daemon = {
     async issueVmHost(running?: string[], _refused?: unknown, disks?: string[]) {
-      const request = new Request("https://runner.paws.test/v1/issue-vms?disks=1", {
+      const request = new Request("https://runner.paws.test/v1/issue-vms?disks=1&resources=1", {
         method: "POST",
         body: JSON.stringify({ running, sleepCheck: true, disks }),
       });
@@ -214,7 +208,7 @@ async function hostSubject(store: Db): Promise<Subject> {
     },
     stateOf: (id) =>
       unitOf(id) !== undefined ? "running" : disk.volumes.has(id) ? "stopped" : undefined,
-    commands: () => [],
+    commands: () => packages,
   };
 }
 
@@ -230,7 +224,7 @@ const SUBJECTS: Record<
 > = {
   boat: {
     make: boatSubject,
-    size: { cpu: 8, memoryGb: 16 },
+    size: { cpu: 4, memoryGb: 8 },
     runner: (name) => `runner-${name}`,
     sleepCheck: true,
     price: 0.5,
@@ -244,7 +238,7 @@ const SUBJECTS: Record<
   },
   host: {
     make: hostSubject,
-    size: { vcpus: 2, memoryGb: 4 },
+    size: { vcpus: 4, memoryGb: 8 },
     runner: () => GUEST,
     sleepCheck: false,
     price: null,
@@ -294,6 +288,7 @@ describePglite((connect) => {
             memberUserId: "ada",
             provider,
             hostRunnerId: subject.hostRunnerId ?? null,
+            spec: { vcpus: 4, memoryGb: 8, diskGb: null, packages: ["libc6-dev", "binutils"] },
             now: t,
           });
         });
@@ -305,6 +300,9 @@ describePglite((connect) => {
       const runnerId = SUBJECTS[provider].runner(name);
       expect(created).toMatchObject({ state: "awake", runnerId, failure: null });
       expect(subject.sizeOf(created.id)).toMatchObject(SUBJECTS[provider].size);
+      if (provider === "host") expect(subject.commands()).toEqual(["libc6-dev", "binutils"]);
+      else
+        expect(subject.commands().join("\n")).toContain("apt-get install -y -- libc6-dev binutils");
       expect(await subject.driver.reconcile(created.id, call)).toBe("awake");
 
       await want(false);

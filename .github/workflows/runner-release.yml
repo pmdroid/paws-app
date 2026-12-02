@@ -147,7 +147,9 @@ jobs:
         run: |
           python3 -I -B deploy/linux/deb-package.py --artifact "$RUNNER_TEMP/runner-archive/artifact.tar" --manifest "$RUNNER_TEMP/runner-archive/manifest.json" --output dist
       - name: Install rpmbuild
-        run: sudo apt-get update && sudo apt-get install -y rpm
+        run: sudo apt-get update && sudo apt-get install -y rpm cpio
+      - name: Build runner RPM package
+        run: python3 -I -B deploy/linux/rpm-package.py --artifact "$RUNNER_TEMP/runner-archive/artifact.tar" --manifest "$RUNNER_TEMP/runner-archive/manifest.json" --output dist
       - name: Build control-plane Debian and RPM packages
         env:
           DEBIAN_ARCHITECTURE: ${{ matrix.architecture }}
@@ -159,7 +161,7 @@ jobs:
           python3 -I -B deploy/linux/deb-package.py --control-plane --binary "dist/paws-$arch" --version "$RUNNER_VERSION" --architecture "$DEBIAN_ARCHITECTURE" --output dist
           python3 -I -B deploy/linux/rpm-package.py --binary "dist/paws-$arch" --version "$RUNNER_VERSION" --architecture "$DEBIAN_ARCHITECTURE" --output dist
           rm -- "dist/paws-$arch"
-      - name: Verify control-plane RPM package
+      - name: Verify RPM packages
         env:
           DEBIAN_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
@@ -168,6 +170,13 @@ jobs:
           package="dist/paws-control-plane-${RUNNER_VERSION}-1.${rpm_arch}.rpm"
           test "$(rpm -qp --qf '%{NAME} %{VERSION} %{RELEASE} %{ARCH}' "$package")" = "paws-control-plane $RUNNER_VERSION 1 $rpm_arch"
           rpm -qp --configfiles "$package" | grep -qx /etc/paws/control-plane.env
+          runner_package="dist/paws-runner-${RUNNER_VERSION}-1.${rpm_arch}.rpm"
+          test "$(rpm -qp --qf '%{NAME} %{VERSION} %{RELEASE} %{ARCH}' "$runner_package")" = "paws-runner $RUNNER_VERSION 1 $rpm_arch"
+          rpm -qp --scripts "$runner_package" | grep -F 'deb-control.py configure'
+          mkdir "$RUNNER_TEMP/rpm-extracted"
+          rpm2cpio "$runner_package" | (cd "$RUNNER_TEMP/rpm-extracted" && cpio -id --quiet)
+          payload="$RUNNER_TEMP/rpm-extracted/usr/lib/paws-runner-package"
+          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service
       - name: Verify Debian package
         env:
           DEBIAN_ARCHITECTURE: ${{ matrix.architecture }}
@@ -180,13 +189,16 @@ jobs:
           dpkg-deb --extract "$package" "$RUNNER_TEMP/debian-extracted"
           payload="$RUNNER_TEMP/debian-extracted/usr/lib/paws-runner-package"
           python3 -I -B "$payload/release.py" verify --artifact "$payload/artifact.tar" --manifest "$payload/manifest.json"
+          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service
           cd dist
           sha256sum --check *.sha256
       - name: Attest runner package
         id: runner-attestation
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/paws-runner_*.deb
+          subject-path: |
+            dist/paws-runner_*.deb
+            dist/paws-runner-*.rpm
       - name: Attest control-plane package
         id: control-attestation
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -202,7 +214,7 @@ jobs:
         run: |
           for package in dist/*.deb dist/*.rpm; do
             bundle="$CONTROL_BUNDLE"
-            case "$package" in dist/paws-runner_*) bundle="$RUNNER_BUNDLE" ;; esac
+            case "$package" in dist/paws-runner_*|dist/paws-runner-*) bundle="$RUNNER_BUNDLE" ;; esac
             cp "$bundle" "$package.sigstore.json"
             gh attestation verify "$package" --bundle "$package.sigstore.json" --repo pmdroid/paws-app --signer-workflow pmdroid/paws-app/.github/workflows/runner-release.yml
           done
@@ -351,6 +363,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/rpm-packages"
+          rm -f -- paws-runner-*.rpm paws-runner-*.rpm.sha256 paws-runner-*.rpm.sigstore.json
           mapfile -d '' packages < <(find . -type f -name '*.rpm' -print0)
           test "${#packages[@]}" -eq 2
           for arch in x86_64 aarch64; do

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
+  agentAccountShortcut,
   createAgentAccountSettings,
   renderAgentAccountSettings,
   type CentralAccount,
@@ -28,6 +29,7 @@ let agent: CentralAccount["agent"];
 let deviceState: string;
 let polls: number;
 let keyed: boolean;
+let accountLabel: string;
 
 beforeEach(() => {
   window = new Window({ url: `${ENGINE}/settings/agent-accounts` });
@@ -49,6 +51,7 @@ beforeEach(() => {
   deviceState = "pending";
   polls = 0;
   keyed = false;
+  accountLabel = "Work";
   window.HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
@@ -81,11 +84,12 @@ beforeEach(() => {
         expiresAt: Date.now() + 300000,
       });
     }
+    if (method === "PATCH") accountLabel = JSON.parse(String(init.body)).label;
     if (pathname.endsWith("/api-key")) keyed = true;
     if (method === "POST" && pathname === "/api/runners/agent-accounts")
       return Response.json({ id: "A1" }, { status: 201 });
     if (method !== "GET") return Response.json({ ok: true });
-    const first = { ...account("A1", "Work"), agent };
+    const first = { ...account("A1", accountLabel), agent };
     return Response.json({
       canManage,
       accounts: [
@@ -310,7 +314,7 @@ test("Add account sits closed above the lists and opens when there are none", ()
   const add = render([account("A1", "Work")]);
   expect(add.open).toBe(false);
   expect(add.querySelector("summary")?.textContent).toBe("Add account");
-  expect(add.nextElementSibling?.matches(".acct-group")).toBe(true);
+  expect(add.closest("header")?.nextElementSibling?.matches(".acct-group")).toBe(true);
   expect(render([]).open).toBe(true);
 });
 
@@ -478,12 +482,12 @@ for (const manage of [true, false]) {
       });
       return window.document.body.textContent;
     };
-    expect(render()).toContain("5-hour62%resets");
-    expect(render()).toContain("Weekly30%resets");
+    expect(render()).toContain("5h62%Resets");
+    expect(render()).toContain("7d30%Resets");
     expect(render()).toContain(
       new Date(reset + 86400000).toLocaleString([], {
         weekday: "short",
-        hour: "2-digit",
+        hour: "numeric",
         minute: "2-digit",
       }),
     );
@@ -494,10 +498,9 @@ for (const manage of [true, false]) {
     row.usage.limits[0]!.usedPercent = 100;
     expect(render()).toContain("Usage may be out of date");
     expect(render()).toContain("Limit reached");
-    expect(window.document.querySelector("progress")?.className).toContain("full");
+    expect(window.document.querySelector("progress")?.className).toBe("meter account-meter");
     row.extraUsage = true;
     expect(render()).toContain("On extra usage");
-    expect(render()).toContain("Running on extra usage");
     row.usage.unavailable = "Usage unavailable (HTTP 429)";
     expect(render()).toContain("Usage unavailable (HTTP 429)");
     row.usage.limits = [];
@@ -510,13 +513,12 @@ for (const manage of [true, false]) {
   });
 }
 
-test("an exhausted window says until when its limit holds; a healthy one shows its percentage and check time", () => {
+test("usage lines show compact window labels, percentages and reset times", () => {
   const observedAt = Date.now() - 120000;
   const resetsAt = Date.now() + 3 * 86400000;
-  const checked = new Date(observedAt).toLocaleString([], { hour: "2-digit", minute: "2-digit" });
   const until = new Date(resetsAt).toLocaleString([], {
     weekday: "short",
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
   });
   const healthy = account("A1", "Work");
@@ -533,9 +535,8 @@ test("an exhausted window says until when its limit holds; a healthy one shows i
   });
   const text = (id: string) =>
     window.document.querySelector(`[data-account-id="${id}"] .meter-row`)?.textContent;
-  expect(text("A1")).toBe(`5-hour40%checked ${checked}`);
-  expect(text("A2")).toBe(`WeeklyLimit reached until ${until}checked ${checked}`);
-  expect(text("A2")).not.toContain("100%");
+  expect(text("A1")).toBe("5h40%");
+  expect(text("A2")).toBe(`7d100%Resets ${until}`);
 });
 
 const submitKey = async (root: HTMLElement, key: string) => {
@@ -563,7 +564,7 @@ test("adding an API key signs the account in, billed per use, and never shows th
   ]);
   const card = root.querySelector('[data-account-id="A1"]')!;
   expect(card.querySelector("[data-account-usage]")?.textContent).toBe("API key · billed per use");
-  expect(card.querySelector(".pill")?.textContent).toBe("Signed in");
+  expect(card.querySelector(".ds-status")?.textContent).toBe("Signed in");
   expect(card.querySelector("progress")).toBeNull();
   expect(card.querySelector("[data-account-api-key]")).toBeNull();
   expect(card.querySelector("[data-account-rank]")?.textContent).toBe("1");
@@ -672,4 +673,62 @@ test("an open key field replaces the row's sign-in action, and a runnerless key 
   expect(html({ ...keyAccount, auth: undefined }, { open: "A1" })).toContain(
     "data-account-runnerless",
   );
+});
+
+test("j and k move between agent groups, Enter manages the focused account and n opens Add account", async () => {
+  agent = "codex";
+  const root = await mount();
+  const press = (key: string) => agentAccountShortcut(key);
+  press("j");
+  expect(window.document.activeElement?.id).toBe("account-row-A2");
+  press("j");
+  expect(window.document.activeElement?.id).toBe("account-row-A1");
+  press("k");
+  expect(window.document.activeElement?.id).toBe("account-row-A2");
+  press("Enter");
+  await settle();
+  expect(root.querySelector("[data-account-id='A2'] .acct-panel")).not.toBeNull();
+  press("n");
+  expect(root.querySelector("#agent-account-add")?.hasAttribute("open")).toBe(true);
+  expect(window.document.activeElement?.getAttribute("name")).toBe("agent");
+});
+
+test("Manage saves an edited account name", async () => {
+  const root = await mount();
+  await click(root, "A1", "open");
+  const input = root.querySelector<HTMLInputElement>("#account-name-A1")!;
+  input.value = " Studio ";
+  root.querySelector<HTMLButtonElement>("[data-account-rename] button")!.click();
+  await settle();
+  expect(requests).toEqual([
+    { method: "PATCH", path: "/api/runners/agent-accounts/A1", body: { label: "Studio" } },
+  ]);
+  expect(root.querySelector("[data-account-id='A1'] strong")?.textContent).toBe("Studio");
+});
+
+test("a rejected rename keeps the draft editable and shows the error on its account", async () => {
+  const root = await mount();
+  await click(root, "A1", "open");
+  const accountRow = () => root.querySelector("[data-account-id='A1']")!;
+  const name = () => accountRow().querySelector<HTMLInputElement>("#account-name-A1")!;
+  const save = () =>
+    accountRow().querySelector<HTMLButtonElement>("[data-account-rename] button")!.click();
+  expect(name().closest("[draggable=true]")).toBeNull();
+  expect(accountRow().querySelector(".acct-row[draggable=true]")).not.toBeNull();
+
+  failure = "Another account for this agent has that label";
+  name().value = " Home ";
+  save();
+  await settle();
+  expect(name().value).toBe(" Home ");
+  expect(name().readOnly).toBe(false);
+  expect(accountRow().querySelector("[data-account-error]")?.textContent).toBe(failure);
+  expect(root.querySelector(".acct-page > [role='alert']")).toBeNull();
+
+  failure = null;
+  name().value = "Studio";
+  save();
+  await settle();
+  expect(accountRow().querySelector(".acct-title strong")?.textContent).toBe("Studio");
+  expect(accountRow().querySelector("[data-account-error]")).toBeNull();
 });

@@ -1,8 +1,3 @@
-/**
- * A candidate's risk tier comes from the paths it changes, never from its author. It is `high`
- * when a changed path matches a high-risk glob from the repository's Paws settings or from the
- * repository's `.paws/high-risk-paths` file at the candidate's base commit.
- */
 export type RiskTier = "high" | "normal";
 export type RiskClassification = {
   tier: RiskTier;
@@ -12,6 +7,7 @@ export type RiskClassification = {
 
 /** The repository file read from the candidate's base commit. One glob per line, `#` comments. */
 export const HIGH_RISK_PATHS_FILE = ".paws/high-risk-paths";
+export const BUILT_IN_HIGH_RISK_GLOBS = [".agents/**", ".paws/**"] as const;
 export const HIGH_RISK_PATHS_FILE_MAX_BYTES = 65_536;
 export const HIGH_RISK_GLOB_MAX = 300;
 export const HIGH_RISK_GLOBS_MAX = 200;
@@ -63,20 +59,20 @@ export function classifyRisk(
   return { tier: paths.length > 0 ? "high" : "normal", paths };
 }
 
-/** Where a high-risk glob came from: Settings › Merging, or the repository's file. */
-export type RiskList = "settings" | "file";
+export type RiskList = "settings" | "file" | "built-in";
 /** One matched path and every list with a glob that matched it. */
 export type RiskMatch = { path: string; lists: RiskList[] };
 
-/**
- * `classifyRisk` over both lists, with `matches` naming the list that matched each path. A path
- * both lists match names both, settings first.
- */
 export function classifyRiskByList(
   changed: readonly string[],
   globs: { settings: readonly string[]; file: readonly string[] },
 ): RiskClassification & { matches: RiskMatch[] } {
-  const risk = classifyRisk(changed, [...globs.settings, ...globs.file]);
+  const risk = classifyRisk(changed, [
+    ...BUILT_IN_HIGH_RISK_GLOBS,
+    ...globs.settings,
+    ...globs.file,
+  ]);
+  const builtIn = classifyRisk(risk.paths, BUILT_IN_HIGH_RISK_GLOBS).paths;
   const settings = classifyRisk(risk.paths, globs.settings).paths;
   const file = classifyRisk(risk.paths, globs.file).paths;
   return {
@@ -84,6 +80,7 @@ export function classifyRiskByList(
     matches: risk.paths.map((path) => ({
       path,
       lists: [
+        ...(builtIn.includes(path) ? (["built-in"] as const) : []),
         ...(settings.includes(path) ? (["settings"] as const) : []),
         ...(file.includes(path) ? (["file"] as const) : []),
       ],

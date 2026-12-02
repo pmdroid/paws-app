@@ -53,7 +53,16 @@ export {
 } from "./postgres";
 export { refuseOlderDatabase, UnknownDatabaseError } from "./db-check";
 export * from "./linear-budget";
-export { observeDb, postgresDb, type Db, type PgOrm, type Q, syncSteps, type Steps } from "./db";
+export {
+  afterCommit,
+  observeDb,
+  postgresDb,
+  type Db,
+  type PgOrm,
+  type Q,
+  syncSteps,
+  type Steps,
+} from "./db";
 export * as pgSchema from "./schema-pg";
 export * from "./journal";
 export * from "./outbox";

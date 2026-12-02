@@ -50,8 +50,8 @@ export function createIssueVmReplacer(
         return { failed: failed.id, outcome: "not_needed" };
       const admission = yield* issueVmAdmissionSteps(q, { ...failed, at });
       if (!admission.ok) return { failed: failed.id, outcome: "waiting", refusal: admission };
-      const { workspaceId, itemId, memberUserId, provider, hostRunnerId } = failed;
-      const fields = { workspaceId, itemId, memberUserId, provider, hostRunnerId, now: at };
+      const { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec } = failed;
+      const fields = { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec, now: at };
       const vm = yield* recordIssueVmSteps(q, fields);
       if (failed.want === "asleep") yield* setIssueVmWantSteps(q, { id: vm, want: "asleep" });
       const snapshot = item.currentRunId

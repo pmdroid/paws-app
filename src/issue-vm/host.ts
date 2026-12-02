@@ -51,6 +51,7 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
     for (;;) {
       signal.throwIfAborted();
       const row = await unit(id);
+      if (enrolled && row.failure) throw new Error(row.failure);
       const report = diskGone
         ? await store.run((q) => vmHostDisksSteps(q, row.hostRunnerId))
         : null;

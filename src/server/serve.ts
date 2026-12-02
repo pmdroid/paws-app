@@ -640,6 +640,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           !(
             (path === ISSUE_VM_MEMBERS_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
+              path === REPOSITORY_VM_SETTINGS_PATH ||
               path === SPLIT_SETTINGS_PATH) &&
             request.method === "GET"
           )) ||
@@ -896,7 +897,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
-  if (path === RUNNER_PRICES_PATH && secrets.store && principal) {
+  if (path === RUNNER_PRICES_PATH && secrets.store)
     return handleRunnerPricesRequest(
       request,
       secrets.store,
@@ -904,7 +905,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       workspace?.origin,
     );
-  }
   if (path.startsWith(STORAGE_CLEANUP_PATH) && secrets.storageCleanup) {
     const response = await handleStorageCleanupRequest(request, {
       cleanup: secrets.storageCleanup,
@@ -1070,7 +1070,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       readVm: readRepositoryVm,
       home,
       ...(instaBoxSizes === undefined ? {} : { instaBoxSizes }),
-      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
+      ...(principal === undefined
+        ? {}
+        : { role: principal.role, userId: principal.userId, teamIds: principal.teamIds }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
           workspaceId: principal?.workspaceId ?? null,

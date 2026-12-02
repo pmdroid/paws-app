@@ -1,2 +1,3 @@
-specVersion: "1"
-packages: [libc6-dev, "curl; rm -rf /"]
+version: 1
+vm:
+  packages: [libc6-dev, "curl; rm -rf /"]

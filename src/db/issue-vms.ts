@@ -1,3 +1,4 @@
+import type { IssueVmSpec } from "./schema-pg/issue-vms";
 import {
   and,
   count,
@@ -32,6 +33,8 @@ export type IssueVmState = (typeof ISSUE_VM_STATES)[number];
 
 const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
 
+export type { IssueVmSpec } from "./schema-pg/issue-vms";
+
 export type IssueVm = {
   id: string;
   workspaceId: string;
@@ -49,6 +52,7 @@ export type IssueVm = {
   deadlineAt: number | null;
   generation: number;
   failure: string | null;
+  spec?: IssueVmSpec | null;
 };
 
 export type IssueVmOperation = "create" | "wake" | "sleep";
@@ -60,6 +64,7 @@ export type NewIssueVm = {
   memberUserId: string;
   provider: IssueVmProvider;
   hostRunnerId?: string | null;
+  spec?: IssueVmSpec | null;
   now: number;
 };
 
@@ -184,13 +189,14 @@ export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ id: v.id, state: v.state, want: v.want })
+      .select({ id: v.id, state: v.state, want: v.want, spec: v.spec })
       .from(v)
       .where(and(eq(v.hostRunnerId, hostRunnerId), notInArray(v.state, ENDED_STATES)))
       .orderBy(v.id),
   );
   return rows.map((row) => ({
     id: row.id,
+    spec: row.spec,
     state: row.state as IssueVmState,
     want: row.want as IssueVm["want"],
   }));
@@ -220,8 +226,20 @@ export function* reportHostIssueVmUnitsSteps(
     yield* q.exec(
       q.orm
         .update(v)
-        .set({ sleepRefusal: reason, sleepRefusedAt: input.now })
-        .where(and(live, eq(v.id, id))),
+        .set(
+          reason.startsWith("PAWS_APT_FAILURE ")
+            ? {
+                failure: `Installing issue VM packages failed: ${reason.slice("PAWS_APT_FAILURE ".length)}`,
+              }
+            : { sleepRefusal: reason, sleepRefusedAt: input.now },
+        )
+        .where(
+          and(
+            live,
+            eq(v.id, id),
+            reason.startsWith("PAWS_APT_FAILURE ") ? eq(v.state, "creating") : undefined,
+          ),
+        ),
     );
 }
 
@@ -234,6 +252,7 @@ export function* hostIssueVmsAwaitingEnrollmentSteps(q: Q, hostRunnerId: string)
         id: v.id,
         workspaceId: v.workspaceId,
         memberUserId: v.memberUserId,
+        spec: v.spec,
         active: m.active,
         revokedAt: m.revokedAt,
       })
@@ -262,6 +281,7 @@ export function* markIssueVmTokenMintedSteps(q: Q, input: { id: string; now: num
 }
 
 export type HostIssueVmUnit = {
+  failure: string | null;
   state: IssueVmState;
   hostRunnerId: string | null;
   runnerId: string | null;
@@ -279,6 +299,7 @@ export function* hostIssueVmUnitSteps(q: Q, id: string) {
     q.orm
       .select({
         state: v.state,
+        failure: v.failure,
         hostRunnerId: v.hostRunnerId,
         runnerId: v.runnerId,
         deletedAt: v.deletedAt,

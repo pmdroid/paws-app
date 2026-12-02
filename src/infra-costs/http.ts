@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { localRequest, sameToken } from "../settings";
-import { listRunnerPricesSteps, setRunnerPriceSteps, type Db } from "../db";
+import { firstWorkspaceIdSteps, listRunnerPricesSteps, setRunnerPriceSteps, type Db } from "../db";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 export const RUNNER_PRICES_PATH = "/api/settings/runner-prices";
@@ -18,15 +18,16 @@ const priceInput = z.object({
 export async function handleRunnerPricesRequest(
   request: Request,
   store: Db,
-  principal: WorkspacePrincipal,
+  principal: WorkspacePrincipal | undefined,
   csrfToken: string,
   trustedOrigin?: string,
 ) {
-  if (!isWorkspaceAdmin(principal.role)) {
+  if (principal ? !isWorkspaceAdmin(principal.role) : !localRequest(request, trustedOrigin))
     return Response.json({ error: "Workspace administration is required." }, { status: 403 });
-  }
+  const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+  if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
   if (request.method === "GET") {
-    const runners = await store.run((q) => listRunnerPricesSteps(q, principal.workspaceId));
+    const runners = await store.run((q) => listRunnerPricesSteps(q, workspaceId));
     return Response.json({
       runners: runners.map(({ runnerId, name, monthlyMicros }) => ({
         runnerId,
@@ -47,8 +48,8 @@ export async function handleRunnerPricesRequest(
   const { runnerId, monthlyUsd } = parsed.data;
   const saved = await store.transaction((q) =>
     setRunnerPriceSteps(q, {
-      workspaceId: principal.workspaceId,
-      userId: principal.userId,
+      workspaceId,
+      userId: principal?.userId ?? null,
       runnerId,
       monthlyMicros: monthlyUsd === null ? null : BigInt(Math.round(monthlyUsd * 100)) * 10_000n,
       now: Date.now(),

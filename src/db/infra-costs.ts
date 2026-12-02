@@ -22,7 +22,7 @@ export function* setRunnerPriceSteps(
     workspaceId: string;
     runnerId: string;
     monthlyMicros: bigint | null;
-    userId: string;
+    userId: string | null;
     now: number;
   },
 ) {

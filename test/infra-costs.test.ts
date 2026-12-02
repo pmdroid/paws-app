@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { listJobs, pgSchema, syncSteps, type JobContext, type JobHandler } from "../src/db";
 import { registerInfraCosts, RUNNER_PRICES_PATH } from "../src/infra-costs";
+import { startServer } from "../src/server";
 import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { seed } from "./pglite-fixtures";
@@ -61,22 +61,6 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
       db,
       (q) => q.orm.insert(q.t.runner).values([runner("priced"), runner("unpriced")]),
       (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "priced", capacity: 2 }),
-      (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({
-            ownerUserId: "admin",
-            linearProjectId: "project",
-            linearProjectName: "Project",
-          })
-          .where(eq(q.t.workItem.id, "PAS-1")),
-      (q) =>
-        q.orm.insert(q.t.workItemRepository).values({
-          itemId: "PAS-1",
-          owner: "acme",
-          repo: "app",
-          remoteUrl: "https://github.com/acme/app",
-        }),
       (q) =>
         q.orm
           .insert(q.t.runnerExecutionUsage)
@@ -142,12 +126,25 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
         .orderBy(infraCost.day, infraCost.kind, infraCost.sourceId, infraCost.itemId);
     await tick!(startup, context);
     expect((await ledger()).map((row) => row.kind)).toEqual(["issue_vm", "issue_vm"]);
-    expect((await request({ runnerId: "priced", monthlyUsd: 365 })).status).toBe(200);
-    expect(await (await request()).json()).toMatchObject({
-      runners: expect.arrayContaining([
-        { runnerId: "unpriced", name: "unpriced", monthlyUsd: null },
-      ]),
-    });
+    const local = startServer({ port: 0, hostname: "127.0.0.1", db });
+    try {
+      const csrf = /name="paws-csrf" content="([^"]+)"/.exec(
+        await (await fetch(new URL("/dashboard", local.url))).text(),
+      )?.[1];
+      const url = new URL(RUNNER_PRICES_PATH, local.url);
+      const put = { method: "PUT", body: JSON.stringify({ runnerId: "priced", monthlyUsd: 365 }) };
+      expect((await fetch(url, put)).status).toBe(403);
+      expect(csrf).toBeTruthy();
+      expect((await fetch(url, { ...put, headers: { "x-paws-csrf": csrf! } })).status).toBe(200);
+      expect(await (await fetch(url)).json()).toEqual({
+        runners: [
+          { runnerId: "priced", name: "priced", monthlyUsd: 365 },
+          { runnerId: "unpriced", name: "unpriced", monthlyUsd: null },
+        ],
+      });
+    } finally {
+      await local.stop(true);
+    }
     await tick!(startup, context);
     const first = await ledger();
     expect(first.filter((row) => row.kind === "runner")).toHaveLength(3);
@@ -161,7 +158,6 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
     expect(
       first.find((row) => row.sourceId === "vm" && row.day === "2026-11-30")?.amountMicros,
     ).toBe(500_000n);
-
     now = daily.runAt;
     await tick!(daily, context);
     expect(await ledger()).toEqual(first);
@@ -184,7 +180,6 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
     expect(
       (await ledger()).find((row) => row.day === "2026-12-01" && row.kind === "issue_vm"),
     ).toMatchObject({ seconds: 86400n, amountMicros: 12_000_000n });
-
     expect((await request({ runnerId: "priced", monthlyUsd: 730 })).status).toBe(200);
     await tick!(startup, context);
     expect(

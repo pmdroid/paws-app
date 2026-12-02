@@ -173,23 +173,21 @@ describe("InstaBox issue VMs", () => {
     expect(bootstrap.calls).toHaveLength(0);
   });
 
-  test("a size the plan doesn't allow is refused, never rounded", async () => {
+  test("picks the smallest size that fits the request", async () => {
     const { instaBox, create } = setup({
       plan: {
         sizes: [
-          { vcpus: 4, memMiB: 8192 },
           { vcpus: 8, memMiB: 16384 },
+          { vcpus: 4, memMiB: 8192 },
         ],
       },
     });
-    const error = await refusal(create("pas-1-vm", { cpu: 6, memoryGb: 12 }));
-    expect(error.code).toBe("size");
-    expect(error.message).toBe(
-      "InstaBox's pro plan has no 6 vCPU / 12 GB size. It allows 4 vCPU / 8 GB, 8 vCPU / 16 GB.",
+    await create("pas-1-vm", { cpu: 6, memoryGb: 12 });
+    expect(instaBox.machines.get("pas-1-vm")?.size).toEqual({ cpu: 8, memoryGb: 16 });
+    await expect(create("pas-2-vm", { cpu: 9, memoryGb: 16 })).rejects.toThrow(
+      "No issue VM size fits",
     );
-    expect(instaBox.machines.size).toBe(0);
-    await create("pas-2-vm", { cpu: 8, memoryGb: 16 });
-    expect(instaBox.machines.get("pas-2-vm")?.size).toEqual({ cpu: 8, memoryGb: 16 });
+    expect(instaBox.machines.size).toBe(1);
     await create("pas-3-vm", vmSizeFor(undefined, "instabox"));
     expect(instaBox.machines.get("pas-3-vm")?.size).toEqual({});
   });

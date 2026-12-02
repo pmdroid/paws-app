@@ -21,6 +21,6 @@ TimeoutStartSec=120s
 TimeoutStopSec=30s
 UMask=0077
 ProtectSystem=strict
-ReadWritePaths=/var/lib/paws-issue-vm-state
+ReadWritePaths=/var/lib/paws-issue-vm-state -/var/lib/paws-runner/issue-vm-enroll
 ProtectHome=yes
 PrivateTmp=yes

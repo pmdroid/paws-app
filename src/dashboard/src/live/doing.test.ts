@@ -11,7 +11,7 @@ import {
 } from "../../../db";
 import { JOB_KIND } from "../../../core";
 import type { StatusItem } from "../contract";
-import { doingTimeLine, issueTimeLine, itemPill, itemTime } from "../client/doing";
+import { doingTimeLine, issueTimeLine, itemTimingDetail } from "../client/doing";
 import { createLiveStatusProvider } from "./provider";
 import { issueRecords } from "../../test/issue-records";
 import { STALL_MS } from "./doing";
@@ -109,8 +109,7 @@ describe("what an item does now", () => {
       since: null,
       phase: "agent",
     });
-    expect(itemPill(shown)).toContain(">Running<");
-    expect(itemTime(shown, now)).toContain("Running on agentbox");
+    expect(itemTimingDetail(shown, now)).toContain("Running on agentbox");
   });
 
   test("live runner work is preparing until its current generation reports agent activity", async () => {
@@ -123,13 +122,13 @@ describe("what an item does now", () => {
     await event(db, runId, 2, "progress");
     const preparing = await item(db, "setup", now);
     expect(preparing.doing).toMatchObject({ kind: "running", phase: "preparing" });
-    expect(itemTime(preparing, now)).toContain(
+    expect(itemTimingDetail(preparing, now)).toContain(
       "Preparing: checking out and installing runtimes on agentbox",
     );
     await event(db, runId, 2, "activity");
     const agent = await item(db, "setup", now);
     expect(agent.doing).toMatchObject({ kind: "running", phase: "agent" });
-    expect(itemTime(agent, now)).toContain("Running on agentbox");
+    expect(itemTimingDetail(agent, now)).toContain("Running on agentbox");
   });
 
   test("a run without runner work has no phase", async () => {
@@ -160,8 +159,9 @@ describe("what an item does now", () => {
     });
     const shown = await item(db, "parked", now);
     expect(shown.doing).toMatchObject({ kind: "slot", runners: ["agentbox", "spare"] });
-    expect(itemPill(shown)).toContain(">Waiting for a slot<");
-    expect(itemTime(shown, now)).toContain("Waiting for a slot on agentbox, spare · 1.9 h active");
+    expect(itemTimingDetail(shown, now)).toContain(
+      "Waiting for a slot on agentbox, spare · 1.9 h active",
+    );
     expect(doingTimeLine(shown, now)).toBe("1.9 h active · waiting 26 min");
   });
 
@@ -222,8 +222,7 @@ describe("what an item does now", () => {
       until: "2026-11-01T15:00:00.000Z",
       checkedAt: "2026-11-01T14:01:30.000Z",
     });
-    expect(itemPill(shown)).toContain(">Usage limit<");
-    expect(itemTime(shown, START + 2 * MINUTE)).toContain(
+    expect(itemTimingDetail(shown, START + 2 * MINUTE)).toContain(
       "Paused: claude usage limit until 15:00 UTC",
     );
   });
@@ -238,7 +237,7 @@ describe("what an item does now", () => {
     const shown = await item(db, "pinned", now);
     expect(shown.state).toBe("running");
     expect(shown.doing).toMatchObject({ kind: "slot", runners: ["agentbox"] });
-    expect(itemTime(shown, now)).toContain("Waiting for a slot on agentbox");
+    expect(itemTimingDetail(shown, now)).toContain("Waiting for a slot on agentbox");
     const agentbox = (await listRunnerOverview(db, "workspace", now)).find(
       (r) => r.id === "agentbox",
     )!;
@@ -255,7 +254,6 @@ describe("what an item does now", () => {
     expect(fresh.doing?.stalled).toBeUndefined();
     const stale = await item(db, "stuck", START + STALL_MS);
     expect(stale.doing).toMatchObject({ kind: "idle", stalled: true });
-    expect(itemPill(stale)).toContain("Stalled");
   });
 });
 

@@ -13,8 +13,10 @@ import {
   type IssueVmMove,
   type IssueVmOperation,
   type IssueVmProvider,
+  type IssueVmSpec,
   type Q,
 } from "../db";
+import { startupFailedSteps } from "../intake";
 import { journal } from "../journal";
 import { issueVmAdmissionSteps, issueVmWakeAdmissionSteps } from "./admission";
 import type { IssueVmAdmission } from "./admission";
@@ -54,6 +56,7 @@ export type IssueVmRequest = {
   memberUserId: string;
   provider: IssueVmProvider;
   hostRunnerId?: string | null;
+  spec?: IssueVmSpec | null;
   now: number;
 };
 
@@ -181,6 +184,8 @@ export function createIssueVmLifecycle(
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
       if (set.state !== undefined) yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
+      if (vm.operation === "create" && set.state === "failed" && set.failure)
+        yield* startupFailedSteps(q, { itemId: vm.itemId, message: set.failure, at });
       return true;
     });
     if (moved) journal(`issue_vm_${set.state ?? vm.state} vm=${vm.id} item=${vm.itemId} ${note}`);

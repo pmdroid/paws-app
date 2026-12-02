@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { Search } from "lucide-react";
+import { type ComponentProps, type ReactNode } from "react";
 import type { ItemState } from "../../contract";
 
 const status = {
@@ -68,11 +69,14 @@ const shapes = {
 export function StatusGlyph({
   state,
   glyphOnly = false,
+  label,
 }: {
   state: ItemState;
   glyphOnly?: boolean;
+  label?: string;
 }) {
-  const [shape, label] = status[state];
+  const [shape, defaultLabel] = status[state];
+  const text = label ?? defaultLabel;
   const glyph = (
     <svg
       className={`ds-glyph ds-glyph-${shape}`}
@@ -85,7 +89,7 @@ export function StatusGlyph({
       strokeLinecap="round"
       strokeLinejoin="round"
       role={glyphOnly ? "img" : undefined}
-      aria-label={glyphOnly ? label : undefined}
+      aria-label={glyphOnly ? text : undefined}
       aria-hidden={glyphOnly ? undefined : true}
     >
       {shapes[shape]}
@@ -96,7 +100,7 @@ export function StatusGlyph({
   ) : (
     <span className="ds-status">
       {glyph}
-      {label}
+      {text}
     </span>
   );
 }
@@ -183,47 +187,17 @@ export function FilterChip(props: ComponentProps<"button">) {
   return <button {...props} className="ds-chip" type="button" />;
 }
 
-export function focusFilterOnSlash(input: HTMLInputElement) {
-  const document = input.ownerDocument;
-  const Element = document.defaultView?.Element;
-  const keydown = (event: KeyboardEvent) => {
-    if (
-      event.defaultPrevented ||
-      event.key !== "/" ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.altKey ||
-      !Element ||
-      !(event.target instanceof Element) ||
-      event.target.closest(
-        'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]',
-      ) ||
-      document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
-      input.disabled ||
-      input.getClientRects().length === 0
-    )
-      return;
-    event.preventDefault();
-    input.focus();
-  };
-  document.addEventListener("keydown", keydown);
-  return () => document.removeEventListener("keydown", keydown);
-}
-
 export function FilterField({
   label = "Filter",
   ...props
-}: Omit<ComponentProps<"input">, "ref"> & { label?: string }) {
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (field.current) return focusFilterOnSlash(field.current);
-  }, []);
+}: ComponentProps<"input"> & { label?: string }) {
   return (
     <label className="ds-filter-field">
+      <Search size={14} strokeWidth={1.6} aria-hidden="true" />
+      <input {...props} type="search" aria-label={label} placeholder={label} />
       <kbd aria-hidden="true" className="ds-key">
         /
       </kbd>
-      <input {...props} ref={field} type="search" aria-label={label} placeholder={label} />
     </label>
   );
 }
@@ -259,18 +233,24 @@ export function SettingsRow({
 }
 
 export function SettingsFold({
+  id,
+  open,
+  headingId,
   label,
   value,
   children,
 }: {
+  id?: string;
+  open?: boolean;
+  headingId?: string;
   label: string;
   value: string;
   children: ReactNode;
 }) {
   return (
-    <details className="ds-fold">
+    <details className="ds-fold" id={id} open={open}>
       <summary className="ds-setting">
-        <span>{label}</span>
+        <h3 id={headingId}>{label}</h3>
         <span className="ds-fold-value">
           {value}
           <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
@@ -321,7 +301,7 @@ export function KeyboardFooter({
   return (
     <footer className="ds-keyboard-footer" aria-label="Keyboard shortcuts">
       {shortcuts.map(([key, label]) => (
-        <span key={key}>
+        <span key={key} data-key={key}>
           <kbd className="ds-key">{key}</kbd>
           {label}
         </span>

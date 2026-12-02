@@ -558,8 +558,15 @@
     {
       "idx": 79,
       "version": "7",
-      "when": 1796194909262,
-      "tag": "0079_infra_costs",
+      "when": 1796194947295,
+      "tag": "0079_issue_vm_spec",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1796215550522,
+      "tag": "0080_infra_costs",
       "breakpoints": true
     }
   ]

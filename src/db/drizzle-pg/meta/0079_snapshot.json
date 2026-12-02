@@ -1,5 +1,5 @@
 {
-  "id": "eadedaa7-ef23-4460-ac99-92a75f4fd1ba",
+  "id": "d2afef58-cca3-46ad-87b1-ccb08d71910c",
   "prevId": "9bcaa385-bb4e-4dc7-a2f3-5e7783985523",
   "version": "7",
   "dialect": "postgresql",
@@ -20726,6 +20726,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "spec": {
+          "name": "spec",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "provider_vm_id": {
           "name": "provider_vm_id",
           "type": "text",
@@ -21859,183 +21865,6 @@
           "tableFrom": "issue_split_part",
           "tableTo": "issue_split",
           "columnsFrom": ["split_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.infra_cost": {
-      "name": "infra_cost",
-      "schema": "",
-      "columns": {
-        "day": {
-          "name": "day",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_id": {
-          "name": "source_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "item_id": {
-          "name": "item_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "owner_user_id": {
-          "name": "owner_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "linear_project_id": {
-          "name": "linear_project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "linear_project_name": {
-          "name": "linear_project_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "repository": {
-          "name": "repository",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "seconds": {
-          "name": "seconds",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount_micros": {
-          "name": "amount_micros",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "currency": {
-          "name": "currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'USD'"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "infra_cost_day_infra_cost_day_day_fk": {
-          "name": "infra_cost_day_infra_cost_day_day_fk",
-          "tableFrom": "infra_cost",
-          "tableTo": "infra_cost_day",
-          "columnsFrom": ["day"],
-          "columnsTo": ["day"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "infra_cost_day_kind_source_id_item_id_unique": {
-          "name": "infra_cost_day_kind_source_id_item_id_unique",
-          "nullsNotDistinct": true,
-          "columns": ["day", "kind", "source_id", "item_id"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.infra_cost_day": {
-      "name": "infra_cost_day",
-      "schema": "",
-      "columns": {
-        "day": {
-          "name": "day",
-          "type": "date",
-          "primaryKey": true,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.runner_price": {
-      "name": "runner_price",
-      "schema": "",
-      "columns": {
-        "runner_id": {
-          "name": "runner_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "monthly_micros": {
-          "name": "monthly_micros",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "runner_price_runner_id_runner_id_fk": {
-          "name": "runner_price_runner_id_runner_id_fk",
-          "tableFrom": "runner_price",
-          "tableTo": "runner",
-          "columnsFrom": ["runner_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "runner_price_updated_by_workspace_user_id_fk": {
-          "name": "runner_price_updated_by_workspace_user_id_fk",
-          "tableFrom": "runner_price",
-          "tableTo": "workspace_user",
-          "columnsFrom": ["updated_by"],
           "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"

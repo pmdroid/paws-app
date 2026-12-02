@@ -92,7 +92,7 @@ describe("pages outside the issue page talk about issues", () => {
     );
   });
 
-  test("the issues list says why a queued issue waits, and wraps at 390 px", () => {
+  test("the issues list says why a queued issue waits, in the status detail column", () => {
     const snapshot = fullStatusFixture();
     for (const item of snapshot.items) {
       if (item.id === "ENG-100") Object.assign(item, { state: "queued", blockers: ["ENG-102"] });
@@ -109,13 +109,11 @@ describe("pages outside the issue page talk about issues", () => {
     }
     const html = page({ view: "issues", id: null }, snapshot);
     const reason = (id: string) =>
-      new RegExp(`data-issue-id="${id}".*?data-wait-reason>([^<]+)<`).exec(html)?.[1];
+      new RegExp(`data-issue-id="${id}"[\\s\\S]*?data-wait-reason>([^<]+)<`).exec(html)?.[1];
     expect(reason("ENG-100")).toBe("Blocked by ENG-102");
     expect(reason("ENG-103")).toBe("Waiting for a free runner");
     const themed = renderToStaticMarkup(createElement(Fragment, null, themedMarkup(html)));
-    expect(themed).toMatch(
-      /<td[^>]*class="[^"]*hidden sm:table-cell[^"]*"[^>]*><span[^>]*data-wait-reason/,
-    );
+    expect(themed).toMatch(/<span role="cell" class="issue-detail"[^>]*data-wait-reason/);
     expect(themed).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
   });
 

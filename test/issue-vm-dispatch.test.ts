@@ -103,7 +103,6 @@ const cloud = (bootstrap = createFakeBootstrap()) => ({
   instaBox: createFakeInstaBox(),
   readToken: () => "fake-key",
   bootstrap: async () => bootstrap,
-  vmSizes: () => undefined,
   clock: { now: Date.now, sleep: async () => undefined },
 });
 

@@ -784,8 +784,14 @@ export function* markJobAwakeWaitSteps(
   const { jobReady } = yield* accrueAwakeSteps(q, itemId, mono, now);
   const kind = jsonField(table.payload, "awakeWait", "kind");
   if (waiting) {
-    const marked = sql`jsonb_set(${table.payload}, '{awakeWait}',
-            jsonb_build_object('kind', ${reason}::text, 'worker', ${table.lockedBy}, 'attempt', ${table.attempts}))`;
+    const wait = sql`jsonb_build_object('kind', ${reason}::text, 'worker', ${table.lockedBy}, 'attempt', ${table.attempts})`;
+    const since = sql`CASE WHEN ${kind} = 'ci'
+      AND ${jsonField(table.payload, "awakeWait", "worker")} = ${table.lockedBy}
+      AND ${jsonField(table.payload, "awakeWait", "attempt")} = ${String(job.attempts)}
+      THEN COALESCE(${table.payload}->'awakeWait'->'since', to_jsonb(${now}::bigint))
+      ELSE to_jsonb(${now}::bigint) END`;
+    const record = reason === "ci" ? sql`${wait} || jsonb_build_object('since', ${since})` : wait;
+    const marked = sql`jsonb_set(${table.payload}, '{awakeWait}', ${record})`;
     yield* q.exec(
       q.orm
         .update(table)

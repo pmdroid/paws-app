@@ -79,6 +79,7 @@ function instance(input: {
   journal?: (line: string) => void;
   publicationGitExec?: GitExec;
   ciRuns?: FakeCiRun[];
+  cancelFirstCiRun?: boolean;
 }) {
   const pawsRoot = path.join(input.root, input.name);
   const home = path.join(input.root, `${input.name}-home`);
@@ -182,7 +183,17 @@ function instance(input: {
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: {
-        request: async (request) => ciRuns.respond(request) ?? client.request(request),
+        async request(request) {
+          const head = /head_sha=(\w+)/.exec(request.path)?.[1];
+          if (input.cancelFirstCiRun && head && ciRuns.runs.length === 0)
+            ciRuns.runs.push({
+              id: 7,
+              head_sha: head,
+              head_branch: "paws-ci/acme-7",
+              conclusion: "cancelled",
+            });
+          return ciRuns.respond(request) ?? client.request(request);
+        },
       },
     }),
     launch,
@@ -344,8 +355,8 @@ test("verification keeps the runner checkpoint's main", async () => {
   }
 }, 120_000);
 
-test.each(["imported", "refused"])(
-  "a candidate only the runner made is %s before its paws-ci push, and unreported CI asks instead of a local test",
+test.each(["imported", "refused", "cancelled"])(
+  "a runner-backed candidate asks when CI is unreported (%s)",
   async (outcome) => {
     const root = await mkdtemp(path.join(tmpdir(), "paws-candidate-ci-"));
     const bare = await originWithPolicy(root, path.join(root, "check-ran"), true);
@@ -371,6 +382,7 @@ test.each(["imported", "refused"])(
       journal: (line) => journal.push(line),
       publicationGitExec,
       ciRuns,
+      cancelFirstCiRun: outcome === "cancelled",
     });
     try {
       await a.orchestrator.onLinearEvent(created());
@@ -403,12 +415,15 @@ test.each(["imported", "refused"])(
       ).toBe(outcome === "refused" ? "" : recorded.sha);
       const asked = a.tracker.questions.at(-1)?.body ?? "";
       expect(asked, detail).toContain(
-        `CI didn't report test for ${recorded.sha.slice(0, 7)} within 1 min; push again or retry`,
+        outcome === "cancelled"
+          ? "CI run 7 was cancelled"
+          : `CI didn't report test for ${recorded.sha.slice(0, 7)} within 1 min; push again or retry`,
       );
       expect(asked, detail).not.toContain("never started");
       expect((await getWorkItem(a.db, item.id))?.checkpoint?.localTestHead, detail).toBeUndefined();
       if (outcome === "refused") return;
       const question = (await findOpenQuestion(a.db, "ses_1"))!;
+      expect(question.options).toContain("Retry Closeout");
       const jobs = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
       const receipt = { sha: recorded.sha, run_id: 41, run_attempt: 1, jobs };
       ciRuns.push({ id: 41, head_sha: recorded.sha, head_branch: "paws-ci/acme-7", receipt });

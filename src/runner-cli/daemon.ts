@@ -53,10 +53,12 @@ export function issueVmReconciler(
 ) {
   let at = 0;
   let held: string[] | undefined;
-  const stage = (id: string, token: string) => {
+  const stage = (id: string, token: string, packages: string[] = []) => {
     mkdirSync(enrollDir, { recursive: true, mode: 0o700 });
     const staged = join(enrollDir, `.${id}`);
-    writeFileSync(staged, token, { mode: 0o600 });
+    writeFileSync(staged, packages.length ? `${token}\n${packages.join(" ")}` : token, {
+      mode: 0o600,
+    });
     renameSync(staged, join(enrollDir, id));
   };
   return async () => {
