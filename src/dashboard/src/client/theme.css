@@ -1861,6 +1861,13 @@ a.visual-review-frame:focus-visible {
   }
 }
 
+@container settings (width < 704px) {
+  .ds-setting {
+    grid-template-columns: 1fr;
+    gap: var(--s-2);
+  }
+}
+
 .ds-sidebar {
   background: var(--g1);
 }
@@ -2199,6 +2206,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   overflow: auto;
 }
 .merging-page {
+  container: settings / inline-size;
   max-width: 1080px;
   padding: var(--s-4) var(--s-6) var(--s-5);
 }
