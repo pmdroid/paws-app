@@ -4,12 +4,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
+import { AGENT_PACKAGES, createAgentCatalog, createFakeNpmRegistry } from "../src/agent-catalog";
+import { createAgentUpdates } from "../src/agent-updates";
 import {
   consumeWorkspaceBootstrap,
   listRunnerAgents,
   putWorkspaceUser,
+  readSetting,
   saveAgentVersions,
   saveNpmPackage,
+  updateSetting,
   type AgentVersionRow,
   type RunnerAgentView,
 } from "../src/db";
@@ -468,4 +472,124 @@ test("a version whose native package changed integrity on npm is not sent", asyn
         "Paws has no unchanged integrity for @anthropic-ai/claude-agent-sdk-linux-x64@2.1.0-native, so it cannot send this version.",
     },
   });
+});
+
+async function automaticFixture(elapsed = 0) {
+  const runner = await fixture();
+  const npm = createFakeNpmRegistry();
+  const { package: adapter, native } = AGENT_PACKAGES.codex!;
+  const publishedAt = runner.now() + elapsed - 3 * DAY;
+  for (const [version, age] of [
+    ["2.12.1", publishedAt],
+    ["2.13.0", runner.now() + elapsed - DAY],
+  ] as const) {
+    npm.publish(adapter, version, {
+      publishedAt: age,
+      integrity: integrity("X"),
+      dependencies: { [native]: "1.0.0" },
+    });
+  }
+  npm.publish(native, "1.0.0", {
+    publishedAt,
+    integrity: integrity("Y"),
+    optionalDependencies: { "codex-linux-x64": `npm:${native}@1.0.0-linux-x64` },
+  });
+  npm.publish(native, "1.0.0-linux-x64", { publishedAt, integrity: integrity("Z") });
+
+  const journal: string[] = [];
+  const create = () =>
+    createAgentUpdates({
+      store: runner.db,
+      catalog: createAgentCatalog({
+        store: runner.db,
+        registry: npm.registry,
+        agents: { codex: AGENT_PACKAGES.codex! },
+        now: runner.now,
+      }),
+      journal: (line) => journal.push(line),
+      now: runner.now,
+    });
+  const settings = (
+    newRunners: boolean,
+    daily: boolean,
+    hourUtc = new Date(runner.now()).getUTCHours(),
+  ) =>
+    updateSetting(runner.db, "settings.agent-updates", () =>
+      JSON.stringify({ newRunners, daily, hourUtc, agents: { claude: false } }),
+    );
+  const report = async (id: string, version = "2.1.1") =>
+    (
+      await runner.heartbeat(
+        {
+          agents: [installed[0], { agent: "codex", status: "current", version }],
+        },
+        id,
+      )
+    ).body?.agents;
+  return { ...runner, create, journal, settings, report };
+}
+
+test("automatic updates select recent runners and enabled agents using the eligible offer", async () => {
+  const f = await automaticFixture(2 * DAY);
+  f.advance(2 * DAY);
+  const recent = await f.pair("recent");
+  const newer = await f.pair("newer");
+  f.advance(60 * 60 * 1000);
+  for (const id of [f.runnerId, recent, newer])
+    expect(await f.report(id, id === newer ? "3.0.0" : undefined)).toEqual([]);
+
+  const updates = f.create();
+  await f.settings(false, false);
+  await updates.tick();
+  expect(await f.report(recent)).toEqual([]);
+
+  await f.settings(true, false);
+  await updates.tick();
+  expect(await f.report(recent)).toEqual([
+    expect.objectContaining({ agent: "codex", version: "2.12.1" }),
+  ]);
+  expect(await f.report(f.runnerId)).toEqual([]);
+  expect(await f.report(newer, "3.0.0")).toEqual([]);
+  expect(f.journal).toEqual(["agent updates: requested 1 coding agent update (new runners)"]);
+  expect(await f.db.run((q) => q.one(q.orm.select().from(q.t.runnerAgentTarget)))).toMatchObject({
+    requestedBy: null,
+  });
+  expect(
+    await f.db.run((q) =>
+      q.one(
+        q.orm
+          .select()
+          .from(q.t.workspaceAccessAudit)
+          .where(eq(q.t.workspaceAccessAudit.action, "runner.agent_update")),
+      ),
+    ),
+  ).toMatchObject({ userId: null, subject: `paws:auto-update ${recent}:codex@2.12.1` });
+});
+
+test("daily updates run once at the configured UTC hour, including across restart", async () => {
+  const f = await automaticFixture();
+  const second = await f.pair("second");
+  const updates = f.create();
+  const hour = new Date(f.now()).getUTCHours();
+  await f.settings(false, true, (hour + 1) % 24);
+  for (const id of [f.runnerId, second]) expect(await f.report(id)).toEqual([]);
+  await updates.tick();
+  expect(await f.report(second)).toEqual([]);
+
+  await f.settings(false, true, hour);
+  await updates.tick();
+  for (const id of [f.runnerId, second]) {
+    expect(await f.report(id)).toEqual([
+      expect.objectContaining({ agent: "codex", version: "2.12.1" }),
+    ]);
+    expect(await f.report(id, "2.12.1")).toEqual([]);
+    expect(await f.report(id)).toEqual([]);
+  }
+  expect(await readSetting(f.db, "agent-updates.last-daily")).toBe(
+    new Date(f.now()).toISOString().slice(0, 10),
+  );
+  await updates.tick();
+  await f.create().tick();
+  for (const id of [f.runnerId, second]) expect(await f.report(id)).toEqual([]);
+  expect(f.journal).toEqual(["agent updates: requested 2 coding agent updates (daily)"]);
 });

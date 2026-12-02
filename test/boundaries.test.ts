@@ -236,6 +236,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "closeout-spec",
   ],
   "agent-catalog": ["journal", "db"],
+  "agent-updates": ["agent-catalog", "core", "db", "settings"],
   host: ["journal", "core", "db", "host-operation"],
   loop: [
     "repository-config",

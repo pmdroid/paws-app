@@ -1,4 +1,4 @@
-import { and, eq, exists, ne, isNull, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, ne, isNull, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { agentCatalogSummarySteps, readAgentVersionSteps } from "./agent-versions";
@@ -249,6 +249,8 @@ export function* listRunnerAgentsSteps(q: Q, runnerId: string) {
   return [...views.values()].sort((a, b) => a.agent.localeCompare(b.agent));
 }
 
+export const AUTO_AGENT_UPDATE_ACTOR = "paws:auto-update";
+
 type Request = { workspaceId: string; userId: string; now: number; id: string };
 
 function* activeRunner(q: Q, runnerId: string, workspaceId: string) {
@@ -298,13 +300,14 @@ function* saveTarget(
       `Paws has no checked native build for ${name(target.agent)} ${target.version}, so it cannot send this version.`,
     );
   const { runnerAgentTarget } = q.t;
+  const automatic = request.userId === AUTO_AGENT_UPDATE_ACTOR;
   const values = {
     id: target.id,
     version: target.version,
     integrity: target.integrity,
     nativeVersion: target.nativeVersion,
     packages: target.packages,
-    requestedBy: request.userId,
+    requestedBy: automatic ? null : request.userId,
     requestedAt: request.now,
   };
   yield* q.exec(
@@ -318,9 +321,9 @@ function* saveTarget(
   );
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId: request.workspaceId,
-    userId: request.userId,
+    userId: automatic ? null : request.userId,
     action: "runner.agent_update",
-    subject: `${runnerId}:${target.agent}@${target.version}`,
+    subject: `${automatic ? `${request.userId} ` : ""}${runnerId}:${target.agent}@${target.version}`,
     now: request.now,
   });
 }
@@ -370,6 +373,8 @@ export function* requestRunnerAgentUpdateSteps(q: Q, input: UpdateRequest) {
  */
 type UpdateAllRequest = Omit<Request, "id"> & {
   id: () => string;
+  runnerIds?: readonly string[];
+  agents?: readonly string[];
   catalogPackages: CatalogPackages;
 };
 
@@ -395,6 +400,8 @@ export function* requestAllRunnerAgentUpdatesSteps(q: Q, input: UpdateAllRequest
           isNull(runner.revokedAt),
           ne(runner.status, "revoked"),
           eq(runnerAgent.status, "current"),
+          input.runnerIds && inArray(runner.id, input.runnerIds),
+          input.agents && inArray(runnerAgent.agent, input.agents),
         ),
       )
       .orderBy(runnerAgent.runnerId, runnerAgent.agent),
@@ -430,7 +437,12 @@ export function* requestAllRunnerAgentUpdatesSteps(q: Q, input: UpdateAllRequest
             ),
           ),
       )) !== undefined;
-    if (pending?.version === version && !failed) continue;
+    if (
+      pending &&
+      !failed &&
+      (pending.version === version || input.userId === AUTO_AGENT_UPDATE_ACTOR)
+    )
+      continue;
     const catalog = (yield* readAgentVersionSteps(q, row.agent, version))!;
     yield* saveTarget(
       q,

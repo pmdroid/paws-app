@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, lt } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 
 export const CONFIG_SETTINGS_KEY = "config.toml";
@@ -29,6 +29,22 @@ export function* updateSettingSteps(
       .values({ key, value, updatedAt: now })
       .onConflictDoUpdate({ target: setting.key, set: { value, updatedAt: now } }),
   );
+}
+
+export function* advanceSettingSteps(q: Q, key: string, value: string, now: number) {
+  const { setting } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .insert(setting)
+      .values({ key, value, updatedAt: now })
+      .onConflictDoUpdate({
+        target: setting.key,
+        set: { value, updatedAt: now },
+        setWhere: lt(setting.value, value),
+      })
+      .returning({ key: setting.key }),
+  );
+  return row !== undefined;
 }
 
 export async function updateSetting(

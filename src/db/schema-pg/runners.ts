@@ -481,7 +481,7 @@ export const runnerAgentTarget = pgTable(
     integrity: text().notNull(),
     nativeVersion: text("native_version"),
     packages: jsonb().notNull(),
-    requestedBy: text("requested_by").notNull(),
+    requestedBy: text("requested_by"),
     requestedAt: bigint("requested_at", { mode: "number" }).notNull(),
   },
   (table) => [
