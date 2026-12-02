@@ -2076,13 +2076,17 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   }
 }
 
-.issue-shell {
+.issue-shell,
+.merging-shell {
   height: 100dvh;
 }
-.issue-scroll {
+.issue-scroll,
+.merging-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+.issue-scroll {
   background: var(--g0);
 }
 .issue-list .ds-filters {
@@ -2197,14 +2201,6 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   }
 }
 
-.merging-shell {
-  height: 100dvh;
-}
-.merging-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
 .merging-page {
   container: settings / inline-size;
   max-width: 1080px;
