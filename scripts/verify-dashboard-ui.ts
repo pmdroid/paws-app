@@ -175,7 +175,11 @@ async function verifyRepositoryVm() {
   await replaceWorkspaceRepositories(f.db, {
     workspaceId: "workspace",
     actorId: "admin",
-    repositories: ["acme/app", "acme/docs"].map((repository) => ({ repository, teamId: "team" })),
+    repositories: [
+      { repository: "acme/app", teamId: "team" },
+      { repository: "acme/docs", teamId: "team" },
+      { repository: "acme/internal", teamId: "other-team" },
+    ],
     now: Date.now(),
   });
   const path = "/dashboard/workspace/repositories";
@@ -188,7 +192,7 @@ async function verifyRepositoryVm() {
     await expect(row.getByText("Requested 16 vCPU / 32 GB / 80 GB disk")).toBeVisible();
     await expect(row.getByText("Packages: binutils, libc6-dev")).toBeVisible();
     await expect(row.getByText("Installed in issue VMs only")).toBeVisible();
-    await expect(admin.getByText("No vm.yaml: default 4 vCPU / 8 GB")).toBeVisible();
+    await expect(admin.getByText("No vm.yaml: default 4 vCPU / 8 GB").first()).toBeVisible();
     await row.getByLabel("VM cap").selectOption("8/16");
     await row.getByLabel("VM pin").selectOption("4/8");
     await row.getByRole("button", { name: "Save VM settings" }).click();
@@ -200,6 +204,22 @@ async function verifyRepositoryVm() {
     await expect(row.getByText("The VM request exceeds the cap.")).toBeVisible();
     expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await admin.screenshot({ path: join(out, `repository-vm-${width}.png`), fullPage: true });
+    const member = await open(width);
+    await member.goto(`${f.origin}${path}`);
+    await expect(member).toHaveURL(`${f.origin}${path}`);
+    if (width > 390)
+      await expect(member.getByRole("link", { name: "Repositories", exact: true })).toBeVisible();
+    await expect(member.getByText("Requested 16 vCPU / 32 GB / 80 GB disk")).toBeVisible();
+    await expect(member.getByText("Packages: binutils, libc6-dev")).toBeVisible();
+    await expect(member.getByText("VM cap: 8 vCPU / 16 GB")).toBeVisible();
+    await expect(member.getByText("VM pin: 4 vCPU / 8 GB")).toBeVisible();
+    await expect(member.getByText("The VM request exceeds the cap.")).toBeVisible();
+    await expect(member.getByText("No vm.yaml: default 4 vCPU / 8 GB")).toBeVisible();
+    await expect(member.getByText("acme/internal")).toHaveCount(0);
+    await expect(member.locator("#repositories-settings form")).toHaveCount(0);
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await member.screenshot({ path: join(out, `repository-vm-member-${width}.png`) });
+    await member.context().close();
     await row.getByLabel("VM cap").selectOption("/");
     await row.getByLabel("VM pin").selectOption("/");
     await row.getByRole("button", { name: "Save VM settings" }).click();
@@ -207,21 +227,25 @@ async function verifyRepositoryVm() {
     await expect(row.getByText("The VM request exceeds the cap.")).toHaveCount(0);
     await admin.context().close();
   }
-  const member = await open(390);
-  await member.goto(`${f.origin}${path}`);
-  await expect(member).toHaveURL(`${f.origin}/dashboard/settings/account`);
-  await expect(member.getByRole("button", { name: "Save VM settings" })).toHaveCount(0);
   const vmUrl = `${f.origin}/api/settings/repository-vm`;
   expect((await fetch(vmUrl)).status).toBe(401);
-  expect((await member.request.get(vmUrl, { headers: { cookie: f.cookie } })).status()).toBe(403);
+  const headers = { cookie: f.cookie, origin: f.origin, "x-paws-csrf": f.csrfToken };
+  const read = await fetch(vmUrl, { headers });
+  expect(read.status).toBe(200);
   expect(
-    (
-      await member.request.put(vmUrl, {
-        headers: { cookie: f.cookie, origin: f.origin, "x-paws-csrf": f.csrfToken },
-        data: { repository: "acme/app", maxCpus: 2, maxMemoryGb: 4 },
-      })
-    ).status(),
-  ).toBe(403);
+    (await read.json()).repositories.map(({ repository }: { repository: string }) => repository),
+  ).toEqual(["acme/app", "acme/docs"]);
+  expect((await fetch(`${vmUrl}?workspaceId=other`, { headers })).status).toBe(403);
+  for (const method of ["PUT", "DELETE"])
+    expect(
+      (
+        await fetch(vmUrl, {
+          method,
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({ repository: "acme/app", maxCpus: 2, maxMemoryGb: 4 }),
+        })
+      ).status,
+    ).toBe(403);
   expect(errors).toEqual([]);
   console.log(
     `PASS: repository VM save, reload, cap warning and member access. Evidence in ${out}`,
@@ -1956,9 +1980,9 @@ async function verifyDashboard() {
       width,
       "settings-repositories-member",
       "/dashboard/workspace/repositories",
-      "Your account",
+      "Repositories",
     );
-    await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
+    await expect(page.locator("#repositories-settings form")).toHaveCount(0);
     const commit = "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345";
     await admin.route("**/api/settings/closeout-summary", (route) =>
       route.fulfill({
@@ -2120,7 +2144,7 @@ async function verifyDashboard() {
         .getByRole("link");
       const own = ["Your account", "Agent accounts"];
       await expect(settingsMenu).toHaveText(
-        viewer === admin ? own : [...own, "Issue splits", "Issue VMs"],
+        viewer === admin ? own : [...own, "Repositories", "Issue splits", "Issue VMs"],
       );
       await expect(settingsMenu.and(viewer.locator('[aria-current="page"]'))).toHaveText(
         "Your account",

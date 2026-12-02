@@ -178,7 +178,8 @@ export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
-const MEMBER_PAGES: readonly string[] = ["splits", "issue-vms"];
+const settingsRoleListeners = new Set<() => void>();
+const MEMBER_PAGES: readonly string[] = ["repositories", "splits", "issue-vms"];
 const SELF_EXPLAINING_PAGES: readonly string[] = ["integrations"];
 const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
 
@@ -195,7 +196,14 @@ export function settingsAreEditable(): boolean {
 }
 
 export function setSettingsAdmin(admin: boolean): void {
+  if (settingsAdmin === admin) return;
   settingsAdmin = admin;
+  for (const listener of [...settingsRoleListeners]) listener();
+}
+
+export function onSettingsRoleChange(listener: () => void, signal: AbortSignal): void {
+  settingsRoleListeners.add(listener);
+  signal.addEventListener("abort", () => settingsRoleListeners.delete(listener), { once: true });
 }
 
 export function isUserSettingsPage(page: string | null | undefined): page is UserSettingsPage {

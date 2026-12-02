@@ -319,6 +319,7 @@ async function signedIn(response: Response): Promise<boolean> {
 function readerChanged(): void {
   if (workspaceReader() === shownReader) return;
   shownReader = workspaceReader();
+  if (document.getElementById("repositories-settings")) painted.delete("#page-content");
   loader.reset();
   closeout.logs = {};
   closeout.filing = {};

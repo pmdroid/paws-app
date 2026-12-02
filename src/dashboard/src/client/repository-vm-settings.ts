@@ -65,6 +65,7 @@ export function repositoryVmMarkup(
   entry: VmRepository,
   index: number,
   sizes: VmSettings["sizes"],
+  editable: boolean,
   draft: VmDraft | undefined,
   saving: boolean,
   feedback: { error: boolean; text: string } | undefined,
@@ -85,6 +86,8 @@ export function repositoryVmMarkup(
     (memory_gb !== undefined && entry.maxMemoryGb !== null && memory_gb > entry.maxMemoryGb);
   const cap = capOf(entry);
   const pin = pinOf(entry);
-  const controls = `<form class="settings-fields" data-repository-vm="${index}"><fieldset class="settings-fields" ${saving ? "disabled" : ""}><div class="grid min-w-0 gap-3 sm:grid-cols-2">${picker("VM cap", "cap", index, cap, draft?.cap ?? sizeKey(cap), sizes, "No cap")}${picker("VM pin", "pin", index, pin, draft?.pin ?? sizeKey(pin), sizes, "No pin")}</div></fieldset><button id="vm-save-${index}" class="btn primary" type="submit" aria-disabled="${saving}">${saving ? "Saving…" : "Save VM settings"}</button></form>`;
+  const controls = editable
+    ? `<form class="settings-fields" data-repository-vm="${index}"><fieldset class="settings-fields" ${saving ? "disabled" : ""}><div class="grid min-w-0 gap-3 sm:grid-cols-2">${picker("VM cap", "cap", index, cap, draft?.cap ?? sizeKey(cap), sizes, "No cap")}${picker("VM pin", "pin", index, pin, draft?.pin ?? sizeKey(pin), sizes, "No pin")}</div></fieldset><button id="vm-save-${index}" class="btn primary" type="submit" aria-disabled="${saving}">${saving ? "Saving…" : "Save VM settings"}</button></form>`
+    : `<p>VM cap: ${sizeLabel(cap) || "No cap"}</p><p>VM pin: ${sizeLabel(pin) || "No pin"}</p>`;
   return `<section class="col mt-3 pb-2"><h4>VM</h4>${request}${aboveCap ? '<p class="warn" role="status">The VM request exceeds the cap.</p>' : ""}<p>Packages: ${packages.length ? esc(packages.join(", ")) : "None requested"}</p><p class="sub">Installed in issue VMs only</p>${controls}${feedback ? `<p ${feedback.error ? 'class="err" role="alert"' : 'role="status"'}>${esc(feedback.text)}</p>` : ""}</section>`;
 }

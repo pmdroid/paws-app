@@ -2,6 +2,7 @@ import { BOAT_SIZES, loadSettings, MEMBER_VM_PROVIDERS } from "../config";
 import {
   clearRepositoryVmSettingSteps,
   listWorkspaceRepositoryNamesSteps,
+  listWorkspaceRepositoriesSteps,
   repositoryVmSettingsSteps,
   workspaceVmHostsSteps,
   changeRepositoryVmSettingSteps,
@@ -24,6 +25,7 @@ export type RepositoryVmSettingsOptions = {
   instaBoxSizes?: () => Promise<[number, number][] | null>;
   trustedOrigin?: string;
   role?: string;
+  teamIds?: readonly string[];
   userId?: string;
   audit: (action: string, subject: string) => Promise<void>;
   now?: () => number;
@@ -40,6 +42,10 @@ const EMPTY: RepositoryVmSettingFields = {
   pinnedMemoryGb: null,
 };
 
+function canAdminister(options: RepositoryVmSettingsOptions): boolean {
+  return options.role === undefined || isWorkspaceAdmin(options.role);
+}
+
 export async function handleRepositoryVmSettingsRequest(
   request: Request,
   options: RepositoryVmSettingsOptions,
@@ -50,8 +56,8 @@ export async function handleRepositoryVmSettingsRequest(
       { error: "Repository VM settings are only available on the local Paws origin" },
       403,
     );
-  if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can read or change repository VM settings." }, 403);
+  if (!canAdminister(options) && request.method !== "GET")
+    return json({ error: "Only workspace admins can change repository VM settings." }, 403);
   try {
     if (request.method === "GET") return json(await listing(options));
     if (request.method !== "PUT" && request.method !== "DELETE")
@@ -64,8 +70,17 @@ export async function handleRepositoryVmSettingsRequest(
 }
 
 async function listing(options: RepositoryVmSettingsOptions) {
+  const admin = canAdminister(options);
   const { names, stored } = await options.store.run(function* (q) {
-    const listed = yield* listWorkspaceRepositoryNamesSteps(q, options.workspaceId);
+    const listed = admin
+      ? yield* listWorkspaceRepositoryNamesSteps(q, options.workspaceId)
+      : [
+          ...new Map(
+            (yield* listWorkspaceRepositoriesSteps(q, options.workspaceId))
+              .filter(({ teamId }) => options.teamIds?.includes(teamId))
+              .map(({ repository }) => [repository.toLowerCase(), repository]),
+          ).values(),
+        ];
     return {
       names: listed,
       stored: yield* repositoryVmSettingsSteps(q, options.workspaceId, listed),
@@ -73,19 +88,24 @@ async function listing(options: RepositoryVmSettingsOptions) {
   });
   const rows = new Map(stored.map((row) => [row.repository, row]));
   const repositories = await Promise.all(
-    names.map(async (repository) => ({
-      ...EMPTY,
-      updatedAt: null,
-      updatedBy: null,
-      ...rows.get(repository.toLowerCase()),
-      repository,
-      request: await options.readVm(repository).catch((error: unknown) => {
+    names.map(async (repository) => {
+      const row = rows.get(repository.toLowerCase());
+      const request = await options.readVm(repository).catch((error: unknown) => {
         journalCaught(error, "repository-vm.readVm", null);
         return { packages: [], error: "`.agents/paws.yaml` could not be read" };
-      }),
-    })),
+      });
+      return {
+        repository,
+        maxCpus: row?.maxCpus ?? EMPTY.maxCpus,
+        maxMemoryGb: row?.maxMemoryGb ?? EMPTY.maxMemoryGb,
+        pinnedCpus: row?.pinnedCpus ?? EMPTY.pinnedCpus,
+        pinnedMemoryGb: row?.pinnedMemoryGb ?? EMPTY.pinnedMemoryGb,
+        request,
+        ...(admin ? { updatedAt: row?.updatedAt ?? null, updatedBy: row?.updatedBy ?? null } : {}),
+      };
+    }),
   );
-  return { repositories, sizes: await offeredSizes(options) };
+  return { repositories, sizes: admin ? await offeredSizes(options) : [] };
 }
 
 async function offeredSizes(options: RepositoryVmSettingsOptions): Promise<Size[]> {

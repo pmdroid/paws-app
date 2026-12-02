@@ -323,9 +323,11 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET PUT DELETE", "/api/settings/repository-descriptions", "preserved", "src/settings", {
     sample: "/api/settings/repository-descriptions",
   }),
-  api("GET PUT DELETE", "/api/settings/repository-vm", "preserved", "src/settings", {
+  api("GET", "/api/settings/repository-vm", "preserved", "src/settings", {
     sample: "/api/settings/repository-vm",
+    member: 200,
   }),
+  api("PUT DELETE", "/api/settings/repository-vm", "preserved", "src/settings"),
   api("GET", "/api/settings/issue-vm/members", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/members",
     member: 200,
