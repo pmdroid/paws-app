@@ -142,13 +142,14 @@ test.each(["member", "observer"])(
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       repositories: [
-        expect.objectContaining({
+        {
           repository: "acme/api",
           maxCpus: 8,
+          maxMemoryGb: null,
           pinnedCpus: 6,
           pinnedMemoryGb: 12,
           request: { resources: { cpus: 8, memory_gb: 16 }, packages: ["libxml2"] },
-        }),
+        },
       ],
       sizes: [],
     });

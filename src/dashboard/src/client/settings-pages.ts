@@ -195,7 +195,9 @@ export function settingsAreEditable(): boolean {
 }
 
 export function setSettingsAdmin(admin: boolean): void {
+  if (settingsAdmin === admin) return;
   settingsAdmin = admin;
+  globalThis.document?.dispatchEvent(new Event("paws:settings-role-changed"));
 }
 
 export function isUserSettingsPage(page: string | null | undefined): page is UserSettingsPage {

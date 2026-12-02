@@ -24,10 +24,26 @@ const SOURCES = { paws: "Written by Paws", admin: "Written by an admin", github:
 const DESCRIPTIONS_PATH = "/api/settings/repository-descriptions";
 const counter = (text: string) => (text.length >= 250 ? `${text.length}/300` : "");
 
+let repositoryMount: AbortController | undefined;
+
 export function mountRepositorySettings(engine: string | null): void {
   const root = document.querySelector<HTMLElement>("#repositories-settings");
   if (!root || root.dataset.mounted) return;
+  repositoryMount?.abort();
+  const controller = new AbortController();
+  repositoryMount = controller;
+  const { signal } = controller;
   root.dataset.mounted = "true";
+  document.addEventListener(
+    "paws:settings-role-changed",
+    () => {
+      controller.abort();
+      if (!root.isConnected) return;
+      delete root.dataset.mounted;
+      mountRepositorySettings(engine);
+    },
+    { signal },
+  );
   let access: Access = { agentRead: true, mirrors: false };
   let busy = true;
   let loaded = false;
@@ -36,7 +52,6 @@ export function mountRepositorySettings(engine: string | null): void {
   let descriptions: Description[] | null = null;
   let descriptionsError = "";
   let describing = false;
-  const mountedAsAdmin = settingsAreEditable();
   let vmSettings: VmSettings | null = null;
   let vmError = "";
   const vmDrafts = new Map<string, VmDraft>();
@@ -93,7 +108,7 @@ export function mountRepositorySettings(engine: string | null): void {
   };
   const paint = () => {
     const editable = settingsAreEditable();
-    if (!root.isConnected || editable !== mountedAsAdmin) return;
+    if (signal.aborted || !root.isConnected) return;
     const controls = `<section class="settings-section"><div class="settings-label"><h2>GitHub access</h2></div><div class="col">${[
       ["agentRead", "Agents may read the repository"],
       ["mirrors", "Use local mirrors"],
@@ -137,7 +152,9 @@ export function mountRepositorySettings(engine: string | null): void {
     const data = new FormData(form);
     return { cap: String(data.get("cap")), pin: String(data.get("pin")) };
   };
-  root.addEventListener("change", (event) => {
+  const listen = (type: string, handler: EventListener) =>
+    root.addEventListener(type, handler, { signal });
+  listen("change", (event) => {
     const form = (event.target as HTMLInputElement).form;
     if (!form) return;
     if (form === root.querySelector("form") && loaded && !busy) draft();
@@ -206,7 +223,7 @@ export function mountRepositorySettings(engine: string | null): void {
     describing = false;
     paint();
   };
-  root.addEventListener("input", (event) => {
+  listen("input", (event) => {
     const input = event.target as HTMLInputElement;
     const index = input.dataset?.descriptionInput;
     const entry = index === undefined ? undefined : descriptions?.[Number(index)];
@@ -232,7 +249,7 @@ export function mountRepositorySettings(engine: string | null): void {
       )
       ?.focus();
   };
-  root.addEventListener("click", (event) => {
+  listen("click", (event) => {
     const target = (event.target as Element).closest<HTMLElement>(
       "[data-description-clear], [data-description-edit], [data-description-cancel]",
     );
@@ -241,7 +258,7 @@ export function mountRepositorySettings(engine: string | null): void {
     if (descriptionClear !== undefined) void changeDescription(Number(descriptionClear));
     else toggle(Number(descriptionEdit ?? descriptionCancel), descriptionEdit !== undefined);
   });
-  root.addEventListener("submit", (event) => {
+  listen("submit", (event) => {
     event.preventDefault();
     if (!settingsAreEditable()) return;
     const vm = (event.target as Element).closest<HTMLFormElement>("[data-repository-vm]");
@@ -294,7 +311,7 @@ export function mountRepositorySettings(engine: string | null): void {
     }
   };
   void run(async () => {
-    if (!mountedAsAdmin) {
+    if (!settingsAreEditable()) {
       await loadVm();
       return;
     }

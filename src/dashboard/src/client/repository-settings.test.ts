@@ -258,12 +258,28 @@ test("members see VM values without requesting admin settings or rendering edit 
   expect(window.document.querySelector('[role="alert"]')).toBeNull();
 });
 
-test("stale admin controls cannot submit after the session loses admin access", async () => {
+test("the mounted page reloads both modes when the role changes", async () => {
   await mount("repositories");
+  const root = window.document.querySelector("#repositories-settings")!;
+  expect(root.querySelector("[data-repository-vm]")).not.toBeNull();
+
+  calls.length = 0;
   setSettingsAdmin(false);
+  await settleReactWork();
+  expect(window.document.querySelector("#repositories-settings")).toBe(root);
+  expect(root.querySelector("form")).toBeNull();
+  expect(root.textContent).toContain("VM cap: 4 vCPU / 8 GB");
+  expect(root.textContent).not.toContain("Billing service");
+  expect(calls.map(({ method, path }) => [method, path])).toEqual([
+    ["GET", "/api/settings/repository-vm"],
+  ]);
+
+  setSettingsAdmin(true);
+  await settleReactWork();
+  expect(root.querySelector("[data-repository-vm]")).not.toBeNull();
+  expect(root.textContent).toContain("Billing service");
+  calls.length = 0;
   submit("access");
-  window.document
-    .querySelector("[data-repository-vm]")!
-    .dispatchEvent(new window.SubmitEvent("submit", { bubbles: true, cancelable: true }));
-  expect(calls.every(({ method }) => method === "GET")).toBe(true);
+  await settleReactWork();
+  expect(calls.filter(({ method }) => method === "PUT")).toHaveLength(1);
 });
