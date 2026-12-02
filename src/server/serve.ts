@@ -79,6 +79,8 @@ import {
   type RepositoryVmSettingsOptions,
   handleBriefSettingsRequest,
   FINDING_SETTINGS_PATH,
+  AGENT_UPDATE_SETTINGS_PATH,
+  handleAgentUpdateSettingsRequest,
   HOOK_SETTINGS_PATH,
   SKILL_SETTINGS_PATH,
   handleAgentSettingsRequest,
@@ -799,6 +801,23 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const store = secrets.store;
     return (await handleSkillSettingsRequest(request, {
       ...secrets.skillSettings,
+      store,
+      csrfToken,
+      ...(principal === undefined ? {} : { role: principal.role }),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    }))!;
+  }
+  if (path === AGENT_UPDATE_SETTINGS_PATH && secrets.store) {
+    const store = secrets.store;
+    return (await handleAgentUpdateSettingsRequest(request, {
       store,
       csrfToken,
       ...(principal === undefined ? {} : { role: principal.role }),

@@ -1,3 +1,9 @@
+export {
+  AGENT_UPDATE_SETTINGS_PATH,
+  handleAgentUpdateSettingsRequest,
+  readAgentUpdateSettings,
+} from "./agent-updates";
+export type { AgentUpdateSettings } from "./agent-updates";
 export { handleAgentSettingsRequest, json, localRequest, readJson, sameToken } from "./handler";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
