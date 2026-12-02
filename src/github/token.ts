@@ -1,4 +1,5 @@
 import { isTransient } from "../core";
+import { defaultRecorder, type MetricsRecorder } from "../metrics";
 import type { GitHubApp, InstallationToken, MintTokenInput } from "./app";
 import { rememberInstallationToken } from "./call-metrics";
 import { signAppJwt } from "./jwt";
@@ -57,6 +58,7 @@ export async function mintInstallationToken(input: {
   repo: string;
   access?: TokenAccess;
   now?: Date;
+  metrics?: MetricsRecorder;
 }): Promise<MintedToken> {
   if (!/^\d+$/.test(input.installationId)) {
     throw new GitHubTokenError("installation id must be numeric");
@@ -92,6 +94,10 @@ export async function mintInstallationToken(input: {
     }
     if (response.status !== 201) grantedOptional.delete(input.installationId);
   }
+  if (response.status === 404)
+    (input.metrics ?? defaultRecorder).incrementCounter("github.installation_missing", {
+      installation: input.installationId,
+    });
   if (response.status !== 201) throw mintFailure(response);
   const minted = assertScopedToken(response.body, input.owner, input.repo, now, input.access);
   rememberInstallationToken(minted.token, input.installationId, minted.expiresAt.getTime());

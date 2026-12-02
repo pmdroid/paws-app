@@ -48,6 +48,55 @@ function requests(db: Db, route: string, status_class: string, counts: number[])
   );
 }
 
+test("installation token 404s raise one critical alert per installation until the window expires", async () => {
+  const db = await store();
+  const rows = [
+    { installation: "101", age: 2, count: 3 },
+    { installation: "101", age: 8, count: 2 },
+    { installation: "202", age: 4, count: 1 },
+    { installation: "101", age: 11, count: 10 },
+    { installation: "303", age: 12, count: 1 },
+  ];
+  await db.run((q) =>
+    insertMetricMinutesSteps(
+      q,
+      rows.map(({ installation, age, count }) => ({
+        minute: NOW - age * MINUTE,
+        name: "github.installation_missing",
+        labels: { installation },
+        count,
+        sum: count,
+        max: 1,
+        buckets: null,
+        gauge: null,
+      })),
+    ),
+  );
+  const missing = async (now: number) =>
+    (await readAlerts(db, now)).filter(({ id }) => id.startsWith("github_installation_missing:"));
+  const detail =
+    "Every GitHub call for this workspace fails with 404. Reinstall the GitHub App or reconnect it under Workspace › Integrations › GitHub.";
+  expect(await missing(NOW)).toEqual([
+    {
+      id: "github_installation_missing:202",
+      severity: "critical",
+      title: "The GitHub App installation 202 no longer exists",
+      detail,
+      since: NOW - 4 * MINUTE,
+      count: 1,
+    },
+    {
+      id: "github_installation_missing:101",
+      severity: "critical",
+      title: "The GitHub App installation 101 no longer exists",
+      detail,
+      since: NOW - 8 * MINUTE,
+      count: 5,
+    },
+  ]);
+  expect(await missing(NOW + 8 * MINUTE + 1)).toEqual([]);
+});
+
 function failedJob(db: Db, itemId: string, attempts: number, lastError: string) {
   return seed(db, (q) =>
     q.orm.insert(q.t.job).values({
