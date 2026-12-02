@@ -133,27 +133,30 @@ test("an admin sets and clears a cap and a pin", async () => {
   );
 });
 
-test("a member can read team repositories and cannot write their VM settings", async () => {
-  await call("PUT", { repository: "acme/api", maxCpus: 8, pinnedCpus: 6, pinnedMemoryGb: 12 });
-  audits.length = 0;
-  const response = await call("GET", undefined, "member");
-  expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({
-    repositories: [
-      expect.objectContaining({
-        repository: "acme/api",
-        maxCpus: 8,
-        pinnedCpus: 6,
-        pinnedMemoryGb: 12,
-        request: { resources: { cpus: 8, memory_gb: 16 }, packages: ["libxml2"] },
-      }),
-    ],
-    sizes: [],
-  });
-  for (const method of ["PUT", "DELETE"])
-    expect((await call(method, { repository: "acme/api", maxCpus: 4 }, "member")).status).toBe(403);
-  expect(audits).toEqual([]);
-});
+test.each(["member", "observer"])(
+  "%s can read team repositories and cannot write their VM settings",
+  async (role) => {
+    await call("PUT", { repository: "acme/api", maxCpus: 8, pinnedCpus: 6, pinnedMemoryGb: 12 });
+    audits.length = 0;
+    const response = await call("GET", undefined, role);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      repositories: [
+        expect.objectContaining({
+          repository: "acme/api",
+          maxCpus: 8,
+          pinnedCpus: 6,
+          pinnedMemoryGb: 12,
+          request: { resources: { cpus: 8, memory_gb: 16 }, packages: ["libxml2"] },
+        }),
+      ],
+      sizes: [],
+    });
+    for (const method of ["PUT", "DELETE"])
+      expect((await call(method, { repository: "acme/api", maxCpus: 4 }, role)).status).toBe(403);
+    expect(audits).toEqual([]);
+  },
+);
 
 test("an invalid pin or cap is refused", async () => {
   await call("PUT", { repository: "acme/api", maxCpus: 4, maxMemoryGb: 8 });

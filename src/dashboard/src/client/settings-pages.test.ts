@@ -123,11 +123,12 @@ test("every Settings and Workspace page shows its title and description with no 
   }
 });
 
-test("a member opening a workspace page gets Your account", () => {
+test("a member can open Repositories and lands on Your account for admin pages", () => {
   setSettingsAdmin(false);
+  expect(renderSettingsPage("repositories")).toContain('id="repositories-settings"');
   const account = USER_SETTINGS_PAGES.find((entry) => entry.id === "account")!;
   for (const page of WORKSPACE_PAGES.filter(
-    (entry) => !["issue-vms", "splits"].includes(entry.id),
+    (entry) => !["repositories", "issue-vms", "splits"].includes(entry.id),
   )) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);

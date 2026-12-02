@@ -53,7 +53,7 @@ export async function handleRepositoryVmSettingsRequest(
       403,
     );
   const admin = options.role === undefined || isWorkspaceAdmin(options.role);
-  if (!admin && (request.method !== "GET" || options.role !== "member"))
+  if (!admin && request.method !== "GET")
     return json({ error: "Only workspace admins can change repository VM settings." }, 403);
   try {
     if (request.method === "GET") return json(await listing(options, admin));

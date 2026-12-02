@@ -257,3 +257,13 @@ test("members see VM values without requesting admin settings or rendering edit 
   expect(window.document.querySelector("#repositories-settings form")).toBeNull();
   expect(window.document.querySelector('[role="alert"]')).toBeNull();
 });
+
+test("stale admin controls cannot submit after the session loses admin access", async () => {
+  await mount("repositories");
+  setSettingsAdmin(false);
+  submit("access");
+  window.document
+    .querySelector("[data-repository-vm]")!
+    .dispatchEvent(new window.SubmitEvent("submit", { bubbles: true, cancelable: true }));
+  expect(calls.every(({ method }) => method === "GET")).toBe(true);
+});

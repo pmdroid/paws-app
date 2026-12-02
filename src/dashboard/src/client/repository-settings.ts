@@ -36,7 +36,7 @@ export function mountRepositorySettings(engine: string | null): void {
   let descriptions: Description[] | null = null;
   let descriptionsError = "";
   let describing = false;
-  const editable = settingsAreEditable();
+  const mountedAsAdmin = settingsAreEditable();
   let vmSettings: VmSettings | null = null;
   let vmError = "";
   const vmDrafts = new Map<string, VmDraft>();
@@ -63,6 +63,7 @@ export function mountRepositorySettings(engine: string | null): void {
     return data;
   };
   const describe = (entry: Description, i: number) => {
+    const editable = settingsAreEditable();
     const label = entry.source ? `<p class="sub">${SOURCES[entry.source]}</p>` : "";
     const current = entry.text ? `<p>${esc(entry.text)}</p>` : "";
     const name = `<h3>${esc(entry.repository)}</h3>`;
@@ -91,7 +92,8 @@ export function mountRepositorySettings(engine: string | null): void {
     return `<li class="repository-description">${name}<form class="settings-project" data-description="${i}">${label}<div class="settings-field"><label for="description-${i}">Description</label><input id="description-${i}" name="description" data-description-input="${i}" value="${esc(text)}" maxlength="300" ${failure ? `aria-invalid="true" aria-describedby="description-${i}-error"` : ""} ${disabled}><small class="sub" data-description-counter="${i}">${counter(text)}</small>${failure ? `<p class="err" role="alert" id="description-${i}-error">${esc(failure)}</p>` : ""}</div><div class="row"><button class="btn primary" type="submit" ${disabled}>Save description</button><button class="btn" type="button" data-description-cancel="${i}" ${disabled}>Cancel</button>${entry.source && entry.source !== "paws" ? `<button class="btn" type="button" data-description-clear="${i}" ${disabled}>Let Paws write it</button>` : ""}</div></form>${vm}</li>`;
   };
   const paint = () => {
-    if (!root.isConnected) return;
+    const editable = settingsAreEditable();
+    if (!root.isConnected || editable !== mountedAsAdmin) return;
     const controls = `<section class="settings-section"><div class="settings-label"><h2>GitHub access</h2></div><div class="col">${[
       ["agentRead", "Agents may read the repository"],
       ["mirrors", "Use local mirrors"],
@@ -144,7 +146,7 @@ export function mountRepositorySettings(engine: string | null): void {
   });
   const saveVm = async (form: HTMLFormElement) => {
     const entry = vmSettings?.repositories[Number(form.dataset.repositoryVm)];
-    if (!entry || !editable || savingVm.has(entry.repository)) return;
+    if (!entry || !settingsAreEditable() || savingVm.has(entry.repository)) return;
     const { repository } = entry;
     const values = vmForm(form);
     vmDrafts.set(repository, values);
@@ -177,7 +179,7 @@ export function mountRepositorySettings(engine: string | null): void {
   };
   const changeDescription = async (index: number, text?: string) => {
     const entry = descriptions?.[index];
-    if (!entry || describing) return;
+    if (!entry || !settingsAreEditable() || describing) return;
     const { repository } = entry;
     if (text !== undefined && (!text.trim() || text.length > 300)) {
       rowErrors.set(repository, "A repository description must be 1 to 300 characters.");
@@ -241,6 +243,7 @@ export function mountRepositorySettings(engine: string | null): void {
   });
   root.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (!settingsAreEditable()) return;
     const vm = (event.target as Element).closest<HTMLFormElement>("[data-repository-vm]");
     if (vm) {
       void saveVm(vm);
@@ -291,7 +294,7 @@ export function mountRepositorySettings(engine: string | null): void {
     }
   };
   void run(async () => {
-    if (!editable) {
+    if (!mountedAsAdmin) {
       await loadVm();
       return;
     }
