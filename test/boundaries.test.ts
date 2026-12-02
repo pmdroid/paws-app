@@ -77,6 +77,7 @@ const MODULES = [
   "runtimes",
   "runner-mise",
   "agent-catalog",
+  "agent-updates",
   "provisioning",
   "member-vm",
   "issue-vm",

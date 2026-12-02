@@ -37,7 +37,7 @@ export function createAgentUpdates({
 
       await catalog.refreshIfDue(signal);
       signal?.throwIfAborted();
-      const { count, daily } = await store.transaction(function* (q) {
+      const result = await store.transaction(function* (q) {
         const daily =
           dailyDue &&
           (yield* advanceSettingSteps(q, LAST_DAILY, date.toISOString().slice(0, 10), at));
@@ -61,9 +61,9 @@ export function createAgentUpdates({
         return { count, daily };
       });
 
-      if (count)
+      if (result.count)
         journal(
-          `agent updates: requested ${count} coding agent update${count === 1 ? "" : "s"} (${daily ? "daily" : "new runners"})`,
+          `agent updates: requested ${result.count} coding agent update${result.count === 1 ? "" : "s"} (${result.daily ? "daily" : "new runners"})`,
         );
     },
   };
