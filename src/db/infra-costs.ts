@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import type { Q } from "./db";
 import type { infraCost } from "./schema-pg";
 
@@ -50,16 +50,14 @@ export function* setRunnerPriceSteps(
   return true;
 }
 
-export function* beginInfraCostDaySteps(q: Q, day: string, missingOnly: boolean) {
+export function* lockInfraCostDaySteps(q: Q, day: string) {
   const { infraCostDay } = q.t;
-  const insert = q.orm.insert(infraCostDay).values({ day });
-  const marked = yield* q.one(
-    (missingOnly
-      ? insert.onConflictDoNothing()
-      : insert.onConflictDoUpdate({ target: infraCostDay.day, set: { day } })
-    ).returning({ day: infraCostDay.day }),
+  yield* q.exec(
+    q.orm
+      .insert(infraCostDay)
+      .values({ day })
+      .onConflictDoUpdate({ target: infraCostDay.day, set: { day } }),
   );
-  return marked !== undefined;
 }
 
 export function* pricedRunnersSteps(q: Q) {
@@ -106,11 +104,7 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
       .innerJoin(workItem, eq(workItem.id, usage.itemId))
       .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
       .where(
-        and(
-          inArray(usage.runnerId, runnerIds),
-          lt(usage.startedAt, to),
-          or(isNull(usage.endedAt), gt(usage.endedAt, from)),
-        ),
+        and(inArray(usage.runnerId, runnerIds), lt(usage.startedAt, to), gt(usage.endedAt, from)),
       ),
   );
   const vms = yield* q.all(
@@ -132,7 +126,7 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
       .innerJoin(workItem, eq(workItem.id, vm.itemId))
       .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
       .leftJoin(issueVmSpend, eq(issueVmSpend.workspaceId, vm.workspaceId))
-      .where(and(lt(awake.startedAt, to), or(isNull(awake.endedAt), gt(awake.endedAt, from))))
+      .where(and(lt(awake.startedAt, to), gt(awake.endedAt, from)))
       .orderBy(awake.id),
   );
   return { executions, vms };

@@ -36,7 +36,7 @@ export async function registerInfraCosts(
     }
     const today = midnight(at);
     for (let offset = LOOKBACK_DAYS; offset >= 1; offset--) {
-      await writeInfraCostDay(store, today - offset * DAY_MS, true);
+      await writeInfraCostDay(store, today - offset * DAY_MS);
     }
   });
   const at = now();

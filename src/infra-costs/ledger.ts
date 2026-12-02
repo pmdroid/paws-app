@@ -1,6 +1,6 @@
 import {
-  beginInfraCostDaySteps,
   infraUsageSteps,
+  lockInfraCostDaySteps,
   pricedRunnersSteps,
   replaceInfraCostsSteps,
   type Db,
@@ -22,15 +22,18 @@ function attribution(item: Attribution): Attribution {
 
 function duration(interval: { startedAt: number; endedAt: number | null }, from: number) {
   const to = from + DAY_MS;
-  return Math.max(0, Math.min(interval.endedAt ?? to, to) - Math.max(interval.startedAt, from));
+  return Math.max(
+    0,
+    Math.min(interval.endedAt ?? interval.startedAt, to) - Math.max(interval.startedAt, from),
+  );
 }
 
 const seconds = (ms: number) => BigInt(Math.round(ms / 1000));
 
-export async function writeInfraCostDay(store: Db, from: number, missingOnly = false) {
+export async function writeInfraCostDay(store: Db, from: number) {
   const day = new Date(from).toISOString().slice(0, 10);
   await store.transaction(function* (q) {
-    if (!(yield* beginInfraCostDaySteps(q, day, missingOnly))) return;
+    yield* lockInfraCostDaySteps(q, day);
     const runners = yield* pricedRunnersSteps(q);
     const { executions, vms } = yield* infraUsageSteps(
       q,
@@ -63,7 +66,7 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
     for (const interval of vms) {
       const ms = duration(interval, from);
       if (ms === 0) continue;
-      addRunnerUsage(interval.hostRunnerId, interval, ms);
+      if (interval.provider === "host") addRunnerUsage(interval.hostRunnerId, interval, ms);
       if (interval.provider !== "boat" && interval.provider !== "instabox") continue;
       const fallback =
         interval.provider === "boat" ? interval.boatHourlyUsd : interval.instaboxHourlyUsd;
@@ -98,7 +101,7 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
     for (const { runnerId, monthlyMicros, capacity } of runners) {
       const items = [...runnerUsage.get(runnerId)!.values()];
       const totalMs = items.reduce((sum, item) => sum + item.ms, 0);
-      const capacityMs = (capacity ?? 0) * DAY_MS;
+      const capacityMs = (capacity ?? 1) * DAY_MS;
       const divisor = BigInt(Math.max(capacityMs, totalMs));
       const dailyMicros = (monthlyMicros * 12n + 182n) / 365n;
       const source = { day, kind: "runner", sourceId: runnerId } as const;

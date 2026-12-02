@@ -20,7 +20,7 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
       workspaceId: "workspace",
       now: Date.now(),
     });
-    function request(input?: { runnerId: string; monthlyUsd: number | null }, member = false) {
+    function request(input?: unknown, member = false) {
       return fetch(origin + RUNNER_PRICES_PATH, {
         method: input ? "PUT" : "GET",
         headers: {
@@ -29,7 +29,7 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
           "content-type": "application/json",
           origin,
         },
-        ...(input ? { body: JSON.stringify(input) } : {}),
+        ...(input ? { body: typeof input === "string" ? input : JSON.stringify(input) } : {}),
       });
     }
     const runner = (id: string) => ({
@@ -82,6 +82,7 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
           .values([
             usage("a", "priced", "PAS-1", YESTERDAY, 12),
             usage("b", "priced", "PAS-2", YESTERDAY, 6),
+            { ...usage("open", "priced", "PAS-1", YESTERDAY - DAY, 0), endedAt: null },
             usage("unpriced", "unpriced", "PAS-1", YESTERDAY, 12),
           ]),
       (q) =>
@@ -96,25 +97,20 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
           stateAt: YESTERDAY,
         }),
       (q) =>
-        q.orm.insert(q.t.issueVmAwake).values({
-          id: "awake",
-          issueVmId: "vm",
-          startedAt: YESTERDAY - HOUR,
-          endedAt: YESTERDAY + 2 * HOUR,
-          hourlyUsd: 0.5,
-        }),
+        q.orm.insert(q.t.issueVmAwake).values([
+          {
+            id: "awake",
+            issueVmId: "vm",
+            startedAt: YESTERDAY - HOUR,
+            endedAt: YESTERDAY + 2 * HOUR,
+            hourlyUsd: 0.5,
+          },
+          { id: "open", issueVmId: "vm", startedAt: YESTERDAY + 2 * HOUR, hourlyUsd: 0.5 },
+        ]),
     );
     expect((await request(undefined, true)).status).toBe(403);
-    expect((await request({ runnerId: "priced", monthlyUsd: 365 }, true)).status).toBe(403);
+    expect((await request("{", true)).status).toBe(403);
     expect((await request({ runnerId: "priced", monthlyUsd: 12.345 })).status).toBe(400);
-    expect((await request({ runnerId: "priced", monthlyUsd: 365 })).status).toBe(200);
-    expect(await (await request()).json()).toEqual({
-      runners: [
-        { runnerId: "priced", name: "priced", monthlyUsd: 365 },
-        { runnerId: "unpriced", name: "unpriced", monthlyUsd: null },
-      ],
-    });
-
     let tick: JobHandler | undefined;
     let now = TODAY;
     await registerInfraCosts(
@@ -142,6 +138,16 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
         .select()
         .from(infraCost)
         .orderBy(infraCost.day, infraCost.kind, infraCost.sourceId, infraCost.itemId);
+    await tick!(startup, context);
+    expect((await ledger()).map((row) => row.kind)).toEqual(["issue_vm", "issue_vm"]);
+    expect((await request({ runnerId: "priced", monthlyUsd: 365 })).status).toBe(200);
+    expect(await (await request()).json()).toEqual({
+      runners: [
+        { runnerId: "priced", name: "priced", monthlyUsd: 365 },
+        { runnerId: "unpriced", name: "unpriced", monthlyUsd: null },
+      ],
+    });
+
     await tick!(startup, context);
     const first = await ledger();
     expect(await db.run((q) => q.all(q.orm.select().from(q.t.infraCostDay)))).toHaveLength(35);
@@ -175,6 +181,16 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
     now = daily.runAt;
     await tick!(daily, context);
     expect(await ledger()).toEqual(first);
+    await seed(db, (q) => q.orm.delete(q.t.runnerCapacity));
+    await tick!(daily, context);
+    expect(
+      (await ledger()).find(
+        (row) => row.day === "2026-12-01" && row.itemId === "PAS-1" && row.kind === "runner",
+      )?.amountMicros,
+    ).toBe(6_000_000n);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.runnerCapacity).values({ runnerId: "priced", capacity: 2 }),
+    );
     expect((await listJobs(db)).some((job) => job.runAt === daily.runAt + DAY)).toBe(true);
     await seed(db, (q) =>
       q.orm
@@ -205,7 +221,13 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
     await tick!(daily, context);
     const hosted = (await ledger()).filter((row) => row.day === "2026-12-01");
     expect(hosted[0]?.amountMicros).toBe(1_500_000n);
-    expect(hosted[1]).toMatchObject({ seconds: 136800n, ownerUserId: "admin" });
+    expect(hosted[1]).toMatchObject({ seconds: 129600n, ownerUserId: "admin" });
+    await seed(db, (q) => q.orm.update(q.t.issueVm).set({ provider: "host" }));
+    await tick!(daily, context);
+    expect(
+      (await ledger()).find((row) => row.day === "2026-12-01" && row.itemId === "PAS-1"),
+    ).toMatchObject({ kind: "runner", seconds: 136800n });
+    await seed(db, (q) => q.orm.update(q.t.issueVm).set({ provider: "boat" }));
 
     expect((await request({ runnerId: "priced", monthlyUsd: null })).status).toBe(200);
     await tick!(daily, context);
