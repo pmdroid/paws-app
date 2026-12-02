@@ -57,7 +57,7 @@ function reviewBlock(itemId: string, review: StatusReview, view: CloseoutView): 
       }</div>`
     : "";
   const at: FindingAt = { itemId, reviewId: review.id, filing: view.filing ?? {} };
-  return `<div class="review-block"><h3 class="mono">${esc(review.id)}</h3>${roundBlock(latest, review.rounds.length, null, at)}${toggle}</div>`;
+  return `<div class="review-block">${roundBlock(latest, review.rounds.length, null, at)}${toggle}</div>`;
 }
 
 /** Which item and review a finding belongs to, and the File an issue clicks on the page. */
@@ -76,7 +76,7 @@ function roundBlock(
   ].filter((fact) => fact !== null);
   const title = heading
     ? `<${heading} class="review-round-title">${esc(facts.join(" · "))}</${heading}>`
-    : `<p class="muted">${esc(facts.join(" · "))}</p>`;
+    : `<p class="review-round-meta"><code>${esc(at.reviewId)}</code> · ${esc(facts.join(" · "))}</p>`;
   const findings = [
     ...round.findings.map((finding) => findingItem(finding, number, round.failOn, false, at)),
     ...round.fixed.map((finding) => findingItem(finding, number, round.failOn, true, at)),
@@ -97,7 +97,7 @@ function findingItem(
   const marks = [
     fixed ? `<span class="pill ok">Fixed since round ${round - 1}</span>` : "",
     finding.blocking
-      ? `<span class="pill bad">Blocked${failOn ? `: meets failOn ${esc(failOn)}` : ""}</span>`
+      ? `<span class="pill bad">Blocked${failOn ? ` · threshold ${esc(failOn)}` : ""}</span>`
       : "",
     finding.preExisting && !fixed ? `<span class="pill">Pre-existing, does not block</span>` : "",
     finding.since === "open"
@@ -119,7 +119,7 @@ function findingItem(
         ? "pre-existing"
         : "open";
   const file = state === "pre-existing" ? fileIssue(finding, at) : "";
-  return `<li class="review-finding finding-${state}"><div class="row wrap"><span class="pill ${severity}">${esc(finding.severity)}</span><code class="review-location">${esc(finding.location)}</code>${marks}</div><p class="review-explanation">${esc(finding.explanation)}</p><p class="review-evidence"><strong>Evidence:</strong> ${esc(finding.evidence)}</p>${file}</li>`;
+  return `<li class="review-finding finding-${state}"><div class="row wrap"><span class="mono review-severity ${severity}">${esc(finding.severity)}</span><code class="review-location">${esc(finding.location)}</code>${marks}</div><p class="review-explanation">${esc(finding.explanation)}</p><p class="review-evidence"><strong>Evidence:</strong> ${esc(finding.evidence)}</p>${file}</li>`;
 }
 
 /**

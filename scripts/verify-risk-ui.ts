@@ -94,6 +94,7 @@ try {
 
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-101`);
       const card = page.locator("#risk-tier");
+      await page.getByRole("button", { name: "Risk: high" }).click();
       await expect(card.getByRole("heading", { name: "Risk" })).toBeVisible();
       await expect(card).toContainText("High");
       await expect(card).toContainText("changes 2 high-risk paths");
@@ -104,6 +105,7 @@ try {
       await card.screenshot({ path: join(directory, `risk-high-${scheme}-${width}.png`) });
 
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-102`);
+      await page.getByRole("button", { name: "Risk: normal" }).click();
       await expect(card).toContainText("Normal");
       await expect(card).toContainText("Security review skipped: no high-risk path.");
       await fits(page);

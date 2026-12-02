@@ -108,10 +108,7 @@ try {
           "solid",
         );
       await expect(page.getByText(/Main moved under this pull request/)).toBeVisible();
-      await expect(page.getByRole("button", { name: /View verification details/ })).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
+      await expect(page.locator("#issue-closeout [data-closeout-summary]")).toBeVisible();
       await expect(page.getByRole("button", { name: /Every event/ })).toHaveAttribute(
         "aria-expanded",
         "false",
@@ -131,9 +128,7 @@ try {
         const stepper = page.getByRole("list", { name: "Issue progress" });
         await expect(stepper.locator('[aria-current="step"]')).toHaveClass(/needs/);
         await expect(page.locator("#journey-now")).toHaveText("Closeout exhausted");
-        const rules = page.getByRole("button", { name: /View verification details/ });
-        if ((await rules.getAttribute("aria-expanded")) === "false") await rules.click();
-        await expect(rules).toHaveAttribute("aria-expanded", "true");
+        await expect(page.locator(".issue-blocking")).toContainText("Closeout needs a decision");
       }
       await page.screenshot({
         path: join(directory, `${prefix}-needs-you-${width}.png`),

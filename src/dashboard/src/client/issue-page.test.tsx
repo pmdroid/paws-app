@@ -383,7 +383,7 @@ describe("issue page", () => {
     );
     const results = open.slice(
       open.indexOf('aria-label="Results"'),
-      open.indexOf('id="issue-closeout"'),
+      open.indexOf('class="issue-line-section history-section"'),
     );
     expect(results).toContain('id="results-pull">Pull request</h2>');
     expect(results).toContain('href="https://github.com/acme/platform/pull/479"');
@@ -418,4 +418,22 @@ describe("issue page", () => {
     expect(plainTask("Task: PAS-367-01M5NDWPQZ0JQ91E1MFMVEY6EP")).toBe("Task: PAS-367");
     expect(plainTask("PAS-367 and PAS-3670")).toBe("PAS-367 and PAS-3670");
   });
+});
+
+test("Closeout renders a single summary, passing check chips and the pull request link", () => {
+  const html = render({
+    phase: "ready",
+    error: null,
+    engineUrl: null,
+    ...pageData(fullStatusFixture(), { view: "issues", id: "ENG-101" }),
+  }).content;
+  const rendered = renderToStaticMarkup(createElement(Fragment, null, themedMarkup(html)));
+  const section = rendered.slice(
+    rendered.indexOf('id="issue-closeout"'),
+    rendered.indexOf('aria-label="Results"'),
+  );
+  expect(section.match(/data-closeout-summary/g)).toHaveLength(1);
+  expect(section).toMatch(/data-check="typecheck" aria-expanded="false"/);
+  expect(section).toContain(">PR #479</a>");
+  expect(section).not.toContain('class="closeout-result');
 });

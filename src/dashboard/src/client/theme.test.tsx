@@ -12,7 +12,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { themedMarkup } from "./theme";
 import { statePill } from "./format";
 import { render } from "./render";
-import { checkListKey } from "./closeout";
 import { linearConnectionMarkup } from "./workspace";
 import { runnerDetailMarkup, type Runner } from "./runners";
 
@@ -113,17 +112,9 @@ test("overview keeps shared groups, glyphs and selected rows after markup render
 });
 
 test("run checks, transcripts, and stop controls keep their columns aligned", () => {
-  const closeout = openedView();
-  closeout.open[`section\n${checkListKey("ENG-101", 1)}`] = true;
-  const html = markup(ready("issues", "ENG-101", closeout).content);
-  const checks = classNames(html, "chk").filter((value) => !value.includes("section-toggle"));
-  expect(checks.length).toBeGreaterThan(1);
-  for (const value of checks) {
-    expect(value).toContain("focus-visible:outline-2");
-    expect(html).toContain("check-command");
-    expect(html).toContain("check-meta");
-    expect(value).not.toContain("flex-wrap");
-  }
+  const html = markup(ready("issues", "ENG-101", openedView()).content);
+  expect(classNames(html, "closeout-chip").length).toBeGreaterThan(1);
+  expect(html).toContain('data-action="toggle-check"');
   const lines = classNames(html, "ln");
   expect(lines.length).toBeGreaterThan(0);
   for (const value of lines) {
