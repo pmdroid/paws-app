@@ -263,26 +263,30 @@ export function mountRepositorySettings(engine: string | null): void {
     busy = false;
     paint();
   }
-  if (canReadVm) {
-    void request<VmSettings>(VM_SETTINGS_PATH)
-      .then((data) => {
-        vmSettings = data;
-      })
-      .catch((e) => {
-        vmError = e instanceof Error ? e.message : "Could not load VM settings.";
-      })
-      .then(paint);
-  }
-  void request<{ repositories: Description[] }>(DESCRIPTIONS_PATH)
-    .then((data) => {
-      descriptions = data.repositories;
-    })
-    .catch((e) => {
+  const loadVm = async () => {
+    if (!canReadVm) return;
+    try {
+      vmSettings = await request<VmSettings>(VM_SETTINGS_PATH);
+    } catch (e) {
+      vmError = e instanceof Error ? e.message : "Could not load VM settings.";
+    }
+  };
+  const loadDescriptions = async () => {
+    try {
+      descriptions = (await request<{ repositories: Description[] }>(DESCRIPTIONS_PATH))
+        .repositories;
+    } catch (e) {
       descriptionsError = e instanceof Error ? e.message : "Could not load descriptions.";
-    })
-    .then(paint);
+    }
+  };
   void run(async () => {
-    access = await request<Access>("/api/settings/github-access");
+    const [githubAccess] = await Promise.allSettled([
+      request<Access>("/api/settings/github-access"),
+      loadDescriptions(),
+      loadVm(),
+    ]);
+    if (githubAccess.status === "rejected") throw githubAccess.reason;
+    access = githubAccess.value;
     loaded = true;
   });
 }
