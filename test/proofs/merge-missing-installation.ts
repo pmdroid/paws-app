@@ -81,15 +81,16 @@ export default {
           job,
         );
         if (!job) return;
-        if (attempt === 3) {
-          missing = false;
-          proof.expect("publication is recorded", await proof.ageCandidate());
-        }
+        if (attempt === 3) missing = false;
         refusedAt = 0;
         await proof.store.run((q) =>
           q.exec(q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, job.id))),
         );
       }
+      proof.expect(
+        "age the Paws publication record",
+        await proof.waitFor("publication is recorded", () => proof.ageCandidate()),
+      );
       const merged = await proof.waitFor(
         "the item merges",
         async () => (await proof.itemState()) === "merged",
