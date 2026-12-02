@@ -62,7 +62,7 @@ describe("classifyRisk", () => {
 });
 
 describe("classifyRiskByList", () => {
-  test.each([".agents/closeout.yaml", ".paws/high-risk-paths"])(
+  test.each([".agents/closeout.yaml", ".paws/high-risk-paths", ".rulecheck/rules/a.rule.ts"])(
     "%s is high-risk with empty lists",
     (path) => {
       expect(classifyRiskByList([path], { settings: [], file: [] })).toMatchObject({
@@ -74,7 +74,7 @@ describe("classifyRiskByList", () => {
   );
 
   test("an ordinary path is normal with empty lists", () => {
-    expect(classifyRiskByList(["src/app.ts"], { settings: [], file: [] })).toEqual({
+    expect(classifyRiskByList(["src/x.ts"], { settings: [], file: [] })).toEqual({
       tier: "normal",
       paths: [],
       matches: [],
