@@ -620,6 +620,16 @@ export async function failJob(
   return store.run((q) => failJobSteps(q, job, error, options));
 }
 
+export function* recordReviewerFaultSteps(
+  q: Q,
+  job: Job,
+  failure: { agent: string; model: string; message: string },
+) {
+  yield* updateLeasedSteps(q, job, {
+    payload: drizzleSql`${q.t.job.payload} || ${jsonFromText(JSON.stringify({ reviewerFailure: failure }))}`,
+  });
+}
+
 export function* isJobCurrentSteps(q: Q, job: Job) {
   const current = yield* getJobSteps(q, job.id);
   return (

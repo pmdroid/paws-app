@@ -16,6 +16,7 @@ import {
   PREPARATION_FAILED,
   RESTART_IMPLEMENTATION,
   RETRY_CLOSEOUT,
+  RETRY_REVIEW,
   recoveryQuestion,
   rewrittenOptions,
 } from "./closeout-recovery";
@@ -82,7 +83,8 @@ export async function askCloseoutHelp(
   const linked = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, help.itemId);
     if (!item || item.state === "cancelled") return false;
-    const retry = retryCloseoutOffered(help, input);
+    const review = input.reason === "reviewer_fault";
+    const retry = !review && retryCloseoutOffered(help, input);
     const block = retry ? input.policyBlock : undefined;
     const body = recoveryQuestion(help, input.error);
     const retryNote = `Choose ${RETRY_CLOSEOUT}, or reply retry, to run Closeout again on this head without the agent.`;
@@ -115,21 +117,25 @@ export async function askCloseoutHelp(
             ...(input.version !== undefined ? { version: input.version } : {}),
           },
           "closeout-help",
-          retry
-            ? [body, retryNote, ...(block ? [RETRIES_BY_ITSELF] : [])].join("\n\n")
-            : fresh
-              ? [body, freshNote].join("\n\n")
-              : body,
+          review
+            ? help.summary
+            : retry
+              ? [body, retryNote, ...(block ? [RETRIES_BY_ITSELF] : [])].join("\n\n")
+              : fresh
+                ? [body, freshNote].join("\n\n")
+                : body,
           {
             now: input.now,
             reason: input.reason ?? "closeout_help",
-            ...(rewritten
-              ? { options: rewritten }
-              : retry
-                ? { options: [RETRY_CLOSEOUT] }
-                : fresh
-                  ? { options: [RESTART_IMPLEMENTATION] }
-                  : {}),
+            ...(review
+              ? { options: [RETRY_REVIEW, "Stop"] }
+              : rewritten
+                ? { options: rewritten }
+                : retry
+                  ? { options: [RETRY_CLOSEOUT] }
+                  : fresh
+                    ? { options: [RESTART_IMPLEMENTATION] }
+                    : {}),
           },
         )).question;
     yield* saveCloseoutRecoverySteps(q, { ...help, questionId: question.id });

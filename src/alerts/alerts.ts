@@ -1,5 +1,6 @@
 import {
   alertFactsSteps,
+  reviewerFailuresSteps,
   closeoutTestFailuresSteps,
   closeoutTestPassesSteps,
   failureOccurrencesSteps,
@@ -509,6 +510,7 @@ export async function readAlerts(
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
   const causes = await failureOccurrences(db, now);
+  const reviews = await db.run((q) => reviewerFailuresSteps(q, now - 30 * MINUTE_MS, now));
   const files = new Set(failureGroups(failures, now).map((group) => group.file));
   const passes = await db.run((q) =>
     closeoutTestPassesSteps(
@@ -535,6 +537,14 @@ export async function readAlerts(
     ...startupPauses(paused),
     ...sharedCheckFailures(failures, passes, now, fixes),
     ...sharedFailureCauses(causes, now),
+    ...reviews.map(({ agent, model, message, since, count }): Alert => ({
+      id: `reviewer_failure:${Bun.hash(JSON.stringify([agent, model, message])).toString(16)}`,
+      severity: "warning",
+      title: `Reviews are failing with ${agent} ${model}: ${message}`,
+      detail: "Change the reviewer in Settings › Agents, then retry.",
+      since: since ?? now,
+      count,
+    })),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),
   ].sort((a, b) => b.since - a.since);
 }

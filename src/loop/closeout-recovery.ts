@@ -11,6 +11,7 @@ import type { SavedWorkRewritten } from "../core";
 import { getQuestionSteps, type StoredQuestion } from "../questions";
 
 export const RETRY_CLOSEOUT = "Retry Closeout";
+export const RETRY_REVIEW = "Retry review";
 
 /** Why Closeout cannot run: the candidate's run recorded no agent session model. */
 export const NO_SESSION_MODEL =
@@ -23,6 +24,8 @@ export const POLICY_LOADS_ANSWER = "Answered by Paws: the policy on main loads a
 
 export function retriesCloseout(question: Pick<StoredQuestion, "options" | "answer">): boolean {
   const answer = (question.answer ?? "").trim().toLowerCase();
+  if (question.options.includes(RETRY_REVIEW))
+    return answer === "retry" || answer === RETRY_REVIEW.toLowerCase();
   return (
     question.options.includes(RETRY_CLOSEOUT) &&
     (answer === "retry" ||
