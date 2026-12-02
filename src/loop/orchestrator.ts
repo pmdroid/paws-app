@@ -227,6 +227,7 @@ import {
   type AgentProfiles,
   type MergeSettings,
 } from "../config";
+import { resolveModelFamily, type AgentModelCatalog } from "../runner-models";
 import {
   awaitsVisualReview,
   createCloseoutGate,
@@ -993,6 +994,7 @@ export type OrchestratorOptions = {
    * item out of the slot line and its start timeout. Null when it cannot tell. SQLite only.
    */
   ownerHasRunner?: (q: Q, itemId: string, agent: string, now: number) => Steps<boolean | null>;
+  modelCatalogs?: (q: Q, itemId: string) => Steps<AgentModelCatalog[] | null>;
   itemRunners?: (
     q: Q,
     itemId: string,
@@ -9481,12 +9483,21 @@ export class Orchestrator {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || !config) return null;
     const labels = yield* this.knownProfileLabelsSteps(q, item);
-    return yield* itemRunners(
-      q,
-      itemId,
-      resolveAgentProfiles(config, labels).implementer,
-      this.now(),
-    );
+    const requested = resolveAgentProfiles(config, labels).implementer;
+    const run =
+      requested.model && this.options.modelCatalogs && item.currentRunId
+        ? yield* getRunSteps(q, item.currentRunId)
+        : null;
+    const saved =
+      run && (run.status === "active" || run.status === "ended")
+        ? yield* this.profileSnapshotSteps(q, run.id)
+        : null;
+    const catalogs =
+      requested.model && this.options.modelCatalogs
+        ? yield* this.options.modelCatalogs(q, item.id)
+        : null;
+    const profile = resolveProfileModel(requested, catalogs ?? [], "implementer", saved);
+    return yield* itemRunners(q, itemId, profile, this.now());
   }
 
   private *ownerHasRunnerSteps(
@@ -9750,14 +9761,17 @@ export class Orchestrator {
     const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
     const defaultRoles = previous?.defaultRoles;
     const profileLabels = await this.readProfileLabels(item, previous?.profileLabels, defaultRoles);
-    const profiles = withoutLabelProblems(resolveAgentProfiles(config, profileLabels));
+    const selection = await this.resolveProfileModels(
+      item.id,
+      withoutLabelProblems(resolveAgentProfiles(config, profileLabels)),
+    );
     const run = await this.store.run((q) =>
       insertRunSteps(q, {
         itemId: item.id,
         now: this.now(),
         status: "active",
         kind: "implement",
-        agent: profiles.implementer.agent,
+        agent: selection.profiles.implementer.agent,
         freshSession: true,
         ownerInstance: this.options.instanceId ?? null,
       }),
@@ -9766,15 +9780,15 @@ export class Orchestrator {
     // Implementer label that changes the agent is announced the same way.
     const pending = previous?.settingsSwitch;
     const settingsSwitch =
-      pending && pending.previousAgent !== profiles.implementer.agent
+      pending && pending.previousAgent !== selection.profiles.implementer.agent
         ? pending
         : previous &&
             previous.profileLabels?.implementer !== profileLabels?.implementer &&
-            previous.profiles.implementer.agent !== profiles.implementer.agent
+            previous.profiles.implementer.agent !== selection.profiles.implementer.agent
           ? { id: randomUUID(), previousAgent: previous.profiles.implementer.agent }
           : undefined;
     await this.saveProfileSnapshot(run.id, {
-      profiles,
+      ...selection,
       profileLabels,
       defaultRoles,
       settingsSwitch,
@@ -9849,7 +9863,10 @@ export class Orchestrator {
     }
     const problems = resolved.labelProblems ?? [];
     if (answered || problems.length > 0) {
-      saved.profiles = withoutLabelProblems(resolved);
+      Object.assign(
+        saved,
+        await this.resolveProfileModels(item.id, withoutLabelProblems(resolved), saved),
+      );
       saved.basis = this.agentSettingsKey();
       saved.profilesAt = this.now();
     }
@@ -12422,6 +12439,31 @@ export class Orchestrator {
     return saved.candidate;
   }
 
+  private async resolveProfileModels(
+    itemId: string,
+    requested: AgentProfiles,
+    saved?: ProfileSnapshot,
+  ): Promise<ProfileSelection> {
+    const { modelCatalogs } = this.options;
+    if (!modelCatalogs || !Object.values(requested).some((profile) => profile.model))
+      return { profiles: requested, requestedModels: undefined };
+    const catalogs = (await this.store.run((q) => modelCatalogs(q, itemId))) ?? [];
+    const profiles = { ...requested };
+    const requestedModels: NonNullable<ProfileSelection["requestedModels"]> = {};
+    for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
+      const profile = requested[role];
+      if (!profile) continue;
+      const resolved = resolveProfileModel(profile, catalogs, role, saved);
+      profiles[role] = resolved;
+      if (profile.model !== null && resolved.model !== profile.model)
+        requestedModels[role] = profile.model;
+    }
+    return {
+      profiles,
+      requestedModels: Object.keys(requestedModels).length ? requestedModels : undefined,
+    };
+  }
+
   private readProfileSnapshot(runId: string): Promise<ProfileSnapshot | null> {
     return this.store.run((q) => this.profileSnapshotSteps(q, runId));
   }
@@ -12478,8 +12520,17 @@ export class Orchestrator {
       const saved = await this.readProfileSnapshot(run.id);
       if (!saved) continue;
       if (applies && !applies(saved)) continue;
-      const profiles = withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels));
-      if (Bun.deepEquals(saved.profiles, profiles)) continue;
+      const selection = await this.resolveProfileModels(
+        run.itemId,
+        withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels)),
+        saved,
+      );
+      const { profiles } = selection;
+      if (
+        Bun.deepEquals(saved.profiles, profiles) &&
+        Bun.deepEquals(saved.requestedModels, selection.requestedModels)
+      )
+        continue;
       // Keep the original agent through repeated saves before the next turn.
       const previousAgent = saved.settingsSwitch?.previousAgent ?? saved.profiles.implementer.agent;
       const settingsSwitch =
@@ -12488,7 +12539,7 @@ export class Orchestrator {
           : undefined;
       await this.saveProfileSnapshot(run.id, {
         ...saved,
-        profiles,
+        ...selection,
         settingsSwitch,
         basis,
         profilesAt: now,
@@ -12545,13 +12596,21 @@ export class Orchestrator {
     const saved = await this.readProfileSnapshot(runId);
     if (saved) return saved.profiles;
     const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
+    const run = this.options.modelCatalogs
+      ? await this.store.run((q) => getRunSteps(q, runId))
+      : null;
+    const selection = run ? await this.resolveProfileModels(run.itemId, profiles) : { profiles };
     const now = this.now();
-    const snapshot: ProfileSnapshot = { profiles, basis: this.agentSettingsKey(), profilesAt: now };
+    const snapshot: ProfileSnapshot = {
+      ...selection,
+      basis: this.agentSettingsKey(),
+      profilesAt: now,
+    };
     const kept = await this.store.run(function* (q) {
       yield* insertRunProfileIfMissingSteps(q, runId, snapshot, now);
       return (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
     });
-    return kept?.profiles ?? profiles;
+    return kept?.profiles ?? selection.profiles;
   }
 
   private async saveCandidate(runId: string, candidate: AgentIdentity): Promise<void> {
@@ -13805,8 +13864,29 @@ type ProfileRole = "implementer" | "reviewer";
 type ProfileLabels = Partial<Record<ProfileRole, string>>;
 
 /** What a run saved about its agents, in `run_profile`. */
-type ProfileSnapshot = {
+type ProfileSelection = {
   profiles: AgentProfiles;
+  requestedModels?: Partial<Record<keyof AgentProfiles, string>>;
+};
+
+function resolveProfileModel(
+  profile: AgentProfile,
+  catalogs: readonly AgentModelCatalog[],
+  role: keyof AgentProfiles,
+  snapshot?: ProfileSelection | null,
+): AgentProfile {
+  if (profile.model === null) return profile;
+  const saved = snapshot?.profiles[role];
+  if (
+    saved?.agent === profile.agent &&
+    (snapshot?.requestedModels?.[role] ?? saved.model) === profile.model
+  )
+    return { ...profile, model: saved.model };
+  const ids = catalogs.find(({ agent }) => agent === profile.agent)?.models.map(({ id }) => id);
+  return ids ? { ...profile, model: resolveModelFamily(profile.model, ids) } : profile;
+}
+
+type ProfileSnapshot = ProfileSelection & {
   profileLabels?: ProfileLabels;
   profileQuestion?: string;
   defaultRoles?: ProfileRole[];

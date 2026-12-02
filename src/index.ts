@@ -2199,6 +2199,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
+        modelCatalogs: function* (q, itemId) {
+          if (!runner) return null;
+          const scope = yield* itemOwnerScopeSteps(q, itemId);
+          if (!scope) return null;
+          const principal = { workspaceId: scope.workspaceId, userId: scope.ownerUserId };
+          if (
+            !workspaceMemberUsable(
+              yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId),
+            )
+          )
+            return null;
+          return yield* runner.models.readSteps(q, principal);
+        },
         ...(placeOnRunner
           ? {
               remoteFollowUp: async (itemId: string, body: string) =>
