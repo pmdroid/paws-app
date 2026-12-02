@@ -1,12 +1,26 @@
+import { z } from "zod";
+import { localRequest, sameToken } from "../settings";
 import { listRunnerPricesSteps, setRunnerPriceSteps, type Db } from "../db";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 export const RUNNER_PRICES_PATH = "/api/settings/runner-prices";
 
+const priceInput = z.object({
+  runnerId: z.string().min(1),
+  monthlyUsd: z
+    .number()
+    .min(0)
+    .max(100_000)
+    .refine((usd) => Math.round(usd * 100) / 100 === usd)
+    .nullable(),
+});
+
 export async function handleRunnerPricesRequest(
   request: Request,
   store: Db,
   principal: WorkspacePrincipal,
+  csrfToken: string,
+  trustedOrigin?: string,
 ) {
   if (!isWorkspaceAdmin(principal.role)) {
     return Response.json({ error: "Workspace administration is required." }, { status: 403 });
@@ -22,22 +36,15 @@ export async function handleRunnerPricesRequest(
     });
   }
   if (request.method !== "PUT") return new Response(null, { status: 405 });
-  const body: unknown = await request.json().catch(() => null);
-  if (!body || typeof body !== "object" || !("runnerId" in body) || !("monthlyUsd" in body)) {
-    return Response.json({ error: "Provide runnerId and monthlyUsd." }, { status: 400 });
-  }
-  const { runnerId, monthlyUsd } = body;
   if (
-    typeof runnerId !== "string" ||
-    runnerId.length === 0 ||
-    (monthlyUsd !== null &&
-      (typeof monthlyUsd !== "number" ||
-        monthlyUsd < 0 ||
-        monthlyUsd > 100_000 ||
-        Math.round(monthlyUsd * 100) / 100 !== monthlyUsd))
-  ) {
+    !localRequest(request, trustedOrigin) ||
+    !sameToken(request.headers.get("x-paws-csrf"), csrfToken)
+  )
+    return Response.json({ error: "Request origin or CSRF token is invalid." }, { status: 403 });
+  const parsed = priceInput.safeParse(await request.json().catch(() => null));
+  if (!parsed.success)
     return Response.json({ error: "Invalid runnerId or monthlyUsd." }, { status: 400 });
-  }
+  const { runnerId, monthlyUsd } = parsed.data;
   const saved = await store.transaction((q) =>
     setRunnerPriceSteps(q, {
       workspaceId: principal.workspaceId,

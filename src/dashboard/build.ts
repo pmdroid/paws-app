@@ -49,13 +49,13 @@ const tailwind = Bun.spawn(
   { cwd: join(root, "../.."), stdout: "inherit", stderr: "inherit" },
 );
 if ((await tailwind.exited) !== 0) process.exit(1);
-const css = (await Bun.file(cssPath).text())
-  .replaceAll("../fonts/bricolage.woff2", "./bricolage.woff2")
-  .replaceAll("../fonts/dm-mono.woff2", "./dm-mono.woff2");
+const fonts = ["bricolage.woff2", "dm-mono.woff2", "inter.woff2", "geist-mono.woff2"];
+let css = await Bun.file(cssPath).text();
+for (const font of fonts) css = css.replaceAll(`../fonts/${font}`, `./${font}`);
 await rm(cssPath);
 const cssName = `app-${Bun.hash(css).toString(16)}.css`;
 await Bun.write(join(dist, "assets", cssName), css);
-for (const font of ["bricolage.woff2", "dm-mono.woff2"]) {
+for (const font of [...fonts, "inter-OFL.txt", "geist-mono-OFL.txt"]) {
   await copyFile(join(root, "../../landing/public/fonts", font), join(dist, "assets", font));
 }
 

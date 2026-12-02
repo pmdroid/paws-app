@@ -51,7 +51,7 @@ export function SettingsSubmenu({
   }, []);
 
   return (
-    <div className="mt-1 ml-4 space-y-1 border-l border-border pl-2">
+    <div className="ds-subnav">
       <input
         ref={field}
         type="search"
@@ -66,10 +66,9 @@ export function SettingsSubmenu({
           refocus = !next.startsWith(`/${route.view}`);
           void navigate(next, { replace: true });
         }}
-        className="h-8 w-full rounded-base border border-border bg-background px-2 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-ring"
       />
       {matches?.length === 0 ? (
-        <p role="status" className="px-2 py-1.5 text-[13px] text-muted-foreground">
+        <p role="status" className="px-2 py-1.5 text-muted-foreground">
           No settings match this search.
         </p>
       ) : (
@@ -80,7 +79,6 @@ export function SettingsSubmenu({
                 to={`${routePath(settingsPageRoute(page.id))}${suffix}`}
                 active={shownSettingsPage(route) === page.id}
                 onClick={onNavigate}
-                className="text-[13px]"
               >
                 {page.name}
               </SidebarMenuLink>

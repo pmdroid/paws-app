@@ -44,13 +44,12 @@ let compiled: ValidateFunction | undefined;
 
 /** Validate a reviewer reply against the vendored evidence schema's finding array. */
 export function parseFindings(text: string): ParsedFindings {
+  const trimmed = text.trim();
+  if (!trimmed) return { ok: false, reason: "the reviewer returned no text" };
   const fenced = lastParsed(fenceBodies(text));
   if (fenced.sawJson) return validateParsed(fenced.value);
-  const trimmed = text.trim();
-  if (trimmed.length > 0) {
-    const whole = tryParse(trimmed);
-    if (whole.ok) return validateParsed(whole.value);
-  }
+  const whole = tryParse(trimmed);
+  if (whole.ok) return validateParsed(whole.value);
   const slices = bracketSlices(text);
   for (const slice of slices) {
     const inner = tryParse(slice);

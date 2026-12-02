@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test } from "bun:test";
 import {
   gitHubCommitPatchIds,
   readGitHubCandidateRange,
@@ -175,4 +179,96 @@ test("identical repeated contexts cannot carry approval to a different occurrenc
     { tree: [{ type: "blob", path: "widgets", mode: "100644", sha: second }] },
   ]);
   expect(await sameGitHubCandidatePatch(fake.repository, before, after, base)).toBe(false);
+});
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function updatedBranch() {
+  const dir = mkdtempSync(join(tmpdir(), "paws-candidate-merge-"));
+  roots.push(dir);
+  const person = { name: "Pascal", email: "434505+pmdroid@users.noreply.github.com" };
+  const run = (args: string[], who = person) =>
+    execFileSync("git", ["-C", dir, ...args], {
+      encoding: "utf8",
+      env: {
+        PATH: "/usr/bin:/bin",
+        HOME: dir,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_AUTHOR_NAME: who.name,
+        GIT_AUTHOR_EMAIL: who.email,
+        GIT_COMMITTER_NAME: who.name,
+        GIT_COMMITTER_EMAIL: who.email,
+      },
+    }).trim();
+  const commit = (file: string, text: string, who = person) => {
+    writeFileSync(join(dir, file), text);
+    run(["add", "."], who);
+    run(["commit", "-qm", text], who);
+    return run(["rev-parse", "HEAD"]);
+  };
+  run(["init", "-q", "-b", "main"]);
+  const start = commit("base.txt", "Base");
+  run(["checkout", "-q", "-b", "paws/item"]);
+  const work = commit("item.txt", "The item's own work", identity);
+  run(["checkout", "-q", "main"]);
+  const main = commit("main.txt", "Main moved");
+  run(["checkout", "-q", "-b", "side", start]);
+  commit("side.txt", "Side work", identity);
+  run(["checkout", "-q", "paws/item"]);
+  const merge = (other: string) => {
+    run(["reset", "-q", "--hard", work]);
+    run(["merge", "-q", "--no-ff", "--no-edit", other]);
+    return run(["rev-parse", "HEAD"]);
+  };
+  const entry = (sha: string) => {
+    const [author, email, parents, tree] = run([
+      "show",
+      "-s",
+      "--format=%an%n%ae%n%P%n%T",
+      sha,
+    ]).split("\n");
+    const who = { name: author, email };
+    return {
+      sha,
+      parents: parents!.split(" ").map((parent) => ({ sha: parent })),
+      commit: { author: who, committer: who, message: "Work", tree: { sha: tree } },
+    };
+  };
+  const validate = (head: string, mirror = join(dir, ".git")) => {
+    const commits = run(["rev-list", "--reverse", head, `^${start}`])
+      .split("\n")
+      .map(entry);
+    return validateGitHubCandidateAttribution(
+      fixture([
+        { status: "ahead", total_commits: commits.length, commits },
+        { commits: [{ sha: main }] },
+      ]).repository,
+      start,
+      head,
+      policy,
+      undefined,
+      [],
+      main,
+      mirror,
+    );
+  };
+  return { run, merge, validate, dir };
+}
+
+test("API attribution accepts a clean merge of main from the mirror and rejects other merges", async () => {
+  const r = updatedBranch();
+  const clean = r.merge("main");
+  await r.validate(clean);
+  await expect(r.validate(clean, join(r.dir, "missing.git"))).rejects.toThrow(
+    "attribution rejected",
+  );
+  await expect(r.validate(r.merge("side"))).rejects.toThrow("attribution rejected");
+  r.run(["reset", "-q", "--hard", clean]);
+  writeFileSync(join(r.dir, "main.txt"), "Main moved\nand one more line");
+  r.run(["commit", "-qa", "--amend", "--no-edit"]);
+  await expect(r.validate(r.run(["rev-parse", "HEAD"]))).rejects.toThrow("attribution rejected");
 });

@@ -1,4 +1,4 @@
-import { enqueueJob, enqueueJobOnce, type Db, type JobLoop } from "../db";
+import { enqueueJobOnce, reenqueueJob, type Db, type JobLoop } from "../db";
 import { DAY_MS, writeInfraCostDay } from "./ledger";
 
 const INFRA_COST_JOB = "infra-costs.daily";
@@ -36,10 +36,10 @@ export async function registerInfraCosts(
     }
     const today = midnight(at);
     for (let offset = LOOKBACK_DAYS; offset >= 1; offset--) {
-      await writeInfraCostDay(store, today - offset * DAY_MS);
+      await writeInfraCostDay(store, today - offset * DAY_MS, true);
     }
   });
   const at = now();
   await enqueueDailyCostJob(store, at);
-  await enqueueJob(store, { queue: INFRA_COST_JOB, now: at });
+  await reenqueueJob(store, { queue: INFRA_COST_JOB, jobKey: "infra-costs.backfill", now: at });
 }

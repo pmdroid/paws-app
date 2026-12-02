@@ -126,6 +126,29 @@ export function commitAttributionCheck(policy: GitCommitPolicy) {
   };
 }
 
+export type CleanMainMergeInput = {
+  parents: readonly string[];
+  tree: string;
+  firstParents: ReadonlySet<string>;
+  onMain(sha: string): Promise<boolean>;
+  mergeTree(first: string, second: string): Promise<string>;
+};
+
+export async function cleanMainMerge(input: CleanMainMergeInput): Promise<boolean> {
+  const [first = "", second = ""] = input.parents;
+  const sha = /^[a-f0-9]{40}$/;
+  if (input.parents.length !== 2 || ![first, second, input.tree].every((id) => sha.test(id)))
+    return false;
+  if (!input.firstParents.has(first)) return false;
+  try {
+    if (!(await input.onMain(second))) return false;
+    return (await input.mergeTree(first, second)).trim() === input.tree;
+  } catch (error) {
+    journalCaught(error, "commit-policy.cleanMainMerge", null, "rejecting the merge");
+    return false;
+  }
+}
+
 export function validateCommitAttribution(
   policy: GitCommitPolicy,
   metadata: readonly (string | undefined)[],

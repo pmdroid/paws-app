@@ -1,6 +1,7 @@
 import {
   and,
   asc,
+  countDistinct,
   desc,
   eq,
   exists,
@@ -9,7 +10,9 @@ import {
   isNotNull,
   isNull,
   like,
+  lte,
   max,
+  min,
   or,
   sql,
 } from "drizzle-orm";
@@ -18,9 +21,25 @@ import { JOB_KIND } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { type Q, type Steps } from "./db";
 import { jsonItemId } from "./jobs";
-import { jsonText } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 import { activeRunnerIdsSteps, runnerOccupancySteps } from "./runner-capacity";
 import type { QueueWaitingFor } from "./runner-verdicts";
+
+export function* reviewerFailuresSteps(q: Q, from: number, now: number) {
+  const { job } = q.t;
+  const agent = jsonField(job.payload, "reviewerFailure", "agent");
+  const model = jsonField(job.payload, "reviewerFailure", "model");
+  const message = jsonField(job.payload, "reviewerFailure", "message");
+  const count = countDistinct(jsonField(job.payload, "itemId"));
+  return yield* q.all(
+    q.orm
+      .select({ agent, model, message, count, since: min(job.finishedAt) })
+      .from(job)
+      .where(and(gte(job.finishedAt, from), lte(job.finishedAt, now), isNotNull(message)))
+      .groupBy(agent, model, message)
+      .having(gte(count, 3)),
+  );
+}
 
 export type AlertWindows = { jobs: number; testTimeouts: number; deadOutbox: number };
 

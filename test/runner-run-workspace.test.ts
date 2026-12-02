@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
+import { parseFindings } from "../src/loop";
 import type { RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
@@ -27,14 +28,14 @@ afterEach(() => {
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
-async function fixture() {
+async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
   const root = mkdtempSync(join(tmpdir(), "paws-run-workspace-"));
   roots.push(root);
   const source = join(root, "source");
   const home = join(root, "home");
   const workRoot = join(root, "work");
   for (const path of [source, home]) mkdirSync(path, { recursive: true });
-  signInRunnerAccount(home, "claude");
+  signInRunnerAccount(home, agent);
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: "Test",
@@ -59,7 +60,7 @@ async function fixture() {
     generation: 1,
     issuedAt: 1,
     expiresAt: Date.now() + 60_000,
-    profile: { agent: "claude" as const, model: "fixture-model" },
+    profile: { agent, model: "fixture-model" },
     account: RUNNER_ACCOUNT,
     repository: {
       owner: "acme",
@@ -78,6 +79,20 @@ async function fixture() {
     ...extra,
   });
   const review = (): RunnerJob["command"] => ({ ...work, type: "review" });
+  const helper = (): RunnerJob["command"] => ({
+    type: "helper",
+    id: work.id,
+    runnerId: work.runnerId,
+    workspaceId: work.workspaceId,
+    issuedAt: work.expiresAt - 60_000,
+    expiresAt: work.expiresAt,
+    sessionId: "session",
+    sessionGeneration: 1,
+    purpose: "classify",
+    profile: work.profile,
+    account: work.account,
+    prompt: "Classify the request",
+  });
   const task = (): RunnerJob["command"] => ({
     ...work,
     type: "task",
@@ -98,7 +113,7 @@ async function fixture() {
     );
     const result = await executeRunnerCommand({
       job: { executionId, command },
-      ...(command.type === "task" ? {} : { repositoryBundle }),
+      ...("repository" in command && command.repository ? { repositoryBundle } : {}),
       outputDirectory: join(root, "output", executionId),
       workRoot,
       home,
@@ -106,6 +121,7 @@ async function fixture() {
       launch: {
         command: process.execPath,
         args: [
+          "--no-env-file",
           fakeAgent,
           join(root, `${executionId}-trace.json`),
           join(root, `${executionId}.json`),
@@ -122,7 +138,7 @@ async function fixture() {
     mkdirSync(directory, { recursive: true });
     return directory;
   }
-  return { root, workRoot, run, review, task, execute, output, runId: work.runId };
+  return { root, workRoot, run, review, helper, task, execute, output, runId: work.runId };
 }
 
 const FIRST = "01J00000000000000000000001";
@@ -174,6 +190,68 @@ test("review and task commands keep their execution checkout paths", async () =>
   output(SECOND);
   const answered = await execute(SECOND, task());
   expect(answered.trace.sessionCwd).toBe(join(workRoot, SECOND));
+});
+
+test("OpenCode review captures reply chunks sent after end_turn", async () => {
+  const { review, execute, output } = await fixture("opencode");
+  const findings = [
+    {
+      severity: "P1" as const,
+      location: "original.txt:1",
+      explanation: "Value changed.",
+      evidence: "Diff.",
+    },
+  ];
+  const text = JSON.stringify(findings);
+  output(FIRST);
+  const { result } = await execute(FIRST, review(), {
+    steps: [{ type: "opencode_reply", chunks: [text.slice(0, 20), text.slice(20)] }],
+  });
+  expect(result.run.stopReason).toBe("end_turn");
+  expect(result.reviewText).toBe(text);
+  expect(parseFindings(result.reviewText!)).toEqual(findings);
+});
+
+test("OpenCode helper captures reply chunks sent after end_turn", async () => {
+  const { helper, execute, output } = await fixture("opencode");
+  output(FIRST);
+  const { result } = await execute(FIRST, helper(), {
+    steps: [{ type: "opencode_reply", chunks: ["implement"] }],
+  });
+  expect(result.run.stopReason).toBe("end_turn");
+  expect(result.text).toBe("implement");
+});
+
+test.each(["codex", "claude"] as const)(
+  "%s review keeps the prompt response as its cutoff",
+  async (agent) => {
+    const { review, execute, output } = await fixture(agent);
+    output(FIRST);
+    const { result } = await execute(FIRST, review(), {
+      steps: [
+        {
+          type: "update",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "[]" } },
+        },
+        {
+          type: "end",
+          updatesAfterResponse: [
+            { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "late" } },
+          ],
+        },
+      ],
+    });
+    expect(result.reviewText).toBe("[]");
+    expect(parseFindings(result.reviewText!)).toEqual([]);
+  },
+);
+
+test("Closeout reports a reviewer that returns no text", async () => {
+  const { review, execute, output } = await fixture();
+  output(FIRST);
+  const { result } = await execute(FIRST, review());
+  expect(result.reviewText).toBe("");
+  expect(() => parseFindings(result.reviewText!)).toThrow("the reviewer returned no text");
 });
 
 test("a symlinked leftover run checkout is refused before checkout", async () => {

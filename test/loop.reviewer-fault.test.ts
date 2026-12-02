@@ -7,16 +7,18 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { readAlerts } from "../src/alerts";
 import { useMemorySettings, writeAgentSettings, type AgentProfiles } from "../src/config";
 import { JOB_KIND, type Clock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getRunProfileSteps, listJobs, listWorkItems } from "../src/db";
 import { createFakeCloseoutGate, type CloseoutVerdict } from "../src/closeout";
 import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { attachOrchestrator, itemPathId, questionEffects, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { gitIdentity, githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
+import { answerPg } from "./questions";
 import { tempStore } from "./pglite";
 
 const exec = promisify(execFile);
@@ -26,7 +28,7 @@ const { privateKey } = generateKeyPairSync("rsa", {
   publicKeyEncoding: { type: "spki", format: "pem" },
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
-const FAULT = "reviewer failed for independent-review: opencode has no review command";
+const FAULT = "reviewer failed for independent-review: review output unreadable";
 
 function reviewerFault(): CloseoutVerdict {
   const summary = `Closeout: blocked\n${FAULT}`;
@@ -78,9 +80,9 @@ test("a review command the runner refuses asks one question instead of re-verify
   }
 }, 90_000);
 
-test("a reviewer fault holds two items with one alert, and a reviewer change re-verifies both into the merge queue", async () => {
+test("repeated reviewer faults ask once, retry on answer, reset on new heads and alert across items", async () => {
   const { layout, db, close, jobs, gate, tracker, orchestrator, drain } = await harness(
-    ["ENG-1", "ENG-2"],
+    ["ENG-1", "ENG-2", "ENG-3"],
     reviewerFault(),
   );
   const holds = async () =>
@@ -117,28 +119,82 @@ test("a reviewer fault holds two items with one alert, and a reviewer change re-
       "Closeout stopped without a result; retrying in 1 min.",
     );
 
-    const first = items[0]!.id;
-    const delays: number[] = [];
-    for (let fault = 2; fault <= 5; fault++) {
+    const wake = async (itemId: string) => {
       const hold = (await holds()).find(
-        (job) => (job.payload as { itemId: string }).itemId === first,
+        (job) => (job.payload as { itemId: string }).itemId === itemId,
       )!;
       await db.run((q) =>
         q.exec(q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, hold.id))),
       );
       await jobs.tick([JOB_KIND.reverify]);
+    };
+    const [first, second] = items;
+    for (const delay of [5 * 60_000, 15 * 60_000]) {
+      await wake(first!.id);
       const next = (await holds()).find(
-        (job) => (job.payload as { itemId: string }).itemId === first,
+        (job) => (job.payload as { itemId: string }).itemId === first!.id,
       )!;
-      delays.push(next.runAt - next.createdAt);
+      expect(next.runAt - next.createdAt).toBe(delay);
     }
-    expect(delays).toEqual([5 * 60_000, 15 * 60_000, 15 * 60_000, 15 * 60_000]);
+    await wake(first!.id);
     await drain();
-    expect((await listWorkItems(db)).map((item) => item.state)).toEqual(["verifying", "verifying"]);
-    expect(tracker.questions).toEqual([]);
+    const question = await findOpenQuestion(db, first!.sessionKey!);
+    expect(question).toMatchObject({ kind: "closeout-help", options: ["Retry review", "Stop"] });
+    expect(question?.body).toContain(`codex agent default failed: ${FAULT}`);
+    expect(gate.runs.filter((entry) => entry.taskId === itemPathId(first!))).toHaveLength(4);
+    expect(question?.body).toContain("Change the reviewer in Settings › Agents, then retry.");
+    expect(tracker.questions).toHaveLength(1);
+    expect((await holds()).map((job) => (job.payload as { itemId: string }).itemId)).toEqual([
+      second!.id,
+    ]);
+
+    const reviewAlerts = (now = Date.now()) =>
+      readAlerts(db, now).then((entries) =>
+        entries.filter((entry) => entry.id.startsWith("reviewer_failure:")),
+      );
+    expect(await reviewAlerts()).toEqual([]);
+    await orchestrator.onLinearEvent(created("ENG-3"));
+    await drain();
+    const shared = await reviewAlerts();
+    expect(shared).toHaveLength(1);
+    expect(shared[0]).toMatchObject({
+      title: `Reviews are failing with codex agent default: ${FAULT}`,
+      count: 3,
+    });
+    expect(await reviewAlerts(Date.now() + 30 * 60_000 + 1)).toEqual([]);
+
+    const answer = (body: string) =>
+      answerPg(
+        db,
+        {
+          sessionId: first!.sessionKey!,
+          deliveryId: `review-answer-${body}`,
+          body,
+          answeredBy: "delegator-1",
+          now: Date.now(),
+        },
+        questionEffects(db, { now: Date.now() }),
+      );
+    const before = gate.runs.length;
+    await answer("Retry review");
+    await jobs.tick([JOB_KIND.reverify]);
+    expect(gate.runs).toHaveLength(before + 1);
     expect(
-      tracker.progress.filter((update) => update.body.includes("can't run its review")),
-    ).toHaveLength(1);
+      (await holds()).find((job) => (job.payload as { itemId: string }).itemId === first!.id)
+        ?.payload,
+    ).toMatchObject({ closeoutFaults: { reasons: [FAULT] } });
+
+    await wake(second!.id);
+    const candidate = gate.runs.findLast((entry) => entry.taskId === itemPathId(second!))!;
+    await gitIdentity(candidate.worktree);
+    await exec("git", ["-C", candidate.worktree, "commit", "--allow-empty", "-m", "New candidate"]);
+    await wake(second!.id);
+    const newHead = gate.runs.findLast((entry) => entry.taskId === itemPathId(second!))!.headSha;
+    expect(newHead).not.toBe(candidate.headSha);
+    expect(
+      (await holds()).find((job) => (job.payload as { itemId: string }).itemId === second!.id)
+        ?.payload,
+    ).toMatchObject({ closeoutFaults: { head: newHead, reasons: [FAULT] } });
 
     const run = items[0]!.currentRunId!;
     const { profiles } = (await db.run((q) => getRunProfileSteps(q, run))) as {
@@ -153,7 +209,7 @@ test("a reviewer fault holds two items with one alert, and a reviewer change re-
     const released = (await listJobs(db)).filter(
       (job) => job.queue === JOB_KIND.reverify && job.status === "pending",
     );
-    expect(released).toHaveLength(2);
+    expect(released).toHaveLength(3);
     for (const job of released) {
       expect(job.runAt).toBeGreaterThanOrEqual(changed);
       expect(job.runAt).toBeLessThanOrEqual(Date.now());
@@ -164,8 +220,9 @@ test("a reviewer fault holds two items with one alert, and a reviewer change re-
     expect((await listWorkItems(db)).map((item) => item.state)).toEqual([
       "merge_queue",
       "merge_queue",
+      "merge_queue",
     ]);
-    expect(tracker.questions).toEqual([]);
+    expect(tracker.questions).toHaveLength(1);
   } finally {
     settings.release();
     await orchestrator.shutdown();

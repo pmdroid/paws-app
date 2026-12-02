@@ -14,8 +14,11 @@ import {
   replaceWorkspaceRepositories,
 } from "../src/db";
 
+const args = process.argv.slice(2);
+const screenshotsOnly = args.includes("--screenshots");
 const out =
-  process.argv[2] ?? join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
+  args.find((arg) => arg !== "--screenshots") ??
+  join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
 mkdirSync(out, { recursive: true });
 const f = await startDashboardFixture();
 
@@ -55,6 +58,32 @@ const AGENT_ACCOUNTS = [
       : null,
   ...(index === 2 ? { auth: "api_key" } : {}),
 }));
+
+const mergingFixture = {
+  default: { order: "queue", mainMoved: "overlap" },
+  lanes: ["project"],
+  noProject: "own",
+  parallel: 1,
+  riskGate: { on: true },
+  autoApproveHighRisk: false,
+  ignoredComments: [
+    {
+      repository: "acme/platform",
+      ignoreCommentBots: ["codecov[bot]"],
+      ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
+    },
+  ],
+  sessionDone: "pull_request",
+  sessionQuietMinutes: 10,
+  repositories: {
+    "acme/platform": {
+      packages: ["apps/*"],
+      reviewApps: ["review-bot"],
+      suggestedFindings: false,
+    },
+  },
+  projects: { "project-one": { lane: "repository" } },
+};
 
 async function open(width: number, cookie = f.cookie) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
@@ -111,52 +140,53 @@ async function follow(page: Page, from: string, expected: string, text?: string)
 
 const REFUSAL = "Your GitHub account can't read acme/widgets.";
 try {
-  for (const [name, cookie, text, width] of (
-    [
-      ["setup-admin", f.adminCookie, "Choose repositories"],
-      ["setup-member", f.cookie, "An admin is still setting up Paws."],
-      ["sign-in", "", "After setup, other people only need to sign in with Linear."],
-    ] as const
-  ).flatMap((screen) => [1440, 390].map((size) => [...screen, size] as const))) {
-    current = `${name}@${width}`;
-    const page = await open(width, cookie);
-    await page.route("**/api/workspaces/github-connect", (route) =>
-      route.fulfill({
-        json: { status: "needs_repositories", canManage: true, requiresSignIn: false },
-      }),
-    );
-    await page.route("**/api/workspaces/github-setup*", (route) =>
-      route.request().method() === "PUT"
-        ? route.fulfill({ status: 409, json: { error: REFUSAL } })
-        : route.fulfill({
-            json: {
-              signedIn: true,
-              login: "octo",
-              installations: [{ id: "1", account: "acme" }],
-              installationId: "1",
-              repositories: [{ repository: "acme/app", private: true }],
-              teams: [{ id: "team", name: "Team", key: "TEAM" }],
-              mappings: [],
-            },
-          }),
-    );
-    for (const path of ["/dashboard", "/dashboard/workspace/merging", "/dashboard/runners"]) {
-      await page.goto(f.origin + path);
-      await expect(page.locator("#content")).toContainText(text);
-      await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
-      await expect(page.locator("[data-setup-github] #workspace-github-integration")).toHaveCount(
-        name === "setup-admin" ? 1 : 0,
+  if (!screenshotsOnly)
+    for (const [name, cookie, text, width] of (
+      [
+        ["setup-admin", f.adminCookie, "Choose repositories"],
+        ["setup-member", f.cookie, "An admin is still setting up Paws."],
+        ["sign-in", "", "After setup, other people only need to sign in with Linear."],
+      ] as const
+    ).flatMap((screen) => [1440, 390].map((size) => [...screen, size] as const))) {
+      current = `${name}@${width}`;
+      const page = await open(width, cookie);
+      await page.route("**/api/workspaces/github-connect", (route) =>
+        route.fulfill({
+          json: { status: "needs_repositories", canManage: true, requiresSignIn: false },
+        }),
       );
+      await page.route("**/api/workspaces/github-setup*", (route) =>
+        route.request().method() === "PUT"
+          ? route.fulfill({ status: 409, json: { error: REFUSAL } })
+          : route.fulfill({
+              json: {
+                signedIn: true,
+                login: "octo",
+                installations: [{ id: "1", account: "acme" }],
+                installationId: "1",
+                repositories: [{ repository: "acme/app", private: true }],
+                teams: [{ id: "team", name: "Team", key: "TEAM" }],
+                mappings: [],
+              },
+            }),
+      );
+      for (const path of ["/dashboard", "/dashboard/workspace/merging", "/dashboard/runners"]) {
+        await page.goto(f.origin + path);
+        await expect(page.locator("#content")).toContainText(text);
+        await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
+        await expect(page.locator("[data-setup-github] #workspace-github-integration")).toHaveCount(
+          name === "setup-admin" ? 1 : 0,
+        );
+      }
+      if (name === "setup-admin") {
+        await page.getByLabel("Match acme/app to Team").check();
+        await page.getByRole("button", { name: "Save repository access" }).click();
+        await expect(page.locator("[data-setup-github] [data-feedback]")).toHaveText(REFUSAL);
+      }
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.screenshot({ path: join(out, `${name}-${width}.png`), fullPage: true });
+      await page.context().close();
     }
-    if (name === "setup-admin") {
-      await page.getByLabel("Match acme/app to Team").check();
-      await page.getByRole("button", { name: "Save repository access" }).click();
-      await expect(page.locator("[data-setup-github] [data-feedback]")).toHaveText(REFUSAL);
-    }
-    await page.evaluate(() => scrollTo(0, 0));
-    await page.screenshot({ path: join(out, `${name}-${width}.png`), fullPage: true });
-    await page.context().close();
-  }
   await replaceWorkspaceRepositories(f.db, {
     workspaceId: "workspace",
     actorId: "admin",
@@ -229,6 +259,52 @@ try {
   ] as const;
   for (const [event, record] of rounds) await applyWorkItemEvent(f.db, "PAS-7", event, record);
   await pull("PAS-7", 15);
+  if (screenshotsOnly) await captureDesignScreens();
+  else await verifyDashboard();
+} finally {
+  await browser.close();
+  await f.close();
+}
+
+async function captureDesignScreens() {
+  for (const width of [1440, 390]) {
+    const page = await open(width, f.adminCookie);
+    await page.route("**/api/runners/agent-accounts", (route) =>
+      route.fulfill({ json: { canManage: true, accounts: AGENT_ACCOUNTS } }),
+    );
+    await page.route("**/api/settings/merging", (route) => route.fulfill({ json: mergingFixture }));
+    for (const [name, path, heading] of [
+      ["overview", "/", "Overview"],
+      ["issues", "/dashboard/issues", "Issues"],
+      ["issue", "/dashboard/issues/PAS-1", "Issues"],
+      ["settings-agent-accounts", "/dashboard/settings/agent-accounts", "Agent accounts"],
+      ["settings-merging", "/dashboard/workspace/merging", "Merging"],
+    ] as const) {
+      await page.goto(f.origin + f.fill(path));
+      await expect(page.locator("#content h1").first()).toHaveText(heading);
+      if (name === "settings-merging") await expect(page.locator("#default-order")).toBeVisible();
+      const fontsReady = await page.evaluate(async () => {
+        const results = await Promise.all([
+          document.fonts.load('400 13px "Inter"'),
+          document.fonts.load('500 12px "Geist Mono"'),
+        ]);
+        await document.fonts.ready;
+        return results.every(
+          (faces) => faces.length > 0 && faces.every((face) => face.status === "loaded"),
+        );
+      });
+      expect(fontsReady).toBe(true);
+      if (width === 1440) await expect(page.locator(".ds-sidebar")).toHaveCSS("width", "216px");
+      await expect(page.locator(".ds-topbar")).toHaveCSS("height", "44px");
+      await page.screenshot({ path: join(out, `${name}-${width}x900.png`) });
+    }
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
+  console.log(`Captured dashboard screenshots in ${out}`);
+}
+
+async function verifyDashboard() {
   for (const width of [1440, 390]) {
     const page = await open(width);
     const resources = (seen: Request[]) => [
@@ -578,31 +654,7 @@ try {
       throw new Error(`Runner VMs scrolls sideways (${scroll}px)`);
     await admin.setViewportSize({ width, height: 900 });
 
-    let merging = {
-      default: { order: "queue", mainMoved: "overlap" },
-      lanes: ["project"],
-      noProject: "own",
-      parallel: 1,
-      riskGate: { on: true },
-      autoApproveHighRisk: false,
-      ignoredComments: [
-        {
-          repository: "acme/platform",
-          ignoreCommentBots: ["codecov[bot]"],
-          ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
-        },
-      ],
-      sessionDone: "pull_request",
-      sessionQuietMinutes: 10,
-      repositories: {
-        "acme/platform": {
-          packages: ["apps/*"],
-          reviewApps: ["review-bot"],
-          suggestedFindings: false,
-        },
-      },
-      projects: { "project-one": { lane: "repository" } },
-    };
+    let merging = { ...mergingFixture };
     await admin.route("**/api/settings/merging", async (route) => {
       if (route.request().method() === "PUT") {
         const body = route.request().postDataJSON();
@@ -2109,7 +2161,4 @@ try {
   console.log(
     `PASS: dashboard pages, old links, history, stale responses, keyboard, Retry Closeout and revocation. Evidence in ${out}`,
   );
-} finally {
-  await browser.close();
-  await f.close();
 }

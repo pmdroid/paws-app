@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Q } from "./db";
 import type { infraCost } from "./schema-pg";
 
@@ -60,8 +60,8 @@ export function* lockInfraCostDaySteps(q: Q, day: string) {
   );
 }
 
-export function* pricedRunnersSteps(q: Q) {
-  const { runnerPrice, runnerCapacity } = q.t;
+export function* pricedRunnersSteps(q: Q, from: number, to: number) {
+  const { runner, runnerPrice, runnerCapacity } = q.t;
   return yield* q.all(
     q.orm
       .select({
@@ -70,13 +70,19 @@ export function* pricedRunnersSteps(q: Q) {
         capacity: runnerCapacity.capacity,
       })
       .from(runnerPrice)
-      .leftJoin(runnerCapacity, eq(runnerCapacity.runnerId, runnerPrice.runnerId)),
+      .innerJoin(runner, eq(runner.id, runnerPrice.runnerId))
+      .leftJoin(runnerCapacity, eq(runnerCapacity.runnerId, runnerPrice.runnerId))
+      .where(
+        and(lt(runner.createdAt, to), or(isNull(runner.revokedAt), gt(runner.revokedAt, from))),
+      ),
   );
 }
 
 export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: string[]) {
   const {
     runnerExecutionUsage: usage,
+    runnerWork: work,
+    runnerHelper: helper,
     issueVm: vm,
     issueVmAwake: awake,
     issueVmSpend,
@@ -92,19 +98,25 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
       string | null
     >`${workItemRepository.owner} || '/' || ${workItemRepository.repo}`,
   };
+  const executionEnd =
+    sql<number>`coalesce(${usage.endedAt}, ${work.endedAt}, ${work.leaseUntil}, ${helper.endedAt}, ${helper.expiresAt})`.mapWith(
+      Number,
+    );
   const executions = yield* q.all(
     q.orm
       .select({
         ...item,
         runnerId: usage.runnerId,
         startedAt: usage.startedAt,
-        endedAt: usage.endedAt,
+        endedAt: executionEnd,
       })
       .from(usage)
+      .leftJoin(work, eq(work.commandId, usage.commandId))
+      .leftJoin(helper, eq(helper.id, usage.commandId))
       .innerJoin(workItem, eq(workItem.id, usage.itemId))
       .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
       .where(
-        and(inArray(usage.runnerId, runnerIds), lt(usage.startedAt, to), gt(usage.endedAt, from)),
+        and(inArray(usage.runnerId, runnerIds), lt(usage.startedAt, to), gt(executionEnd, from)),
       ),
   );
   const vms = yield* q.all(
@@ -126,15 +138,37 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
       .innerJoin(workItem, eq(workItem.id, vm.itemId))
       .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
       .leftJoin(issueVmSpend, eq(issueVmSpend.workspaceId, vm.workspaceId))
-      .where(and(lt(awake.startedAt, to), gt(awake.endedAt, from)))
+      .where(
+        and(
+          lt(awake.startedAt, to),
+          or(
+            gt(awake.endedAt, from),
+            and(isNull(awake.endedAt), inArray(vm.state, ["awake", "deleting"])),
+          ),
+        ),
+      )
       .orderBy(awake.id),
   );
   return { executions, vms };
 }
 
-export function* replaceInfraCostsSteps(q: Q, day: string, rows: InfraCostRow[]) {
+export function* replaceInfraCostsSteps(
+  q: Q,
+  day: string,
+  rows: InfraCostRow[],
+  missingOnly: boolean,
+) {
   const { infraCost } = q.t;
-  yield* q.exec(q.orm.delete(infraCost).where(eq(infraCost.day, day)));
+  if (missingOnly) {
+    const saved = yield* q.all(
+      q.orm
+        .selectDistinct({ kind: infraCost.kind, sourceId: infraCost.sourceId })
+        .from(infraCost)
+        .where(eq(infraCost.day, day)),
+    );
+    const sources = new Set(saved.map(({ kind, sourceId }) => `${kind}:${sourceId}`));
+    rows = rows.filter(({ kind, sourceId }) => !sources.has(`${kind}:${sourceId}`));
+  } else yield* q.exec(q.orm.delete(infraCost).where(eq(infraCost.day, day)));
   for (let offset = 0; offset < rows.length; offset += 1000) {
     yield* q.exec(q.orm.insert(infraCost).values(rows.slice(offset, offset + 1000)));
   }

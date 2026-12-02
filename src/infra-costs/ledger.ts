@@ -22,19 +22,16 @@ function attribution(item: Attribution): Attribution {
 
 function duration(interval: { startedAt: number; endedAt: number | null }, from: number) {
   const to = from + DAY_MS;
-  return Math.max(
-    0,
-    Math.min(interval.endedAt ?? interval.startedAt, to) - Math.max(interval.startedAt, from),
-  );
+  return Math.max(0, Math.min(interval.endedAt ?? to, to) - Math.max(interval.startedAt, from));
 }
 
 const seconds = (ms: number) => BigInt(Math.round(ms / 1000));
 
-export async function writeInfraCostDay(store: Db, from: number) {
+export async function writeInfraCostDay(store: Db, from: number, missingOnly = false) {
   const day = new Date(from).toISOString().slice(0, 10);
   await store.transaction(function* (q) {
     yield* lockInfraCostDaySteps(q, day);
-    const runners = yield* pricedRunnersSteps(q);
+    const runners = yield* pricedRunnersSteps(q, from, from + DAY_MS);
     const { executions, vms } = yield* infraUsageSteps(
       q,
       from,
@@ -117,6 +114,6 @@ export async function writeInfraCostDay(store: Db, from: number) {
         amountMicros: unusedMicros,
       });
     }
-    yield* replaceInfraCostsSteps(q, day, rows);
+    yield* replaceInfraCostsSteps(q, day, rows, missingOnly);
   });
 }
