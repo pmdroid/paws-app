@@ -285,7 +285,7 @@ describePglite((open) => {
     await jobs.tick();
     expect((await member("u2"))?.active).toBe(false);
     expect(
-      await db.run((q) => readWorkspaceSessionSteps(q, login.tokenHash, clock.now())),
+      await db.run((q) => readWorkspaceSessionSteps(q, login.tokenHash, clock.now(), 60_000)),
     ).toBeNull();
 
     active = true;
