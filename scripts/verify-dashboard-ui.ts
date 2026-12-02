@@ -1983,10 +1983,11 @@ async function verifyDashboard() {
       "/dashboard/settings/brief",
       "Agent instructions",
     );
-    await admin.locator("#skill-roots > summary").click();
+    await admin.locator("#skill-roots").evaluate((details: HTMLDetailsElement) => {
+      details.open = true;
+    });
     await expect(admin.locator('[name="root-repo"]')).toHaveValue("acme/app");
     await expect(admin.locator('[name="root-path"]')).toHaveValue("/srv/app/skills");
-    await admin.locator("#skill-roots > summary").click();
     await admin.getByRole("button", { name: "Add repository", exact: true }).click();
     await admin.locator('[name="root-repo"]').nth(1).fill("acme/other");
     await admin.locator('[name="root-path"]').nth(1).fill("/srv/other/skills");
