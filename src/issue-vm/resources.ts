@@ -1,5 +1,5 @@
 import type { IssueVmSpec, RepositoryVmSettingFields } from "../db";
-import type { RepositoryVm } from "../repository-vm";
+import type { RepositoryVm } from "../repository-config";
 
 export const DEFAULT_ISSUE_VM: IssueVmSpec = { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] };
 

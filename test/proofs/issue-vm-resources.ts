@@ -10,14 +10,19 @@ import {
   createIssueVmSweep,
   issueVmPlacementSteps,
 } from "../../src/issue-vm";
-import { createFakeRepositoryVmReader } from "../../src/repository-vm";
+import { createFakeRepositoryConfigReader } from "../../src/repository-config";
 import { dispatch } from "../../src/scheduler";
 import { workspaceAdmission } from "../fake-workspace";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/issue-vm/dispatch.ts", "src/issue-vm/resources.ts", "src/vm-hosts/slots.ts"],
+  covers: [
+    "src/repository-config/**",
+    "src/issue-vm/dispatch.ts",
+    "src/issue-vm/resources.ts",
+    "src/vm-hosts/slots.ts",
+  ],
   summary:
     "Issue VM admission applies the repository request, cap and pin before allocating capacity.",
   agent: () => [],
@@ -59,10 +64,10 @@ export default {
         now: NOW,
       }),
     );
-    const repo = createFakeRepositoryVmReader();
+    const repo = createFakeRepositoryConfigReader();
     const driver = createFakeIssueVmDriver();
     const pass = async () => {
-      const file = await repo.read(REPOSITORY);
+      const { vm: file } = await repo.read(REPOSITORY);
       return dispatch(db, {
         now: NOW,
         admission: workspaceAdmission(db),
@@ -100,7 +105,7 @@ export default {
     );
     repo.files.set(
       REPOSITORY,
-      'specVersion: "1"\nresources: {cpus: 8, memory_gb: 16, disk_gb: 45}\npackages: [binutils]',
+      "version: 1\nvm:\n  resources: {cpus: 8, memory_gb: 16, disk_gb: 45}\n  packages: [binutils]",
     );
     await queue("large");
     await pass();

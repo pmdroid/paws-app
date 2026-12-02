@@ -71,7 +71,7 @@ import {
   readAgentCredentialSteps,
 } from "./credentials";
 import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
-import { readMirrorRepositoryVm, type RepositoryVm } from "./repository-vm";
+import { readMirrorRepositoryConfig, type RepositoryVm } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -761,10 +761,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       issueVmFiles.set(mirror, { expires: Infinity });
       const save = (file: RepositoryVm) =>
         issueVmFiles.set(mirror, { file, expires: Date.now() + 60_000 });
-      void readMirrorRepositoryVm(mirror, githubGitReader).then(save, (error: unknown) => {
-        journalCaught(error, "index.issueVmRepositoryFile", null);
-        save({ packages: [], error: "Could not read the repository VM file." });
-      });
+      void readMirrorRepositoryConfig(mirror, githubGitReader).then(
+        ({ vm }) => save(vm),
+        (error: unknown) => {
+          journalCaught(error, "index.issueVmRepositoryFile", null);
+          save({ packages: [] });
+        },
+      );
     });
     return undefined;
   };
@@ -1916,10 +1919,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryVm: async (name: string) => {
           const [owner, repo] = name.split("/");
-          return readMirrorRepositoryVm(
+          const { vm, error } = await readMirrorRepositoryConfig(
             mirrorPath(paths.home, owner ?? "", repo ?? ""),
             githubGitReader,
           );
+          return { ...vm, ...(error === undefined ? {} : { error }) };
         },
         highRiskFile: async (name: string) => {
           const [owner, repo] = name.split("/");

@@ -9,7 +9,7 @@ import {
   type RepositoryVmSettingFields,
 } from "../db";
 import { journalCaught } from "../journal";
-import type { RepositoryVm } from "../repository-vm";
+import type { RepositoryVm } from "../repository-config";
 import { isWorkspaceAdmin } from "../workspace";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
 
@@ -19,7 +19,7 @@ export type RepositoryVmSettingsOptions = {
   store: Db;
   csrfToken: string;
   workspaceId: string;
-  readVm: (repository: string) => Promise<RepositoryVm>;
+  readVm: (repository: string) => Promise<RepositoryVm & { error?: string }>;
   home?: string;
   instaBoxSizes?: () => Promise<[number, number][] | null>;
   trustedOrigin?: string;
@@ -81,7 +81,7 @@ async function listing(options: RepositoryVmSettingsOptions) {
       repository,
       request: await options.readVm(repository).catch((error: unknown) => {
         journalCaught(error, "repository-vm.readVm", null);
-        return { packages: [], error: "`.agents/vm.yaml` could not be read" };
+        return { packages: [], error: "`.agents/paws.yaml` could not be read" };
       }),
     })),
   );

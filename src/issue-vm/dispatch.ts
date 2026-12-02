@@ -16,7 +16,7 @@ import {
 } from "../db";
 import { journal } from "../journal";
 import { vmHostFits } from "../vm-hosts";
-import type { RepositoryVm } from "../repository-vm";
+import type { RepositoryVm } from "../repository-config";
 import { DEFAULT_ISSUE_VM, resolveIssueVm } from "./resources";
 import type { IssueVmAdmission } from "./admission";
 import { issueVmSpendLimitSteps } from "./spend";
