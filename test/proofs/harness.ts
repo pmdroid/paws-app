@@ -538,6 +538,7 @@ export type Proof = {
   policy?: string;
   /** Appended to the scenario's saved settings. */
   config?: string;
+  publicUrl?: string;
   forbidRepos?: boolean;
   files?: Record<string, string>;
   reviewer?: CodexReviewer;
@@ -691,6 +692,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         if (fault !== null) throw new Error(fault);
         return defaultGitExec()(args, options);
       },
+      publicUrl: proof.publicUrl,
       githubMirrors: proof.forbidRepos ? false : undefined,
       ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
