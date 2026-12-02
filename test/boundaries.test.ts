@@ -235,6 +235,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "agent-catalog": ["journal", "db"],
   host: ["journal", "core", "db", "host-operation"],
   loop: [
+    "runner-models",
     "journal",
     "project-context",
     "workspace",

@@ -19,7 +19,7 @@ const settings = {
       reviewer: { agent: "codex", model: "review" },
     },
     Codex: {
-      implementer: { agent: "codex", model: "codex" },
+      implementer: { agent: "codex", model: "sol" },
       reviewer: { agent: "claude", model: "sonnet" },
     },
   },
