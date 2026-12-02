@@ -155,8 +155,12 @@ function sameControl(
     element.closest("form")?.id === form;
 }
 
-export function renderMarkup(root: globalThis.Element, html: string): void {
-  const held = typeof document === "undefined" ? [] : captureFields(root);
+export function renderMarkup(
+  root: globalThis.Element,
+  html: string,
+  { preserveEdits = true } = {},
+): void {
+  const held = preserveEdits && typeof document !== "undefined" ? captureFields(root) : [];
   const opened = [...root.querySelectorAll("details[id][open]")].map((details) => details.id);
   const refocus = sameControl(
     root,

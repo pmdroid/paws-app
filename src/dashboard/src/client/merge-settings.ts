@@ -809,9 +809,9 @@ export function createMergeSettings(invalidate: () => void): {
   let engine: string | null = null;
   let generation = 0;
   let view: View = { data: null, busy: null, error: null, saved: false };
-  const paint = () => {
+  const paint = (preserveEdits = true) => {
     if (!root) return;
-    renderMarkup(root, renderMergeSettings(view));
+    renderMarkup(root, renderMergeSettings(view), { preserveEdits });
     const chrome = document.querySelector("#page-chrome");
     if (chrome) renderMarkup(chrome, renderMergeChrome(view));
   };
@@ -913,14 +913,16 @@ export function createMergeSettings(invalidate: () => void): {
     view.error = null;
     delete view.field;
   };
-  const request = async (busy: string, operation: () => Promise<void>) => {
+  const request = async (busy: string, operation: () => Promise<void>, discardEdits = false) => {
     const started = generation;
+    let completed = false;
     view.busy = busy;
     view.error = null;
     delete view.field;
     try {
       paint();
       await operation();
+      completed = true;
     } catch (error) {
       journalCaught(error, "merge-settings.createMergeSettings.paint", null);
       if (started === generation) {
@@ -931,48 +933,52 @@ export function createMergeSettings(invalidate: () => void): {
     } finally {
       if (started === generation) {
         view.busy = null;
-        paint();
+        paint(!discardEdits || !completed);
         invalidate();
       }
     }
   };
   const load = () =>
-    request("Loading merging settings…", async () => {
-      const started = generation;
-      try {
-        const [data, ciFix] = await Promise.all([
-          mergeSettingsRequest(engine!, "GET"),
-          settingsRequest<AgentSettings>(engine!, "GET").then(
-            (settings): View["ciFix"] => {
-              const stored = storedCiFix(settings);
-              return { attempts: stored, stored };
-            },
-            (error: unknown): View["ciFix"] => {
-              journalCaught(error, "merge-settings.createMergeSettings.settingsRequest", null);
-              return { error: "CI fix attempts could not be loaded. Reload to try again." };
-            },
-          ),
-        ]);
-        if (started !== generation) return;
-        view = { data, busy: view.busy, error: null, saved: false, ciFix };
-        if (data.lanes)
-          void mergeQueueItems(engine!).then((queue) => {
-            if (started !== generation || !queue) return;
-            view.queue = queue;
-            const preview = root?.querySelector("#merge-lanes-preview");
-            if (preview && view.data) preview.textContent = lanePreview(view.data, queue);
-          });
-      } catch (error) {
-        if (started === generation && error instanceof Error && error.cause === 403) {
-          view.denied = true;
-          view.data = null;
+    request(
+      "Loading merging settings…",
+      async () => {
+        const started = generation;
+        try {
+          const [data, ciFix] = await Promise.all([
+            mergeSettingsRequest(engine!, "GET"),
+            settingsRequest<AgentSettings>(engine!, "GET").then(
+              (settings): View["ciFix"] => {
+                const stored = storedCiFix(settings);
+                return { attempts: stored, stored };
+              },
+              (error: unknown): View["ciFix"] => {
+                journalCaught(error, "merge-settings.createMergeSettings.settingsRequest", null);
+                return { error: "CI fix attempts could not be loaded. Reload to try again." };
+              },
+            ),
+          ]);
+          if (started !== generation) return;
+          view = { data, busy: view.busy, error: null, saved: false, ciFix };
+          if (data.lanes)
+            void mergeQueueItems(engine!).then((queue) => {
+              if (started !== generation || !queue) return;
+              view.queue = queue;
+              const preview = root?.querySelector("#merge-lanes-preview");
+              if (preview && view.data) preview.textContent = lanePreview(view.data, queue);
+            });
+        } catch (error) {
+          if (started === generation && error instanceof Error && error.cause === 403) {
+            view.denied = true;
+            view.data = null;
 
-          journalCaught(error, "merge-settings.createMergeSettings.mergeSettingsRequest", null);
-          return;
+            journalCaught(error, "merge-settings.createMergeSettings.mergeSettingsRequest", null);
+            return;
+          }
+          throw error;
         }
-        throw error;
-      }
-    });
+      },
+      true,
+    );
   const click = (event: Event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-merge]");
     if (!button || view.busy || !engine) return;
@@ -1077,11 +1083,8 @@ export function createMergeSettings(invalidate: () => void): {
     paint();
   };
   const reset = (event: Event) => {
-    if (view.busy || !engine) {
-      event.preventDefault();
-      return;
-    }
-    queueMicrotask(() => void load());
+    event.preventDefault();
+    if (!view.busy && engine) void load();
   };
   const shortcut = (event: KeyboardEvent) => {
     const form = root?.querySelector("form");
