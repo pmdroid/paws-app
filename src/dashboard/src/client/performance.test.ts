@@ -1,3 +1,4 @@
+import { fullStatusFixture, overviewOf } from "../../test/fixtures";
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { apiLevel, createPerformance, formatMs, lagLevel, renderPerformance } from "./performance";
@@ -22,6 +23,16 @@ test("renders every section from fixture data, refetches on a new range and show
         name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
     globalThis.fetch = (async (url: URL | string) => {
       const target = new URL(String(url));
+      if (target.pathname === "/api/overview") {
+        const fixture = fullStatusFixture();
+        fixture.linearBudget = {
+          requestsRemaining: 4999,
+          requestsLimit: 5000,
+          resetAt: null,
+          holdUntil: null,
+        };
+        return Response.json(overviewOf(fixture));
+      }
       calls.push(target);
       const empty =
         target.searchParams.get("step") === "minute" ||
@@ -84,6 +95,9 @@ test("renders every section from fixture data, refetches on a new range and show
     expect(calls[0]!.searchParams.get("step")).toBe("hour");
     for (const name of ["work", "responsiveness", "queues", "services"])
       expect(root.querySelector(`[data-perf-section="${name}"]`)).not.toBeNull();
+    expect(root.querySelector('[data-perf-section="services"]')?.textContent).toContain(
+      "Linear budget: 4999 of 5000 requests left this hour",
+    );
     expect(root.querySelectorAll("[data-perf-tile]").length).toBe(4);
     expect(root.querySelectorAll("[data-perf-chart]").length).toBe(5);
     expect(root.querySelectorAll("[data-perf-chart] details").length).toBe(5);
@@ -96,7 +110,7 @@ test("renders every section from fixture data, refetches on a new range and show
       "Lag p95 40 ms, max 80 ms.",
     );
     expect(root.querySelector("[data-perf-unavailable]")?.textContent).toBe(
-      "No data in this range for Linear rate limit, repositories.",
+      "No data in this range for repositories.",
     );
     const text = root.textContent ?? "";
     expect(text).toContain("PAS-1");
@@ -151,6 +165,7 @@ test("breaks the work down by repository and picks one repository", async () => 
         name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
     globalThis.fetch = (async (url: URL | string) => {
       const target = new URL(String(url));
+      if (target.pathname === "/api/overview") return new Response(null, { status: 404 });
       if (target.pathname !== "/api/metrics/stages")
         return Response.json({
           ...{ step: "hour", from: now - 86_400_000, to: now },
@@ -240,20 +255,22 @@ test("leads a partial range with its slow issues and lists what has no data once
       (globalThis as Record<string, unknown>)[name] =
         name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
     globalThis.fetch = (async (url: URL | string) =>
-      new URL(String(url)).pathname === "/api/metrics/stages"
-        ? Response.json({
-            items: [1, 2, 3, 4].map((scale) => ({
-              ...{ itemId: `i${scale}`, identifier: `PAS-${scale}`, title: `Item ${scale}` },
-              ...{ state: "running", stagesMs: stagesMs(scale) },
-            })),
-            checks: [],
-          })
-        : Response.json({
-            step: "hour",
-            from: now - 86_400_000,
-            to: now,
-            series: [],
-          })) as typeof fetch;
+      new URL(String(url)).pathname === "/api/overview"
+        ? new Response(null, { status: 404 })
+        : new URL(String(url)).pathname === "/api/metrics/stages"
+          ? Response.json({
+              items: [1, 2, 3, 4].map((scale) => ({
+                ...{ itemId: `i${scale}`, identifier: `PAS-${scale}`, title: `Item ${scale}` },
+                ...{ state: "running", stagesMs: stagesMs(scale) },
+              })),
+              checks: [],
+            })
+          : Response.json({
+              step: "hour",
+              from: now - 86_400_000,
+              to: now,
+              series: [],
+            })) as typeof fetch;
     const root = window.document.createElement("div") as unknown as HTMLElement;
     window.document.body.appendChild(root as never);
     createPerformance().mount(root, "http://127.0.0.1:8787");

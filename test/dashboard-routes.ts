@@ -294,6 +294,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("*", "/api/settings/*", "preserved", "src/settings"),
   ...[
     "agents",
+    "agent-updates",
     "brief",
     "brief/preview",
     "findings",

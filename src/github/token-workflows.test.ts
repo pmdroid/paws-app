@@ -1,7 +1,8 @@
 import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "bun:test";
+import { createMetricsRecorder } from "../metrics";
 import { mintInstallationToken } from "./token";
-import { INSTALLATION_PERMISSIONS, type GitHubClient } from "./types";
+import { GitHubTokenError, INSTALLATION_PERMISSIONS, type GitHubClient } from "./types";
 
 const PRIVATE_KEY = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -96,6 +97,39 @@ test("a read token never asks for workflows", async () => {
   await mint(client, id, "read");
   expect(requested).toEqual([{ contents: "read", metadata: "read" }]);
 });
+
+test.each([201, 403, 404, 422])(
+  "token response %i records missing installations only on 404",
+  async (status) => {
+    const metrics = createMetricsRecorder();
+    const { id } = installation();
+    const minted = mintInstallationToken({
+      client: {
+        async request() {
+          return { status, body: granted(INSTALLATION_PERMISSIONS) };
+        },
+      },
+      appId: "99",
+      installationId: id,
+      privateKeyPem: PRIVATE_KEY,
+      owner: "pmdroid",
+      repo: "paws-app",
+      metrics,
+    });
+    if (status === 201) expect((await minted).token).toBe("ghs_scoped");
+    else
+      await expect(minted).rejects.toThrow(
+        new GitHubTokenError(`installation token request failed with status ${status}`),
+      );
+    expect(
+      metrics.drain(Infinity).map(({ name, labels, count }) => ({ name, labels, count })),
+    ).toEqual(
+      status === 404
+        ? [{ name: "github.installation_missing", labels: { installation: id }, count: 1 }]
+        : [],
+    );
+  },
+);
 
 test("an installation that drops workflows after a token was minted falls back to fewer permissions", async () => {
   const refused: string[] = [];

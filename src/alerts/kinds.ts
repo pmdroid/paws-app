@@ -1,0 +1,23 @@
+export const ALERT_KINDS = [
+  { id: "agent_quota_exhausted", label: "Agent usage limit reached" },
+  { id: "dead_outbox", label: "Outbox delivery failed permanently" },
+  { id: "deploy_lag", label: "Paws deployment is behind" },
+  { id: "github_budget_low", label: "GitHub API budget is low" },
+  { id: "idle_capacity", label: "Runner slots are idle" },
+  { id: "intake_backlog", label: "Linear intake is backed up" },
+  { id: "merge_stalled", label: "Merge queue is stalled" },
+  { id: "orphaned_blocker", label: "A blocker has no active Paws item" },
+  { id: "repeated_failure", label: "An item repeatedly failed with the same error" },
+  { id: "reviewer_failure", label: "Reviews are repeatedly failing" },
+  { id: "runner_behind", label: "Runner is behind the latest release" },
+  { id: "runner_http_4xx", label: "Runner route is returning client errors" },
+  { id: "runner_pinned_backlog", label: "Queued items are waiting for a pinned runner" },
+  { id: "shared_check_failure", label: "The same test failed on multiple items" },
+  { id: "shared_failure_cause", label: "The same error affected multiple items" },
+  { id: "startup_pause", label: "New starts are paused for a repository" },
+  { id: "test_timeouts", label: "Closeout tests repeatedly timed out" },
+] as const;
+
+export function alertKind(id: string): string {
+  return id.split(":", 1)[0]!;
+}

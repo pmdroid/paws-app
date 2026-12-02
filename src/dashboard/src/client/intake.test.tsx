@@ -1,9 +1,8 @@
 import { overviewOf, fullStatusFixture, type FullStatus } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
-import { renderToStaticMarkup } from "react-dom/server";
 import type { StatusIntakeEntry } from "../contract";
 import { render } from "./render";
-import { themedMarkup } from "./theme";
+import { renderPerformance } from "./performance";
 
 const NOW = "2026-10-22T04:40:00.000Z";
 
@@ -63,20 +62,14 @@ function overview(snapshot: FullStatus): string {
   }).content;
 }
 
-function classNames(html: string, marker: string): string[] {
-  return [...html.matchAll(/class="([^"]*)"/g)]
-    .map((match) => match[1] ?? "")
-    .filter((value) => value.split(/\s+/).includes(marker));
-}
-
 describe("intake queue and Linear budget on the overview", () => {
   test("desktop: one line for the queue, the hold, the budget and every waiting issue", () => {
     const html = overview(burst());
-    expect(html).toContain('<h2 id="intake-heading">Intake</h2>');
+    expect(html).toContain('role="alert" aria-label="Linear and intake alerts"');
     expect(html).toContain("Intake: 3 waiting, oldest 4 min, next in 15 min");
     expect(html).toContain("Linear rate limit: waiting until 04:55 UTC");
-    expect(html).toContain("Linear budget: 0 of 1500 requests left this hour");
-    expect(html.match(/class="overview-row intake-row"/g)).toHaveLength(3);
+    expect(html).toContain("Linear request budget is low. 0 of 1500 requests left this hour");
+    expect(html.match(/class="intake-row"/g)).toHaveLength(3);
     expect(html.indexOf("ENG-301")).toBeLessThan(html.indexOf("ENG-302"));
     expect(html.indexOf("ENG-302")).toBeLessThan(html.indexOf("ENG-303"));
     expect(html).toContain("<b>Export audit log as CSV</b>");
@@ -95,14 +88,14 @@ describe("intake queue and Linear budget on the overview", () => {
     };
     let html = overview(snapshot);
     expect(html).toContain("Intake: 3 waiting, oldest 4 min, next in 30 s");
-    expect(html).toContain("Linear budget: 1180 of 1500 requests left this hour");
+    expect(html).not.toContain("requests left this hour");
     expect(html).not.toContain("Linear rate limit");
     snapshot.intake![1]!.nextAttemptAt = null;
     html = overview(snapshot);
     expect(html).toContain("Intake: 3 waiting, oldest 4 min, next now");
   });
 
-  test("an empty queue with a known budget still shows the budget", () => {
+  test("a healthy budget is visible on Performance even without historical metrics", () => {
     const snapshot = fullStatusFixture();
     snapshot.items = [];
     snapshot.questions = [];
@@ -114,8 +107,18 @@ describe("intake queue and Linear budget on the overview", () => {
       holdUntil: null,
     };
     const html = overview(snapshot);
-    expect(html).toContain("Intake: nothing waiting");
-    expect(html).toContain("Linear budget: 1499 of 1500 requests left this hour");
+    expect(html).not.toContain("Linear and intake alerts");
+    expect(html).not.toContain("requests left this hour");
+    const performance = renderPerformance({
+      range: "24h",
+      data: { from: 0, to: 1, series: [], items: [], checks: [] },
+      loading: false,
+      error: null,
+      linearBudget: snapshot.linearBudget,
+    });
+    expect(performance).toContain('data-perf-section="services"');
+    expect(performance).toContain("Linear, GitHub and the dashboard");
+    expect(performance).toContain("Linear budget: 1499 of 1500 requests left this hour");
   });
 
   test("a waiting intake shows even before any issue exists", () => {
@@ -126,24 +129,23 @@ describe("intake queue and Linear budget on the overview", () => {
   });
 
   test("a snapshot without intake data renders the overview as before", () => {
-    expect(overview(fullStatusFixture())).not.toContain("intake-heading");
+    expect(overview(fullStatusFixture())).not.toContain("Linear and intake alerts");
   });
 
-  test("390 px: rows wrap and long errors break instead of widening the page", () => {
-    const html = renderToStaticMarkup(<>{themedMarkup(overview(burst()))}</>);
-    for (const value of classNames(html, "intake-row")) {
-      expect(value).toContain("flex-wrap");
-      expect(value).toContain("min-w-0");
-    }
-    expect(classNames(html, "intake-row")).toHaveLength(3);
-    for (const value of classNames(html, "overview-copy")) {
-      expect(value).toContain("min-w-0");
-      expect(value).toContain("break-words");
-    }
-    expect(classNames(html, "overview-section").length).toBeGreaterThan(0);
+  test("an active hold is actionable on its own and expired budgets stay quiet", () => {
+    const snapshot = burst();
+    snapshot.intake = [];
+    const budget = snapshot.linearBudget!;
+    budget.requestsRemaining = 1499;
+    expect(overview(snapshot)).toContain("Linear rate limit: waiting until 04:55 UTC");
+    expect(overview(snapshot)).not.toContain("requests left this hour");
+    budget.requestsRemaining = 0;
+    budget.holdUntil = at(0);
+    budget.resetAt = at(0);
+    expect(overview(snapshot)).not.toContain("Linear and intake alerts");
   });
 
-  test("a webhook Linear may have disabled is a warning with the fix, on desktop and at 390 px", () => {
+  test("a webhook Linear may have disabled is a warning with the fix", () => {
     const snapshot = fullStatusFixture();
     snapshot.generatedAt = NOW;
     snapshot.linearWebhook = {
@@ -153,13 +155,10 @@ describe("intake queue and Linear budget on the overview", () => {
       lastVerifiedAt: at(40 * 60),
     };
     const html = overview(snapshot);
-    expect(html).toContain('<h2 id="intake-heading">Intake</h2>');
+    expect(html).toContain('role="alert" aria-label="Linear and intake alerts"');
     expect(html).toContain(
-      '<p class="settings-message" role="alert">Linear may have disabled the Paws webhook: the catch-up poll found events no webhook delivered. Last verified delivery 40 min ago. In Linear, open Settings &gt; API &gt; Applications &gt; Paws, re-enable its webhook.</p>',
+      "<p>Linear may have disabled the Paws webhook: the catch-up poll found events no webhook delivered. Last verified delivery 40 min ago. In Linear, open Settings &gt; API &gt; Applications &gt; Paws, re-enable its webhook.</p>",
     );
-    const narrow = renderToStaticMarkup(<>{themedMarkup(html)}</>);
-    const [warning] = classNames(narrow, "settings-message");
-    expect(warning).toContain("break-words");
     expect(overviewOf(snapshot).linearWebhook).toEqual(snapshot.linearWebhook!);
     expect(overview(fullStatusFixture())).not.toContain('role="alert"');
   });

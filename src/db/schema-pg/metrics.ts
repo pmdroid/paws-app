@@ -58,6 +58,7 @@ export const exportedAlert = pgTable("exported_alert", {
   key: text().primaryKey(),
   severity: text().notNull(),
   title: text().notNull(),
+  detail: text().notNull().default(""),
   since: bigint({ mode: "number" }).notNull(),
   count: doublePrecision().notNull(),
 });
@@ -69,6 +70,20 @@ export const alertEvent = pgTable("alert_event", {
   key: text().notNull(),
   severity: text().notNull(),
   title: text().notNull(),
+  detail: text().notNull().default(""),
   since: bigint({ mode: "number" }).notNull(),
   count: doublePrecision().notNull(),
+  observedAt: bigint("observed_at", { mode: "number" }).notNull().default(0),
 });
+
+export const alertEventDelivery = pgTable(
+  "alert_event_delivery",
+  {
+    eventRowId: bigint("event_row_id", { mode: "number" })
+      .notNull()
+      .references(() => alertEvent.id, { onDelete: "cascade" }),
+    destination: text().notNull(),
+    deliveredAt: bigint("delivered_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.eventRowId, table.destination] })],
+);

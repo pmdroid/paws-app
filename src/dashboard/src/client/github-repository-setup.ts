@@ -6,6 +6,11 @@ import { githubUrl } from "./github-url";
 import { githubDeliveryLine, type GitHubDelivery } from "./github-delivery";
 
 type Mapping = { repository: string; teamId: string };
+type SetupResponse = {
+  authorizationUrl?: string;
+  reconnect?: { installationId: string };
+  installationUrl?: string;
+};
 type Catalog = {
   signedIn: boolean;
   setupId?: string;
@@ -40,6 +45,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
   let pending = false;
   let installationUrl: string | undefined;
   let connected = false;
+  let installRequired = false;
   let waitingForInstall = false;
   let selection: Mapping[] = [];
   let page = 0;
@@ -59,6 +65,13 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     status.classList.toggle("text-muted-foreground", connected);
     if (connected) return renderMarkup(actions, "");
     renderMarkup(badge, "");
+    if (installRequired && installationUrl && !requiresSignIn) {
+      renderMarkup(
+        actions,
+        `<a class="btn primary" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Install the GitHub App</a><button class="btn" type="button" data-refresh${pending ? " disabled" : ""}>Refresh repositories</button>`,
+      );
+      return;
+    }
     renderMarkup(
       actions,
       `${requiresSignIn ? '<a class="btn primary" href="/auth/linear" data-signin>Sign in again</a>' : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
@@ -80,10 +93,12 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     const data = (await response.json().catch((caughtError1) => {
       journalCaught(caughtError1, "github-repository-setup.request.json", null);
       return null;
-    })) as {
-      error?: string;
-      code?: string;
-    } | null;
+    })) as
+      | ({
+          error?: string;
+          code?: string;
+        } & SetupResponse)
+      | null;
     if (!response.ok || !data) {
       if (
         data?.code === "reauth_required" ||
@@ -101,6 +116,28 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
       );
     }
     return data;
+  }
+  async function authorize(path: string, body: object) {
+    const { authorizationUrl } = await request(path, "POST", body);
+    window.location.assign(githubUrl(authorizationUrl ?? "", "authorize"));
+  }
+  async function recoverInstallation(data: SetupResponse) {
+    if (!data.reconnect && !data.installationUrl) return false;
+    connected = false;
+    catalog = null;
+    renderMarkup(editor, "");
+    if (data.reconnect) {
+      installRequired = false;
+      status.textContent = "Opening GitHub to reconnect…";
+      paintActions();
+      await authorize("/api/workspaces/github-connect", data.reconnect);
+    } else {
+      installationUrl = githubUrl(data.installationUrl!, "install");
+      installRequired = true;
+      status.textContent = "Give the GitHub App access to this workspace’s repositories.";
+      paintActions();
+    }
+    return true;
   }
   function updateSelection() {
     const unavailable = unavailableMappings();
@@ -204,6 +241,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
         status.textContent = "Ask your Paws operator to finish GitHub setup.";
         return;
       }
+      installRequired = false;
       installationUrl = health.installationUrl;
       requiresSignIn = health.requiresSignIn === true;
       if (requiresSignIn) {
@@ -212,19 +250,24 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
         renderMarkup(editor, "");
         status.textContent = "Sign in again to manage GitHub repositories.";
       } else {
-        catalog = (await request(
+        let data = await request(
           `/api/workspaces/github-setup${selected ? `?installationId=${encodeURIComponent(selected)}` : ""}`,
-        )) as unknown as Catalog;
+        );
+        if (await recoverInstallation(data)) return;
+        catalog = data as unknown as Catalog;
         if (!selected && catalog.mappings.length) {
           const account = catalog.installations?.find(
             (installation) =>
               installation.account.toLowerCase() ===
               catalog!.mappings[0]!.repository.split("/")[0]!.toLowerCase(),
           );
-          if (account && account.id !== catalog.installationId)
-            catalog = (await request(
+          if (account && account.id !== catalog.installationId) {
+            data = await request(
               "/api/workspaces/github-setup?installationId=" + encodeURIComponent(account.id),
-            )) as unknown as Catalog;
+            );
+            if (await recoverInstallation(data)) return;
+            catalog = data as unknown as Catalog;
+          }
         }
         selection = structuredClone(catalog.mappings);
         page = 0;
@@ -291,12 +334,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
       pending = true;
       setControls(true);
       paintActions();
-      void request("/api/workspaces/github-setup", "POST", {})
-        .then((body) => {
-          window.location.assign(
-            githubUrl((body as { authorizationUrl?: string }).authorizationUrl ?? "", "authorize"),
-          );
-        })
+      void authorize("/api/workspaces/github-setup", {})
         .catch((error: unknown) => {
           journalCaught(
             error,
@@ -355,7 +393,11 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     feedback.textContent = "Saving repository access…";
     setControls(true);
     void request("/api/workspaces/github-setup", "PUT", { installationId, mappings, setupId })
-      .then(async () => {
+      .then(async (data) => {
+        if (await recoverInstallation(data)) {
+          feedback.textContent = "";
+          return;
+        }
         pending = false;
         await load(installationId);
         feedback.textContent = "Repository access saved.";

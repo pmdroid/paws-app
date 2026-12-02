@@ -1,15 +1,14 @@
 import { SeverityNumber, type LogRecord } from "@opentelemetry/api";
 import {
-  clearExportedAlertsSteps,
   exportedAlertsSteps,
   deliveredAlertEventsSteps,
   observeAlertsSteps,
   pendingAlertEventsSteps,
   type Db,
-  readSetting,
+  pruneAlertEventsSteps,
   type ExportedAlertRow,
 } from "../db";
-import { TELEMETRY_SETTINGS_KEY, type Telemetry } from "../telemetry";
+import type { Telemetry } from "../telemetry";
 import { readAlerts, type AlertSeverity } from "./alerts";
 
 export const ALERTS_EXPORT_JOB = "alerts.export";
@@ -44,50 +43,62 @@ const logRecord = (event: string, alert: ExportedAlertRow, now: number): LogReco
 };
 
 export async function exportAlerts(db: Db, telemetry: Telemetry, now = Date.now()): Promise<void> {
-  const settings = telemetry.settings();
-  if (!settings.enabled || !settings.alerts.enabled) {
-    await db.run((q) => clearExportedAlertsSteps(q));
-    return;
-  }
-  const saved = await readSetting(db, TELEMETRY_SETTINGS_KEY);
-  const floor = RANK[settings.alerts.minSeverity];
   const open = new Map<string, ExportedAlertRow>();
   for (const alert of await readAlerts(db, now))
-    if (RANK[alert.severity] >= floor)
-      open.set(alert.id, {
-        key: alert.id,
-        severity: alert.severity,
-        title: alert.title,
-        since: alert.since,
-        count: alert.count ?? 0,
-      });
+    open.set(alert.id, {
+      key: alert.id,
+      severity: alert.severity,
+      title: alert.title,
+      detail: alert.detail,
+      since: alert.since,
+      count: alert.count ?? 0,
+    });
   const stored = await db.run((q) => exportedAlertsSteps(q));
   const known = new Set(stored.map((row) => row.key));
   const raised = [...open.values()].filter((alert) => !known.has(alert.key));
   const gone = stored.filter((row) => !open.has(row.key));
   const events = [
     ...raised.map((alert) => ({ ...alert, event: "paws.alert.raised" })),
-    ...(settings.alerts.sendCleared ? gone : []).map((row) => ({
+    ...gone.map((row) => ({
       ...row,
       event: "paws.alert.cleared",
     })),
   ].map((row) => ({ ...row, eventId: eventId(row.event, row) }));
-  const observed = await db.run((q) =>
+  await db.run((q) =>
     observeAlertsSteps(q, {
       raised,
       gone: gone.map((row) => row.key),
       events,
-      settings: { key: TELEMETRY_SETTINGS_KEY, value: saved },
+      now,
     }),
   );
-  if (!observed) return;
-  const pending = await db.run((q) => pendingAlertEventsSteps(q, ALERTS_EXPORT_MAX_RECORDS));
-  if (pending.length === 0) return;
-  if (!(await telemetry.sendAlerts(pending.map((row) => logRecord(row.event, row, now))))) return;
+  const settings = telemetry.settings();
+  const enabled = settings.enabled && settings.alerts.enabled;
+  await db.run((q) =>
+    pruneAlertEventsSteps(q, enabled ? ["otlp"] : [], now - 7 * 24 * 60 * 60_000),
+  );
+  if (!enabled) return;
+  const pending = await db.run((q) =>
+    pendingAlertEventsSteps(q, "otlp", ALERTS_EXPORT_MAX_RECORDS),
+  );
+  const send: typeof pending = [];
+  const skipped: number[] = [];
+  for (const row of pending) {
+    if (
+      (RANK[row.severity as AlertSeverity] ?? 0) < RANK[settings.alerts.minSeverity] ||
+      (!settings.alerts.sendCleared && row.event === "paws.alert.cleared")
+    )
+      skipped.push(row.id);
+    else send.push(row);
+  }
+  if (skipped.length) await db.run((q) => deliveredAlertEventsSteps(q, "otlp", skipped));
+  if (send.length === 0) return;
+  if (!(await telemetry.sendAlerts(send.map((row) => logRecord(row.event, row, now))))) return;
   await db.run((q) =>
     deliveredAlertEventsSteps(
       q,
-      pending.map((row) => row.id),
+      "otlp",
+      send.map((row) => row.id),
     ),
   );
 }

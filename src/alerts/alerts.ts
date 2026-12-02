@@ -33,6 +33,7 @@ export const ALERTS_PATH = "/api/alerts";
 const MINUTE_MS = 60_000;
 export const RUNNER_4XX_THRESHOLD = 30;
 export const RUNNER_4XX_WINDOW_MS = 10 * MINUTE_MS;
+const GITHUB_INSTALLATION_MISSING_WINDOW_MS = 10 * MINUTE_MS;
 export const REPEATED_FAILURE_ATTEMPTS = 5;
 export const REPEATED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const TEST_TIMEOUT_THRESHOLD = 3;
@@ -85,6 +86,33 @@ function runnerHttp4xx(
       since,
       count,
     }));
+}
+
+function githubInstallationMissing(rows: readonly MetricMinuteRow[], now: number): Alert[] {
+  const installations = new Map<string, { count: number; since: number }>();
+  for (const { name, labels, minute, count } of rows) {
+    const installation = labels.installation;
+    if (
+      name !== "github.installation_missing" ||
+      !installation ||
+      minute < now - GITHUB_INSTALLATION_MISSING_WINDOW_MS
+    )
+      continue;
+    const found = installations.get(installation) ?? { count: 0, since: minute };
+    installations.set(installation, {
+      count: found.count + count,
+      since: Math.min(found.since, minute),
+    });
+  }
+  return [...installations].map(([installation, { count, since }]) => ({
+    id: `github_installation_missing:${installation}`,
+    severity: "critical",
+    title: `The GitHub App installation ${installation} no longer exists`,
+    detail:
+      "Every GitHub call for this workspace fails with 404. Reinstall the GitHub App or reconnect it under Workspace › Integrations › GitHub.",
+    since,
+    count,
+  }));
 }
 
 function repeatedFailures(jobs: readonly AlertJobRow[]): Alert[] {
@@ -484,7 +512,11 @@ export async function readAlerts(
 ): Promise<Alert[]> {
   const from = Math.floor((now - RUNNER_4XX_WINDOW_MS) / MINUTE_MS) * MINUTE_MS;
   const metrics = await db.run((q) =>
-    metricMinutesSteps(q, { names: ["http.request"], from, to: now + MINUTE_MS }),
+    metricMinutesSteps(q, {
+      names: ["http.request", "github.installation_missing"],
+      from,
+      to: now + MINUTE_MS,
+    }),
   );
   const github = await db.run((q) =>
     metricMinutesSteps(q, {
@@ -524,6 +556,7 @@ export async function readAlerts(
     : [];
   return [
     ...runnerHttp4xx(metrics),
+    ...githubInstallationMissing(metrics, now),
     ...githubBudgetLow(github, now),
     ...repeatedFailures(facts.jobs),
     ...testTimeouts(facts.testTimeouts),

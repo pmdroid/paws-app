@@ -79,7 +79,7 @@ import { detailLine, detailGlyph, timeInState } from "./issue-detail";
 import { riskCard } from "./risk";
 import { renderQuestions } from "./questions";
 import { renderHealthAlerts, type HealthAlert } from "./health-alerts";
-import { renderIntake } from "./intake";
+import { renderIntakeAlerts } from "./intake";
 import { renderSetupChecklist } from "./setup-checklist";
 import { dashboardPath } from "../../../dashboard-links";
 
@@ -357,10 +357,10 @@ function viewOverview(
   alerts?: readonly HealthAlert[],
   selection?: string,
 ): string {
-  const warnings = `${renderHealthAlerts(alerts, overview.generatedAt)}${renderSetupChecklist(overview.setup)}${renderPushOutages(overview)}`;
-  const intake = renderIntake(overview);
+  const warnings = `${renderHealthAlerts(alerts, overview.generatedAt)}${renderSetupChecklist(overview.setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
+  const stats = mergedTimesSection(overview.mergedTimes ?? undefined);
   if (!overview.issues.length && !overview.questions.length)
-    return `<div class="mx-6">${pageHeading("overview")}${warnings}${intake}<div class="empty">${esc(EMPTY_ISSUES)}<p class="muted">${esc(EMPTY_PAGES)}</p></div></div>`;
+    return `<div class="mx-6">${pageHeading("overview")}${warnings}<div class="empty">${esc(EMPTY_ISSUES)}<p class="muted">${esc(EMPTY_PAGES)}</p></div>${stats}</div>`;
   const needs = needsYou(overview);
   const items = new Map(overview.issues.map((item) => [item.id, item]));
   const open = overview.issues.filter((item) => !needs.has(item.id));
@@ -402,7 +402,7 @@ function viewOverview(
       ${rows.map((key) => overviewRow(key, items.get(key), needs.get(key), key === selected, overview.generatedAt)).join("")}</section>`,
       )
       .join("")}
-    <div class="mx-6">${intake}${mergedTimesSection(overview.mergedTimes ?? undefined)}</div></div>`;
+    ${stats}</div>`;
 }
 
 function overviewRow(
