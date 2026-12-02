@@ -31,16 +31,13 @@ export type RepositoryVmSettingsOptions = {
 
 type Size = readonly [number, number];
 
-const FIELDS = ["maxCpus", "maxMemoryGb", "pinnedCpus", "pinnedMemoryGb", "approvedPackages"];
+const FIELDS = ["maxCpus", "maxMemoryGb", "pinnedCpus", "pinnedMemoryGb"];
 const LIMITS: Record<string, number> = { Cpus: 64, MemoryGb: 256 };
-const PACKAGE = /^[a-z0-9][a-z0-9+.-]{0,99}$/;
-const MAX_PACKAGES = 100;
 const EMPTY: RepositoryVmSettingFields = {
   maxCpus: null,
   maxMemoryGb: null,
   pinnedCpus: null,
   pinnedMemoryGb: null,
-  approvedPackages: [],
 };
 
 export async function handleRepositoryVmSettingsRequest(
@@ -129,14 +126,6 @@ function parsed(
       if (value !== null && (typeof value !== "number" || !(value > 0) || value > max))
         return `${kind}${unit} must be a number above 0 and at most ${max}, or null.`;
     }
-  if (next.approvedPackages === null) next.approvedPackages = [];
-  if (
-    !Array.isArray(next.approvedPackages) ||
-    next.approvedPackages.length > MAX_PACKAGES ||
-    !next.approvedPackages.every((name) => typeof name === "string" && PACKAGE.test(name))
-  )
-    return `approvedPackages must be at most ${MAX_PACKAGES} package names such as "libxml2" (lowercase letters, digits, +, . and -).`;
-  next.approvedPackages = [...new Set(next.approvedPackages)];
   const { pinnedCpus: cpus, pinnedMemoryGb: memory } = next;
   if ((cpus === null) !== (memory === null))
     return "Pin both pinnedCpus and pinnedMemoryGb, or neither.";
@@ -197,7 +186,7 @@ async function change(request: Request, options: RepositoryVmSettingsOptions): P
   }
   await options.audit(
     "settings.repository-vm",
-    `Set the VM settings of ${repository}: cap ${next.maxCpus ?? "none"} vCPU / ${next.maxMemoryGb ?? "none"} GB, pin ${next.pinnedCpus === null ? "none" : `${next.pinnedCpus} vCPU / ${next.pinnedMemoryGb} GB`}, packages ${next.approvedPackages.join(" ") || "none"}`,
+    `Set the VM settings of ${repository}: cap ${next.maxCpus ?? "none"} vCPU / ${next.maxMemoryGb ?? "none"} GB, pin ${next.pinnedCpus === null ? "none" : `${next.pinnedCpus} vCPU / ${next.pinnedMemoryGb} GB`}`,
   );
   return json(await listing(options));
 }

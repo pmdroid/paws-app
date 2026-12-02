@@ -108,7 +108,6 @@ export const repositoryVmSetting = pgTable(
     maxMemoryGb: doublePrecision("max_memory_gb"),
     pinnedCpus: doublePrecision("pinned_cpus"),
     pinnedMemoryGb: doublePrecision("pinned_memory_gb"),
-    approvedPackages: jsonb("approved_packages").default([]).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
     updatedBy: text("updated_by"),
   },

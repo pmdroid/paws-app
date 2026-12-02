@@ -85,7 +85,6 @@ test("GET shows each repository's file request beside its settings", async () =>
       maxMemoryGb: null,
       pinnedCpus: null,
       pinnedMemoryGb: null,
-      approvedPackages: [],
       updatedAt: null,
       updatedBy: null,
     },
@@ -96,14 +95,13 @@ test("GET shows each repository's file request beside its settings", async () =>
   ]);
 });
 
-test("an admin sets and clears a cap, a pin and approved packages", async () => {
+test("an admin sets and clears a cap and a pin", async () => {
   const cap = await call("PUT", { repository: "Acme/API", maxCpus: 8, maxMemoryGb: 16 });
   expect(cap.status).toBe(200);
   const pin = await call("PUT", {
     repository: "acme/api",
     pinnedCpus: 6,
     pinnedMemoryGb: 12,
-    approvedPackages: ["libxml2", "libc6-dev", "libxml2"],
   });
   expect(pin.status).toBe(200);
   expect((await api()).repositories[0]).toMatchObject({
@@ -111,7 +109,6 @@ test("an admin sets and clears a cap, a pin and approved packages", async () => 
     maxMemoryGb: 16,
     pinnedCpus: 6,
     pinnedMemoryGb: 12,
-    approvedPackages: ["libxml2", "libc6-dev"],
     updatedAt: 50,
     updatedBy: "u1",
   });
@@ -124,12 +121,11 @@ test("an admin sets and clears a cap, a pin and approved packages", async () => 
   expect((await api()).repositories[0]).toMatchObject({
     maxCpus: null,
     maxMemoryGb: null,
-    approvedPackages: [],
     updatedAt: null,
   });
   expect(audits.map(([action]) => action)).toEqual(Array(4).fill("settings.repository-vm"));
   expect(audits[1]![1]).toBe(
-    "Set the VM settings of acme/api: cap 8 vCPU / 16 GB, pin 6 vCPU / 12 GB, packages libxml2 libc6-dev",
+    "Set the VM settings of acme/api: cap 8 vCPU / 16 GB, pin 6 vCPU / 12 GB",
   );
 });
 
@@ -139,7 +135,7 @@ test("a member gets 403 and nothing changes", async () => {
   expect(audits).toEqual([]);
 });
 
-test("an invalid pin, cap or package is refused", async () => {
+test("an invalid pin or cap is refused", async () => {
   await call("PUT", { repository: "acme/api", maxCpus: 4, maxMemoryGb: 8 });
   const refused = async (body: Record<string, unknown>) => {
     const response = await call("PUT", { repository: "acme/api", ...body });
@@ -157,8 +153,6 @@ test("an invalid pin, cap or package is refused", async () => {
   );
   expect(await refused({ maxCpus: 65 })).toContain("maxCpus must be a number above 0");
   expect(await refused({ maxMemoryGb: 0 })).toContain("maxMemoryGb must be a number above 0");
-  expect(await refused({ approvedPackages: ["libxml2; rm -rf /"] })).toContain("approvedPackages");
-  expect(await refused({ approvedPackages: "libxml2" })).toContain("approvedPackages");
   expect(await refused({ size: 4 })).toContain("Unknown field size");
   expect((await call("PUT", { repository: "acme/other", maxCpus: 4 })).status).toBe(404);
   expect((await api()).repositories[0]).toMatchObject({ maxCpus: 4, pinnedCpus: null });
@@ -167,25 +161,23 @@ test("an invalid pin, cap or package is refused", async () => {
 test("an unchanged pin that is no longer offered still allows other edits", async () => {
   await call("PUT", { repository: "acme/api", pinnedCpus: 6, pinnedMemoryGb: 12 });
   instaBox = null;
-  expect((await call("PUT", { repository: "acme/api", approvedPackages: ["git"] })).status).toBe(
-    200,
-  );
+  expect((await call("PUT", { repository: "acme/api", maxMemoryGb: 16 })).status).toBe(200);
   expect((await call("PUT", { repository: "acme/api", maxCpus: 4 })).status).toBe(400);
   expect((await api()).repositories[0]).toMatchObject({
     pinnedCpus: 6,
     maxCpus: null,
-    approvedPackages: ["git"],
+    maxMemoryGb: 16,
   });
 });
 
 test("concurrent partial edits keep each other's fields, and a refused one stores nothing", async () => {
   const puts = await Promise.all([
     call("PUT", { repository: "acme/api", maxCpus: 8 }),
-    call("PUT", { repository: "acme/api", approvedPackages: ["git"] }),
+    call("PUT", { repository: "acme/api", maxMemoryGb: 16 }),
     call("PUT", { repository: "acme/web", pinnedCpus: 3, pinnedMemoryGb: 6 }),
   ]);
   expect(puts.map((response) => response.status)).toEqual([200, 200, 400]);
   const [apiRow, web] = (await api()).repositories;
-  expect(apiRow).toMatchObject({ maxCpus: 8, approvedPackages: ["git"] });
+  expect(apiRow).toMatchObject({ maxCpus: 8, maxMemoryGb: 16 });
   expect(web).toMatchObject({ pinnedCpus: null, updatedAt: null });
 });

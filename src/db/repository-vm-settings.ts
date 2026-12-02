@@ -6,7 +6,6 @@ export type RepositoryVmSettingFields = {
   maxMemoryGb: number | null;
   pinnedCpus: number | null;
   pinnedMemoryGb: number | null;
-  approvedPackages: string[];
 };
 
 export type RepositoryVmSetting = RepositoryVmSettingFields & {
@@ -22,7 +21,7 @@ export function* repositoryVmSettingsSteps(
 ): Steps<RepositoryVmSetting[]> {
   if (repositories.length === 0) return [];
   const t = q.t.repositoryVmSetting;
-  const rows = yield* q.all(
+  return yield* q.all(
     q.orm
       .select({
         repository: t.repository,
@@ -30,7 +29,6 @@ export function* repositoryVmSettingsSteps(
         maxMemoryGb: t.maxMemoryGb,
         pinnedCpus: t.pinnedCpus,
         pinnedMemoryGb: t.pinnedMemoryGb,
-        approvedPackages: t.approvedPackages,
         updatedAt: t.updatedAt,
         updatedBy: t.updatedBy,
       })
@@ -46,7 +44,6 @@ export function* repositoryVmSettingsSteps(
       )
       .orderBy(t.repository),
   );
-  return rows.map((row) => ({ ...row, approvedPackages: row.approvedPackages as string[] }));
 }
 
 export function* changeRepositoryVmSettingSteps(
@@ -76,13 +73,12 @@ export function* changeRepositoryVmSettingSteps(
         maxMemoryGb: t.maxMemoryGb,
         pinnedCpus: t.pinnedCpus,
         pinnedMemoryGb: t.pinnedMemoryGb,
-        approvedPackages: t.approvedPackages,
       })
       .from(t)
       .where(where)
       .for("update"),
   );
-  const next = input.change({ ...saved!, approvedPackages: saved!.approvedPackages as string[] });
+  const next = input.change(saved!);
   if (typeof next === "string") throw new RangeError(next);
   yield* q.exec(
     q.orm
