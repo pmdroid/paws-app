@@ -11,6 +11,7 @@ import {
 } from "../provisioning";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver";
+import { issueVmAptCommand } from "./resources";
 import type { StartQueue } from "./start-queue";
 
 export const BOAT_PREPARE_COMMAND = [
@@ -52,6 +53,7 @@ export type BoatIssueVmCreate = {
   key: string;
   snapshot: string | null;
   size: ExeDevVmSize;
+  packages?: string[];
   mintToken: () => Promise<string>;
 };
 
@@ -156,6 +158,16 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
           "failed",
           `Preparing ${input.name} for the runner failed: ${prepared.stderr.trim().slice(0, 300)}`,
         );
+      if (input.packages?.length) {
+        const installed = await boat.execVm(input.name, issueVmAptCommand(input.packages), {
+          timeoutMs: 300_000,
+        });
+        if (installed.exitCode !== 0)
+          throw new BoatIssueVmError(
+            "failed",
+            `Installing issue VM packages failed: ${installed.stderr.trim().slice(-300)}`,
+          );
+      }
       try {
         await stop(input.name, options.sleepMs ?? 60_000);
       } catch (error) {

@@ -1,13 +1,20 @@
-import { vmSizeFor, type VmSizes } from "../config";
-import { setIssueVmRunnerSteps, type Db } from "../db";
-import { isProvisioningError, type EnrolledRunner, type ProviderVm } from "../provisioning";
+import { issueVmByIdSteps, setIssueVmRunnerSteps, type Db } from "../db";
+import {
+  isProvisioningError,
+  type EnrolledRunner,
+  type ExeDevVmSize,
+  type ProviderVm,
+} from "../provisioning";
 import type { IssueVmDriver, IssueVmFound } from "./lifecycle";
+
+import { boatIssueVmSize, DEFAULT_ISSUE_VM } from "./resources";
 
 export type ProviderIssueVmCreate = {
   name: string;
   key: string;
   snapshot: string | null;
-  size: { cpu?: number; memoryGb?: number };
+  size: ExeDevVmSize;
+  packages?: string[];
   mintToken: () => Promise<string>;
 };
 
@@ -22,7 +29,6 @@ export type IssueVmDriverOptions = {
   store: Db;
   getVm(name: string): Promise<ProviderVm>;
   snapshot: (id: string) => string | null | Promise<string | null>;
-  vmSizes: () => VmSizes | undefined;
   mintToken: (id: string) => Promise<string>;
 };
 
@@ -35,11 +41,21 @@ export function createProviderIssueVmDriver(
 ): IssueVmDriver {
   return {
     async create(id, call) {
+      const spec =
+        (await options.store.run((q) => issueVmByIdSteps(q, id)))?.spec ?? DEFAULT_ISSUE_VM;
       const runner = await vms.create({
         name: issueVmName(id),
         key: `paws-issue-vm-${id}`,
         snapshot: await options.snapshot(id),
-        size: vmSizeFor(options.vmSizes(), provider),
+        size:
+          provider === "boat"
+            ? boatIssueVmSize(spec)
+            : {
+                cpu: spec.vcpus,
+                memoryGb: spec.memoryGb,
+                ...(spec.diskGb === null ? {} : { diskGb: Math.ceil(spec.diskGb) }),
+              },
+        ...(spec.packages.length > 0 ? { packages: spec.packages } : {}),
         mintToken: () => options.mintToken(id),
       });
       call.signal.throwIfAborted();

@@ -554,6 +554,13 @@
       "when": 1796190270723,
       "tag": "0078_repository_vm_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796194947295,
+      "tag": "0079_issue_vm_spec",
+      "breakpoints": true
     }
   ]
 }

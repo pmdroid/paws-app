@@ -329,7 +329,7 @@ test("vm.sh seeds the VM, starts its network rules and runs Cloud Hypervisor wit
 test("vm.sh moves a staged bootstrap token into the seed once and deletes the seed once Cloud Hypervisor holds it", () => {
   const { run, copied, enroll, config, state, proc } = vmScript();
   mkdirSync(enroll);
-  writeFileSync(join(enroll, A), "bootstrap-token-0123456789");
+  writeFileSync(join(enroll, A), "bootstrap-token-0123456789\nbinutils libc6-dev");
   writeFileSync(
     config,
     '{"controlPlaneUrl":"https://paws.test:8787","runnerApiUrl":"https://public.test"}\n',
@@ -344,6 +344,9 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
   );
   expect(userData).toContain(
     `paws-runner runner enroll --config /etc/paws-runner/config.json --name paws-vm-${A.toLowerCase()} --token-file /var/lib/paws-bootstrap/enrollment-token`,
+  );
+  expect(userData).toMatch(
+    /apt-get install -y -- binutils libc6-dev.*PAWS_APT_FAILURE.*exit 1.*runner enroll/,
   );
   expect(userData).toContain("for try in $(seq 40)");
   expect(userData).toContain(

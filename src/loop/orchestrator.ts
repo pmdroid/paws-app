@@ -2953,7 +2953,7 @@ export class Orchestrator {
     let capacityRun: { itemId: string; runId: string } | undefined;
     let capacityParked = false;
     try {
-      await this.executeQueued(job.payload);
+      await this.executeQueued(job);
     } catch (error) {
       const itemId = readString(job.payload, "itemId");
       const item =
@@ -3666,7 +3666,8 @@ export class Orchestrator {
     }
   }
 
-  private async executeQueued(payload: unknown): Promise<void> {
+  private async executeQueued(job: Job): Promise<void> {
+    const { payload } = job;
     if (this.shuttingDown) throw new Error("Paws is shutting down");
     const itemId = readString(payload, "itemId");
     if (itemId === null) return;
@@ -3702,7 +3703,17 @@ export class Orchestrator {
           return;
         }
       }
+      const { issueVm } = this.options;
+      const at = this.now();
+      const prepareVm = await this.store.transaction(function* (q) {
+        if (!issueVm || (yield* getWorkItemRepositorySteps(q, itemId))) return null;
+        return yield* issueVm(q, itemId, at);
+      });
       if (!(await this.selectRepository(item))) return;
+      if (prepareVm && !("runnerId" in prepareVm)) {
+        await this.requeueForModel(item, job, "Wait for the repository's issue VM.");
+        return;
+      }
       const now = this.now();
       const paused = await this.store.transaction((q) => startupPausedSteps(q, loaded.id, now));
       if (paused !== null) throw new StartupPaused(paused);

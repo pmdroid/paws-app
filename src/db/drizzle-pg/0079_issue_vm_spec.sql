@@ -1,0 +1,1 @@
+ALTER TABLE "issue_vm" ADD COLUMN "spec" jsonb;
