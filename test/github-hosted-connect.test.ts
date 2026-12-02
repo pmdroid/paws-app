@@ -163,6 +163,9 @@ async function fixture() {
   const hook = { secrets: [] as string[], before: undefined as (() => Promise<void>) | undefined };
   const github = {
     repoStatus: 200,
+    listTokenStatus: 201,
+    listStatus: 200,
+    installationId: 22,
     suspended: false,
     installed: [
       { id: 1, full_name: "acme/widgets", private: true },
@@ -243,7 +246,7 @@ async function fixture() {
         await beforeInstallation?.();
         return Response.json(
           {
-            id: 22,
+            id: github.installationId,
             app_id: 99,
             suspended_at: github.suspended ? "2026-11-13T00:00:00Z" : null,
             permissions: INSTALLATION_PERMISSIONS,
@@ -256,6 +259,8 @@ async function fixture() {
           { permissions: { admin: false, pull: true } },
           { status: github.repoStatus },
         );
+      if (url.pathname === "/installation/repositories" && github.listStatus !== 200)
+        return new Response(null, { status: github.listStatus });
       if (url.pathname === "/installation/repositories")
         return Response.json({
           total_count: github.installed.length,
@@ -274,7 +279,7 @@ async function fixture() {
             expires_at: new Date(Date.now() + 3600000).toISOString(),
             permissions: { metadata: "read" },
           },
-          { status: 201 },
+          { status: github.listTokenStatus },
         );
       if (url.pathname === "/app/installations/22/access_tokens") {
         const name = (JSON.parse(body) as { repositories: string[] }).repositories[0];
@@ -1129,6 +1134,63 @@ async function connectedWorkspace() {
     );
   return { f, installations, get, listed, put };
 }
+test.each([
+  ["token 404", 404, 200, 200, 200, { reconnect: { installationId: "2" } }],
+  ["list 404", 201, 404, 200, 200, { reconnect: { installationId: "2" } }],
+  [
+    "missing installation",
+    404,
+    200,
+    404,
+    200,
+    { installationUrl: "https://github.com/apps/fixture-paws/installations/new" },
+  ],
+  [
+    "token 500",
+    500,
+    200,
+    200,
+    409,
+    { error: "GitHub setup could not be completed. Refresh or sign in with GitHub again." },
+  ],
+] as const)(
+  "stored GitHub installation recovery handles %s",
+  async (_scenario, tokenStatus, listStatus, discoveryStatus, status, body) => {
+    const { f, get } = await connectedWorkspace();
+    try {
+      const stored = await connection(f.db);
+      const pending = await oauthCount(f.db);
+      f.github.listTokenStatus = tokenStatus;
+      f.github.listStatus = listStatus;
+      f.github.installationId = 2;
+      f.setInstallationStatus(discoveryStatus);
+      const before = f.calls.length;
+
+      expect(await get()).toEqual({ status, body });
+      expect(await connection(f.db)).toEqual(stored);
+      expect(await oauthCount(f.db)).toBe(pending);
+      expect(
+        f.calls.slice(before).some(({ path }) => path === "/repos/acme/widgets/installation"),
+      ).toBe(tokenStatus !== 500);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test("reconnect discovery rechecks workspace access before returning the installation", async () => {
+  const { f, get } = await connectedWorkspace();
+  try {
+    f.github.listTokenStatus = 404;
+    f.github.installationId = 2;
+    f.setBeforeInstallation(() => demote(f.db, "admin"));
+    expect((await get()).status).toBe(403);
+    expect((await connection(f.db))?.installationId).toBe("22");
+  } finally {
+    await f.close();
+  }
+});
+
 const gadgets = { id: 2, full_name: "acme/gadgets" };
 
 test("after first setup an admin lists and saves cached repositories without GitHub sign-in", async () => {
