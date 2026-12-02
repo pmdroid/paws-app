@@ -847,7 +847,7 @@ function issueProperties(
       external(item.session.url, "Linear session") +
         (item.session.shared.length ? ` shared with ${issueLinks(item.session.shared, ", ")}` : ""),
     ]);
-  return `<aside class="issue-rail border-s border-[var(--g3)] bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties">
+  return `<aside class="issue-rail bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties">
     <h2>Properties</h2>${factList([
       [
         "Status",

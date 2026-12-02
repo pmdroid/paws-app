@@ -2002,16 +2002,28 @@ a.visual-review-frame:focus-visible {
   background: var(--g2);
 }
 
+.issue-content {
+  container: issue-detail / inline-size;
+}
 .issue-page {
-  @apply grid grid-cols-[minmax(0,1fr)_280px] bg-[var(--g0)] [overflow-wrap:anywhere];
+  @apply grid grid-cols-1 grid-rows-[auto_1fr] bg-[var(--g0)] [overflow-wrap:anywhere];
   min-height: calc(100dvh - 44px - var(--row));
   font-size: var(--t-body);
 }
 .issue-document {
-  @apply flex min-w-0 max-w-[880px] flex-col px-8 py-6;
+  @apply flex w-full min-w-0 flex-col px-4 py-6;
 }
-.issue-page :is(.issue-id-row, .issue-actions, .issue-section-heading, .issue-step-label) {
+.issue-rail {
+  @apply border-t border-[var(--g3)];
+}
+.issue-page :is(.issue-id-row, .issue-actions, .issue-section-heading) {
   @apply flex flex-wrap items-center gap-2;
+}
+.issue-page .issue-step-label {
+  @apply flex items-start gap-2;
+}
+.issue-page .issue-step-label > span {
+  @apply shrink-0;
 }
 .issue-page :is(.issue-actions, .issue-section-heading > a, .issue-section-heading > button) {
   margin-inline-start: auto;
@@ -2073,12 +2085,15 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   [data-key="e"] {
   display: none;
 }
-@media (max-width: 1040px) {
+@container issue-detail (min-width: 760px) {
   .issue-page {
-    @apply grid-cols-1;
+    @apply grid-cols-[minmax(0,1fr)_240px] grid-rows-none;
   }
   .issue-document {
-    @apply px-4;
+    @apply px-8;
+  }
+  .issue-rail {
+    @apply border-s border-t-0;
   }
 }
 
