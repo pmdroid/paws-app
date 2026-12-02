@@ -185,7 +185,7 @@ describe("InstaBox issue VMs", () => {
     await create("pas-1-vm", { cpu: 6, memoryGb: 12 });
     expect(instaBox.machines.get("pas-1-vm")?.size).toEqual({ cpu: 8, memoryGb: 16 });
     await expect(create("pas-2-vm", { cpu: 9, memoryGb: 16 })).rejects.toThrow(
-      "No issue VM size fits",
+      "larger than any available issue VM",
     );
     expect(instaBox.machines.size).toBe(1);
     await create("pas-3-vm", vmSizeFor(undefined, "instabox"));

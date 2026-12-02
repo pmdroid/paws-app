@@ -261,7 +261,7 @@ describe("InstaBox client", () => {
       tier: "pro",
       alwaysOn: true,
       startsPerMinute: 30,
-      sizes: [{ vcpus: 4, memMiB: 8192 }],
+      sizes: org.allowedSpecs,
     });
     const bare = client(() => json(200, { orgs: [{ allowedSpecs: [] }] }));
     expect(await bare.box.listSizes()).toEqual([]);
