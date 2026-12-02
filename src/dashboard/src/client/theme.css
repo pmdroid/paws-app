@@ -2335,23 +2335,31 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .acct-row.ds-row {
   height: auto;
   min-height: var(--row);
-  grid-template-columns: 200px minmax(0, 1fr) 88px 72px;
+  grid-template-areas: "name usage status action";
+  grid-template-columns: 200px minmax(0, 1fr) 120px 72px;
   align-items: start;
   gap: var(--s-4);
   padding: var(--s-3) var(--s-6) var(--s-5);
 }
 .acct-title {
+  grid-area: name;
   overflow-wrap: anywhere;
 }
 .acct-title strong {
   font-weight: 500;
 }
 .acct-row > .ds-status {
+  grid-area: status;
+  white-space: nowrap;
   min-height: var(--control);
 }
 .acct-manage {
+  grid-area: action;
   justify-self: end;
   width: max-content;
+}
+.acct-detail {
+  grid-area: usage;
 }
 .acct-detail,
 .acct-usage {
@@ -2410,7 +2418,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 @media (max-width: 1100px) {
   .acct-row.ds-row {
-    grid-template-columns: minmax(96px, 1fr) minmax(0, 3fr) 88px 72px;
+    grid-template-columns: minmax(96px, 1fr) minmax(0, 3fr) 120px 72px;
     gap: var(--s-2);
   }
   .meter-row {
@@ -2425,14 +2433,16 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 @media (max-width: 800px) {
   .acct-row.ds-row {
-    grid-template-columns: minmax(0, 1fr) 88px 72px;
+    grid-template-areas:
+      "name status action"
+      "usage usage usage";
+    grid-template-columns: minmax(0, 1fr) 120px 72px;
   }
   .acct-detail:empty {
     display: none;
   }
-  .acct-detail {
-    grid-column: 1 / -1;
-    grid-row: 2;
+  .acct-row:has(.acct-detail:empty) {
+    grid-template-areas: "name status action";
   }
   .acct-header,
   .acct-group .ds-settings-section,

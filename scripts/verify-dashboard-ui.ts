@@ -68,7 +68,7 @@ const AGENT_ACCOUNTS = [
     index === 0
       ? {
           observedAt: Date.now() - 120_000,
-          limits: [{ window: "5h", usedPercent: 62, resetsAt: Date.now() + 7_200_000 }],
+          limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 7_200_000 }],
         }
       : null,
   ...(index === 2 ? { auth: "api_key" } : {}),
@@ -2332,9 +2332,19 @@ async function verifyDashboard() {
         const card = reader.locator('[data-account-id="A2"]');
         const status = card.locator(".ds-status");
         const signedOutColumn = (await status.boundingBox())!.x;
+        const extraUsage = reader.locator('[data-account-id="A1"] .ds-status');
+        await expect(extraUsage).toHaveText("On extra usage");
+        const usageStatus = (await extraUsage.boundingBox())!;
+        expect(usageStatus.x).toBe(signedOutColumn);
+        expect(usageStatus.height).toBe(28);
+        const manage = card.locator("[data-account-manage]");
+        const actionColumn = (await manage.boundingBox())!;
         await card.getByRole("button", { name: "Manage Personal" }).click();
         await expect(card.locator(".acct-detail")).toBeEmpty();
         expect((await status.boundingBox())!.x).toBe(signedOutColumn);
+        expect((await manage.boundingBox())!.x + (await manage.boundingBox())!.width).toBeCloseTo(
+          actionColumn.x + actionColumn.width,
+        );
         await card.getByRole("button", { name: "Use an API key" }).click();
         await expect(card.getByPlaceholder("Anthropic API key")).toBeVisible();
         await card.getByPlaceholder("Anthropic API key").fill("sk-ant-api03-rejected");
