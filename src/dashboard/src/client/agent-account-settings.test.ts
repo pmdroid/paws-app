@@ -678,8 +678,7 @@ test("an open key field replaces the row's sign-in action, and a runnerless key 
 test("j and k move between agent groups, Enter manages the focused account and n opens Add account", async () => {
   agent = "codex";
   const root = await mount();
-  const press = (key: string) =>
-    agentAccountShortcut(new window.KeyboardEvent("keydown", { key }) as never);
+  const press = (key: string) => agentAccountShortcut(key);
   press("j");
   expect(window.document.activeElement?.id).toBe("account-row-A2");
   press("j");

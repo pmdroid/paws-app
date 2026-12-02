@@ -339,7 +339,8 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       const shortcuts = createShortcuts({
         navigate: (path) => void router.navigate(path),
         openHelp: () => setHelp(true),
-        onPageKey: (key) => agentAccounts ? agentAccountShortcut(key) : (onPageKey?.(key) ?? false),
+        onPageKey: (key) =>
+          agentAccounts ? agentAccountShortcut(key) : (onPageKey?.(key) ?? false),
       });
       return shortcuts.dispose;
     }, [authenticated, agentAccounts]);
@@ -508,11 +509,11 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                         : agentAccounts
                           ? [...AGENT_ACCOUNT_SHORTCUTS, ["?", "all shortcuts"]]
                           : [
-                            ["g i", "Issues"],
-                            ["g q", "Questions"],
-                            ["g m", "Merge queue"],
-                            ["?", "Shortcuts"],
-                          ]
+                              ["g i", "Issues"],
+                              ["g q", "Questions"],
+                              ["g m", "Merge queue"],
+                              ["?", "Shortcuts"],
+                            ]
                 }
               />
             </div>

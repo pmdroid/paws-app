@@ -262,7 +262,8 @@ export function settingsRedirect(path: string): string | null {
 }
 
 export function agentAccountsHeader(add = ""): string {
-  return `<header class="acct-header"><div><h1 class="acct-heading">Agent accounts</h1><p class="acct-lede">${USER_SETTINGS_PAGES[1].description}</p></div>${add}</header>`;
+  const page = USER_SETTINGS_PAGES.find((entry) => entry.id === "agent-accounts")!;
+  return `<header class="acct-header"><div><h1 class="acct-heading">${page.name}</h1><p class="acct-lede">${page.description}</p></div>${add}</header>`;
 }
 
 export function renderSettingsPage(requested: SettingsPage = "account"): string {
