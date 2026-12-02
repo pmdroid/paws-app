@@ -7,6 +7,11 @@
   "required": ["version"],
   "properties": {
     "version": { "const": 1 },
+    "agents": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "implementer": true, "reviewer": true }
+    },
     "vm": {
       "type": "object",
       "additionalProperties": false,

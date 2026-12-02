@@ -1,6 +1,7 @@
 import {
   agentModelSourcesSteps,
   cachedAgentModelsSteps,
+  latestModelCatalogRowSteps,
   finishAgentModelProbeSteps,
   insertAgentModelProbeSteps,
   lastAgentModelProbeAtSteps,
@@ -20,7 +21,12 @@ import {
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
-import { resolveRunnerAccountSteps } from "../runner-placement";
+import {
+  PlacementUnavailableError,
+  resolveRunnerAccountSteps,
+  type RunnerPlacement,
+} from "../runner-placement";
+import type { AgentProfile } from "../config";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
 import { BUNDLED_MODELS, MODELS_DEV_URL, bundledList, mergeModelsDev } from "./defaults";
 
@@ -69,6 +75,63 @@ export function resolveModelFamily(value: string, catalogIds: readonly string[])
     newest = version;
   }
   return selected;
+}
+
+export function* repositoryProfileSteps(
+  q: Q,
+  placement: RunnerPlacement,
+  itemId: string,
+  role: "implementer" | "reviewer",
+  profile: AgentProfile,
+): Steps<AgentProfile | string> {
+  const preview = placement.previewSteps;
+  if (!preview) return "no usable agent account";
+  const request = { itemId, role, purpose: "work" as const };
+  const { agent, model, effort } = profile;
+  try {
+    const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
+    if (!candidates.length) return "no usable agent account";
+    if (model === null && effort === undefined) return profile;
+    const listed = new Set<string>();
+    const supported = new Map<string, Set<string>>();
+    for (const runner of candidates) {
+      const row = yield* latestModelCatalogRowSteps(q, runner.id, agent);
+      if (!row) continue;
+      const header = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson));
+      const ids = model === null ? [header.identity?.model] : header.models?.map(({ id }) => id);
+      for (const id of ids ?? []) {
+        if (!id) continue;
+        listed.add(id);
+        if (effort !== undefined) {
+          const probe = yield* latestModelCatalogRowSteps(q, runner.id, agent, id);
+          const result = probe
+            ? RunnerHealthResultSchema.parse(JSON.parse(probe.resultJson))
+            : header.identity?.model === id
+              ? header
+              : null;
+          if (!result?.efforts?.some((choice) => choice.id === effort)) continue;
+        }
+        let runners = supported.get(id);
+        if (!runners) supported.set(id, (runners = new Set()));
+        runners.add(runner.id);
+      }
+    }
+    if (model === null)
+      return supported.size ? profile : "the default model has no matching probed effort";
+    const selected = resolveModelFamily(model, [...supported.keys()]);
+    const runners = supported.get(selected);
+    if (!runners)
+      return listed.has(resolveModelFamily(model, [...listed]))
+        ? "the model has no matching probed effort"
+        : "the model is missing from eligible runners' probed catalogs";
+    const matching = yield* preview(q, { ...request, profile: { agent, model: selected } });
+    return matching.some(({ id }) => runners.has(id))
+      ? { ...profile, model: selected }
+      : "no usable agent account for the model";
+  } catch (error) {
+    if (error instanceof PlacementUnavailableError) return "no usable agent account";
+    throw error;
+  }
 }
 
 export function createRunnerModels(options: {

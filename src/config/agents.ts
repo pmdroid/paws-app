@@ -42,6 +42,10 @@ const profileSchema = z.strictObject({
     .optional(),
   fast: z.boolean().optional(),
 });
+export const repositoryAgentProfileSchema = profileSchema.extend({
+  model: profileSchema.shape.model.default(null),
+});
+
 const settingsSchema = z.strictObject({
   defaults: z.strictObject({
     implementer: profileSchema,
@@ -130,6 +134,7 @@ export type AgentLabelProblem = {
 export function resolveAgentProfiles(
   config: PawsConfigFile,
   labels?: { implementer?: string; reviewer?: string },
+  repository?: Partial<AgentPreset>,
 ): AgentProfiles & { labelProblems?: AgentLabelProblem[] } {
   const settings = readAgentSettings(config);
   const labelProblems: AgentLabelProblem[] = [];
@@ -142,7 +147,7 @@ export function resolveAgentProfiles(
     if (name === undefined) labelProblems.push({ role, label, reason: "unknown_preset" });
     else found.push({ role, label, name });
   }
-  let { implementer, reviewer } = settings.defaults;
+  let { implementer, reviewer } = { ...settings.defaults, ...repository };
   if (new Set(found.map((entry) => key(entry.name))).size > 1)
     for (const { role, label } of found)
       labelProblems.push({ role, label, reason: "conflicting_presets" });

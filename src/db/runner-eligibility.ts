@@ -72,13 +72,13 @@ export function* lastItemRunnerSteps(q: Q, itemId: string) {
   );
 }
 
-export function* latestModelCatalogRowSteps(q: Q, runnerId: string, agent: string) {
+export function* latestModelCatalogRowSteps(q: Q, runnerId: string, agent: string, model = "") {
   const { agentModelCatalog: c } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ resultJson: jsonText(c.resultJson), updatedAt: c.updatedAt })
       .from(c)
-      .where(and(eq(c.runnerId, runnerId), eq(c.agent, agent), eq(c.model, "")))
+      .where(and(eq(c.runnerId, runnerId), eq(c.agent, agent), eq(c.model, model)))
       .orderBy(desc(c.updatedAt))
       .limit(1),
   );

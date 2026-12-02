@@ -72,6 +72,16 @@ test("a preset label in either group sets both roles, ignoring case and surround
     expect(result.reviewer).toEqual(settings.presets.Opus.reviewer);
     expect(result.labelProblems).toEqual([]);
   }
+  expect(
+    resolveAgentProfiles(
+      config(),
+      { implementer: "Codex" },
+      {
+        implementer: { agent: "grok", model: null },
+        reviewer: { agent: "grok", model: "fast" },
+      },
+    ),
+  ).toEqual(resolveAgentProfiles(config(), { implementer: "Codex" }));
   expect(resolveAgentProfiles(config(), { implementer: "Codex", reviewer: "codex" })).toMatchObject(
     { ...settings.presets.Codex, labelProblems: [] },
   );

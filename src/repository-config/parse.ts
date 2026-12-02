@@ -1,6 +1,8 @@
 import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
+import { z } from "zod";
+import { repositoryAgentProfileSchema, type AgentProfiles } from "../config";
 import schema from "./schema/paws.schema.json" with { type: "json" };
 
 export const REPOSITORY_CONFIG_PATH = ".agents/paws.yaml";
@@ -12,9 +14,19 @@ export type RepositoryVm = {
   packages: string[];
 };
 
-export type RepositoryConfig = { vm: RepositoryVm; error?: string };
+export type RepositoryConfig = {
+  vm: RepositoryVm;
+  agents?: Partial<Pick<AgentProfiles, "implementer" | "reviewer">>;
+  mainCommit?: string;
+  error?: string;
+};
 
-type ConfigDocument = { version: 1; vm?: Partial<RepositoryVm> };
+type ConfigDocument = { version: 1; vm?: Partial<RepositoryVm>; agents?: unknown };
+
+const agentsSchema = z.object({
+  implementer: repositoryAgentProfileSchema.optional(),
+  reviewer: repositoryAgentProfileSchema.optional(),
+});
 
 const validate = new Ajv2020({ allErrors: true, strict: true }).compile<ConfigDocument>(schema);
 
@@ -27,7 +39,15 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
   }
   if (!validate(value)) return invalidRepositoryConfig(schemaMessage(validate.errors?.[0]));
   const { resources, packages = [] } = value.vm ?? {};
-  return { vm: { ...(resources !== undefined ? { resources } : {}), packages } };
+  const agents = agentsSchema.optional().safeParse(value.agents);
+  if (!agents.success) {
+    const issue = agents.error.issues[0]!;
+    return invalidRepositoryConfig(`/agents/${issue.path.join("/")} ${issue.message}`);
+  }
+  return {
+    vm: { ...(resources !== undefined ? { resources } : {}), packages },
+    ...(agents.data === undefined ? {} : { agents: agents.data }),
+  };
 }
 
 export function invalidRepositoryConfig(reason: string): RepositoryConfig {

@@ -32,6 +32,15 @@ describe("parseRepositoryConfig", () => {
   });
 
   test.each([
+    "reviewerFallback: { agent: codex }",
+    "unknown: {}",
+    "reviewer: { model: opus }",
+    "reviewer: { agent: claude, effort: 'very high' }",
+  ])("rejects an invalid agents entry %s", (entry) => {
+    expect(parseRepositoryConfig(`version: 1\nagents:\n  ${entry}\n`).error).toBeDefined();
+  });
+
+  test.each([
     ["bad-package.yaml", '/vm/packages/1 must match pattern "^[a-z0-9][a-z0-9+.-]{0,99}$"'],
     ["too-many-cpus.yaml", "/vm/resources/cpus must be <= 64"],
     ["zero-memory.yaml", "/vm/resources/memory_gb must be > 0"],
@@ -132,9 +141,10 @@ describe("readRepositoryConfig", () => {
     git(upstream, "clone", "-q", "--bare", upstream, mirror);
     writeFileSync(join(upstream, ".agents/paws.yaml"), fixture("valid.yaml"));
     git(upstream, "commit", "-qam", "later");
-    expect(await readMirrorRepositoryConfig(mirror)).toEqual(
-      parseRepositoryConfig(fixture("valid.yaml")),
-    );
+    expect(await readMirrorRepositoryConfig(mirror)).toEqual({
+      ...parseRepositoryConfig(fixture("valid.yaml")),
+      mainCommit: git(upstream, "rev-parse", "HEAD"),
+    });
     expect((await readMirrorRepositoryConfig(join(upstream, "missing"))).error).toContain(
       "is not cloned",
     );
@@ -151,9 +161,10 @@ describe("readRepositoryConfig", () => {
     const fallback = createFakeGitReader({ ".agents/paws.yaml": "version: 1\n" });
     useGitReader(fallback);
     try {
-      expect(await readMirrorRepositoryConfig(mirror, remote)).toEqual(
-        parseRepositoryConfig(fixture("valid.yaml")),
-      );
+      expect(await readMirrorRepositoryConfig(mirror, remote)).toEqual({
+        ...parseRepositoryConfig(fixture("valid.yaml")),
+        mainCommit: remote.commit,
+      });
     } finally {
       useGitReader(null);
     }
@@ -170,9 +181,10 @@ describe("readRepositoryConfig", () => {
       remote.listError = undefined;
       return cold;
     };
-    expect(await readMirrorRepositoryConfig(missing, remote)).toEqual(
-      parseRepositoryConfig(fixture("valid.yaml")),
-    );
+    expect(await readMirrorRepositoryConfig(missing, remote)).toEqual({
+      ...parseRepositoryConfig(fixture("valid.yaml")),
+      mainCommit: remote.commit,
+    });
     expect(remote.calls.slice(0, 2)).toEqual([`fetch ${missing}`, `ls-remote ${missing}`]);
 
     useGitReader(remote);
@@ -180,7 +192,10 @@ describe("readRepositoryConfig", () => {
       remote.mainCommit = () => "a".repeat(40);
       remote.commit = "b".repeat(40);
       remote.put(".agents/paws.yaml", "version: 1\nvm:\n  packages: [git]\n");
-      expect(await readMirrorRepositoryConfig(missing)).toEqual({ vm: { packages: ["git"] } });
+      expect(await readMirrorRepositoryConfig(missing)).toEqual({
+        vm: { packages: ["git"] },
+        mainCommit: remote.commit,
+      });
       expect(remote.calls).toContain(`ls-tree ${missing} ${"b".repeat(40)} .agents/paws.yaml`);
     } finally {
       useGitReader(null);

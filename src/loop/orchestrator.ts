@@ -229,6 +229,7 @@ import {
   type AgentProfiles,
   type MergeSettings,
 } from "../config";
+import type { RepositoryConfig, RepositoryConfigReader } from "../repository-config";
 import { resolveModelFamily, type AgentModelCatalog } from "../runner-models";
 import {
   awaitsVisualReview,
@@ -996,6 +997,12 @@ export type OrchestratorOptions = {
    * item out of the slot line and its start timeout. Null when it cannot tell. SQLite only.
    */
   ownerHasRunner?: (q: Q, itemId: string, agent: string, now: number) => Steps<boolean | null>;
+  readRepositoryConfig?: RepositoryConfigReader;
+  repositoryProfile?: (
+    itemId: string,
+    role: ProfileRole,
+    profile: AgentProfile,
+  ) => Promise<AgentProfile | string>;
   modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
   itemRunners?: (
     q: Q,
@@ -9509,14 +9516,13 @@ export class Orchestrator {
     if (!item || !config) return null;
     const labels = yield* this.knownProfileLabelsSteps(q, item);
     const requested = resolveAgentProfiles(config, labels).implementer;
-    const run =
-      requested.model && this.options.modelCatalogs && item.currentRunId
-        ? yield* getRunSteps(q, item.currentRunId)
-        : null;
+    const run = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
     const saved =
       run && (run.status === "active" || run.status === "ended")
         ? yield* this.profileSnapshotSteps(q, run.id)
         : null;
+    if (saved?.sources?.implementer === "repository")
+      return yield* itemRunners(q, itemId, saved.profiles.implementer, this.now());
     const catalogs =
       requested.model && this.options.modelCatalogs
         ? yield* this.options.modelCatalogs(q, item.id)
@@ -9781,32 +9787,32 @@ export class Orchestrator {
         return existing;
       }
     }
-    // A new run, including a retry, uses the profiles saved in Settings now (PAS-831).
     const config = loadSettings(this.options.pawsRoot);
     const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
     const defaultRoles = previous?.defaultRoles;
-    const profileLabels = await this.readProfileLabels(item, previous?.profileLabels, defaultRoles);
     const payload = this.leasedJobs.get(item.id)?.payload;
     const retry =
       !fresh &&
       readString(payload, "reason") === "transient_failure" &&
       readString(payload, "runId") === item.currentRunId;
-    const selection = await this.resolveProfileModels(
-      item.id,
-      withoutLabelProblems(resolveAgentProfiles(config, profileLabels)),
-      retry ? (previous ?? undefined) : undefined,
-    );
-    const run = await this.store.run((q) =>
-      insertRunSteps(q, {
-        itemId: item.id,
-        now: this.now(),
-        status: "active",
-        kind: "implement",
-        agent: selection.profiles.implementer.agent,
-        freshSession: true,
-        ownerInstance: this.options.instanceId ?? null,
-      }),
-    );
+    const frozen = retry && previous?.mainCommit !== undefined ? previous : null;
+    const profileLabels = frozen
+      ? frozen.profileLabels
+      : await this.readProfileLabels(item, previous?.profileLabels, defaultRoles);
+    const selection = frozen
+      ? {
+          profiles: frozen.profiles,
+          requestedModels: frozen.requestedModels,
+          sources: frozen.sources,
+          mainCommit: frozen.mainCommit,
+        }
+      : await this.selectRunProfiles(
+          item,
+          config,
+          profileLabels,
+          await this.readRunRepositoryConfig(item),
+          retry ? (previous ?? undefined) : undefined,
+        );
     // Only an unannounced switch carries over, while it still changes the agent. A changed
     // Implementer label that changes the agent is announced the same way.
     const pending = previous?.settingsSwitch;
@@ -9818,16 +9824,112 @@ export class Orchestrator {
             previous.profiles.implementer.agent !== selection.profiles.implementer.agent
           ? { id: randomUUID(), previousAgent: previous.profiles.implementer.agent }
           : undefined;
-    await this.saveProfileSnapshot(run.id, {
+    await this.assertJobCurrent(item.id);
+    const now = this.now();
+    const snapshot: ProfileSnapshot = {
       ...selection,
       profileLabels,
       defaultRoles,
       settingsSwitch,
       basis: this.agentSettingsKey(),
-      profilesAt: this.now(),
+      profilesAt: now,
+    };
+    const ownerInstance = this.options.instanceId ?? null;
+    return this.store.transaction(function* (q) {
+      const run = yield* insertRunSteps(q, {
+        itemId: item.id,
+        now,
+        status: "active",
+        kind: "implement",
+        agent: selection.profiles.implementer.agent,
+        freshSession: true,
+        ownerInstance,
+      });
+      yield* saveRunProfileSteps(q, run.id, snapshot, now);
+      yield* setCurrentRunSteps(q, item.id, run.id);
+      return run;
     });
-    await this.store.run((q) => setCurrentRunSteps(q, item.id, run.id));
-    return run;
+  }
+
+  private async readRunRepositoryConfig(
+    item: WorkItemRecord,
+  ): Promise<RepositoryConfig | undefined> {
+    const read = this.options.readRepositoryConfig;
+    if (!read) return undefined;
+    const repository = await this.repositoryForItem(item);
+    if (!repository) return undefined;
+    try {
+      return await read(mirrorPath(this.options.pawsRoot, repository.owner, repository.repo));
+    } catch (error) {
+      journalCaught(
+        error,
+        "orchestrator.readRunRepositoryConfig",
+        item.id,
+        undefined,
+        this.options.journal,
+      );
+      return undefined;
+    }
+  }
+
+  private async selectRunProfiles(
+    item: WorkItemRecord,
+    config: ReturnType<typeof loadSettings>,
+    labels: ProfileLabels | undefined,
+    repository: RepositoryConfig | undefined,
+    previous?: ProfileSnapshot,
+  ): Promise<ProfileSnapshot> {
+    const resolved = resolveAgentProfiles(config, labels);
+    const problems = resolved.labelProblems?.length;
+    const preset = !problems && Boolean(labels?.implementer || labels?.reviewer);
+    const sources: NonNullable<ProfileSnapshot["sources"]> = {
+      implementer: preset ? "label" : "workspace",
+      reviewer: preset ? "label" : "workspace",
+    };
+    const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
+    const refused: { role: ProfileRole; profile: AgentProfile; reason: string }[] = [];
+    if (!preset && !problems) {
+      for (const role of ["implementer", "reviewer"] as const) {
+        const profile = repository?.agents?.[role];
+        if (!profile) continue;
+        const result =
+          (await this.options.repositoryProfile?.(item.id, role, profile)) ??
+          "no usable agent account";
+        if (typeof result === "string") refused.push({ role, profile, reason: result });
+        else {
+          sources[role] = "repository";
+          accepted[role] = result;
+        }
+      }
+    }
+    const selection = await this.resolveProfileModels(
+      item.id,
+      withoutLabelProblems(resolveAgentProfiles(config, labels, accepted)),
+      previous,
+      accepted,
+    );
+    const { implementer, reviewer, reviewerFallback } = selection.profiles;
+    if (
+      repository &&
+      reviewerFallback &&
+      (reviewerFallback.agent === reviewer.agent ||
+        (reviewerFallback.agent === implementer.agent &&
+          reviewerFallback.model === implementer.model))
+    ) {
+      delete selection.profiles.reviewerFallback;
+      delete selection.requestedModels?.reviewerFallback;
+    }
+    const profileThoughts = refused.map(
+      ({ role, profile, reason }) =>
+        `\`.agents/paws.yaml\` asks for ${role} ${profileDescription(profile)}; ${reason}. Using ${profileDescription(selection.profiles[role])}.`,
+    );
+    return {
+      ...selection,
+      sources,
+      mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
+      profileThoughts: profileThoughts.length ? profileThoughts : undefined,
+      pendingRepository: problems ? repository : undefined,
+    };
   }
 
   /** The issue's Implementer and Reviewer labels now, or `fallback` when Linear can't say. */
@@ -9896,7 +9998,13 @@ export class Orchestrator {
     if (answered || problems.length > 0) {
       Object.assign(
         saved,
-        await this.resolveProfileModels(item.id, withoutLabelProblems(resolved), saved),
+        await this.selectRunProfiles(
+          item,
+          config,
+          saved.profileLabels,
+          saved.pendingRepository,
+          saved,
+        ),
       );
       saved.basis = this.agentSettingsKey();
       saved.profilesAt = this.now();
@@ -9929,6 +10037,8 @@ export class Orchestrator {
       return false;
     }
     if (answered) await this.saveProfileSnapshot(runId, saved);
+    for (const [index, thought] of (saved.profileThoughts ?? []).entries())
+      await this.post(item, "thought", thought, `${runId}:repository-profile:${index}`);
     const sources = Object.entries(saved.profileLabels ?? {}).map(
       ([role, label]) => `${role === "implementer" ? "Implementer" : "Reviewer"}: ${label} (label)`,
     );
@@ -12495,6 +12605,7 @@ export class Orchestrator {
     itemId: string,
     requested: AgentProfiles,
     saved?: ProfileSnapshot,
+    pinned: Partial<Record<keyof AgentProfiles, AgentProfile>> = {},
   ): Promise<ProfileSelection> {
     const { modelCatalogs } = this.options;
     if (!modelCatalogs || !Object.values(requested).some((profile) => profile.model))
@@ -12504,7 +12615,7 @@ export class Orchestrator {
     const requestedModels: NonNullable<ProfileSelection["requestedModels"]> = {};
     for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
       const profile = requested[role];
-      if (!profile) continue;
+      if (!profile || pinned[role]) continue;
       const resolved = resolveProfileModel(profile, catalogs, role, saved);
       profiles[role] = resolved;
       if (profile.model !== null && resolved.model !== profile.model)
@@ -12572,6 +12683,7 @@ export class Orchestrator {
       const saved = await this.readProfileSnapshot(run.id);
       if (!saved) continue;
       if (applies && !applies(saved)) continue;
+      if (Object.values(saved.sources ?? {}).includes("repository")) continue;
       const selection = await this.resolveProfileModels(
         run.itemId,
         withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels)),
@@ -13940,7 +14052,17 @@ function resolveProfileModel(
   return ids ? { ...profile, model: resolveModelFamily(profile.model, ids) } : profile;
 }
 
+function profileDescription(profile: AgentProfile): string {
+  return [profile.agent, profile.model ?? "(default model)", profile.effort]
+    .filter(Boolean)
+    .join(" ");
+}
+
 type ProfileSnapshot = ProfileSelection & {
+  sources?: Record<ProfileRole, "label" | "repository" | "workspace">;
+  mainCommit?: string | null;
+  profileThoughts?: string[];
+  pendingRepository?: RepositoryConfig;
   profileLabels?: ProfileLabels;
   profileQuestion?: string;
   defaultRoles?: ProfileRole[];

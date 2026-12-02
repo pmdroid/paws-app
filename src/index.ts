@@ -71,6 +71,7 @@ import {
   readAgentCredentialSteps,
 } from "./credentials";
 import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
+import { repositoryProfileSteps } from "./runner-models";
 import { readMirrorRepositoryConfig, type RepositoryVm } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
@@ -2224,6 +2225,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
+        readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
+        repositoryProfile: (itemId, role, profile) =>
+          placement
+            ? store
+                .run((q) => repositoryProfileSteps(q, placement, itemId, role, profile))
+                .catch((error: unknown) => {
+                  journalCaught(error, "index.repositoryProfile", itemId);
+                  return "agent availability could not be checked";
+                })
+            : Promise.resolve("no usable agent account"),
         modelCatalogs: function* (q, itemId) {
           if (!runner) return null;
           const scope = yield* itemOwnerScopeSteps(q, itemId);

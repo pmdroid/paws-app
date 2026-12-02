@@ -173,6 +173,7 @@ export {
   LOAD_HALF_LIFE_MS,
   LOAD_HISTORY_MS,
   PlacementRaceError,
+  PlacementUnavailableError,
   SESSION_GRACE_MS,
 } from "./placement";
 
