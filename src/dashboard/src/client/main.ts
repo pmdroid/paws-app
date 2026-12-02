@@ -41,6 +41,8 @@ import {
   type IssueListFilter,
   type RenderModel,
 } from "./render";
+import { overviewGroups } from "./overview";
+import { selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import {
   issueListRedirect,
@@ -469,6 +471,9 @@ function paint(): void {
     issues: page.issues,
     issue: page.issue,
     overview: page.overview,
+    overviewSelection:
+      selectedOverviewRow()?.querySelector<HTMLElement>("[data-overview-open]")?.dataset
+        .overviewOpen,
     alerts: page.alerts,
     mergeQueue: page.mergeQueue,
     mergeLanes: { ...mergeSearch(), userId: signedInUserId() },
@@ -490,9 +495,10 @@ function paint(): void {
     route.view === "evidence" && page.evidence?.evidence.id === route.id
       ? page.evidence.evidence
       : null;
-  if (route.view === "overview" && page.overview !== null)
-    shell.setCounts({ mergeQueue: page.overview.mergeQueueCount });
-  else if (route.view === "mergeQueue" && page.mergeQueue !== null)
+  if (route.view === "overview" && page.overview !== null) {
+    const groups = overviewGroups(page.overview);
+    shell.setCounts({ mergeQueue: groups.merge.length, questions: groups.attention.length });
+  } else if (route.view === "mergeQueue" && page.mergeQueue !== null)
     shell.setCounts({ mergeQueue: page.mergeQueue.entries.length });
   shell.setBreadcrumb(
     shown

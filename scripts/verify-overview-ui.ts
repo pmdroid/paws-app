@@ -18,6 +18,7 @@ type StatusItemEvent = NonNullable<StatusItem["timeline"]>[number];
 
 const full = fullStatusFixture();
 full.source = "live";
+full.mergeQueue[0]!.detail = "CI 4 of 6 checks";
 const at = (minutes: number) =>
   new Date(Date.parse(full.generatedAt) - minutes * 60_000).toISOString();
 const byId = (id: string) => full.items.find((entry) => entry.id === id)!;
@@ -87,6 +88,79 @@ full.items.push(
 );
 Object.assign(byId("ENG-99"), { timeline: [event(55, "merge_queue", "merged", "merged")] });
 
+const additionalAsks = [
+  [
+    "ENG-108",
+    "Export to a private bucket",
+    "Use the existing storage bucket or create a new one?",
+    "question",
+    52,
+  ],
+  [
+    "ENG-109",
+    "Verify accessibility of the export UI",
+    "Review the keyboard focus screenshots",
+    "screenshots",
+    180,
+  ],
+  [
+    "ENG-110",
+    "Prune expired export events",
+    "Can migration history be dropped after 30 days?",
+    "risk",
+    1440,
+  ],
+] as const;
+for (const [id, title, detail, kind, minutes] of additionalAsks) {
+  full.items.push(
+    extra(id, title, {
+      state: kind === "risk" ? "needs_human" : "awaiting_input",
+      doing: { kind: "person", runners: [], since: at(minutes), question: detail },
+    }),
+  );
+  full.questions.push({
+    ...full.questions[0]!,
+    id: `Q-${id}`,
+    itemId: id,
+    title: detail,
+    askedAt: at(minutes),
+    linkAsk: { kind, title: detail, detail, head: "7f65200", link: `/dashboard/issues/${id}` },
+  });
+}
+full.items.push(
+  extra("ENG-111", "Publish export completion events", {
+    state: "merge_queue",
+    pr: { number: 481, url: "https://github.com/acme/platform/pull/481" },
+    mergeQueue: { position: 2, total: 2, ahead: "ENG-101", repository: "acme/platform" },
+    doing: { kind: "idle", runners: [], since: at(18) },
+  }),
+  extra("ENG-112", "Add granular audit event scopes", {
+    state: "queued",
+    blockers: ["ENG-106"],
+  }),
+);
+for (const [number, title, minutes] of [
+  [97, "Build the export status view", 120],
+  [96, "Show export retried events", 240],
+  [95, "Add request tracing to the download endpoint", 1440],
+] as const) {
+  full.items.push(
+    extra(`ENG-${number}`, title, {
+      state: "merged",
+      pr: { number: 375 + number, url: `https://github.com/acme/platform/pull/${375 + number}` },
+      timeline: [event(minutes, "merge_queue", "merged", "merged")],
+    }),
+  );
+}
+full.verdicts.push({
+  ...full.verdicts[0]!,
+  itemId: "ENG-105",
+  decision: "running",
+  attempt: 1,
+  maxAttempts: 3,
+});
+const origin = () => `http://127.0.0.1:${server.port}/dashboard`;
+
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -117,38 +191,84 @@ try {
     [1440, "dark"],
     [390, "light"],
   ] as const) {
-    const page = await browser.newPage({ viewport: { width, height: 1000 } });
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: scheme });
-    await page.goto(`http://127.0.0.1:${server.port}/dashboard`);
+    await page.goto(origin());
     await expect(page.getByRole("heading", { level: 2, name: /Needs you/ })).toBeVisible();
     if (!before) {
       await expect(page.locator("h1")).toHaveCount(1);
-      const items = page.getByRole("region", { name: /Items/ });
-      for (const [id, state] of [
-        ["ENG-102", "running"],
-        ["ENG-105", "verifying"],
-        ["ENG-106", "running"],
-        ["ENG-101", "merge_queue"],
-        ["ENG-107", "queued"],
-      ])
-        await expect(items.locator(`[data-issue-id="${id}"]`)).toContainText(state);
-      await expect(items).toContainText("blocked by ENG-101, ENG-103");
-      await expect(items.locator("[data-issue-id=ENG-98]")).toHaveCount(0);
-      await expect(page.getByRole("group", { name: "Work at a glance" })).toContainText(
-        "In flight",
+      await expect(page.locator(".ds-group")).toHaveText([
+        "Needs you5",
+        "In flight3",
+        "Merge queue2",
+        "Queued3",
+        "Recently merged5",
+      ]);
+      await expect(page.locator("[data-overview-count]")).toHaveText(["5", "3", "2", "3"]);
+      await expect(page.locator(".overview-grid")).toHaveCount(18);
+      await expect(page.locator("#attention-heading + .ds-row")).toHaveAttribute(
+        "data-selected",
+        "true",
       );
-      await expect(page.getByRole("region", { name: /Recently merged/ })).toContainText(
-        "Audit event schema v2",
+      await expect(page.locator(".overview-home")).toContainText(
+        "How long should export download links stay valid?",
       );
+      await expect(page.locator(".overview-home")).toContainText("Closeout round 1 of 3");
+      await expect(page.locator(".overview-home")).toContainText("#479 · CI 4 of 6 checks");
+      await expect(page.locator(".overview-home")).toContainText("#481 · behind ENG-101");
+      await expect(page.locator(".overview-home")).toContainText("Blocked by ENG-106");
+      await expect(page.locator(".overview-home")).toContainText("Merged #474");
+      if (width === 1440) {
+        const last = await page.locator(".overview-grid").last().boundingBox();
+        expect(last!.y + last!.height).toBeLessThan(868);
+        await expect(page.locator(".overview-grid").first()).toHaveCSS("height", "32px");
+        await expect(page.locator(".ds-toolbar")).toHaveCSS("height", "44px");
+      }
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
         .toBe(true);
     }
     await page.screenshot({
       path: join(directory, `${prefix}-overview-${width}-${scheme}.png`),
-      fullPage: true,
+      fullPage: before,
     });
+    if (!before && width === 1440 && scheme === "light") {
+      const current = page.locator('.overview-grid[data-selected="true"]');
+      const id = () => current.locator("[data-overview-open]");
+      const first = await id().textContent();
+      const second = await page.locator("[data-overview-open]").nth(1).textContent();
+      await page.keyboard.press("j");
+      await expect(id()).toHaveText(second!);
+      byId("ENG-112").state = "merge_queue";
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.locator('[data-overview-count="merge"]')).toHaveText("3");
+      await expect(page.locator(".ds-nav-count").filter({ hasText: /^3$/ })).toBeVisible();
+      await expect(id()).toHaveText(second!);
+      byId("ENG-112").state = "queued";
+      await page.keyboard.press("k");
+      await expect(id()).toHaveText(first!);
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(new RegExp(`/issues/${first}$`));
+      await page.goto(origin());
+      await expect(current).toBeVisible();
+      await page.keyboard.press("a");
+      await expect(page).toHaveURL(/\/questions\/Q-41$/);
+      await page.goto(origin());
+      await expect(current).toBeVisible();
+      await page.keyboard.press("g");
+      await page.keyboard.press("i");
+      await expect(page).toHaveURL(/\/issues$/);
+      await page.goto(origin());
+      await expect(current).toBeVisible();
+      await page.keyboard.press("g");
+      await page.keyboard.press("m");
+      await expect(page).toHaveURL(/\/merge-queue$/);
+      await page.goto(origin());
+      await expect(current).toBeVisible();
+      await page.keyboard.press("?");
+      await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    }
     await page.close();
   }
   expect(errors).toEqual([]);

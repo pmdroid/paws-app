@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ITEM_STATES } from "../../contract";
 import { themedMarkup } from "../theme";
 import * as markup from "./design-markup";
-import { focusFilterOnSlash } from "./design";
+import { focusFilterOnSlash } from "./filter-field";
 
 function render(html: string) {
   const document = new Window().document;

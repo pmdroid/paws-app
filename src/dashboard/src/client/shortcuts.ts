@@ -23,6 +23,43 @@ export function typing(target: EventTarget | null): boolean {
   return element.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName);
 }
 
+export const OVERVIEW_ROW_SHORTCUTS = [
+  ["j k", "move"],
+  ["↵", "open"],
+  ["a", "answer"],
+] as const;
+
+export function selectedOverviewRow(): HTMLElement | null {
+  return document.querySelector('.overview-grid[data-selected="true"]');
+}
+
+function overviewShortcut(event: KeyboardEvent): void {
+  if (event.shiftKey || !["j", "k", "Enter", "a"].includes(event.key)) return;
+  const selected = selectedOverviewRow();
+  if (!selected) return;
+  if (
+    event.key === "Enter" &&
+    (event.target as HTMLElement | null)?.closest?.("a, button, summary")
+  )
+    return;
+  event.preventDefault();
+  if (event.key === "Enter" || event.key === "a") {
+    selected
+      .querySelector<HTMLElement>(
+        event.key === "a" ? "[data-overview-answer]" : "[data-overview-open]",
+      )
+      ?.click();
+    return;
+  }
+  const rows = [...document.querySelectorAll<HTMLElement>(".overview-grid")];
+  const next = rows[rows.indexOf(selected) + (event.key === "j" ? 1 : -1)];
+  if (!next) return;
+  delete selected.dataset.selected;
+  next.dataset.selected = "true";
+  next.querySelector<HTMLElement>("[data-overview-open]")?.focus({ preventScroll: true });
+  next.scrollIntoView({ block: "nearest" });
+}
+
 export function createShortcuts({
   navigate,
   openHelp,
@@ -32,7 +69,8 @@ export function createShortcuts({
 }): { dispose(): void } {
   let pending = 0;
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey)
+      return;
     if (typing(event.target) || document.querySelector('[role="dialog"]')) return;
     const waiting = pending > 0 && Date.now() - pending <= SEQUENCE_WINDOW_MS;
     pending = 0;
@@ -46,6 +84,8 @@ export function createShortcuts({
       navigate(routePath(shortcut));
     } else if (!waiting && key.toLowerCase() === "g" && !event.shiftKey) {
       pending = Date.now();
+    } else if (!waiting) {
+      overviewShortcut(event);
     }
   };
   window.addEventListener("keydown", onKeyDown);

@@ -32,7 +32,7 @@ import {
 } from "./settings-pages";
 import { AppearanceControl, initializeAppearance } from "./appearance";
 import { CommandPalette, shortcutLabel } from "./command-palette";
-import { createShortcuts, PAGE_SHORTCUTS } from "./shortcuts";
+import { createShortcuts, OVERVIEW_ROW_SHORTCUTS, PAGE_SHORTCUTS } from "./shortcuts";
 import { KeyboardFooter } from "./ui/design";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "./ui/sheet";
@@ -76,11 +76,14 @@ const KBD = "rounded border border-border px-1";
 function ShortcutsHelp({
   open,
   onOpenChange,
+  overview,
 }: {
+  overview: boolean;
   open: boolean;
   onOpenChange(next: boolean): void;
 }) {
   const rows = [
+    ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
     ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
     [shortcutLabel(), "Jump to…"],
     ["?", "Keyboard shortcuts"],
@@ -287,6 +290,7 @@ export function mountShell(): {
     const { pathname } = useLocation();
     const route = parseRoute(pathname);
     const [authenticated, setAuthenticated] = useState(false);
+    const overview = authenticated && route.view === "overview";
     const [detail, setDetail] = useState<{ issueId: string | null; entityId: string } | null>(null);
     breadcrumb = (value) => setDetail(value);
     const [counts, setCounts] = useState<NavigationCounts>({});
@@ -361,7 +365,7 @@ export function mountShell(): {
             </div>
           </Sidebar>
         )}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className={`flex min-w-0 flex-1 flex-col${overview ? " h-dvh" : ""}`}>
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
               {authenticated && (
@@ -423,9 +427,11 @@ export function mountShell(): {
           </header>
           <div
             className={
-              authenticated
-                ? "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
-                : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+              overview
+                ? "overview-scroll min-h-0 flex-1 overflow-auto"
+                : authenticated
+                  ? "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                  : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
             <ControllerRegions />
@@ -435,15 +441,18 @@ export function mountShell(): {
               <div id="page-chrome" />
               <KeyboardFooter
                 shortcuts={[
+                  ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
                   ["g i", "Issues"],
-                  ["g q", "Questions"],
+                  ...(overview ? [] : ([["g q", "Questions"]] as const)),
                   ["g m", "Merge queue"],
                   ["?", "Shortcuts"],
                 ]}
               />
             </div>
           )}
-          {authenticated && <ShortcutsHelp open={help} onOpenChange={setHelp} />}
+          {authenticated && (
+            <ShortcutsHelp overview={overview} open={help} onOpenChange={setHelp} />
+          )}
         </div>
       </div>
     );

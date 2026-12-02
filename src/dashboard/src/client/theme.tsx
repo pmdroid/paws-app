@@ -9,7 +9,7 @@ import parse, {
   type HTMLReactParserOptions,
 } from "html-react-parser";
 import { buttonVariants } from "./ui/button";
-import { FilterField } from "./ui/design";
+import { InteractiveFilterField } from "./ui/filter-field";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Textarea } from "./ui/textarea";
@@ -1035,7 +1035,10 @@ const designOptions: HTMLReactParserOptions = {
       );
       if (input instanceof Element)
         return (
-          <FilterField {...attributesToProps(input.attribs)} label={input.attribs["aria-label"]} />
+          <InteractiveFilterField
+            {...attributesToProps(input.attribs)}
+            label={input.attribs["aria-label"]}
+          />
         );
     }
   },

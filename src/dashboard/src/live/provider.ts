@@ -180,6 +180,7 @@ import {
   type StatusLinearWebhook,
   type StatusPushOutage,
   type StatusVerdict,
+  type OverviewIssue,
   type StatusVisualReview,
   type StatusRiskCarryOver,
   type VerdictDecision,
@@ -2203,11 +2204,16 @@ export function closeoutState(
   rows: readonly OutboxRow[],
   jobs: readonly Job[],
   progress: readonly CloseoutProgressState[],
-): Pick<StatusVerdict, "decision"> | null {
+): OverviewIssue["verdict"] {
   const base = baseVerdict(record, rows, jobs);
   if (base === null) return null;
   const live = progressFor(record, progress);
-  return { decision: live ? progressDecision(base, live) : base.decision };
+  return {
+    decision: live ? progressDecision(base, live) : base.decision,
+    attempt: base.attempt,
+    maxAttempts: base.maxAttempts,
+    failingCheck: base.failingCheck,
+  };
 }
 
 function attemptsFor(
@@ -2697,7 +2703,7 @@ function mergeSettings(kept: TaskMergeSettings | undefined): StatusMergeSettings
 }
 
 /** What the merge job said it waits for the last time it parked. */
-function mergeWait(job: Job | undefined): {
+export function mergeWait(job: Job | undefined): {
   reason: "ci" | "review" | "branch_update" | "ahead" | "rate_limit";
   message: string | null;
 } | null {
@@ -2775,7 +2781,7 @@ function waitsForRunnerSlot(itemId: string, jobs: readonly Job[]): boolean {
   );
 }
 
-function mergeJob(itemId: string, jobs: readonly Job[]): Job | undefined {
+export function mergeJob(itemId: string, jobs: readonly Job[]): Job | undefined {
   const mine = jobs.filter(
     (job) => isMergeJob(job.queue) && readString(job.payload, "itemId") === itemId,
   );

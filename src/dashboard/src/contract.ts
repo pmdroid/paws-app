@@ -1006,13 +1006,18 @@ export interface OverviewIssue extends Pick<
 > {
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
   run: { state: RunState; usagePause?: StatusUsagePause } | null;
-  verdict: { decision: VerdictDecision } | null;
+  verdict:
+    | (Pick<StatusVerdict, "decision"> &
+        Partial<Pick<StatusVerdict, "attempt" | "maxAttempts" | "failingCheck">>)
+    | null;
+  mergeDetail?: string;
 }
 
 export interface OverviewQuestion {
   id: string;
   itemId: string;
   title: string;
+  askedAt?: string;
   linkAsk: Pick<StatusLinkAsk, "kind" | "title" | "detail"> | null;
 }
 
@@ -1117,6 +1122,7 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
     ...optional("mergeQueue", readMergeQueue),
+    ...(body.mergeDetail === undefined ? {} : { mergeDetail: text(body, "mergeDetail", path) }),
     ...(body.timeline === undefined
       ? {}
       : {
@@ -1157,6 +1163,20 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
               VERDICT_DECISIONS,
               `${path}.verdict.decision`,
             ),
+            ...(verdict.attempt === undefined
+              ? {}
+              : { attempt: count(verdict, "attempt", `${path}.verdict`) }),
+            ...(verdict.maxAttempts === undefined
+              ? {}
+              : { maxAttempts: count(verdict, "maxAttempts", `${path}.verdict`) }),
+            ...(verdict.failingCheck === undefined
+              ? {}
+              : {
+                  failingCheck:
+                    verdict.failingCheck === null
+                      ? null
+                      : text(verdict, "failingCheck", `${path}.verdict`),
+                }),
           },
   };
 }
@@ -1168,6 +1188,7 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
     id: text(body, "id", path),
     itemId: text(body, "itemId", path),
     title: string(body, "title", path),
+    ...(body.askedAt === undefined ? {} : { askedAt: text(body, "askedAt", path) }),
     linkAsk:
       ask === null
         ? null

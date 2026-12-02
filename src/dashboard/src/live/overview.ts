@@ -46,6 +46,8 @@ import {
   latestByLinearIssue,
   listedRecords,
   mergePlaces,
+  mergeJob,
+  mergeWait,
   mergedTimesFor,
   publicId,
   pullRequest,
@@ -85,6 +87,7 @@ export async function readOverview(
     id: question.id,
     itemId: question.itemId,
     title: question.title,
+    askedAt: question.askedAt,
     linkAsk: question.linkAsk
       ? {
           kind: question.linkAsk.kind,
@@ -150,10 +153,7 @@ export async function readOverview(
     linearBudget: intake.linearBudget ?? null,
     linearWebhook: intake.linearWebhook ?? null,
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
-    mergeQueueCount: listed.filter(
-      (record) =>
-        record.state === "merge_queue" || (record.state === "verifying" && places.has(record.id)),
-    ).length,
+    mergeQueueCount: issues.filter((item) => item.state === "merge_queue").length,
     setup: await store.run(setupFactsSteps),
   };
 }
@@ -239,6 +239,8 @@ function overviewIssue(record: WorkItemRecord, context: IssueContext): OverviewI
     record.state === "merge_queue" || record.state === "verifying"
       ? context.places.get(record.id)
       : undefined;
+  const mergeDetail =
+    record.state === "merge_queue" ? mergeWait(mergeJob(record.id, context.jobs))?.message : null;
   const blockers = blockersFrom(reads, record);
   const held = heldOf(record, context.holds);
   const history = historyFrom(
@@ -270,6 +272,7 @@ function overviewIssue(record: WorkItemRecord, context: IssueContext): OverviewI
     pr: pullRequest(record, context.rows, context.options.project?.repo),
     ...queueOf(record, context.queue),
     ...(place ? { mergeQueue: place } : {}),
+    ...(mergeDetail ? { mergeDetail } : {}),
     ...held,
     ...history,
     ...doing,
