@@ -1,3 +1,5 @@
+import { OVERVIEW_API_PATH, parseOverviewResponse, type StatusLinearBudget } from "../contract";
+import { linearBudgetText } from "./intake";
 import { esc } from "./format";
 import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
@@ -347,6 +349,7 @@ export function renderPerformance(view: {
   error: string | null;
   repository?: string | null;
   repositories?: string[];
+  linearBudget?: StatusLinearBudget | null;
 }): string {
   const picked = view.repository ?? null;
   const names = [...new Set([...(view.repositories ?? []), ...(picked ? [picked] : [])])].sort();
@@ -360,16 +363,21 @@ export function renderPerformance(view: {
     )
     .join("")}</nav>`;
   const head = `<div class="between"><div class="row">${picker}${repositoryPicker}</div>${view.loading ? '<span class="sub" role="status">Loading…</span>' : ""}</div>`;
+  const budgetText = linearBudgetText(view.linearBudget);
+  const budgetLine = budgetText ? `<p class="sub">Linear budget: ${esc(budgetText)}</p>` : "";
+  const servicesSection = (body: string) =>
+    section("services", "Linear, GitHub and the dashboard", body, picked !== null);
+  const budgetOnly = budgetLine ? servicesSection(`<h3>Linear</h3>${budgetLine}`) : "";
   if (view.error)
-    return `${head}<p class="settings-message err" role="alert">${esc(view.error)}</p>`;
+    return `${head}<p class="settings-message err" role="alert">${esc(view.error)}</p>${budgetOnly}`;
   const data = view.data;
-  if (!data) return head;
+  if (!data) return head + budgetOnly;
   if (
     data.series.every((entry) => entry.points.length === 0) &&
     data.items.length === 0 &&
     data.checks.length === 0
   )
-    return `${head}<p class="sub" role="status" data-perf-empty>No data in this range</p>`;
+    return `${head}<p class="sub" role="status" data-perf-empty>No data in this range</p>${budgetOnly}`;
   const stepMs = PERFORMANCE_RANGES[view.range].step === "minute" ? 60_000 : 3_600_000;
   const missing = new Set<string>();
   const when = (present: boolean, name: string, markup: () => string) => {
@@ -524,7 +532,8 @@ export function renderPerformance(view: {
   const callHead = ["Caller", "Calls", "p95", "", "Errors"];
   const service = (title: string, metric: string) => {
     const rows = callRows(named(data, `${metric}.call`), "caller");
-    const left = remaining(`${metric}.rate_remaining`);
+    const currentBudget = metric === "linear" ? budgetLine : "";
+    const left = currentBudget ? null : remaining(`${metric}.rate_remaining`);
     const budget = metric === "github" ? lowest("github.rate_remaining") : [];
     const callers =
       metric === "github" ? callerCounts(named(data, "github.call"), data, stepMs) : [];
@@ -542,6 +551,7 @@ export function renderPerformance(view: {
           .join("")}</div>`
       : "";
     const parts =
+      currentBudget +
       (left === null
         ? ""
         : `<p class="sub">Rate limit left: <span class="mono">${left}</span></p>`) +
@@ -550,7 +560,7 @@ export function renderPerformance(view: {
         : "") +
       perCaller +
       when(rows.length > 0, `${title} calls`, () => table(callHead, rows));
-    if (left === null) missing.add(`${title} rate limit`);
+    if (left === null && !currentBudget) missing.add(`${title} rate limit`);
     return parts ? `<h3>${title}</h3>${parts}` : "";
   };
   const routes = callRows(named(data, "http.request"), "route");
@@ -563,9 +573,7 @@ export function renderPerformance(view: {
       () => `<h3>Dashboard routes</h3>${table(["Route", "Requests", "p95", "", "Errors"], routes)}`,
     ),
   ].join("");
-  const services = servicesBody
-    ? section("services", "Linear, GitHub and the dashboard", servicesBody, picked !== null)
-    : "";
+  const services = servicesBody ? servicesSection(servicesBody) : "";
   const repositoryRows = data.repositories ?? [];
   const byRepository = picked
     ? ""
@@ -584,6 +592,8 @@ export function createPerformance() {
   let loading = false;
   let error: string | null = null;
   let generation = 0;
+  let budgetGeneration = 0;
+  let linearBudget: StatusLinearBudget | null = null;
   let repository: string | null = null;
   const known = new Set<string>();
 
@@ -591,7 +601,15 @@ export function createPerformance() {
     if (root)
       renderMarkup(
         root,
-        renderPerformance({ range, data, loading, error, repository, repositories: [...known] }),
+        renderPerformance({
+          range,
+          data,
+          loading,
+          error,
+          repository,
+          repositories: [...known],
+          linearBudget,
+        }),
       );
   };
   const get = async <T>(path: string): Promise<T> => {
@@ -602,6 +620,15 @@ export function createPerformance() {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error ?? `Request failed (${response.status}).`);
     return body as T;
+  };
+  const loadBudget = async (started: number) => {
+    const body = await get<unknown>(OVERVIEW_API_PATH).catch(() => null);
+    if (body === null || started !== budgetGeneration) return;
+    const parsed = parseOverviewResponse(body);
+    if (parsed.ok) {
+      linearBudget = parsed.response.linearBudget;
+      paint();
+    }
   };
   const load = async () => {
     if (!engine) return;
@@ -669,11 +696,16 @@ export function createPerformance() {
       root = next;
       engine = nextEngine;
       data = null;
+      linearBudget = null;
+      generation++;
+      const started = ++budgetGeneration;
       repository = new URL(window.location.href).searchParams.get("repository") || null;
       root.addEventListener("click", click);
       root.addEventListener("change", change);
-      if (engine) void load();
-      else paint();
+      if (engine) {
+        void load();
+        void loadBudget(started);
+      } else paint();
     },
   };
 }

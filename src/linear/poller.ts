@@ -1,5 +1,5 @@
 import { journal, journalCaught } from "../journal";
-import type { LinearCommand } from "../core";
+import { linearBudgetIsLow, type LinearCommand } from "../core";
 import {
   issueHasItemOutside,
   openQuestionThreads,
@@ -43,7 +43,7 @@ export const POLL_INTERVAL_LOW_BUDGET_MS = 5 * 60_000;
 /** This many signed deliveries rejected in a row means webhooks are failing. */
 export const WEBHOOK_FAILURES_FAILING = 3;
 
-export const LOW_BUDGET_FRACTION = 0.2;
+export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "../core";
 
 /** Wall clock ahead of monotonic time by more than this is a laptop wake. */
 export const WAKE_GAP_MS = 30_000;
@@ -95,14 +95,6 @@ function webhooksFailing(signals: PollSignals): boolean {
 
 function sessionWebhooksMissing(missedMs: number | null, lastSessionMs?: number | null): boolean {
   return missedMs !== null && missedMs > (lastSessionMs ?? Number.NEGATIVE_INFINITY);
-}
-
-export function linearBudgetIsLow(budget: LinearRateBudget | null, now: number): boolean {
-  if (budget === null) return false;
-  const { requestsRemaining, requestsLimit, requestsResetMs } = budget;
-  if (requestsRemaining === null || requestsLimit === null || requestsLimit <= 0) return false;
-  if (requestsResetMs !== null && now >= requestsResetMs) return false;
-  return requestsRemaining / requestsLimit < LOW_BUDGET_FRACTION;
 }
 
 export function sleepGapMs(input: {

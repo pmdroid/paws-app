@@ -433,8 +433,8 @@ function replace(node: DOMNode): ReactElement | undefined {
       ),
     );
   if (has("attempts")) return styled("flex items-center gap-2");
-  // A segment of the issue page's time bar, as wide as its share of the item's age.
-  if (has("time-seg"))
+  // Size each duration segment by its share of the bar.
+  if (has("time-seg") || has("merged-duration-segment"))
     return createElement(
       name,
       { ...props, style: { flexGrow: Number(attribs["data-ms"]) || 0 } },

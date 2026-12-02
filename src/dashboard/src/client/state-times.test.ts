@@ -134,23 +134,40 @@ describe("time in each state", () => {
       medianMs: 602 * MIN,
       p90Ms: 840 * MIN,
       states: [
-        { state: "recovering", ms: 187 * MIN },
-        { state: "running", ms: 182 * MIN },
-        { state: "queued", ms: 89 * MIN },
+        { state: "running", ms: 34 * MIN },
+        { state: "queued", ms: 62 * MIN },
+        { state: "verifying", ms: 45 * MIN },
+        { state: "awaiting_input", ms: 9 * MIN },
+        { state: "merge_queue", ms: 7 * MIN },
+        { state: "recovering", ms: 0 },
       ],
     };
     const html = view(snapshot, { view: "overview" });
     const section = html.slice(html.indexOf("merged-times-heading"));
     expect(section).toContain("Last 24 hours");
-    expect(section).toContain("19 merged · median 10 h 2 min · p90 14 h from start to merge");
-    const rows = [
-      ...section.matchAll(/<tr data-state="([a-z_]+)">.*?<\/i>([^<]+)<\/td><td>([^<]+)</g),
-    ].map(([, , name, minutes]) => [name, minutes]);
-    expect(rows).toEqual([
-      ["recovering", "187 min"],
-      ["running", "182 min"],
-      ["queued", "89 min"],
+    expect(section).toContain("<dt>merged</dt><dd>19</dd>");
+    expect(section).toContain("<dt>median, start to merge</dt><dd>10 h 2 min</dd>");
+    expect(section).toContain("<dt>p90, start to merge</dt><dd>14 h</dd>");
+    expect(section).not.toContain("<table");
+    const segments = [...section.matchAll(/data-tone="([^"]+)" data-ms="(\d+)"/g)].map(
+      ([, tone, ms]) => [tone, Number(ms) / MIN],
+    );
+    expect(segments).toEqual([
+      ["g5", 62],
+      ["g8", 45],
+      ["accent", 34],
+      ["wait", 9],
+      ["ok", 7],
     ]);
+    for (const legend of [
+      "Queued <b>62 min",
+      "Closeout <b>45 min",
+      "Working <b>34 min",
+      "Awaiting input <b>9 min",
+      "Merge queue <b>7 min",
+    ])
+      expect(section).toContain(legend);
+    expect(section).not.toContain("Recovering");
   });
 
   test("no 24-hour section while nothing merged", () => {
