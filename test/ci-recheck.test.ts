@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { expect, spyOn, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { worktreePath } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
@@ -34,6 +34,7 @@ import {
 } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId } from "../src/loop";
+import { testFromCandidateCi } from "../src/loop/ci-recheck";
 import {
   CLOSEOUT_POLICY,
   emptyReview,
@@ -601,3 +602,27 @@ function linearEvent(): AcceptedLinearEvent {
     payload: "{}",
   };
 }
+
+test.each([true, false])(
+  "cancelled candidate CI stops polling with deferred=%s",
+  async (deferred) => {
+    const reason = "CI run 7 was cancelled";
+    const read = mock(async () => ({ state: "unusable" as const, reason }));
+    const sleep = mock(async () => {
+      throw new Error("cancelled CI must not sleep");
+    });
+    expect(
+      await testFromCandidateCi({
+        id: "test",
+        head: "5d3f8c73",
+        read,
+        sleep,
+        deferred,
+        now: () => 0,
+        runUrl: (run) => `${RUNS}/${run}`,
+      }),
+    ).toEqual({ kind: deferred ? "unreported" : "local", reason });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  },
+);
