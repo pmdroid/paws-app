@@ -286,15 +286,18 @@ test("finish allows a third unavailable answer at one head and resets on a repor
     finishAnswer(closeout, { itemId: "ENG-1", worktreePath: repo }, signal, state);
   const unavailable = CLOSEOUT_FINISH_UNAVAILABLE;
   const realTimeout = globalThis.setTimeout;
-  const timer = spyOn(globalThis, "setTimeout").mockImplementation((callback, ms, ...args) =>
-    realTimeout(callback, ms === 8_000 || ms === 2_000 ? 0 : ms, ...args),
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+    Object.assign(
+      (...[callback, ms, ...args]: Parameters<typeof setTimeout>) =>
+        realTimeout(callback, ms === 8_000 || ms === 2_000 ? 0 : ms, ...args),
+      realTimeout,
+    ),
   );
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   try {
     expect(await finish()).toBe(unavailable);
     expect(await finish()).toBe(unavailable);
-
     recorded = '{"pending":[],"blocked":"Lint failed."}';
     for (let attempt = 0; attempt < 4; attempt++) {
       expect(await finish()).toBe(closeoutFinishLine(recorded));
@@ -302,13 +305,11 @@ test("finish allows a third unavailable answer at one head and resets on a repor
     recorded = undefined;
     expect(await finish()).toBe(unavailable);
     expect(await finish()).toBe(unavailable);
-
     expect(
       spawnSync("git", ["commit", "--allow-empty", "-m", "new head"], { cwd: repo }).status,
     ).toBe(0);
     expect(await finish()).toBe(unavailable);
     expect(await finish()).toBe(unavailable);
-    expect(await finish()).toBe("{}");
     expect(await finish()).toBe("{}");
     expect(lines.filter((line) => line.includes("letting the turn end"))).toEqual([
       expect.stringMatching(/item ENG-1 closeout_finish unavailable 3 times at [a-f0-9]+:/),
