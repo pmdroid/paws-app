@@ -56,7 +56,7 @@ test("the alert catalog covers every kind raised by readAlerts", async () => {
     [{ version: "git:abcdef" }], // Running refs
     [{ id: "r", name: "runner", version: "1.0.0" }],
   ];
-  const db = { run: async () => facts.shift() } as Db;
+  const db = { run: async () => facts.shift() } as unknown as Db;
   const source = {
     name: "paws/app",
     defaultBranch: async () => "main",

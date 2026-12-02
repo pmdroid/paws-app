@@ -81,8 +81,8 @@ export async function exportAlerts(db: Db, telemetry: Telemetry, now = Date.now(
   const pending = await db.run((q) =>
     pendingAlertEventsSteps(q, "otlp", ALERTS_EXPORT_MAX_RECORDS),
   );
-  const send = [];
-  const skipped = [];
+  const send: typeof pending = [];
+  const skipped: number[] = [];
   for (const row of pending) {
     if (
       (RANK[row.severity as AlertSeverity] ?? 0) < RANK[settings.alerts.minSeverity] ||
