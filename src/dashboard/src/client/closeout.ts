@@ -5,10 +5,9 @@ import type {
   StatusTestSelection,
   StatusCloseoutAttempt,
   StatusVerdict,
-  StatusPullRequest,
-  ItemState,
 } from "../contract";
 import { parseEngineUrl } from "./format";
+import { detailGlyph } from "./issue-detail";
 import { ansiToHtml } from "./ansi";
 import { durationLabel, esc } from "./format";
 
@@ -94,14 +93,12 @@ export function isOpen(
   return view.open[checkKey(itemId, attempt, check.id)] ?? startsOpen(check);
 }
 
-/** Failed and running checks start open so their output is in view, unless a person let them pass. */
+/** Failed and pending checks start open, unless a person let them pass. */
 function startsOpen(check: StatusCheck): boolean {
   if (check.approval?.state === "approved" || check.approval?.state === "bypassed") return false;
   return (
-    check.state === "failed" ||
-    check.state === "blocked" ||
-    check.state === "exhausted" ||
-    check.active === true
+    checkFailed(check) ||
+    (check.kind === "rule" ? check.active === true : check.state === "pending")
   );
 }
 
@@ -134,110 +131,70 @@ export function sectionOpen(view: CloseoutView, key: string, fallback: boolean):
   return view.open[`section\n${key}`] ?? fallback;
 }
 
-export function checkListKey(itemId: string, attempt: number): string {
-  return `checks:${itemId}:${attempt}`;
-}
-
-export interface CloseoutChecksOptions {
-  heading?: string | null;
-  result?: { title: string; description: string; icon: string };
-  checkAttempts?: number | null;
-}
-
 export function renderCloseoutChecks(
   verdict: StatusVerdict,
   view: CloseoutView,
   engineUrl: string | null,
-  pr: StatusPullRequest | null = null,
-  itemState?: ItemState,
-  options: CloseoutChecksOptions = {},
 ): string {
   const attempts = attemptsOf(verdict);
   const attempt = shownAttempt(verdict, view);
-  const item = esc(verdict.itemId);
   const rounds = [...new Set(attempts.map((entry) => entry.round ?? 1))];
-  const switcher = rounds
-    .map((round) => {
-      const label =
-        rounds.length > 1
-          ? `<span class="attempt-round">${round === 1 ? "Round 1" : `Round ${round} · rebased`}</span>`
-          : "";
-      const tabs = attempts
-        .filter((entry) => (entry.round ?? 1) === round)
-        .map((entry) => {
-          const on = entry.number === attempt.number;
-          return `<button type="button" class="btn sm${on ? " on" : ""}" data-action="closeout-attempt" data-item="${item}" data-attempt="${entry.number}" aria-pressed="${on}"><span class="attempt-dot ${esc(entry.decision)}" aria-hidden="true"></span>Attempt ${roundAttempt(attempts, entry)}<span class="sr-only"> · ${esc(attemptLabel(entry))}</span></button>`;
-        })
-        .join("");
-      return `${label}<div class="attempt-tabs" role="group" aria-label="${rounds.length > 1 ? `Closeout round ${round} attempt` : "Closeout attempt"}">${tabs}</div>`;
+  const timeline =
+    attempts.length > 1
+      ? `<div class="closeout-timeline"><span>Attempts</span>${rounds
+          .map((round) => {
+            const label = rounds.length > 1 ? `<span>Round ${round}</span>` : "";
+            const tabs = attempts
+              .filter((entry) => (entry.round ?? 1) === round)
+              .map((entry) => {
+                const on = entry.number === attempt.number;
+                const number = roundAttempt(attempts, entry);
+                return `<button type="button" class="closeout-chip" data-action="closeout-attempt" data-item="${esc(verdict.itemId)}" data-attempt="${entry.number}" aria-pressed="${on}" aria-label="Attempt ${number}, ${attemptLabel(entry)}"><span class="attempt-dot ${esc(entry.decision)}" aria-hidden="true"></span>${number}</button>`;
+              })
+              .join("");
+            return `<div class="attempt-tabs" role="group" aria-label="Closeout round ${round} attempts">${label}${tabs}</div>`;
+          })
+          .join("")}</div>`
+      : "";
+  const checks = attempt.checks
+    .filter((check) => check.kind !== "rule")
+    .sort((a, b) => Number(checkFailed(b)) - Number(checkFailed(a)));
+  if (!checks.length)
+    return `${timeline}<p class="issue-meta">No checks recorded for this attempt yet.</p>`;
+  const chips = checks
+    .map((check) => {
+      const open = isOpen(view, verdict.itemId, attempt.number, check);
+      const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
+      const state = check.state[0]!.toUpperCase() + check.state.slice(1);
+      const glyph =
+        check.state === "passed"
+          ? "merged"
+          : checkFailed(check)
+            ? "needs_human"
+            : check.state === "running"
+              ? "running"
+              : check.state === "skipped" || check.state === "stopped"
+                ? "stopped"
+                : "queued";
+      return `<button class="closeout-chip" id="${anchor}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" aria-expanded="${open}"${open ? ` aria-controls="${anchor}-out"` : ""}><span aria-hidden="true">${detailGlyph(glyph)}</span><span class="sr-only">${esc(state)}: </span>${esc(check.id)}</button>`;
     })
     .join("");
-  const shown = roundAttempt(attempts, attempt);
-  const inRound = rounds.length > 1 ? ` in round ${attempt.round ?? 1}` : "";
-  // Repository rules have their own section; see `renderRuleResults`.
-  const checks = attempt.checks.filter((check) => check.kind !== "rule");
-  const allOpen =
-    checks.length > 0 &&
-    checks.every((check) => isOpen(view, verdict.itemId, attempt.number, check));
-  const toggleAll = checks.length
-    ? `<button type="button" class="btn sm ghost" data-action="closeout-expand-all" data-item="${item}" data-attempt="${attempt.number}" aria-pressed="${allOpen}">${allOpen ? "Collapse all" : "Expand all"}</button>`
-    : "";
-  const rows = checks.length
-    ? checks.map((check) => checkRow(verdict, attempt, check, view, engineUrl, options)).join("")
-    : '<div class="dim">No checks recorded for this attempt yet.</div>';
-  const decision = attempt.decision;
-  const accepted = decision === "accepted";
-  const title = accepted
-    ? `Accepted on attempt ${shown} of ${verdict.maxAttempts}${inRound}`
-    : decision === "exhausted"
-      ? `Exhausted after ${shown} of ${verdict.maxAttempts} attempts${inRound}`
-      : `${attemptLabel(attempt)[0]!.toUpperCase()}${attemptLabel(attempt).slice(1)} on attempt ${shown} of ${verdict.maxAttempts}${inRound}`;
-  const head = attempt.headSha ? ` on head ${esc(attempt.headSha.slice(0, 7))}` : "";
-  const description = accepted
-    ? `All ${checks.length} checks passed${head}.${pr && itemState === "merge_queue" ? ` Pull request <a href="${esc(pr.url)}">#${pr.number}</a> is waiting to merge.` : itemState === "merged" ? " This change has merged." : ""}`
-    : `${esc(
-        attempt.checks
-          .filter(
-            (check) =>
-              ["failed", "blocked", "exhausted"].includes(check.state) &&
-              check.approval?.state !== "approved" &&
-              check.approval?.state !== "bypassed",
-          )
-          .map((check) => check.id)
-          .join(", ") || "Checks",
-      )} ${decision === "running" ? "are running" : "did not pass"}${head}.`;
-  const waiting = decision === "running" ? attempt.checks.find(waitingForRunner) : undefined;
-  const result =
-    options.result ??
-    (waiting
-      ? { title: esc(`${waiting.id} is waiting`), description: esc(waiting.detail!), icon: "…" }
-      : {
-          title: esc(title),
-          description,
-          icon: accepted ? "✓" : decision === "running" ? "…" : "✕",
-        });
-  const heading =
-    options.heading === undefined
-      ? "<h2>Closeout</h2>"
-      : options.heading === null
-        ? "<span></span>"
-        : `<h2>${esc(options.heading)}</h2>`;
-  const listKey = checkListKey(verdict.itemId, attempt.number);
-  const folds = accepted && checks.length > 0;
-  const listOpen = sectionOpen(
-    view,
-    listKey,
-    !folds || checks.some((check) => isOpen(view, verdict.itemId, attempt.number, check)),
+  const panels = checks
+    .filter((check) => isOpen(view, verdict.itemId, attempt.number, check))
+    .map((check) => {
+      const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
+      return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}"><div class="between"><strong class="mono">${esc(check.id)}</strong><span class="issue-meta">${checkMeta(check)}</span></div>${checkBody(verdict, attempt, check, view, engineUrl)}</section>`;
+    })
+    .join("");
+  return `${timeline}<div class="closeout-chips" role="group" aria-label="Closeout checks">${chips}</div>${panels}`;
+}
+
+export function checkFailed(check: StatusCheck): boolean {
+  return (
+    ["failed", "blocked", "exhausted"].includes(check.state) &&
+    check.approval?.state !== "approved" &&
+    check.approval?.state !== "bypassed"
   );
-  const fold = folds
-    ? sectionToggle(
-        listKey,
-        listOpen,
-        `<b>${checks.length} checks</b>`,
-        checks.map((check) => check.id).join(" · "),
-      )
-    : "";
-  return `<div class="between closeout-toolbar">${heading}<div class="row">${switcher}${toggleAll}</div></div><div class="closeout-result ${esc(decision)}"><span class="result-icon" aria-hidden="true">${result.icon}</span><div><h3>${result.title}</h3><p>${result.description}</p></div></div>${fold}${listOpen ? `<div class="check-list">${rows}</div>` : ""}`;
 }
 
 /** The attempt's number within its retry-budget round. */
@@ -251,30 +208,11 @@ export function roundAttempt(
 }
 
 function attemptLabel(attempt: StatusCloseoutAttempt): string {
-  if (attempt.decision === "accepted") return "passed";
+  if (attempt.decision === "accepted") return "accepted";
   if (attempt.decision === "running") return "running";
   if (attempt.decision === "blocked") return "blocked";
   if (attempt.decision === "exhausted") return "exhausted";
   return "failed";
-}
-
-function checkRow(
-  verdict: StatusVerdict,
-  attempt: StatusCloseoutAttempt,
-  check: StatusCheck,
-  view: CloseoutView,
-  engineUrl: string | null,
-  options: CloseoutChecksOptions,
-): string {
-  const open = isOpen(view, verdict.itemId, attempt.number, check);
-  const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
-  const meta = checkMeta(check, options.checkAttempts);
-  const command = check.kind === "review" ? "closeout review --independent" : check.command;
-  const head = `<button class="chk${open ? " on" : ""}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" aria-expanded="${open}" aria-controls="${anchor}-out"><span class="ico ${esc(check.state)}" aria-label="${esc(check.state)}">${checkMark(check.state)}</span><span class="mono check-name">${esc(check.id)}</span><span class="mono muted check-command">${esc(command)}</span><span class="tag">${esc(check.kind)}</span><span class="check-meta">${meta}</span><span class="check-chevron" aria-hidden="true">${open ? "⌄" : "›"}</span></button>`;
-  const body = open
-    ? `<div class="check-detail" id="${anchor}-out">${checkBody(verdict, attempt, check, view, engineUrl, options)}</div>`
-    : "";
-  return `<div class="check-row" id="${anchor}">${head}${body}</div>`;
 }
 
 export function checkBody(
@@ -283,17 +221,14 @@ export function checkBody(
   check: StatusCheck,
   view: CloseoutView,
   engineUrl: string | null,
-  options: CloseoutChecksOptions,
 ): string {
+  if (check.state === "pending")
+    return `<p class="issue-meta">${esc(check.detail || "Pending")}</p>`;
   if (check.kind === "evidence") return `<p class="check-command">${esc(check.command)}</p>`;
   const key = checkKey(verdict.itemId, attempt.number, check.id);
-  const shown =
-    options.checkAttempts !== undefined && typeof check.attempt === "number"
-      ? check.attempt
-      : attempt.number;
   const wrap = view.wrap[key] === true;
   const data = `data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}"`;
-  const finished = check.state !== "running" && check.state !== "pending";
+  const finished = check.state !== "running";
   const fullLog =
     finished && check.logPath
       ? artifactLink(verdict, attempt, check, "log", "Full log", engineUrl)
@@ -334,7 +269,17 @@ export function checkBody(
         `<button type="button" class="btn sm" data-action="check-stream" ${data} data-stream="${stream}" aria-pressed="${selectedStream === stream}">${stream}</button>`,
     )
     .join("");
-  return `<div class="between"><span class="mono check-command">$ ${esc(check.kind === "review" ? "closeout review --independent" : check.command)}</span>${tools}</div>${testSelectionLine(check.testSelection)}${failedTestList(check)}<div class="check-terminal"><div class="between terminal-toolbar"><div class="row" role="group" aria-label="Output stream">${tabs}</div><span>attempt ${shown} · ${esc(checkMeta(check))}</span></div>${output(verdict.itemId, attempt.number, check, streams, wrap, selectedStream, log?.status === "loading")}${tailOnly}${truncated}${failed}</div>${findings}`;
+  const empty = !streams.stdout && !streams.stderr;
+  const logStatus =
+    log?.status === "loading"
+      ? "Loading output."
+      : check.state === "running"
+        ? "Waiting for output."
+        : "No output.";
+  const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
+  const detail = check.detail ? `<p class="closeout-check-reason">${esc(check.detail)}</p>` : "";
+  const command = check.kind === "review" ? "closeout review --independent" : check.command;
+  return `${detail}${command ? `<p class="mono check-command">$ ${esc(command)}</p>` : ""}${testSelectionLine(check.testSelection)}${failedTestList(check)}<details class="closeout-log" id="${anchor}-log"><summary>Logs${empty ? ` · ${logStatus}` : ""}</summary><div class="check-terminal"><div class="between terminal-toolbar"><div class="row" role="group" aria-label="Output stream">${tabs}</div></div>${output(verdict.itemId, attempt.number, check, streams, wrap, selectedStream, logStatus)}${tailOnly}${truncated}</div>${tools}${findings}</details>${failed}`;
 }
 
 const FAILED_TESTS_SHOWN = 20;
@@ -386,11 +331,6 @@ function failedTestList(check: StatusCheck): string {
   return `<div class="failed-tests"><h3>Failed tests (${failed.total})</h3>${rows}${more}${stored}</div>`;
 }
 
-/** A running check that Paws has not sent to its runner yet; `detail` says why. */
-function waitingForRunner(check: StatusCheck): boolean {
-  return check.state === "running" && check.detail?.startsWith("Waiting:") === true;
-}
-
 /** The loaded log of the row, or the output the check carries itself. */
 function logStreams(
   check: StatusCheck,
@@ -407,14 +347,17 @@ function output(
   streams: { stdout: string; stderr: string },
   wrap: boolean,
   selected: "stdout" | "stderr",
-  loading = false,
+  emptyMessage: string,
 ): string {
   const lines = wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre";
   return (["stdout", "stderr"] as const)
-    .map(
-      (stream) =>
-        `<pre class="out ${lines}" tabindex="0" aria-label="${stream}" data-log="${logKey(itemId, attempt, check.id, stream)}"${selected === stream ? "" : " hidden"}>${ansiToHtml(streams[stream] || (loading ? "Loading output." : waitingForRunner(check) || (check.state === "stopped" && check.detail) ? check.detail! : check.state === "running" ? "Waiting for output." : "No output."))}</pre>`,
-    )
+    .map((stream) => {
+      const hidden = selected === stream ? "" : " hidden";
+      const text = streams[stream];
+      return text
+        ? `<pre class="out ${lines}" tabindex="0" aria-label="${stream}" data-log="${logKey(itemId, attempt, check.id, stream)}"${hidden}>${ansiToHtml(text)}</pre>`
+        : `<p class="issue-meta"${hidden}>${emptyMessage}</p>`;
+    })
     .join("");
 }
 
@@ -444,15 +387,8 @@ function logKey(itemId: string, attempt: number, checkId: string, stream: string
   return `${encodeURIComponent(itemId)}:${attempt}:${encodeURIComponent(checkId)}:${stream}`;
 }
 
-function checkMeta(check: StatusCheck, checkAttempts?: number | null): string {
+function checkMeta(check: StatusCheck): string {
   const parts: string[] = [];
-  if (
-    checkAttempts !== undefined &&
-    typeof check.attempt === "number" &&
-    (check.attempt > 1 || check.state === "failed" || check.state === "exhausted")
-  )
-    parts.push(`attempt ${check.attempt}${checkAttempts === null ? "" : ` of ${checkAttempts}`}`);
-
   if (typeof check.elapsedMs === "number") parts.push(durationLabel(check.elapsedMs));
   if (typeof check.tokens === "number") parts.push(tokenLabel(check.tokens));
 

@@ -53,14 +53,10 @@ describe("repository rules on the run page", () => {
       html.indexOf('aria-label="Closeout"'),
       html.indexOf('class="closeout-section rules-section"'),
     );
-    const checks = closeout.slice(closeout.indexOf('<div class="check-list">'));
+    const checks = closeout.split('<div class="closeout-chips"')[1]?.split("</div>")[0] ?? "";
     expect(checks).toContain('data-check="unit"');
     expect(checks).not.toContain("rule-row");
     expect(checks).not.toContain('data-check="api-contract"');
-    // Approved and bypassed rules do not hold the attempt.
-    expect(closeout).toContain(
-      "restart-and-ask-from-loop, api-contract, unit did not pass on head 91fd0c4.",
-    );
     const rules = html.slice(html.indexOf('class="closeout-section rules-section"'));
     expect(rules).toContain("Repository rules");
     expect(rules).toContain("1 of 5 passed");

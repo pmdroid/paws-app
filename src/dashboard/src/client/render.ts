@@ -13,7 +13,6 @@ import type {
   StatusItem,
   StatusItemEvent,
   StatusLink,
-  StatusQuestion,
   QuestionDetailResponse,
   QuestionListResponse,
   StatusRun,
@@ -23,7 +22,6 @@ import type {
 } from "../contract";
 import {
   ago,
-  durationLabel,
   clock,
   clock24,
   esc,
@@ -42,7 +40,8 @@ import { routeHref, routeResource, type Route } from "./route";
 import { itemLabel, parseEngineUrl } from "./format";
 import {
   attemptsOf,
-  roundAttempt,
+  checkFailed,
+  shownAttempt,
   emptyCloseoutView,
   renderCloseoutChecks,
   sectionOpen,
@@ -50,7 +49,7 @@ import {
   type CloseoutView,
 } from "./closeout";
 import { renderRuleResults } from "./rules";
-import { closeoutOverview } from "./closeout-section";
+import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
 import { issueCi, resultsSection } from "./results";
 import { reviewFindingsSection } from "./review-findings";
@@ -709,8 +708,6 @@ function issuePage(
   const linear = issueLinearUrl(item);
   const delegated = item.stateTimes?.since;
   const openQuestion = asked[0];
-  const exhausted =
-    verdict?.decision === "exhausted" && item.state !== "merged" && item.state !== "completed";
   const waitingReview =
     item.state === "awaiting_input" && item.visualReviews?.at(-1)?.state === "waiting";
   const action = openQuestion?.linkAsk
@@ -720,11 +717,39 @@ function issuePage(
       : waitingReview
         ? "#issue-visual-review"
         : "#issue-closeout";
-  const decisionCard = openQuestion?.linkAsk?.kind === "bypass" && openQuestion.linkAsk.bypass;
-  const blocking =
-    !decisionCard && (exhausted || openQuestion || waitingReview)
-      ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>${exhausted ? "Closeout exhausted" : "Waiting for your input"}</strong><p>${esc(plainTask(openQuestion?.title ?? (exhausted ? verdict.summary : now.reason)))}</p><a href="${action}">${openQuestion || waitingReview ? "Review request" : "Review Closeout"}</a></div></aside>`
+  const closeoutBlocked =
+    verdict &&
+    (verdict.decision === "blocked" || verdict.decision === "exhausted") &&
+    item.state !== "merged" &&
+    item.state !== "completed";
+  const decision = asked.find(isCloseoutQuestion);
+  const decisionHref = decision?.linkAsk
+    ? `#${LINK_ASK_ANCHORS[decision.linkAsk.kind]}`
+    : decision
+      ? "#issue-questions"
       : "";
+  const failedChecks = closeoutBlocked
+    ? attemptsOf(verdict).at(-1)!.checks.filter(checkFailed)
+    : [];
+  const failed =
+    failedChecks.find((check) => check.id === verdict?.failingCheck) ?? failedChecks[0];
+  const decisionCard = openQuestion?.linkAsk?.kind === "bypass" && openQuestion.linkAsk.bypass;
+  const blocking = decisionCard
+    ? ""
+    : closeoutBlocked
+      ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>Closeout needs a decision</strong><p>${failed ? `<code>${esc(failed.id)}</code> failed${failed.detail ? `: ${esc(failed.detail)}` : "."}` : esc(plainTask(verdict.summary))}</p><a href="${decisionHref || "#issue-closeout"}">${decisionHref ? "Review decision" : "Review Closeout"}</a></div></aside>`
+      : openQuestion || waitingReview
+        ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>Waiting for your input</strong><p>${esc(plainTask(openQuestion?.title ?? now.reason))}</p><a href="${action}">Review request</a></div></aside>`
+        : "";
+  const verification = closeoutSection(
+    snapshot,
+    item,
+    verdict,
+    run,
+    closeout,
+    engineUrl,
+    closeoutBlocked ? decisionHref : "",
+  );
   return `${pageHeading("issues")}<article class="issue-page">
     <div class="issue-document">
     <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
@@ -732,7 +757,7 @@ function issuePage(
       <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${detailGlyph(item.state, true)}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, linear)}</div>
       <h1 class="issue-title">${esc(item.title)}</h1>
     </header>
-    ${journeyStepper(now, {
+    ${journeyStepper(closeoutBlocked ? { ...now, reason: "" } : now, {
       showActivity: !decisionCard,
       queue: item.mergeQueue?.position,
       timeline: item.timeline,
@@ -742,6 +767,7 @@ function issuePage(
       merged: item.state !== "completed",
     })}
     ${blocking}
+    ${closeoutBlocked && !decisionCard ? verification : ""}
     ${hostDiskFullNotice(item)}
     ${usageWaitLine(item)}
     ${queueNotice(item, snapshot.generatedAt)}
@@ -758,8 +784,9 @@ function issuePage(
         : ""
     }
     <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
+    ${verdict && (!closeoutBlocked || decisionCard) ? verification : ""}
     ${resultsSection(snapshot, item)}
-    ${closeoutSection(snapshot, item, verdict, run, closeout, engineUrl, asked)}
+    ${verdict ? "" : verification}
     ${verdict || !run ? "" : evidenceSlot(snapshot, run.id)}
     ${historySection(snapshot, item, run, closeout, transcriptHref)}
     ${filedFromLine(snapshot)}
@@ -776,45 +803,57 @@ function closeoutSection(
   run: StatusRun | undefined,
   view: CloseoutView,
   engineUrl: string | null,
-  asked: readonly StatusQuestion[],
+  decisionHref: string,
 ): string {
-  const key = `closeout:${item.id}`;
-  const details = [
-    verdict
-      ? `<section class="closeout-section" aria-label="Closeout">${renderCloseoutChecks(verdict, view, engineUrl, item.pr, item.state, { heading: "Checks" })}</section>${run ? evidenceSlot(snapshot, run.id) : ""}${reviewFindingsSection(verdict, view)}${renderRuleResults(verdict, view, engineUrl)}`
-      : "",
-    riskCarryOverSection(snapshot, item),
-    riskCard(snapshot.risk),
-  ].join("");
-  const open = sectionOpen(
-    view,
-    key,
-    snapshot.questions.some(
-      (question) =>
-        question.itemId === item.id &&
-        (question.linkAsk?.kind === "rule" || question.linkAsk?.kind === "risk"),
-    ),
-  );
-  const attempts = verdict ? attemptsOf(verdict) : [];
-  const latest = attempts.at(-1);
-  const disclosure = details ? sectionToggle(key, open, "View verification details", "") : "";
+  const attempt = verdict ? shownAttempt(verdict, view) : undefined;
   const summary =
-    verdict && latest
-      ? `${esc(latest.decision[0]!.toUpperCase() + latest.decision.slice(1))}${latest.headSha ? ` at <code>${esc(latest.headSha.slice(0, 7))}</code>` : ""} · round ${roundAttempt(attempts, latest)} of ${verdict.maxAttempts}`
+    verdict && attempt
+      ? closeoutSummary(verdict, attemptsOf(verdict), attempt)
       : "Closeout hasn't run yet.";
-  const checks = latest?.checks.filter((check) => check.kind !== "rule") ?? [];
-  const rules = latest?.checks.filter((check) => check.kind === "rule").length ?? 0;
-  const rows = checks.map((check) => {
-    const state =
-      check.state === "passed" ? "merged" : check.state === "running" ? "running" : "queued";
-    return detailLine(
-      `<span aria-hidden="true">${detailGlyph(state)}</span><span>${esc(check.id)} <span class="issue-meta">${esc(check.kind === "review" ? [check.command, check.detail].filter(Boolean).join(" · ") || "Independent review" : check.command)}</span></span><span class="issue-line-end">${check.elapsedMs == null ? esc(check.state) : esc(durationLabel(check.elapsedMs))}</span>`,
+  const pr = item.pr && safeHref(item.pr.url);
+  const ruleCount =
+    attempt?.checks.filter(
+      (check) => check.kind === "rule" && !["pending", "skipped"].includes(check.state),
+    ).length ?? 0;
+  const ruleResults = verdict ? renderRuleResults(verdict, view, engineUrl) : "";
+  const risk = riskCarryOverSection(snapshot, item) + riskCard(snapshot.risk);
+  const disclosures = [
+    {
+      key: "rules",
+      label: `Rules: ${ruleCount ? `${ruleCount} ran` : "none ran"}`,
+      content: ruleResults,
+      ask: "rule",
+    },
+    {
+      key: "risk",
+      label: `Risk: ${snapshot.risk?.tier ?? "not classified"}`,
+      content: risk,
+      ask: "risk",
+    },
+  ].map(({ key, label, content, ask }) => {
+    const viewKey = `${key}:${item.id}`;
+    const open = sectionOpen(
+      view,
+      viewKey,
+      snapshot.questions.some(
+        (question) => question.itemId === item.id && question.linkAsk?.kind === ask,
+      ),
     );
+    return {
+      label: content
+        ? `<button class="closeout-disclosure" type="button" data-action="section-toggle" data-item="${esc(viewKey)}" data-attempt="1" data-open="${open}" aria-expanded="${open}"${open ? ` aria-controls="closeout-${key}"` : ""}>${esc(label)}</button>`
+        : esc(label),
+      panel: open && content ? `<div id="closeout-${key}">${content}</div>` : "",
+    };
   });
-  return `<section id="issue-closeout" class="issue-line-section closeout-overview" aria-label="Closeout">
-    <div class="issue-section-heading"><h2>Closeout</h2><span class="issue-meta" data-closeout-summary>${summary}</span>${disclosure}</div>
-    <div class="issue-lines">${rows.join("")}${detailLine(`<span></span><span class="issue-meta">Rules: ${rules ? `${rules} ran` : "none ran"} · Risk: ${esc(snapshot.risk?.tier ?? "not classified")}</span>`)}</div>
-    ${open && details ? `<div class="issue-fold-body">${closeoutOverview(verdict, snapshot.risk, asked)}${details}</div>` : ""}
+  return `<section id="issue-closeout" class="issue-line-section" aria-label="Closeout"${verdict ? ` data-closeout-item="${esc(verdict.itemId)}"` : ""}>
+    <div class="issue-section-heading"><h2>Closeout</h2><span class="issue-meta" data-closeout-summary>${summary}</span>${pr ? `<a class="issue-text-action" href="${esc(pr)}">PR #${item.pr!.number}</a>` : ""}</div>
+    ${decisionHref ? `<a class="issue-text-action closeout-decision-link" href="${esc(decisionHref)}">Review decision</a>` : ""}
+    ${verdict ? renderCloseoutChecks(verdict, view, engineUrl) : ""}
+    <p class="issue-meta closeout-footer">${disclosures.map(({ label }) => label).join(" · ")}</p>
+    ${verdict && run ? evidenceSlot(snapshot, run.id) : ""}
+    ${verdict ? reviewFindingsSection(verdict, view) : ""}
+    ${disclosures.map(({ panel }) => panel).join("")}
     </section>`;
 }
 

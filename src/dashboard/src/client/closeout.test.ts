@@ -7,14 +7,12 @@ import {
   type FullStatus,
 } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseIssueDetailResponse } from "../contract";
 import {
   checkHash,
   checkKey,
-  checkListKey,
   parseCheckHash,
   renderCloseoutChecks,
   testSelectionText,
@@ -22,8 +20,6 @@ import {
 } from "./closeout";
 import { render } from "./render";
 import { themedMarkup } from "./theme";
-
-const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
 
 function verdict(id: string) {
   const found = fullStatusFixture().verdicts.find((entry) => entry.itemId === id);
@@ -64,7 +60,7 @@ describe("closeout checks", () => {
       null,
     );
     expect(earlier).toContain('id="check-1-unit"');
-    expect(earlier).toContain("Attempt 1<span");
+    expect(earlier).toContain('aria-label="Attempt 1, failed"');
   });
 
   test("a rebased head's re-check starts its attempt tabs at 1 in a new round", () => {
@@ -79,26 +75,36 @@ describe("closeout checks", () => {
       ],
     };
     const html = renderCloseoutChecks(rebased, openedView(), null);
-    expect(html).toContain('<span class="attempt-round">Round 1</span>');
-    expect(html).toContain('<span class="attempt-round">Round 2 · rebased</span>');
-    expect(html).toMatch(/data-attempt="3" aria-pressed="true">.*?Attempt 1<span/);
-    expect(html).toContain("Exhausted after 1 of 3 attempts in round 2");
-    expect(renderCloseoutChecks(base, openedView(), null)).not.toContain("attempt-round");
+    expect(html).toContain("<span>Round 1</span>");
+    expect(html).toContain("<span>Round 2</span>");
+    expect(html).toContain(
+      'data-attempt="3" aria-pressed="true" aria-label="Attempt 1, exhausted"',
+    );
   });
 
-  test("failed checks start open, passed checks closed, and expand all reflects the rows", () => {
+  test("failed checks start open and passed checks open individually", () => {
     const failed = renderCloseoutChecks(verdict("ENG-100"), openedView(), null);
     expect(failed).toContain('data-check="unit" aria-expanded="true"');
     expect(failed).toContain('data-check="typecheck" aria-expanded="false"');
-    expect(failed).toContain(">Expand all</button>");
+    expect(failed).not.toContain("Expand all");
     const passed = renderCloseoutChecks(verdict("ENG-101"), openedView(), null);
     expect(passed).not.toContain('aria-expanded="true"');
-    expect(passed).toContain('data-action="closeout-attempt"');
+    expect(passed).toContain('data-action="toggle-check"');
     const view: CloseoutView = openedView();
     for (const id of ["typecheck", "unit"]) view.open[checkKey("ENG-100", 3, id)] = true;
     const all = renderCloseoutChecks(verdict("ENG-100"), view, null);
-    expect(all).toContain(">Collapse all</button>");
+    expect(all).toContain('id="check-3-typecheck-out"');
     expect(all).not.toContain('aria-expanded="false"');
+  });
+
+  test("pending and running checks have separate default disclosure states", () => {
+    const entry = verdict("ENG-101");
+    entry.checks[0] = { ...entry.checks[0]!, state: "pending" };
+    entry.checks[1] = { ...entry.checks[1]!, state: "running", active: true };
+    const html = renderCloseoutChecks(entry, openedView(), null);
+    expect(html).toContain('data-check="typecheck" aria-expanded="true"');
+    expect(html).toContain('data-check="unit" aria-expanded="false"');
+    expect(html).toContain('<p class="issue-meta">Pending</p>');
   });
 
   test("a failed test check lists its stored failures and the selection under the check", () => {
@@ -256,12 +262,9 @@ describe("closeout checks", () => {
     expect(html).toContain("Output was cut at the size limit.");
     expect(html).not.toContain('data-action="download-output"');
     unit.state = "running";
-    unit.active = true;
-    const running = renderCloseoutChecks(
-      entry,
-      { ...openedView(), attempt: { "ENG-100": 2 } },
-      null,
-    );
+    const view = openedView({ [checkKey(entry.itemId, attempt.number, unit.id)]: true });
+    view.attempt[entry.itemId] = attempt.number;
+    const running = renderCloseoutChecks(entry, view, null);
     expect(running).toContain("The full log is available once the check finishes.");
     expect(running).not.toContain("/api/closeout-artifact");
   });
@@ -280,11 +283,9 @@ describe("closeout checks", () => {
       { ...openedView(), open: { [checkKey("ENG-100", attempt.number, install.id)]: true } },
       null,
     );
-    expect(html).toContain(`<h3>${install.id} is waiting</h3>`);
     expect(html).toContain(
-      "<p>Waiting: runner goldbox is paused. Resume it on the Runners page.</p>",
+      '<p class="closeout-check-reason">Waiting: runner goldbox is paused. Resume it on the Runners page.</p>',
     );
-    expect(html).not.toContain("Waiting for output.");
   });
 
   test("a run without Closeout says Closeout hasn't run yet", () => {
@@ -307,32 +308,17 @@ describe("closeout checks", () => {
   });
 });
 
-test("accepted output describes the actual delivery state instead of assuming a merge queue", () => {
-  const entry = verdict("ENG-101");
-  const pr = { number: 479, url: "https://github.com/acme/platform/pull/479" };
-  const queued = renderCloseoutChecks(entry, openedView(), null, pr, "merge_queue");
-  expect(queued).toContain("is waiting to merge");
-  const merged = renderCloseoutChecks(entry, openedView(), null, pr, "merged");
-  expect(merged).toContain("This change has merged");
-  expect(merged).not.toContain("is waiting to merge");
-});
-
-test("an accepted attempt folds its passing checks into one row until it is opened", () => {
-  const entry = verdict("ENG-101");
-  const folded = renderCloseoutChecks(entry, openedView(), null);
-  expect(folded).toContain('data-item="checks:ENG-101:1"');
-  expect(folded).toContain("<b>3 checks</b>");
-  expect(folded).not.toContain('class="check-list"');
-  const view = openedView();
-  view.open[`section\n${checkListKey("ENG-101", 1)}`] = true;
-  expect(renderCloseoutChecks(entry, view, null)).toContain('class="check-list"');
+test("an empty review log uses a collapsed disclosure and no terminal output block", () => {
+  const view = openedView({ [checkKey("ENG-101", 1, "adversarial-review")]: true });
+  const html = renderCloseoutChecks(verdict("ENG-101"), view, null);
+  expect(html).toContain(
+    '<details class="closeout-log" id="check-1-adversarial-review-log"><summary>Logs · No output.</summary>',
+  );
+  expect(html).not.toContain('<pre class="out');
 });
 
 describe("independent review measurements", () => {
-  const listOpen = (): CloseoutView => ({
-    ...openedView(),
-    open: { [`section\n${checkListKey("ENG-101", 1)}`]: true },
-  });
+  const listOpen = () => openedView({ [checkKey("ENG-101", 1, "adversarial-review")]: true });
 
   function measured() {
     const entry = verdict("ENG-101");
@@ -344,7 +330,7 @@ describe("independent review measurements", () => {
 
   test("desktop: the review row shows how long it took and the tokens it used", () => {
     const html = renderCloseoutChecks(measured(), listOpen(), null);
-    expect(html).toContain('<span class="check-meta">3m 12s · 52.3k tokens</span>');
+    expect(html).toContain('<span class="issue-meta">3m 12s · 52.3k tokens</span>');
   });
 
   test("390 px: the review measurements wrap under the check name", () => {
@@ -356,9 +342,6 @@ describe("independent review measurements", () => {
       ),
     );
     expect(html).toContain("3m 12s · 52.3k tokens");
-    expect(css).toMatch(
-      /@media \(max-width: 900px\) \{[^@]*\.check-row \.check-meta \{[^}]*white-space: normal;/,
-    );
     expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
   });
 

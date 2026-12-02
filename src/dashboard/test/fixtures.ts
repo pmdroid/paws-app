@@ -827,7 +827,7 @@ export function fixtureProvider(full: FullStatus | (() => FullStatus)): {
   };
 }
 
-const ISSUE_FOLDS = /^section\n(closeout|history|pr):/;
+const ISSUE_FOLDS = /^section\n(rules|risk|history|pr):/;
 
 /** A Closeout view with the issue page's folded sections open, as after a person opens them. */
 export function openedView(given: Record<string, boolean> = {}): CloseoutView {
