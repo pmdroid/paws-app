@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { parseRoute, type Route } from "./route";
 import { setSettingsAdmin, WORKSPACE_PAGES } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
+import { FLYOUT_OPEN_DELAY } from "./sidebar-flyout";
 
 const saved = new Map<string, unknown>();
 let root: Root | null = null;
@@ -76,7 +77,8 @@ async function sidebar({
   );
   const item = (name: string) =>
     [...container.querySelectorAll("a")].find((link) => link.textContent === name)!;
-  const menu = (name: string) => container.querySelector(`[role="menu"][aria-label="${name}"]`);
+  const menu = (name: string) =>
+    window.document.querySelector(`[role="menu"][aria-label="${name}"]`);
   type Target = { dispatchEvent(event: never): unknown };
   const fire = (target: Target, event: unknown) =>
     act(() => void target.dispatchEvent(event as never));
@@ -119,15 +121,16 @@ async function sidebar({
 }
 
 test("hovering opens the pages after a delay, clicking one opens it, and leaving closes them", async () => {
-  const { item, menu, pointer, paths } = await sidebar();
+  const { item, menu, pointer, paths, window } = await sidebar();
   const workspace = item("Workspace");
   expect(workspace.getAttribute("aria-haspopup")).toBe("menu");
   expect(workspace.getAttribute("aria-expanded")).toBe("false");
   await pointer(workspace, "pointerover");
   await wait(50);
   expect(menu("Workspace pages")).toBeNull();
-  await wait(100);
+  await wait(FLYOUT_OPEN_DELAY);
   const panel = menu("Workspace pages")!;
+  expect(panel.parentElement).toBe(window.document.body);
   expect(workspace.getAttribute("aria-expanded")).toBe("true");
   const entries = [...panel.querySelectorAll('[role="menuitem"]')];
   expect(entries.map((entry) => [entry.textContent, entry.getAttribute("href")])).toEqual(

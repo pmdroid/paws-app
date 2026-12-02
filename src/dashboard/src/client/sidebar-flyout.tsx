@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { routePath } from "./route";
 import { settingsPageRoute, type SettingsPage } from "./settings-pages";
 import { SidebarMenu, SidebarMenuLink } from "./ui/sidebar";
@@ -113,7 +114,8 @@ export function SidebarFlyoutItem({
         if (enabled) later(false, FLYOUT_CLOSE_DELAY);
       }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) close(false);
+        const next = event.relatedTarget as Node | null;
+        if (!event.currentTarget.contains(next) && !panel.current?.contains(next)) close(false);
       }}
     >
       <SidebarMenuLink
@@ -136,32 +138,35 @@ export function SidebarFlyoutItem({
         {children}
       </SidebarMenuLink>
       {active && submenu}
-      {enabled && open && (
-        <SidebarMenu
-          ref={panel}
-          role="menu"
-          aria-label={label}
-          onKeyDown={onPanelKey}
-          className="ds-nav-popover fixed z-30 w-52 p-1"
-        >
-          {pages.map((page) => (
-            <li key={page.id} role="none">
-              <SidebarMenuLink
-                role="menuitem"
-                tabIndex={-1}
-                to={routePath(settingsPageRoute(page.id))}
-                active={false}
-                onClick={() => {
-                  close(false);
-                  onNavigate?.();
-                }}
-              >
-                {page.name}
-              </SidebarMenuLink>
-            </li>
-          ))}
-        </SidebarMenu>
-      )}
+      {enabled &&
+        open &&
+        createPortal(
+          <SidebarMenu
+            ref={panel}
+            role="menu"
+            aria-label={label}
+            onKeyDown={onPanelKey}
+            className="ds-nav-popover fixed z-30 w-52 p-1"
+          >
+            {pages.map((page) => (
+              <li key={page.id} role="none">
+                <SidebarMenuLink
+                  role="menuitem"
+                  tabIndex={-1}
+                  to={routePath(settingsPageRoute(page.id))}
+                  active={false}
+                  onClick={() => {
+                    close(false);
+                    onNavigate?.();
+                  }}
+                >
+                  {page.name}
+                </SidebarMenuLink>
+              </li>
+            ))}
+          </SidebarMenu>,
+          document.body,
+        )}
     </li>
   );
 }
