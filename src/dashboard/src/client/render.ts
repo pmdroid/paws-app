@@ -263,17 +263,18 @@ function needsYou(overview: OverviewResponse): NeedsYou[] {
     if (DONE_STATES.includes(item.state)) return [];
     const stopped = item.state === "awaiting_input" || item.state === "needs_human";
     const verdict = stopped ? item.verdict : null;
+    const blocker =
+      item.doing?.question ||
+      (item.blockers.length ? `Blocked by ${item.blockers.join(", ")}` : null);
     const reason =
       verdict?.decision === "exhausted"
         ? ["Closeout exhausted", verdict.failingCheck].filter(Boolean).join(" · ")
-        : item.state === "needs_human" || verdict?.decision === "blocked"
-          ? ["Closeout blocked", verdict?.failingCheck, item.doing?.question]
-              .filter(Boolean)
-              .join(" · ")
-          : item.state === "awaiting_input" || run?.state === "awaiting_input"
-            ? item.doing?.question ||
-              (item.blockers.length
-                ? `Blocked by ${item.blockers.join(", ")}`
+        : verdict?.decision === "blocked"
+          ? ["Closeout blocked", verdict.failingCheck || blocker].filter(Boolean).join(" · ")
+          : stopped || run?.state === "awaiting_input"
+            ? blocker ||
+              (item.state === "needs_human"
+                ? "Work stopped and needs a person"
                 : "Waiting for your input")
             : run?.state === "paused"
               ? "This issue is paused."
