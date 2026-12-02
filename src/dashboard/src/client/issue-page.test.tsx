@@ -63,7 +63,7 @@ function page(snapshot: FullStatus, id = "ENG-101"): string {
 describe("issue page", () => {
   test("desktop: state, project, runner and agent, then the timeline and the pull request", () => {
     const html = page(redelegated());
-    const rail = html.slice(html.indexOf('<aside class="issue-rail"'));
+    const rail = html.slice(html.indexOf('<aside class="issue-rail '));
     for (const fact of ["acme/platform", "Runner", "Linear session", "Started"])
       expect(rail).toContain(fact);
     expect(html).not.toContain('<span class="tag">agent: ');
@@ -140,7 +140,7 @@ describe("issue page", () => {
     const html = renderToStaticMarkup(
       createElement(Fragment, null, themedMarkup(page(redelegated()))),
     );
-    expect(html).toContain('class="issue-rail"');
+    expect(html).toContain('class="issue-rail ');
     expect(html).not.toMatch(/(?:^|[\s"])(?:min-)?w-\[\d/);
     expect(html).not.toMatch(/style="[^"]*width:\s*\d{3,}px/);
   });
@@ -237,7 +237,7 @@ describe("issue page", () => {
     expect(body).toContain(
       '<p class="timeline-meta mono muted text-muted-foreground"><time datetime="2026-10-09T21:01:00.000Z"',
     );
-    expect(body).toMatch(/runner lost .*Stopped.* · recovered .*Running/);
+    expect(body).toMatch(/runner lost .*recovering.* · recovered .*Running/);
   });
 
   test("the header shows the state badge and project chip, and opens Linear and GitHub", () => {

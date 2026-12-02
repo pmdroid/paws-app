@@ -737,7 +737,7 @@ function issueProperties(
       external(item.session.url, "Linear session") +
         (item.session.shared.length ? ` shared with ${issueLinks(item.session.shared, ", ")}` : ""),
     ]);
-  return `<aside class="issue-rail" aria-label="Issue properties">
+  return `<aside class="issue-rail border-s border-[var(--g3)] bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties">
     <h2>Properties</h2>${factList([
       [
         "Status",
@@ -745,7 +745,12 @@ function issueProperties(
       ],
       ["Project", esc(item.project?.name ?? "No project")],
       ["Repository", `<code>${esc(snapshot.project.repo)}</code>`],
-      ["Branch", item.branch ? `<code>${esc(item.branch)}</code>` : "Unassigned"],
+      [
+        "Branch",
+        item.branch
+          ? `<code>${esc(item.branch.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "…"))}</code>`
+          : "Unassigned",
+      ],
       ["Delegated by", esc(item.owner ?? "Unknown")],
       [
         "Agent",
@@ -849,7 +854,7 @@ const plainWords = (value: string) => esc(value.replaceAll("_", " "));
 
 /** `event → state` in mono: what happened and the state it led to. */
 function timelineMove(event: string, to: string, extra = ""): string {
-  return `<p class="timeline-move font-mono text-xs">${plainWords(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(timelineState(to)))}</span>${extra}</p>`;
+  return `<p class="timeline-move font-mono text-xs">${plainWords(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(to as ItemState) ?? to.replaceAll("_", " "))}</span>${extra}</p>`;
 }
 
 function timelineTime(at: string): string {
@@ -874,7 +879,7 @@ function timelineLoop(group: readonly StatusItemEvent[]): string {
     timelineMove(
       first.event,
       first.to,
-      ` · ${plainWords(second.event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(timelineState(second.to)))}</span> <span class="tag">${group.length / 2} times</span>`,
+      ` · ${plainWords(second.event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(second.to as ItemState) ?? second.to.replaceAll("_", " "))}</span> <span class="tag">${group.length / 2} times</span>`,
     ),
     [`${timelineTime(first.at)}–${timelineTime(last.at)}`],
   );

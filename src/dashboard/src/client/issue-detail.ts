@@ -24,9 +24,10 @@ export function timeInState(times: StatusStateTimes | undefined): string {
       const segments = ms ? Math.ceil((ms / max) * 5) : 0;
       const bar = Array.from(
         { length: 5 },
-        (_, index) => `<i${index < segments ? " data-filled" : ""}></i>`,
+        (_, index) =>
+          `<i class="h-1 w-3 ${index < segments ? "bg-[var(--accent)]" : "bg-[var(--g4)]"}"></i>`,
       ).join("");
-      return `<div><dt>${label}</dt><dd><span class="issue-time-bar" aria-hidden="true">${bar}</span>${esc(hoursLabel(ms))}</dd></div>`;
+      return `<div><dt>${label}</dt><dd><span class="mr-2 inline-flex gap-0.5" aria-hidden="true">${bar}</span>${esc(hoursLabel(ms))}</dd></div>`;
     })
     .join("")}</dl>`;
 }

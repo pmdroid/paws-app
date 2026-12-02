@@ -44,9 +44,9 @@ function pullRequestCard(snapshot: IssueDetailResponse, item: StatusItem, steps:
   const link = href
     ? `<a class="issue-pr-title" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${title}</a>`
     : title;
-  return `<section class="issue-line-section" aria-labelledby="results-pull" data-result-pull>
+  return `<section class="issue-line-section" aria-labelledby="results-pull" data-result-pull data-pull-state="${state}">
     <div class="issue-section-heading"><h2 id="results-pull">Pull request</h2><span class="lin-id">#${item.pr.number}</span>${ci && href ? `<a class="issue-text-action" href="${esc(href.replace(/\/$/, "") + "/checks")}" target="_blank" rel="noopener noreferrer">View CI</a>` : ""}</div>
-    <div class="issue-lines">${detailLine(`${detailGlyph(state === "merged" ? "merged" : "running")}<span>${link} <span class="issue-meta">· ${esc(snapshot.project.repo)}</span></span><span class="issue-line-end" data-result-ci>${esc(ci || (state === "open" ? "Open" : state === "merged" ? "Merged" : "Closed"))}</span>`)}
+    <div class="issue-lines">${detailLine(`${detailGlyph(state === "merged" ? "merged" : "running")}<span>${link} <span class="issue-meta">· ${esc(snapshot.project.repo)}</span></span><span class="issue-line-end" data-result-ci>${state === "open" ? "Open" : state === "merged" ? "Merged" : "Closed"}${ci ? ` · ${esc(ci)}` : ""}</span>`)}
     ${size || outcome ? detailLine(`<span></span><div>${size ? `<p class="issue-meta" data-result-size>${esc(size)}</p>` : ""}${outcome}</div>`) : ""}
     ${steps}</div></section>`;
 }

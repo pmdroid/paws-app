@@ -344,7 +344,7 @@ export function journeyStepper(
     const here = index === current;
     const glyph = index < current ? "merged" : index > current ? "queued" : glyphs[index]!;
     const detail = details[id].filter(Boolean).join(" · ");
-    return `<li class="run-step${index > current ? " wait" : ""}"${here ? ' aria-current="step"' : ""}><span class="issue-step-label"><span aria-hidden="true">${detailGlyph(glyph)}</span>${names[index]}</span><span class="issue-step-detail" title="${esc(detail)}">${esc(detail)}</span></li>`;
+    return `<li class="run-step${index > current ? " wait" : here ? " bg-[var(--g1)]" : ""}"${here ? ' aria-current="step"' : ""}><span class="issue-step-label"><span aria-hidden="true">${detailGlyph(glyph)}</span>${names[index]}</span><span class="issue-step-detail" title="${esc(detail)}">${esc(detail)}</span></li>`;
   }).join("");
   return `<section class="journey" aria-labelledby="journey-now">
     <p class="journey-activity"><b id="journey-now">${esc(value.headline)}${/[.!?]$/.test(value.headline) ? "" : "."}</b> <span>${esc(value.reason)}</span></p>

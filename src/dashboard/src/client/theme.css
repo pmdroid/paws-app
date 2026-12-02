@@ -1987,25 +1987,6 @@ a.visual-review-frame:focus-visible {
 .issue-document {
   @apply flex min-w-0 max-w-[880px] flex-col px-8 py-6;
 }
-.issue-rail {
-  @apply border-s border-[var(--g3)] bg-[var(--g1)] px-4 py-6;
-}
-.issue-rail .issue-facts-grid > div {
-  @apply grid grid-cols-[88px_minmax(0,1fr)] pb-2;
-}
-.issue-rail .issue-facts-grid {
-  display: block;
-}
-.issue-time-bar {
-  @apply mr-2 inline-flex gap-0.5;
-}
-.issue-time-bar i {
-  @apply h-1 w-3;
-  background: var(--g4);
-}
-.issue-time-bar [data-filled] {
-  background: var(--accent);
-}
 .issue-page :is(.issue-id-row, .issue-actions, .issue-section-heading, .issue-step-label) {
   @apply flex flex-wrap items-center gap-2;
 }
@@ -2050,9 +2031,6 @@ a.visual-review-frame:focus-visible {
   @apply border-0 p-2 font-medium;
   font-size: var(--t-body);
 }
-.issue-page .run-step[aria-current="step"] {
-  background: var(--g1);
-}
 .issue-page .journey-activity {
   margin-block: var(--s-2);
   color: var(--g8);
@@ -2064,9 +2042,6 @@ a.visual-review-frame:focus-visible {
 .issue-page
   :is(.card, .closeout-result, .results-card, .review-finding, .chk, .closeout-blockers li) {
   @apply rounded-none border-0 border-t border-[var(--g3)] bg-transparent px-0 text-[var(--g9)] shadow-none;
-}
-.issue-page-footer {
-  @apply sticky bottom-0 mt-auto;
 }
 body:not(:has([data-issue-key="o"])) .issue-page-footer [data-key="o"],
 body:not(:has([data-issue-key="p"])) .issue-page-footer [data-key="p"],

@@ -435,7 +435,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             <ControllerRegions />
           </div>
           {authenticated && (
-            <div className={issueDetail ? "issue-page-footer" : "mt-auto"}>
+            <div className={issueDetail ? "issue-page-footer sticky bottom-0 mt-auto" : "mt-auto"}>
               <div id="page-chrome" />
               <KeyboardFooter
                 shortcuts={
