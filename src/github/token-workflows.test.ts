@@ -103,7 +103,7 @@ test.each([201, 403, 404, 422])(
   async (status) => {
     const metrics = createMetricsRecorder();
     const { id } = installation();
-    const mint = mintInstallationToken({
+    const minted = mintInstallationToken({
       client: {
         async request() {
           return { status, body: granted(INSTALLATION_PERMISSIONS) };
@@ -116,9 +116,9 @@ test.each([201, 403, 404, 422])(
       repo: "paws-app",
       metrics,
     });
-    if (status === 201) expect((await mint).token).toBe("ghs_scoped");
+    if (status === 201) expect((await minted).token).toBe("ghs_scoped");
     else
-      await expect(mint).rejects.toThrow(
+      await expect(minted).rejects.toThrow(
         new GitHubTokenError(`installation token request failed with status ${status}`),
       );
     expect(
