@@ -1,3 +1,4 @@
+import { registerInfraCosts } from "./infra-costs";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { checkApiKey, checkClaudeToken, createAccountUsage, createAgentAuth } from "./agent-auth";
 import {
@@ -2814,6 +2815,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       await maintainPglite(store, created.jobs, journal);
+      await registerInfraCosts(store, created.jobs);
       created.jobs.register(STORAGE_CLEANUP_JOB, () => storageCleanup.tick());
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));

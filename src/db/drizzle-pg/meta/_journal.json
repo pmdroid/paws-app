@@ -547,6 +547,13 @@
       "when": 1796165391583,
       "tag": "0077_agent_model_catalog_agent_version",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796184909021,
+      "tag": "0078_infra_costs",
+      "breakpoints": true
     }
   ]
 }
