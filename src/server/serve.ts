@@ -1,3 +1,4 @@
+import { handleRunnerPricesRequest, RUNNER_PRICES_PATH } from "../infra-costs";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
@@ -896,6 +897,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
+  if (path === RUNNER_PRICES_PATH && secrets.store)
+    return handleRunnerPricesRequest(
+      request,
+      secrets.store,
+      principal,
+      csrfToken,
+      workspace?.origin,
+    );
   if (path.startsWith(STORAGE_CLEANUP_PATH) && secrets.storageCleanup) {
     const response = await handleStorageCleanupRequest(request, {
       cleanup: secrets.storageCleanup,

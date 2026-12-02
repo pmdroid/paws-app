@@ -80,6 +80,7 @@ const MODULES = [
   "provisioning",
   "member-vm",
   "issue-vm",
+  "infra-costs",
   "vm-hosts",
   "vm-provider-checks",
   "repository-config",
@@ -164,6 +165,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   server: [
     "credentials",
     "issue-vm",
+    "infra-costs",
     "doctor",
     "journal",
     "runner-placement",
@@ -482,6 +484,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "runner-models": ["journal", "db", "runner-work", "runner-protocol", "runner-placement"],
   provisioning: ["journal", "config"],
   "member-vm": ["journal", "config", "db", "provisioning", "vm-provider-checks", "workspace"],
+  "infra-costs": ["db", "settings", "workspace"],
   "issue-vm": [
     "config",
     "db",

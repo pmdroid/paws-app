@@ -378,6 +378,10 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/storage-usage/refresh", "preserved", "src/settings", {
     sample: "/api/settings/storage-usage/refresh",
   }),
+  api("GET PUT", "/api/settings/runner-prices", "canonical", "src/infra-costs", {
+    sample: "/api/settings/runner-prices",
+    member: 403,
+  }),
   api("GET", "/api/settings/storage-cleanup", "preserved", "src/settings", {
     sample: "/api/settings/storage-cleanup",
   }),
