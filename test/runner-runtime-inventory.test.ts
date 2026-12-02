@@ -45,7 +45,12 @@ test("the inventory removes failures older than 24 hours from the heartbeat and 
   const hour = 60 * 60 * 1000;
   const heartbeatAt = 31 * 24 * hour;
   const installed = { tool: "go", version: "1.23", status: "installed" };
-  const failed = { tool: "node", version: "22", status: "failed", error: "mise exited with code 1." };
+  const failed = {
+    tool: "node",
+    version: "22",
+    status: "failed",
+    error: "mise exited with code 1.",
+  };
   const expired = { ...failed, version: "20" };
   const retried = { ...failed, version: "24" };
   let now = heartbeatAt - 30 * 24 * hour;
