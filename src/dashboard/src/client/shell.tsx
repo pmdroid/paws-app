@@ -1,3 +1,4 @@
+import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-settings";
 import { memo, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -90,14 +91,17 @@ function ShortcutsHelp({
   onOpenChange,
   issues,
   merging,
+  agentAccounts,
 }: {
   open: boolean;
+  agentAccounts: boolean;
   onOpenChange(next: boolean): void;
   issues: boolean;
   merging: boolean;
 }) {
   const rows = [
     ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
+    ...(agentAccounts ? AGENT_ACCOUNT_SHORTCUTS : []),
     ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
     [shortcutLabel(), "Jump to…"],
     ...(merging ? MERGING_SHORTCUTS : []),
@@ -306,6 +310,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
     const merging = shownSettingsPage(route) === "merging";
+    const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [authenticated, setAuthenticated] = useState(false);
     const [detail, setDetail] = useState<{ issueId: string | null; entityId: string } | null>(null);
     breadcrumb = (value) => setDetail(value);
@@ -334,10 +339,10 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       const shortcuts = createShortcuts({
         navigate: (path) => void router.navigate(path),
         openHelp: () => setHelp(true),
-        ...(onPageKey ? { onPageKey } : {}),
+        onPageKey: (key) => agentAccounts ? agentAccountShortcut(key) : (onPageKey?.(key) ?? false),
       });
       return shortcuts.dispose;
-    }, [authenticated]);
+    }, [authenticated, agentAccounts]);
     useEffect(() => {
       if (!authenticated || !merging) return;
       const search = (event: KeyboardEvent) => {
@@ -481,7 +486,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                     ? "issue-content flex w-full flex-1 flex-col"
                     : merging
                       ? "merging-scroll"
-                      : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                      : agentAccounts
+                        ? "w-full"
+                        : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
                   : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
@@ -498,7 +505,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                       ? ISSUE_SHORTCUTS
                       : merging
                         ? [...MERGING_SHORTCUTS, ["?", "Shortcuts"]]
-                        : [
+                        : agentAccounts
+                          ? [...AGENT_ACCOUNT_SHORTCUTS, ["?", "all shortcuts"]]
+                          : [
                             ["g i", "Issues"],
                             ["g q", "Questions"],
                             ["g m", "Merge queue"],
@@ -514,6 +523,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               onOpenChange={setHelp}
               issues={issueList}
               merging={merging}
+              agentAccounts={agentAccounts}
             />
           )}
         </div>

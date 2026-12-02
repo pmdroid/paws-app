@@ -394,6 +394,14 @@ describePglite((connect) => {
         refreshedAt: NOW,
         runner: "R2",
       });
+      const renamed = await send("PATCH", `/${work.id}`, { label: "Studio" });
+      expect(renamed.status).toBe(200);
+      expect(renamed.body).toMatchObject({ id: work.id, label: "Studio" });
+      expect((await send("GET", "")).body.accounts.map((entry) => entry.label)).toEqual([
+        "Home",
+        "Studio",
+      ]);
+      expect((await send("PATCH", `/${work.id}`, { label: "Home" })).status).toBe(409);
       const member = { ...principal, userId: "bea", role: "member" as const };
       expect((await send("GET", "", undefined, member)).body.canManage).toBe(true);
       expect((await send("GET", "", undefined, member)).body.accounts).toEqual([]);
@@ -408,6 +416,7 @@ describePglite((connect) => {
         ["POST", `/${work.id}/sign-in`, undefined],
         ["DELETE", `/${work.id}/credential`, undefined],
         ["PUT", `/${work.id}/enabled`, { enabled: false }],
+        ["PATCH", `/${work.id}`, { label: "Someone else" }],
         ["DELETE", `/${work.id}`, undefined],
       ] as const)
         expect((await send(method, path, body, member)).status).toBe(403);

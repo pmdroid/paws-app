@@ -69,11 +69,14 @@ const shapes = {
 export function StatusGlyph({
   state,
   glyphOnly = false,
+  label,
 }: {
   state: ItemState;
   glyphOnly?: boolean;
+  label?: string;
 }) {
-  const [shape, label] = status[state];
+  const [shape, defaultLabel] = status[state];
+  const text = label ?? defaultLabel;
   const glyph = (
     <svg
       className={`ds-glyph ds-glyph-${shape}`}
@@ -86,7 +89,7 @@ export function StatusGlyph({
       strokeLinecap="round"
       strokeLinejoin="round"
       role={glyphOnly ? "img" : undefined}
-      aria-label={glyphOnly ? label : undefined}
+      aria-label={glyphOnly ? text : undefined}
       aria-hidden={glyphOnly ? undefined : true}
     >
       {shapes[shape]}
@@ -97,7 +100,7 @@ export function StatusGlyph({
   ) : (
     <span className="ds-status">
       {glyph}
-      {label}
+      {text}
     </span>
   );
 }

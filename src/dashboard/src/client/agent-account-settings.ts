@@ -3,8 +3,47 @@ import { journalCaught } from "../journal";
 import { openAgentDeviceDialog } from "./agent-device-dialog";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
+import { agentAccountsHeader } from "./settings-pages";
 import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
+import { gridRow, settingsRow, settingsSection, statusGlyph } from "./ui/design-markup";
+
+export const AGENT_ACCOUNT_SHORTCUTS = [
+  ["j k", "move"],
+  ["Enter", "manage"],
+  ["n", "add account"],
+] as const;
+
+export function agentAccountShortcut(event: KeyboardEvent): void {
+  if (event.shiftKey || event.isComposing || event.defaultPrevented) return;
+  const root = document.querySelector("#agent-account-settings");
+  if (!root || root.closest("[hidden]") || document.querySelector("dialog[open]")) return;
+  const active = document.activeElement;
+  if (event.key === "n") {
+    const add = root.querySelector<HTMLDetailsElement>("#agent-account-add");
+    if (!add) return;
+    event.preventDefault();
+    add.open = true;
+    add.querySelector("select")?.focus();
+  } else if (event.key === "j" || event.key === "k") {
+    const rows = [...root.querySelectorAll<HTMLElement>(".acct-row")];
+    const current = rows.findIndex((row) => row.closest("[data-account-id]")?.contains(active));
+    const next =
+      current === -1
+        ? event.key === "j"
+          ? 0
+          : rows.length - 1
+        : current + (event.key === "j" ? 1 : -1);
+    if (!rows.length) return;
+    event.preventDefault();
+    rows[Math.max(0, Math.min(next, rows.length - 1))]?.focus();
+  } else if (event.key === "Enter" && active?.matches(".acct-row") && root.contains(active)) {
+    const manage = active.querySelector<HTMLButtonElement>("[data-account-manage]");
+    if (!manage) return;
+    event.preventDefault();
+    manage.click();
+  }
+}
 
 const AGENTS = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" } as const;
 type Agent = keyof typeof AGENTS;
@@ -54,7 +93,7 @@ const DOWN = CHEVRON("m6 9 6 6 6-6");
 function when(time: number, withDay: boolean): string {
   return new Date(time).toLocaleString([], {
     ...(withDay ? { weekday: "short" } : {}),
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
   });
 }
@@ -64,15 +103,21 @@ function limitReached(account: CentralAccount) {
 }
 
 function accountBadge(account: CentralAccount): string {
-  if (account.enabled === false) return '<span class="pill">Disabled</span>';
-  if (account.signingIn) return '<span class="pill running">Signing in</span>';
-  if (!account.credential) return '<span class="pill warn">Signed out</span>';
-  if (account.health === "expiring") return '<span class="pill warn">Token expiring</span>';
-  if (limitReached(account).length)
-    return account.extraUsage
-      ? '<span class="pill warn">On extra usage</span>'
-      : '<span class="pill err">Limit reached</span>';
-  return '<span class="pill ok">Signed in</span>';
+  const [state, label] =
+    account.enabled === false
+      ? (["stopped", "Disabled"] as const)
+      : account.signingIn
+        ? (["running", "Signing in"] as const)
+        : !account.credential
+          ? (["awaiting_input", "Signed out"] as const)
+          : account.health === "expiring"
+            ? (["awaiting_input", "Token expiring"] as const)
+            : limitReached(account).length
+              ? account.extraUsage
+                ? (["awaiting_input", "On extra usage"] as const)
+                : (["needs_human", "Limit reached"] as const)
+              : (["merged", "Signed in"] as const);
+  return statusGlyph({ state, label });
 }
 
 function accountStatus(account: CentralAccount, runners: Record<string, string> | null): string {
@@ -92,31 +137,31 @@ function accountStatus(account: CentralAccount, runners: Record<string, string> 
 function accountUsage(account: CentralAccount): string {
   const usage = account.usage;
   if (account.auth === "api_key" && account.credential)
-    return '<p class="sub" data-account-usage>API key · billed per use</p>';
-  if (!usage) return account.credential ? '<p class="sub">Usage not reported yet</p>' : "";
+    return '<p class="ds-hint" data-account-usage>API key · billed per use</p>';
+  if (!usage) return account.credential ? '<p class="ds-hint">Usage not reported yet</p>' : "";
   const soon = (time: number) => when(time, time - Date.now() > DAY / 2);
   const meters = usage.limits
     .map((limit) => {
       const used = Math.min(100, Math.max(0, Math.round(limit.usedPercent)));
-      const level = used >= 100 ? "full" : used >= 80 ? "high" : "low";
-      const full = used >= 100 && limit.resetsAt !== null;
-      const value = full ? `Limit reached until ${soon(limit.resetsAt!)}` : `${used}%`;
-      const reset = limit.resetsAt === null || full ? [] : [`resets ${soon(limit.resetsAt)}`];
-      const checked = Number.isFinite(usage.observedAt)
-        ? [`checked ${when(usage.observedAt, false)}`]
-        : [];
-      const note = [...reset, ...checked].join(" · ");
-      return `<div class="meter-row"><span class="meter-name">${esc(limit.window)}</span><progress class="meter ${level}" max="100" value="${used}" aria-label="${esc(limit.window)} usage ${used}%"></progress><span class="meter-value">${esc(value)}</span><span class="meter-reset">${esc(note)}</span></div>`;
+      const window =
+        limit.window === "5-hour" ? "5h" : limit.window === "Weekly" ? "7d" : limit.window;
+      const reset = limit.resetsAt === null ? "" : `Resets ${soon(limit.resetsAt)}`;
+      return `<div class="meter-row"><span class="meter-name">${esc(window)}</span><progress class="meter account-meter" max="100" value="${used}" aria-label="${esc(limit.window)} usage"></progress><span class="meter-value">${used}%</span><span class="meter-reset">${esc(reset)}</span></div>`;
     })
     .join("");
-  const reached = limitReached(account);
-  const state = reached.length && account.extraUsage ? "Running on extra usage · " : "";
-  const freshness = usage.unavailable
-    ? usage.unavailable
-    : usage.stale
-      ? "Usage may be out of date"
-      : `Updated ${Math.max(0, Math.floor((Date.now() - usage.observedAt) / 60000))} min ago`;
-  return `<div class="acct-usage" data-account-usage>${meters}<p class="sub">${esc(state + freshness)}</p></div>`;
+  return `<div class="acct-usage" data-account-usage>${meters}</div>`;
+}
+
+function usageUpdated(account: CentralAccount): string {
+  const usage = account.usage;
+  if (!usage || account.enabled === false || account.auth === "api_key") return "";
+  const minutes = Math.max(0, Math.floor((Date.now() - usage.observedAt) / 60_000));
+  const freshness =
+    usage.unavailable ?? (usage.stale ? "Usage may be out of date" : `Updated ${minutes} min ago`);
+  const checked = Number.isFinite(usage.observedAt)
+    ? ` title="Checked ${esc(when(usage.observedAt, true))}"`
+    : "";
+  return `<span class="ds-hint"${checked}>${esc(freshness)}</span>`;
 }
 
 function tokenForm(account: CentralAccount, busy: string): string {
@@ -167,7 +212,12 @@ function confirmation(account: CentralAccount, view: AccountsView, busy: string)
   return `<div class="acct-confirm" role="alert"><p>${question}</p><div class="row"><button class="btn danger" type="button" data-account-action="${action}"${busy}>${yes}</button><button class="btn" type="button" data-account-action="keep">${no}</button></div></div>`;
 }
 
-function accountPanel(account: CentralAccount, view: AccountsView, busy: string): string {
+function accountPanel(
+  account: CentralAccount,
+  view: AccountsView,
+  busy: string,
+  move: string,
+): string {
   if (view.confirm === account.id || view.removing === account.id)
     return `<div class="acct-panel">${confirmation(account, view, busy)}</div>`;
   const status = account.credential ? accountStatus(account, view.runners) : "";
@@ -192,7 +242,9 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
     : account.agent === "claude"
       ? tokenForm(account, busy)
       : "";
-  return `<div class="acct-panel">${status ? `<p class="sub" data-account-status>${esc(status)}</p>` : ""}${token}${actions}</div>`;
+  const nameId = `account-name-${esc(account.id)}`;
+  const rename = `<form class="acct-token-form" data-account-rename><input id="${nameId}" name="label" required maxlength="80" autocomplete="off" value="${esc(account.label)}"${busy}><button class="btn" type="submit"${busy}>Save name</button></form>`;
+  return `<div class="acct-panel">${status ? `<p class="sub" data-account-status>${esc(status)}</p>` : ""}${settingsRow({ label: "Account name", controlId: nameId }, rename)}${token}${actions}${move ? settingsRow({ label: "Run order" }, move) : ""}</div>`;
 }
 
 function accountRow(account: CentralAccount, index: number, count: number, view: AccountsView) {
@@ -200,7 +252,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
   const busy = view.busy ? " disabled" : "";
   const rank =
     count > 1
-      ? `<span class="cnt" data-account-rank aria-label="Priority ${index + 1} of ${count}">${index + 1}</span>`
+      ? `<span class="sr-only" data-account-rank aria-label="Priority ${index + 1} of ${count}">${index + 1}</span>`
       : "";
   const role =
     count < 2
@@ -208,7 +260,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       : index === 0
         ? "Used first"
         : `Used when ${index === 1 ? "the account above can't" : "the accounts above can't"} run`;
-  const roleLine = role ? `<p class="sub" data-account-role>${esc(role)}</p>` : "";
+  const roleLine = role ? `<p class="ds-hint" data-account-role>${esc(role)}</p>` : "";
   const status = view.canManage ? "" : accountStatus(account, view.runners);
   const statusLine = status ? `<p class="sub" data-account-status>${esc(status)}</p>` : "";
   const error =
@@ -225,15 +277,24 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       : `${expiry}${nextAction(account, view, busy)}${accountUsage(account)}`;
   const open = view.canManage && view.open === account.id;
   const manage = view.canManage
-    ? `<button class="btn" type="button" data-account-action="${open ? "close" : "open"}" aria-expanded="${open}" aria-label="${open ? "Close" : "Manage"} ${label}">${open ? "Close" : "Manage"}</button>`
+    ? `<button class="btn compact" type="button" data-account-manage data-account-action="${open ? "close" : "open"}" aria-expanded="${open}" aria-label="${open ? "Close" : "Manage"} ${label}">${open ? "Close" : "Manage"}</button>`
     : "";
   const move =
     view.canManage && count > 1
       ? `<button class="btn sm" type="button" data-account-action="up" aria-label="Move ${label} up"${index === 0 ? " disabled" : busy}>${UP}</button><button class="btn sm" type="button" data-account-action="down" aria-label="Move ${label} down"${index === count - 1 ? " disabled" : busy}>${DOWN}</button>`
       : "";
-  const row = `<div class="acct-row"><span class="acct-rank">${rank}</span><div class="acct-title"><strong>${label}</strong>${roleLine}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-move">${manage}${move}</div></div>`;
+  const row = gridRow(
+    {
+      className: "acct-row",
+      id: `account-row-${account.id}`,
+      tabIndex: -1,
+      role: "group",
+      "aria-label": account.label,
+    },
+    `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
+  );
   const panel = open || [view.confirm, view.removing, view.apiKey].includes(account.id);
-  return `<li class="acct-item" data-account-id="${esc(account.id)}"${view.canManage && count > 1 ? ' draggable="true"' : ""}>${row}${error}${view.canManage && panel ? accountPanel(account, view, busy) : ""}</li>`;
+  return `<li class="acct-item" data-account-id="${esc(account.id)}"${view.canManage && count > 1 ? ' draggable="true"' : ""}>${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
 }
 
 export function renderAgentAccountSettings(view: AccountsView): string {
@@ -242,21 +303,22 @@ export function renderAgentAccountSettings(view: AccountsView): string {
     : view.busy
       ? `<p class="settings-message" role="status">${esc(view.busy)}</p>`
       : "";
-  if (!view.accounts) return `<section class="acct-page">${message}</section>`;
+  if (!view.accounts)
+    return `<section class="acct-page">${agentAccountsHeader()}${message}</section>`;
   const groups = (Object.keys(AGENTS) as Agent[])
     .map((agent) => {
       const rows = view.accounts!.filter((account) => account.agent === agent);
       if (!rows.length) return "";
-      return `<section class="acct-group"><h2>${AGENTS[agent]}</h2><ol class="acct-list" data-agent-group="${agent}">${rows.map((row, index) => accountRow(row, index, rows.length, view)).join("")}</ol></section>`;
+      return `<section class="acct-group">${settingsSection(AGENTS[agent])}<ol class="acct-list" data-agent-group="${agent}">${rows.map((row, index) => accountRow(row, index, rows.length, view)).join("")}</ol></section>`;
     })
     .join("");
   const options = Object.entries(AGENTS).map(
     ([id, name]) => `<option value="${id}">${name}</option>`,
   );
   const add = view.canManage
-    ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn">Add account</summary><form data-account-add class="acct-add-form"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="row"><button class="btn primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
+    ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn compact">Add account</summary><form data-account-add class="acct-add-form"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="row"><button class="btn primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
     : "";
-  return `<section class="acct-page">${message}${add}${groups || '<p class="empty">No agent accounts yet.</p>'}</section>`;
+  return `<section class="acct-page">${agentAccountsHeader(add)}${message}${groups || '<p class="empty">No agent accounts yet.</p>'}</section>`;
 }
 
 export function createAgentAccountSettings(): {
@@ -444,6 +506,19 @@ export function createAgentAccountSettings(): {
   };
   const submit = (event: Event) => {
     const form = event.target as HTMLFormElement;
+    if (form.matches("[data-account-rename]")) {
+      event.preventDefault();
+      const id = form.closest<HTMLElement>("[data-account-id]")?.dataset.accountId;
+      const label = form.querySelector<HTMLInputElement>("input")!.value.trim();
+      if (id && label)
+        void run(
+          "Saving the name…",
+          () =>
+            request(`/api/runners/agent-accounts/${encodeURIComponent(id)}`, "PATCH", { label }),
+          id,
+        );
+      return;
+    }
     if (form.matches("[data-account-token]")) {
       event.preventDefault();
       const id = form.closest<HTMLElement>("[data-account-id]")?.dataset.accountId;

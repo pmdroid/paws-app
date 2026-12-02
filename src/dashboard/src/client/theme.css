@@ -1633,8 +1633,7 @@ a.visual-review-frame:focus-visible {
   color: var(--g9);
   font-size: var(--t-body);
 }
-.ds-filter-field input::placeholder,
-.ds-subnav input::placeholder {
+.ds-filter-field input::placeholder {
   color: var(--g7);
 }
 
@@ -1841,6 +1840,15 @@ a.visual-review-frame:focus-visible {
   align-items: center;
   gap: var(--s-2);
 }
+@media (max-width: 639px) {
+  .ds-keyboard-footer {
+    min-height: var(--row);
+    height: auto;
+    flex-wrap: wrap;
+    gap: var(--s-1) var(--s-3);
+    padding: var(--s-1) var(--s-4);
+  }
+}
 .ds-key {
   padding-inline: 5px;
   border: 1px solid var(--g4);
@@ -1937,18 +1945,16 @@ a.visual-review-frame:focus-visible {
   padding-left: var(--s-2);
   border-left: 1px solid var(--g3);
 }
-.ds-nav .ds-subnav [data-slot="sidebar-menu-button"],
-.ds-subnav input {
+.ds-nav .ds-subnav [data-slot="sidebar-menu-button"] {
   min-height: 24px;
 }
-.ds-subnav input {
+.ds-subnav .ds-filter-field {
   width: 100%;
-  margin-block: 2px var(--s-1);
+  margin-bottom: var(--s-1);
   padding-inline: var(--s-2);
-  border: 1px solid var(--g4);
-  border-radius: var(--radius-s);
-  background: var(--g0);
-  color: var(--g9);
+}
+.ds-subnav .ds-filter-field input {
+  width: 100%;
   font-size: var(--t-meta);
 }
 .ds-nav-popover {
@@ -2272,6 +2278,165 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
     padding-inline: var(--s-4);
   }
   .ds-save-bar {
+    padding-inline: var(--s-4);
+  }
+}
+
+.acct-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding: var(--s-5) var(--s-6) var(--s-3);
+}
+.acct-heading {
+  font-size: var(--t-title);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: var(--control);
+}
+.acct-lede {
+  margin-top: var(--s-1);
+  color: var(--g8);
+}
+.acct-add {
+  position: relative;
+  flex: none;
+}
+.acct-add > summary {
+  white-space: nowrap;
+}
+.acct-add .acct-add-form {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  top: calc(100% + var(--s-2));
+  width: min(320px, calc(100vw - 2 * var(--s-6)));
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--s-4);
+  background: var(--g0);
+  border-radius: var(--radius-m);
+  box-shadow: var(--pop-shadow);
+}
+.acct-group .ds-settings-section {
+  margin: 0;
+  padding-inline: var(--s-6);
+  padding-bottom: var(--s-1);
+  border-bottom: 1px solid var(--g3);
+}
+.acct-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.acct-item:last-child .acct-row {
+  border-bottom: 0;
+}
+.acct-row.ds-row {
+  height: auto;
+  min-height: var(--row);
+  grid-template-columns: 200px minmax(0, 1fr) 88px 72px;
+  align-items: start;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-6) var(--s-5);
+}
+.acct-title {
+  overflow-wrap: anywhere;
+}
+.acct-title strong {
+  font-weight: 500;
+}
+.acct-row > .ds-status {
+  min-height: var(--control);
+}
+.acct-manage {
+  justify-self: end;
+  width: max-content;
+}
+.acct-detail:empty {
+  display: none;
+}
+.acct-detail,
+.acct-usage {
+  display: grid;
+  min-width: 0;
+  gap: var(--s-1);
+}
+.meter-row {
+  display: grid;
+  grid-template-columns: minmax(24px, max-content) minmax(0, 1fr) 36px minmax(112px, max-content);
+  gap: var(--s-2);
+  align-items: center;
+  font-size: var(--t-meta);
+  color: var(--g7);
+}
+.meter-name {
+  font-family: var(--font-mono);
+}
+.meter-reset {
+  white-space: nowrap;
+}
+.meter-value {
+  text-align: right;
+  font-weight: 500;
+  color: var(--g9);
+  font-variant-numeric: tabular-nums;
+}
+.meter-row .meter {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: var(--s-1);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: var(--g3);
+}
+.meter-row .meter::-webkit-progress-bar {
+  background: var(--g3);
+}
+.meter-row .meter::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: var(--radius-s);
+}
+.meter-row .meter::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: var(--radius-s);
+}
+.acct-panel,
+.acct-item > [data-account-error],
+.acct-page > :is(.empty, [role]) {
+  margin-inline: var(--s-6);
+}
+.acct-panel {
+  padding-bottom: var(--s-4);
+}
+@media (max-width: 1100px) {
+  .acct-row.ds-row {
+    grid-template-columns: minmax(96px, 1fr) minmax(0, 3fr) 88px 72px;
+    gap: var(--s-2);
+  }
+  .meter-row {
+    grid-template-columns: minmax(24px, max-content) minmax(0, 1fr) 36px;
+  }
+  .meter-reset:not(:empty) {
+    grid-column: 2 / -1;
+  }
+  .meter-reset:empty {
+    display: none;
+  }
+}
+@media (max-width: 800px) {
+  .acct-row.ds-row {
+    grid-template-columns: minmax(0, 1fr) 88px 72px;
+  }
+  .acct-detail {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .acct-header,
+  .acct-group .ds-settings-section,
+  .acct-row.ds-row {
     padding-inline: var(--s-4);
   }
 }
