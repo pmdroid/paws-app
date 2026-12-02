@@ -2761,3 +2761,30 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .closeout-decision .decision-submit:hover {
   background: var(--accent-hover);
 }
+
+[data-agent-update-switch] {
+  appearance: none;
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--g5);
+}
+[data-agent-update-switch]::after {
+  content: "";
+  position: absolute;
+  inset: 2px auto auto 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+}
+[data-agent-update-switch]:checked {
+  background: var(--accent);
+}
+[data-agent-update-switch]:checked::after {
+  left: 14px;
+}
+[data-agent-update-switch]:disabled {
+  opacity: 0.6;
+}
