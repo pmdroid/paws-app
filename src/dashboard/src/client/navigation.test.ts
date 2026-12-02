@@ -59,9 +59,14 @@ test("empty pages retain their own heading and empty state", () => {
       issues: issueList(snapshot),
       route: { view, id: null },
     }).content;
-    expect(html.match(/<h1 /g)?.length).toBe(1);
-    expect(html).toContain(`<h1 class="sr-only">${PAGES[view].title}</h1>`);
-    expect(html).toContain('class="empty"');
+    expect(html.match(/<h1\b/g)).toHaveLength(1);
+    if (view === "issues") {
+      expect(html).toContain("<h1>Issues</h1>");
+      expect(html).toContain("No issues yet. Delegate an issue to Paws in Linear.");
+    } else {
+      expect(html).toContain(`<h1 class="sr-only">${PAGES[view].title}</h1>`);
+      expect(html).toContain('class="empty"');
+    }
   }
 });
 

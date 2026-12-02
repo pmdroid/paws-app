@@ -1,4 +1,10 @@
-import type { StatusItem, StatusMergedTimes, StatusStateTime, StatusStateTimes } from "../contract";
+import type {
+  IssueListItem,
+  StatusItem,
+  StatusMergedTimes,
+  StatusStateTime,
+  StatusStateTimes,
+} from "../contract";
 import { esc } from "./format";
 
 const MINUTE = 60_000;
@@ -44,11 +50,31 @@ export function minutesLabel(ms: number): string {
 
 /** Hours and minutes, such as "3 h 10 min", "2 h" or "45 min". */
 export function hoursLabel(ms: number): string {
-  const minutes = Math.round(ms / MINUTE);
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
+  const { hours, rest } = durationParts(ms);
   if (hours === 0) return `${rest} min`;
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
+function durationParts(ms: number) {
+  const minutes = Math.round(ms / MINUTE);
+  return { hours: Math.floor(minutes / 60), rest: minutes % 60 };
+}
+
+export function compactIssueAge(item: IssueListItem, now: number): string {
+  const duration = item.finishedAt
+    ? now - Date.parse(item.finishedAt)
+    : item.doing?.kind === "running" && item.activeMs !== undefined
+      ? item.activeMs
+      : item.stateTimes
+        ? age(item.stateTimes)
+        : item.doing?.since
+          ? now - Date.parse(item.doing.since)
+          : NaN;
+  if (!Number.isFinite(duration)) return "—";
+  const { hours, rest } = durationParts(Math.max(0, duration));
+  if (hours >= 24) return `${Math.floor(hours / 24)}d`;
+  if (!hours) return `${rest}m`;
+  return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
 
 function ordered(states: readonly StatusStateTime[]): StatusStateTime[] {

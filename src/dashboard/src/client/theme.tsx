@@ -9,6 +9,7 @@ import parse, {
   type HTMLReactParserOptions,
 } from "html-react-parser";
 import { buttonVariants } from "./ui/button";
+import { focusFilterOnSlash } from "./shortcuts";
 import { FilterField, GridRow, StatusGlyph } from "./ui/design";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
@@ -331,6 +332,8 @@ function replace(node: DOMNode): ReactElement | undefined {
         defaultValue={node.children.map((child) => ("data" in child ? child.data : "")).join("")}
       />
     );
+  if ((name === "button" && has("issue-more")) || (name === "a" && "data-issue-link" in attribs))
+    return createElement(name, props, children());
   if (name === "button") {
     if (has("chk"))
       return styled(
@@ -1048,7 +1051,11 @@ const designOptions: HTMLReactParserOptions = {
       );
       if (input instanceof Element)
         return (
-          <FilterField {...attributesToProps(input.attribs)} label={input.attribs["aria-label"]} />
+          <FilterField
+            {...attributesToProps(input.attribs)}
+            label={input.attribs["aria-label"]}
+            ref={focusFilterOnSlash}
+          />
         );
     }
   },

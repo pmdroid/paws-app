@@ -1,6 +1,6 @@
 import { TIME_STAGES, type StatusItem, type StatusStageTimes, type TimeStage } from "../contract";
-import { esc, itemLabel, statePill, utcClock } from "./format";
-import { hoursLabel, itemAge } from "./state-times";
+import { utcClock } from "./format";
+import { hoursLabel, itemAgeLine } from "./state-times";
 
 const HOUR = 3_600_000;
 
@@ -23,21 +23,6 @@ export function doingLabel(item: Pick<StatusItem, "doing" | "state">): string | 
     case "idle":
       return null;
   }
-}
-
-const PILLS = {
-  running: ["running", "Running"],
-  slot: ["queued", "Waiting for a slot"],
-  paused: ["running usage-limit", "Usage limit"],
-  person: ["awaiting_input", "Waiting for a person"],
-} as const;
-
-export function itemPill(item: Pick<StatusItem, "doing" | "state">): string {
-  const doing = item.doing;
-  if (doing?.stalled) return statePill("stopped", "Stalled");
-  if (!doing || doing.kind === "idle") return statePill(item.state, itemLabel(item.state));
-  const [tone, label] = PILLS[doing.kind];
-  return statePill(tone, label);
 }
 
 export function activeLabel(ms: number): string {
@@ -92,13 +77,13 @@ export function issueTimeLine(
   return [stages, ...waitingPart(item, now)].join(" · ");
 }
 
-export function itemTime(
+export function itemTimingDetail(
   item: Pick<StatusItem, "doing" | "state" | "activeMs" | "stateTimes">,
   now: number,
-): string {
+): string | null {
   const line = doingTimeLine(item, now);
-  if (line === null) return itemAge(item);
+  if (line === null) return itemAgeLine(item);
   const label = doingLabel(item) ?? (item.doing?.stalled ? "No live work" : null);
   const detail = label === null ? line : `${label} · ${line}`;
-  return `<span class="muted item-age" data-item-time>${esc(detail)}</span>`;
+  return detail;
 }

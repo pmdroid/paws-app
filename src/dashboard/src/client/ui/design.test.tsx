@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ITEM_STATES } from "../../contract";
 import { themedMarkup } from "../theme";
 import * as markup from "./design-markup";
-import { focusFilterOnSlash } from "./design";
+import { focusFilterOnSlash } from "../shortcuts";
 
 function render(html: string) {
   const document = new Window().document;
@@ -87,11 +87,11 @@ test("slash focuses the filter from the page and leaves text entry alone", () =>
     other.focus();
     other.dispatchEvent(slash());
     expect(page.activeElement).toBe(other);
-    dispose();
+    dispose?.();
     page.querySelector("button")!.dispatchEvent(slash());
     expect(page.activeElement).toBe(other);
   } finally {
-    dispose();
+    dispose?.();
   }
 });
 

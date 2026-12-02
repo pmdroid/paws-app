@@ -2,6 +2,8 @@ import { chromium, expect, type Page, type Route } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { IssueListItem } from "../src/dashboard/src/contract";
+import { fullStatusFixture, issueList } from "../src/dashboard/test/fixtures";
 import { startDashboardFixture } from "../test/dashboard-fixture";
 import {
   applyWorkItemEvent,
@@ -105,6 +107,11 @@ async function open(width: number, cookie = f.cookie) {
   await page.route("**/api/workspaces/github-app", (route) =>
     route.fulfill({
       json: { configured: true, canManage: true, webhookUrl: "", permissions: {}, events: [] },
+    }),
+  );
+  await page.route(/\/api\/workspaces\/github-connect$/, (route) =>
+    route.fulfill({
+      json: { status: "setup_required", canManage: cookie === f.adminCookie },
     }),
   );
   page.on("pageerror", (error) => errors.push(error.message));
@@ -335,12 +342,241 @@ try {
   if (repositoriesOnly) await verifyRepositoryVm();
   else {
     await prepareDashboard();
+    await verifyIssuesList();
     if (screenshotsOnly) await captureDesignScreens();
     else await verifyDashboard();
   }
 } finally {
   await browser.close();
   await f.close();
+}
+
+async function verifyIssuesList() {
+  const snapshot = issueList(fullStatusFixture());
+  const audit = { id: "linear-audit", name: "Audit log export" };
+  const linui = { id: "linear-linui", name: "LinUI" };
+  const hardening = { id: "linear-runner", name: "Runner hardening" };
+  const search = { id: "linear-search", name: "Dashboard search" };
+  const at = (minutes: number) =>
+    new Date(Date.parse(snapshot.generatedAt) - minutes * 60_000).toISOString();
+  const person = (question: string, minutes: number): IssueListItem["doing"] => ({
+    kind: "person",
+    runners: [],
+    question,
+    since: at(minutes),
+  });
+  const running: IssueListItem["doing"] = { kind: "running", runners: ["agentbox"], since: null };
+  snapshot.issues = [
+    {
+      id: "PAS-103",
+      title: "Signed URL delivery",
+      state: "awaiting_input",
+      project: audit,
+      agent: "Claude",
+      doing: person("How long should export links stay valid?", 14),
+    },
+    {
+      id: "PAS-100",
+      title: "Retention policy enforcement job",
+      state: "needs_human",
+      project: audit,
+      agent: "Claude",
+      doing: person("Closeout exhausted 3/3 · unit failing", 95),
+    },
+    {
+      id: "PAS-3016",
+      title: "LinUI: ship schema-only GraphQL models for issues and cycles",
+      state: "awaiting_input",
+      project: linui,
+      agent: "Claude",
+      doing: person("Ship schema-only?", 52),
+    },
+    {
+      id: "PAS-2432",
+      title: "Run the probe collector under a workspace agent account",
+      state: "awaiting_input",
+      project: hardening,
+      agent: "Claude",
+      doing: person("Choose option A, B or C", 180),
+    },
+    {
+      id: "PAS-2119",
+      title: "Find out how the five largest Paws tables are pruned",
+      state: "needs_human",
+      project: hardening,
+      agent: "Claude",
+      doing: person("Drop unread runner events?", 1440),
+    },
+    {
+      id: "PAS-102",
+      title: "CSV / JSON formatters",
+      state: "running",
+      project: null,
+      agent: "Gemini",
+      doing: running,
+      activeMs: 52 * 60_000,
+    },
+    {
+      id: "PAS-3015",
+      title: "LinUI: wire the Linear OAuth client ID into local config",
+      state: "running",
+      project: linui,
+      agent: "Claude",
+      doing: running,
+      activeMs: 34 * 60_000,
+    },
+    {
+      id: "PAS-3029",
+      title: "LinUI: poll Linear once a minute and merge the delta",
+      state: "verifying",
+      project: linui,
+      agent: "Codex",
+      doing: { kind: "running", runners: [], since: null },
+      activeMs: 6 * 60_000,
+    },
+    {
+      id: "PAS-101",
+      title: "Export job worker",
+      state: "merge_queue",
+      project: audit,
+      agent: "Codex",
+      pullNumber: 479,
+    },
+    {
+      id: "PAS-2366",
+      title: "Enroll issue VMs automatically with a narrow identity",
+      state: "merge_queue",
+      project: hardening,
+      agent: "Codex",
+      pullNumber: 2481,
+    },
+    {
+      id: "PAS-104",
+      title: "Admin export UI",
+      state: "queued",
+      project: audit,
+      agent: "Gemini",
+      blockers: ["PAS-101", "PAS-102", "PAS-103"],
+    },
+    {
+      id: "PAS-3018",
+      title: "LinUI: sign in with PKCE through the https callback",
+      state: "queued",
+      project: linui,
+      agent: "Codex",
+      blockers: ["PAS-3015"],
+    },
+    {
+      id: "PAS-3032",
+      title: "LinUI: inbox view with keyboard triage",
+      state: "queued",
+      project: linui,
+      agent: "Claude",
+      blockers: ["PAS-3028", "PAS-3029"],
+    },
+    ...[
+      [2478, "Extend the ⌘K palette into a global search of settings, issues and PRs", "Claude"],
+      [2476, "Add a search field to settings and workspace pages", "Codex"],
+      [2475, "Add a text search to the merge queue", "Claude"],
+      [2470, "Add a text search to the issues list", "Claude"],
+      [2469, "Show linked pull requests in search", "Codex"],
+      [2468, "Make settings discoverable from the command palette", "Claude"],
+    ].map(([number, title, agent], index) => ({
+      id: `PAS-${number}`,
+      title: String(title),
+      state: "merged" as const,
+      project: search,
+      agent: String(agent),
+      pullNumber: Number(number),
+      finishedAt: at((index + 1) * 60),
+    })),
+  ].map((item): IssueListItem => ({ blockers: [], ...item }) as IssueListItem);
+
+  for (const width of [1440, 390]) {
+    current = `grouped-issues@${width}`;
+    const page = await open(width, f.adminCookie);
+    await page.route(/\/api\/issues(?:\?.*)?$/, (route) => route.fulfill({ json: snapshot }));
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    const rows = page.locator(".issue-row:visible");
+    const groups = page.locator("[data-issue-group] .ds-group");
+    const tabs = page.locator("[data-issue-filter]");
+    await expect(groups).toHaveText([
+      "Needs you5",
+      "In flight3",
+      "Merge queue2",
+      "Queued3",
+      "Done6",
+    ]);
+    await expect(tabs).toHaveText(["All19", "Active5", "Needs you5", "Done6"]);
+    await expect(rows).toHaveCount(17);
+    await expect(rows.first()).toHaveCSS("height", "32px");
+    await expect(page.locator(".issue-grid .ds-column-head")).toHaveCSS("position", "sticky");
+    if (width === 1440)
+      await expect(page.locator(".issue-list .ds-toolbar")).toHaveCSS("height", "44px");
+    const title = page.locator('[data-issue-id="PAS-2478"] .issue-title');
+    await expect(title).toHaveAttribute("title", snapshot.issues[13]!.title);
+    await expect(title.locator("a")).toHaveCSS("text-overflow", "ellipsis");
+    await expect(title.locator("a")).toHaveCSS("white-space", "nowrap");
+    await page.keyboard.press("j");
+    await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
+    await page.keyboard.press("x");
+    await expect(rows.first()).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("j");
+    await expect(rows.nth(1).locator("[data-issue-open]")).toBeFocused();
+    await page.keyboard.press("k");
+    await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
+    await rows.first().locator("[data-issue-open]").blur();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await page.screenshot({ path: join(out, `issues-grouped-${width}.png`) });
+
+    await page.getByRole("button", { name: "Show 2 more…" }).click();
+    await expect(rows).toHaveCount(19);
+    const field = page.getByRole("searchbox", { name: "Filter issues" });
+    await field.fill("signed");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute("data-selected", "true");
+    await field.fill("");
+    await expect(rows).toHaveCount(19);
+    await page.getByRole("button", { name: "Show fewer" }).click();
+    await expect(rows).toHaveCount(17);
+    await page.getByRole("button", { name: "+ Project", exact: true }).click();
+    await page.getByLabel("Filter by project").selectOption(audit.id);
+    await page.getByRole("button", { name: "+ Agent", exact: true }).click();
+    await page.getByLabel("Filter by agent").selectOption("Claude");
+    await tabs.filter({ hasText: "Needs you" }).click();
+    await page.keyboard.press("/");
+    await expect(field).toBeFocused();
+    await field.fill("signed");
+    await expect(rows).toHaveCount(1);
+    await expect(page).toHaveURL(
+      /state=needs.*project=linear-audit.*agent=Claude.*q=signed|project=linear-audit.*agent=Claude.*state=needs.*q=signed/,
+    );
+    const first = snapshot.issues[0]!;
+    const original = first.title;
+    first.title += " and expiration";
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(rows.locator(".issue-title")).toHaveText(first.title);
+    first.title = original;
+    await expect(field).toBeFocused();
+    await field.blur();
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeHidden();
+    await page.locator("#content").focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/issues\?/);
+    await page.keyboard.press("j");
+    await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/issues\/PAS-103$/);
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await expect(rows.first()).toBeVisible();
+    await page.keyboard.press("g");
+    await page.keyboard.press("m");
+    await expect(page).toHaveURL(/\/merge-queue$/);
+    await page.context().close();
+  }
 }
 
 async function captureDesignScreens() {
@@ -1734,6 +1970,7 @@ async function verifyDashboard() {
       "/dashboard/settings/brief",
       "Agent instructions",
     );
+    await admin.locator("#skill-roots > summary").click();
     await expect(admin.locator('[name="root-repo"]')).toHaveValue("acme/app");
     await expect(admin.locator('[name="root-path"]')).toHaveValue("/srv/app/skills");
     await admin.getByRole("button", { name: "Add repository", exact: true }).click();
@@ -2120,16 +2357,16 @@ async function verifyDashboard() {
     await page.goto(`${f.origin}/dashboard/issues?q=PAS-7`);
     const search = page.locator("#issue-search");
     await expect(search).toHaveValue("PAS-7");
-    await expect(page.locator("tr.issue-row:visible")).toHaveCount(1);
-    await expect(page.locator('tr.issue-row[data-issue-id="PAS-7"]')).toBeVisible();
+    await expect(page.locator(".issue-row:visible")).toHaveCount(1);
+    await expect(page.locator('.issue-row[data-issue-id="PAS-7"]')).toBeVisible();
     await search.fill("no such issue");
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues?q=no+such+issue`);
     await expect(page.locator(".issue-filter-empty")).toBeVisible();
     await search.fill("");
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues`);
     await expect(page.locator(".issue-filter-empty")).toBeHidden();
-    await expect(page.locator("tr.issue-row:visible")).toHaveCount(
-      await page.locator("tr.issue-row").count(),
+    await expect(page.locator(".issue-row:visible")).toHaveCount(
+      await page.locator(".issue-row").count(),
     );
     await page.locator("body").click({ position: { x: 1, y: 1 } });
     await page.keyboard.press("/");
