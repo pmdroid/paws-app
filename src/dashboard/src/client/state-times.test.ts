@@ -1,9 +1,12 @@
 import { openedView, fullStatusFixture, pageData, type FullStatus } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
+import { createElement, Fragment } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { StatusStateTimes } from "../contract";
 import { render } from "./render";
 import type { Route } from "./route";
 import { hoursLabel, itemAgeLine } from "./state-times";
+import { themedMarkup } from "./theme";
 
 const MIN = 60_000;
 const SINCE = "2026-10-09T19:00:00.000Z";
@@ -29,7 +32,7 @@ function view(snapshot: FullStatus, route: Route): string {
 }
 
 describe("time in each state", () => {
-  test("History retains every recorded state, labelled with its minutes", () => {
+  test("the issue page bar has a segment for each state, labelled with its minutes", () => {
     const snapshot = fullStatusFixture();
     const item = snapshot.items.find((entry) => entry.id === "ENG-101")!;
     item.stateTimes = times(
@@ -37,52 +40,48 @@ describe("time in each state", () => {
       "merge_queue",
     );
     const html = view(snapshot, { view: "issues", id: "ENG-101" });
-    const start = html.indexOf('class="state-times issue-line-section"');
-    const section = html.slice(start, html.indexOf("</section>", start));
+    const section = html.slice(
+      html.indexOf('class="state-times"'),
+      html.indexOf("</section>", html.indexOf('class="state-times"')),
+    );
 
     expect(section).toContain("Time in each state");
     expect(section).toContain("9 h 39 min since delegation");
-    const rows = [
+    const segments = [
       ...section.matchAll(
-        /role="listitem"[^]*?<span><\/span><span>([^<]+)[^]*?class="issue-line-end">([^<]+)</g,
+        /class="time-seg" data-state="([a-z_]+)" data-ms="(\d+)"[^>]*><span class="time-seg-label">([^<]+)</g,
       ),
-    ].map(([, state, minutes]) => [state!.trim(), minutes]);
-    expect(rows).toEqual([
-      ["queued", "89 min"],
-      ["running", "182 min"],
-      ["recovering", "187 min"],
-      ["awaiting input", "48 min"],
-      ["merge queue", "73 min"],
+    ].map(([, state, ms, label]) => [state, Number(ms) / MIN, label]);
+    // In the order of the flow, not the order the provider listed them.
+    expect(segments).toEqual([
+      ["queued", 89, "89 min"],
+      ["running", 182, "182 min"],
+      ["recovering", 187, "187 min"],
+      ["awaiting_input", 48, "48 min"],
+      ["merge_queue", 73, "73 min"],
     ]);
-    expect(section).toContain('merge queue <span class="issue-meta">· current</span>');
+    expect(section).toContain('data-state="merge_queue" data-ms="4380000" data-current');
+    expect(section).toContain("awaiting input <b>48 min</b>");
+    expect(section).toContain('merge queue <b>73 min</b> <span class="muted">now</span>');
+    // Before the Closeout result and the timeline of the run.
     expect(html.indexOf("state-times-heading")).toBeGreaterThan(html.indexOf("activity-heading"));
   });
 
-  test("the rail scales its three bars to the recorded durations", () => {
+  test("each segment grows with its time once themed", () => {
     const snapshot = fullStatusFixture();
     snapshot.items.find((entry) => entry.id === "ENG-101")!.stateTimes = times(
-      { queued: 10, running: 30, verifying: 15 },
+      { queued: 10, running: 30 },
       "running",
     );
-    const rail = view(snapshot, { view: "issues", id: "ENG-101" }).split(
-      '<aside class="issue-rail"',
-    )[1]!;
-    const bars = [
-      ...rail.matchAll(
-        /<dt>([^<]+)<\/dt><dd><span class="issue-time-bar"[^>]*>(.*?)<\/span>([^<]+)<\/dd>/g,
+    const themed = renderToStaticMarkup(
+      createElement(
+        Fragment,
+        null,
+        themedMarkup(view(snapshot, { view: "issues", id: "ENG-101" })),
       ),
-    ];
-    expect(
-      bars.map(([, label, segments, value]) => [
-        label,
-        segments!.match(/data-filled/g)?.length,
-        value,
-      ]),
-    ).toEqual([
-      ["Working", 5, "30 min"],
-      ["Closeout", 3, "15 min"],
-      ["Queue", 2, "10 min"],
-    ]);
+    );
+    expect(themed).toContain('style="flex-grow:600000"');
+    expect(themed).toContain('style="flex-grow:1800000"');
   });
 
   test("an item without state times has no bar", () => {

@@ -58,18 +58,18 @@ const browser = await chromium.launch({
 });
 const errors: string[] = [];
 const CASES = [
-  ["accepted", "ENG-101", /^Accepted at b7e21aa · round 1 of 3/, []],
+  ["accepted", "ENG-101", /^Accepted at b7e21aa in round 1 of 3 · 2 checks · 1 review/, []],
   [
     "failed",
     "ENG-100",
-    /^Exhausted at 91fd0c4 · round 3 of 3/,
+    /^Exhausted at 91fd0c4 in round 3 of 3/,
     [
       /^Failed unit retention\.test\.ts/,
       /^Open P1 src\/retention\/job\.ts:44/,
       /^Rule broke api-contract/,
     ],
   ],
-  ["running", "ENG-102", /^Running/, []],
+  ["running", "ENG-102", /· running /, []],
 ] as const;
 try {
   for (const width of [1440, 390]) {
@@ -79,22 +79,20 @@ try {
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/${id}`);
       const section = page.locator('section.closeout-overview[aria-label="Closeout"]');
       await expect(section.locator("[data-closeout-summary]")).toHaveText(summary);
-      await expect(section.locator(".issue-line").first()).toBeVisible();
-      await expect(page.locator(".issue-blocking")).toHaveCount(name === "failed" ? 1 : 0);
-      for (const gone of ["Review findings", "Rules", "Risk"])
-        await expect(page.locator(`section.issue-fold[aria-label="${gone}"]`)).toHaveCount(0);
-      const details = section.getByRole("button", { name: /Verification details/ });
-      await section.screenshot({ path: join(directory, `${name}-${width}.png`) });
-      if ((await details.getAttribute("aria-expanded")) === "false") {
-        await expect(section.locator('[data-action="toggle-check"]')).toHaveCount(0);
-        await details.click();
-      }
       for (const blocker of blockers)
         await expect(
           section.locator("[data-closeout-blocker]").filter({ hasText: blocker }),
         ).toBeVisible();
       for (const row of ["checks", "reviews", "rules", "risk"])
         await expect(section.locator(`[data-closeout-row="${row}"]`)).toBeVisible();
+      for (const gone of ["Review findings", "Rules", "Risk"])
+        await expect(page.locator(`section.issue-fold[aria-label="${gone}"]`)).toHaveCount(0);
+      const details = section.getByRole("button", { name: /View verification details/ });
+      await section.screenshot({ path: join(directory, `${name}-${width}.png`) });
+      if ((await details.getAttribute("aria-expanded")) === "false") {
+        await expect(section.locator('[data-action="toggle-check"]')).toHaveCount(0);
+        await details.click();
+      }
       await expect(section.getByRole("heading", { name: "Checks", level: 2 })).toBeVisible();
       await expect(section.locator("#risk-tier")).toBeVisible();
       if (name === "failed") {

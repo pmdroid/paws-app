@@ -48,7 +48,7 @@ describe("the issue page's Closeout section", () => {
     expect(text(html)).toContain("unit bun test 21.3s");
     expect(text(html)).toContain("adversarial-review");
     expect(text(html)).toContain("Rules: none ran · Risk: normal");
-    expect(html).toContain("Verification details");
+    expect(html).toContain("View verification details");
     expect(html).not.toContain('data-action="toggle-check"');
   });
 

@@ -83,7 +83,7 @@ test("issues list offers state filters and a simple item list", () => {
     ...model,
     ...pageData(fullStatusFixture(), { view: "issues", id: "ENG-104" }),
   }).content;
-  expect(detail).toContain('<article class="issue-page">');
+  expect(detail).toContain('<a href="/issues">Issues</a>');
   expect(detail).not.toContain("Linear agent session");
 });
 

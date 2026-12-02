@@ -218,19 +218,6 @@ export function createPageLoader(options: PageLoaderOptions) {
   return {
     data,
     load,
-    async issueOrder(): Promise<string[]> {
-      const reader = options.reader();
-      const at = generation;
-      try {
-        const list = await resources.read(ISSUES_API_PATH, reader, parseList);
-        return at === generation && reader === options.reader() && list.kind === "loaded"
-          ? list.body.issues.map((item) => item.id)
-          : [];
-      } catch (error) {
-        journalCaught(error, "pageLoader.issueOrder.fetch", null);
-        return [];
-      }
-    },
     navigate(): void {
       generation += 1;
     },

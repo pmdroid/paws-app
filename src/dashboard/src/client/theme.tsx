@@ -9,7 +9,7 @@ import parse, {
   type HTMLReactParserOptions,
 } from "html-react-parser";
 import { buttonVariants } from "./ui/button";
-import { FilterField } from "./ui/design";
+import { FilterField, GridRow, StatusGlyph } from "./ui/design";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Textarea } from "./ui/textarea";
@@ -263,6 +263,19 @@ function replace(node: DOMNode): ReactElement | undefined {
   const children = () => domToReact(node.children as DOMNode[], options);
   const styled = (className: string) =>
     createElement(name, { ...props, className: cn(attribs.class, className) }, children());
+  if ("data-issue-glyph" in attribs)
+    return (
+      <StatusGlyph
+        state={attribs["data-issue-glyph"] as Parameters<typeof StatusGlyph>[0]["state"]}
+        glyphOnly={!("data-label" in attribs)}
+      />
+    );
+  if (has("issue-line"))
+    return (
+      <GridRow className={attribs.class} role={attribs.role}>
+        {children()}
+      </GridRow>
+    );
   if (name === "svg")
     return createElement(
       "svg",
@@ -319,7 +332,7 @@ function replace(node: DOMNode): ReactElement | undefined {
       />
     );
   if (name === "button") {
-    if (has("chk", "issue-text-action"))
+    if (has("chk"))
       return styled(
         "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring",
       );
@@ -408,6 +421,13 @@ function replace(node: DOMNode): ReactElement | undefined {
       ),
     );
   if (has("attempts")) return styled("flex items-center gap-2");
+  // A segment of the issue page's time bar, as wide as its share of the item's age.
+  if (has("time-seg"))
+    return createElement(
+      name,
+      { ...props, style: { flexGrow: Number(attribs["data-ms"]) || 0 } },
+      children(),
+    );
   if (
     name === "i" &&
     node.parent instanceof Element &&

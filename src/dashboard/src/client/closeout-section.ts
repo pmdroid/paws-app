@@ -6,7 +6,7 @@ import type {
   VerdictDecision,
 } from "../contract";
 import { attemptsOf, roundAttempt } from "./closeout";
-import { esc } from "./format";
+import { esc, statePill } from "./format";
 import { LINK_ASK_ANCHORS } from "./link-ask";
 import { riskReason } from "./risk";
 
@@ -47,6 +47,11 @@ function outcome(check: StatusCheck): string {
     : broke(check)
       ? "failed"
       : check.state;
+}
+
+export function closeoutPill(verdict: StatusVerdict | undefined): string {
+  const latest = verdict ? attemptsOf(verdict).at(-1) : undefined;
+  return latest ? statePill(latest.decision, DECISIONS[latest.decision]) : "";
 }
 
 export function closeoutOverview(

@@ -506,7 +506,7 @@ describe("status views", () => {
     expect(page).toContain("Queued, 2nd in line. 4 of 4 runner slots are busy.");
     expect(page).toContain('<span class="result-icon" aria-hidden="true">2</span>');
     expect(page).toContain(`Paws starts ${item.id} when a slot frees.`);
-    expect(page).toContain('<span class="ds-status">');
+    expect(page).toContain('data-issue-glyph="queued" data-label');
     item.queue = { position: 11, busySlots: 1, totalSlots: 1 };
     const issue = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
     expect(issue).toContain("Queued, 11th in line. 1 of 1 runner slot is busy.");

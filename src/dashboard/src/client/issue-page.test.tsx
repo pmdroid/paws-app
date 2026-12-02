@@ -110,7 +110,7 @@ describe("issue page", () => {
     expect(text).toContain("Closeout round 2: accepted");
     expect(text).toContain("Opened pull request #479");
     expect(history.slice(0, history.indexOf("</h2>") + 300)).toContain(">Transcript</a>");
-    expect(history).toMatch(/>Every event \(\d+\)<\/button>/);
+    expect(history).toMatch(/<b>Every event \(\d+\)<\/b>/);
     expect(history).toContain('data-log="activity-r-101"');
     expect(history).toContain('href="https://github.com/acme/app/runs/1"');
     expect(html).not.toContain('aria-label="Fix rounds"');
@@ -237,7 +237,7 @@ describe("issue page", () => {
     expect(body).toContain(
       '<p class="timeline-meta mono muted text-muted-foreground"><time datetime="2026-10-09T21:01:00.000Z"',
     );
-    expect(body).toMatch(/runner lost .*Recovering.* · recovered .*Running/);
+    expect(body).toMatch(/runner lost .*Stopped.* · recovered .*Running/);
   });
 
   test("the header shows the state badge and project chip, and opens Linear and GitHub", () => {
@@ -254,7 +254,7 @@ describe("issue page", () => {
       html.indexOf('<header class="issue-heading'),
       html.indexOf("</header>"),
     );
-    expect(header).toContain("Merge queue");
+    expect(header).toContain("In merge queue");
     expect(header).not.toContain(">merge_queue<");
     expect(html).toContain("<dt>Project</dt><dd>Exports</dd>");
     expect(header).toContain('data-issue-key="o" href="https://linear.app/acme/issue/ENG-101"');
@@ -392,12 +392,12 @@ describe("issue page", () => {
     expect(results).toMatch(/data-result-pull[^]*class="merge-steps/);
     expect(open).toContain("Second in the acme/platform queue");
     expect(open).toContain("Second in the acme/platform GitHub merge queue, waiting for checks.");
-    const rows = results.match(/<span data-follow-up>.*?(?=<\/div>)/g)!;
+    const rows = results.match(/<li[^>]*data-follow-up>.*?<\/li>/g)!;
     expect(rows[0]).toContain(
       '<a href="/issues/ENG-120"><span class="lin-id">ENG-120</span> Retry exports</a>',
     );
     expect(rows[0]).toMatch(
-      /href="https:\/\/github\.com\/acme\/platform\/pull\/481"[^>]*data-follow-up-pull><span class="lin-id">#481<\/span><\/a><span class="st open">Open<\/span>/,
+      /href="https:\/\/github\.com\/acme\/platform\/pull\/481"[^>]*data-follow-up-pull><span class="lin-id">#481<\/span><\/a><span class="st open">open<\/span>/,
     );
     expect(rows[1]).toContain("In Linear, not handed to Paws");
     expect(rows[1]).not.toContain("data-follow-up-pull");

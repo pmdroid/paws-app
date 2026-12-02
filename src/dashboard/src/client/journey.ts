@@ -338,20 +338,11 @@ export function journeyStepper(
     "Merge queue",
     notes.merged === false ? "Done" : "Merged",
   ];
-  const glyphs: ItemState[] = ["queued", "running", "verifying", "merge_queue", "merged"];
+  const glyphs: readonly ItemState[] = ["queued", "running", "verifying", "merge_queue", "merged"];
   const current = BAR_ORDER.indexOf(BAR_OF[value.step]);
   const marks = BAR_ORDER.map((id, index) => {
     const here = index === current;
-    const glyph =
-      index < current
-        ? "merged"
-        : index > current
-          ? "queued"
-          : value.tone === "needs"
-            ? "awaiting_input"
-            : value.tone === "failed"
-              ? "needs_human"
-              : glyphs[index]!;
+    const glyph = index < current ? "merged" : index > current ? "queued" : glyphs[index]!;
     const detail = details[id].filter(Boolean).join(" · ");
     return `<li class="run-step${index > current ? " wait" : ""}"${here ? ' aria-current="step"' : ""}><span class="issue-step-label"><span aria-hidden="true">${detailGlyph(glyph)}</span>${names[index]}</span><span class="issue-step-detail" title="${esc(detail)}">${esc(detail)}</span></li>`;
   }).join("");

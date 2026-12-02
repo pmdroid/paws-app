@@ -10,7 +10,10 @@ function slot(html: string) {
   return <div className="ds-markup-slot" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-export { statusGlyph, gridRow } from "./design-row-markup";
+export const statusGlyph = (props: Parameters<typeof design.StatusGlyph>[0]) =>
+  markup(<design.StatusGlyph {...props} />);
+export const gridRow = (props: Parameters<typeof design.GridRow>[0], html: string) =>
+  markup(<design.GridRow {...props}>{slot(html)}</design.GridRow>);
 export const groupHeader = (props: Parameters<typeof design.GroupHeader>[0]) =>
   markup(<design.GroupHeader {...props} />);
 export const toolbar = (title: string, tabs: string, filters: string) =>

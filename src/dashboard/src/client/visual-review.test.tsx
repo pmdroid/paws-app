@@ -189,7 +189,7 @@ describe("visual review on the run page", () => {
       "Merge queue",
       "Merged",
     ]);
-    expect(html).toContain("Needs input");
+    expect(html).toContain("Awaiting input");
     expect(html).not.toContain(">awaiting_input<");
     expect(html.match(/class="issue-blocking"/g)).toHaveLength(1);
     expect(html).toContain("Waiting for Ada Reviewer or the project lead · round 1");
@@ -309,7 +309,7 @@ describe("visual review on the run page", () => {
     expect(css).toMatch(
       /\.journey-stepper \{[^}]*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);/,
     );
-    expect(css).toMatch(/\.issue-page \{[^}]*overflow-wrap: anywhere;/);
+    expect(css).toMatch(/\.issue-page \{[^}]*overflow-wrap:anywhere/);
     expect(css).toContain(".evidence-more {\n  display: grid;");
   });
 });

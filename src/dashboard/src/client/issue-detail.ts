@@ -1,36 +1,12 @@
-import type { IssueDetailResponse, ItemState, StatusItem, StatusStateTimes } from "../contract";
-import { esc } from "./format";
+import type { ItemState, StatusStateTimes } from "../contract";
+import { esc, itemLabel } from "./format";
 import { hoursLabel } from "./state-times";
-import { gridRow, statusGlyph } from "./ui/design-row-markup";
-
-export function detailGlyph(state: ItemState): string {
-  return statusGlyph({ state, glyphOnly: true });
+export function detailGlyph(state: ItemState, label = false): string {
+  return `<span data-issue-glyph="${state}"${label ? " data-label" : ""}>${label ? esc(itemLabel(state)) : ""}</span>`;
 }
 
-export function detailLine(
-  html: string,
-  props: { className?: string; role?: string } = {},
-): string {
-  return gridRow({ ...props, className: `issue-line ${props.className ?? ""}` }, html);
-}
-
-export function detailToggle(key: string, open: boolean, label: string): string {
-  return `<button class="issue-text-action" type="button" data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}" aria-expanded="${open}">${esc(label)}</button>`;
-}
-
-export function issueCi(snapshot: IssueDetailResponse, item: StatusItem): string {
-  const entry = snapshot.mergeQueue.find((candidate) => candidate.itemId === item.id);
-  if (item.pr?.ci?.state === "passed") return "CI passed";
-  if (item.pr?.ci?.state === "failed") {
-    const { failed } = item.pr.ci;
-    return failed.length ? `CI failed: ${failed.join(", ")}` : "CI failed";
-  }
-  if (entry?.waitingFor === "ci") {
-    const progress = /(\d+) of (\d+) checks/.exec(entry.detail ?? "");
-    if (progress) return `CI ${progress[1]} of ${progress[2]}`;
-  }
-  if (item.pr?.ci?.state === "pending" || entry?.waitingFor === "ci") return "CI running";
-  return "";
+export function detailLine(html: string, attrs = ""): string {
+  return `<div class="issue-line"${attrs}>${html}</div>`;
 }
 
 export function timeInState(times: StatusStateTimes | undefined): string {

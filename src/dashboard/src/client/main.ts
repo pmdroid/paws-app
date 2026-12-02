@@ -460,11 +460,14 @@ function signedInUserId(): string | null {
   return reader.startsWith("[") ? ((JSON.parse(reader) as [string | null])[0] ?? null) : null;
 }
 
+let visibleIssueIds: string[] = [];
+let issueListSearch = "";
+
 function issueShortcut(key: string): boolean {
   const route = currentRoute();
   if (route.view !== "issues" || route.id === null) return false;
   if (key === "Escape") {
-    void router.navigate(routePath({ view: "issues", id: null }));
+    void router.navigate(routePath({ view: "issues", id: null }) + issueListSearch);
     return true;
   }
   if (key === "o" || key === "p") {
@@ -487,7 +490,11 @@ function issueShortcut(key: string): boolean {
 }
 
 async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<void> {
-  const ids = await loader.issueOrder();
+  if (!visibleIssueIds.includes(id) && !page.issues)
+    await loader.load({ view: "issues", id: null });
+  const ids = visibleIssueIds.includes(id)
+    ? visibleIssueIds
+    : (page.issues?.issues.map((item) => item.id) ?? []);
   const index = ids.indexOf(id);
   const target = ids[index + direction];
   if (index >= 0 && target && openIssue(currentRoute()) === id)
@@ -669,6 +676,14 @@ function followLink(event: MouseEvent, target: Element): void {
     return;
   const path = appPath(link.href);
   if (path === null) return;
+  const route = currentRoute();
+  if (route.view === "issues" && route.id === null && openIssue(parseRoute(path))) {
+    visibleIssueIds = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-issue-id]:not([hidden])"),
+      (row) => row.dataset.issueId!,
+    );
+    issueListSearch = router.state.location.search;
+  }
   event.preventDefault();
   void router.navigate(`${path}${new URL(link.href).hash}`);
 }
@@ -703,7 +718,7 @@ type HeldFocus =
       kind: "action";
       action: string;
       item: string;
-      check: string | null;
+      check: string;
       stream: string | null;
       attempt: string | null;
     }
@@ -711,9 +726,6 @@ type HeldFocus =
   | { kind: "href"; href: string }
   | { kind: "tab"; text: string }
   | { kind: "picker"; label: string };
-
-const FOCUSABLE_DETAIL_ACTION =
-  '[data-action][data-item][data-check], [data-action="section-toggle"][data-item]';
 
 function captureFocus(root: Element): HeldFocus | null {
   const active = document.activeElement;
@@ -727,12 +739,12 @@ function captureFocus(root: Element): HeldFocus | null {
     return { kind: "picker", label: active.getAttribute("aria-label") ?? "" };
   const log = active.closest("[data-log]")?.getAttribute("data-log");
   if (log) return { kind: "log", key: log };
-  const holder = active.closest(FOCUSABLE_DETAIL_ACTION);
+  const holder = active.closest("[data-action][data-item][data-check]");
   if (!(holder instanceof HTMLElement)) return null;
   const action = holder.getAttribute("data-action");
   const item = holder.getAttribute("data-item");
   const check = holder.getAttribute("data-check");
-  if (!action || !item) return null;
+  if (!action || !item || !check) return null;
   return {
     kind: "action",
     action,
@@ -773,7 +785,7 @@ function findHeld(root: Element, held: HeldFocus): Element | null {
     }
     return null;
   }
-  for (const node of root.querySelectorAll(FOCUSABLE_DETAIL_ACTION)) {
+  for (const node of root.querySelectorAll("[data-action][data-item][data-check]")) {
     if (
       node.getAttribute("data-action") === held.action &&
       node.getAttribute("data-item") === held.item &&

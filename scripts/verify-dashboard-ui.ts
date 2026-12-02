@@ -276,7 +276,7 @@ async function captureDesignScreens() {
     for (const [name, path, heading] of [
       ["overview", "/", "Overview"],
       ["issues", "/dashboard/issues", "Issues"],
-      ["issue", "/dashboard/issues/PAS-1", "Fixture PAS-1"],
+      ["issue", "/dashboard/issues/PAS-1", "Issues"],
       ["settings-agent-accounts", "/dashboard/settings/agent-accounts", "Agent accounts"],
       ["settings-merging", "/dashboard/workspace/merging", "Merging"],
     ] as const) {
@@ -313,7 +313,7 @@ async function verifyDashboard() {
     const pages: Array<[string, string, string, string[]]> = [
       ["overview", "/", "Overview", ["/api/overview"]],
       ["issues", "/dashboard/issues", "Issues", ["/api/issues"]],
-      ["issue", "/dashboard/issues/PAS-1", "Fixture PAS-1", ["/api/issues/PAS-1"]],
+      ["issue", "/dashboard/issues/PAS-1", "Issues", ["/api/issues/PAS-1"]],
       ["questions", "/dashboard/questions", "Questions", ["/api/questions"]],
       ["question", "/dashboard/questions/q-PAS-1", "Questions", ["/api/questions/q-PAS-1"]],
       ["merge-queue", "/dashboard/merge-queue", "Merge queue", ["/api/merge-queue"]],
@@ -354,26 +354,24 @@ async function verifyDashboard() {
     );
     expect(searched.sort()).toEqual(["/api/issues", "/api/merge-queue"]);
     await page.keyboard.press("Escape");
-    await visit(page, width, "results-queued", "/dashboard/issues/PAS-5", "Fixture PAS-5");
-    await expect(page.locator('[aria-label="Results"]')).toHaveCount(0);
-    await visit(page, width, "results-open", "/dashboard/issues/PAS-1", "Fixture PAS-1");
-    await expect(page.locator("[data-result-pull]")).toContainText(/#12.*Fixture PAS-1/is);
+    await visit(page, width, "results-queued", "/dashboard/issues/PAS-5", "Issues");
+    await expect(page.locator("#results-heading")).toHaveCount(0);
+    await visit(page, width, "results-open", "/dashboard/issues/PAS-1", "Issues");
+    await expect(page.locator("[data-result-pull]")).toContainText(/#12\s*Fixture PAS-1.*Open/i);
     await expect(page.locator("[data-follow-up-pull]")).toHaveText(["#13"]);
-    await visit(page, width, "results-merged", "/dashboard/issues/PAS-6", "Fixture PAS-6");
-    await expect(page.locator("[data-result-pull]")).toContainText(/#14.*Fixture PAS-6.*Merged/is);
+    await visit(page, width, "results-merged", "/dashboard/issues/PAS-6", "Issues");
+    await expect(page.locator("[data-result-pull]")).toContainText(/#14\s*Fixture PAS-6.*Merged/i);
     await expect(page.locator("[data-result-follow-ups]")).toHaveCount(0);
-    await visit(page, width, "history", "/dashboard/issues/PAS-7", "Fixture PAS-7");
+    await visit(page, width, "history", "/dashboard/issues/PAS-7", "Issues");
     const history = page.locator('section[aria-label="History"]');
-    const events = history.locator(".issue-history-line");
-    for (const event of [
-      "Started",
-      "Closeout round 1: sent back for Closeout findings",
-      "Closeout round 2: asked a person",
-      "Asked: rule approval",
-      "Closeout round 3: accepted",
-      "Opened pull request #15",
-    ])
-      await expect(events.filter({ hasText: event }).first()).toBeVisible();
+    await expect(history.locator(".history-list [role=listitem] > span:nth-child(3)")).toHaveText([
+      /Started$/,
+      /Closeout round 1: sent back for Closeout findings$/,
+      /Closeout round 2: asked a person$/,
+      /Asked: rule approval · answered \d\d:\d\d$/,
+      /Closeout round 3: accepted$/,
+      /Opened pull request #15$/,
+    ]);
     await expect(page.locator('section.issue-fold[aria-label="Timeline"]')).toHaveCount(0);
     await expect(page.locator('section.issue-fold[aria-label="Fix rounds"]')).toHaveCount(0);
     await history.screenshot({ path: join(out, `history-${width}.png`) });

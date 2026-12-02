@@ -49,7 +49,10 @@ export function createShortcuts({
       navigate(routePath(shortcut));
     } else if (!waiting && key.toLowerCase() === "g" && !event.shiftKey) {
       pending = Date.now();
-    } else if (!waiting && onPageKey?.(event.key)) {
+    } else if (
+      !waiting &&
+      onPageKey?.(event.key.length === 1 ? event.key.toLowerCase() : event.key)
+    ) {
       event.preventDefault();
     }
   };
