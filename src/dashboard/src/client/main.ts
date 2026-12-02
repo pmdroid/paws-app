@@ -41,7 +41,6 @@ import {
   type IssueListFilter,
   type RenderModel,
 } from "./render";
-import { overviewGroups } from "./overview";
 import { selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import {
@@ -495,11 +494,12 @@ function paint(): void {
     route.view === "evidence" && page.evidence?.evidence.id === route.id
       ? page.evidence.evidence
       : null;
-  if (route.view === "overview" && page.overview !== null) {
-    const groups = overviewGroups(page.overview);
-    shell.setCounts({ mergeQueue: groups.merge.length, questions: groups.attention.length });
-  } else if (route.view === "mergeQueue" && page.mergeQueue !== null)
-    shell.setCounts({ mergeQueue: page.mergeQueue.entries.length });
+  if (route.view === "overview" && page.overview !== null)
+    shell.setCounts({ mergeQueue: page.overview.mergeQueueCount });
+  else if (route.view === "mergeQueue" && page.mergeQueue !== null)
+    shell.setCounts({
+      mergeQueue: page.mergeQueue.entries.filter((entry) => entry.waitingFor !== "closeout").length,
+    });
   shell.setBreadcrumb(
     shown
       ? { issueId: shown.itemId, entityId: shown.id }

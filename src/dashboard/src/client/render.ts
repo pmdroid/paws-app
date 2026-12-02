@@ -4,6 +4,7 @@ import type {
   EvidenceMetadataResponse,
   MergeQueueResponse,
   OverviewResponse,
+  OverviewIssue,
   IssueDetailResponse,
   IssueListItem,
   IssueListResponse,
@@ -27,6 +28,7 @@ import {
   safeHref,
   linkList,
   queueHeading,
+  queueLine,
   capLine,
   heldLine,
   waitReason,
@@ -57,16 +59,18 @@ import {
 import { PAGES } from "./navigation";
 import { renderMergeQueue, type LaneFilter } from "./merge-queue";
 import { renderPushOutages } from "./push-outage";
-import { stateTimeBar } from "./state-times";
-import { issueTimeLine, itemPill, itemTime } from "./doing";
+import { hoursLabel, itemAgeLine, mergedTimesSection, stateTimeBar } from "./state-times";
+import { doingLabel, issueTimeLine, itemPill, itemTime } from "./doing";
 import { journey, journeyStepper } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
-import { linkAskCard, riskCarryOverCard } from "./link-ask";
+import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
 import { riskCard } from "./risk";
 import { renderQuestions } from "./questions";
-import type { HealthAlert } from "./health-alerts";
-import { viewOverview } from "./overview";
+import { renderHealthAlerts, type HealthAlert } from "./health-alerts";
+import { gridRow, groupHeader, statusGlyph, toolbar } from "./ui/design-markup";
+import { renderIntake } from "./intake";
+import { renderSetupChecklist } from "./setup-checklist";
 import { dashboardPath } from "../../../dashboard-links";
 
 export interface RenderModel {
@@ -223,6 +227,194 @@ function renderEvidence(model: RenderModel): string {
   return renderPending(model);
 }
 
+type NeedsYou = {
+  itemId: string;
+  title: string;
+  reason: string;
+  action: string;
+  href: string;
+};
+
+function needsYou(overview: OverviewResponse): NeedsYou[] {
+  const attention = overview.issues.flatMap((item): NeedsYou[] => {
+    if (item.state === "merge_queue") return [];
+    const run = item.run;
+    const question = overview.questions.find((entry) => entry.itemId === item.id);
+    if (question?.linkAsk)
+      return [
+        {
+          itemId: item.id,
+          title: item.title,
+          reason: question.linkAsk.detail || question.linkAsk.title,
+          action: LINK_ASK_ACTIONS[question.linkAsk.kind],
+          href: `${routeHref({ view: "issues", id: item.id })}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}`,
+        },
+      ];
+    if (question)
+      return [
+        {
+          itemId: item.id,
+          title: item.title,
+          reason: question.title,
+          action: "Answer question",
+          href: routeHref({ view: "questions", id: question.id }),
+        },
+      ];
+    if (DONE_STATES.includes(item.state)) return [];
+    const stopped = item.state === "awaiting_input" || item.state === "needs_human";
+    const verdict = stopped ? item.verdict : null;
+    const reason =
+      verdict?.decision === "exhausted"
+        ? ["Closeout exhausted", verdict.failingCheck].filter(Boolean).join(" · ")
+        : item.state === "needs_human" || verdict?.decision === "blocked"
+          ? ["Closeout blocked", verdict?.failingCheck, item.doing?.question]
+              .filter(Boolean)
+              .join(" · ")
+          : item.state === "awaiting_input" || run?.state === "awaiting_input"
+            ? item.doing?.question ||
+              (item.blockers.length
+                ? `Blocked by ${item.blockers.join(", ")}`
+                : "Waiting for your input")
+            : run?.state === "paused"
+              ? "This issue is paused."
+              : null;
+    return reason
+      ? [
+          {
+            itemId: item.id,
+            title: item.title,
+            reason,
+            action: "Review issue",
+            href: routeHref({ view: "issues", id: item.id }),
+          },
+        ]
+      : [];
+  });
+  for (const question of overview.questions) {
+    if (overview.issues.some((item) => item.id === question.itemId)) continue;
+    attention.push({
+      itemId: question.itemId,
+      title: question.title,
+      reason: question.linkAsk?.detail || question.title,
+      action: question.linkAsk ? LINK_ASK_ACTIONS[question.linkAsk.kind] : "Answer question",
+      href: question.linkAsk
+        ? `${routeHref({ view: "issues", id: question.itemId })}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}`
+        : routeHref({ view: "questions", id: question.id }),
+    });
+  }
+  return attention;
+}
+
+const DONE_STATES: readonly string[] = ["merged", "completed", "stopped"];
+function statusDetail(item: OverviewIssue): string {
+  const pr = item.pr ? `#${item.pr.number}` : "";
+  if (item.state === "merged") return pr ? `Merged ${pr}` : "Merged";
+  if (item.state === "merge_queue") {
+    const ahead = item.mergeQueue?.ahead;
+    const detail = ahead ? `behind ${ahead}` : (item.mergeDetail ?? "Waiting to merge");
+    return [pr, detail].filter(Boolean).join(" · ");
+  }
+  if (item.doing?.stalled)
+    return `Stalled: ${doingLabel(item) ?? "no live work and no change for 30 min"}`;
+  if (item.state === "verifying" && item.verdict?.attempt && item.verdict.maxAttempts)
+    return `Closeout round ${item.verdict.attempt} of ${item.verdict.maxAttempts}`;
+  if (item.queue && item.state === "queued" && !item.held && !item.blockers.length)
+    return queueLine(item.queue);
+  return waitReason(item) ?? doingLabel(item) ?? itemLabel(item.state);
+}
+
+function mergedAt(item: OverviewIssue): string {
+  return (
+    item.timeline?.findLast((event) => event.to === "merged")?.at ?? item.stateTimes?.until ?? ""
+  );
+}
+
+function viewOverview(
+  overview: OverviewResponse,
+  alerts?: readonly HealthAlert[],
+  selection?: string,
+): string {
+  const warnings = `${renderHealthAlerts(alerts, overview.generatedAt)}${renderSetupChecklist(overview.setup)}${renderPushOutages(overview)}`;
+  const intake = renderIntake(overview);
+  if (!overview.issues.length && !overview.questions.length)
+    return `${pageHeading("overview")}${warnings}${intake}<div class="empty">${esc(EMPTY_ISSUES)}<p class="muted">${esc(EMPTY_PAGES)}</p></div>`;
+  const attention = needsYou(overview);
+  const items = new Map(overview.issues.map((item) => [item.id, item]));
+  const needs = new Map(attention.map((entry) => [entry.itemId, entry]));
+  const open = overview.issues.filter(
+    (item) => !needs.has(item.id) && !DONE_STATES.includes(item.state),
+  );
+  const merge = open.filter((item) => item.state === "merge_queue");
+  const queued = open.filter((item) => item.state === "queued");
+  const flight = open.filter((item) => item.state !== "queued" && item.state !== "merge_queue");
+  const merged = overview.issues
+    .filter((item) => item.state === "merged" && !needs.has(item.id))
+    .sort((left, right) => mergedAt(right).localeCompare(mergedAt(left)))
+    .slice(0, 5);
+  const groups = [
+    ["attention", "Needs you", "awaiting_input", "need you", [...needs.keys()]],
+    ["flight", "In flight", "running", "in flight", flight.map((item) => item.id)],
+    ["merge", "Merge queue", "merge_queue", "waiting to merge", merge.map((item) => item.id)],
+    ["queued", "Queued", "queued", "queued", queued.map((item) => item.id)],
+    ["merged", "Recently merged", "merged", "", merged.map((item) => item.id)],
+  ] as const;
+  const ids = groups.flatMap((group) => group[4]);
+  const selected = selection && ids.includes(selection) ? selection : ids[0];
+  const summary = groups
+    .filter((group) => group[3])
+    .map(
+      ([id, , , tally, rows]) =>
+        `<span><b data-overview-count="${id}">${rows.length}</b> ${tally}</span>`,
+    )
+    .join("");
+  const heading = toolbar(
+    "Overview",
+    "",
+    `<a class="overview-all" href="${routeHref({ view: "issues", id: null })}">All issues</a>`,
+    `<div class="overview-tally">${summary}</div>`,
+  );
+  return `<div class="overview-home">${heading}${warnings}
+    ${groups
+      .map(
+        ([id, name, state, , rows]) =>
+          `<section aria-labelledby="${id}-heading">${groupHeader({ id: `${id}-heading`, name, state, count: rows.length })}
+      ${rows.map((key) => overviewRow(key, items.get(key), needs.get(key), key === selected, overview.generatedAt)).join("")}</section>`,
+      )
+      .join("")}
+    ${intake}${mergedTimesSection(overview.mergedTimes ?? undefined)}</div>`;
+}
+
+function overviewRow(
+  id: string,
+  item: OverviewIssue | undefined,
+  need: NeedsYou | undefined,
+  selected: boolean,
+  now: string,
+): string {
+  const href = item ? routeHref({ view: "issues", id }) : need!.href;
+  const title = item?.title ?? need!.title;
+  const detail = need?.reason ?? statusDetail(item!);
+  const since =
+    item?.state === "merged" ? mergedAt(item) : (item?.doing?.since ?? item?.stateTimes?.since);
+  const active = !need && item?.state === "running" ? item.activeMs : undefined;
+  const ms = active ?? Date.parse(now) - Date.parse(since ?? "");
+  const age = Number.isFinite(ms)
+    ? hoursLabel(Math.max(0, ms)).replace(/ min/g, "m").replace(/ h/g, "h")
+    : "";
+  const ageDetail = item ? itemAgeLine(item) : null;
+  const answer = need?.action === "Answer question";
+  return gridRow(
+    { selected, className: "overview-grid" },
+    `${statusGlyph({ state: item?.state ?? "awaiting_input", glyphOnly: true })}
+    <a class="overview-id" data-overview-open="${esc(id)}" href="${esc(href)}">${esc(id)}</a>
+    <a class="overview-title" href="${esc(href)}" tabindex="-1" title="${esc(title)}">${esc(title)}</a>
+    <span class="overview-detail${need ? " overview-wait" : ""}" title="${esc(detail)}">${esc(detail)}</span>
+    <span class="overview-action">${need ? `<a href="${esc(need.href)}" aria-label="${esc(`${need.action}: ${id}`)}"${answer ? " data-overview-answer" : ""}>${answer ? "Answer" : "Review"}</a>` : ""}</span>
+    <span class="overview-age" title="${esc(ageDetail ?? "")}">${age}</span>`,
+  );
+}
+
+const EMPTY_PAGES = "Questions, the merge queue and findings fill as work moves through Paws.";
 const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in Linear.";
 
 function viewIssues(list: IssueListResponse, id: string | null): string {

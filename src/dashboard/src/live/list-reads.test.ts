@@ -197,14 +197,15 @@ async function reads(extra: number) {
 
 const digest = (json: string) => createHash("sha256").update(json).digest("hex");
 
-const ISSUE_LIST_DIGESTS = [
-  "2f750fbb65c05c2f6518854dee11eae6a2881158dbe305e314da337da02f95d6",
-  "f0d78f37588ef06e5177c9c981c92dac3ae474ada3390f789dda67acc7f45195",
-];
-
-const OVERVIEW_DIGESTS = [
-  "2c4197512948deb84fbd541056e80fe84bbec4ed25b0af1476401e3683fb618a",
-  "f32b551bae54f4a4fb78324fb668806a97cb8bc6aa135419fa45fa90ff7aa12e",
+const BEFORE_BATCHING = [
+  [
+    "2f750fbb65c05c2f6518854dee11eae6a2881158dbe305e314da337da02f95d6",
+    "2c4197512948deb84fbd541056e80fe84bbec4ed25b0af1476401e3683fb618a",
+  ],
+  [
+    "f0d78f37588ef06e5177c9c981c92dac3ae474ada3390f789dda67acc7f45195",
+    "f32b551bae54f4a4fb78324fb668806a97cb8bc6aa135419fa45fa90ff7aa12e",
+  ],
 ];
 
 describe("the issue list", () => {
@@ -213,16 +214,16 @@ describe("the issue list", () => {
     const large = await reads(20);
     expect(large.calls).toBe(small.calls);
     expect(large.calls).toBeLessThanOrEqual(40);
-    expect([small.json[0], large.json[0]]).toEqual(ISSUE_LIST_DIGESTS);
+    expect([small.json, large.json]).toEqual(BEFORE_BATCHING);
   });
 });
 
 describe("the overview", () => {
-  test("reads the same store calls with 2 or 20 other items and returns the Overview payload", async () => {
+  test("reads the same store calls with 2 or 20 other items and returns its JSON from before batching", async () => {
     const small = await reads(2);
     const large = await reads(20);
     expect(large.overviewCalls).toBe(small.overviewCalls);
     expect(large.overviewCalls).toBeLessThanOrEqual(40);
-    expect([small.json[1], large.json[1]]).toEqual(OVERVIEW_DIGESTS);
+    expect([small.json[1], large.json[1]]).toEqual(BEFORE_BATCHING.map((json) => json[1]));
   });
 });

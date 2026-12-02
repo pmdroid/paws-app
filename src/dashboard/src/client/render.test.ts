@@ -336,7 +336,9 @@ describe("status views", () => {
     const html = render(model({ snapshot })).content;
     expect(html).toContain('href="/questions/Q-41"');
     snapshot.questions = [];
-    expect(render(model({ snapshot })).content).toContain("Delegate an issue to Paws in Linear.");
+    const empty = render(model({ snapshot })).content;
+    expect(empty).toContain("Delegate an issue to Paws in Linear.");
+    expect(empty).not.toContain("ds-group");
   });
 
   test("overview shows the setup checklist until every step is done", () => {

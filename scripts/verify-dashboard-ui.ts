@@ -89,25 +89,7 @@ async function open(width: number, cookie = f.cookie) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   await context.setExtraHTTPHeaders({ cookie });
   await context.route("**/api/workspaces/github-connect", (route) =>
-    route.fulfill({
-      json: { status: "connected", canManage: true, requiresSignIn: false, repositoryCount: 1 },
-    }),
-  );
-  await context.route("**/api/workspaces/github-setup*", (route) =>
-    route.fulfill({
-      json: {
-        signedIn: true,
-        cached: true,
-        installationId: "1",
-        repositories: [
-          { repository: "acme/app", private: true },
-          { repository: "acme/site", private: false },
-        ],
-        teams: [{ id: "team", name: "Team", key: "TEAM" }],
-        mappings: [{ repository: "acme/app", teamId: "team" }],
-        refreshedAt: Date.now() - 120_000,
-      },
-    }),
+    route.fulfill({ json: { status: "setup_required" } }),
   );
   const page = await context.newPage();
   await page.route("**/api/workspaces/github-app", (route) =>
@@ -1785,6 +1767,22 @@ async function verifyDashboard() {
         },
       }),
     );
+    await admin.route("**/api/workspaces/github-setup*", (route) =>
+      route.fulfill({
+        json: {
+          signedIn: true,
+          cached: true,
+          installationId: "1",
+          repositories: [
+            { repository: "acme/app", private: true },
+            { repository: "acme/site", private: false },
+          ],
+          teams: [{ id: "team", name: "Team", key: "TEAM" }],
+          mappings: [{ repository: "acme/app", teamId: "team" }],
+          refreshedAt: Date.now() - 120_000,
+        },
+      }),
+    );
     await admin.route("**/api/workspaces/slack", (route) =>
       route.fulfill({
         json: {
@@ -1918,6 +1916,7 @@ async function verifyDashboard() {
     await admin.unroute("**/api/settings/slack-app");
     await admin.unroute("**/api/workspaces/slack");
     await admin.unroute("**/api/workspaces/github-connect");
+    await admin.unroute("**/api/workspaces/github-setup*");
     for (const [reader, name, canManage] of [
       [admin, "settings-agent-accounts", true],
       [page, "settings-agent-accounts-member", false],

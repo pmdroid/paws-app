@@ -48,13 +48,6 @@ const extra = (id: string, title: string, patch: Partial<StatusItem>): StatusIte
 });
 
 Object.assign(byId("ENG-102"), {
-  timeline: [
-    event(80, "queued", "running", "dispatched"),
-    event(40, "running", "verifying", "turn_ended"),
-    event(30, "verifying", "merge_queue", "closeout_accepted"),
-    { ...event(9, "merge_queue", "queued", "restart"), kind: "restart", reason: "conflict" },
-    event(8, "queued", "running", "dispatched"),
-  ],
   ...running("agentbox", 8, 74),
 });
 Object.assign(byId("ENG-101"), {
@@ -88,77 +81,7 @@ full.items.push(
 );
 Object.assign(byId("ENG-99"), { timeline: [event(55, "merge_queue", "merged", "merged")] });
 
-const additionalAsks = [
-  [
-    "ENG-108",
-    "Export to a private bucket",
-    "Use the existing storage bucket or create a new one?",
-    "question",
-    52,
-  ],
-  [
-    "ENG-109",
-    "Verify accessibility of the export UI",
-    "Review the keyboard focus screenshots",
-    "screenshots",
-    180,
-  ],
-  [
-    "ENG-110",
-    "Prune expired export events",
-    "Can migration history be dropped after 30 days?",
-    "risk",
-    1440,
-  ],
-] as const;
-for (const [id, title, detail, kind, minutes] of additionalAsks) {
-  full.items.push(
-    extra(id, title, {
-      state: kind === "risk" ? "needs_human" : "awaiting_input",
-      doing: { kind: "person", runners: [], since: at(minutes), question: detail },
-    }),
-  );
-  full.questions.push({
-    ...full.questions[0]!,
-    id: `Q-${id}`,
-    itemId: id,
-    title: detail,
-    askedAt: at(minutes),
-    linkAsk: { kind, title: detail, detail, head: "7f65200", link: `/dashboard/issues/${id}` },
-  });
-}
-full.items.push(
-  extra("ENG-111", "Publish export completion events", {
-    state: "merge_queue",
-    pr: { number: 481, url: "https://github.com/acme/platform/pull/481" },
-    mergeQueue: { position: 2, total: 2, ahead: "ENG-101", repository: "acme/platform" },
-    doing: { kind: "idle", runners: [], since: at(18) },
-  }),
-  extra("ENG-112", "Add granular audit event scopes", {
-    state: "queued",
-    blockers: ["ENG-106"],
-  }),
-);
-for (const [number, title, minutes] of [
-  [97, "Build the export status view", 120],
-  [96, "Show export retried events", 240],
-  [95, "Add request tracing to the download endpoint", 1440],
-] as const) {
-  full.items.push(
-    extra(`ENG-${number}`, title, {
-      state: "merged",
-      pr: { number: 375 + number, url: `https://github.com/acme/platform/pull/${375 + number}` },
-      timeline: [event(minutes, "merge_queue", "merged", "merged")],
-    }),
-  );
-}
-full.verdicts.push({
-  ...full.verdicts[0]!,
-  itemId: "ENG-105",
-  decision: "running",
-  attempt: 1,
-  maxAttempts: 3,
-});
+full.mergeQueue.push({ ...full.mergeQueue[0]!, itemId: "ENG-105", waitingFor: "closeout" });
 const origin = () => `http://127.0.0.1:${server.port}/dashboard`;
 
 const server = Bun.serve({
@@ -199,14 +122,14 @@ try {
     if (!before) {
       await expect(page.locator("h1")).toHaveCount(1);
       await expect(page.locator(".ds-group")).toHaveText([
-        "Needs you5",
+        "Needs you2",
         "In flight3",
-        "Merge queue2",
-        "Queued3",
-        "Recently merged5",
+        "Merge queue1",
+        "Queued2",
+        "Recently merged2",
       ]);
-      await expect(page.locator("[data-overview-count]")).toHaveText(["5", "3", "2", "3"]);
-      await expect(page.locator(".overview-grid")).toHaveCount(18);
+      await expect(page.locator("[data-overview-count]")).toHaveText(["2", "3", "1", "2"]);
+      await expect(page.locator(".overview-grid")).toHaveCount(10);
       await expect(page.locator("#attention-heading + .ds-row")).toHaveAttribute(
         "data-selected",
         "true",
@@ -214,11 +137,6 @@ try {
       await expect(page.locator(".overview-home")).toContainText(
         "How long should export download links stay valid?",
       );
-      await expect(page.locator(".overview-home")).toContainText("Closeout round 1 of 3");
-      await expect(page.locator(".overview-home")).toContainText("#479 · CI 4 of 6 checks");
-      await expect(page.locator(".overview-home")).toContainText("#481 · behind ENG-101");
-      await expect(page.locator(".overview-home")).toContainText("Blocked by ENG-106");
-      await expect(page.locator(".overview-home")).toContainText("Merged #474");
       if (width === 1440) {
         const last = await page.locator(".overview-grid").last().boundingBox();
         expect(last!.y + last!.height).toBeLessThan(868);
@@ -240,30 +158,28 @@ try {
       const second = await page.locator("[data-overview-open]").nth(1).textContent();
       await page.keyboard.press("j");
       await expect(id()).toHaveText(second!);
-      byId("ENG-112").state = "merge_queue";
+      byId("ENG-107").state = "merge_queue";
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await expect(page.locator('[data-overview-count="merge"]')).toHaveText("3");
-      await expect(page.locator(".ds-nav-count").filter({ hasText: /^3$/ })).toBeVisible();
+      await expect(page.locator('[data-overview-count="merge"]')).toHaveText("2");
+      await expect(page.locator(".ds-nav-count").filter({ hasText: /^2$/ })).toBeVisible();
       await expect(id()).toHaveText(second!);
-      byId("ENG-112").state = "queued";
+      byId("ENG-107").state = "queued";
       await page.keyboard.press("k");
       await expect(id()).toHaveText(first!);
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(new RegExp(`/issues/${first}$`));
-      await page.goto(origin());
-      await expect(current).toBeVisible();
-      await page.keyboard.press("a");
-      await expect(page).toHaveURL(/\/questions\/Q-41$/);
-      await page.goto(origin());
-      await expect(current).toBeVisible();
-      await page.keyboard.press("g");
-      await page.keyboard.press("i");
-      await expect(page).toHaveURL(/\/issues$/);
-      await page.goto(origin());
-      await expect(current).toBeVisible();
-      await page.keyboard.press("g");
-      await page.keyboard.press("m");
-      await expect(page).toHaveURL(/\/merge-queue$/);
+      for (const [keys, path] of [
+        [["a"], "/questions/Q-41"],
+        [["g", "i"], "/issues"],
+        [["g", "m"], "/merge-queue"],
+      ] as const) {
+        await page.goto(origin());
+        await expect(current).toBeVisible();
+        for (const key of keys) await page.keyboard.press(key);
+        await expect(page).toHaveURL(new RegExp(`${path}$`));
+      }
+      await expect(page.locator("#content")).toContainText("Rate-limit export downloads");
+      await expect(page.locator(".ds-nav-count").filter({ hasText: /^1$/ })).toBeVisible();
       await page.goto(origin());
       await expect(current).toBeVisible();
       await page.keyboard.press("?");

@@ -87,7 +87,6 @@ export async function readOverview(
     id: question.id,
     itemId: question.itemId,
     title: question.title,
-    askedAt: question.askedAt,
     linkAsk: question.linkAsk
       ? {
           kind: question.linkAsk.kind,

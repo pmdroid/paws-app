@@ -1017,7 +1017,6 @@ export interface OverviewQuestion {
   id: string;
   itemId: string;
   title: string;
-  askedAt?: string;
   linkAsk: Pick<StatusLinkAsk, "kind" | "title" | "detail"> | null;
 }
 
@@ -1188,7 +1187,6 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
     id: text(body, "id", path),
     itemId: text(body, "itemId", path),
     title: string(body, "title", path),
-    ...(body.askedAt === undefined ? {} : { askedAt: text(body, "askedAt", path) }),
     linkAsk:
       ask === null
         ? null
