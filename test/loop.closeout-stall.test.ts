@@ -9,11 +9,17 @@ import { expect, test } from "bun:test";
 import { and, eq, isNull } from "drizzle-orm";
 import { runAgent } from "../src/acp";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
-import { JOB_KIND, PawsShutdown, type Clock } from "../src/core";
+import { FakeClock, JOB_KIND, PawsShutdown, type Clock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
+  applyWorkItemEvent,
+  beginImplementRun,
+  claimNextJob,
   enqueueJob,
+  getJob,
+  insertQueuedItem,
+  markJobAwakeWait,
   getLinkAsk,
   getRun,
   getWorkItem,
@@ -31,6 +37,7 @@ import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { recoverStalledCloseout } from "../src/loop/closeout-stall";
 import { findOpenQuestion } from "../src/questions";
 import { githubClient } from "./e2e-harness";
 import { seed } from "./pglite-fixtures";
@@ -1563,3 +1570,48 @@ test("PAS-2017 live runner still asks after twenty minutes", async () => {
     await f.close();
   }
 }, 90_000);
+
+test("a recorded Closeout CI wait survives 35 minutes and stalls at 51 minutes", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const clock = new FakeClock(Date.now() + 1_000);
+    const itemId = "ci-wait";
+    await insertQueuedItem(db, { id: itemId, sessionKey: "ci-session", now: clock.now() });
+    await beginImplementRun(db, itemId, clock.now());
+    await applyWorkItemEvent(db, itemId, "turn_ended", { now: clock.now() });
+    const jobId = await enqueueJob(db, {
+      queue: JOB_KIND.reverify,
+      payload: { itemId },
+      now: clock.now(),
+    });
+    const job = (await claimNextJob(db, {
+      now: clock.now(),
+      leaseMs: 60 * 60_000,
+      queues: [JOB_KIND.reverify],
+    }))!;
+    const mark = () => markJobAwakeWait(db, job, true, clock.mono(), clock.now(), "ci");
+    await mark();
+    const cancelled: string[] = [];
+    const recover = () =>
+      recoverStalledCloseout(db, {
+        now: clock.now(),
+        async cancel(id) {
+          cancelled.push(id);
+        },
+        journal: () => {},
+      });
+
+    clock.advance(35 * 60_000);
+    await mark();
+    await recover();
+    expect(cancelled).toEqual([]);
+    expect((await getJob(db, jobId))?.status).toBe("running");
+
+    clock.advance(16 * 60_000);
+    await recover();
+    expect(cancelled).toEqual([itemId]);
+    expect((await getJob(db, jobId))?.status).toBe("cancelled");
+  } finally {
+    await close();
+  }
+});

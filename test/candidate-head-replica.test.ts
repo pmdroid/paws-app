@@ -344,7 +344,7 @@ test("verification keeps the runner checkpoint's main", async () => {
   }
 }, 120_000);
 
-test.each(["imported", "refused"])(
+test.each(["imported", "refused", "cancelled"])(
   "a candidate only the runner made is %s before its paws-ci push, and unreported CI asks instead of a local test",
   async (outcome) => {
     const root = await mkdtemp(path.join(tmpdir(), "paws-candidate-ci-"));
@@ -360,7 +360,21 @@ test.each(["imported", "refused"])(
         bundles.push(args);
         if (outcome === "refused") throw new GitCommandError(args, "fatal: bundle refused");
       }
-      return real(args, options);
+      const result = await real(args, options);
+      if (
+        outcome === "cancelled" &&
+        args.some((arg) => arg.endsWith(":refs/heads/paws-ci/acme-7")) &&
+        ciRuns.length === 0
+      ) {
+        const head = await git("--git-dir", bare, "rev-parse", "refs/heads/paws-ci/acme-7");
+        ciRuns.push({
+          id: 7,
+          head_sha: head,
+          head_branch: "paws-ci/acme-7",
+          conclusion: "cancelled",
+        });
+      }
+      return result;
     };
     const a = instance({
       root,
@@ -403,12 +417,15 @@ test.each(["imported", "refused"])(
       ).toBe(outcome === "refused" ? "" : recorded.sha);
       const asked = a.tracker.questions.at(-1)?.body ?? "";
       expect(asked, detail).toContain(
-        `CI didn't report test for ${recorded.sha.slice(0, 7)} within 1 min; push again or retry`,
+        outcome === "cancelled"
+          ? "CI run 7 was cancelled"
+          : `CI didn't report test for ${recorded.sha.slice(0, 7)} within 1 min; push again or retry`,
       );
       expect(asked, detail).not.toContain("never started");
       expect((await getWorkItem(a.db, item.id))?.checkpoint?.localTestHead, detail).toBeUndefined();
       if (outcome === "refused") return;
       const question = (await findOpenQuestion(a.db, "ses_1"))!;
+      expect(question.options).toContain("Retry Closeout");
       const jobs = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
       const receipt = { sha: recorded.sha, run_id: 41, run_attempt: 1, jobs };
       ciRuns.push({ id: 41, head_sha: recorded.sha, head_branch: "paws-ci/acme-7", receipt });

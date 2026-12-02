@@ -372,9 +372,4 @@ test("a transient read error waits for CI, and a deferring runner asks instead o
   sleeps.length = 0;
   expect(await wait(true)).toEqual(unreported);
   expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
-  sleeps.length = 0;
-  const cancelled = { state: "unusable" as const, reason: "CI run 9 was cancelled" };
-  expect(await wait(true, cancelled)).toEqual(unreported);
-  sleeps.length = 0;
-  expect(await wait(true, cancelled, { state: "passed", run: 9 })).toMatchObject({ kind: "ci" });
 });

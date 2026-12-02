@@ -22,6 +22,8 @@ import type { Proof } from "./harness";
 export default {
   covers: [
     "src/loop/closeout-stall.ts",
+    "src/loop/ci-recheck.ts",
+    "src/db/item-activity.ts",
     "src/runner-backend/index.ts",
     "src/loop/orchestrator.ts",
     "test/closeout-rules-first.test.ts",
@@ -36,8 +38,10 @@ export default {
         "test",
         "test/closeout-rules-first.test.ts",
         "test/runner-closeout-restart.test.ts",
+        "test/loop.closeout-stall.test.ts",
+        "test/candidate-head-replica.test.ts",
         "--test-name-pattern",
-        "idle checks|a Closeout check run keeps running",
+        "idle checks|a Closeout check run keeps running|a recorded Closeout CI wait|is cancelled before its paws-ci push",
       ],
       { stdout: "pipe", stderr: "pipe" },
     );
@@ -47,7 +51,7 @@ export default {
       child.exited,
     ]);
     proof.expect(
-      "runner waits consume no retry and unfinished commands do not protect later attempts",
+      "CI cancellation asks with a retry, an active CI wait survives the quiet window, and idle checks recover",
       status === 0,
       { stdout, stderr },
     );

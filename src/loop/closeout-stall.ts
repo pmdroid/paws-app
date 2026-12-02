@@ -15,6 +15,7 @@ import {
   type WorkItemRecord,
   type Db,
 } from "../db";
+import { CI_RECHECK_WAIT_MS } from "./ci-recheck";
 import { RETRY_CLOSEOUT } from "./closeout-recovery";
 import { askSteps } from "./operations";
 
@@ -74,6 +75,8 @@ export async function recoverStalledCloseout(
     if (
       input.now - since < (checks ? 15 * 60_000 : QUIET_MS) ||
       checks?.running ||
+      (facts.ciWaitSince !== null &&
+        input.now - facts.ciWaitSince < CI_RECHECK_WAIT_MS + 5 * 60_000) ||
       (!checks && facts.liveRunner) ||
       facts.usagePause
     )
