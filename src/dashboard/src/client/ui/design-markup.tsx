@@ -30,12 +30,10 @@ export const settingsRow = (
   props: Omit<Parameters<typeof design.SettingsRow>[0], "children">,
   controls: string,
 ) => markup(<design.SettingsRow {...props}>{slot(controls)}</design.SettingsRow>);
-export const settingsFold = (label: string, value: string, html: string) =>
-  markup(
-    <design.SettingsFold label={label} value={value}>
-      {slot(html)}
-    </design.SettingsFold>,
-  );
+export const settingsFold = (
+  props: Omit<Parameters<typeof design.SettingsFold>[0], "children">,
+  html: string,
+) => markup(<design.SettingsFold {...props}>{slot(html)}</design.SettingsFold>);
 export const settingsChoice = (props: Parameters<typeof design.SettingsChoice>[0]) =>
   markup(<design.SettingsChoice {...props} />);
 export const saveBar = (html: string) => markup(<design.SaveBar>{slot(html)}</design.SaveBar>);

@@ -117,7 +117,9 @@ test("every Settings and Workspace page shows its title and description with no 
     doc.body.innerHTML = renderSettingsPage(page.id);
     expect(doc.querySelectorAll("nav").length).toBe(0);
     expect(doc.querySelector("h1")?.textContent).toBe(page.name);
-    expect(doc.querySelector(".settings-body > p.sub")?.textContent).toBe(page.description);
+    expect(doc.querySelector("h1 + p, h1 + .settings-body > p")?.textContent).toBe(
+      page.description,
+    );
   }
 });
 

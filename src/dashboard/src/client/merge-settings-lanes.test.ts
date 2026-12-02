@@ -182,12 +182,9 @@ test("at 375 px every lane label wraps inside the section instead of scrolling s
   expect(window.innerWidth).toBe(375);
   const section = field<HTMLElement>(root, "#merge-lanes");
   expect(section.innerHTML).not.toMatch(/nowrap|w-\[|min-w-\[|overflow-x/);
-  expect(section.querySelector(".col")!.classList.contains("min-w-0")).toBe(true);
-  for (const fieldset of section.querySelectorAll("fieldset"))
-    expect(fieldset.classList.contains("min-w-0")).toBe(true);
-  for (const label of section.querySelectorAll("label:has(input) > span"))
-    expect([...label.classList]).toEqual(["min-w-0", "break-words"]);
-  expect(field(root, "#merge-lanes-preview").classList.contains("break-words")).toBe(true);
+  expect(section.querySelectorAll(".ds-setting > .ds-controls")).toHaveLength(4);
+  expect(section.querySelectorAll(".ds-choice")).toHaveLength(6);
+  expect(field(root, "#merge-lanes-preview").classList.contains("ds-hint")).toBe(true);
 });
 
 test("saving a lane change keeps every rule the person did not touch", async () => {
@@ -230,9 +227,8 @@ test("Add repository opens on request and closes once the repository is added", 
   const group = field<HTMLDetailsElement>(root, "#merge-repositories-projects-group");
   const add = field<HTMLDetailsElement>(root, "#merge-add-repository");
   expect([group.open, add.open]).toEqual([false, false]);
-  expect(group.querySelector("summary")!.textContent).toBe(
-    "Repositories and projects No overrides",
-  );
+  expect(group.querySelector("summary h3")?.textContent).toBe("Repositories and projects");
+  expect(group.querySelector("summary .ds-fold-value")?.textContent).toBe("No overrides");
   group.open = true;
   add.open = true;
   field(root, "#new-repository").value = "acme/web";

@@ -155,8 +155,12 @@ function sameControl(
     element.closest("form")?.id === form;
 }
 
-export function renderMarkup(root: globalThis.Element, html: string): void {
-  const held = typeof document === "undefined" ? [] : captureFields(root);
+export function renderMarkup(
+  root: globalThis.Element,
+  html: string,
+  { preserveEdits = true } = {},
+): void {
+  const held = preserveEdits && typeof document !== "undefined" ? captureFields(root) : [];
   const opened = [...root.querySelectorAll("details[id][open]")].map((details) => details.id);
   const refocus = sameControl(
     root,
@@ -354,11 +358,12 @@ function replace(node: DOMNode): ReactElement | undefined {
         className: cn(
           attribs.class,
           buttonVariants({
-            variant: has("seg")
-              ? "ghost"
-              : has("primary") || attribs["aria-pressed"] === "true"
-                ? "default"
-                : "neutral",
+            variant:
+              has("seg") || attribs["data-variant"] === "ghost"
+                ? "ghost"
+                : has("primary") || attribs["aria-pressed"] === "true"
+                  ? "default"
+                  : "neutral",
             size: has("btn") ? (has("sm") ? "xs" : "sm") : "default",
           }),
           has("seg") && "text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground",

@@ -230,18 +230,24 @@ export function SettingsRow({
 }
 
 export function SettingsFold({
+  id,
+  open,
+  headingId,
   label,
   value,
   children,
 }: {
+  id?: string;
+  open?: boolean;
+  headingId?: string;
   label: string;
   value: string;
   children: ReactNode;
 }) {
   return (
-    <details className="ds-fold">
+    <details className="ds-fold" id={id} open={open}>
       <summary className="ds-setting">
-        <span>{label}</span>
+        <h3 id={headingId}>{label}</h3>
         <span className="ds-fold-value">
           {value}
           <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">

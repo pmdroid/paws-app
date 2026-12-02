@@ -103,6 +103,19 @@ const mergingFixture = {
 async function open(width: number, cookie = f.cookie) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   await context.setExtraHTTPHeaders({ cookie });
+  await context.route("**/api/workspaces/github-connect", (route) =>
+    route.fulfill({
+      json: {
+        status: "connected",
+        canManage: cookie === f.adminCookie,
+        requiresSignIn: false,
+        repositoryCount: 1,
+      },
+    }),
+  );
+  await context.route("**/api/workspaces/github-setup*", (route) =>
+    route.fulfill({ json: { signedIn: false, mappings: [] } }),
+  );
   const page = await context.newPage();
   await page.route("**/api/workspaces/github-app", (route) =>
     route.fulfill({
@@ -1005,7 +1018,7 @@ async function verifyDashboard() {
     const savedSession = admin.waitForRequest(
       (request) => request.method() === "PUT" && request.url().endsWith("/api/settings/merging"),
     );
-    await admin.locator('#merge-settings-form button[type="submit"]').click();
+    await admin.locator("#merge-save").click();
     expect((await savedSession).postDataJSON()).toMatchObject({
       sessionDone: "settled",
       sessionQuietMinutes: 17,
@@ -1029,7 +1042,7 @@ async function verifyDashboard() {
     await admin
       .locator("#ignore-markers-0")
       .fill(`<!-- deploy-security-proof -->\n${"x".repeat(201)}`);
-    await admin.locator('#merge-settings-form button[type="submit"]').click();
+    await admin.locator("#merge-save").click();
     await expect(admin.locator("#ignore-markers-0-error")).toHaveText(
       "Line 2 must be at most 200 characters",
     );
@@ -1970,7 +1983,9 @@ async function verifyDashboard() {
       "/dashboard/settings/brief",
       "Agent instructions",
     );
-    await admin.locator("#skill-roots > summary").click();
+    await admin.locator("#skill-roots").evaluate((details: HTMLDetailsElement) => {
+      details.open = true;
+    });
     await expect(admin.locator('[name="root-repo"]')).toHaveValue("acme/app");
     await expect(admin.locator('[name="root-path"]')).toHaveValue("/srv/app/skills");
     await admin.getByRole("button", { name: "Add repository", exact: true }).click();
