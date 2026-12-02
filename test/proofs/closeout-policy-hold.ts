@@ -34,8 +34,7 @@ export default {
     const invalid = await outage();
     proof.expect(
       "the malformed policy keeps the hold open",
-      invalid?.error !== recorded?.error && !!invalid,
-      invalid,
+      !!invalid && invalid.error !== recorded?.error,
     );
     await proof.pushToMain(policyPath, 'specVersion: "0.1"\nitems: []\n', "Fix policy");
     await proof.checkPolicyBlocks();
