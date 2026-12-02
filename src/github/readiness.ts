@@ -7,7 +7,7 @@ import {
 } from "./auth";
 import { githubCaller } from "./call-metrics";
 import { githubRateLimitResetAt, repoApiPath } from "./client";
-import type { CiCheck, CiCheckState, GitHubClient } from "./types";
+import { GitHubHttpError, type CiCheck, type CiCheckState, type GitHubClient } from "./types";
 
 const pageInfoSchema = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
 
@@ -198,6 +198,7 @@ type ReadinessInput = {
   isCancelled?: () => Promise<boolean>;
   onWait?: (message: string) => Promise<void>;
   releaseWhilePending?: boolean;
+  propagateError?: (error: unknown) => boolean;
 };
 
 function onlyOwnComments(
@@ -292,6 +293,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
           },
         },
       });
+      if (response.status >= 500) throw new GitHubHttpError(response);
       const parsed = responseSchema.safeParse(response.body);
       const errors = parsed.success
         ? parsed.data.errors?.filter((error) => !appHiddenByAllowList(error))
@@ -380,6 +382,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
       ...(main ? { main } : {}),
     };
   } catch (error) {
+    if (input.propagateError?.(error)) throw error;
     journalCaught(error, "readiness.readMergeReadiness.token", null);
     if (error instanceof Error && LINEAR_WAIT.test(error.message))
       return {
@@ -767,6 +770,7 @@ export async function readPullCi(input: {
   repo: string;
   prNumber: number;
   head: string;
+  propagateError?: (error: unknown) => boolean;
   tokenProvider?: GitHubTokenProvider;
   appId?: string;
   installationId?: string;
@@ -779,6 +783,7 @@ export async function readPullCi(input: {
     prNumber: input.prNumber,
     head: input.head,
     token: () => acquireOperationToken(input, "merge"),
+    ...(input.propagateError ? { propagateError: input.propagateError } : {}),
   });
   if (read.passed !== undefined)
     return { state: "green", checks: read.passed, ...(read.main ? { main: read.main } : {}) };

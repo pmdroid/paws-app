@@ -1,5 +1,10 @@
 import { isTransient } from "../core";
-import { GitHubHttpError, type GitHubClient, type GitHubResponse } from "./types";
+import {
+  GitHubHttpError,
+  GitHubNetworkError,
+  type GitHubClient,
+  type GitHubResponse,
+} from "./types";
 import { journalCaught } from "../journal";
 import { defaultRecorder, type MetricsRecorder } from "../metrics";
 import { githubCallerFor, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
@@ -64,7 +69,10 @@ export function createFetchGitHubClient(
       } catch (error) {
         if (error instanceof GitHubHttpError)
           observeGitHubCall(metrics, call, started, error.status, error.status < 500);
-        else if (!input.signal?.aborted) observeGitHubCall(metrics, call, started, null, false);
+        else if (!input.signal?.aborted) {
+          observeGitHubCall(metrics, call, started, null, false);
+          if (isTransient(error)) throw new GitHubNetworkError(error);
+        }
         throw error;
       }
     },

@@ -136,13 +136,16 @@ test("a mirror fetch that times out once during a run is retried and the run con
       "fatal: unable to access 'https://github.com/acme/widgets.git/': Connection timed out after 300009 milliseconds\n",
     ),
     times: 1,
+    clock: new FakeClock(Date.now()),
   });
   expect(result.state, result.detail).toBe("merge_queue");
   expect(result.states, result.detail).not.toContain("failed");
   expect(result.errors, result.detail).toEqual([]);
-  expect(result.retries, result.detail).toEqual([1]);
+  expect(result.retries, result.detail).toEqual([0]);
+  expect(result.waits, result.detail).toEqual([{ delayMs: 300_000, runningJobs: 0 }]);
+  expect(result.questions, result.detail).toEqual([]);
   expect(
-    result.thoughts.some((body) => body.includes("Connection timed out")),
+    result.journal.some((body) => body.includes("Connection timed out")),
     result.detail,
   ).toBe(true);
   expect(result.implementations, result.detail).toBe(1);
@@ -495,9 +498,7 @@ const errorRows: [string, Row][] = [
     "repository access denied",
     {
       fault: {
-        error: mirrorFetch(
-          "remote: Repository not found.\nfatal: Authentication failed for 'https://github.com/acme/widgets.git/'\n",
-        ),
+        error: mirrorFetch("fatal: access denied"),
         times: Infinity,
       },
       ...{ state: "awaiting_input", asks: /GitHub refused access to the repository/, faults: 1 },

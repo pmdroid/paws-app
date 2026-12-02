@@ -546,7 +546,9 @@ import {
   UPSTREAM_MAIN_REF,
   pushOutageCause,
   GitHubHttpError,
+  GitHubNetworkError,
   GitHubTokenError,
+  mintInstallationToken,
   SquashServerError,
   githubRateLimitResetAt,
   type GitExec,
@@ -885,6 +887,7 @@ import {
   unchangingErrorQuestion,
 } from "./unchanging-error";
 import { GitHubInstallationCheck, type GitHubIntegration } from "./github-integration";
+import { GITHUB_WORKSPACE_RETRY_MS, isGitHubWorkspaceFault } from "./github-workspace-fault";
 import {
   interpretRepositoryAnswer,
   chooseRepository,
@@ -2367,6 +2370,10 @@ export class Orchestrator {
             if (held) await this.waitForVerification(job, context, held);
             return;
           }
+          if (isGitHubWorkspaceFault(error) && (await context.isCurrent())) {
+            await this.parkGitHubWorkspaceFault(job, error, "re-verify");
+            return;
+          }
           if ((await context.isCurrent()) && (await this.askReviewerModel(item.id, error))) return;
           const wait = await this.nextRunnerWait(job, error);
           if (!wait || !(await context.isCurrent())) throw error;
@@ -2405,7 +2412,9 @@ export class Orchestrator {
           !this.shuttingDown &&
           (await context.isCurrent()) &&
           ((await this.holdForMissingInstallation(job, error)) ||
-            (await this.holdForPushOutage(job, error)))
+            (await this.holdForPushOutage(job, error)) ||
+            (isGitHubWorkspaceFault(error) &&
+              (await this.parkGitHubWorkspaceFault(job, error, "merge"))))
         )
           return;
         const resetAt = githubRateLimitResetAt(error, this.now());
@@ -2983,6 +2992,53 @@ export class Orchestrator {
       const itemId = readString(job.payload, "itemId");
       const item =
         itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
+      if (
+        item &&
+        !item.cancelRequested &&
+        !this.shuttingDown &&
+        isGitHubWorkspaceFault(error) &&
+        (await context.isCurrent())
+      ) {
+        if (item.state === "verifying") {
+          await this.settleItemAwake(item.id);
+          await deferWorkItem(this.store, item, {
+            retry: 0,
+            delayMs: GITHUB_WORKSPACE_RETRY_MS,
+            handoff: null,
+            message: null,
+            now: this.now(),
+          });
+          this.logGitHubWorkspaceHold(job, error, "re-verify");
+          return;
+        }
+        if (item.state === "running" && job.queue === JOB_KIND.start) {
+          await this.settleItemAwake(item.id);
+          const now = this.now();
+          const inserted = await this.store.transaction(function* (q) {
+            if (!(yield* context.isCurrentSteps(q))) return false;
+            const current = yield* getWorkItemSteps(q, item.id);
+            if (current?.state !== "running" || current.cancelRequested) return false;
+            const resume = yield* enqueueJobOnceSteps(q, {
+              queue: JOB_KIND.resume,
+              jobKey: `resume:github-workspace-fault:${job.id}`,
+              payload: {
+                ...(job.payload as Record<string, unknown>),
+                githubWorkspaceFaultLogged: true,
+              },
+              priority: job.priority,
+              runAt: now + GITHUB_WORKSPACE_RETRY_MS,
+              now,
+            });
+            return resume.inserted;
+          });
+          if (inserted) this.logGitHubWorkspaceHold(job, error, "start");
+          return;
+        }
+        if (item.state === "queued" || item.state === "running") {
+          await this.parkGitHubWorkspaceFault(job, error, "start");
+          return;
+        }
+      }
       if (capacityWaitIn(error) && item?.currentRunId)
         capacityRun = { itemId: item.id, runId: item.currentRunId };
       if (
@@ -3637,6 +3693,36 @@ export class Orchestrator {
     return true;
   }
 
+  private async parkGitHubWorkspaceFault(
+    job: Job,
+    error: unknown,
+    operation: "start" | "re-verify" | "merge",
+  ): Promise<true> {
+    const itemId = readString(job.payload, "itemId");
+    if (itemId) await this.settleItemAwake(itemId);
+    const held = {
+      ...job,
+      payload: { ...(job.payload as Record<string, unknown>), githubWorkspaceFaultLogged: true },
+    };
+    if (
+      (await waitForMergeTurn(this.store, held, this.now(), GITHUB_WORKSPACE_RETRY_MS)) === "lost"
+    )
+      throw error;
+    this.logGitHubWorkspaceHold(job, error, operation);
+    return true;
+  }
+
+  private logGitHubWorkspaceHold(job: Job, error: unknown, operation: string): void {
+    if (readBoolean(job.payload, "githubWorkspaceFaultLogged")) return;
+    journalCaught(
+      error,
+      "orchestrator.holdForGitHubWorkspaceFault",
+      readString(job.payload, "itemId"),
+      `GitHub workspace fault, deferred: ${operation} in ${GITHUB_WORKSPACE_RETRY_MS} ms`,
+      this.options.journal,
+    );
+  }
+
   private async holdForMissingInstallation(job: Job, error: unknown): Promise<boolean> {
     if (!(error instanceof GitHubTokenError) || error.status !== 404) return false;
     const itemId = readString(job.payload, "itemId");
@@ -3729,8 +3815,29 @@ export class Orchestrator {
     const sessionId = loaded.sessionKey;
     if (sessionId && (await this.store.run((q) => getLinearSessionSteps(q, sessionId))))
       await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, loaded.id));
-    if (loaded.state === "queued")
+    if (loaded.state === "queued") {
+      const repository = await this.repositoryBeforeSelection(loaded);
+      const github = repository && this.githubForRepository(repository);
+      if (repository && github && (github.tokenProvider?.mode === "app" || github.installationId)) {
+        await (
+          github.tokenProvider
+            ? github.tokenProvider.tokenFor("pr")
+            : mintInstallationToken({ ...github, ...repository, access: "read" })
+        ).catch((error: unknown) => {
+          if (isGitHubWorkspaceFault(error)) throw error;
+          if (isGitHubWorkspaceFault(error, true)) throw new GitHubNetworkError(error);
+          journalCaught(
+            error,
+            "orchestrator.executeQueued.github",
+            itemId,
+            undefined,
+            this.options.journal,
+          );
+        });
+      }
+      await this.assertJobCurrent(itemId);
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "dispatched"));
+    }
     if (loaded.state === "recovering")
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
@@ -4486,6 +4593,7 @@ export class Orchestrator {
           (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input"
         )
           return;
+        if (isGitHubWorkspaceFault(error)) throw error;
         if (isTransient(error)) {
           // A temporary failure before the agent starts retries with backoff. A person is asked
           // only once the retries are spent.
@@ -4792,7 +4900,13 @@ export class Orchestrator {
         ci,
       );
     } catch (error) {
-      if (starting && !toolCalled && (await this.startupFailure(item.id, error, workBefore)))
+      const githubFault = isGitHubWorkspaceFault(error);
+      if (
+        !githubFault &&
+        starting &&
+        !toolCalled &&
+        (await this.startupFailure(item.id, error, workBefore))
+      )
         this.preparationFailures.add(error as object);
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (
@@ -4818,7 +4932,7 @@ export class Orchestrator {
         } else if (error instanceof RemoteRunTimedOut && current.state === "running") {
           const clock = this.options.clock ?? systemClock;
           await reachTimeLimit(this.store, current.id, clock.mono(), clock.now());
-        } else if (isTransient(error) || slotsBusy(error)) {
+        } else if (githubFault || isTransient(error) || slotsBusy(error)) {
           deferred = true;
           capacityWaiting = capacityWaitIn(error) !== null;
           throw error;
@@ -6357,6 +6471,7 @@ export class Orchestrator {
             repo: repository.repo,
             prNumber: pull.pullNumber,
             head,
+            propagateError: (error) => isGitHubWorkspaceFault(error, true),
             ...this.gitHubCredentials(github),
           });
         },
@@ -7097,7 +7212,7 @@ export class Orchestrator {
         base = (await git(["-C", worktree, "merge-base", ref, upstream])).trim();
       }
     } catch (error) {
-      if (isTransient(error)) throw error;
+      if (isGitHubWorkspaceFault(error) || isTransient(error)) throw error;
       journalCaught(error, "orchestrator.reverify.trim", itemId, undefined, this.options.journal);
       const message = error instanceof Error ? error.message : String(error);
       await this.fail(item, "reverify", message, error);

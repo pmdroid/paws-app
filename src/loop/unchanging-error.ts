@@ -7,7 +7,7 @@ export const UNCHANGING_ERROR_STOP = "Stop";
 const NO_RUNNER = /^No paired runner can run (\S+) for this issue right now: (.+)\. Check runner/;
 const SIGNED_OUT = /^(agent not signed in|agent account sign-in needs repair)$/;
 const ACCESS_DENIED =
-  /authentication failed|repository not found|permission to \S+ denied|could not read username|returned error: 40[134]\b/i;
+  /authentication failed|repository not found|\baccess denied\b|permission to \S+ denied|could not read username|returned error: 40[134]\b/i;
 
 export function unchangingErrorQuestion(error: unknown, identifier: string): string | null {
   for (let current = error, depth = 0; depth < 4; depth += 1) {

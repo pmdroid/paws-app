@@ -1,3 +1,4 @@
+import { isGitHubWorkspaceFault } from "./github-workspace-fault";
 import type { CiResult } from "../closeout-spec";
 import { isTransient } from "../core";
 import {
@@ -37,6 +38,7 @@ export async function testFromCandidateCi(input: {
     await input.assertCurrent?.();
     let unread: string | undefined;
     const result = await input.read().catch((error: unknown): CandidateCiResult => {
+      if (isGitHubWorkspaceFault(error)) throw error;
       const reason = error instanceof Error ? error.message : String(error);
       if (!isTransient(error)) return { state: "unusable", reason };
       unread = reason;
