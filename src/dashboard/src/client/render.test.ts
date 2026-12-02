@@ -292,6 +292,26 @@ describe("status views", () => {
     expect(overviewIds(paused)).toContain("ENG-102");
   });
 
+  test("Overview counts only active work as in flight", () => {
+    const snapshot = fullStatusFixture();
+    const [active, paused, cancelled, failed, manual, planning] = snapshot.items;
+    const run = snapshot.runs[0]!;
+    snapshot.questions = [];
+    snapshot.verdicts = [];
+    snapshot.items = [active!, paused!, cancelled!, failed!, manual!, planning!];
+    Object.assign(active!, { state: "running", runId: null });
+    Object.assign(paused!, { state: "stopped", runId: run.id });
+    Object.assign(cancelled!, { state: "stopped", runId: null });
+    Object.assign(failed!, { state: "needs_human", runId: null });
+    Object.assign(manual!, { state: "needs_human", runId: null });
+    Object.assign(planning!, { state: "planning", runId: null });
+    run.state = "paused";
+    const html = render(model({ snapshot })).content;
+    expect(tallies(html)).toEqual([3, 1, 0, 0]);
+    expect(overviewIds(html)).toEqual([paused!.id, failed!.id, manual!.id, active!.id]);
+    expect(overviewRow(html, paused!.id)).toContain("This issue is paused");
+  });
+
   test("overview lists a verdict as needing a person only while the item is stopped on it", () => {
     const snapshot = fullStatusFixture();
     snapshot.questions = [];
@@ -333,8 +353,14 @@ describe("status views", () => {
   test("overview keeps questions reachable with no items and gives new work a useful empty state", () => {
     const snapshot = fullStatusFixture();
     snapshot.items = [];
+    snapshot.questions = [
+      snapshot.questions[0]!,
+      { ...snapshot.questions[0]!, id: "Q-later", title: "Another question" },
+    ];
     const html = render(model({ snapshot })).content;
+    expect(tallies(html)).toEqual([1, 0, 0, 0]);
     expect(html).toContain('href="/questions/Q-41"');
+    expect(html).not.toContain('href="/questions/Q-later"');
     snapshot.questions = [];
     const empty = render(model({ snapshot })).content;
     expect(empty).toContain("Delegate an issue to Paws in Linear.");

@@ -256,7 +256,7 @@ type NeedsYou = {
   href: string;
 };
 
-function needsYou(overview: OverviewResponse): NeedsYou[] {
+function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
   const attention = overview.issues.flatMap((item): NeedsYou[] => {
     const run = item.run;
     const question = overview.questions.find((entry) => entry.itemId === item.id);
@@ -280,7 +280,7 @@ function needsYou(overview: OverviewResponse): NeedsYou[] {
           href: routeHref({ view: "questions", id: question.id }),
         },
       ];
-    if (DONE_STATES.includes(item.state)) return [];
+    if (DONE_STATES.includes(item.state) && run?.state !== "paused") return [];
     const stopped = item.state === "awaiting_input" || item.state === "needs_human";
     const verdict = stopped ? item.verdict : null;
     const blocker =
@@ -311,9 +311,11 @@ function needsYou(overview: OverviewResponse): NeedsYou[] {
         ]
       : [];
   });
+  const needs = new Map(attention.map((entry) => [entry.itemId, entry]));
+  const visible = new Set(overview.issues.map((item) => item.id));
   for (const question of overview.questions) {
-    if (overview.issues.some((item) => item.id === question.itemId)) continue;
-    attention.push({
+    if (visible.has(question.itemId) || needs.has(question.itemId)) continue;
+    needs.set(question.itemId, {
       itemId: question.itemId,
       title: question.title,
       reason: question.linkAsk?.detail || question.title,
@@ -323,7 +325,7 @@ function needsYou(overview: OverviewResponse): NeedsYou[] {
         : routeHref({ view: "questions", id: question.id }),
     });
   }
-  return attention;
+  return needs;
 }
 
 const DONE_STATES: readonly string[] = ["merged", "completed", "stopped"];
@@ -359,15 +361,12 @@ function viewOverview(
   const intake = renderIntake(overview);
   if (!overview.issues.length && !overview.questions.length)
     return `<div class="mx-6">${pageHeading("overview")}${warnings}${intake}<div class="empty">${esc(EMPTY_ISSUES)}<p class="muted">${esc(EMPTY_PAGES)}</p></div></div>`;
-  const attention = needsYou(overview);
+  const needs = needsYou(overview);
   const items = new Map(overview.issues.map((item) => [item.id, item]));
-  const needs = new Map(attention.map((entry) => [entry.itemId, entry]));
-  const open = overview.issues.filter(
-    (item) => !needs.has(item.id) && !DONE_STATES.includes(item.state),
-  );
+  const open = overview.issues.filter((item) => !needs.has(item.id));
   const merge = overview.issues.filter((item) => item.state === "merge_queue");
   const queued = open.filter((item) => item.state === "queued");
-  const flight = open.filter((item) => item.state !== "queued" && item.state !== "merge_queue");
+  const flight = open.filter((item) => item.state === "running" || item.state === "verifying");
   const merged = overview.issues
     .filter((item) => item.state === "merged" && !needs.has(item.id))
     .sort((left, right) => mergedAt(right).localeCompare(mergedAt(left)))
