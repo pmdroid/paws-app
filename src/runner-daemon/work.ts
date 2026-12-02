@@ -7,6 +7,7 @@ import {
   RunnerRepositoryBranchSchema,
   RunnerRepositoryNameSchema,
   RunnerResultSchema,
+  RunnerPackageRequestsSchema,
   RunnerSkillManifestSchema,
   RunnerTokenSchema,
 } from "../runner-protocol";
@@ -28,6 +29,7 @@ export const RunnerHeartbeatSchema = z.strictObject({
   skills: RunnerSkillManifestSchema.optional(),
   /** Agent versions Paws asks for, sent only to runners that report their coding agents. */
   agents: RunnerAgentTargetsSchema.optional(),
+  packages: RunnerPackageRequestsSchema.optional(),
   /** Set together. While heartbeats fail, the runner passes them to `creditedLeaseUntil`. */
   offlineBudgetMs: z.number().int().positive().max(RUNNER_OFFLINE_BUDGET_MS).optional(),
   aliveAt: timestamp.optional(),

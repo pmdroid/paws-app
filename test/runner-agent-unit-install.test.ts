@@ -72,3 +72,7 @@ test("the polkit rule lets paws-runner start and stop agent units and nothing el
     decide("paws-runner", "start", execution, "org.freedesktop.systemd1.manage-unit-files"),
   ).toBeUndefined();
 });
+
+test("personal runner packages reconcile through the installer with fake apt and dpkg", async () => {
+  expect(await releaseTests("RunnerPackages")).toMatch(/Ran 2 tests[\s\S]*\nOK\n?$/);
+});

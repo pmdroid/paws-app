@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch for Paws runner package requests
+ConditionPathExists=!/etc/paws-runner/issue-vm
+
+[Path]
+PathChanged=/var/lib/paws-runner/package-requests.json
+Unit=paws-runner-packages.service
+
+[Install]
+WantedBy=paths.target
