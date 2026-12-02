@@ -56,6 +56,14 @@ describe("Risk card", () => {
     expect(html).toContain("Security review ran: passed.");
   });
 
+  test("the issue response preserves built-in match sources", () => {
+    const html = card(
+      page({ ...high, paths: [{ path: ".agents/closeout.yaml", lists: ["built-in"] }] }),
+    );
+    expect(html).toContain("Matched by Paws built-in globs");
+    expect(html).toContain("<code>.agents/**</code> and <code>.paws/**</code>");
+  });
+
   test("a normal tier lists no path and says the security review skipped", () => {
     const html = card(
       page({

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { classifyRisk, highRiskGlobError, parseHighRiskPathsFile, riskLine } from "./risk";
+import {
+  classifyRisk,
+  classifyRiskByList,
+  highRiskGlobError,
+  parseHighRiskPathsFile,
+  riskLine,
+} from "./risk";
 
 const PAWS_APP = [
   "src/auth/**",
@@ -52,6 +58,44 @@ describe("classifyRisk", () => {
     expect(classifyRisk(["src/auth/a.ts", "src/auth/a.ts"], PAWS_APP).paths).toEqual([
       "src/auth/a.ts",
     ]);
+  });
+});
+
+describe("classifyRiskByList", () => {
+  test.each([".agents/closeout.yaml", ".paws/high-risk-paths"])(
+    "%s is high-risk with empty lists",
+    (path) => {
+      expect(classifyRiskByList([path], { settings: [], file: [] })).toMatchObject({
+        tier: "high",
+        paths: [path],
+        matches: [{ path, lists: ["built-in"] }],
+      });
+    },
+  );
+
+  test("an ordinary path is normal with empty lists", () => {
+    expect(classifyRiskByList(["src/app.ts"], { settings: [], file: [] })).toEqual({
+      tier: "normal",
+      paths: [],
+      matches: [],
+    });
+  });
+
+  test("settings and repository globs add paths to the built-ins", () => {
+    expect(
+      classifyRiskByList([".agents/closeout.yaml", "src/auth.ts", "infra/app.tf"], {
+        settings: ["src/auth.ts", ".agents/**"],
+        file: parseHighRiskPathsFile("infra/**"),
+      }),
+    ).toEqual({
+      tier: "high",
+      paths: [".agents/closeout.yaml", "infra/app.tf", "src/auth.ts"],
+      matches: [
+        { path: ".agents/closeout.yaml", lists: ["built-in", "settings"] },
+        { path: "infra/app.tf", lists: ["file"] },
+        { path: "src/auth.ts", lists: ["settings"] },
+      ],
+    });
   });
 });
 
