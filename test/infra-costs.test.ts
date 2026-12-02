@@ -143,10 +143,10 @@ test("runner pricing and daily cost attribution through HTTP and the job handler
     await tick!(startup, context);
     expect((await ledger()).map((row) => row.kind)).toEqual(["issue_vm", "issue_vm"]);
     expect((await request({ runnerId: "priced", monthlyUsd: 365 })).status).toBe(200);
-    expect((await (await request()).json()).runners).toContainEqual({
-      runnerId: "unpriced",
-      name: "unpriced",
-      monthlyUsd: null,
+    expect(await (await request()).json()).toMatchObject({
+      runners: expect.arrayContaining([
+        { runnerId: "unpriced", name: "unpriced", monthlyUsd: null },
+      ]),
     });
     await tick!(startup, context);
     const first = await ledger();
