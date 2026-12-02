@@ -154,7 +154,6 @@ import {
   COMMAND_DELIVERY_MS,
   bindInstance,
   INSTANCE_HEARTBEAT_MS,
-  MEMBERSHIP_BACKSTOP_MS,
   roleRunsJobs,
   RUN_TAKEOVER_JOB,
   RUN_TAKEOVER_MS,
@@ -438,6 +437,9 @@ import {
   delegatorCommitCredit,
   delegatorPullRequestToken,
   createWorkspaceAssignments,
+  createWorkspaceMemberSync,
+  WORKSPACE_MEMBER_SYNC_EVERY_MS,
+  WORKSPACE_MEMBER_SYNC_JOB,
   type WorkspacePrincipal,
 } from "./workspace";
 import {
@@ -951,6 +953,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
   let assignments: ReturnType<typeof createWorkspaceAssignments> | undefined;
   let members: ReturnType<typeof cacheLinearMemberships> | null = null;
+  let memberSync: ReturnType<typeof createWorkspaceMemberSync> | undefined;
   function* stopLinearSessionSteps(q: Q, sessionId: string): Steps<void> {
     for (const item of yield* listWorkItemsSteps(q)) {
       if (item.sessionKey !== sessionId) continue;
@@ -974,7 +977,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     client: linearClient,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
     beforeEvent: async (event, request) => {
-      members?.invalidate(event);
+      const membershipChange = members?.invalidate(event);
+      if (membershipChange) await memberSync?.enqueue(membershipChange);
       const userChange = parseLinearUserChange(event);
       if (userChange) {
         if (
@@ -1082,15 +1086,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const administration = parseLinearAdministration(event);
         if (administration?.kind === "revoked" || administration?.kind === "teams")
           await invalidateAuthorization();
-        if (
-          workspace !== undefined &&
-          administration?.kind === "teams" &&
-          administration.oauthClientId === (await linearClient()).clientId &&
-          (runtime.linearViewerId === null ||
-            administration.appUserId === runtime.linearViewerId) &&
-          administration.organizationId === (await workspace.access).organizationId
-        )
-          await workspace.refresh();
         return false;
       }
       const sessionId = event.sessionId;
@@ -1150,7 +1145,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return null;
         }),
     );
-  if (linear?.memberships) members = cacheLinearMemberships(linear.memberships);
+  if (linear?.memberships) {
+    members = cacheLinearMemberships(linear.memberships);
+    memberSync = createWorkspaceMemberSync(store, linear.memberships);
+  }
   if (publicDashboard) {
     if (linear?.memberships === null || linear?.memberships === undefined) {
       releaseSettings();
@@ -1211,11 +1209,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close();
       throw error;
     }
-    periodic.push({
-      queue: "workspace.memberships.refresh",
-      everyMs: MEMBERSHIP_BACKSTOP_MS,
-      run: async () => workspace?.refresh(),
-    });
   }
   const commitPolicyForItem = async (
     item: WorkItemRecord,
@@ -2905,6 +2898,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           queue: AGENT_UPDATES_JOB,
           jobKey: AGENT_UPDATES_JOB,
           recurringEveryMs: AGENT_UPDATES_TICK_MS,
+          now: Date.now(),
+        });
+      }
+      if (memberSync) {
+        const sync = memberSync;
+        created.jobs.register(WORKSPACE_MEMBER_SYNC_JOB, (job, context) =>
+          sync.run(job.payload, AbortSignal.any([context.signal, abort.signal])),
+        );
+        await enqueueJobOnce(store, {
+          queue: WORKSPACE_MEMBER_SYNC_JOB,
+          jobKey: WORKSPACE_MEMBER_SYNC_JOB,
+          recurringEveryMs: WORKSPACE_MEMBER_SYNC_EVERY_MS,
           now: Date.now(),
         });
       }
