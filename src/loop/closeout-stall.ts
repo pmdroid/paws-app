@@ -29,11 +29,13 @@ export async function recoverStalledCloseout(
   store: Db,
   input: {
     now: number;
+    candidateCiMaxWaitMs?: number;
     cancel: (itemId: string) => Promise<void>;
     journal: (line: string) => void;
     checksActivity?: (itemId: string) => { since: number; running: boolean } | undefined;
   },
 ): Promise<void> {
+  const ciWaitGraceMs = Math.max(CI_RECHECK_WAIT_MS, input.candidateCiMaxWaitMs ?? 0) + 5 * 60_000;
   const items = await store.run(function* (q) {
     const verifying = (yield* listWorkItemsByStatesSteps(q, ["verifying"])).filter(
       (item) => !item.cancelRequested && item.sessionKey,
@@ -75,8 +77,7 @@ export async function recoverStalledCloseout(
     if (
       input.now - since < (checks ? 15 * 60_000 : QUIET_MS) ||
       checks?.running ||
-      (facts.ciWaitSince !== null &&
-        input.now - facts.ciWaitSince < CI_RECHECK_WAIT_MS + 5 * 60_000) ||
+      (facts.ciWaitSince !== null && input.now - facts.ciWaitSince < ciWaitGraceMs) ||
       (!checks && facts.liveRunner) ||
       facts.usagePause
     )

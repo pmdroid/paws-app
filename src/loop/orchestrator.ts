@@ -9307,6 +9307,7 @@ export class Orchestrator {
   async recoverStalledCloseout(): Promise<void> {
     await recoverStalledCloseout(this.store, {
       now: this.now(),
+      candidateCiMaxWaitMs: this.options.ciRecheckWait?.maxWaitMs,
       checksActivity: (id) => {
         const activity = this.checksActivity.get(id);
         return activity && { since: activity.since, running: activity.commands.size > 0 };

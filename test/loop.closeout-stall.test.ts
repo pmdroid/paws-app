@@ -1571,47 +1571,54 @@ test("PAS-2017 live runner still asks after twenty minutes", async () => {
   }
 }, 90_000);
 
-test("a recorded Closeout CI wait survives 35 minutes and stalls at 51 minutes", async () => {
-  const { db, close } = await tempStore();
-  try {
-    const clock = new FakeClock(Date.now() + 1_000);
-    const itemId = "ci-wait";
-    await insertQueuedItem(db, { id: itemId, sessionKey: "ci-session", now: clock.now() });
-    await beginImplementRun(db, itemId, clock.now());
-    await applyWorkItemEvent(db, itemId, "turn_ended", { now: clock.now() });
-    const jobId = await enqueueJob(db, {
-      queue: JOB_KIND.reverify,
-      payload: { itemId },
-      now: clock.now(),
-    });
-    const job = (await claimNextJob(db, {
-      now: clock.now(),
-      leaseMs: 60 * 60_000,
-      queues: [JOB_KIND.reverify],
-    }))!;
-    const mark = () => markJobAwakeWait(db, job, true, clock.mono(), clock.now(), "ci");
-    await mark();
-    const cancelled: string[] = [];
-    const recover = () =>
-      recoverStalledCloseout(db, {
+test.each([
+  { maxWaitMinutes: undefined, protectedAt: 35, stallAt: 51 },
+  { maxWaitMinutes: 60, protectedAt: 51, stallAt: 66 },
+])(
+  "a recorded Closeout CI wait stalls at $stallAt minutes",
+  async ({ maxWaitMinutes, protectedAt, stallAt }) => {
+    const { db, close } = await tempStore();
+    try {
+      const clock = new FakeClock(Date.now() + 1_000);
+      const itemId = "ci-wait";
+      await insertQueuedItem(db, { id: itemId, sessionKey: "ci-session", now: clock.now() });
+      await beginImplementRun(db, itemId, clock.now());
+      await applyWorkItemEvent(db, itemId, "turn_ended", { now: clock.now() });
+      const jobId = await enqueueJob(db, {
+        queue: JOB_KIND.reverify,
+        payload: { itemId },
         now: clock.now(),
-        async cancel(id) {
-          cancelled.push(id);
-        },
-        journal: () => {},
       });
+      const job = (await claimNextJob(db, {
+        now: clock.now(),
+        leaseMs: 70 * 60_000,
+        queues: [JOB_KIND.reverify],
+      }))!;
+      const mark = () => markJobAwakeWait(db, job, true, clock.mono(), clock.now(), "ci");
+      await mark();
+      const cancelled: string[] = [];
+      const recover = () =>
+        recoverStalledCloseout(db, {
+          now: clock.now(),
+          candidateCiMaxWaitMs: maxWaitMinutes === undefined ? undefined : maxWaitMinutes * 60_000,
+          async cancel(id) {
+            cancelled.push(id);
+          },
+          journal: () => {},
+        });
 
-    clock.advance(35 * 60_000);
-    await mark();
-    await recover();
-    expect(cancelled).toEqual([]);
-    expect((await getJob(db, jobId))?.status).toBe("running");
+      clock.advance(protectedAt * 60_000);
+      await mark();
+      await recover();
+      expect(cancelled).toEqual([]);
+      expect((await getJob(db, jobId))?.status).toBe("running");
 
-    clock.advance(16 * 60_000);
-    await recover();
-    expect(cancelled).toEqual([itemId]);
-    expect((await getJob(db, jobId))?.status).toBe("cancelled");
-  } finally {
-    await close();
-  }
-});
+      clock.advance((stallAt - protectedAt) * 60_000);
+      await recover();
+      expect(cancelled).toEqual([itemId]);
+      expect((await getJob(db, jobId))?.status).toBe("cancelled");
+    } finally {
+      await close();
+    }
+  },
+);
