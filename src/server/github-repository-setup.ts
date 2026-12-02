@@ -40,6 +40,7 @@ import {
   createInstallationRepositoryCache,
   type InstallationRepositoryCache,
 } from "./github-installation-cache";
+import { GitHubTokenError } from "../github";
 import { dashboardUrl } from "../dashboard-links";
 
 const START = "/api/workspaces/github-setup";
@@ -348,16 +349,33 @@ export function createGitHubRepositorySetup(options: {
           }),
         });
       }
-      const connected = (await listed()).length
+      const initialRepositories = await listed();
+      const connected = initialRepositories.length
         ? await store.run((q) => githubConnectionSteps(q, workspaceId))
         : undefined;
       if (connected?.secret_id && connected.installation_id) {
         const installationId = connected.installation_id;
-        const app = { ...activation.template(), installationId };
-        const [listing, teams] = await Promise.all([
-          installations.list(app),
-          options.teams(request, signal),
-        ]);
+        const template = activation.template();
+        const app = { ...template, installationId };
+        const listing = await installations.list(app).catch((error: unknown) => {
+          if (!(error instanceof GitHubTokenError) || error.status !== 404) throw error;
+          return null;
+        });
+        if (!listing) {
+          if (!(await permitted())) return denied();
+          const repositories = [...new Set(initialRepositories.map((entry) => entry.repository))];
+          const discovered = await discoverGitHubInstallation(template, repositories, signal, http);
+          if (!(await permitted())) return denied();
+          if (
+            (await scope()) !== JSON.stringify(initialRepositories) ||
+            JSON.stringify(activation.template()) !== JSON.stringify(template)
+          )
+            return reply({ error: "Workspace access changed. Refresh and try again." }, 409);
+          return discovered.installed && discovered.permissions && discovered.installationId
+            ? reply({ reconnect: { installationId: discovered.installationId } })
+            : reply({ installationUrl: discovered.installationUrl });
+        }
+        const teams = await options.teams(request, signal);
         if (request.method === "GET")
           return reply({
             signedIn: true,

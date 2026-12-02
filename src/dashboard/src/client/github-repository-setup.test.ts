@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { settingsPageShown } from "./settings-loads";
@@ -48,7 +48,9 @@ async function mount(member = false) {
   for (
     let i = 0;
     i < 20 &&
-    !root.querySelector("[data-badge] .pill, [data-login], [data-github-repositories] li");
+    !root.querySelector(
+      "[data-badge] .pill, [data-login], [data-install], [data-github-repositories] li",
+    );
     i++
   )
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -122,4 +124,42 @@ test("a member of a connected workspace sees the badge and the mapped repositori
   expect(
     root.querySelector("input, select, [data-github-refresh], [data-github-connect]"),
   ).toBeNull();
+});
+
+test("a stale installation starts authorized reconnect with the workspace CSRF token", async () => {
+  const authorizationUrl = "https://github.com/login/oauth/authorize?state=reconnect";
+  const requests: RequestInit[] = [];
+  const navigated = Promise.withResolvers<string>();
+  const assign = spyOn(window.location, "assign").mockImplementation((url) => {
+    navigated.resolve(String(url));
+  });
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+    if (String(url) === "/api/workspaces/github-setup")
+      return Response.json({ reconnect: { installationId: "2" } });
+    if (String(url) === "/api/workspaces/github-connect" && init?.method === "POST") {
+      requests.push(init);
+      return Response.json({ authorizationUrl });
+    }
+    return Response.json({ status: "needs_connection" });
+  }) as typeof fetch;
+
+  try {
+    await mount();
+    expect(await navigated.promise).toBe(authorizationUrl);
+    expect(requests).toHaveLength(1);
+    expect(new Headers(requests[0]?.headers).get("x-paws-csrf")).toBe("t");
+    expect(JSON.parse(String(requests[0]?.body))).toEqual({ installationId: "2" });
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+test("a missing installation offers the GitHub App install link", async () => {
+  const installationUrl = "https://github.com/apps/fixture-paws/installations/new";
+  serve("needs_installation", { installationUrl });
+  const root = await mount();
+  const link = root.querySelector("[data-install]");
+  expect(link?.textContent).toBe("Install the GitHub App");
+  expect(link?.getAttribute("href")).toBe(installationUrl);
+  expect(root.querySelector("form, [data-login]")).toBeNull();
 });
