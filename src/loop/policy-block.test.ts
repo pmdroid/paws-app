@@ -69,18 +69,14 @@ function help(id: string): CloseoutHelp {
   };
 }
 
-async function blockedOnMain(db: Db, id: string, repository = REPOSITORY, missing = false) {
+async function blockedOnMain(db: Db, id: string, repository = REPOSITORY) {
   await parked(db, id);
   await askCloseoutHelp(db, `ses-${id}`, help(id), {
     now: NOW,
     reason: "blocked_check",
     error: await policyOutageNote(db, repository, id, null, BROKEN),
     checks: [],
-    policyBlock: {
-      repository,
-      unreadable: BROKEN,
-      ...(missing ? { cause: "policy_missing" } : {}),
-    },
+    policyBlock: { repository, unreadable: BROKEN },
   });
   return await question(db, id);
 }
@@ -144,15 +140,6 @@ describe("a closeout-help question blocked by an unreadable policy on main", () 
     expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
     expect((await recoveryOptions(db, "ENG-1")).retryBaseline).toEqual([]);
     expect(await policyBlockedRepositories(db)).toEqual([]);
-  });
-
-  test("a missing policy retries only after a policy appears", async () => {
-    const db = await database();
-    const asked = await blockedOnMain(db, "ENG-1", REPOSITORY, true);
-    expect(await listOpenPolicyBlocks(db)).toMatchObject([{ cause: "policy_missing" }]);
-    expect(await retry(db, { digest: "" })).toEqual([]);
-    expect(await retry(db, LOADS)).toEqual([asked.id]);
-    expect(await reverifies(db)).toEqual([`retry-closeout:${asked.id}`]);
   });
 
   test("one fix on main retries every item blocked in that repository, and no other", async () => {

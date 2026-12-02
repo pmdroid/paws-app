@@ -5,8 +5,7 @@ import happyPath from "./happy-path";
 
 export default {
   covers: ["src/loop/policy-outage.ts", "src/loop/policy-block.ts", "src/scheduler/scheduler.ts"],
-  summary:
-    "A delegated issue waits for a usable Closeout policy on main, then starts automatically.",
+  summary: "A queued issue starts once main has a usable Closeout policy.",
   policy: null,
   agent: happyPath.agent,
   async run(proof) {
@@ -29,21 +28,12 @@ export default {
     );
     await proof.pushToMain(policyPath, "items: [", "Add malformed policy");
     await proof.checkPolicyBlocks();
-    const invalid = await outage();
-    proof.expect(
-      "the malformed policy keeps the hold open",
-      !!invalid && invalid.error !== recorded?.error,
-    );
+    const error = (await outage())?.error;
+    proof.expect("the malformed policy updates the hold", !!error && error !== recorded?.error);
     await proof.pushToMain(policyPath, 'specVersion: "0.1"\nitems: []\n', "Fix policy");
     await proof.checkPolicyBlocks();
     proof.expect("the policy job ends the outage", (await outage()) === null);
-    proof.expect(
-      "the issue starts on the next scheduler pass",
-      (await proof.waitFor(
-        "the item to merge",
-        async () => (await proof.itemState()) === "merged",
-      )) && proof.launches.filter(({ purpose }) => purpose === "implement").length === 1,
-      await proof.transitions(),
-    );
+    const merged = await proof.waitFor("merge", async () => (await proof.itemState()) === "merged");
+    proof.expect("the item starts once and merges", merged && proof.launches.length === 1);
   },
 } satisfies Proof;

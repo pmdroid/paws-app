@@ -12,6 +12,7 @@ import * as acp from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { GROK_AGENT_ARGS, worktreePath } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
+import { createCloseoutGate } from "../src/closeout";
 import type { Finding } from "../src/closeout-spec";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
@@ -33,6 +34,7 @@ import {
   saveCheckpoint,
   recoverOnStartup,
   listJobs,
+  listOpenPolicyBlocks,
   listCloseoutRecoveries,
   listCloseoutRounds,
   listRuns,
@@ -3080,12 +3082,9 @@ test("a task from start to merge reads its Linear issue context once", async () 
   expect(result.linearCalls.length, result.linearCalls.join(", ")).toBeLessThanOrEqual(16);
 }, 120_000);
 
-test("a repository without a Closeout policy blocks in Closeout and asks instead of merging", async () => {
+test("Closeout retries when main regains a policy lost during the turn", async () => {
   const layout = await repoLayout("paws-no-policy-");
   const seed = path.join(layout.root, "seed");
-  await exec("git", ["-C", seed, "rm", ".agents/closeout.yaml"]);
-  await exec("git", ["-C", seed, "commit", "-m", "remove policy"]);
-  await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);
   const { db, close } = await tempStore();
   const tracker = createFakeTracker([
     {
@@ -3116,6 +3115,19 @@ test("a repository without a Closeout policy blocks in Closeout and asks instead
       privateKeyPem: PRIVATE_KEY,
       client: githubClient(layout.bare, github),
     }),
+    closeoutGate(options) {
+      const gate = createCloseoutGate(options);
+      return {
+        ...gate,
+        run: async (input) => {
+          if (!existsSync(path.join(seed, ".agents/closeout.yaml"))) return gate.run(input);
+          await exec("git", ["-C", seed, "rm", ".agents/closeout.yaml"]);
+          await exec("git", ["-C", seed, "commit", "-m", "remove policy"]);
+          await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);
+          return gate.run(input);
+        },
+      };
+    },
     launch(input) {
       const script = path.join(layout.root, `no-policy-${++launches}.json`);
       writeFileSync(
@@ -3147,9 +3159,13 @@ test("a repository without a Closeout policy blocks in Closeout and asks instead
     expect(await stateOf(db, "ENG-975"), await debug(layout, db)).toBe("awaiting_input");
     expect(github.merged).toHaveLength(0);
     while ((await outbox.tick()).length > 0) await outbox.idle();
-    expect(JSON.stringify(tracker.questions)).toContain(
-      "no Closeout policy on origin/main: add .agents/closeout.yaml",
-    );
+    expect(await listOpenPolicyBlocks(db)).toMatchObject([{ cause: "policy_missing" }]);
+    await orchestrator.checkPolicyBlocks();
+    expect(await stateOf(db, "ENG-975")).toBe("awaiting_input");
+    await exec("git", ["-C", seed, "revert", "--no-edit", "HEAD"]);
+    await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);
+    await orchestrator.checkPolicyBlocks();
+    expect(await stateOf(db, "ENG-975")).toBe("verifying");
   } finally {
     await orchestrator.shutdown();
     await close();
