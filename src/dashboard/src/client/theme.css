@@ -2039,9 +2039,6 @@ a.visual-review-frame:focus-visible {
   color: var(--g8);
   white-space: nowrap;
 }
-.overview-home > .overview-section {
-  margin: var(--s-4) var(--s-5);
-}
 @media (max-width: 640px) {
   .overview-grid {
     grid-template-columns: 14px 60px minmax(0, 1fr) 48px;

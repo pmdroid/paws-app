@@ -443,7 +443,7 @@ export function mountShell(): {
                 shortcuts={[
                   ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
                   ["g i", "Issues"],
-                  ...(overview ? [] : ([["g q", "Questions"]] as const)),
+                  ["g q", "Questions"],
                   ["g m", "Merge queue"],
                   ["?", "Shortcuts"],
                 ]}

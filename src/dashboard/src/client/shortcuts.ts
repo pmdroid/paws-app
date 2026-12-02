@@ -38,9 +38,10 @@ function overviewShortcut(event: KeyboardEvent): void {
   const selected = selectedOverviewRow();
   if (!selected) return;
   if (
-    event.key === "Enter" &&
     (event.target as HTMLElement | null)?.closest?.(
-      "a, button, summary, [role], [tabindex]:not(#content)",
+      event.key === "Enter"
+        ? "a, button, summary, [role], [tabindex]:not(#content)"
+        : "a:not([data-overview-open]), button, summary, [role], [tabindex]:not(#content, [data-overview-open])",
     )
   )
     return;

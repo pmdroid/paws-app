@@ -237,7 +237,6 @@ type NeedsYou = {
 
 function needsYou(overview: OverviewResponse): NeedsYou[] {
   const attention = overview.issues.flatMap((item): NeedsYou[] => {
-    if (item.state === "merge_queue") return [];
     const run = item.run;
     const question = overview.questions.find((entry) => entry.itemId === item.id);
     if (question?.linkAsk)
@@ -338,22 +337,23 @@ function viewOverview(
   const warnings = `${renderHealthAlerts(alerts, overview.generatedAt)}${renderSetupChecklist(overview.setup)}${renderPushOutages(overview)}`;
   const intake = renderIntake(overview);
   if (!overview.issues.length && !overview.questions.length)
-    return `${pageHeading("overview")}${warnings}${intake}<div class="empty">${esc(EMPTY_ISSUES)}<p class="muted">${esc(EMPTY_PAGES)}</p></div>`;
+    return `<div class="mx-6">${pageHeading("overview")}${warnings}${intake}<div class="empty">${esc(EMPTY_ISSUES)}<p class="muted">${esc(EMPTY_PAGES)}</p></div></div>`;
   const attention = needsYou(overview);
   const items = new Map(overview.issues.map((item) => [item.id, item]));
   const needs = new Map(attention.map((entry) => [entry.itemId, entry]));
   const open = overview.issues.filter(
     (item) => !needs.has(item.id) && !DONE_STATES.includes(item.state),
   );
-  const merge = open.filter((item) => item.state === "merge_queue");
+  const merge = overview.issues.filter((item) => item.state === "merge_queue");
   const queued = open.filter((item) => item.state === "queued");
   const flight = open.filter((item) => item.state !== "queued" && item.state !== "merge_queue");
   const merged = overview.issues
     .filter((item) => item.state === "merged" && !needs.has(item.id))
     .sort((left, right) => mergedAt(right).localeCompare(mergedAt(left)))
     .slice(0, 5);
+  const attentionIds = [...needs.keys()].filter((id) => items.get(id)?.state !== "merge_queue");
   const groups = [
-    ["attention", "Needs you", "awaiting_input", "need you", [...needs.keys()]],
+    ["attention", "Needs you", "awaiting_input", "need you", attentionIds],
     ["flight", "In flight", "running", "in flight", flight.map((item) => item.id)],
     ["merge", "Merge queue", "merge_queue", "waiting to merge", merge.map((item) => item.id)],
     ["queued", "Queued", "queued", "queued", queued.map((item) => item.id)],
@@ -374,7 +374,7 @@ function viewOverview(
     `<a class="overview-all" href="${routeHref({ view: "issues", id: null })}">All issues</a>`,
     `<div class="overview-tally">${summary}</div>`,
   );
-  return `<div class="overview-home">${heading}${warnings}
+  return `<div class="overview-home">${heading}<div class="mx-6">${warnings}</div>
     ${groups
       .map(
         ([id, name, state, , rows]) =>
@@ -382,7 +382,7 @@ function viewOverview(
       ${rows.map((key) => overviewRow(key, items.get(key), needs.get(key), key === selected, overview.generatedAt)).join("")}</section>`,
       )
       .join("")}
-    ${intake}${mergedTimesSection(overview.mergedTimes ?? undefined)}</div>`;
+    <div class="mx-6">${intake}${mergedTimesSection(overview.mergedTimes ?? undefined)}</div></div>`;
 }
 
 function overviewRow(

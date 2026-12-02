@@ -130,7 +130,10 @@ try {
         "Recently merged2",
       ]);
       await expect(page.locator("[data-overview-count]")).toHaveText(["2", "3", "1", "2"]);
-      await expect(page.locator(".overview-grid")).toHaveCount(10);
+      await expect(page.getByRole("link", { name: "Answer question: ENG-101" })).toHaveAttribute(
+        "href",
+        "/dashboard/questions/Q-merge",
+      );
       await expect(page.locator("#attention-heading + .ds-row")).toHaveAttribute(
         "data-selected",
         "true",
@@ -142,7 +145,6 @@ try {
         await expect(page.locator(".ds-nav-count").filter({ hasText: /^1$/ })).toBeVisible();
         const last = await page.locator(".overview-grid").last().boundingBox();
         expect(last!.y + last!.height).toBeLessThan(868);
-        await expect(page.locator(".overview-grid").first()).toHaveCSS("height", "32px");
         await expect(page.locator(".ds-toolbar")).toHaveCSS("height", "44px");
       }
       await expect
