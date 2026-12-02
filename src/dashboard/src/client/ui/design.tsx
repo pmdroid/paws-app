@@ -186,7 +186,6 @@ export function FilterChip(props: ComponentProps<"button">) {
 export function focusFilterOnSlash(input: HTMLInputElement) {
   const document = input.ownerDocument;
   const Element = document.defaultView?.Element;
-  if (!Element) return;
   const keydown = (event: KeyboardEvent) => {
     if (
       event.defaultPrevented ||
@@ -194,6 +193,7 @@ export function focusFilterOnSlash(input: HTMLInputElement) {
       event.metaKey ||
       event.ctrlKey ||
       event.altKey ||
+      !Element ||
       !(event.target instanceof Element) ||
       event.target.closest(
         'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]',
