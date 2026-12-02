@@ -779,18 +779,35 @@ export type IssueListItem = Pick<
   | "doing"
   | "activeMs"
   | "stateTimes"
->;
+> & { agent?: string; finishedAt?: string; pullNumber?: number };
 
 const LIST_STATE_MIN_MS = 60_000;
 
 export function issueListItem(item: StatusItem): IssueListItem {
-  const { id, title, state, project, blockers, queue, held, doing, activeMs, stateTimes } = item;
+  const {
+    id,
+    title,
+    state,
+    project,
+    blockers,
+    queue,
+    held,
+    doing,
+    activeMs,
+    stateTimes,
+    agent,
+    pr,
+  } = item;
+  const finishedAt = pr?.mergedAt ?? (stateTimes?.current === null ? stateTimes.until : undefined);
   return {
     id,
     title,
     state,
     project,
     blockers,
+    agent,
+    ...(finishedAt === undefined ? {} : { finishedAt }),
+    ...(pr ? { pullNumber: pr.number } : {}),
     ...(queue === undefined ? {} : { queue }),
     ...(held === undefined ? {} : { held }),
     ...(doing === undefined ? {} : { doing, ...(activeMs === undefined ? {} : { activeMs }) }),
@@ -1090,6 +1107,9 @@ function readListItem(input: unknown, path: string): IssueListItem {
     state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`),
     project: readItemProject(body.project, `${path}.project`),
     blockers: stringArray(body, "blockers", path),
+    ...(body.agent === undefined ? {} : { agent: text(body, "agent", path) }),
+    ...(body.finishedAt === undefined ? {} : { finishedAt: dateString(body, "finishedAt", path) }),
+    ...(body.pullNumber === undefined ? {} : { pullNumber: count(body, "pullNumber", path) }),
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
     ...optional("doing", readDoing),

@@ -52,10 +52,12 @@ try {
 
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues`);
     const picker = page.locator("select[data-issue-project-filter]");
-    await picker.waitFor();
+    await page.getByRole("button", { name: "+ Project", exact: true }).click();
     await picker.selectOption("linear-audit");
     const rows = await page.locator(".issue-row:visible").all();
-    const visible = await Promise.all(rows.map((row) => row.getAttribute("data-issue-id")));
+    const visible = (
+      await Promise.all(rows.map((row) => row.getAttribute("data-issue-id")))
+    ).sort();
     const overflow = Number(
       await page.evaluate(
         "document.documentElement.scrollWidth - document.documentElement.clientWidth",
@@ -65,7 +67,8 @@ try {
     await page.screenshot({ path: listShot, fullPage: true });
     const expected = snapshot.items
       .filter((item) => item.project?.id === "linear-audit")
-      .map((item) => item.id);
+      .map((item) => item.id)
+      .sort();
     observations.push({ width, visible, expected, overflow, errors, issueShot, listShot });
     if (JSON.stringify(visible) !== JSON.stringify(expected))
       throw new Error(`filter showed ${visible.join(",")}, expected ${expected.join(",")}`);

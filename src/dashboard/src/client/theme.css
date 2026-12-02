@@ -1634,6 +1634,10 @@ a.visual-review-frame:focus-visible {
   border: 1px solid var(--g4);
   background: var(--g0);
 }
+.ds-filter-field > svg {
+  flex: none;
+  color: var(--g6);
+}
 .ds-filter-field input {
   width: 10em;
   min-width: 0;
@@ -2056,5 +2060,126 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   }
   .issue-document {
     @apply px-4;
+  }
+}
+
+.issue-shell {
+  height: 100dvh;
+}
+.issue-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--g0);
+}
+.issue-list .ds-filters {
+  display: contents;
+}
+.issue-list .ds-filter-field {
+  margin-inline-start: auto;
+}
+.issue-chips {
+  display: flex;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.issue-chips .ds-chip {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.issue-picker {
+  inset: auto;
+  margin: var(--s-1) 0 0;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-inline;
+  padding: var(--s-2) var(--s-4);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: var(--g0);
+  color: var(--g9);
+  box-shadow: var(--pop-shadow);
+}
+.issue-picker .ds-setting {
+  grid-template-columns: auto minmax(0, 1fr);
+  border: 0;
+}
+.issue-grid {
+  min-width: 640px;
+}
+.issue-columns {
+  grid-template-columns: 16px 72px minmax(0, 1fr) minmax(72px, 140px) 72px minmax(96px, 270px) 48px;
+}
+.issue-row {
+  color: var(--g9);
+  font-size: var(--t-body);
+  scroll-margin-block-start: var(--control);
+}
+.issue-row > span,
+.issue-title a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.issue-title a {
+  display: block;
+}
+.issue-row a:hover,
+.issue-row a:focus-visible {
+  color: var(--accent-fg);
+  text-decoration: underline;
+}
+.issue-id,
+.issue-meta,
+.issue-age,
+.issue-more {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.issue-id {
+  font-family: var(--font-mono);
+}
+.issue-age,
+.issue-columns.ds-column-head > :last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.issue-detail {
+  color: var(--g8);
+  font-size: var(--t-meta);
+}
+.issue-detail.issue-wait {
+  color: var(--wait);
+}
+.issue-more {
+  grid-column: 3 / -1;
+  justify-self: start;
+}
+.issue-more:hover {
+  text-decoration: underline;
+}
+.issue-filter-empty {
+  padding: var(--s-5);
+}
+.issue-list [hidden] {
+  display: none;
+}
+
+@media (max-width: 1000px) {
+  .issue-list .ds-toolbar {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    padding-block: var(--s-2);
+  }
+  .issue-list .ds-filter-field input {
+    width: 7em;
+  }
+  .issue-columns {
+    grid-template-columns: 16px 64px minmax(136px, 1fr) minmax(64px, 108px) 60px minmax(
+        96px,
+        160px
+      ) 48px;
   }
 }

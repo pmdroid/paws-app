@@ -32,7 +32,12 @@ import {
 } from "./settings-pages";
 import { AppearanceControl, initializeAppearance } from "./appearance";
 import { CommandPalette, shortcutLabel } from "./command-palette";
-import { createShortcuts, ISSUE_SHORTCUTS, PAGE_SHORTCUTS } from "./shortcuts";
+import {
+  createShortcuts,
+  ISSUE_LIST_SHORTCUTS,
+  ISSUE_SHORTCUTS,
+  PAGE_SHORTCUTS,
+} from "./shortcuts";
 import { KeyboardFooter } from "./ui/design";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "./ui/sheet";
@@ -76,11 +81,14 @@ const KBD = "rounded border border-border px-1";
 function ShortcutsHelp({
   open,
   onOpenChange,
+  issues,
 }: {
   open: boolean;
   onOpenChange(next: boolean): void;
+  issues: boolean;
 }) {
   const rows = [
+    ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
     ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
     [shortcutLabel(), "Jump to…"],
     ["?", "Keyboard shortcuts"],
@@ -334,6 +342,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       navigating.current = true;
       setOpen(false);
     }, [pathname]);
+    const issueList = authenticated && route.view === "issues" && !route.id;
     return (
       <div className="flex min-h-dvh bg-background text-foreground">
         <a
@@ -363,7 +372,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             </div>
           </Sidebar>
         )}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : ""}`}>
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
               {authenticated && (
@@ -425,11 +434,13 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
           </header>
           <div
             className={
-              authenticated
-                ? issueDetail
-                  ? "issue-content flex w-full flex-1 flex-col"
-                  : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
-                : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+              issueList
+                ? "issue-scroll"
+                : authenticated
+                  ? issueDetail
+                    ? "issue-content flex w-full flex-1 flex-col"
+                    : "mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pb-4 pt-3 sm:px-6 sm:pb-6 lg:px-8"
+                  : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
             }
           >
             <ControllerRegions />
@@ -439,19 +450,21 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               <div id="page-chrome" />
               <KeyboardFooter
                 shortcuts={
-                  issueDetail
-                    ? ISSUE_SHORTCUTS
-                    : [
-                        ["g i", "Issues"],
-                        ["g q", "Questions"],
-                        ["g m", "Merge queue"],
-                        ["?", "Shortcuts"],
-                      ]
+                  issueList
+                    ? ISSUE_LIST_SHORTCUTS
+                    : issueDetail
+                      ? ISSUE_SHORTCUTS
+                      : [
+                          ["g i", "Issues"],
+                          ["g q", "Questions"],
+                          ["g m", "Merge queue"],
+                          ["?", "Shortcuts"],
+                        ]
                 }
               />
             </div>
           )}
-          {authenticated && <ShortcutsHelp open={help} onOpenChange={setHelp} />}
+          {authenticated && <ShortcutsHelp open={help} onOpenChange={setHelp} issues={issueList} />}
         </div>
       </div>
     );

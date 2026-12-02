@@ -10,6 +10,15 @@ export const PAGE_SHORTCUTS: { keys: string; label: string; route: Route }[] = [
   { keys: "g p", label: "Improvements", route: { view: "improvements", tab: "review", id: null } },
 ];
 
+export const ISSUE_LIST_SHORTCUTS = [
+  ["j k", "move"],
+  ["↵", "open"],
+  ["x", "select"],
+  ["/", "filter"],
+  ["g m", "merge queue"],
+  ["?", "all shortcuts"],
+] as const;
+
 const SEQUENCE_WINDOW_MS = 1000;
 
 export function shortcutFor(sequence: string): Route | "help" | null {
@@ -23,6 +32,35 @@ export function typing(target: EventTarget | null): boolean {
   return element.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName);
 }
 
+export function focusFilterOnSlash(input: HTMLInputElement | null) {
+  if (!input) return;
+  const document = input.ownerDocument;
+  const Element = document.defaultView?.Element;
+  const keydown = (event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.key !== "/" ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      !Element ||
+      !(event.target instanceof Element) ||
+      event.target.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]',
+      ) ||
+      document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
+      input.disabled ||
+      document.querySelector(".issue-picker:popover-open") ||
+      input.getClientRects().length === 0
+    )
+      return;
+    event.preventDefault();
+    input.focus();
+  };
+  document.addEventListener("keydown", keydown);
+  return () => document.removeEventListener("keydown", keydown);
+}
+
 export function createShortcuts({
   navigate,
   openHelp,
@@ -34,7 +72,14 @@ export function createShortcuts({
 }): { dispose(): void } {
   let pending = 0;
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey)
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.repeat ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    )
       return;
     if (typing(event.target) || document.querySelector('[role="dialog"], dialog[open]')) return;
     const waiting = pending > 0 && Date.now() - pending <= SEQUENCE_WINDOW_MS;

@@ -20,7 +20,8 @@ export const toolbar = (title: string, tabs: string, filters: string) =>
   markup(<design.Toolbar title={title} tabs={tabs && slot(tabs)} filters={slot(filters)} />);
 export const filterTab = (props: Parameters<typeof design.FilterTab>[0]) =>
   markup(<design.FilterTab {...props} />);
-export const filterChip = (label: string) => markup(<design.FilterChip>{label}</design.FilterChip>);
+export const filterChip = (label: string, props?: Parameters<typeof design.FilterChip>[0]) =>
+  markup(<design.FilterChip {...props}>{label}</design.FilterChip>);
 export const filterField = (props: Parameters<typeof design.FilterField>[0]) =>
   markup(<design.FilterField {...props} />);
 export const settingsSection = (label: string) =>
