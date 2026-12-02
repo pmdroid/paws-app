@@ -305,6 +305,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const { pathname } = useLocation();
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
+    const merging = shownSettingsPage(route) === "merging";
     const [authenticated, setAuthenticated] = useState(false);
     const [detail, setDetail] = useState<{ issueId: string | null; entityId: string } | null>(null);
     breadcrumb = (value) => setDetail(value);
