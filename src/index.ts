@@ -71,7 +71,8 @@ import {
   migrateAgentCredentials,
   readAgentCredentialSteps,
 } from "./credentials";
-import { ArtifactRejectedError, git, mirrorFiles } from "./acp";
+import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
+import { readMirrorRepositoryVm } from "./repository-vm";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -741,20 +742,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const commentFilter = pullCommentFilter(runtime, paths.home, resolveApp);
   const startupMirrors = githubMirrorsOn(loadSettings(paths.home));
   useActiveGitHubMirrors(startupMirrors);
-  useGitReader(
-    !startupMirrors
-      ? createGitHubGitReader({
-          locate: async (path) => {
-            const repository = await repositoryAtPath(store, paths.home, path);
-            if (!repository) return null;
-            const { owner, repo } = repository;
-            const binding = githubBinding(authProvider(runtime, repository, "read", resolveApp));
-            return binding ? { ...binding, owner, repo } : null;
-          },
-          blobs: githubBlobCache(store),
-        })
-      : null,
-  );
+  const githubGitReader = createGitHubGitReader({
+    locate: async (path) => {
+      const repository = await repositoryAtPath(store, paths.home, path);
+      if (!repository) return null;
+      const { owner, repo } = repository;
+      const binding = githubBinding(authProvider(runtime, repository, "read", resolveApp));
+      return binding ? { ...binding, owner, repo } : null;
+    },
+    blobs: githubBlobCache(store),
+  });
+  useGitReader(!startupMirrors ? githubGitReader : null);
   // Before this instance's runs can move to another one, store the profiles only its home has.
   await backfillRunProfiles(store, paths.home);
   const recoveryWake = { armed: false };
@@ -1901,6 +1899,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ? null
             : (await memberVmInstaBox.listSizes()).map((spec) => [spec.vcpus, spec.memMiB / 1024]),
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
+        readRepositoryVm: async (name: string) => {
+          const [owner, repo] = name.split("/");
+          return readMirrorRepositoryVm(
+            mirrorPath(paths.home, owner ?? "", repo ?? ""),
+            githubGitReader,
+          );
+        },
         highRiskFile: async (name: string) => {
           const [owner, repo] = name.split("/");
           if (!owner || !repo) return null;

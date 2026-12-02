@@ -127,6 +127,7 @@ export {
   trustedRootFilesAt,
   upstreamMainFile,
   trustedKnownMain,
+  trustedMainFile,
   validate,
   validateTree,
   visualReviewRequirements,

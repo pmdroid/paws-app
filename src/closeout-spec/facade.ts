@@ -344,6 +344,20 @@ export async function upstreamMainFile(
   return loadFileAt({ repo, git: localGitReader }, commit, path);
 }
 
+export async function trustedMainFile(
+  repo: string,
+  path: string,
+  remote?: GitReader,
+): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
+  const reader = remote ?? gitReader;
+  if (reader === mirrorReader && !statSync(repo, { throwIfNoEntry: false })?.isDirectory())
+    return { ok: false, message: `${repo} is not cloned` };
+  const input = { repo, git: reader };
+  const main = await confirmedOriginMain(input);
+  if (!main.ok) return main;
+  return filled(input, () => loadFileAt(input, main.commit, path));
+}
+
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {
   return treeFiles(root);
 }
