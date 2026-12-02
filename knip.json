@@ -8,7 +8,8 @@
     "test/**/*.test.ts",
     "test/local/*.ts",
     "test/proofs/*.ts",
-    ".agents/probes/*.ts"
+    ".agents/probes/*.ts",
+    ".rulecheck/rules/**/*.rule.ts"
   ],
   "project": ["src/**/*.{ts,tsx}!", "scripts/**/*.ts", "test/**/*.ts"],
   "ignore": ["test/fixtures/**"],

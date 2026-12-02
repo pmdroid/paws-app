@@ -39,6 +39,7 @@
         "@libsql/client": "0.18.0",
         "@octokit/graphql-schema": "15.26.1",
         "@playwright/test": "^1.64.0",
+        "@pmdroid/rulecheck": "0.2.0",
         "@tailwindcss/cli": "^4.3.3",
         "@types/bun": "^1.4.2",
         "@types/react": "^19.3.0",
@@ -521,6 +522,8 @@
     "@parcel/watcher-win32-x64": ["@parcel/watcher-win32-x64@2.5.1", "", { "os": "win32", "cpu": "x64" }, "sha512-9lHBdJITeNR++EvSQVUcaZoWupyHfXe1jZvGZ06O/5MflPcuPLtEphScIBL+AiCWBO46tDSHzWyD0uDmmZqsgA=="],
 
     "@playwright/test": ["@playwright/test@1.64.0", "", { "dependencies": { "playwright": "1.64.0" }, "bin": { "playwright": "cli.js" } }, "sha512-oTN9FNYuN6bqQMwiho6jJKLCG2/QOYCixGXuCjRmzOq23eODeukuY2XiAVoVpAECbuezMt1MHQjAiQxK8F+Y+g=="],
+
+    "@pmdroid/rulecheck": ["@pmdroid/rulecheck@0.2.0", "", {}, "sha512-az4rd3iBa22U+6SVP3boer6P6OujcxxUjJY/3WsJYjotUQVQ2dOVfXdmdIrGKNIBMmbh1YCts2/SGuctuwTRbg=="],
 
     "@protobufjs/aspromise": ["@protobufjs/aspromise@1.1.2", "", {}, "sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ=="],
 
