@@ -305,21 +305,21 @@ describeSharedPglite((store) => {
     );
     await record(previous.id, now - MIN);
     const alerts = (at = now) => readAlerts(db, at);
-    const stalled = async (at = now) =>
+    const runnerAlertDetail = async (at = now) =>
       (await alerts(at)).find(({ id }) => id === "running_without_runner")?.detail;
-    expect(await stalled(now - 1)).toBe("PAS-0");
-    expect(await stalled()).toBe("PAS-0, PAS-1 (no progress)");
+    expect(await runnerAlertDetail(now - 1)).toBe("PAS-0");
+    expect(await runnerAlertDetail()).toBe("PAS-0, PAS-1 (no progress)");
     expect((await alerts()).find(({ id }) => id === "running_over_capacity")).toMatchObject({
       severity: "warning",
       detail: "11 items are running across 10 active runner slots.",
     });
     await record(run.id, now);
     await record(run.id, now - 21 * MIN, 2);
-    expect(await stalled()).toBe("PAS-0");
+    expect(await runnerAlertDetail()).toBe("PAS-0");
     await applyWorkItemEvent(db, "PAS-0", "turn_ended", { now });
     expect((await alerts()).filter(({ id }) => id.startsWith("running_"))).toEqual([]);
-    expect(await stalled(now + 20 * MIN)).toContain("PAS-1 (no progress)");
+    expect(await runnerAlertDetail(now + 20 * MIN)).toContain("PAS-1 (no progress)");
     await applyWorkItemEvent(db, "PAS-1", "turn_ended", { now: now + 20 * MIN });
-    expect(await stalled(now + 20 * MIN)).not.toContain("PAS-1 (no progress)");
+    expect(await runnerAlertDetail(now + 20 * MIN)).not.toContain("PAS-1 (no progress)");
   });
 });
