@@ -40,7 +40,6 @@ import {
   latestCandidatePathsSteps,
   requeueOrphanedWorkSteps,
   runnerCapacityWait,
-  listOverlapHoldAgesSteps,
   saveItemHoldsSteps,
   listStartupPausesSteps,
   saveQueuePositionsSteps,
@@ -150,14 +149,10 @@ function holdLine(hold: ItemHold): string {
     : HOLD_LINES[hold.reason];
 }
 
-type Overlap = { blocker: string; files: string[]; start?: true };
+type Overlap = { blocker: Item; files: string[]; start?: true };
 
 /**
- * Holds work that would conflict again in the merge queue. A queued item whose latest candidate
- * changes a hot file, one that caused enough merge-queue conflicts within the rule's days, waits while a
- * running or merge-queue item in the same repository changes that file too, until that one
- * merges. An item without a candidate is never held: Paws cannot know its files. An item that
- * depends on the candidate, directly or through other issues, never holds it: it cannot merge
+ * An item that depends on the candidate, directly or through other issues, never holds it: it cannot merge
  * before the candidate does, so both would wait forever. For the same reason a candidate that
  * keeps its merge-queue place, such as one sent back for a conflict, is held only by an item
  * ahead of it in that queue: anything behind it, or not queued yet, merges after it.
@@ -166,9 +161,10 @@ function* overlapGate(
   q: Q,
   now: number,
   waiters: readonly Item[],
+  admissions: ReadonlySet<string>,
   conflictProne: ConflictProneRule,
   parallelFiles: SchedulerOptions["parallelFiles"],
-  waiterReason: (waiter: Item, occupants: readonly Item[]) => Steps<string | null>,
+  waiterReason: (waiter: Item) => Steps<string | null>,
   skipped: (item: Item, waiter: Item, reason: string) => void,
 ) {
   const hot = new Map<string, Set<string>>();
@@ -188,13 +184,15 @@ function* overlapGate(
       entry.readyAt,
     ]),
   );
-  const ages = hot.size ? yield* listOverlapHoldAgesSteps(q) : new Map<string, number>();
-  const waitedLonger = (other: Item, item: Item): boolean => {
-    const theirs = ages.get(other.id);
-    if (theirs === undefined) return false;
-    const mine = ages.get(item.id) ?? Infinity;
-    return theirs < mine || (theirs === mine && other.id < item.id);
-  };
+  const stages: Partial<Record<Item["state"], number>> = { merge_queue: 0, verifying: 1 };
+  const stage = (item: Item) =>
+    stages[item.state] ?? (holdsExecution(item) || admissions.has(item.id) ? 2 : 3);
+  const compare = (a: Item, b: Item) =>
+    stage(a) - stage(b) ||
+    Number(a.pullOpenedAt == null) - Number(b.pullOpenedAt == null) ||
+    (a.pullOpenedAt ?? a.createdAt) - (b.pullOpenedAt ?? b.createdAt) ||
+    a.id.localeCompare(b.id);
+  const ordered = [...waiters].sort(compare);
   /** Whether `other` merges before `item` in the serial lane, by the order the queue uses. */
   const mergesFirst = (other: Item, item: Item): boolean => {
     const mine = places.get(item.id);
@@ -217,33 +215,36 @@ function* overlapGate(
   return function* (item: Item, occupants: readonly Item[]): Steps<Overlap | null> {
     if (!item.owner || !item.repo) return null;
     const key = repositoryKey(item.owner, item.repo);
-    const files = hot.get(key);
-    const mine = files ? (paths.get(item.id) ?? []).filter((path) => files.has(path)) : [];
+    const hotPaths = hot.get(key);
+    const mine = hotPaths ? (paths.get(item.id) ?? []).filter((path) => hotPaths.has(path)) : [];
     if (!mine.length) return null;
     const waiting = dependents(item.issueId);
     const sharedWith = (other: Item): string[] => {
-      if (other.id === item.id || !other.owner || !other.repo) return [];
+      if (compare(other, item) >= 0 || !other.owner || !other.repo) return [];
       if (waiting.has(other.issueId) || !mergesFirst(other, item)) return [];
       if (repositoryKey(other.owner, other.repo) !== key) return [];
       const theirs = new Set(paths.get(other.id) ?? []);
       return mine.filter((path) => theirs.has(path));
     };
+    const hold = (other: Item, files: string[], start?: true): Overlap | null => {
+      if (compare(other, item) < 0) return { blocker: other, files, start };
+      journal(`overlap hold cycle broken: ${item.id} -> ${other.id}`);
+      return null;
+    };
     for (const other of occupants) {
       const shared = sharedWith(other);
-      if (shared.length) return { blocker: other.identifier ?? other.id, files: shared };
+      if (shared.length) return hold(other, shared);
     }
-    const older = waiters
-      .filter((other) => waitedLonger(other, item))
-      .sort((a, b) => (waitedLonger(a, b) ? -1 : 1));
-    for (const other of older) {
+    for (const other of ordered) {
+      if (compare(other, item) >= 0) break;
       const shared = sharedWith(other);
       if (!shared.length) continue;
-      const reason = yield* waiterReason(other, occupants);
+      const reason = yield* waiterReason(other);
       if (reason) {
         skipped(item, other, reason);
         continue;
       }
-      return { blocker: other.identifier ?? other.id, files: shared, start: true as const };
+      return hold(other, shared, true);
     }
     return null;
   };
@@ -914,22 +915,19 @@ async function admit(
     const admitted: string[] = [];
     const outcomes = new Map<string, string>();
     let memo = { key: "", reasons: new Map<string, string | null>() };
-    function* waiterReason(waiter: Item, occupants: readonly Item[]): Steps<string | null> {
+    function* waiterReason(waiter: Item): Steps<string | null> {
       if (admitted.includes(waiter.id)) return null;
       const outcome = outcomes.get(waiter.id);
       if (outcome) return outcome;
-      const key = `${occupants.length}:${admitted.length}:${outcomes.size}:${[
+      const key = `${admitted.length}:${outcomes.size}:${[
         ...(slots?.open.values() ?? []),
       ]}:${[...pinnedQueue]}`;
       if (memo.key !== key) memo = { key, reasons: new Map() };
       if (memo.reasons.has(waiter.id)) return memo.reasons.get(waiter.id)!;
-      let reason: string | null = (yield* overlapping(waiter, occupants)) ? "overlap" : null;
-      if (!reason) {
-        const vm = yield* liveVmFor(waiter.id);
-        const open = vm ? !("wait" in vm) : (yield* openRunner(waiter.id)) !== null;
-        const pin = !open && !vm && (yield* verdictsFor(waiter.id))?.pinnedRunnerId;
-        reason = open ? null : pin ? "pin" : "slot";
-      }
+      const vm = yield* liveVmFor(waiter.id);
+      const open = vm ? !("wait" in vm) : (yield* openRunner(waiter.id)) !== null;
+      const pin = !open && !vm && (yield* verdictsFor(waiter.id))?.pinnedRunnerId;
+      const reason = open ? null : pin ? "pin" : "slot";
       memo.reasons.set(waiter.id, reason);
       return reason;
     }
@@ -941,6 +939,7 @@ async function admit(
             q,
             now,
             waiters,
+            new Set(held.map((entry) => entry.itemId)),
             options.conflictProne,
             options.parallelFiles,
             waiterReason,
@@ -1171,7 +1170,8 @@ async function admit(
       ...[...overlaps].map(([itemId, overlap]): ItemHold => ({
         itemId,
         reason: "overlap",
-        blockers: [overlap.blocker],
+        blockers: [overlap.blocker.identifier ?? overlap.blocker.id],
+        overlapBlockerId: overlap.blocker.id,
         files: overlap.files,
         ...(overlap.start ? { start: overlap.start } : {}),
       })),

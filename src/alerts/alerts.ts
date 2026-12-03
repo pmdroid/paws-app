@@ -15,6 +15,7 @@ import {
   orphanedBlockerFactsSteps,
   listStartupPausesSteps,
   pinnedRunnerBacklogsSteps,
+  stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
   questionAlertFactsSteps,
   runningAlertFactsSteps,
@@ -749,6 +750,8 @@ export async function readAlerts(
   const orphans = await db.run((q) => orphanedBlockerFactsSteps(q));
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
+  const stuckBefore = now - 120 * MINUTE_MS;
+  const stuck = await db.run((q) => stuckOverlapHoldersSteps(q, stuckBefore));
   const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
@@ -800,6 +803,15 @@ export async function readAlerts(
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),
     ...runnerPinnedBacklog(pinned, now),
+    ...stuck
+      .filter(({ since }) => since < stuckBefore)
+      .map(({ id, name, since }): Alert => ({
+        id: `overlap_hold_stuck:${id}`,
+        severity: "warning",
+        title: `${name} is holding work that changes the same files`,
+        detail: `The overlap hold has had no blocker progress for ${duration(now - since)}.`,
+        since,
+      })),
     ...runnerDiskAlerts(disks),
     ...startupPauses(paused),
     ...closeoutAlerts(closeout),

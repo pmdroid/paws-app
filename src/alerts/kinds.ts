@@ -10,6 +10,7 @@ export const ALERT_KINDS = [
   { id: "issue_vm_oversize", label: "A repository requests an issue VM larger than available" },
   { id: "merge_stalled", label: "Merge queue is stalled" },
   { id: "orphaned_blocker", label: "A blocker has no active Paws item" },
+  { id: "overlap_hold_stuck", label: "File overlap blocker has stalled" },
   { id: "paws_overloaded", label: "Paws is overloaded" },
   { id: "question_burst", label: "Several open questions have the same reason" },
   { id: "question_infra", label: "An open question reports an infrastructure fault" },

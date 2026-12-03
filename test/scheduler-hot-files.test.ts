@@ -102,9 +102,9 @@ test("two items that change a hot file do not run together; the second starts af
     expect(await listItemHolds(db)).toEqual([
       { itemId: "second", reason: "overlap", blockers: ["first"], files: [PROVIDER] },
     ]);
-    expect(log).toContain("item second held: waiting for first to merge (both change provider.ts)");
+    expect(log).toContain("item second held: waiting for first to start (both change provider.ts)");
 
-    await setState(db, "first", "running");
+    await setState(db, "first", "verifying");
     expect(await workspaceDispatch(db, { now: NOW + 1 })).toEqual([]);
     await setState(db, "first", "merge_queue");
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual([]);
@@ -452,7 +452,7 @@ test("held items that change the same hot file start oldest first", async () => 
     await setState(db, "holder", "running");
     await item(db, "a", [PROVIDER], 3);
     expect(await workspaceDispatch(db, { now: NOW })).toEqual([]);
-    await item(db, "b", [PROVIDER], 1);
+    await item(db, "b", [PROVIDER], 4);
     await item(db, "c", [PROVIDER], 4);
     expect(await workspaceDispatch(db, { now: NOW + 1 })).toEqual([]);
     expect(await listOverlapHoldAges(db)).toEqual(
@@ -505,7 +505,7 @@ test("an item keeps its hold age across a restart from failed and a conflict res
     await item(db, "second", [PROVIDER]);
     await setState(db, "second", "running");
     await setState(db, "a", "queued");
-    await item(db, "c", [PROVIDER], 1);
+    await item(db, "c", [PROVIDER], 4);
     expect(await workspaceDispatch(db, { now: NOW + 4 })).toEqual([]);
     expect((await listOverlapHoldAges(db)).get("a")).toBe(NOW);
     await setState(db, "second", "merged");
