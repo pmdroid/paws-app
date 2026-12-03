@@ -711,7 +711,7 @@ def admitted_release(manifest, fingerprint, reinstall=False):
 
 def active_executions():
     """The agent and check units still running, as systemctl lists them; raises when systemctl cannot say."""
-    return release.command(["/usr/bin/systemctl", "list-units", "--all", "--state=active,activating,deactivating", "--no-legend", "--no-pager", "--plain", "paws-agent@*.service", "paws-check@*.service", "paws-check-witness@*.service"]).strip()
+    return release.command(["/usr/bin/systemctl", "list-units", "--all", "--state=active,activating,deactivating", "--no-legend", "--no-pager", "--plain", "paws-agent@*.service", "paws-agent-sweep@*.service", "paws-check@*.service", "paws-check-witness@*.service"]).strip()
 
 
 def refuse_active_executions():
