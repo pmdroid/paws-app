@@ -396,7 +396,9 @@ async function patchId(
  * Squash-merge the pull request only if main is still the `base` the facts were read against, CI and
  * review threads for `head` are still ready, and GitHub still carries `head`. GitHub's expected-head guard covers the pull request head only, so
  * main is fetched again first: a newer main is reported as `sha_moved` and the lane reads again.
- * GitHub refusing a moved head with 409 is `sha_moved` too. Neither is retried here.
+ * GitHub refusing a moved head with 409 is `sha_moved` too. Neither is retried here. A pull request
+ * GitHub reports as conflicting is not sent, and GitHub refusing it for a conflict is `conflict`. A
+ * refusal because the base branch was modified is sent again after 30 s, up to three times.
  */
 export async function squashPull(
   input: SerialMergeInput,
@@ -445,7 +447,29 @@ export async function squashPull(
   };
   const stopped = await ready();
   if (stopped) return stopped;
-  const sent = await squash(input, token, expectedHead, summary, ready);
+  const pull = await readPullMergeable({
+    ...pullCredentials(input),
+    ...(input.sleep ? { sleep: input.sleep } : {}),
+  });
+  const conflict = (message: string): SerialMergeResult => ({
+    merged: false,
+    outcome: "conflict",
+    branch,
+    base: expected.base,
+    head: expectedHead,
+    message,
+  });
+  if (pull?.merges === "conflict" && pull.head === expectedHead)
+    return conflict("GitHub reports the pull request conflicts");
+  let attempt = await squash(input, token, expectedHead, summary, ready);
+  for (let retry = 0; baseModified(attempt); retry++) {
+    if (retry === BASE_MODIFIED_RETRIES) return conflict("GitHub kept refusing: main moved");
+    await (input.sleep ?? pause)(BASE_MODIFIED_RETRY_MS);
+    const again = await ready();
+    if (again) return again;
+    attempt = await squash(input, token, expectedHead, summary, ready);
+  }
+  const sent = attempt;
   const failed = sent instanceof SquashServerError || (sent !== null && "stopped" in sent);
   if (failed && (await pullUnmerged(input, token))) {
     if ("stopped" in sent) return sent.stopped;
@@ -476,7 +500,10 @@ export async function squashPull(
       message: "pull request head changed before merge",
     };
   if (merged.status !== 200 || !isRecord(merged.body) || merged.body.merged !== true) {
-    if (merged.status !== 401 && merged.status !== 403) {
+    const reason = denialReason(merged.body);
+    if (merged.status === 405 && /merge conflict/i.test(reason ?? ""))
+      return conflict(`GitHub refused the merge: ${reason}`);
+    if (merged.status !== 401 && merged.status !== 403 && pull?.behind === true) {
       const base = await behindMain(input, token, gitExec, url);
       if (base !== null)
         return {
@@ -488,7 +515,6 @@ export async function squashPull(
           message: "GitHub refused the merge: the branch is behind main",
         };
     }
-    const reason = denialReason(merged.body);
     return {
       merged: false,
       outcome: "merge_denied",
@@ -511,19 +537,26 @@ export async function squashPull(
   };
 }
 
-async function behindMain(
-  input: SerialMergeInput,
-  token: string,
-  gitExec: GitExec,
-  url: string,
-): Promise<string | null> {
+const BASE_MODIFIED_RETRIES = 3;
+const BASE_MODIFIED_RETRY_MS = 30_000;
+
+function baseModified(sent: Awaited<ReturnType<typeof squash>>): boolean {
+  return (
+    sent !== null &&
+    !(sent instanceof SquashServerError) &&
+    !("stopped" in sent) &&
+    sent.status === 405 &&
+    /base branch was modified/i.test(denialReason(sent.body) ?? "")
+  );
+}
+
+function pullCredentials(input: SerialMergeInput) {
   const { client, owner, repo, prNumber, tokenProvider } = input;
-  const pull = await readPullMergeable({
+  return {
     client,
     owner,
     repo,
     prNumber,
-    reads: 1,
     ...(tokenProvider
       ? { tokenProvider }
       : {
@@ -531,8 +564,15 @@ async function behindMain(
           installationId: input.installationId,
           privateKeyPem: input.privateKeyPem,
         }),
-  });
-  if (pull?.behind !== true) return null;
+  };
+}
+
+async function behindMain(
+  input: SerialMergeInput,
+  token: string,
+  gitExec: GitExec,
+  url: string,
+): Promise<string | null> {
   try {
     await fetchMain(input.worktree, url, token, gitExec, input.sleep);
     const contains = await git(
