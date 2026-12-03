@@ -91,6 +91,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
               }),
             ],
           ] as const) {
+            if (name === "result.json" && command.runId === "run-a") continue;
             writeFileSync(join(directory, name), body);
             chmodSync(join(directory, name), 0o640);
           }
