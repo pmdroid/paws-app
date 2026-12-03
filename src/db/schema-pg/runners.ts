@@ -629,6 +629,7 @@ export const runnerCommand = pgTable(
   (table) => [
     unique().on(table.id),
     index("runner_command_pending").on(table.runnerId, table.acknowledgedAt, table.ordinal),
+    index("runner_command_run_kind").on(table.runId, table.generation, table.kind),
     check(
       "runner_command_check_1",
       sql`kind IN ('run','review','check','task','cancel','handover','checkpoint','probe','login_check','login','upgrade','storage.report','storage.cleanup')`,

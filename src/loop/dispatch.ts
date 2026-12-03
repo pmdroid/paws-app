@@ -27,17 +27,20 @@ import {
   setEvidenceAssetUrlSteps,
   listOutboxSteps,
   sessionAwaitsFinishSteps,
+  sessionDelegatorDetailSteps,
   type Db,
   type Q,
   type Steps,
 } from "../db";
 import { createHash } from "node:crypto";
+import { isLinearSessionDetail, type LinearSessionDetail } from "../config";
 import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
 import { getQuestionSteps, visualReviewBody } from "../questions";
 import { slackTaskUpdateSteps, type SlackTaskUpdateKind } from "../slack";
 import {
   AFTER_PULL_REQUEST_RESPONSE,
   AFTER_PULL_REQUEST_THOUGHT,
+  activityPosts,
   canReportProgressSteps,
 } from "./activity-policy";
 import { planFiledResponse } from "./plan-proposal";
@@ -61,6 +64,7 @@ export async function deliverLinearOutbox(
   context?: OutboxDeliveryContext,
   store?: Db,
   uploads?: EvidenceUploads,
+  workspaceDetail?: () => LinearSessionDetail,
 ): Promise<void> {
   context?.signal.throwIfAborted();
   const fence = context?.isCurrentSteps;
@@ -158,6 +162,11 @@ export async function deliverLinearOutbox(
       ))
     )
       return;
+    if (store && workspaceDetail) {
+      const chosen = await store.run((q) => sessionDelegatorDetailSteps(q, orderingKey ?? ""));
+      const level = isLinearSessionDetail(chosen) ? chosen : workspaceDetail();
+      if (!activityPosts(level, String(payload.kind), message.idempotencyKey)) return;
+    }
     const held =
       store &&
       payload.kind === "response" &&

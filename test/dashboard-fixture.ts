@@ -1,3 +1,4 @@
+import { createCostsHandler } from "../src/costs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -164,6 +165,7 @@ export async function startDashboardFixture(
     hostname: "127.0.0.1",
     db,
     workspaceAccess: access,
+    costs: createCostsHandler(db, () => clock),
     evidenceDir,
     dashboardNow: () => new Date(clock),
     doctor: async () => [

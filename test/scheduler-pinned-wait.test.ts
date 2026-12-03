@@ -110,10 +110,12 @@ test("a freed slot on the pinned runner goes to the item waiting on it, not to a
   }
 });
 
-test("a queued item ranked ahead of the waiting item takes the freed slot", async () => {
+test("a started queued item ranked ahead of the waiting item takes the freed slot", async () => {
   const { db, close, runAt, free } = await fixture();
   try {
     await db.run((q) => saveSchedulingContextSteps(q, { itemId: "Y", priority: 1 }));
+    const yRun = (await insertRun(db, { itemId: "Y", now: 2, status: "ended" })).id;
+    await exec(db, sql`UPDATE work_item SET current_run_id=${yRun} WHERE id='Y'`);
     await db.run((q) => saveSchedulingContextSteps(q, { itemId: "X", priority: 4 }));
     await free(NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["Y"]);
@@ -178,10 +180,12 @@ test("with another runner free, the waiting item's slot stays off limits to the 
   }
 });
 
-test("a waiting item ranked behind a queued item that took the last slot reserves nothing", async () => {
+test("a waiting item ranked behind a started queued item that took the last slot reserves nothing", async () => {
   const { db, close, runAt, free } = await fixture();
   try {
     await db.run((q) => saveSchedulingContextSteps(q, { itemId: "Y", priority: 1 }));
+    const yRun = (await insertRun(db, { itemId: "Y", now: 2, status: "ended" })).id;
+    await exec(db, sql`UPDATE work_item SET current_run_id=${yRun} WHERE id='Y'`);
     await db.run((q) => saveSchedulingContextSteps(q, { itemId: "X", priority: 4 }));
     await free(NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["Y"]);

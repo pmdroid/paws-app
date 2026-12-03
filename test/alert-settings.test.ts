@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { ALERT_KINDS } from "../src/alerts";
 import { ALERT_SETTINGS_PATH, handleAlertSettingsRequest } from "../src/settings";
+import { SlackApiError, type SlackCall } from "../src/slack";
 import { tempStore } from "./pglite";
 
 let store: Awaited<ReturnType<typeof tempStore>>;
@@ -89,4 +90,57 @@ test("alert settings reject unknown muted kinds and enabled Slack without a chan
   );
   expect(await (await request()).json()).toEqual({ ...defaults, kinds: ALERT_KINDS });
   expect(audits).toEqual([]);
+});
+
+test("Slack channels paginate and the test post returns Slack's error code", async () => {
+  await request(changed);
+  const channel = { id: "C123", name: "ops", is_member: true };
+  const cursors: unknown[] = [];
+  const call: SlackCall = async (method, body) => {
+    if (method === "conversations.list") {
+      expect(body).toMatchObject({
+        types: "public_channel,private_channel",
+        exclude_archived: true,
+      });
+      cursors.push(body.cursor);
+      return {
+        channels: [body.cursor ? { id: "C456", name: "private" } : channel],
+        response_metadata: { next_cursor: body.cursor ? "" : "next" },
+      };
+    }
+    expect(method).toBe("chat.postMessage");
+    expect(body).toMatchObject({
+      channel: channel.id,
+      text: "*Test* · Paws alerts reach this channel",
+    });
+    expect(body.thread_ts).toBeUndefined();
+    throw new SlackApiError(method, "not_in_channel");
+  };
+  const channelsPath = `${ALERT_SETTINGS_PATH}/slack-channels`;
+  const testPath = `${ALERT_SETTINGS_PATH}/test`;
+  const route = (path: string, method: string, role = "admin", csrf = "csrf") =>
+    handleAlertSettingsRequest(
+      new Request(`http://127.0.0.1:8787${path}`, { method, headers: { "x-paws-csrf": csrf } }),
+      {
+        store: store.db,
+        role,
+        csrfToken: "csrf",
+        slackCall: async () => call,
+        audit: async () => {},
+      },
+    );
+
+  expect((await route(channelsPath, "GET", "member"))?.status).toBe(403);
+  expect((await route(testPath, "POST", "admin", ""))?.status).toBe(403);
+  expect(await (await route(channelsPath, "GET"))?.json()).toEqual({
+    channels: [
+      { id: channel.id, name: channel.name, isMember: true },
+      { id: "C456", name: "private", isMember: false },
+    ],
+  });
+  expect(cursors).toEqual([undefined, "next"]);
+  expect(await (await route(testPath, "POST"))?.json()).toEqual({
+    ok: false,
+    error: "not_in_channel",
+  });
 });

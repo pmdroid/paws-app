@@ -51,6 +51,12 @@ export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./i
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export { parseSplitSettings, splitSettings, writeSplitSettings } from "./splits";
 export type { SplitSettings } from "./splits";
+export {
+  isLinearSessionDetail,
+  linearSessionDetail,
+  writeLinearSessionDetail,
+} from "./linear-session";
+export type { LinearSessionDetail } from "./linear-session";
 export { ensureLayout, pawsPaths } from "./paths";
 export { parseRepositoryList } from "./repositories";
 export type { PawsPaths } from "./paths";
@@ -81,6 +87,7 @@ export {
   readAgentSettings,
   resolveAgentProfiles,
   repositoryAgentProfileSchema,
+  profileSchema,
   writeAgentSettings,
 } from "./agents";
 export type { AgentLabelProblem, AgentProfile, AgentProfiles, AgentSettings } from "./agents";

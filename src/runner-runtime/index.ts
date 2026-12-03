@@ -2100,7 +2100,7 @@ export async function openRunnerRuntime(options: {
     retire(entry);
     await deliverResult(entry.execution);
   }
-  async function step() {
+  async function step(admit: boolean) {
     await pulse().catch(journalRejection("runner-runtime.step.pulse", report, null));
     if (closed) return;
     for (const pending of journal.pendingResults()) {
@@ -2198,7 +2198,7 @@ export async function openRunnerRuntime(options: {
         if (!entry.task) prepare(entry);
       }
     }
-    if (!unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
+    if (admit && !unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
       for (const command of commands) {
         if (command.type !== "run" && command.type !== "review" && command.type !== "task")
           continue;
@@ -2436,9 +2436,9 @@ export async function openRunnerRuntime(options: {
           .map((cleanup) => ({ ...cleanup, degraded: cleanup.failures > 0 })),
       };
     },
-    tick() {
+    tick(admit = true) {
       if (closed) return Promise.reject(new Error("Runner runtime is closed"));
-      ticking ??= step().finally(() => {
+      ticking ??= step(admit).finally(() => {
         ticking = undefined;
       });
       return ticking;

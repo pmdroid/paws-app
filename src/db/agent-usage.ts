@@ -1,5 +1,6 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { ulid } from "../core";
+import { costConditions, costGrouping, costSum, type CostQuery } from "./cost-query";
 import type { Q, Steps } from "./db";
 
 const COUNTERS = ["input", "output", "thought", "cachedRead", "cachedWrite", "total"] as const;
@@ -126,5 +127,53 @@ export function* recordAgentUsageSteps(q: Q, turn: AgentTurnUsage): Steps<void> 
         observedAt: turn.observedAt,
       })
       .onConflictDoNothing(),
+  );
+}
+
+export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
+  const { agentUsage: u, runnerExecutionUsage: execution, runner } = q.t;
+  const dimensions = {
+    day: sql`to_char(to_timestamp(${u.observedAt} / 1000.0) at time zone 'UTC', 'YYYY-MM-DD')`,
+    member: u.ownerUserId,
+    project: u.linearProjectId,
+    repository: u.repository,
+    account: u.accountId,
+    agent: u.agent,
+    model: u.model,
+    runner: runner.id,
+    item: u.itemId,
+    kind: sql`'agent'::text`,
+  };
+  const grouping = costGrouping(dimensions[query.group], u.currency);
+  return yield* q.all(
+    q.orm
+      .select({
+        ...grouping.selection,
+        currency: u.currency,
+        micros: costSum(u.costMicros),
+        inputTokens: costSum(u.inputTokens),
+        outputTokens: costSum(u.outputTokens),
+        thoughtTokens: costSum(u.thoughtTokens),
+        cachedReadTokens: costSum(u.cachedReadTokens),
+        cachedWriteTokens: costSum(u.cachedWriteTokens),
+        totalTokens: costSum(u.totalTokens),
+        turns: sql`count(*)`.mapWith(Number),
+        unreported: sql`count(*) filter (where not ${u.reported})`.mapWith(Number),
+      })
+      .from(u)
+      .leftJoin(execution, eq(execution.commandId, u.commandId))
+      .leftJoin(
+        runner,
+        and(eq(runner.id, execution.runnerId), eq(runner.workspaceId, u.workspaceId)),
+      )
+      .where(
+        and(
+          eq(u.workspaceId, query.workspaceId),
+          gte(u.observedAt, Date.parse(query.from)),
+          lt(u.observedAt, Date.parse(query.to) + 86_400_000),
+          ...costConditions(query, dimensions),
+        ),
+      )
+      .groupBy(grouping.sets),
   );
 }

@@ -15,7 +15,7 @@ import { repositoryProfileSteps } from "../src/runner-models";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
-import { offerFixtureModels, seed } from "./pglite-fixtures";
+import { offerFixtureModels, seed, signInFixtureRunner } from "./pglite-fixtures";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
 
 const MODEL = "gpt-6.2-sol";
@@ -230,4 +230,44 @@ test("repository profiles need a signed-in runner with the model and effort prob
   });
   expect(await select("implementer")).toEqual(profile);
   expect(await select("reviewer", { ...profile, model: "sol" })).toEqual(profile);
+});
+
+test("an OpenRouter OpenCode model places only on an API-key account, without a probe listing it", async () => {
+  const { db, pair, queue } = await fixture();
+  const runnerId = await pair("runner", 2, null);
+  await signInFixtureRunner(db, runnerId, "opencode");
+  await offerFixtureModels(db, runnerId, "opencode", ["opencode-go/deepseek-v4-pro"]);
+  await queue("item");
+  const model = "openrouter/qwen/qwen3-coder";
+  const input = { ...request, profile: { agent: "opencode" as const, model } };
+  let apiKey = false;
+  const placement = createRunnerPlacement({
+    store: db,
+    now: () => NOW,
+    *apiKeySteps() {
+      yield* [];
+      return apiKey;
+    },
+  });
+  const rejected: string[] = [];
+  const onRejected = ({ detail }: { detail: string }) => void rejected.push(detail);
+  expect(await placement.candidates({ ...input, onRejected })).toEqual([]);
+  expect(rejected).toContain("OpenRouter models need an API-key account");
+  const profile = { agent: "opencode" as const, model };
+  const select = (allowedModels?: string[]) =>
+    db.run((q) =>
+      repositoryProfileSteps(q, placement, "item", "implementer", profile, undefined, {
+        allowedAgents: null,
+        allowedModels: allowedModels ? { opencode: allowedModels } : null,
+        maxEffort: null,
+        reviewer: null,
+      }),
+    );
+  expect(await select()).toBe("no usable agent account for the model");
+  apiKey = true;
+  expect((await placement.candidates(input)).map((runner) => runner.id)).toEqual([runnerId]);
+  expect(await select()).toEqual(profile);
+  expect(await select([model])).toEqual(profile);
+  expect(await select(["openrouter/other/model"])).toBe("not allowed for this repository");
+  expect(await createRunnerPlacement({ store: db, now: () => NOW }).candidates(input)).toEqual([]);
 });

@@ -6,7 +6,7 @@ import {
 } from "../db";
 
 export const DEFAULT_MONTHLY_LIMIT_USD = 50;
-export const PRICED_ISSUE_VM_PROVIDERS = ["boat", "instabox"] as const;
+export const PRICED_ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "instabox"] as const;
 export type PricedIssueVmProvider = (typeof PRICED_ISSUE_VM_PROVIDERS)[number];
 
 const HOUR = 3_600_000;
@@ -15,7 +15,7 @@ const MICRO = 1_000_000;
 export type IssueVmSpendLimit = {
   monthlyLimitUsd: number;
   prices: Record<PricedIssueVmProvider, number | null>;
-  snapshots: Record<PricedIssueVmProvider, string | null>;
+  snapshots: Record<Exclude<PricedIssueVmProvider, "exe-dev">, string | null>;
 };
 
 export type IssueVmSpend = IssueVmSpendLimit & { month: string; spentUsd: number };
@@ -40,7 +40,11 @@ export function* issueVmSpendLimitSteps(q: Q, workspaceId: string) {
   const row = yield* issueVmSpendSettingsSteps(q, workspaceId);
   return {
     monthlyLimitUsd: row?.monthlyLimitUsd ?? DEFAULT_MONTHLY_LIMIT_USD,
-    prices: { boat: row?.boatHourlyUsd ?? null, instabox: row?.instaboxHourlyUsd ?? null },
+    prices: {
+      "exe-dev": row?.exeDevHourlyUsd ?? null,
+      boat: row?.boatHourlyUsd ?? null,
+      instabox: row?.instaboxHourlyUsd ?? null,
+    },
     snapshots: { boat: row?.boatSnapshot ?? null, instabox: row?.instaboxSnapshot ?? null },
   } satisfies IssueVmSpendLimit;
 }

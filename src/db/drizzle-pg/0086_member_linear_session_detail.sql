@@ -1,0 +1,2 @@
+ALTER TABLE "workspace_member" ADD COLUMN "linear_session_detail" text;--> statement-breakpoint
+ALTER TABLE "workspace_member" ADD CONSTRAINT "workspace_member_check_5" CHECK (linear_session_detail IN ('quiet','standard','detailed'));

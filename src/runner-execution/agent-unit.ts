@@ -19,14 +19,15 @@ export const RUNNER_AGENT_ENV_ROOT = "/run/paws-runner/agent";
 
 export type RunnerSystemctl = (
   args: readonly string[],
+  timeout?: number,
 ) => Promise<{ code: number; output: string }>;
 
-export const runnerSystemctl: RunnerSystemctl = (args) =>
+export const runnerSystemctl: RunnerSystemctl = (args, timeout = 60_000) =>
   new Promise((resolve) => {
     execFile(
       "/usr/bin/systemctl",
       ["--no-ask-password", ...args],
-      { env: { PATH: "/usr/bin:/bin", LANG: "C" }, timeout: 60_000, encoding: "utf8" },
+      { env: { PATH: "/usr/bin:/bin", LANG: "C" }, timeout, encoding: "utf8" },
       (error, stdout, stderr) => {
         const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
         resolve({ code, output: `${stdout}${stderr}` });

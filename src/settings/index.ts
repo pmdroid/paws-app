@@ -18,6 +18,11 @@ export {
   REPOSITORY_RULES_SETTINGS_PATH,
   handleRepositoryRulesSettingsRequest,
 } from "./repository-rules";
+export {
+  RUNNER_PACKAGES_SETTINGS_PATH,
+  handleRunnerPackagesSettingsRequest,
+} from "./runner-packages";
+export type { RunnerPackagesSettingsOptions } from "./runner-packages";
 export type { AgentSettingsOptions } from "./handler";
 export { activeRunnerReadiness } from "./reviewer-runners";
 export { activeAgentFleet } from "./agent-fleet";
@@ -34,7 +39,12 @@ export type {
 } from "./merging";
 export { HOOK_SETTINGS_PATH, handleHookSettingsRequest } from "./hooks";
 export type { HookSettingsOptions } from "./hooks";
-export { ALERT_SETTINGS_PATH, handleAlertSettingsRequest, readAlertSettings } from "./alerts";
+export {
+  ALERT_SETTINGS_PATH,
+  ALERT_SETTINGS_PATHS,
+  handleAlertSettingsRequest,
+  readAlertSettings,
+} from "./alerts";
 export { FINDING_SETTINGS_PATH, handleFindingSettingsRequest } from "./findings";
 export type { FindingSettingsOptions } from "./findings";
 export { TIME_LIMIT_SETTINGS_PATH, handleTimeLimitSettingsRequest } from "./time-limits";
@@ -65,6 +75,8 @@ export { ISSUE_VM_SETTINGS_PATH, handleIssueVmSettingsRequest } from "./issue-vm
 export type { IssueVmSettingsOptions } from "./issue-vm";
 export { SPLIT_SETTINGS_PATH, handleSplitSettingsRequest } from "./splits";
 export type { SplitSettingsOptions } from "./splits";
+export { LINEAR_SESSION_SETTINGS_PATH, handleLinearSessionSettingsRequest } from "./linear-session";
+export type { LinearSessionSettingsOptions } from "./linear-session";
 export { LINEAR_WEBHOOK_SECRET_SETTINGS_PATH, linearWebhookSecret } from "./linear-client";
 export { handleLinearWebhookSecretSettingsRequest } from "./linear-client";
 export { LINEAR_CLIENT_SETTINGS_PATH, handleLinearClientSettingsRequest } from "./linear-client";
@@ -76,3 +88,7 @@ export {
   handleVmProvidersSettingsRequest,
 } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
+export {
+  REPOSITORY_AGENT_SETTINGS_PATH,
+  handleRepositoryAgentSettingsRequest,
+} from "./repository-agents";

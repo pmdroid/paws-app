@@ -92,7 +92,7 @@ describePglite((connect) => {
     expect(response?.status).toBe(200);
     const body = {
       monthlyLimitUsd: 50,
-      prices: { boat: null, instabox: null },
+      prices: { "exe-dev": null, boat: null, instabox: null },
       snapshots: { boat: null, instabox: null },
     };
     expect(await response!.json()).toEqual({ ...body, month: "2026-11", spentUsd: 0 });
@@ -163,8 +163,8 @@ describePglite((connect) => {
       { monthlyLimitUsd: -1 },
       { monthlyLimitUsd: null },
       { prices: { boat: "1" } },
-      { prices: { "exe-dev": 1 } },
-      { prices: { boat: null } },
+      { prices: { host: 1 } },
+      { prices: { "exe-dev": null, boat: null } },
       { snapshots: { boat: "has space" } },
       { snapshots: { instabox: "paws.base" } },
       { snapshots: { "exe-dev": "paws-base" } },
@@ -176,19 +176,19 @@ describePglite((connect) => {
     const priced = await call(db, "PUT", { body: { prices: { boat: 3 } } });
     expect(await priced!.json()).toMatchObject({
       monthlyLimitUsd: 50,
-      prices: { boat: 3, instabox: null },
+      prices: { "exe-dev": null, boat: 3, instabox: null },
     });
     await call(db, "PUT", { body: { monthlyLimitUsd: 20 } });
     const both = await call(db, "PUT", { body: { prices: { instabox: 1 } } });
     expect(await both!.json()).toMatchObject({
       monthlyLimitUsd: 20,
-      prices: { boat: 3, instabox: 1 },
+      prices: { "exe-dev": null, boat: 3, instabox: 1 },
     });
     const named = await call(db, "PUT", {
       body: { snapshots: { boat: " paws.base ", instabox: "snap_paws" } },
     });
     expect(await named!.json()).toMatchObject({
-      prices: { boat: 3, instabox: 1 },
+      prices: { "exe-dev": null, boat: 3, instabox: 1 },
       snapshots: { boat: "paws.base", instabox: "snap_paws" },
     });
     const cleared = await call(db, "PUT", { body: { snapshots: { boat: "", instabox: null } } });

@@ -17,8 +17,10 @@ import {
   type VmHostMachine,
   type VmHostRow,
 } from "../db";
-import { journal } from "../journal";
+import { readVmProviderToken, type VmSizes } from "../config";
+import { journal, journalCaught } from "../journal";
 import { vmHostFits } from "../vm-hosts";
+import type { ExeDevVmSize } from "../provisioning";
 import type { RepositoryVm } from "../repository-config";
 import {
   boatIssueVmFits,
@@ -26,10 +28,11 @@ import {
   IssueVmTooLargeError,
   largestBoatSize,
   largestIssueVmSize,
+  fits,
   resolveIssueVm,
 } from "./resources";
 import type { IssueVmAdmission } from "./admission";
-import { issueVmSpendLimitSteps } from "./spend";
+import { issueVmSpendLimitSteps, priced } from "./spend";
 import {
   createIssueVmLifecycle,
   requestIssueVmAsleepSteps,
@@ -55,6 +58,7 @@ type IssueVmDispatchInput = {
   itemId: string;
   memberUserId: string;
   providers: readonly IssueVmProvider[];
+  exeDevSize?: ExeDevVmSize;
   now: number;
   repository?: { name: string; read: () => RepositoryVm | undefined } | null;
 };
@@ -100,29 +104,42 @@ function* chosenProviderSteps(
   const fittingHosts = configuredHosts.filter((machine) =>
     vmHostFits(machine, machine.host, spec, []),
   );
-  const prices = input.providers.some((provider) => provider === "boat" || provider === "instabox")
+  const prices = input.providers.some(priced)
     ? (yield* issueVmSpendLimitSteps(q, input.workspaceId)).prices
     : null;
+  const exeDev = input.providers.includes("exe-dev") && prices?.["exe-dev"] != null;
+  const size = input.exeDevSize;
+  const exeDevSize = [
+    size?.cpu ?? spec.vcpus,
+    size?.memoryGb ?? spec.memoryGb,
+    size?.diskGb,
+  ] as const;
+  const exeDevFits = exeDev && fits(exeDevSize, spec);
   const boat = input.providers.includes("boat") && prices?.boat != null;
   const instabox = input.providers.includes("instabox") && prices?.instabox != null;
   const boatFits = boat && boatIssueVmFits(spec);
   const { workspaceId, now } = input;
-  if (repository !== undefined && (boatFits || fittingHosts.length > 0))
+  if (repository !== undefined && (exeDevFits || boatFits || fittingHosts.length > 0))
     yield* deleteIssueVmOversizeSteps(q, workspaceId, repository);
   if (
     repository !== undefined &&
+    !exeDevFits &&
     !boatFits &&
     fittingHosts.length === 0 &&
     !instabox &&
     configuredHosts.every((host) => host.cpuCount !== null && host.memoryTotalBytes !== null) &&
-    (boat || configuredHosts.length > 0)
+    (exeDev || boat || configuredHosts.length > 0)
   ) {
     const sizes = configuredHosts.map(({ cpuCount, memoryTotalBytes, host }) => {
       const cpu = Math.min(32, Math.max(0, cpuCount! - host.reserveVcpus));
       const memory = Math.floor(memoryTotalBytes! / 1024 ** 3 - host.reserveMemoryGb);
       return [cpu, Math.min(128, Math.max(0, memory)), 500] as const;
     });
-    const largest = largestIssueVmSize(boat ? [...sizes, largestBoatSize] : sizes);
+    const largest = largestIssueVmSize([
+      ...sizes,
+      ...(exeDev ? [exeDevSize] : []),
+      ...(boat ? [largestBoatSize] : []),
+    ]);
     const row = { ...spec, workspaceId, repository, largest, since: now };
     yield* upsertIssueVmOversizeSteps(q, row);
     return { wait: new IssueVmTooLargeError(spec, largest).message };
@@ -141,6 +158,8 @@ function* chosenProviderSteps(
         ? "Waiting for a VM host to come online"
         : "Waiting for a free slot on a VM host";
   }
+  if (exeDev && (repository === undefined || exeDevFits))
+    return { provider: "exe-dev", hostRunnerId: null };
   if (boat && (repository === undefined || boatFits))
     return { provider: "boat", hostRunnerId: null };
   if (instabox) {
@@ -217,6 +236,19 @@ export function* followIssueVmItemsSteps(q: Q, now: number) {
 }
 
 export type IssueVmDrivers = Partial<Record<IssueVmProvider, IssueVmDriver>>;
+
+export function enabledIssueVmProviders(drivers: IssueVmDrivers, home: string, sizes?: VmSizes) {
+  return (Object.keys(drivers) as IssueVmProvider[]).filter((provider) => {
+    if (provider === "host") return true;
+    if (sizes?.offProviders?.includes(provider)) return false;
+    try {
+      return readVmProviderToken(home, provider) !== null;
+    } catch (error) {
+      journalCaught(error, "dispatch.enabledIssueVmProviders", null);
+      return false;
+    }
+  });
+}
 
 export function createIssueVmDrivers(
   store: Db,

@@ -12,6 +12,13 @@ import { isPawsAnswerKind, type StoredQuestion } from "../questions";
 import { filedTasksSteps } from "./work";
 import { slackWorkMessageSteps } from "./work-message";
 
+export type SlackAlertPost = {
+  kind: "alert";
+  workspaceId: string;
+  channelId: string;
+  text: string;
+};
+
 export type SlackTaskUpdateKind = "question" | "update" | "response" | "error";
 
 export type SlackTaskPost = {
