@@ -656,15 +656,20 @@ function runningAlerts(
   now: number,
 ): Alert[] {
   const alerts: Alert[] = [];
-  const unleased = rows.filter((row) => row.lease === null && row.since < now - 2 * MINUTE_MS);
-  if (unleased.length) {
+  const stalled = rows.flatMap(({ identifier, lease, since, lastProgressAt }) => {
+    if (lease === null && since < now - 2 * MINUTE_MS) return [{ detail: identifier, since }];
+    if (lease !== null && lastProgressAt !== null && lastProgressAt <= now - 20 * MINUTE_MS)
+      return [{ detail: `${identifier} (no progress)`, since: lastProgressAt }];
+    return [];
+  });
+  if (stalled.length) {
     alerts.push({
       id: "running_without_runner",
       severity: "warning",
-      title: "Items are running without a runner lease",
-      detail: unleased.map(({ identifier }) => identifier).join(", "),
-      since: unleased.reduce((oldest, row) => Math.min(oldest, row.since), now),
-      count: unleased.length,
+      title: "Running items lack a runner lease or progress",
+      detail: stalled.map(({ detail }) => detail).join(", "),
+      since: stalled.reduce((oldest, row) => Math.min(oldest, row.since), now),
+      count: stalled.length,
     });
   }
   if (rows.length > capacity) {

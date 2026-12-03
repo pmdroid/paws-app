@@ -19,7 +19,7 @@ export const ALERT_KINDS = [
   { id: "runner_http_4xx", label: "Runner route is returning client errors" },
   { id: "runner_pinned_backlog", label: "Queued items are waiting for a pinned runner" },
   { id: "running_over_capacity", label: "Running items exceed runner capacity" },
-  { id: "running_without_runner", label: "Items are running without a runner lease" },
+  { id: "running_without_runner", label: "Running items lack a runner lease or progress" },
   { id: "shared_check_failure", label: "The same test failed on multiple items" },
   { id: "shared_failure_cause", label: "The same error affected multiple items" },
   { id: "startup_pause", label: "New starts are paused for a repository" },

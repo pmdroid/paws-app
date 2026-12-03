@@ -271,7 +271,7 @@ describeSharedPglite((store) => {
     expect(await readAlerts(db, NOW + 15 * MIN)).toEqual([]);
   });
 
-  test("running alerts use time in state, the current run's lease and active slot capacity", async () => {
+  test("running alerts track lease and progress for the current run, and active slot capacity", async () => {
     const db = store();
     const { pair, workspace } = await workspaceWithRunners(db);
     const runnerId = await pair("agentbox", 10, null);
@@ -281,26 +281,45 @@ describeSharedPglite((store) => {
       await insertQueuedItem(db, { id, now: now - 5 * MIN });
       await applyWorkItemEvent(db, id, "dispatched", { now: now - (i < 2 ? 3 : 1) * MIN });
     }
-    const run = await insertRun(db, { itemId: "PAS-1", now });
+    const previous = await insertRun(db, { itemId: "PAS-1", now: now - 30 * MIN });
+    const run = await insertRun(db, { itemId: "PAS-1", now: now - 20 * MIN });
     await setCurrentRun(db, "PAS-1", run.id);
+    const record = (runId: string, receivedAt: number, sequence = 1) =>
+      seed(db, (q) =>
+        q.orm
+          .insert(q.t.runnerEvent)
+          .values({ runId, generation: 1, sequence, receivedAt, payload: {} }),
+      );
     await seed(db, (q) =>
-      q.orm.insert(q.t.runnerWork).values({
-        runId: run.id,
-        runnerId,
-        workspaceId: workspace.id,
-        generation: 1,
-        runnerFence: 0,
-        commandId: "command-1",
-        leaseUntil: now + MIN,
-      }),
+      q.orm.insert(q.t.runnerWork).values(
+        [previous, run].map(({ id: runId }) => ({
+          runId,
+          runnerId,
+          workspaceId: workspace.id,
+          generation: 1,
+          runnerFence: 0,
+          commandId: runId,
+          leaseUntil: now + 30 * MIN,
+        })),
+      ),
     );
-    const running = async () =>
-      (await readAlerts(db, now)).filter(({ id }) => id.startsWith("running_"));
-    expect((await running()).map(({ id, severity, detail }) => [id, severity, detail])).toEqual([
-      ["running_over_capacity", "warning", "11 items are running across 10 active runner slots."],
-      ["running_without_runner", "warning", "PAS-0"],
-    ]);
+    await record(previous.id, now - MIN);
+    const alerts = (at = now) => readAlerts(db, at);
+    const stalled = async (at = now) =>
+      (await alerts(at)).find(({ id }) => id === "running_without_runner")?.detail;
+    expect(await stalled(now - 1)).toBe("PAS-0");
+    expect(await stalled()).toBe("PAS-0, PAS-1 (no progress)");
+    expect((await alerts()).find(({ id }) => id === "running_over_capacity")).toMatchObject({
+      severity: "warning",
+      detail: "11 items are running across 10 active runner slots.",
+    });
+    await record(run.id, now);
+    await record(run.id, now - 21 * MIN, 2);
+    expect(await stalled()).toBe("PAS-0");
     await applyWorkItemEvent(db, "PAS-0", "turn_ended", { now });
-    expect(await running()).toEqual([]);
+    expect((await alerts()).filter(({ id }) => id.startsWith("running_"))).toEqual([]);
+    expect(await stalled(now + 20 * MIN)).toContain("PAS-1 (no progress)");
+    await applyWorkItemEvent(db, "PAS-1", "turn_ended", { now: now + 20 * MIN });
+    expect(await stalled(now + 20 * MIN)).not.toContain("PAS-1 (no progress)");
   });
 });
