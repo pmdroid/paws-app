@@ -63,6 +63,7 @@ import {
   PAWS_ALIVE_LEASE_SKEW_MS,
   RUNNER_AUTHORITY_STOP_MS,
   RUNNER_LEASE_GRACE_MS,
+  RUNNER_HANDOVER_LIMIT_MS,
   GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
   RunnerResultSchema,
@@ -183,6 +184,7 @@ type Active = {
   delivering?: Promise<void>;
   deliveryRetry?: { tries: number; at: number };
   lastEventAt?: number;
+  stallDeadlineAt?: number;
   agentExit?: { marker: string; at: number };
   stopped?: Promise<void>;
   dispatching?: Promise<void>;
@@ -1366,13 +1368,16 @@ export async function openRunnerRuntime(options: {
                   .map(({ execution: { id, phase, command } }) => ({
                     ...command,
                     renew:
-                      phase !== "preparing" && broker.alive?.(id) === false
+                      phase !== "preparing" &&
+                      phase !== "publishing" &&
+                      broker.alive?.(id) === false
                         ? (false as const)
                         : undefined,
                   })),
-                ...journal
-                  .pendingResults()
-                  .map((command) => ({ ...command, renew: false as const })),
+                ...journal.pendingResults().map((command) => ({
+                  ...command,
+                  renew: journal.pendingResult(command.id)?.failure ? (false as const) : undefined,
+                })),
               ].map(({ runId, generation, renew }) => [
                 key({ runId, generation }),
                 { runId, generation, ...(renew === false ? { renew } : {}) },
@@ -2008,14 +2013,22 @@ export async function openRunnerRuntime(options: {
     });
   }
   async function complete(entry: Active) {
+    check(entry);
+    const id = entry.execution.id;
+    let publication = journal.publication(id);
+    if (!publication) {
+      const outcome = workerOutcome(entry.execution);
+      if (entry.stallDeadlineAt !== undefined) {
+        outcome.failureReason = "worker_stalled";
+        outcome.stopReason = "error";
+      }
+      publication = await journal.beginPublication(id, outcome);
+    }
+    entry.execution.phase = "publishing";
     await quiesce(entry);
     collectRuntimes(entry);
     check(entry);
     await deliver(entry);
-    const publication =
-      journal.publication(entry.execution.id) ??
-      (await journal.beginPublication(entry.execution.id, workerOutcome(entry.execution)));
-    entry.execution.phase = "publishing";
     const result: RunnerResult = { ...publication.result };
     try {
       await uploadSession(
@@ -2349,7 +2362,15 @@ export async function openRunnerRuntime(options: {
     }
     const at = monotonic();
     if (entry.agentExit?.marker !== marker) entry.agentExit = { marker, at };
-    if (at - Math.max(entry.agentExit.at, entry.lastEventAt ?? 0) >= WORKER_STALL_MS)
+    if (entry.stallDeadlineAt === undefined) {
+      if (at - Math.max(entry.agentExit.at, entry.lastEventAt ?? 0) < WORKER_STALL_MS) return;
+      if (entry.execution.command.type === "run") {
+        entry.stallDeadlineAt = at + RUNNER_HANDOVER_LIMIT_MS;
+        entry.handover ??= { sent: 0 };
+        entry.handover.pending ??= now() + RUNNER_HANDOVER_LIMIT_MS;
+      }
+    }
+    if (at >= (entry.stallDeadlineAt ?? at))
       throw new WorkerStalled("the agent exited and its worker sent no events for ten minutes");
   }
   async function advance(entry: Active) {
@@ -2361,16 +2382,17 @@ export async function openRunnerRuntime(options: {
         return;
       }
       if (await resumeIfCrashed(entry)) return;
-      const finished = journal.publication(entry.execution.id) || (await workerFinished(entry));
       const retryReady = (entry.deliveryRetry?.at ?? 0) <= monotonic();
       if (retryReady) await deliver(entry);
+      if (!retryReady) return checkWorkerStall(entry);
+      const finished = journal.publication(entry.execution.id) || (await workerFinished(entry));
       if (!finished) checkWorkerStall(entry);
-      if (!retryReady) return;
       if (finished) await complete(entry);
       else await pollAnswers(entry);
       entry.deliveryRetry = undefined;
     } catch (error) {
       journalCaught(error, "runner-runtime.advance.deliver", entry.execution.command.itemId);
+      if (error instanceof GitHubFailure) return report(error);
       if (error instanceof RemoteFailure) {
         const tries = (entry.deliveryRetry?.tries ?? 0) + 1;
         entry.deliveryRetry = {

@@ -16,6 +16,7 @@ import {
   readRunnerAnswer,
   runnerGitHubReadFailedId,
   runnerGitHubReadId,
+  runnerHandoverRequestId,
 } from "../src/runner-answers";
 import { z } from "zod";
 import { waitFor } from "./wait-for";
@@ -124,6 +125,7 @@ async function fixture(input: {
   };
   let pending: RunnerCommand[] = [command];
   let execution = "";
+  let alive = true;
   let issued = 0;
   const grants = new Map<string, number>();
   const sent: { type: string; token: string }[] = [];
@@ -181,7 +183,7 @@ async function fixture(input: {
       async stop(id) {
         stopped.push(id);
       },
-      alive: () => true,
+      alive: () => alive,
     },
     daemon: {
       status: () => paired,
@@ -275,6 +277,10 @@ async function fixture(input: {
     calls,
     accesses,
     checkpointSha,
+    exitWorker: () => (alive = false),
+    agentExited: () =>
+      writeFileSync(join(directory, "agent-state.txt"), "exited:1", { mode: 0o640 }),
+    handover: () => readRunnerAnswer(spool, execution, runnerHandoverRequestId(1)),
     finish() {
       const bundle = join(directory, "candidate.bundle");
       copyFileSync(join(root, "checkpoint.bundle"), bundle);
@@ -350,6 +356,38 @@ async function fixture(input: {
 const linuxOnly = test.skipIf(
   process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0,
 );
+
+linuxOnly("a dead worker delivers its checkpoint before failure", async () => {
+  const f = await fixture({});
+  try {
+    f.checkpoint();
+    f.exitWorker();
+    await f.settleUntil("the failure is posted", () => f.posted.length > 0);
+    expect(f.sent.map(({ type }) => type)).toContain("checkpoint");
+    expect(f.posted[0]?.failureReason).toBe("worker_stalled");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+linuxOnly("a stalled run publishes its handover candidate before failure", async () => {
+  const f = await fixture({});
+  try {
+    f.agentExited();
+    await f.tick();
+    f.advance(600_000);
+    await f.settleUntil("handover requested", () => Boolean(f.handover()));
+    expect(f.stopped).toEqual([]);
+    f.finish();
+    await f.settleUntil("the preserved failure is posted", () => f.posted.length > 0);
+    expect(f.posted[0]).toMatchObject({
+      failureReason: "worker_stalled",
+      candidateSha: f.checkpointSha,
+    });
+  } finally {
+    await f.cleanup();
+  }
+});
 
 linuxOnly(
   "a checkpoint whose push outlasts the run grant still sends its event with a fresh grant",

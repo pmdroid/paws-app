@@ -35,6 +35,8 @@ async function fixture(
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-push-"));
   const now = Date.now();
   let clock = 0;
+  let alive = true;
+  let renewed = false;
   const source = join(root, "source");
   mkdirSync(source);
   git(["init", "-q", "-b", "main"], source);
@@ -146,12 +148,15 @@ async function fixture(
         chmodSync(join(directory, "events.jsonl"), 0o640);
         return { alreadyAdmitted: false };
       },
-      async stop() {},
-      alive: () => true,
+      async stop() {
+        alive = false;
+      },
+      alive: () => alive,
     },
     daemon: {
       status: () => paired,
-      async heartbeat() {
+      async heartbeat(_skills, _runtimes, _agents, live) {
+        renewed = live?.some(({ runId, renew }) => runId === "run" && renew !== false) ?? false;
         return { leases: [{ runId: "run", generation: 1, expiresAt: now + 60_000 }], fenced: [] };
       },
       async pollCommands() {
@@ -228,6 +233,7 @@ async function fixture(
     fetches,
     candidateSha,
     movedSha,
+    renewed: () => renewed,
     remoteBranch: (branch: string) =>
       git(["rev-parse", `refs/heads/${branch}`], join(root, "origin.git")),
     remoteGit: (args: string[]) => git(args, join(root, "origin.git")),
@@ -287,6 +293,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     const f = await fixture(() => (outage ? DENIED_TO_APP : null));
     try {
       await f.run(20);
+      expect(f.renewed()).toBe(true);
       // One push, then 1, 2, 5 and 10 minutes apart; nothing is posted and nothing is asked.
       expect(f.pushes).toEqual([0, 60_000, 180_000, 480_000, 1_080_000]);
       expect(f.posted).toEqual([]);

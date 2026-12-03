@@ -2625,23 +2625,13 @@ export function createRemoteAgentRunner(options: {
             timedOut = true;
             throw new RemoteRunTimedOut();
           }
-          if (complete.failureReason === "worker_stalled") {
-            await store.transaction(function* (q) {
-              if (!(yield* finishRunnerWorkSteps(q, assigned.runId, assigned.generation, now())))
-                return;
-              yield* deleteRunnerWorkGrantsSteps(q, assigned.runId);
-              const item = yield* getWorkItemSteps(q, itemId);
-              if (item?.currentRunId === assigned.runId && item.state === "running")
-                yield* applyWorkItemEventSteps(q, itemId, "lease_expired");
-            });
-            command = undefined;
-            throw new RunnerWorkFencedError("The runner worker stalled after the agent exited.");
-          }
           // A handover can stop the agent while Paws still posts its question, whether the
           // handover then succeeds or fails after the interrupt; the question stays either way.
-          if (question && (complete.handedOver || complete.handoverFailure)) await question;
-          if (questionError) throw questionError;
-          if (question) throw new Error("Remote run completed with an unanswered question");
+          if (complete.failureReason !== "worker_stalled") {
+            if (question && (complete.handedOver || complete.handoverFailure)) await question;
+            if (questionError) throw questionError;
+            if (question) throw new Error("Remote run completed with an unanswered question");
+          }
           if (assigned.type === "task" && (complete.candidateSha || complete.reviewText))
             throw new Error("Remote response task returned code work");
           if (options.transcripts) {
@@ -2797,6 +2787,18 @@ export function createRemoteAgentRunner(options: {
                 publishedEffects,
                 disposition.usageLimit,
               );
+          }
+          if (complete.failureReason === "worker_stalled") {
+            await store.transaction(function* (q) {
+              if (!(yield* finishRunnerWorkSteps(q, assigned.runId, assigned.generation, now())))
+                return;
+              yield* deleteRunnerWorkGrantsSteps(q, assigned.runId);
+              const item = yield* getWorkItemSteps(q, itemId);
+              if (item?.currentRunId === assigned.runId && item.state === "running")
+                yield* applyWorkItemEventSteps(q, itemId, "lease_expired");
+            });
+            command = undefined;
+            throw new RunnerWorkFencedError("The runner worker stalled after the agent exited.");
           }
           // The runner stopped the session at a safe point and Paws holds its WIP commit: another
           // runner continues it there with its session. A run still waiting on its question keeps
