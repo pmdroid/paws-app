@@ -169,6 +169,8 @@ import {
   enabledRunnerIdsSteps,
   listWorkspaceIds,
   missingSnapshotTargetsSteps,
+  webhookIntakeItemSteps,
+  keepTaskLinearReadSteps,
   applyLinearIssueProjectSteps,
   applyLinearUserChangeSteps,
   commandInstance,
@@ -882,12 +884,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const followUp = async (
     event: AcceptedLinearEvent,
-    tracker?: TrackerAdapter | null,
+    _tracker?: TrackerAdapter | null,
+    enriched?: true,
   ): Promise<void | boolean> => {
     if (orchestrator === null) throw new Error("loop is not attached");
     const accepted = await orchestrator.onLinearEvent(event, {
       awaitAdmission: false,
-      intakeTracker: webhookIssue(event) !== null ? (tracker ?? undefined) : undefined,
+      enriched,
     });
     const known = event.sessionId ? orchestrator.takeIntakeReads(event.sessionId) : undefined;
     if (accepted !== false && reconciler && event.sessionId) {
@@ -969,16 +972,54 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     client: linearClient,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
     cancelWebhookIntake: async (sessionId) => orchestrator?.cancelWebhookIntake(sessionId),
-    readIssueStart: async (event) => {
-      const issue = await linearTaskAccess?.assertOpenIssue(event, true);
-      if (issue && runtime.linearViewerId && issue.delegateId !== runtime.linearViewerId)
-        throw new LinearIntakeRefusedError(NOT_DELEGATED.reason, { quiet: true });
-    },
     beforeAcknowledgement: async (event) =>
       !linearReconnect &&
       !(await linearRevoked()) &&
-      (await linearTaskAccess?.accept(event, undefined, true)) === true,
-    beforeEvent: async (event, request) => {
+      (await linearTaskAccess?.accept(event, undefined, "acknowledge")) === true,
+    beforeEvent: async (event, request, enrich) => {
+      if (enrich && event.sessionId && event.issueId && linearTaskAccess) {
+        const [access, issue, hints] = await Promise.allSettled([
+          linearTaskAccess.accept(event, request, "enrich"),
+          linearTaskAccess.assertOpenIssue(event, true),
+          store
+            .run((q) => listRepositoryCandidatesSteps(q, event.sessionId, repositories))
+            .then((candidates) =>
+              candidates.length > 1
+                ? linearCaller("repository-hints", () =>
+                    linear?.tracker?.issueRepositoryHints?.(event.issueId!, {
+                      ...request,
+                      webhookIssue: webhookIssue(event) ?? undefined,
+                    }),
+                  )
+                : undefined,
+            ),
+        ]);
+        if (access.status === "rejected") throw access.reason;
+        if (!access.value) return false;
+        if (issue.status === "rejected") throw issue.reason;
+        if (
+          issue.value &&
+          runtime.linearViewerId &&
+          issue.value.delegateId !== runtime.linearViewerId
+        )
+          throw new LinearIntakeRefusedError(NOT_DELEGATED.reason, { quiet: true });
+        if (hints.status === "rejected")
+          journalCaught(hints.reason, "index.intake.repositoryHints", null);
+        else if (hints.value)
+          await store.transaction(function* (q) {
+            const item = yield* webhookIntakeItemSteps(q, event.sessionId!);
+            if (item?.state === "queued")
+              yield* keepTaskLinearReadSteps(
+                q,
+                item.id,
+                "repository_hints",
+                hints.value,
+                Date.now(),
+              );
+          });
+        return true;
+      }
+
       const membershipChange = members?.invalidate(event);
       if (membershipChange) await memberSync?.enqueue(membershipChange);
       const userChange = parseLinearUserChange(event);

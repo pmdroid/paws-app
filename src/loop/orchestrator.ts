@@ -566,7 +566,6 @@ import {
   type EarlierAttempt,
   type EarlierBranch,
   type IntakeResult,
-  type StoredWorkItem,
   startupFailedSteps,
   startupPausedSteps,
   startupProbeStartedSteps,
@@ -1256,11 +1255,11 @@ export class Orchestrator {
 
   onLinearEvent(
     event: AcceptedLinearEvent,
-    options: { awaitAdmission?: boolean; intakeTracker?: TrackerAdapter } = {},
+    options: { awaitAdmission?: boolean; enriched?: true } = {},
   ): Promise<void | boolean> {
     if (this.shuttingDown) return Promise.reject(new Error("Paws is shutting down"));
     return this.track(
-      this.receiveLinearEvent(event, options.awaitAdmission !== false, options.intakeTracker),
+      this.receiveLinearEvent(event, options.awaitAdmission !== false, options.enriched),
     );
   }
 
@@ -1291,11 +1290,11 @@ export class Orchestrator {
   private async receiveLinearEvent(
     event: AcceptedLinearEvent,
     awaitAdmission: boolean,
-    intakeTracker?: TrackerAdapter,
+    enriched?: true,
   ): Promise<void | boolean> {
     const comment = linearCommentOf(event);
     if (comment !== null) return this.receiveLinearComment(comment);
-    const decision = await this.options.authorizeLinearEvent?.(event, intakeTracker !== undefined);
+    const decision = await this.options.authorizeLinearEvent?.(event, enriched === true);
     if (!this.admitLinearEvent(event, decision)) return false;
     if (event.signal === "stop") {
       const receiptKey = JSON.stringify(
@@ -1315,7 +1314,7 @@ export class Orchestrator {
     }
     if (event.action === "prompted" && !event.body?.trim()) return;
     if (event.action === "prompted" && (await this.commentAlreadyHandedOff(event))) return;
-    if (!intakeTracker) await this.taskAccess()?.assertOpenIssue(event);
+    if (!enriched) await this.taskAccess()?.assertOpenIssue(event);
     let turnEventKey = event.dedupeKey;
     if (
       event.action === "prompted" &&
@@ -1387,7 +1386,7 @@ export class Orchestrator {
         const questionDelegationId = open
           ? (await this.store.run((q) => getWorkItemSteps(q, open.itemId)))?.delegationId
           : null;
-        await this.handleLinearEvent(event, awaitAdmission, intakeTracker);
+        await this.handleLinearEvent(event, awaitAdmission);
         const promptedSession = event.sessionId;
         if (event.action === "prompted" && promptedSession) {
           const delegationId =
@@ -1626,7 +1625,6 @@ export class Orchestrator {
   private async handleLinearEvent(
     event: AcceptedLinearEvent,
     awaitAdmission = true,
-    intakeTracker?: TrackerAdapter,
   ): Promise<void> {
     if (this.shuttingDown) throw new Error("Paws is shutting down");
     if (event.action === "prompted") {
@@ -1703,16 +1701,7 @@ export class Orchestrator {
       event.sessionId === null
         ? null
         : await this.store.transaction((q) => recordLinearSessionEventSteps(q, event, this.now()));
-    const pending =
-      session && intakeTracker
-        ? await this.store.run((q) => webhookIntakeItemSteps(q, session.sessionId))
-        : undefined;
-    if (pending && pending.state !== "queued") return;
-    const taskKey = pending
-      ? `session:${session!.sessionId}`
-      : session
-        ? await sessionTaskKey(this.store, session)
-        : null;
+    const taskKey = session ? await sessionTaskKey(this.store, session) : null;
     if (session?.stoppedAt !== null && session?.stoppedAt !== undefined) return;
     if (
       session &&
@@ -1726,8 +1715,6 @@ export class Orchestrator {
         acknowledged: session !== null,
         startFresh,
         keepReads: event.action === "created",
-        intakeTracker,
-        pendingItem: pending,
       });
     } catch (error) {
       const current = session
@@ -1942,11 +1929,9 @@ export class Orchestrator {
       acknowledged?: boolean;
       startFresh?: boolean;
       keepReads?: boolean;
-      intakeTracker?: TrackerAdapter;
-      pendingItem?: StoredWorkItem;
     } = {},
   ) {
-    const tracker = options.intakeTracker ?? this.tracker;
+    const tracker = this.tracker;
     if (!tracker) throw new Error("Linear is not connected");
     const initialSession = sessionId
       ? await this.store.run((q) => getLinearSessionSteps(q, sessionId))
@@ -2067,16 +2052,9 @@ export class Orchestrator {
         (await this.store.run((q) => authorize(q, sessionId, authorized)))
       );
     };
-    const repositoryHints =
-      options.intakeTracker?.issueRepositoryHints &&
-      (await options.intakeTracker.issueRepositoryHints(issueId).catch((error: unknown) => {
-        journalCaught(error, "orchestrator.intakeLinearTask.repositoryHints", null);
-        return undefined;
-      }));
     const result = await intakeDelegatedIssue(this.store, intakeTracker, {
       linearIssueId: issueId,
       sessionId,
-      pendingItem: options.pendingItem,
       acknowledged: options.acknowledged,
       isCurrent: intakeCurrent,
       reconcileSessions: sessionId
@@ -2089,13 +2067,6 @@ export class Orchestrator {
       inspectBranch: (earlier) => this.inspectEarlierBranch(earlier),
       beforeAdmit: retireRedirectedItemSteps,
       onAccepted: function* (q, accepted) {
-        const pending = options.pendingItem;
-        if (
-          pending &&
-          (!accepted.ok || !accepted.items.some(({ id }) => id === pending.id)) &&
-          (yield* getWorkItemSteps(q, pending.id))?.state === "queued"
-        )
-          yield* applyWorkItemEventSteps(q, pending.id, "cancel", { now: now() });
         yield* retireRedirectedItemSteps(q);
         if (accepted.ok && options.conversation)
           for (const child of accepted.items) {
@@ -2114,18 +2085,7 @@ export class Orchestrator {
             yield* bindLinearSessionTaskSteps(q, sessionId, accepted.delegation.id, { actorId });
           yield* assignSessionSteps(q, accepted.delegation.id, sessionId);
           if (settings.onLinearIntake) yield* settings.onLinearIntake(q, sessionId, accepted);
-          if (accepted.ok) {
-            yield* assignUnownedItemsSteps(q, actorId, accepted.items);
-            const root = accepted.items.find((item) => item.linearIssueId === issueId);
-            if (root && repositoryHints !== undefined && !accepted.alreadyExisted)
-              yield* keepTaskLinearReadSteps(
-                q,
-                root.id,
-                "repository_hints",
-                repositoryHints,
-                now(),
-              );
-          }
+          if (accepted.ok) yield* assignUnownedItemsSteps(q, actorId, accepted.items);
         }
         const caps = settings.caps;
         if (redirect && accepted.ok && caps)

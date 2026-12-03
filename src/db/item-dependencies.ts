@@ -249,10 +249,8 @@ export function* delegationHasItemWithoutSnapshotSteps(q: Q, delegationId: strin
         and(
           eq(workItem.delegationId, delegationId),
           notInArray(workItem.state, ["completed", "merged", "cancelled"]),
-          sql`(${workItem.taskKey} LIKE 'webhook-intake:%' OR (
-            NOT EXISTS(SELECT 1 FROM work_item_specification p WHERE p.item_id=${workItem.id} AND p.present=0)
-            AND NOT EXISTS(SELECT 1 FROM item_dependency_snapshot s WHERE s.item_id=${workItem.id})
-          ))`,
+          sql`NOT EXISTS(SELECT 1 FROM work_item_specification p WHERE p.item_id=${workItem.id} AND p.present=0)`,
+          sql`NOT EXISTS(SELECT 1 FROM item_dependency_snapshot s WHERE s.item_id=${workItem.id})`,
         ),
       )
       .limit(1),
@@ -482,6 +480,7 @@ export function* missingSnapshotTargetsSteps(q: Q) {
       .where(
         and(
           sql`${picked.id} = (${first})`,
+          sql`COALESCE(${picked.taskKey}, '') NOT LIKE 'webhook-intake:%'`,
           sql.raw(delegationHasOpenWork("picked.delegation_id")),
           isNull(s.stoppedAt),
           exists(unsnapshotted),

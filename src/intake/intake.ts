@@ -3,6 +3,7 @@ import {
   applyWorkItemEventSteps,
   getWorkItemSteps,
   issueHasUnfinishedItemSteps,
+  webhookIntakeItemSteps,
   type Q,
   type Steps,
   type Db,
@@ -81,7 +82,6 @@ export async function intakeDelegatedIssue(
     acknowledged?: boolean;
     isCurrent?: () => boolean | Promise<boolean>;
     onAccepted?: (q: Q, result: IntakeResult) => Steps<void>;
-    pendingItem?: StoredWorkItem;
     beforeAdmit?: (q: Q) => Steps<void>;
     reconcileSessions?: (issueIds: readonly string[]) => Promise<void>;
     /** The delegation asked to start fresh: no earlier branch is continued. */
@@ -98,6 +98,10 @@ export async function intakeDelegatedIssue(
 ): Promise<IntakeResult> {
   const now = input.now ?? Date.now();
   const taskKey = input.taskKey ?? `initial:${input.linearIssueId}`;
+  const pending = input.sessionId
+    ? await store.run((q) => webhookIntakeItemSteps(q, input.sessionId!))
+    : undefined;
+  const pendingItem = pending?.state === "queued" ? pending : undefined;
   const existing = await findAcceptedIntake(store, input.linearIssueId, taskKey);
   if (existing !== null) {
     const result = { ok: true as const, ...existing, alreadyExisted: true as const };
@@ -151,7 +155,11 @@ export async function intakeDelegatedIssue(
       identifiers,
       alreadyExisted: false,
     } as const;
-    if (input.onAccepted) await store.transaction((q) => input.onAccepted!(q, result));
+    await store.transaction(function* (q) {
+      if (pendingItem && (yield* getWorkItemSteps(q, pendingItem.id))?.state === "queued")
+        yield* applyWorkItemEventSteps(q, pendingItem.id, "cancel", { now });
+      if (input.onAccepted) yield* input.onAccepted(q, result);
+    });
     await announce(tracker, input.sessionId, "error", cycleMessage(identifiers));
     return result;
   }
@@ -168,11 +176,11 @@ export async function intakeDelegatedIssue(
         if (input.onAccepted) yield* input.onAccepted(q, admitted);
         return admitted;
       }
-      if (input.pendingItem && !delegatedAlone) {
-        const pending = yield* getWorkItemSteps(q, input.pendingItem.id);
-        if (pending?.state !== "queued" || pending.cancelRequested)
+      if (pendingItem && !delegatedAlone) {
+        const current = yield* getWorkItemSteps(q, pendingItem.id);
+        if (current?.state !== "queued" || current.cancelRequested)
           throw new Error("Webhook intake was superseded");
-        yield* applyWorkItemEventSteps(q, pending.id, "cancel", { now });
+        yield* applyWorkItemEventSteps(q, current.id, "cancel", { now });
       }
       if (input.beforeAdmit) yield* input.beforeAdmit(q);
       if (
@@ -195,7 +203,7 @@ export async function intakeDelegatedIssue(
       }
       if (delegatedAlone && sessionId.length > 0)
         yield* retireEmptyFailedAttemptSteps(q, snapshot.linearIssueId, sessionId);
-      const conflict = yield* activeElsewhereSteps(q, ordered.ordered, input.pendingItem?.id);
+      const conflict = yield* activeElsewhereSteps(q, ordered.ordered, pendingItem?.id);
       if (conflict) throw new ActiveIssueError(conflict.identifier);
       const saved = yield* insertRunningQueueSteps(q, {
         taskKey,
@@ -219,7 +227,7 @@ export async function intakeDelegatedIssue(
         now,
         sessionKey: sessionId.length > 0 ? sessionId : null,
         continuations,
-        pendingItem: delegatedAlone ? input.pendingItem : undefined,
+        pendingItem: delegatedAlone ? pendingItem : undefined,
       });
       const admitted = {
         ok: true,

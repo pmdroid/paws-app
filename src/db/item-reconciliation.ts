@@ -94,6 +94,7 @@ export function* readReconciliationIdentitySteps(
       .where(
         and(
           eq(i.id, itemId),
+          sql`COALESCE(${i.taskKey}, '') NOT LIKE 'webhook-intake:%'`,
           eq(w.id, workspaceId),
           sql.raw(delegationHasOpenWork("work_item.delegation_id")),
           isNull(s.stoppedAt),
@@ -339,6 +340,7 @@ export function* listReconciliationTargetsSteps(
         and(
           sql.raw(delegationHasOpenWork("work_item.delegation_id")),
           isNotNull(i.sessionKey),
+          sql`COALESCE(${i.taskKey}, '') NOT LIKE 'webhook-intake:%'`,
           isNull(s.stoppedAt),
           issue && eq(s.organizationId, issue.organizationId),
           issue &&

@@ -132,7 +132,7 @@ export class LinearTaskAccess {
   async accept(
     event: AcceptedLinearEvent,
     options?: TrackerRequestOptions,
-    acknowledgementOnly = false,
+    phase?: "acknowledge" | "enrich",
   ): Promise<boolean> {
     const { sessionId } = event;
     if (sessionId === null || !["created", "prompted"].includes(event.action)) return false;
@@ -152,7 +152,7 @@ export class LinearTaskAccess {
         recordLinearInstallationSteps(q, { ...installation, observedAtMs: event.updatedAtMs }),
       );
     }
-    if (acknowledgementOnly)
+    if (phase === "acknowledge")
       return (
         installation !== null &&
         (await this.sessionGeneration(sessionId)) === generation &&
@@ -180,7 +180,7 @@ export class LinearTaskAccess {
       return false;
     if (access.issueId !== event.issueId)
       throw new Error("Linear session issue ownership changed.");
-    if (installation?.teamId && !webhookIssue(event)) this.teams.add(access.teamId);
+    if (installation?.teamId && phase !== "enrich") this.teams.add(access.teamId);
     if (!(await this.teamAccess(access, generation, request))) return false;
     return this.allowed(sessionId);
   }

@@ -307,11 +307,15 @@ export function createLinearIntake(options: {
   followUp?: (
     event: AcceptedLinearEvent,
     tracker: TrackerAdapter | null,
+    enriched?: true,
   ) => Promise<void | boolean>;
   cancelWebhookIntake?: (sessionId: string) => Promise<void>;
-  readIssueStart?: (event: AcceptedLinearEvent) => Promise<void>;
   beforeAcknowledgement?: (event: AcceptedLinearEvent) => Promise<boolean>;
-  beforeEvent?: (event: AcceptedLinearEvent, request?: TrackerRequestOptions) => Promise<boolean>;
+  beforeEvent?: (
+    event: AcceptedLinearEvent,
+    request?: TrackerRequestOptions,
+    enrich?: true,
+  ) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
   /** The session already has an item in flight, so a failed follow-up retries quietly. */
   sessionBusy?: (sessionId: string) => Promise<boolean>;
@@ -342,8 +346,8 @@ export function createLinearIntake(options: {
     const key = mode.phase === "arrive" ? `arrive:${event.dedupeKey}` : event.dedupeKey;
     const existing = inflight.get(key);
     if (existing !== undefined) return existing;
-    const issueSeed = webhookIssue(event);
-    const early = options.beforeAcknowledgement && issueSeed !== null && event.signal !== "stop";
+    const early =
+      options.beforeAcknowledgement && webhookIssue(event) !== null && event.signal !== "stop";
     const checked = mode.phase === "intake" && mode.attempts === 0 && arrived.has(event.dedupeKey);
     if (mode.phase === "intake") arrived.delete(event.dedupeKey);
     const request = checked ? undefined : initialActivityRequest(event);
@@ -385,33 +389,19 @@ export function createLinearIntake(options: {
           event,
           (accepted) =>
             linearCaller("intake", async () => {
-              if (!early) return followUp?.(accepted, tracker);
-              const issueId = event.issueId!;
-              const accessSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-              const [access, issue, hints] = await Promise.allSettled([
-                beforeEvent?.(event, { signal: accessSignal }),
-                options.readIssueStart?.(event),
-                tracker.issueRepositoryHints &&
-                  linearCaller("repository-hints", () =>
-                    tracker.issueRepositoryHints!(issueId, {
-                      signal,
-                      webhookIssue: issueSeed ?? undefined,
-                    }),
-                  ),
-              ]);
+              if (
+                early &&
+                (await beforeEvent?.(
+                  event,
+                  {
+                    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+                  },
+                  true,
+                )) === false
+              )
+                return false;
               signal.throwIfAborted();
-              if (access.status === "rejected") throw access.reason;
-              if (access.value === false) return false;
-              if (issue.status === "rejected") throw issue.reason;
-              if (hints.status === "rejected")
-                journalCaught(hints.reason, "intake-queue.repositoryHints", null);
-              return followUp?.(accepted, {
-                ...tracker,
-                issueRepositoryHints:
-                  hints.status === "fulfilled" && hints.value
-                    ? async () => hints.value!
-                    : undefined,
-              });
+              return followUp?.(accepted, tracker, early ? true : undefined);
             }),
           request,
           {

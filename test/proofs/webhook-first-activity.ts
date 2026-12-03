@@ -39,15 +39,15 @@ export default {
       signal: new AbortController().signal,
       beforeAcknowledgement: async () => true,
       progressReporter: (event) => loop.sessionProgressReporter(event, true),
-      readIssueStart: async (event) => {
+      beforeEvent: async (event) => {
         if (!tracker.progress.some(({ sessionId }) => sessionId === event.sessionId))
           throw new Error("Linear read started before acknowledgement");
         reads++;
         await release.promise;
+        return event.issueId !== ids[7];
       },
-      beforeEvent: async (event) => event.issueId !== ids[7],
-      followUp: (event, intakeTracker) =>
-        loop.onLinearEvent(event, { intakeTracker: intakeTracker!, awaitAdmission: false }),
+      followUp: (event, _tracker, enriched) =>
+        loop.onLinearEvent(event, { enriched, awaitAdmission: false }),
       cancelWebhookIntake: (id) => loop.cancelWebhookIntake(id),
     });
     try {
