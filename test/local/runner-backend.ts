@@ -1299,6 +1299,7 @@ export async function probeRunnerBackend(
         recovered: recovered instanceof Error ? recovered.message : recovered,
       },
     );
+    const fetchedBeforeReview = fetched;
     const reviewer = await item();
     let text = "";
     const reviewed = backend.forItem(reviewer.id)(
@@ -1354,7 +1355,7 @@ export async function probeRunnerBackend(
     });
     await reviewed;
     assert.equal(text, "[]");
-    assert.equal(fetched, 1);
+    assert.equal(fetched, fetchedBeforeReview);
     observe(
       "independent remote review replays a resumed prompt, forwards final findings once and cannot publish a candidate",
       true,
