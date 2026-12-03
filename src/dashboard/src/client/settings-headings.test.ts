@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createAgentAccountSettings } from "./agent-account-settings";
+import { createAlertSettings } from "./alert-settings";
 import { createAgentSettings } from "./agent-settings";
 import { createBriefSettings } from "./brief-settings";
 import { createCloseoutSettings } from "./closeout-settings";
@@ -65,6 +66,11 @@ const RESPONSES: Record<string, unknown> = {
     hasSessionToken: false,
     closeoutLogRetentionDays: 30,
   },
+  "/api/settings/alerts": {
+    slack: { enabled: false, channelId: null, channelName: null, minSeverity: "info" },
+    muted: [],
+    kinds: [{ id: "dead_outbox", label: "Outbox delivery failed permanently" }],
+  },
   "/api/settings/telemetry": {
     enabled: true,
     endpoint: "https://otel.example.test",
@@ -95,6 +101,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "split-settings": createSplitSettings,
   "storage-settings": createStorageSettings,
   "telemetry-settings": createTelemetrySettings,
+  "alert-settings": createAlertSettings,
   "storage-disk-settings": createStorageDisk,
   "performance-settings": createPerformance,
   "issue-vm-settings": createIssueVmSettings,
