@@ -40,6 +40,7 @@ export type MergeWait = {
   reason: MergeWaitReason;
   githubQueue?: GitHubQueueWatch;
   reread?: boolean;
+  ask?: true;
 };
 
 export async function parkMerge(
@@ -67,6 +68,7 @@ export async function parkMerge(
     return park(store, job, now + delayMs, payload, now);
   }
   delete payload.mergeOutcomeRetries;
+  if (wait.ask) return "ask";
   if (wait.reason === "review" && wait.githubQueue?.reviewSince !== undefined) {
     delete payload.ciWaitDeadline;
     delete payload.ciWaitStartedAt;

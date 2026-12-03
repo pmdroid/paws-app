@@ -208,6 +208,7 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         kind: "wait",
         reason: "ci",
         message: pull.readiness.message || "Waiting for CI on the candidate commit.",
+        ...(pull.readiness.pullRunMissing ? { ask: true as const } : {}),
         ...candidate,
       };
     case "review_threads":

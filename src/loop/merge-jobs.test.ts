@@ -935,6 +935,23 @@ describe("slow CI question", () => {
     expect((await getWorkItem(db, "eng-1"))?.state).toBe("awaiting_input");
   });
 
+  test("no pull_request run asks at once, with the CI-didn't-report question", async () => {
+    const { db, clock } = await queue();
+    await insertQueuedItem(db, { id: "eng-1", sessionKey: "ses", now: clock.now() });
+    await beginImplementRun(db, "eng-1", clock.now());
+    await enterMergeQueue(db, "eng-1", { phase: "merge_queue", wipCommit: "h" });
+    await enqueueJob(db, { queue: JOB_KIND.merge, payload: { itemId: "eng-1" }, now: clock.now() });
+    const job = (await claimNextJob(db, { now: clock.now(), queues: [JOB_KIND.merge] }))!;
+    expect(await parkMerge(db, job, clock.now(), { reason: "ci", ask: true })).toBe("ask");
+    const input = { checks: "CI didn't report", now: clock.now(), unreported: true };
+    expect(await askAboutSlowCi(db, "eng-1", input)).toBe(true);
+    expect(await askAboutSlowCi(db, "eng-1", input)).toBe(false);
+    const asked = await db.run((q) => q.all(q.orm.select().from(q.t.question)));
+    expect(asked.map((row) => row.body.split(";")[0])).toEqual([
+      "GitHub started no pull_request CI run on the accepted head within 10 minutes, so Paws hasn't merged it",
+    ]);
+  });
+
   test("Merge returns the accepted head to the merge queue and starts a fresh wait", async () => {
     const { db, clock } = await askedAboutSlowCi();
     const runs = (await listRuns(db, "eng-1")).length;

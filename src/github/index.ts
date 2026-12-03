@@ -17,6 +17,8 @@ export {
   createFakeReviewThreads,
   fakeMergeReadiness,
   fakeRequiredChecks,
+  fakeWorkflowCheck,
+  fakeWorkflowReads,
 } from "./fake";
 export type {
   FakeCheckContext,
@@ -26,6 +28,7 @@ export type {
   FakeGitHub,
   FakeMergeQueue,
   FakeReviewThread,
+  FakeWorkflows,
 } from "./fake";
 export {
   branchHasMergeQueue,

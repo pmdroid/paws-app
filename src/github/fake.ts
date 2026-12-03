@@ -26,7 +26,10 @@ export type FakeCheckContext = {
   completedAt?: string | null;
   databaseId?: number | null;
   summary?: string | null;
-  checkSuite?: { app: { slug: string } | null } | null;
+  checkSuite?: {
+    app: { slug: string } | null;
+    workflowRun?: { event: string; file: { path: string } | null } | null;
+  } | null;
   context?: string;
   state?: string;
   targetUrl?: string | null;
@@ -56,6 +59,7 @@ export function fakeMergeReadiness(head: string) {
         },
         pullRequest: {
           headRefOid: head,
+          createdAt: "2026-01-01T00:00:00Z",
           state: "OPEN",
           baseRefName: "main",
           baseRef: {
@@ -218,6 +222,35 @@ export function fakeRequiredChecks(
     };
   }
   return null;
+}
+
+export type FakeWorkflows = {
+  files?: Record<string, string>;
+  runs?: { event: string; path: string }[];
+};
+
+export function fakeWorkflowCheck(name: string, event: string, conclusion: string | null) {
+  const workflowRun = { event, file: { path: ".github/workflows/ci.yml" } };
+  const startedAt = event === "push" ? "2026-12-03T03:27:00Z" : "2026-12-03T07:46:00Z";
+  const checkSuite = { app: { slug: "github-actions" }, workflowRun };
+  return { name, conclusion, detailsUrl: `https://ci.example/${event}`, startedAt, checkSuite };
+}
+
+export function fakeWorkflowReads(
+  request: { method: string; path: string },
+  workflows: FakeWorkflows = {},
+): GitHubResponse | null {
+  if (request.method !== "GET") return null;
+  if (/\/actions\/runs\?head_sha=/.test(request.path))
+    return { status: 200, body: { workflow_runs: workflows.runs ?? [] } };
+  const file = /\/contents\/([^?]+)\?ref=/.exec(request.path);
+  if (!file) return null;
+  const text = workflows.files?.[decodeURIComponent(file[1]!)];
+  if (text === undefined) return { status: 404, body: {} };
+  return {
+    status: 200,
+    body: { content: Buffer.from(text).toString("base64"), encoding: "base64" },
+  };
 }
 
 export function createFakeGitHub(): FakeGitHub {

@@ -402,7 +402,7 @@ export const SLOW_CI_REASON = "ci_slow";
 export async function askAboutSlowCi(
   store: Db,
   itemId: string,
-  input: { checks: string; now: number },
+  input: { checks: string; now: number; unreported?: boolean },
 ): Promise<boolean> {
   // The read and the ask stay in one synchronous pass on SQLite, as before.
   return await store.transaction(function* (q) {
@@ -414,7 +414,9 @@ export async function askAboutSlowCi(
       { itemId, runId: item.currentRunId, sessionId: item.sessionKey, version: item.version },
       "time-limit",
       [
-        `GitHub CI is still pending ${hours} hours after it started on the accepted head; merge or stop?`,
+        input.unreported
+          ? "GitHub started no pull_request CI run on the accepted head within 10 minutes, so Paws hasn't merged it; merge or stop?"
+          : `GitHub CI is still pending ${hours} hours after it started on the accepted head; merge or stop?`,
         input.checks,
         `The accepted work is on branch \`${item.branchName || worktreeBranch(item)}\`.`,
         `${TIME_LIMIT_MERGE} keeps waiting for CI and merges once it passes, without another agent turn. Stop ends the task without merging: the branch and its pull request stay.`,
