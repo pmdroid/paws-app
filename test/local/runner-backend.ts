@@ -880,8 +880,8 @@ export async function probeRunnerBackend(
     await clearHostStatus(runnerId);
     observe("a refused, failed or missing stop checkpoint prevents interruption retry", true, {});
     const stalled = await item();
-    const turn = backend.forItem(stalled.id)(input(stalled));
-    const stalledTurn = assert.rejects(turn, /worker stalled/);
+    const stallOutcome = backend.forItem(stalled.id)(input(stalled));
+    const stalledTurn = assert.rejects(stallOutcome, /worker stalled/);
     const stalledCommand = await next();
     assert.equal(stalledCommand.type, "run");
     const assignment = { runnerId, runId: stalled.run.id, generation: 1 };
