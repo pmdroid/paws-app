@@ -50,6 +50,7 @@ import type {
 } from "../../../db";
 import {
   blockerCheckedAtForItemsSteps,
+  commentsWaitingLineSteps,
   getLinearConversationSourcesSteps,
   getTaskModesSteps,
   itemActivityFactsForItemsSteps,
@@ -2111,10 +2112,15 @@ export async function questionsFor(
     ]),
   ];
   const reads = await store.run(function* (q) {
+    const commentsWaiting = new Map<string, string | null>();
+    for (const { record } of asked)
+      if (record.state === "awaiting_input")
+        commentsWaiting.set(record.id, yield* commentsWaitingLineSteps(q, record.id));
     return {
       asks: yield* getLinkAsksSteps(q, ids),
       kinds: yield* openQuestionKindsSteps(q, ids),
       sources: yield* getLinearConversationSourcesSteps(q, sessions),
+      waiting: commentsWaiting,
     };
   });
   const links = (session: string, identifier: string): StatusQuestion["links"] => [
@@ -2134,7 +2140,9 @@ export async function questionsFor(
       runId: runIdOf(question.runId) ?? runIdOf(record.currentRunId),
       title: linkAsk?.title ?? (parsed.title || question.body),
       body: linkAsk?.detail ?? (parsed.body || question.body),
-      context: linkAsk ? "" : parsed.context,
+      context: [reads.waiting.get(record.id) ?? "", linkAsk ? "" : parsed.context]
+        .filter((part) => part !== "")
+        .join("\n\n"),
       ...(linkAsk && linkAsk.closedAt === null
         ? {
             linkAsk: {

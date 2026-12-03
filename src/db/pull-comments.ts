@@ -236,6 +236,16 @@ export function* pendingPullCommentsSteps(q: Q, itemId: string) {
   return rows.map(mapRow);
 }
 
+export function* commentsWaitingLineSteps(q: Q, itemId: string) {
+  const pending = yield* pendingPullCommentsSteps(q, itemId);
+  const pull = pending.at(-1)?.pullNumber;
+  if (pull === undefined) return null;
+  const n = pending.filter((comment) => comment.pullNumber === pull).length;
+  return n === 1
+    ? `1 new review comment on #${pull} is waiting. Your answer starts a round that includes it.`
+    : `${n} new review comments on #${pull} are waiting. Your answer starts a round that includes them.`;
+}
+
 export async function pendingPullComments(store: Db, itemId: string): Promise<PullCommentRecord[]> {
   return store.run((q) => pendingPullCommentsSteps(q, itemId));
 }

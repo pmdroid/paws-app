@@ -4,6 +4,7 @@ import {
   beginImplementRun,
   insertLinkAsk,
   insertQueuedItem,
+  recordPullComment,
   type Db,
 } from "../../../db";
 import { parseQuestionDetailResponse, parseQuestionListResponse } from "../contract";
@@ -105,6 +106,28 @@ describe("question resources", () => {
       expect(issue).toEqual({ id: item.id, title: item.title, agent: item.agent });
     }
     expect(list.questions[1]?.linkAsk).toMatchObject({ kind: "risk", head: "a".repeat(40) });
+  });
+
+  test("a question shows the review comments waiting on its answer", async () => {
+    const db = await database();
+    await asking(db, "ENG-1", "s1", "q-1");
+    for (const commentId of [1, 2])
+      await recordPullComment(db, {
+        source: "conversation",
+        commentId,
+        itemId: "ENG-1",
+        pullNumber: 7,
+        reviewId: null,
+        author: "sterling",
+        body: `Comment ${commentId}.`,
+        path: null,
+        line: null,
+        receivedAt: NOW - 1_000,
+      });
+    const card = (await provider(db, ["s1"]).questions()).questions[0];
+    expect(card?.context).toStartWith(
+      "2 new review comments on #7 are waiting. Your answer starts a round that includes them.",
+    );
   });
 
   test("a question outside the reader's sessions reads like an unknown one", async () => {

@@ -173,6 +173,23 @@ export function* lastOutboxSequenceSteps(q: Q, prefix: string) {
   }, 0);
 }
 
+export function* replaceUnsentOutboxPayloadSteps(q: Q, idempotencyKey: string, payload: unknown) {
+  const { outbox } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(outbox)
+      .set({ payload })
+      .where(
+        and(
+          eq(outbox.idempotencyKey, idempotencyKey),
+          eq(outbox.status, "pending"),
+          eq(outbox.attempts, 0),
+          isNull(outbox.lockedBy),
+        ),
+      ),
+  );
+}
+
 export function* getOutboxSteps(q: Q, id: number) {
   const { outbox } = q.t;
   const row = yield* q.one(q.orm.select().from(outbox).where(eq(outbox.id, id)));
