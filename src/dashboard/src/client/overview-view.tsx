@@ -158,7 +158,7 @@ export function viewOverview(
       <Toolbar
         title="Overview"
         filters={
-          <a className="overview-all" href={routeHref({ view: "issues", id: null })}>
+          <a className="overview-all font-semibold" href={routeHref({ view: "issues", id: null })}>
             All issues
           </a>
         }
@@ -228,6 +228,7 @@ function overviewRow(
       <span className="overview-action">
         {need && (
           <a
+            className="font-semibold"
             href={need.href}
             aria-label={`${need.action}: ${id}`}
             data-overview-answer={answer ? "" : undefined}
