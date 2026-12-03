@@ -126,6 +126,7 @@ test("admin export writes typed daily Parquet and records redacted failures", as
     fail = true;
     await daily(job!, {} as JobContext);
     fail = false;
+    for (let i = 0; i < 50; i++) await request("/run", "POST", { from: to, to });
     files.clear();
     await daily({ ...job!, payload: { day: Date.parse(to) } }, {} as JobContext);
     expect(files.size).toBe(8);

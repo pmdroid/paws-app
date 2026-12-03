@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns, gt, gte, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gt, gte, lt, ne, or, sql } from "drizzle-orm";
 import type { Q } from "./db";
 import { agentUsage, costExportRun, infraCost } from "./schema-pg";
 
@@ -34,6 +34,13 @@ export function* costExportRunsSteps(q: Q, workspaceId: string) {
       .orderBy(desc(costExportRun.startedAt), desc(costExportRun.id))
       .limit(50),
   );
+}
+
+export function* lastScheduledCostExportSteps(q: Q, workspaceId: string) {
+  const { workspaceId: workspace, trigger, status, startedAt, id } = costExportRun;
+  const where = and(eq(workspace, workspaceId), eq(trigger, "schedule"), ne(status, "running"));
+  const query = q.orm.select().from(costExportRun).where(where);
+  return yield* q.one(query.orderBy(desc(startedAt), desc(id)).limit(1));
 }
 
 export function* costExportWorkspacesSteps(q: Q) {
