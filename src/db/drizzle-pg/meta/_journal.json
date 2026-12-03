@@ -596,6 +596,20 @@
       "when": 1796247606622,
       "tag": "0084_agent_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1796273574198,
+      "tag": "0085_runner_command_run_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1796273577283,
+      "tag": "0086_drop_manual_runner_command_index",
+      "breakpoints": true
     }
   ]
 }
