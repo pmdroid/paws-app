@@ -19,6 +19,7 @@ import {
   dropSchedulerAdmissionSteps,
   hotFilesSteps,
   itemLinearIdentifierSteps,
+  latestItemIssueVmSteps,
   latestItemJobIdSteps,
   listBlocksOfSteps,
   listSchedulerAdmissionsSteps,
@@ -88,6 +89,8 @@ type Admission = {
   repositoryKey: string;
   sessionId: string | null;
 };
+const LIVE_VM = ["awake", "asleep", "creating"];
+
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 export type SchedulerOptions = {
   now?: number;
@@ -886,6 +889,14 @@ async function admit(
       if (!vms.has(itemId)) vms.set(itemId, yield* options.issueVm(q, itemId));
       return vms.get(itemId)!;
     }
+    // An item whose latest VM is still live keeps it, so its session doesn't move. This reads the
+    // VM directly and creates nothing: a new VM is only requested when no runner slot is open.
+    function* liveVmFor(itemId: string): Steps<IssueVmPlacement | null> {
+      if (!options.issueVm || vms.has(itemId)) return vms.get(itemId) ?? null;
+      const latest = yield* latestItemIssueVmSteps(q, itemId);
+      const live = latest?.deletedAt === null && LIVE_VM.includes(latest.state);
+      return live ? yield* vmFor(itemId) : null;
+    }
     const admitted: string[] = [];
     const outcomes = new Map<string, string>();
     let memo = { key: "", reasons: new Map<string, string | null>() };
@@ -900,7 +911,7 @@ async function admit(
       if (memo.reasons.has(waiter.id)) return memo.reasons.get(waiter.id)!;
       let reason: string | null = (yield* overlapping(waiter, occupants)) ? "overlap" : null;
       if (!reason) {
-        const vm = yield* vmFor(waiter.id);
+        const vm = yield* liveVmFor(waiter.id);
         const open = vm ? !("wait" in vm) : (yield* openRunner(waiter.id)) !== null;
         const pin = !open && !vm && (yield* verdictsFor(waiter.id))?.pinnedRunnerId;
         reason = open ? null : pin ? "pin" : "slot";
@@ -953,11 +964,16 @@ async function admit(
         )
           setup.add(item.id);
     const vmWaits = new Map<string, string>();
+    const vmSlots = new Set<string>();
+    function countVmSlot(itemId: string, vm: IssueVmPlacement | null) {
+      if (!vm || !("runnerId" in vm) || vmSlots.has(itemId) || !slots?.open.has(vm.runnerId))
+        return;
+      slots.open.set(vm.runnerId, slots.open.get(vm.runnerId)! - 1);
+      vmSlots.add(itemId);
+    }
     for (const { item, capped } of order) {
       if (capped || setup.has(item.id)) continue;
-      const vm = yield* vmFor(item.id);
-      if (vm && "runnerId" in vm && slots?.open.has(vm.runnerId))
-        slots.open.set(vm.runnerId, slots.open.get(vm.runnerId)! - 1);
+      countVmSlot(item.id, yield* liveVmFor(item.id));
       const pin = (yield* verdictsFor(item.id))?.pinnedRunnerId;
       if (pin) pinnedQueue.set(pin, (pinnedQueue.get(pin) ?? 0) + 1);
     }
@@ -969,15 +985,20 @@ async function admit(
       const { item, capped } = attempt;
       if (capped || setup.has(item.id)) continue;
       yield* claimPinned(item);
-      const vm = yield* vmFor(item.id);
+      // The owner's runners come first; a new issue VM is only for overflow or no runner at all.
+      let vm = yield* liveVmFor(item.id);
+      const ownerRunner = vm ? null : yield* openRunner(item.id);
+      if (!vm && (ownerRunner == null || free + credit(item.id, ownerRunner) <= 0)) {
+        vm = yield* vmFor(item.id);
+        countVmSlot(item.id, vm);
+      }
       if (vm && "wait" in vm) {
         vmWaits.set(item.id, vm.wait);
         outcomes.set(item.id, "slot");
         continue;
       }
       const prepare = vm !== null && "prepare" in vm;
-      const runnerId =
-        vm && "runnerId" in vm ? vm.runnerId : prepare ? null : yield* openRunner(item.id);
+      const runnerId = vm && "runnerId" in vm ? vm.runnerId : prepare ? null : ownerRunner;
       const reused = runnerId && !vm ? credit(item.id, runnerId) : 0;
       if (!vm && free + reused <= 0) {
         outcomes.set(item.id, "slot");
