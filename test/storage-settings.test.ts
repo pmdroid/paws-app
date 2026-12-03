@@ -347,3 +347,25 @@ describePglite((connect) => {
     expect((await call(send("PUT", { closeoutLogRetentionDays: 0 }), { store })).status).toBe(200);
   });
 });
+
+test("http endpoints are accepted only on localhost and the tailnet", async () => {
+  const put = (endpoint: string) =>
+    call(send("PUT", { ...s3, endpoint, secretAccessKey: "secret-marker" }));
+  for (const endpoint of [
+    "http://localhost:9000",
+    "http://127.0.0.1:9000",
+    "http://[::1]:9000",
+    "http://100.91.7.127:9000",
+    "http://rustfs.taile07e4.ts.net:9000",
+  ])
+    expect((await put(endpoint)).status).toBe(200);
+  for (const endpoint of [
+    "http://objects.example.invalid",
+    "http://10.0.0.5:9000",
+    "http://100.128.0.1",
+  ])
+    expect(await put(endpoint)).toEqual({
+      status: 400,
+      body: { error: "The endpoint must use https, or http on localhost or your tailnet." },
+    });
+});
