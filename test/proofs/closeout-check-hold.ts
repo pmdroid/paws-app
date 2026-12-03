@@ -42,6 +42,7 @@ items:
         linearIssueId: issue.issueId,
         identifier: issue.identifier,
         title: "Count shelves",
+        description: null,
         subIssues: [],
       });
       if (issue === issues[2]) break;
