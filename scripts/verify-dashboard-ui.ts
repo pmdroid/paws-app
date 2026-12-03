@@ -873,6 +873,22 @@ async function captureDesignScreens() {
         },
       },
     ];
+    await page.route("**/api/runners", (route) =>
+      route.fulfill({ json: { runners: [{ id: "R1", name: "agentbox", ownerUserId: "admin" }] } }),
+    );
+    await page.route("**/api/alerts", (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: "account_subscription_mismatch:A3:R1",
+            severity: "warning",
+            title: "Different subscription",
+            detail: "",
+            since: now,
+          },
+        ],
+      }),
+    );
     await page.route("**/api/runners/agent-accounts", (route) =>
       route.fulfill({ json: { canManage: true, accounts } }),
     );
@@ -889,6 +905,11 @@ async function captureDesignScreens() {
       await page.goto(f.origin + f.fill(path));
       await expect(page.locator("#content h1").first()).toHaveText(heading);
       if (name === "settings-agent-accounts") {
+        await expect(
+          page.getByText("Different subscription: sign in again with the same login"),
+        ).toBeVisible();
+        await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+        await expect(page.locator('#agent-account-add option[value="claude"]')).toHaveCount(0);
         await expect(page.getByRole("progressbar")).toHaveCount(3);
         await expect(page.getByRole("button", { name: "Manage Pascal · Max" })).toBeVisible();
       }

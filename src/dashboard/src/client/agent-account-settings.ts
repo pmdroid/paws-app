@@ -4,6 +4,7 @@ import { openAgentDeviceDialog } from "./agent-device-dialog";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { agentAccountsHeader } from "./settings-pages";
+import { readHealthAlerts } from "./health-alerts";
 import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
 import { gridRow, settingsRow, settingsSection, statusGlyph } from "./ui/design-markup";
@@ -34,6 +35,7 @@ export type AccountsView = {
   canManage: boolean;
   accounts: CentralAccount[] | null;
   runners: Record<string, string> | null;
+  mismatches?: ReadonlySet<string>;
   busy: string | null;
   error: string | null;
   rowError?: { id: string; message: string; renameDraft?: string } | null;
@@ -211,6 +213,26 @@ function accountPanel(
   return `<div class="acct-panel">${status ? `<p class="sub" data-account-status>${esc(status)}</p>` : ""}${settingsRow({ label: "Account name", controlId: nameId }, rename)}${token}${actions}${move ? settingsRow({ label: "Run order" }, move) : ""}</div>`;
 }
 
+function accountRunners(account: CentralAccount, view: AccountsView, busy: string): string {
+  const rows = Object.entries(view.runners ?? {}).map(([id, name]) => {
+    const mismatch = view.mismatches?.has(`account_subscription_mismatch:${account.id}:${id}`);
+    const status = mismatch
+      ? "Different subscription: sign in again with the same login"
+      : account.credential?.runner === name
+        ? "Last sign-in refreshed here"
+        : "Sign-in not reported";
+    const action = account.agent === "claude" ? "replace-token" : "sign-in";
+    const button =
+      mismatch && view.canManage && !account.signingIn
+        ? `<button class="btn compact" type="button" data-account-action="${action}"${busy}>Sign in</button>`
+        : "";
+    return `<li><div class="row"><span>${esc(name)}</span>${button}</div><p class="ds-hint">${status}</p></li>`;
+  });
+  return rows.length
+    ? `<ul class="acct-runners acct-list" aria-label="Runners" role="list">${rows.join("")}</ul>`
+    : "";
+}
+
 function accountRow(account: CentralAccount, index: number, count: number, view: AccountsView) {
   const label = esc(account.label);
   const busy = view.busy ? " disabled" : "";
@@ -218,12 +240,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
     count > 1
       ? `<span class="sr-only" data-account-rank aria-label="Priority ${index + 1} of ${count}">${index + 1}</span>`
       : "";
-  const role =
-    count < 2
-      ? ""
-      : index === 0
-        ? "Used first"
-        : `Used when ${index === 1 ? "the account above can't" : "the accounts above can't"} run`;
+  const role = count < 2 ? "" : index === 0 ? "Used first" : "Duplicate: remove it";
   const roleLine = role ? `<p class="ds-hint" data-account-role>${esc(role)}</p>` : "";
   const status = view.canManage ? "" : accountStatus(account, view.runners);
   const statusLine = status ? `<p class="sub" data-account-status>${esc(status)}</p>` : "";
@@ -243,6 +260,10 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
   const manage = view.canManage
     ? `<button class="btn compact" type="button" data-account-manage data-account-action="${open ? "close" : "open"}" aria-expanded="${open}" aria-label="${open ? "Close" : "Manage"} ${label}">${open ? "Close" : "Manage"}</button>`
     : "";
+  const duplicateRemove =
+    index > 0 && view.canManage && !open
+      ? `<button class="btn compact danger" type="button" data-account-action="remove"${busy}>Remove</button>`
+      : "";
   const move =
     view.canManage && count > 1
       ? `<button class="btn sm" type="button" data-account-action="up" aria-label="Move ${label} up"${index === 0 ? " disabled" : busy}>${UP}</button><button class="btn sm" type="button" data-account-action="down" aria-label="Move ${label} down"${index === count - 1 ? " disabled" : busy}>${DOWN}</button>`
@@ -256,10 +277,10 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       role: "group",
       "aria-label": account.label,
     },
-    `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
+    `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${duplicateRemove}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
   );
   const panel = open || [view.confirm, view.removing, view.apiKey].includes(account.id);
-  return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
+  return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${accountRunners(account, view, busy)}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
 }
 
 export function renderAgentAccountSettings(view: AccountsView): string {
@@ -277,12 +298,14 @@ export function renderAgentAccountSettings(view: AccountsView): string {
       return `<section class="acct-group">${settingsSection(AGENTS[agent])}<ol class="acct-list" data-agent-group="${agent}">${rows.map((row, index) => accountRow(row, index, rows.length, view)).join("")}</ol></section>`;
     })
     .join("");
-  const options = Object.entries(AGENTS).map(
-    ([id, name]) => `<option value="${id}">${name}</option>`,
-  );
-  const add = view.canManage
-    ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn compact">Add account</summary><form data-account-add class="acct-add-form"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="row"><button class="btn primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
-    : "";
+  const existing = new Set(view.accounts.map(({ agent }) => agent));
+  const options = Object.entries(AGENTS)
+    .filter(([id]) => !existing.has(id as Agent))
+    .map(([id, name]) => `<option value="${id}">${name}</option>`);
+  const add =
+    view.canManage && options.length
+      ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn compact">Add account</summary><form data-account-add class="acct-add-form"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="row"><button class="btn primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
+      : "";
   return `<section class="acct-page">${agentAccountsHeader(add)}${message}${groups || '<p class="empty">No agent accounts yet.</p>'}</section>`;
 }
 
@@ -325,13 +348,15 @@ export function createAgentAccountSettings(): {
     const [listing, listed] = await Promise.all([
       request<{ canManage: boolean; accounts: CentralAccount[] }>("/api/runners/agent-accounts"),
       Promise.all([
-        request<{ userId: string }>("/api/auth/session"),
+        request<{ userId: string; role: string }>("/api/auth/session"),
         request<{ runners: { id: string; name: string; ownerUserId: string }[] }>("/api/runners"),
       ]).catch((error) => {
         journalCaught(error, "agent-account-settings.load.runners", null);
         return null;
       }),
     ]);
+    const alerts = listed?.[0].role === "admin" ? await readHealthAlerts() : [];
+    view.mismatches = new Set(alerts.map(({ id }) => id));
     view.canManage = listing.canManage;
     view.accounts = listing.accounts;
     view.runners = listed
@@ -422,9 +447,9 @@ export function createAgentAccountSettings(): {
           }),
         id,
       );
-    else if (action === "open" || action === "close") {
+    else if (action === "open" || action === "close" || action === "replace-token") {
       Object.assign(view, {
-        open: action === "open" ? id : null,
+        open: action === "close" ? null : id,
         apiKey: null,
         confirm: null,
         removing: null,
@@ -434,6 +459,12 @@ export function createAgentAccountSettings(): {
       const row = [...(root?.querySelectorAll<HTMLElement>("[data-account-id]") ?? [])].find(
         (entry) => entry.dataset.accountId === id,
       );
+      if (action === "replace-token") {
+        const token = row?.querySelector<HTMLDetailsElement>("details.acct-token");
+        if (token) token.open = true;
+        row?.querySelector<HTMLInputElement>("[data-account-token] input")?.focus();
+        return;
+      }
       (
         row?.querySelector<HTMLElement>("div.acct-token input") ??
         row?.querySelector<HTMLElement>(
