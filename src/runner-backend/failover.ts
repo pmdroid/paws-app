@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import type { FallbackHistory, FallbackOutcome } from "../db";
 import { USAGE_LIMIT_RETRY_MS } from "../core";
-import { journalCaught } from "../journal";
+import { journal, journalCaught } from "../journal";
 import {
   DEFAULT_RUN_TIMEOUT_MS,
   recoverAcpConversation,
+  replayHistory,
   type RunAgentOptions,
   type RunAgentResult,
 } from "../acp";
@@ -309,29 +310,34 @@ export async function runWithFailover(
         input.itemId,
         "retrying runner failure",
       );
+      if (approved) basePrompt = `${basePrompt}\n\nContinuation instructions:\n${approved}`;
+      const replay = history.length
+        ? `Observed prior conversation:\n${replayHistory(history)}`
+        : "";
+      if (history.length)
+        journal(
+          `failover replay item=${input.itemId} entries=${history.length} chars=${replay.length}`,
+        );
       if (usageLimit) {
         // The run's transcript holds every earlier attempt, so each limit rebuilds from the base.
-        if (approved) basePrompt = `${basePrompt}\n\nContinuation instructions:\n${approved}`;
         prompt = [
           basePrompt,
           "The agent stopped at its usage limit. Continue the same task from where it stopped.",
-          history.length ? `Observed prior conversation:\n${JSON.stringify(history)}` : "",
+          replay,
         ]
           .filter(Boolean)
           .join("\n\n");
         continue;
       }
       prompt = [
-        prompt,
+        basePrompt,
         // A handed-over session may be restored on the new runner, so it is not always fresh.
         error.handedOver ? "" : "Continue in a fresh agent session.",
         error.message,
-        history.length ? `Observed prior conversation:\n${JSON.stringify(history)}` : "",
-        approved ? `Continuation instructions:\n${approved}` : "",
+        replay,
       ]
         .filter(Boolean)
         .join("\n\n");
-      basePrompt = prompt;
     }
   }
   throw new Error("Runner failover exhausted");
