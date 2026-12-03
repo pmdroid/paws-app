@@ -65,6 +65,15 @@ beforeEach(() => {
           [8, 16],
         ],
       });
+    if (path.endsWith("repository-rules")) {
+      return Response.json({
+        repositories: [
+          { repository: "owner/repo", mode: body?.mode ?? "shadow", hasRules: true },
+          { repository: "owner/docs", mode: "enforce", hasRules: true },
+          { repository: "owner/empty", mode: "shadow", hasRules: false },
+        ],
+      });
+    }
     if (path.endsWith("repository-descriptions")) {
       if (invalid) return Response.json({ error: "Descriptions are unavailable" }, { status: 503 });
       descriptions = descriptions.map((entry) =>
@@ -174,9 +183,10 @@ test("an empty repository is one row with one Add description action", async () 
   const row = window.document.querySelectorAll(".repository-description")[2]!;
   expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
     "Add description",
+    "Rules",
   ]);
   expect(row.querySelectorAll("input")).toHaveLength(0);
-  expect(row.textContent).toBe("owner/emptyAdd description");
+  expect(row.textContent).toBe("owner/emptyAdd descriptionRules");
   edit(2);
   expect(window.document.querySelector<HTMLInputElement>("#description-2")!.value).toBe("");
   window.document.querySelector<HTMLButtonElement>('[data-description-cancel="2"]')!.click();
@@ -299,4 +309,46 @@ test("a failed session refresh clears the repository view without starting anoth
   await settleReactWork();
   expect(window.document.querySelector("#repositories-settings")?.textContent).toBe("");
   expect(paths).toEqual(["/api/auth/session"]);
+});
+
+async function openRules(index: number) {
+  window.document.querySelector<HTMLButtonElement>(`[data-rules-tab="${index}"]`)!.click();
+  await settleReactWork();
+  return window.document.querySelector(`#repository-rules-${index}`)!;
+}
+
+test("admins see the saved Rulecheck mode for the selected repository", async () => {
+  await mount("repositories");
+  const panel = await openRules(1);
+  expect(panel.querySelector<HTMLInputElement>('[value="enforce"]')?.checked).toBe(true);
+});
+
+test("saving Fail puts the enforce mode for that repository", async () => {
+  await mount("repositories");
+  const form = (await openRules(0)).querySelector("form")!;
+  form.querySelector<HTMLInputElement>('[value="enforce"]')!.checked = true;
+  form.dispatchEvent(new window.SubmitEvent("submit", { bubbles: true, cancelable: true }));
+  await settleReactWork();
+  expect(calls.at(-1)).toEqual({
+    path: "/api/settings/repository-rules",
+    method: "PUT",
+    body: { repository: "owner/repo", mode: "enforce" },
+    csrf: "test-token",
+  });
+  expect(window.document.querySelector("#repository-rules-0")?.textContent).toContain(
+    "Rule settings saved.",
+  );
+});
+
+test("repositories without rules have a disabled Rulecheck mode", async () => {
+  await mount("repositories");
+  const panel = await openRules(2);
+  expect(panel.textContent).toContain("No rules on main yet.");
+  expect(panel.querySelectorAll("fieldset[disabled] input[type=radio]")).toHaveLength(2);
+});
+
+test("members do not see the repository Rules tab", async () => {
+  await mount("repositories", false);
+  expect(window.document.querySelector("[data-rules-tab]")).toBeNull();
+  expect(calls.some(({ path }) => path.endsWith("repository-rules"))).toBe(false);
 });
