@@ -238,7 +238,8 @@ test("three rejected starts raise the no live Paws item alert with the reason", 
         title: "task has no live Paws item",
         detail: expect.stringContaining("Linear refused the session"),
       });
-    now = failed!.runAt;
+    if (!failed) throw new Error("The failed check did not update its job");
+    now = failed.runAt;
   }
   expect(f.creates).toHaveLength(3);
   expect(f.delivered).toHaveLength(0);
