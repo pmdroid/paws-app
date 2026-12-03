@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { parse } from "yaml";
 import { z } from "zod";
 import {
   acquireOperationToken,
@@ -26,7 +27,17 @@ const contextsSchema = z.object({
         databaseId: z.number().nullable().optional(),
         summary: z.string().nullable().optional(),
         checkSuite: z
-          .object({ app: z.object({ slug: z.string() }).nullable().optional() })
+          .object({
+            app: z.object({ slug: z.string() }).nullable().optional(),
+            workflowRun: z
+              .object({
+                event: z.string(),
+                url: z.string(),
+                file: z.object({ path: z.string() }).nullable(),
+              })
+              .nullable()
+              .optional(),
+          })
           .nullable()
           .optional(),
         context: z.string().optional(),
@@ -51,6 +62,7 @@ const responseSchema = z.object({
       }),
       pullRequest: z.object({
         headRefOid: z.string(),
+        createdAt: z.string().optional(),
         state: z.enum(["OPEN", "CLOSED", "MERGED"]),
         baseRefName: z.string(),
         baseRef: z
@@ -100,6 +112,7 @@ const query = `query MergeReadiness($owner: String!, $repo: String!, $number: In
     }
     pullRequest(number: $number) {
       headRefOid
+      createdAt
       state
       baseRefName
       baseRef {
@@ -124,7 +137,7 @@ const query = `query MergeReadiness($owner: String!, $repo: String!, $number: In
 fragment Contexts on StatusCheckRollupContextConnection {
   pageInfo { hasNextPage endCursor }
   nodes {
-    ... on CheckRun { name conclusion detailsUrl startedAt completedAt databaseId summary checkSuite { app { slug } } }
+    ... on CheckRun { name conclusion detailsUrl startedAt completedAt databaseId summary checkSuite { app { slug } workflowRun { event url file { path } } } }
     ... on StatusContext { context state targetUrl createdAt description }
   }
 }`;
@@ -150,6 +163,8 @@ export type Readiness = {
   /** Every check on the head with its conclusion, set when CI is green. */
   passed?: PassedCheck[];
   main?: MainCi;
+  pullRunMissing?: true;
+  pullRunDueAt?: number;
   rateLimitResetAt?: number;
 };
 
@@ -176,6 +191,7 @@ type Check = {
    * merge only when branch protection requires it. A check run whose app is hidden is not.
    */
   thirdParty: boolean;
+  workflow: { event: string; path: string; url: string } | null;
 };
 
 /** Lines and characters of a failing check's log that Paws keeps and hands to the agent. */
@@ -255,6 +271,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
     const allChecks: Check[] = [];
     const baseChecks: Check[] = [];
     let baseBranch = "";
+    let pullCreatedAt = Number.NaN;
     let unresolved = 0;
     const cursors = {
       checks: null as string | null,
@@ -319,6 +336,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
         return { outcome: "blocked", message: "pull request base branch no longer exists" };
       }
       baseBranch = pull.baseRefName;
+      pullCreatedAt = Date.parse(pull.createdAt ?? "");
       const rollups = {
         checks: commit.statusCheckRollup,
         base: pull.baseRef.target.statusCheckRollup ?? null,
@@ -345,14 +363,29 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
     }
     const required = await readRequiredChecks(input, token, baseBranch);
     if (required === null) return unreadable();
-    const checks = latestPerName(allChecks, (check) => check);
+    const publishedAt = (await input.publishedAt?.(input.head)) ?? null;
+    const pullRuns = await pullRequestChecks(input, token, baseBranch, required, allChecks);
+    if (pullRuns === null) return unreadable();
+    const checks = latestPerName(pullRuns.checks, (check) => check);
     const ci = judgeChecks(
       checks,
       latestPerName(baseChecks, (check) => check),
       required,
       baseBranch,
-      (await input.publishedAt?.(input.head)) ?? null,
+      publishedAt,
     );
+    if (ci.outcome === "pending" && pullRuns.missing.length) {
+      const dueAt =
+        Math.max(publishedAt ?? -Infinity, pullCreatedAt || -Infinity) + PULL_RUN_WAIT_MS;
+      if (Number.isFinite(dueAt)) {
+        if (Date.now() < dueAt) return { ...ci, pullRunDueAt: dueAt };
+        return {
+          ...ci,
+          message: `${PULL_RUN_MISSING}: GitHub started no pull_request run of ${pullRuns.missing.join(", ")} for ${input.head.slice(0, 7)} within 10 min. Push again or re-run CI.`,
+          pullRunMissing: true,
+        };
+      }
+    }
     if (ci.outcome === "ci_failed") return await withLogTails(input, token, ci, checks);
     if (ci.outcome !== "ready") return ci;
     const passed = checks.map((check) => ({
@@ -429,6 +462,13 @@ function toChecks(nodes: z.infer<typeof contextsSchema>["nodes"]): Check[] {
             ? node.databaseId
             : null,
         summary: node.summary ?? node.description ?? null,
+        workflow: node.checkSuite?.workflowRun?.file
+          ? {
+              event: node.checkSuite.workflowRun.event,
+              url: node.checkSuite.workflowRun.url,
+              path: node.checkSuite.workflowRun.file.path,
+            }
+          : null,
         thirdParty:
           node.context !== undefined ||
           (typeof node.checkSuite?.app?.slug === "string" &&
@@ -459,6 +499,147 @@ function startedLater(
     if (Number.isFinite(left) && Number.isFinite(right) && left !== right) return left > right;
   }
   return false;
+}
+
+const PULL_EVENTS = new Set(["pull_request", "pull_request_target"]);
+const PULL_RUN_WAIT_MS = 10 * 60_000;
+export const PULL_RUN_MISSING = "CI didn't report";
+
+async function pullRequestChecks(
+  input: ReadinessInput,
+  token: string,
+  base: string,
+  required: Set<string>,
+  all: Check[],
+): Promise<{ checks: Check[]; missing: string[] } | null> {
+  const paths = new Set(
+    all.flatMap((check) =>
+      required.has(check.name) && check.workflow ? [check.workflow.path] : [],
+    ),
+  );
+  const triggered = new Set<string>();
+  for (const path of paths) {
+    const on = await pullRequestTrigger(input, token, path, base);
+    if (on === null) return null;
+    if (on) triggered.add(path);
+  }
+  if (triggered.size === 0) return { checks: all, missing: [] };
+  const runs = await pullRequestRuns(input, token);
+  if (!runs) return null;
+  const gatedNames = new Set(
+    all
+      .filter(
+        (check) => required.has(check.name) && check.workflow && triggered.has(check.workflow.path),
+      )
+      .map(({ name }) => name),
+  );
+  const checks = all.flatMap((check) => {
+    if (!gatedNames.has(check.name)) return [check];
+    const workflow = check.workflow;
+    if (!workflow || !triggered.has(workflow.path)) return [];
+    const run = runs.get(workflow.path);
+    if (run?.status !== "completed") return [];
+    const result = run.conclusion?.toUpperCase() ?? "";
+    if (!GREEN.has(result))
+      return [
+        {
+          ...check,
+          result: FAILED.has(result) ? result : "FAILURE",
+          url: run.html_url,
+          actionsJob: null,
+        },
+      ];
+    return String(run.id) === workflowRun(workflow.url) ? [check] : [];
+  });
+  return { checks, missing: [...triggered].filter((path) => !runs.has(path)) };
+}
+
+async function pullRequestTrigger(
+  input: ReadinessInput,
+  token: string,
+  path: string,
+  base: string,
+): Promise<boolean | null> {
+  const file = path.split("/").map(encodeURIComponent).join("/");
+  const read = await input.client.request({
+    method: "GET",
+    path: `${repoApiPath(input.owner, input.repo, `/contents/${file}`)}?ref=${encodeURIComponent(base)}`,
+    token,
+  });
+  if (read.status === 404) return false;
+  const body = read.body as { content?: unknown; encoding?: unknown } | null;
+  if (read.status !== 200 || typeof body?.content !== "string" || body.encoding !== "base64")
+    return null;
+  try {
+    const on = parse(Buffer.from(body.content, "base64").toString("utf8"))?.on;
+    if (!on || typeof on !== "object" || Array.isArray(on))
+      return [on].flat().some((event) => PULL_EVENTS.has(event));
+    return [...PULL_EVENTS].some(
+      (event) => Object.hasOwn(on, event) && matchesBase(on[event], base),
+    );
+  } catch (error) {
+    journalCaught(error, "readiness.pullRequestTrigger", null);
+    return null;
+  }
+}
+
+function matchesBase(
+  filters: { branches?: string[]; "branches-ignore"?: string[] } | null,
+  base: string,
+): boolean {
+  const ignores = filters?.["branches-ignore"];
+  const patterns = filters?.branches ?? ignores ?? [];
+  let included = !filters?.branches;
+  for (const pattern of patterns) {
+    const negated = pattern.startsWith("!");
+    const glob = negated ? pattern.slice(1) : pattern;
+    const regex = glob.replace(/\\.|\*\*|\*|\[[^\]]+\]|[.^$${}()|]/g, (part) => {
+      if (part === "**") return ".*";
+      if (part === "*") return "[^/]*";
+      if (part.startsWith("[")) return part;
+      return RegExp.escape(part.startsWith("\\") ? part.slice(1) : part);
+    });
+    if (new RegExp(`^${regex}$`).test(base)) included = !ignores && !negated;
+  }
+  return included;
+}
+
+async function pullRequestRuns(input: ReadinessInput, token: string) {
+  const response = await input.client.request({
+    method: "GET",
+    path: repoApiPath(input.owner, input.repo, `/actions/runs?head_sha=${input.head}&per_page=100`),
+    token,
+  });
+  const parsed = z
+    .object({
+      workflow_runs: z.array(
+        z.object({
+          id: z.number(),
+          path: z.string(),
+          event: z.string(),
+          status: z.string(),
+          conclusion: z.string().nullable(),
+          html_url: z.string(),
+          head_sha: z.string(),
+          pull_requests: z.array(z.object({ number: z.number() })).optional(),
+        }),
+      ),
+    })
+    .safeParse(response.body);
+  if (response.status !== 200 || !parsed.success) return null;
+  const runs = new Map<string, (typeof parsed.data.workflow_runs)[number]>();
+  for (const run of parsed.data.workflow_runs) {
+    if (
+      run.head_sha !== input.head ||
+      !PULL_EVENTS.has(run.event) ||
+      (run.pull_requests?.length &&
+        !run.pull_requests.some(({ number }) => number === input.prNumber))
+    )
+      continue;
+    const path = run.path.split("@")[0]!;
+    if (run.id > (runs.get(path)?.id ?? 0)) runs.set(path, run);
+  }
+  return runs;
 }
 
 function judgeChecks(

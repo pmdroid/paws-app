@@ -32,10 +32,12 @@ import {
   defaultGitExec,
   fakeMergeReadiness,
   fakeRequiredChecks,
+  fakeWorkflowReads,
   readPullCi,
   readPullMergeable,
   rerunFailedCi,
   type FakeMergeQueue,
+  type FakeWorkflows,
   type GitHubClient,
   type GitHubResponse,
 } from "../github";
@@ -206,6 +208,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     orders: new Map<string, TaskMergeSettings["order"]>(),
     /** GitHub's "Require branches to be up to date before merging" on main. */
     upToDateRule: false,
+    required: [] as string[],
+    workflows: {} as FakeWorkflows,
     packages: [] as string[],
     /** The risk approval the lane reads for head S; normal tier unless a test says otherwise. */
     risk: (_head: string): RiskApproval => "not_required",
@@ -324,7 +328,9 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         state.ciReruns.push(req.path);
         return { status: 201, body: {} };
       }
-      const required = fakeRequiredChecks(req);
+      const required =
+        fakeRequiredChecks(req, { protection: state.required }) ??
+        (state.workflows.files ? fakeWorkflowReads(req, state.workflows) : null);
       if (required) return required;
       const pull = /^\/repos\/acme\/app\/pulls\/(\d+)$/.exec(req.path);
       if (req.method === "GET" && pull) return pullResponse(Number(pull[1]));
