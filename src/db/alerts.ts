@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   exists,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -14,6 +15,7 @@ import {
   lte,
   max,
   min,
+  ne,
   notExists,
   or,
   sql,
@@ -27,6 +29,7 @@ import { type Q, type Steps } from "./db";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
 import { activeRunnerIdsSteps, runnerOccupancySteps } from "./runner-capacity";
+import { runnerLeaseCutoff } from "./runner-lease";
 import type { FixTriggers } from "./fix-records";
 import type { StartupFailure } from "./startup-pause";
 import type { QueueWaitingFor } from "./runner-verdicts";
@@ -147,8 +150,10 @@ export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
       .where(or(eq(workItemEvent.fromState, "queued"), eq(workItemEvent.toState, "queued"))),
   );
   let freeSlots = 0;
+  let capacity = 0;
   for (const runnerId of yield* activeRunnerIdsSteps(q, now)) {
     const occupancy = yield* runnerOccupancySteps(q, runnerId, now);
+    capacity += occupancy.capacity;
     freeSlots += Math.max(0, occupancy.capacity - occupancy.occupied);
   }
   return {
@@ -158,7 +163,45 @@ export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
     queuedNow: queued !== undefined,
     lastQueuedAt: (lastQueued?.at ?? null) === null ? null : Number(lastQueued!.at),
     freeSlots,
+    capacity,
   };
+}
+
+export function* runningAlertFactsSteps(q: Q, now: number) {
+  const { workItem: item, workItemEvent: event, runnerWork: work, run, runnerEvent } = q.t;
+  const entered = q.orm
+    .select({ at: event.at })
+    .from(event)
+    .where(
+      and(eq(event.itemId, item.id), eq(event.toState, "running"), ne(event.fromState, "running")),
+    )
+    .orderBy(desc(event.version))
+    .limit(1);
+  const lastEvent = q.orm
+    .select({ at: max(runnerEvent.receivedAt) })
+    .from(runnerEvent)
+    .where(eq(runnerEvent.runId, work.runId));
+  return yield* q.all(
+    q.orm
+      .select({
+        identifier: item.linearIdentifier,
+        since: sql`coalesce((${entered}), ${item.createdAt})`.mapWith(Number),
+        lease: work.runId,
+        lastProgressAt: sql`coalesce((${lastEvent}), ${run.createdAt})`.mapWith(Number),
+      })
+      .from(item)
+      .leftJoin(
+        work,
+        and(
+          eq(work.runId, item.currentRunId),
+          isNull(work.endedAt),
+          gt(work.leaseUntil, runnerLeaseCutoff(now)),
+        ),
+      )
+      .leftJoin(run, eq(run.id, work.runId))
+      .where(eq(item.state, "running"))
+      .orderBy(item.linearIdentifier, item.id),
+  );
 }
 
 export type CloseoutTestFailureRow = {
