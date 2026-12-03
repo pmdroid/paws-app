@@ -206,6 +206,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "workspace",
     "worktree-checkout",
     "runner-transcript-config",
+    "runner-protocol",
     "telemetry",
   ],
   skills: ["journal", "core", "db", "runner-protocol"],
