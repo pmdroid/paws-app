@@ -3002,7 +3002,8 @@ export class Orchestrator {
       await this.executeQueued(job);
     } catch (error) {
       const itemId = readString(job.payload, "itemId");
-      const item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
+      const item =
+        itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (capacityWaitIn(error) && item?.currentRunId)
         capacityRun = { itemId: item.id, runId: item.currentRunId };
       if (
@@ -3044,31 +3045,6 @@ export class Orchestrator {
         );
         return;
       }
-      if (item.state === "queued") {
-        const now = this.now();
-        if (item.currentRunId)
-          await this.store.transaction(function* (q) {
-            if (yield* context.isCurrentSteps(q))
-              yield* closeActiveRunSteps(q, item.currentRunId!, now);
-          });
-        const wait = await this.nextRunnerWait(job, error);
-        if (
-          wait &&
-          (await waitForRunnerSlot(this.store, job, this.now(), this.runnerWaitMs(wait), wait)) ===
-            "parked"
-        ) {
-          capacityParked = true;
-          return;
-        }
-        if (job.attempts >= job.maxAttempts || error instanceof RunnerCommandRejectedError)
-          await this.fail(
-            item,
-            "run_error",
-            error instanceof Error ? error.message : String(error),
-            error,
-          );
-        throw error;
-      }
       const refused = repositoryRefusedIn(error);
       if (refused && (await this.askRunnerRepository(item, refused))) {
         journalCaught(
@@ -3103,6 +3079,31 @@ export class Orchestrator {
           this.options.journal,
         );
         return;
+      }
+      if (item.state === "queued") {
+        const now = this.now();
+        if (item.currentRunId)
+          await this.store.transaction(function* (q) {
+            if (yield* context.isCurrentSteps(q))
+              yield* closeActiveRunSteps(q, item.currentRunId!, now);
+          });
+        const wait = await this.nextRunnerWait(job, error);
+        if (
+          wait &&
+          (await waitForRunnerSlot(this.store, job, this.now(), this.runnerWaitMs(wait), wait)) ===
+            "parked"
+        ) {
+          capacityParked = true;
+          return;
+        }
+        if (job.attempts >= job.maxAttempts || error instanceof RunnerCommandRejectedError)
+          await this.fail(
+            item,
+            "run_error",
+            error instanceof Error ? error.message : String(error),
+            error,
+          );
+        throw error;
       }
       if (slotsBusy(error)) {
         await this.settleItemAwake(item.id);
@@ -3528,7 +3529,7 @@ export class Orchestrator {
     if (
       !current ||
       current.cancelRequested ||
-      !["running", "verifying", "recovering"].includes(current.state)
+      !["queued", "running", "verifying", "recovering"].includes(current.state)
     )
       return false;
     const sessionId = this.activitySession(current);
@@ -3827,8 +3828,10 @@ export class Orchestrator {
           await this.requeueForModel(item, job, "Wait for a usable Closeout policy on main.");
         return;
       }
-      item = await this.beginQueuedItem(item);
-      if (!item) return;
+      if (!this.options.remoteExecution?.dispatchOnAssignment) {
+        item = await this.beginQueuedItem(item);
+        if (!item) return;
+      }
       if (prepareVm && !("runnerId" in prepareVm)) {
         await this.requeueForModel(item, job, "Wait for the repository's issue VM.");
         return;
@@ -4621,7 +4624,13 @@ export class Orchestrator {
           (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input"
         )
           return;
-        if (error instanceof RunnerSetupRequired || capacityWaitIn(error) || isTransient(error)) {
+        if (
+          repositoryRefusedIn(error) ||
+          usageResetAt(error) !== null ||
+          error instanceof RunnerSetupRequired ||
+          capacityWaitIn(error) ||
+          isTransient(error)
+        ) {
           // A temporary failure before the agent starts retries with backoff. A person is asked
           // only once the retries are spent.
           if (typeof error === "object" && error !== null) this.preparationFailures.add(error);
@@ -4637,7 +4646,7 @@ export class Orchestrator {
         await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
         const summary = `Closeout: blocked\n${error instanceof Error ? error.message : String(error)}`;
         await this.post(item, "thought", summary, `${run.id}:profile-preflight`);
-        await this.askCloseoutHelp(item, undefined, summary);
+        await this.askCloseoutHelp(item, undefined, summary, undefined, true);
         return;
       }
       await this.refreshMain(item, "orchestrator.runItem.fetchUpstreamMain");
@@ -6834,8 +6843,9 @@ export class Orchestrator {
     result: GateResult | undefined,
     summary: string,
     reviewerFault?: { base: string; head: string },
+    preparation = false,
   ): Promise<void> {
-    if ((await this.closeoutStopped(item.id)) !== null) return;
+    if ((await this.closeoutStopped(item.id, preparation)) !== null) return;
     await this.assertJobCurrent(item.id);
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (!current) return;
@@ -12040,10 +12050,13 @@ export class Orchestrator {
    * leaves the item in `verifying` would otherwise leave nobody to accept, restart or ask
    * (PAS-771). A drop that keeps the item in `verifying` is noted for {@link settleVerifying}.
    */
-  private async closeoutStopped(itemId: string): Promise<string | null> {
+  private async closeoutStopped(itemId: string, preparation = false): Promise<string | null> {
     const current = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (current === null || current.state === "cancelled") return "the task was cancelled";
-    if (!["running", "verifying", "merge_queue"].includes(current.state))
+    if (
+      !(preparation && current.state === "queued") &&
+      !["running", "verifying", "merge_queue"].includes(current.state)
+    )
       return `the task is already ${current.state}`;
     const reason = this.shuttingDown
       ? "Paws is shutting down"
@@ -13475,7 +13488,7 @@ export class Orchestrator {
         prompt: "",
         signal,
       }).catch((error: unknown) => {
-        if (error instanceof RunnerSetupRequired) throw error;
+        if (error instanceof RunnerSetupRequired || usageResetAt(error) !== null) throw error;
         throw new Error(
           `${role} preparation failed: ${error instanceof Error ? error.message : String(error)}`,
           { cause: error },
