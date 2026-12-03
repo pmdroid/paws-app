@@ -13,6 +13,7 @@ import {
   mergedPathsSinceSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
+  redelegationFailuresSteps,
   listStartupPausesSteps,
   pinnedRunnerBacklogsSteps,
   quotaExhaustionFactsSteps,
@@ -616,7 +617,22 @@ export async function readAlerts(
     }),
   );
   const backlog = await db.run((q) => inboxBacklogSteps(q, now));
-  const orphans = await db.run((q) => orphanedBlockerFactsSteps(q));
+  const orphans = orphanedBlockers(await db.run((q) => orphanedBlockerFactsSteps(q)), now);
+  const redelegations = await db.run((q) => redelegationFailuresSteps(q));
+  const sessionAlerts = new Map(orphans.map((alert) => [alert.id, alert]));
+  for (const { identifier, reason, since } of redelegations) {
+    const id = `orphaned_blocker:${identifier}`;
+    const failure = `Paws could not start a new session after 3 attempts. ${reason}`;
+    const prior = sessionAlerts.get(id);
+    sessionAlerts.set(id, {
+      id,
+      severity: "warning",
+      title: prior?.title ?? `${identifier} has no live Paws item`,
+      detail: prior ? `${prior.detail} ${failure}` : failure,
+      since: Math.min(since, prior?.since ?? since),
+      ...(prior?.count === undefined ? {} : { count: prior.count }),
+    });
+  }
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
@@ -652,7 +668,7 @@ export async function readAlerts(
     ...deadOutbox(facts.deadOutbox),
     ...idleCapacity(facts, now),
     ...intakeBacklog(backlog, now),
-    ...orphanedBlockers(orphans, now),
+    ...sessionAlerts.values(),
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),
     ...runnerPinnedBacklog(pinned, now),
