@@ -116,16 +116,22 @@ describe("a merge GitHub refuses", () => {
       settings: { mainMoved: "ci" },
     }));
     const item = await h.addItem("ACME-5");
-    h.state.mergeDenial = async () => {
-      h.state.mergeDenial = null;
-      await h.moveMain("other.txt", "merged first\n");
-      h.state.mergeState = "behind";
-      return {
+    let refusals = 0;
+    h.state.mergeDenial = async () => (
+      refusals++,
+      {
         status: 405,
         body: { message: "Head branch was modified. Review and try the merge again." },
-      };
+      }
+    );
+    h.state.onPullRead = async () => {
+      h.state.onPullRead = async () => {};
+      await h.moveMain("other.txt", "merged first\n");
+      h.state.mergeState = "behind";
     };
     expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "ci" });
+    expect(refusals).toBe(1);
+    h.state.mergeDenial = null;
     expect(await findOpenQuestion(h.db, `ses-${item.id}`)).toBeNull();
     expect((await getWorkItem(h.db, item.id))?.state).toBe("merge_queue");
     h.state.mergeState = null;
@@ -188,5 +194,65 @@ describe("a merge GitHub refuses", () => {
     });
     expect(await h.pass(item.id)).toMatchObject({ kind: "failed", reason: "merge" });
     expect(await findOpenQuestion(h.db, `ses-${item.id}`)).toBeNull();
+  });
+
+  test("a pull request GitHub reports as conflicting goes back to rebase without a merge call", async () => {
+    const h = (harness = await mergeHarnessPg(await tempStore()));
+    const item = await h.addItem("ACME-9");
+    let calls = 0;
+    h.state.mergeDenial = async () => (calls++, null);
+    h.state.lazyMergeable.set(item.pull, 2);
+    h.state.mergeState = "dirty";
+    expect(await h.pass(item.id)).toEqual({ kind: "returned" });
+    expect(calls).toBe(0);
+    expect(h.github.merged).toEqual([]);
+    expect(await findOpenQuestion(h.db, `ses-${item.id}`)).toBeNull();
+    expect((await agentJobs(h)).map((job) => job.queue)).toEqual([JOB_KIND.resume]);
+  });
+
+  test("a refusal for merge conflicts goes back to rebase once without asking", async () => {
+    const h = (harness = await mergeHarnessPg(await tempStore()));
+    const item = await h.addItem("ACME-10");
+    h.state.mergeDenial = async () => ({
+      status: 405,
+      body: { message: "Pull Request has merge conflicts" },
+    });
+    expect(await h.pass(item.id)).toEqual({ kind: "returned" });
+    expect(await findOpenQuestion(h.db, `ses-${item.id}`)).toBeNull();
+    expect((await agentJobs(h)).map((job) => job.queue)).toEqual([JOB_KIND.resume]);
+  });
+
+  function baseModified(h: MergeHarnessPg, times: number): () => number {
+    let calls = 0;
+    h.state.mergeDenial = async () =>
+      ++calls > times
+        ? null
+        : {
+            status: 405,
+            body: { message: "Base branch was modified. Review and try the merge again." },
+          };
+    return () => calls;
+  }
+
+  test("a base branch modified twice is sent again after 30 s and merges without asking", async () => {
+    const h = (harness = await mergeHarnessPg(await tempStore()));
+    const item = await h.addItem("ACME-11");
+    const calls = baseModified(h, 2);
+    expect(await h.pass(item.id)).toEqual({ kind: "merged" });
+    expect(calls()).toBe(3);
+    expect(h.state.sleeps.filter((ms) => ms === 30_000)).toHaveLength(2);
+    expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([item.accepted]);
+    expect(await findOpenQuestion(h.db, `ses-${item.id}`)).toBeNull();
+  });
+
+  test("a base branch modified four times goes back to rebase", async () => {
+    const h = (harness = await mergeHarnessPg(await tempStore()));
+    const item = await h.addItem("ACME-12");
+    const calls = baseModified(h, 4);
+    expect(await h.pass(item.id)).toEqual({ kind: "returned" });
+    expect(calls()).toBe(4);
+    expect(h.github.merged).toEqual([]);
+    expect(await findOpenQuestion(h.db, `ses-${item.id}`)).toBeNull();
+    expect((await agentJobs(h)).map((job) => job.queue)).toEqual([JOB_KIND.resume]);
   });
 });
