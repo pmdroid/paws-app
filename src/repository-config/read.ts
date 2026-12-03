@@ -26,7 +26,10 @@ export async function readMirrorRepositoryConfig(
   if (!pending) reads.set(remote, (pending = new Map()));
   const existing = pending.get(mirror);
   if (existing) return existing;
-  const read = readMirror(mirror, remote);
+  const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote).then((file) => ({
+    ...repositoryConfigFrom(file),
+    ...(file.ok ? { mainCommit: file.commit } : {}),
+  }));
   pending.set(mirror, read);
   try {
     return await read;
@@ -36,27 +39,20 @@ export async function readMirrorRepositoryConfig(
   }
 }
 
-function readMirror(mirror: string, remote: Parameters<typeof trustedMainFile>[2]) {
-  return trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote).then((file) => ({
-    ...repositoryConfigFrom(file),
-    ...(file.ok ? { mainCommit: file.commit } : {}),
-  }));
-}
-
 export function createRepositoryVmReader(
   remote: Parameters<typeof trustedMainFile>[2],
   onError: (error: unknown) => void,
   timeoutMs = 30_000,
 ) {
-  const cache = new Map<string, { file: RepositoryVm; expires: number }>();
-  const pending = new Map<string, Promise<void>>();
+  const cache = new Map<string, { file: RepositoryVm; expires: number } | Promise<void>>();
   const load = async (mirror: string) => {
     const timer = new AbortController();
     let file: RepositoryVm = { packages: [] };
     try {
       const fallback = { vm: file, error: "repository VM requirements read timed out" };
       const timeout = setTimeout(timeoutMs, fallback, { signal: timer.signal });
-      const config = await Promise.race([readMirror(mirror, remote), timeout]);
+      const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote);
+      const config = await Promise.race([read.then(repositoryConfigFrom), timeout]);
       if (config.error) onError(new Error(config.error));
       file = config.vm;
     } catch (error) {
@@ -64,14 +60,14 @@ export function createRepositoryVmReader(
     } finally {
       timer.abort();
       cache.set(mirror, { file, expires: Date.now() + 60_000 });
-      pending.delete(mirror);
     }
   };
 
   return (mirror: string): RepositoryVm | undefined => {
     const cached = cache.get(mirror);
+    if (cached instanceof Promise) return undefined;
     if (cached && Date.now() < cached.expires) return cached.file;
-    if (!pending.has(mirror)) pending.set(mirror, setImmediate(mirror).then(load));
+    cache.set(mirror, setImmediate(mirror).then(load));
     return undefined;
   };
 }

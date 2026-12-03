@@ -121,7 +121,7 @@ export default {
     const fetch = git.fetchOriginMain;
     const errors: unknown[] = [];
     git.fetchOriginMain = () => new Promise<never>(() => {});
-    const reader = createRepositoryVmReader(git, (error) => errors.push(error), 250);
+    const reader = createRepositoryVmReader(git, (error) => errors.push(error), 1_000);
     const readDefault = () => reader(REPOSITORY);
     await pass(readDefault, "default");
     await waitFor(readDefault);
@@ -146,22 +146,15 @@ export default {
     git.put(".agents/paws.yaml", repo.files.get(REPOSITORY)!);
     const gate = Promise.withResolvers<void>();
     git.fetchOriginMain = (mirror) => gate.promise.then(() => fetch(mirror));
-    const readLarge = createRepositoryVmReader(git, (error) => errors.push(error));
-    const read = () => readLarge(REPOSITORY);
-    for (const attempt of [1, 2]) {
-      const result = await pass(read, "large");
-      proof.expect(
-        `read-only placement ${attempt} waits`,
-        Bun.deepEquals(result, {
-          wait: "Reading the repository VM requirements",
-        }),
-      );
-    }
+    const read = () => reader("large-mirror");
+    const holds = await Promise.all([pass(read, "large"), pass(read, "large")]);
     setTimeout(() => gate.resolve(), 100);
     await waitFor(read);
+    const waiting = { wait: "Reading the repository VM requirements" };
     proof.expect(
-      "both placements share one git read",
-      git.calls[0] === `fetch ${REPOSITORY}` && git.calls.lastIndexOf(git.calls[0]) === 0,
+      "read-only placements wait for one git read",
+      holds.every((hold) => Bun.deepEquals(hold, waiting)) &&
+        git.calls.lastIndexOf("fetch large-mirror") === 0,
     );
     await pass(read);
     const large = await spec("large");
