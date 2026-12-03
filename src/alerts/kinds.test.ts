@@ -108,7 +108,17 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       },
       { name: "job.wait", labels: { queue: "run.resume" }, minute: recent, max: 400_000 },
     ],
-    [{ identifier: "PAS-1", since, lease: null }],
+    [
+      { identifier: "PAS-1", since, lease: null },
+      {
+        identifier: "PAS-2",
+        since,
+        lease: "run",
+        runnerName: "runner",
+        lastEventAt: null,
+        runCreatedAt: since,
+      },
+    ],
     setup,
     [
       ...["PAS-8", "PAS-9", "PAS-10"].map((identifier) => ({

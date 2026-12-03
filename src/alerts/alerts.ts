@@ -668,7 +668,8 @@ function runningAlerts(
   now: number,
 ): Alert[] {
   const alerts: Alert[] = [];
-  const stalled = rows.flatMap(({ identifier, lease, since, lastProgressAt }) => {
+  const stalled = rows.flatMap(({ identifier, lease, since, lastEventAt, runCreatedAt }) => {
+    const lastProgressAt = lastEventAt ?? runCreatedAt;
     if (lease === null && since < now - 2 * MINUTE_MS) return [{ detail: identifier, since }];
     if (lease !== null && lastProgressAt !== null && lastProgressAt <= now - 20 * MINUTE_MS)
       return [{ detail: `${identifier} (no progress)`, since: lastProgressAt }];
@@ -682,6 +683,29 @@ function runningAlerts(
       detail: stalled.map(({ detail }) => detail).join(", "),
       since: stalled.reduce((oldest, row) => Math.min(oldest, row.since), now),
       count: stalled.length,
+    });
+  }
+  const cutoff = now - 20 * MINUTE_MS;
+  const silent = rows.filter(
+    ({ lease, since, lastEventAt }) =>
+      lease !== null && since < cutoff && (lastEventAt === null || lastEventAt < cutoff),
+  );
+  if (silent.length) {
+    alerts.push({
+      id: "running_no_progress",
+      severity: "warning",
+      title: "Running items received no runner events for 20 minutes",
+      detail: silent
+        .map(({ identifier, runnerName, lastEventAt }) => {
+          const lastEvent = lastEventAt === null ? "no events received" : utcWhen(lastEventAt);
+          return `${identifier} on ${runnerName} (${lastEvent})`;
+        })
+        .join(", "),
+      since: silent.reduce(
+        (oldest, row) => Math.min(oldest, Math.max(row.since, row.lastEventAt ?? row.since)),
+        now,
+      ),
+      count: silent.length,
     });
   }
   if (rows.length > capacity) {

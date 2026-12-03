@@ -247,7 +247,7 @@ export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
 }
 
 export function* runningAlertFactsSteps(q: Q, now: number) {
-  const { workItem: item, workItemEvent: event, runnerWork: work, run, runnerEvent } = q.t;
+  const { workItem: item, workItemEvent: event, runnerWork: work, run, runnerEvent, runner } = q.t;
   const entered = q.orm
     .select({ at: event.at })
     .from(event)
@@ -266,7 +266,9 @@ export function* runningAlertFactsSteps(q: Q, now: number) {
         identifier: item.linearIdentifier,
         since: sql`coalesce((${entered}), ${item.createdAt})`.mapWith(Number),
         lease: work.runId,
-        lastProgressAt: sql`coalesce((${lastEvent}), ${run.createdAt})`.mapWith(Number),
+        runnerName: runner.name,
+        lastEventAt: sql<number | null>`(${lastEvent})`.mapWith(Number),
+        runCreatedAt: run.createdAt,
       })
       .from(item)
       .leftJoin(
@@ -278,6 +280,7 @@ export function* runningAlertFactsSteps(q: Q, now: number) {
         ),
       )
       .leftJoin(run, eq(run.id, work.runId))
+      .leftJoin(runner, eq(runner.id, work.runnerId))
       .where(eq(item.state, "running"))
       .orderBy(item.linearIdentifier, item.id),
   );

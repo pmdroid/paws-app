@@ -322,4 +322,52 @@ describeSharedPglite((store) => {
     await applyWorkItemEvent(db, "PAS-1", "turn_ended", { now: now + 20 * MIN });
     expect(await runnerAlertDetail(now + 20 * MIN)).not.toContain("PAS-1 (no progress)");
   });
+  test("running no progress warns only for long-running items with quiet leased runs", async () => {
+    const db = store();
+    const { pair, workspace } = await workspaceWithRunners(db);
+    const runnerId = await pair("agentbox", 10, null);
+    const now = RUNNER_NOW;
+    for (const [id, runningMinutes, eventMinutes] of [
+      ["PAS-quiet", 25, null],
+      ["PAS-stale", 30, 25],
+      ["PAS-recent", 30, 5],
+      ["PAS-new", 10, null],
+    ] as const) {
+      const startedAt = now - runningMinutes * MIN;
+      await insertQueuedItem(db, { id, now: startedAt });
+      await applyWorkItemEvent(db, id, "dispatched", { now: startedAt });
+      const { id: runId } = await insertRun(db, { itemId: id, now: startedAt });
+      await setCurrentRun(db, id, runId);
+      await seed(db, (q) =>
+        q.orm.insert(q.t.runnerWork).values({
+          runId,
+          runnerId,
+          workspaceId: workspace.id,
+          generation: 1,
+          runnerFence: 0,
+          commandId: runId,
+          leaseUntil: now + MIN,
+        }),
+      );
+      if (eventMinutes !== null) {
+        await seed(db, (q) =>
+          q.orm.insert(q.t.runnerEvent).values({
+            runId,
+            generation: 1,
+            sequence: 1,
+            receivedAt: now - eventMinutes * MIN,
+            payload: {},
+          }),
+        );
+      }
+    }
+    expect(
+      (await readAlerts(db, now)).find(({ id }) => id === "running_no_progress"),
+    ).toMatchObject({
+      severity: "warning",
+      detail:
+        "PAS-quiet on agentbox (no events received), PAS-stale on agentbox (Fri 15 Jan 07:35 UTC)",
+      count: 2,
+    });
+  });
 });
