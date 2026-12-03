@@ -7,6 +7,7 @@ import {
   finishAgentModelProbeSteps,
   insertAgentModelProbeSteps,
   lastAgentModelProbeAtSteps,
+  newestAgentModelsSteps,
   pendingAgentModelProbesSteps,
   runnerAgentOpenWorkCountSteps,
   runnerHasOpenWorkSteps,
@@ -201,6 +202,42 @@ describeSharedPglite((store) => {
       ["", NOW + 2],
     ]);
     expect(JSON.parse(second[0]!.resultJson)).toEqual({ a: 2 });
+  });
+
+  test("newest catalog rows keep one row per model, and a model row only its effort fields", async () => {
+    const db = store();
+    await seedRunner(db, "spare", { lastSeenAt: NOW });
+    const header = { models: [{ id: "gpt", name: "GPT" }], identity: { model: "gpt" } };
+    const probe = { ...header, efforts: [{ id: "high", name: "High" }], effort: null, fast: true };
+    await db.run(function* (q) {
+      yield* saveAgentModelCatalogSteps(q, {
+        ...OWNER,
+        model: "",
+        resultJson: JSON.stringify(header),
+        updatedAt: NOW,
+      });
+      yield* saveAgentModelCatalogSteps(q, {
+        ...OWNER,
+        model: "gpt",
+        resultJson: JSON.stringify({ ...probe, fast: false }),
+        updatedAt: NOW,
+      });
+      yield* saveAgentModelCatalogSteps(q, {
+        ...OWNER,
+        runnerId: "spare",
+        model: "gpt",
+        resultJson: JSON.stringify(probe),
+        updatedAt: NOW + 1,
+      });
+    });
+    const rows = await db.run((q) =>
+      newestAgentModelsSteps(q, [OWNER, { ...OWNER, runnerId: "spare" }]),
+    );
+    expect(rows.map((row) => [row.model, row.updatedAt, JSON.parse(row.resultJson)])).toEqual([
+      ["", NOW, header],
+      ["gpt", NOW + 1, { efforts: probe.efforts, fast: true }],
+    ]);
+    expect(await db.run((q) => newestAgentModelsSteps(q, []))).toEqual([]);
   });
 
   test("a probe is pending with its result until finished, and its time is remembered", async () => {

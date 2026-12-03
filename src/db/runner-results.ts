@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, notExists, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
 import { JOB_KIND } from "../core";
@@ -174,10 +174,7 @@ export function* unansweredRunnerQuestionsSteps(
         and(
           eq(runnerEvent.runId, key.runId),
           eq(runnerEvent.generation, key.generation),
-          or(
-            inArray(runnerEvent.type, [...types]),
-            and(isNull(runnerEvent.type), isNull(runnerEvent.keyId)),
-          ),
+          inArray(runnerEvent.type, [...types]),
           notExists(
             q.orm
               .select({ one: sql`1` })

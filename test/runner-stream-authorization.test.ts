@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createSecureServer } from "node:http2";
-import { request } from "node:https";
+import { Agent, request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
@@ -12,7 +13,6 @@ import {
   startRunnerListener,
 } from "../src/runner-identity";
 import { serverIdentity } from "./local/runner-daemon";
-import { waitFor } from "./wait-for";
 
 let root = "";
 let ca = "";
@@ -32,18 +32,17 @@ beforeAll(async () => {
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function chunks(count: number, pulled: (index: number) => void = () => {}) {
+function chunks(count: number) {
   let index = 0;
   return new ReadableStream<Uint8Array>({
     pull(controller) {
-      pulled(index);
       if (index === count) return controller.close();
       controller.enqueue(new Uint8Array(1024).fill(index++ % 256));
     },
   });
 }
 
-function download(port: number, path: string) {
+function download(port: number, agent: Agent) {
   return new Promise<{ status: number; bytes: number; cut: boolean }>((resolve) => {
     let status = 0;
     let bytes = 0;
@@ -51,11 +50,11 @@ function download(port: number, path: string) {
       {
         hostname: "localhost",
         port,
-        path,
+        path: "/stream",
         ca: server.cert,
         cert: certificates[0]!.pem,
         key,
-        agent: false,
+        agent,
       },
       (response) => {
         status = response.statusCode ?? 0;
@@ -70,43 +69,44 @@ function download(port: number, path: string) {
   });
 }
 
-test("a streamed runner response checks authorization per batch of read chunks, not per chunk", async () => {
-  let checks = 0;
-  let drained = false;
-  let authorized = true;
+test("streamed runner requests parse once per connection and look up the runner once per request", async () => {
+  let parses = 0;
+  let lookups = 0;
+  const runner = { id: "runner" };
+  const lookup = new Map([[certificates[0]!.fingerprint, runner]]);
   const listener = await startRunnerListener({
     tls: { ...server, ca },
     log: () => {},
-    authorize: async () => {
-      checks++;
-      if (checks > 3)
-        await waitFor(() => drained, { timeoutMs: 2_000, what: "the response stream to be read" });
-      return authorized;
+    parseCertificate(raw) {
+      parses++;
+      return new X509Certificate(raw);
     },
-    async fetch(input) {
-      if (new URL(input.url).pathname === "/fast")
-        return new Response(
-          chunks(40, (index) => {
-            if (index === 40) drained = true;
-          }),
-        );
-      return new Response(
-        chunks(40, (index) => {
-          if (index === 10) authorized = false;
-        }),
-      );
+    authorize(peer) {
+      lookups++;
+      return lookup.get(peer.fingerprint) ?? false;
+    },
+    async fetch(_input, _peer, authenticatedRunner) {
+      expect(authenticatedRunner).toBe(runner);
+      return new Response(chunks(40));
     },
   });
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
   try {
-    const fast = await download(listener.port, "/fast");
-    expect(fast).toEqual({ status: 200, bytes: 40 * 1024, cut: false });
-    expect(checks).toBe(5);
-    checks = 0;
-    const revoked = await download(listener.port, "/revoked");
-    expect(revoked.status).toBe(200);
-    expect(revoked.cut).toBe(true);
-    expect(revoked.bytes).toBeLessThanOrEqual(10 * 1024);
+    for (const requestCount of [1, 2]) {
+      expect(await download(listener.port, agent)).toEqual({
+        status: 200,
+        bytes: 40 * 1024,
+        cut: false,
+      });
+      expect(parses).toBe(1);
+      expect(lookups).toBe(requestCount);
+    }
+    lookup.clear();
+    expect((await download(listener.port, agent)).status).toBe(403);
+    expect(parses).toBe(1);
+    expect(lookups).toBe(3);
   } finally {
+    agent.destroy();
     await listener.stop();
   }
 });

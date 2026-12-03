@@ -15,7 +15,6 @@ export type RunnerListener = {
 
 export const RUNNER_IDENTITY_REJECTED = "Runner identity is revoked or expired.";
 export const RUNNER_REVOKED_FENCED = "Runner is revoked; its work is fenced.";
-const STREAM_READ_AHEAD_BYTES = 1_048_576;
 
 /** The peer is not, or no longer, an authorized runner. Only this is answered with 403. */
 class RunnerAuthorizationError extends Error {
@@ -35,13 +34,14 @@ function runnerRouteName(path: string): string {
     .join("/");
 }
 
-export async function startRunnerListener(options: {
+export async function startRunnerListener<Runner>(options: {
   tls: RunnerTls;
   hostname?: string;
   port?: number;
-  authorize(peer: RunnerPeer): boolean | Promise<boolean>;
+  authorize(peer: RunnerPeer): Runner | false | Promise<Runner | false>;
+  parseCertificate?: (raw: Buffer) => X509Certificate;
   revoked?(peer: RunnerPeer): boolean | Promise<boolean>;
-  fetch(request: Request, peer: RunnerPeer): Promise<Response>;
+  fetch(request: Request, peer: RunnerPeer, runner: Runner): Promise<Response>;
   now?: () => number;
   log?: (line: string) => void;
   /** Extra text for the log line of a logged response. */
@@ -50,7 +50,8 @@ export async function startRunnerListener(options: {
 }): Promise<RunnerListener> {
   const now = options.now ?? Date.now;
   const log = options.log ?? console.warn;
-  const connections = new Map<TLSSocket, string | null>();
+  const parseCertificate = options.parseCertificate ?? ((raw: Buffer) => new X509Certificate(raw));
+  const connections = new Map<TLSSocket, RunnerPeer | null>();
   const revoked = new Set<string>();
   const pending = new Set<Promise<void>>();
   let stopped = false;
@@ -73,8 +74,8 @@ export async function startRunnerListener(options: {
     });
     server.on("secureConnection", (socket: TLSSocket) => {
       try {
-        const peer = readPeer(socket, now());
-        connections.set(socket, peer.fingerprint);
+        const peer = readPeer(socket, now(), parseCertificate);
+        connections.set(socket, peer);
         socket.once("close", () => connections.delete(socket));
         if (revoked.has(peer.fingerprint))
           void isRevoked(peer).then((still) => {
@@ -105,12 +106,8 @@ export async function startRunnerListener(options: {
     if (await isRevoked(peer)) throw new RunnerRevokedError("Runner is revoked");
     throw new RunnerAuthorizationError("Runner authorization expired");
   }
-  async function authorize(socket: TLSSocket): Promise<RunnerPeer> {
-    const peer = authorizedPeer(socket, now());
-    if (revoked.has(peer.fingerprint) || !(await options.authorize(peer))) await refused(peer);
-    authorizedPeer(socket, now());
-    if (revoked.has(peer.fingerprint)) await refused(peer);
-    return peer;
+  function checkExpiry(peer: RunnerPeer) {
+    if (peer.notAfter <= now()) throw new RunnerAuthorizationError("Runner certificate expired");
   }
   async function handle(request: Http2ServerRequest, response: Http2ServerResponse) {
     const started = now();
@@ -128,7 +125,11 @@ export async function startRunnerListener(options: {
     try {
       if (stopped) return reject(response, 503);
       if (request.httpVersion !== "1.1") return reject(response, 505);
-      const peer = await authorize(request.socket as TLSSocket);
+      const peer = connections.get(request.socket as TLSSocket);
+      if (!peer) throw new RunnerAuthorizationError("Runner TLS identity is missing");
+      checkExpiry(peer);
+      const runner = revoked.has(peer.fingerprint) ? false : await options.authorize(peer);
+      if (runner === false) return await refused(peer);
       const url = new URL(request.url, "https://paws-runner.invalid");
       if (url.origin !== "https://paws-runner.invalid") return reject(response, 400);
       const limit = bodyLimit(request.method, url.pathname);
@@ -140,7 +141,9 @@ export async function startRunnerListener(options: {
         if (size > limit) return reject(response, 413);
         chunks.push(data);
       }
-      await authorize(request.socket as TLSSocket);
+      abort.signal.throwIfAborted();
+      checkExpiry(peer);
+      if (revoked.has(peer.fingerprint)) return await refused(peer);
       const headers = new Headers();
       for (const [name, value] of Object.entries(request.headers)) {
         if (typeof value === "string" && !name.startsWith(":")) headers.set(name, value);
@@ -151,54 +154,21 @@ export async function startRunnerListener(options: {
         signal: abort.signal,
         ...(size > 0 ? { body: new Uint8Array(Buffer.concat(chunks)) } : {}),
       });
-      const result = await options.fetch(input, peer);
+      const result = await options.fetch(input, peer, runner);
       const reader = result.body?.getReader();
       if (reader) cancelBody = () => reader.cancel();
       abort.signal.throwIfAborted();
-      await authorize(request.socket as TLSSocket);
+      checkExpiry(peer);
+      if (revoked.has(peer.fingerprint)) return await refused(peer);
       logDetail = options.takeLogDetail?.(result) ?? "";
       response.writeHead(result.status, Object.fromEntries(result.headers));
       if (reader) {
-        const readNext = () => {
-          const read = reader.read();
-          void read.catch((caughtError) =>
-            journalCaught(caughtError, "listener.handle.read", null),
-          );
-          return read;
-        };
-        let next: ReturnType<typeof reader.read> | null = readNext();
-        let batch: Uint8Array[] = [];
         while (true) {
+          const chunk = await reader.read();
           abort.signal.throwIfAborted();
-          if (batch.length === 0) {
-            if (!next) break;
-            const chunk = await next;
-            if (chunk.done) break;
-            batch.push(chunk.value);
-            next = readNext();
-          }
-          const checked = authorize(request.socket as TLSSocket).then(() => null);
-          const ahead: Uint8Array[] = [];
-          let aheadBytes = batch.reduce((bytes, value) => bytes + value.byteLength, 0);
-          while (next && aheadBytes < STREAM_READ_AHEAD_BYTES) {
-            const chunk = await Promise.race([next, checked]);
-            if (chunk === null) break;
-            if (chunk.done) next = null;
-            else {
-              ahead.push(chunk.value);
-              aheadBytes += chunk.value.byteLength;
-              next = readNext();
-            }
-          }
-          await checked;
-          abort.signal.throwIfAborted();
-          let written = 0;
-          while (written < batch.length)
-            if (!response.write(batch[written++]!)) {
-              await once(response, "drain", { signal: abort.signal });
-              break;
-            }
-          batch = [...batch.slice(written), ...ahead];
+          if (chunk.done) break;
+          checkExpiry(peer);
+          if (!response.write(chunk.value)) await once(response, "drain", { signal: abort.signal });
         }
         reader.releaseLock();
         cancelBody = null;
@@ -255,7 +225,8 @@ export async function startRunnerListener(options: {
     port: address.port,
     revoke(fingerprint) {
       revoked.add(fingerprint);
-      for (const [socket, identity] of connections) if (identity === fingerprint) socket.destroy();
+      for (const [socket, peer] of connections)
+        if (peer?.fingerprint === fingerprint) socket.destroy();
     },
     async reload(tls) {
       if (stopped) throw new Error("Runner listener is stopped");
@@ -288,11 +259,15 @@ function bodyLimit(method: string | undefined, path: string): number {
   return 1_048_576;
 }
 
-function readPeer(socket: TLSSocket, now: number): RunnerPeer {
+function readPeer(
+  socket: TLSSocket,
+  now: number,
+  parseCertificate: (raw: Buffer) => X509Certificate,
+): RunnerPeer {
   if (!socket.authorized) throw new Error("Runner TLS peer is not verified");
   const raw = socket.getPeerCertificate().raw;
   if (!raw) throw new Error("Runner TLS certificate is missing");
-  const certificate = new X509Certificate(raw);
+  const certificate = parseCertificate(raw);
   const notAfter = Date.parse(certificate.validTo);
   if (
     certificate.ca ||
@@ -302,17 +277,6 @@ function readPeer(socket: TLSSocket, now: number): RunnerPeer {
   )
     throw new Error("Runner TLS identity is invalid");
   return { fingerprint: certificate.fingerprint256, serial: certificate.serialNumber, notAfter };
-}
-
-function authorizedPeer(socket: TLSSocket, now: number): RunnerPeer {
-  try {
-    return readPeer(socket, now);
-  } catch (error) {
-    throw new RunnerAuthorizationError(
-      error instanceof Error ? error.message : "Runner TLS identity is invalid",
-      { cause: error },
-    );
-  }
 }
 
 function refuse(response: Http2ServerResponse, body: { error: string; code?: string }): void {

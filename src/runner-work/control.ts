@@ -1,3 +1,4 @@
+import { RunnerWorkFencedError } from "./failure";
 import {
   readAgentAuthSteps,
   activeAccountRunnerWorkSteps,
@@ -136,10 +137,6 @@ export class RunnerTeardownPending extends Error {
   constructor(readonly runnerIds: readonly string[]) {
     super(`Runner cancellation cleanup on ${runnerIds.join(", ")} is not confirmed yet`);
   }
-}
-
-export class RunnerWorkFencedError extends Error {
-  override readonly name = "RunnerWorkFencedError";
 }
 
 const UNSEALABLE_JOURNAL_EVERY_MS = 60 * 60_000;

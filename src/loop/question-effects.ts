@@ -70,6 +70,13 @@ import { AGENT_HUNG_REASON, AGENT_HUNG_STOP, REVIEWER_MODEL_REASON } from "./run
 import { recordVisualReviewOutcomeSteps, visualReviewHandoffSteps } from "./visual-review";
 import { replyListSection } from "./review-replies";
 import {
+  deliverFeedbackSteps,
+  feedbackHandoff,
+  hasFeedback,
+  pendingFeedbackSteps,
+  storedFeedbackReadsSteps,
+} from "./pending-feedback";
+import {
   NOTHING_TO_PUBLISH_REASON,
   completeWithoutPullSteps,
   completesWithoutPull,
@@ -155,14 +162,27 @@ export function questionEffects(
           }),
     );
     const answers = handoffs.length ? handoffs : [body];
+    const reads = yield* storedFeedbackReadsSteps(q, item, input.now);
+    const carried =
+      reads === null ? null : yield* pendingFeedbackSteps(q, item, reads, input.now, { ci: false });
+    const feedback = hasFeedback(carried) ? carried : null;
     const restarted = yield* restartSteps(q, item, {
       reason: "answer",
-      body: [...held.map((entry) => entry.handoff), ...answers].join("\n\n"),
+      body: [...held.map((entry) => entry.handoff), ...answers, feedbackHandoff([], feedback)]
+        .filter((part) => part !== "")
+        .join("\n\n"),
       jobKey,
       now: input.now,
       ...(freshRun ? { freshRun } : {}),
     });
     if (restarted !== null) {
+      if (feedback !== null)
+        yield* deliverFeedbackSteps(q, item, feedback, {
+          jobKey,
+          sessionId: question.sessionId,
+          limit: 0,
+          now: input.now,
+        });
       yield* markHandoffsCarriedSteps(q, held);
       const version = (yield* getWorkItemSteps(q, item.id))!.version;
       for (const entry of pending) yield* setQuestionHandoffVersionSteps(q, entry.id, version);
