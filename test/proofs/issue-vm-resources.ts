@@ -153,7 +153,7 @@ export default {
     const waiting = { wait: "Reading the repository VM requirements" };
     proof.expect(
       "read-only placements wait for one git read",
-      holds.every((hold) => Bun.deepEquals(hold, waiting)) &&
+      holds.every((result) => Bun.deepEquals(result, waiting)) &&
         git.calls.lastIndexOf("fetch large-mirror") === 0,
     );
     await pass(read);
