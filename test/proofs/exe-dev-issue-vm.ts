@@ -107,6 +107,10 @@ export default {
     const row = (await vm())!;
     const name = issueVmName(row.id, "exe-dev");
     exeDev.scriptExec(name, /install -y -- binutils|runner sleep-check/, {});
+    exeDev.scriptExec(name, /^if \[ -s \/tmp\/paws-iv-packages/, [
+      { stdout: "running\n" },
+      { stdout: "exited 0\n" },
+    ]);
     await sweep();
     const created = exeDev.calls.find((call) => call.operation === "createVm");
     proof.expect(
