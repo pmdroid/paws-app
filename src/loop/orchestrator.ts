@@ -152,6 +152,7 @@ import {
   getLinearCommentSteps,
   getLinearSessionSteps,
   getTaskModeSteps,
+  getCloseoutProgressSteps,
   getWorkItemSteps,
   isWorkItemRepositoryQuestionSteps,
   recordLinearTurnSteps,
@@ -561,6 +562,7 @@ import {
   type PullCi,
   githubCaller,
 } from "../github";
+import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
 import {
   asksForFreshStart,
   blockingIssuesSteps,
@@ -2319,6 +2321,12 @@ export class Orchestrator {
         !this.reverifyEligible(item) ||
         !(await context.isCurrent()) ||
         !(await this.reverifyJobCurrent(job, item))
+      )
+        return;
+      if (
+        await this.store.transaction((q) =>
+          checkHoldParkedSteps(q, item, job.payload, this.now(), job.id),
+        )
       )
         return;
       const kept = await this.supersededReverify(job, item);
@@ -4955,6 +4963,7 @@ export class Orchestrator {
       ci?: CiChecks;
       ciCandidate?: boolean;
       pushCi?: boolean;
+      heldCheck?: string;
     } = {},
   ): Promise<void> {
     const startRound =
@@ -4995,6 +5004,7 @@ export class Orchestrator {
       ci?: CiChecks;
       ciCandidate?: boolean;
       pushCi?: boolean;
+      heldCheck?: string;
     },
     assertCurrent: () => Promise<void>,
     assertOwned: () => Promise<void>,
@@ -5054,6 +5064,8 @@ export class Orchestrator {
         options.fromTurn,
         carried,
         fromCiFix?.since,
+        options.heldCheck,
+        options.reverifyJobId,
       );
       // A finished verdict may decide an aborted but still-owned run (PAS-771).
       await assertOwned();
@@ -5064,6 +5076,7 @@ export class Orchestrator {
       if ((await this.closeoutStopped(item.id)) !== null) return;
       const after = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (after === null) return;
+      if (await this.holdForCheck(after, verdict.result, options.reverifyJobId)) return;
       if (verdict.decision === "accepted" && !verdict.exhausted) {
         const acceptedRef = (await this.itemHead(item)).ref;
         const acceptedHead = this.storedCandidates()
@@ -5136,6 +5149,40 @@ export class Orchestrator {
       await this.askCloseoutHelp(after, verdict.result, verdict.summary);
       return;
     }
+  }
+
+  private async holdForCheck(
+    item: WorkItemRecord,
+    result: GateResult | undefined,
+    jobId?: number,
+  ): Promise<boolean> {
+    const repository = await this.repositoryForItem(item);
+    if (!repository || !result?.decision) return false;
+    const logs = this.options.closeoutLogs;
+    const progress = await this.store.run((q) => getCloseoutProgressSteps(q, item.id, result.head));
+    const steps =
+      logs && progress
+        ? await Promise.all(
+            progress.steps.map((step) =>
+              step.state === "failed" || step.state === "exhausted"
+                ? withCloseoutOutput(this.store, logs, step)
+                : step,
+            ),
+          )
+        : progress?.steps;
+    const line = await this.store.transaction((q) =>
+      holdForCheckSteps(q, item.id, {
+        result,
+        ...(steps ? { steps } : {}),
+        ...(jobId === undefined ? {} : { jobId }),
+        repository: `${repository.owner}/${repository.repo}`,
+        now: this.now(),
+      }),
+    );
+    if (line === null) return false;
+    await this.post(item, "thought", line, `${item.id}:check-hold:${result.head}:${line}`);
+    await this.flush();
+    return true;
   }
 
   private async askEmptyAtBase(item: WorkItemRecord, base: string, head: string): Promise<boolean> {
@@ -5416,6 +5463,8 @@ export class Orchestrator {
     fromTurn: readonly TurnPass[] = [],
     carried: readonly CarriedPass[] = [],
     since?: CiSince,
+    heldCheck?: string,
+    reverifyJobId?: number,
   ): Promise<CloseoutVerdict> {
     const repository = await this.repositoryForItem(item);
     const mirror =
@@ -5470,6 +5519,13 @@ export class Orchestrator {
       return saved.report;
     };
     const recovery = await recoveryOptions(this.store, item.id);
+    if (heldCheck !== undefined) {
+      const baseline = await snapshotRetryBaseline(itemPathId(item), this.options.pawsRoot);
+      recovery.retryBaseline = [
+        ...recovery.retryBaseline,
+        ...baseline.filter((key) => JSON.parse(key)[4] === heldCheck),
+      ];
+    }
     let rulesFirst = !recovery.bypasses.some((bypass) => bypass.head === head);
     let stoppedOnRule: string | undefined;
     const runnerChecks = new Map<string, Promise<void>>();
@@ -5489,6 +5545,9 @@ export class Orchestrator {
           assertCurrent,
           report: (body) => report(body),
           rulesFirst,
+          ...(heldCheck === undefined || reverifyJobId === undefined
+            ? {}
+            : { probeJobId: reverifyJobId }),
           // CI's results are for the head it ran on; a fixed head runs every check.
           fromCi:
             commit === head
@@ -5506,7 +5565,10 @@ export class Orchestrator {
           runLogged: async (request: Parameters<typeof loggedSessionCloseout>[1]) => {
             await assertCurrent();
             const commit = request.expectedHead;
-            if (!sessionCloseoutResult(await savedReport(commit, request.argv), request))
+            if (
+              heldCheck !== undefined ||
+              !sessionCloseoutResult(await savedReport(commit, request.argv), request)
+            )
               await runnerResults(commit, request.itemId);
             await assertCurrent();
             const broken = rulesFirst ? brokenRuleOf(await savedReport(commit)) : undefined;
@@ -5659,11 +5721,13 @@ export class Orchestrator {
       carried?: readonly string[];
       since?: CiSince;
       rulesFirst: boolean;
+      probeJobId?: number;
     },
   ): Promise<void> {
     const { worktree, head, assertCurrent } = input;
     const skipped = [...(input.fromCi ?? []), ...(input.carried ?? [])];
     const short = head.slice(0, 7);
+    const probe = input.probeJobId === undefined ? "" : `-recheck-${input.probeJobId}`;
     const { attempts, delayMs } = this.options.remoteCloseoutRetry ?? {
       attempts: 3,
       delayMs: 30_000,
@@ -5687,7 +5751,7 @@ export class Orchestrator {
         );
       const lane = this.testLane(item, input, skipped, deps.signal);
       const draft = await this.savedDraft(item.id);
-      const checksRunId = `checks-${itemPathId(item)}-${short}-${attempt}`;
+      const checksRunId = `checks-${itemPathId(item)}-${short}-${attempt}${probe}`;
       try {
         const options: RunAgentOptions = {
           repository: deps.repository,
@@ -5695,7 +5759,12 @@ export class Orchestrator {
           profile: (await deps.profiles?.())?.implementer,
           itemId: itemPathId(item),
           runId: checksRunId,
-          prompt: closeoutChecksPrompt(head, input.fromCi, input.carried),
+          prompt: [
+            closeoutChecksPrompt(head, input.fromCi, input.carried),
+            ...(input.probeJobId === undefined
+              ? []
+              : [`Run the checks again for scheduled recheck ${input.probeJobId}.`]),
+          ].join("\n"),
           worktreePath: this.runnerWorkspace(checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,
@@ -7123,9 +7192,11 @@ export class Orchestrator {
     if (!candidate) return;
     const decide = readBoolean(payload, "decide") === true;
     const retry = readBoolean(payload, "retry") === true;
+    const heldCheck = readString(payload, "heldCheck") ?? undefined;
     await this.evaluateHead(item, worktree, base, head, candidate, {
       decide,
       reverifyJobId: jobId,
+      ...(heldCheck === undefined ? {} : { heldCheck }),
       onOwned,
       pushCi: !decide && (retry || Boolean(this.options.remoteExecution)),
     });

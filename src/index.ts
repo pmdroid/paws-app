@@ -348,6 +348,7 @@ import {
   createParentDelegations,
   createPublicationReadiness,
   RELATIONS_POLL_MS,
+  liftCheckHoldsSteps,
   liftStartupPausesSteps,
   mainCommitRepository,
 } from "./intake";
@@ -1986,6 +1987,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (!managed) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });
   await store.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
+  await store.transaction((q) => liftCheckHoldsSteps(q, null, "Paws started", Date.now()));
   const enqueueMissingSnapshots = async () => {
     const targets = await store.run(missingSnapshotTargetsSteps);
     for (const target of targets)
