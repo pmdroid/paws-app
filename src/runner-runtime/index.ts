@@ -869,12 +869,12 @@ export async function openRunnerRuntime(options: {
     if (failureReason === "worker_stalled" && command.type === "run") {
       const raw = workerFile(execution.id, "events.jsonl");
       if (raw) await journal.ingest(execution.id, raw);
-      const event = journal
+      const checkpoint = journal
         .pending(execution.id)
         .findLast(
           ({ event }) => event.type === "checkpoint" && event.sha && event.dropped === undefined,
         )?.event;
-      if (event?.type === "checkpoint") candidateSha = event.sha;
+      if (checkpoint?.type === "checkpoint") candidateSha = checkpoint.sha;
     }
     journal.saveResult(
       execution.id,
