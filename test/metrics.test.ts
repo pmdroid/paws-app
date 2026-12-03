@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { metricMinutesSteps, type Db } from "../src/db";
+import { metricMinutesSteps, observeDb, type Db } from "../src/db";
 import {
   DROPPED_SERIES_METRIC,
   MAX_SERIES,
   STATUS_BOUNDS_MS,
   createMetricsRecorder,
   flushMetrics,
+  observeDbCalls,
 } from "../src/metrics";
 import { handleMetricsRequest } from "../src/settings";
 import { tempStore } from "./pglite";
@@ -178,6 +179,43 @@ describe("metrics recorder", () => {
   });
 });
 
+describe("slow database calls", () => {
+  test("a call through db.run records one db.call sample with its Steps function's name", async () => {
+    const recorder = createMetricsRecorder({ now: () => START });
+    const inner = { orm: {}, run: async () => {}, transaction: async () => {} } as unknown as Db;
+    const db = observeDb(inner, observeDbCalls({ recorder, log: () => {}, now: () => START }));
+    await db.run(function* runnerOccupancySteps() {});
+    expect(recorder.drain(START + MINUTE)).toEqual([
+      expect.objectContaining({
+        name: "db.call",
+        labels: { site: "runnerOccupancySteps" },
+        count: 1,
+      }),
+    ]);
+  });
+
+  test("a call over 250 ms logs once per site per minute", () => {
+    const time = clock(START);
+    const logged: string[] = [];
+    const record = observeDbCalls({
+      recorder: createMetricsRecorder({ now: time.now }),
+      log: (line) => logged.push(line),
+      now: time.now,
+    });
+    record(250, "slotSteps");
+    record(364, "slotSteps");
+    record(900, "slotSteps");
+    record(300, "otherSteps");
+    time.state.at = START + MINUTE;
+    record(500, "slotSteps");
+    expect(logged).toEqual([
+      "slow db call site=slotSteps ms=364 calls_last_minute=2",
+      "slow db call site=otherSteps ms=300 calls_last_minute=1",
+      "slow db call site=slotSteps ms=500 calls_last_minute=1",
+    ]);
+  });
+});
+
 describe("GET /api/metrics", () => {
   test("sums minute buckets before hourly percentiles", async () => {
     const db = await store();
@@ -233,6 +271,37 @@ describe("GET /api/metrics", () => {
       count: 6,
       atMostMs: { "300": 2, "2000": 5 },
     });
+  });
+
+  test("lists the slowest database call sites of the last hour by total time", async () => {
+    const db = await store();
+    const time = clock(START);
+    const recorder = createMetricsRecorder({ now: time.now });
+    const record = observeDbCalls({ recorder, log: () => {}, now: time.now });
+    for (let index = 0; index < 20; index++) record(10, "manySteps");
+    record(150, "oneSteps");
+    time.state.at = START + 30 * MINUTE;
+    record(364, "slotSteps");
+    record(30, "manySteps");
+    time.state.at = START - MINUTE;
+    record(5_000, "oldSteps");
+    await flushMetrics(db, { recorder, now: START + 31 * MINUTE });
+    const response = await handleMetricsRequest(request("names=db.call"), {
+      store: db,
+      role: "admin",
+      now: START + 60 * MINUTE,
+    });
+    const body = (await response!.json()) as {
+      slowestDatabaseCalls: { site: string; calls: number; totalMs: number; p95Ms: number }[];
+    };
+    expect(
+      body.slowestDatabaseCalls.map(({ site, calls, totalMs }) => [site, calls, totalMs]),
+    ).toEqual([
+      ["slotSteps", 1, 364],
+      ["manySteps", 21, 230],
+      ["oneSteps", 1, 150],
+    ]);
+    expect(body.slowestDatabaseCalls[1]!.p95Ms).toBeLessThanOrEqual(30);
   });
 
   test("refuses a non-admin, another origin and bad queries", async () => {

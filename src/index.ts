@@ -220,6 +220,7 @@ import {
   QUEUE_DEPTH_EVERY_MS,
   QUEUE_DEPTH_JOB,
   flushMetrics,
+  observeDbCalls,
   recordDuration,
   recordQueueDepths,
   setGauge,
@@ -634,7 +635,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const env = { ...runtime.env, host: publicDashboard ? runtime.env.host : LOOPBACK };
   let repositoryAccess = options?.runnerRepositoryAccess;
   const placeOnRunner = runnerConfig !== null;
-  const store = observeDb(database.store, (ms) => recordDuration("db.transaction", {}, ms));
+  const recordDbCall = observeDbCalls({ log: journal });
+  const store = observeDb(database.store, (ms, site) => {
+    recordDuration("db.transaction", {}, ms);
+    recordDbCall(ms, site);
+  });
   const transcriptStorage = await Promise.try(loadTranscripts).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
