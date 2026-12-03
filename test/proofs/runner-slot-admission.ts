@@ -1,8 +1,12 @@
+import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import {
   claimNextJob,
   getWorkItem,
+  getWorkItemRepositorySteps,
+  insertRun,
+  openRunnerWorkCommandSteps,
   listItemHolds,
   recordRunnerRepositories,
   schedulerRunnerSlots,
@@ -10,6 +14,7 @@ import {
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../../src/runner-placement";
 import { JOB_KIND } from "../../src/core";
 import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
+import { createRunnerWork } from "../../src/runner-work";
 import type { Proof } from "./harness";
 
 export default {
@@ -21,13 +26,14 @@ export default {
     "src/runner-placement/session.ts",
     "src/runner-placement/eligible.ts",
     "src/db/runner-capacity.ts",
+    "src/runner-work/control.ts",
   ],
   summary:
     "Two items can start on the two-slot runner that allows their repository; the third remains queued with placement's refusal until another runner allows the repository.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
-    const { pair, queue, pass } = await workspaceWithRunners(db);
+    const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
     await queue("stopped");
     await seed(db, (q) =>
       q.orm
@@ -82,6 +88,47 @@ export default {
       "the third item remains queued",
       (await getWorkItem(db, "c"))?.state === "queued",
       (await getWorkItem(db, "c"))?.state,
+    );
+    const run = await insertRun(db, { itemId: "a", now: NOW, status: "active" });
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ currentRunId: run.id }).where(eq(q.t.workItem.id, "a")),
+    );
+    const work = createRunnerWork({
+      store: db,
+      keyId: "fixture",
+      privateKey: generateKeyPairSync("ed25519").privateKey,
+      eventKey: Buffer.alloc(32),
+      now: () => NOW,
+    });
+    const repository = (await db.run((q) => getWorkItemRepositorySteps(q, "a")))!;
+    proof.expect(
+      "an admitted start is still queued before assignment",
+      (await getWorkItem(db, "a"))?.state === "queued",
+    );
+    await db.transaction((q) =>
+      work.assignSteps(
+        q,
+        {
+          type: "run",
+          id: "assignment-a",
+          runnerId: agentbox,
+          workspaceId: workspace.id,
+          runId: run.id,
+          itemId: "a",
+          generation: 1,
+          issuedAt: NOW,
+          expiresAt: NOW + 60_000,
+          profile: { agent: "claude", model: "fixture" },
+          repository: { ...repository, baseSha: "a".repeat(40) },
+          prompt: "Implement",
+        },
+        true,
+      ),
+    );
+    proof.expect(
+      "assignment commits the run command, lease and running state",
+      (await getWorkItem(db, "a"))?.state === "running" &&
+        (await db.run((q) => openRunnerWorkCommandSteps(q, run.id)))?.runnerId === agentbox,
     );
     await recordRunnerRepositories(db, goldbox, [REPOSITORY], NOW + 1);
     proof.expect("newly allowed capacity admits the held item", (await pass()).includes("c"));

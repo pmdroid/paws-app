@@ -37,7 +37,8 @@ export function* answerRunnerRepositorySteps(
   notifications: { ready: boolean },
 ): Steps<void> {
   const item = yield* getWorkItemSteps(q, question.itemId);
-  if (item?.state !== "awaiting_input" || item.cancelRequested) return;
+  if (!item || (item.state !== "awaiting_input" && item.state !== "queued") || item.cancelRequested)
+    return;
   if (/^\s*stop\b/i.test(question.answer ?? "")) {
     yield* applyLinearCommandSteps(
       q,

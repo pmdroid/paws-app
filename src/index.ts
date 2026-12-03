@@ -1626,6 +1626,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : null;
   const remoteExecution: OrchestratorOptions["remoteExecution"] = remote
     ? {
+        dispatchOnAssignment: true,
         cancelItem: async (itemId) => {
           const backend = await remote;
           await backend.agents.cancelItem(itemId);
