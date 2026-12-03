@@ -6,6 +6,7 @@ Type=oneshot
 User=paws-agent
 Group=paws-agent
 Environment=HOME=/var/lib/paws-agent
+Environment=DOCKER_CONFIG=/etc/paws-runner/agent-sweep-docker
 Environment=LANG=C.UTF-8
 WorkingDirectory=/var/lib/paws-agent
 ExecStart=/opt/paws-runner/bin/paws-runner runner agent-sweep %i

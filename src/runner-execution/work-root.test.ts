@@ -322,7 +322,6 @@ test("permission failures reach the unit and Docker is pruned daily across resta
   const path = checkout(root, RUN, 25);
   chmodSync(join(path, "src"), 0o500);
   let now = NOW;
-  const rootsSent: string[] = [];
   const commands: string[] = [];
   const open = () =>
     createRunnerWorkCleaner({
@@ -332,7 +331,7 @@ test("permission failures reach the unit and Docker is pruned daily across resta
       agentSweep: {
         stamp: join(root, "docker-sweep"),
         remove: async (name) => {
-          rootsSent.push(name);
+          expect(name).toBe(RUN);
           chmodSync(join(path, "src"), 0o700);
           for (const _ of removeSweepRoot(root, name, 0o770));
           return true;
@@ -340,7 +339,10 @@ test("permission failures reach the unit and Docker is pruned daily across resta
         docker: async () =>
           pruneAgentDocker((argv) => {
             commands.push(argv.join(" "));
-            return { status: 0, stdout: "Total reclaimed space: 1.5MB\n" };
+            return {
+              status: 0,
+              stdout: argv.includes("builder") ? "Total: 1.5MB" : "Total reclaimed space: 1.5MB",
+            };
           }),
       },
     });
@@ -350,7 +352,6 @@ test("permission failures reach the unit and Docker is pruned daily across resta
   } finally {
     uid.mockRestore();
   }
-  expect(rootsSent).toEqual([RUN]);
   expect(lines.at(-1)).toMatch(/removed=1 bytes=\d+ failed=0 docker_reclaimed_bytes=3000000/);
   now += 23 * HOUR;
   await open().sweep();

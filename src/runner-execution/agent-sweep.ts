@@ -7,8 +7,9 @@ export const RUNNER_WORK_ROOT = "/var/lib/paws-agent/work";
 export const RUN_FOLDER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const EXECUTION_FOLDER = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
+const requestPath = (name: string) => join(RUNNER_AGENT_ENV_ROOT, `sweep-${name}`);
+const fdPath = (fd: number) => `/proc/self/fd/${fd}`;
 const validName = (name: string) => RUN_FOLDER.test(name) || EXECUTION_FOLDER.test(name);
-
 export function* removeSweepRoot(root: string, name: string, mode: number): Generator<void> {
   if (!validName(name) || fs.realpathSync(root) !== root)
     throw new Error("Invalid sweep work directory");
@@ -44,8 +45,6 @@ export function* removeSweepRoot(root: string, name: string, mode: number): Gene
   }
 }
 
-const fdPath = (fd: number) => `/proc/self/fd/${fd}`;
-const requestPath = (name: string) => join(RUNNER_AGENT_ENV_ROOT, `sweep-${name}`);
 export async function startAgentSweep(name: string) {
   if (name !== "docker" && !validName(name)) throw new Error("Invalid sweep work root name");
   const request = requestPath(name);
@@ -73,7 +72,9 @@ export function pruneAgentDocker(
   for (const target of ["builder", "image"]) {
     const argv = ["/usr/bin/docker", "--host", `unix://${AGENT_DOCKER_SOCKET}`, target];
     const result = run(argv.concat("prune", "-af", "--filter", "until=24h"));
-    const reclaimed = /Total reclaimed space:\s*([\d.]+)\s*([kKMGTPE]?B)/.exec(result.stdout);
+    const reclaimed = /^(?:Total reclaimed space|Total):\s*([\d.]+)\s*([kKMGTPE]?B)/m.exec(
+      result.stdout,
+    );
     if (reclaimed) {
       const power = ["B", "KB", "MB", "GB", "TB", "PB", "EB"].indexOf(reclaimed[2]!.toUpperCase());
       bytes += Math.round(Number(reclaimed[1]) * 1000 ** power);
