@@ -460,6 +460,69 @@ function availability(runner: Runner, now: number): [string, string] {
 }
 
 const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" };
+const AGENT_UPDATES_PATH = "/api/settings/agent-updates";
+type AgentUpdateDraft = {
+  newRunners: boolean;
+  daily: boolean;
+  hourUtc: number;
+  agents: Record<string, boolean>;
+};
+type AgentUpdateSettings = AgentUpdateDraft & { agentNames: string[]; lastDaily: string | null };
+
+function agentUpdatesDirty(saved: AgentUpdateSettings, draft: AgentUpdateDraft): boolean {
+  return (
+    draft.newRunners !== saved.newRunners ||
+    draft.daily !== saved.daily ||
+    draft.hourUtc !== saved.hourUtc ||
+    saved.agentNames.some((agent) => draft.agents[agent] !== saved.agents[agent])
+  );
+}
+
+function nextAgentUpdate(hour: number, lastDaily: string | null, now: number): Date {
+  const next = new Date(now);
+  next.setUTCHours(hour, 0, 0, 0);
+  if (next.toISOString().slice(0, 10) === lastDaily || now >= next.getTime() + 3_600_000)
+    next.setUTCDate(next.getUTCDate() + 1);
+  return next;
+}
+
+function agentUpdatesMarkup(
+  saved: AgentUpdateSettings | null,
+  draft: AgentUpdateDraft | null,
+  busy: boolean,
+  now: number,
+): string {
+  const heading =
+    '<section class="flex min-w-0 flex-col gap-3 border-t border-border pt-3" aria-labelledby="agent-updates-heading"><h2 id="agent-updates-heading">Agent updates</h2>';
+  if (!saved)
+    return `${heading}<p class="muted">Agent update settings are unavailable.</p></section>`;
+  const values = draft ?? saved;
+  const disabled = busy ? " disabled" : "";
+  const toggle = (name: string, label: string, on: boolean) =>
+    `<label class="settings-inherit"><input type="checkbox" role="switch" data-agent-update-switch name="${esc(name)}" data-focus="updates:${esc(name)}"${on ? " checked" : ""}${disabled}><span>${esc(label)}</span></label>`;
+  const utc = (hour: number) => `${String(hour).padStart(2, "0")}:00 UTC`;
+  const local = (date: Date) =>
+    date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  const selectedTime = nextAgentUpdate(values.hourUtc, saved.lastDaily, now);
+  const next = nextAgentUpdate(saved.hourUtc, saved.lastDaily, now);
+  const nextLabel =
+    saved.daily && Object.values(saved.agents).some(Boolean)
+      ? `next ${next.toLocaleDateString()} at ${local(next)} (${utc(saved.hourUtc)})`
+      : "next run unscheduled";
+  const options = Array.from(
+    { length: 24 },
+    (_, hour) =>
+      `<option value="${hour}"${hour === values.hourUtc ? " selected" : ""}>${utc(hour)}</option>`,
+  ).join("");
+  return `${heading}<form class="flex min-w-0 flex-col gap-3" data-agent-updates>
+    ${toggle("newRunners", "Update new runners to the newest agents", values.newRunners)}
+    ${toggle("daily", "Update all runners daily", values.daily)}
+    <div class="flex w-full max-w-[400px] flex-col gap-2"><label for="agent-updates-hour">Daily update hour</label><select id="agent-updates-hour" name="hourUtc" data-focus="updates:hour" aria-describedby="agent-updates-local"${disabled}>${options}</select><span id="agent-updates-local" class="text-xs text-muted-foreground">${esc(local(selectedTime))} local time</span></div>
+    <div class="row wrap" role="group" aria-label="Agents to update">${saved.agentNames.map((agent) => toggle(`agent:${agent}`, AGENT_LABELS[agent] ?? agent, values.agents[agent] === true)).join("")}</div>
+    <p class="muted">Last daily run ${esc(saved.lastDaily ?? "never")} · ${esc(nextLabel)}</p>
+    <div class="settings-actions"><button class="btn primary" type="submit"${busy || !agentUpdatesDirty(saved, values) ? " disabled" : ""}>Save</button></div>
+    </form></section>`;
+}
 
 /** The header button that opens the coding agent versions dialog, with how many agents are behind. */
 export function codingAgentsButtonMarkup(behind: number): string {
@@ -537,11 +600,6 @@ export function codingAgentsBehind(
     .filter((entry) => codingAgentUpdate(entry, catalog) !== null).length;
 }
 
-export function sessionsLabel(sessions: number | null): string {
-  if (!sessions) return "Waiting for sessions to finish";
-  return `Waiting for ${sessions} ${sessions === 1 ? "session" : "sessions"} to finish`;
-}
-
 /** Each runner's copy of one coding agent: its version, the newest eligible one, and an update in flight. */
 function codingAgentRows(
   agents: readonly (RunnerCodingAgent & { name: string })[],
@@ -561,8 +619,9 @@ function codingAgentRows(
         tag = ["bad", "Install failed"];
         error = `<p class="runner-skill-error" role="note">${esc(pending.error ?? "The runner did not report why.")}</p>`;
       } else if (pending?.status === "waiting") {
-        tag = ["running", sessionsLabel(pending.sessions)];
-        detail = `Switches to ${pending.version} when they end. They keep ${current}.`;
+        tag = ["running", "Waiting"];
+        const sessions = pending.sessions === null ? "sessions" : sessionCount(pending.sessions);
+        detail = `Update to ${pending.version} waiting for ${sessions} to end`;
       } else if (pending) {
         tag = ["running", "Installing"];
         detail =
@@ -1506,6 +1565,8 @@ export function createRunners() {
   const fixSlotsDrafts = new Map<string, string>();
   const repositoryDrafts = new Map<string, string[] | null>();
   let workspaceRepositories: string[] = [];
+  let agentUpdates: AgentUpdateSettings | null = null;
+  let agentUpdateDraft: AgentUpdateDraft | null = null;
   let stopPolling: (() => void) | null = null;
 
   function manages() {
@@ -1520,6 +1581,8 @@ export function createRunners() {
     latestRunnerVersion = null;
     agentCatalog = [];
     workspaceRepositories = [];
+    agentUpdates = null;
+    agentUpdateDraft = null;
     repositoryDrafts.clear();
     usage = [];
     usageRunner = null;
@@ -1717,6 +1780,17 @@ export function createRunners() {
           },
         );
       if (current !== generation) return;
+      if (identity.role === "admin" && target === null) {
+        const settings = await api<AgentUpdateSettings>(AGENT_UPDATES_PATH).catch((caught) => {
+          journalCaught(caught, "runners.load.agentUpdates", null);
+          return agentUpdates;
+        });
+        if (current !== generation) return;
+        agentUpdates = settings?.agentNames ? settings : null;
+      } else if (identity.role !== "admin") {
+        agentUpdates = null;
+        agentUpdateDraft = null;
+      }
       runners = listedRunners(list.runners);
       loaded = true;
       serverVersion = list.serverVersion ?? null;
@@ -1818,7 +1892,7 @@ export function createRunners() {
       !loaded || (!listed && !vmHosts.length && empty)
         ? ""
         : `${yours}${vmHostsMarkup(vmHosts, { manages: manages(), busy, allowance })}${manages() ? membersRunnersMarkup(others, rows) : ""}`;
-    return `<div class="between"><h1>Runners</h1>${actions}</div><p class="sub">The Linux runners that execute work delegated in Linear.${listed ? " Select a runner for its details and execution history." : ""}</p>${adding || showingAgents ? "" : alert + status}${vmSection}${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${showingAgents && agentCatalog.length ? agentCatalogMarkup(agentCatalog, runners, now, { manages: manages(), busy, behind, notice: alert + status }) : ""}${dialog}${deleteDialog()}`;
+    return `<div class="between"><h1>Runners</h1>${actions}</div><p class="sub">The Linux runners that execute work delegated in Linear.${listed ? " Select a runner for its details and execution history." : ""}</p>${adding || showingAgents ? "" : alert + status}${vmSection}${sections}${manages() ? agentUpdatesMarkup(agentUpdates, agentUpdateDraft, busy, now) : ""}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${showingAgents && agentCatalog.length ? agentCatalogMarkup(agentCatalog, runners, now, { manages: manages(), busy, behind, notice: alert + status }) : ""}${dialog}${deleteDialog()}`;
   }
   function detailView(id: string, now: number, notices: string): string {
     const list = routeHref({ view: "runners", id: null });
@@ -1902,6 +1976,39 @@ export function createRunners() {
     pendingFocus = key;
   }
   function bind() {
+    const updatesForm = root!.querySelector<HTMLFormElement>("[data-agent-updates]");
+    updatesForm?.addEventListener("change", () => {
+      if (!agentUpdates || busy) return;
+      const fields = new FormData(updatesForm);
+      agentUpdateDraft = {
+        newRunners: fields.has("newRunners"),
+        daily: fields.has("daily"),
+        hourUtc: Number(fields.get("hourUtc")),
+        agents: Object.fromEntries(
+          agentUpdates.agentNames.map((agent) => [agent, fields.has(`agent:${agent}`)]),
+        ),
+      };
+      if (!agentUpdatesDirty(agentUpdates, agentUpdateDraft)) agentUpdateDraft = null;
+      paint();
+    });
+    updatesForm?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!agentUpdates || !agentUpdateDraft || !agentUpdatesDirty(agentUpdates, agentUpdateDraft))
+        return;
+      const draft = agentUpdateDraft;
+      const lastDaily = agentUpdates.lastDaily;
+      void change(async () => {
+        const saved = await api<Omit<AgentUpdateSettings, "lastDaily">>(
+          AGENT_UPDATES_PATH,
+          draft,
+          undefined,
+          "PUT",
+        );
+        agentUpdates = { ...saved, lastDaily };
+        agentUpdateDraft = null;
+        feedback = "Agent update settings saved.";
+      });
+    });
     root!.querySelector("[data-runners-setup]")?.addEventListener("click", () => void load());
     root!
       .querySelector<HTMLSelectElement>("[data-vm-pool]")
