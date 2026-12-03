@@ -23,6 +23,8 @@ export const RunnerAnswerSchema = z.strictObject({
 });
 export type RunnerAnswer = z.infer<typeof RunnerAnswerSchema>;
 
+export const RUNNER_PRESERVE_STALLED_ID = "00000000-0000-4000-9000-000000000000";
+
 export function runnerFollowUpRequestId(sequence: number): string {
   if (!Number.isSafeInteger(sequence) || sequence < 1)
     throw new Error("Invalid follow-up sequence");
