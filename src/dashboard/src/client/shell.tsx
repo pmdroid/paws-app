@@ -1,4 +1,4 @@
-import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-settings";
+import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
 import { memo, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";

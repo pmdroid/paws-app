@@ -164,7 +164,9 @@ function withRisk() {
 test("Needs you shows a rounds ask with Answer question, linking to the rounds card", () => {
   const html = render(model({ snapshot: withRounds() })).content;
   expect(html).toContain('href="/issues/ENG-103#review-rounds"');
-  expect(html).toContain('aria-label="Answer question: ENG-103" data-overview-answer>Answer</a>');
+  expect(html).toMatch(
+    /aria-label="Answer question: ENG-103" data-overview-answer(?:="")?>Answer<\/a>/,
+  );
   expect(html).toContain("unchecked null");
 });
 

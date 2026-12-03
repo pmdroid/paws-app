@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
-import { durationLabel, esc, skillVersionLabel, statePill } from "./format";
+import { durationLabel, esc, skillVersionLabel, statePill, waitingLabel } from "./format";
 import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
 import { livePoll } from "./poll";
@@ -903,10 +903,6 @@ const SKILL_STATES: Record<RunnerSkill["state"], [string, string]> = {
   out_of_date: ["warn", "Out of date"],
   failed: ["bad", "Install failed"],
 };
-
-export function waitingLabel(tasks: number, runner: string): string {
-  return `Waiting for ${tasks} running ${tasks === 1 ? "item" : "items"} on ${runner}`;
-}
 
 export function runnerSkillsMarkup(skills: readonly RunnerSkill[], runner: string): string {
   if (!skills.length)

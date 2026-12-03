@@ -1,3 +1,4 @@
+import { createImprovementCount } from "./improvement-count";
 import { stageAllows, type ImprovementAction } from "./improvement-stage";
 import {
   DEFAULT_IMPROVEMENT_FILTER,
@@ -47,6 +48,7 @@ export type ImprovementsOptions = {
   location?: () => { pathname: string; search: string };
   replaceSearch?: (search: string) => void;
   counted?: (total: number) => void;
+  count?: ReturnType<typeof createImprovementCount>;
   go?: (route: ImprovementRoute) => void;
   /** Hands a downloaded file to the browser; tests record it instead. */
   save?: (blob: Blob, fileName: string) => void;
@@ -186,14 +188,10 @@ export function createImprovements(options: ImprovementsOptions = {}) {
   let stopPolling: (() => void) | null = null;
   let focusAfterPaint: string | null = null;
   let dailyLoaded = false;
-  let countToken = 0;
+  const count = options.count ?? createImprovementCount(options.counted, fetchImpl);
   let busyToken = 0;
   let carried = "";
   let visit = 0;
-  const count = (token: number, total: number) => {
-    if (token === countToken) options.counted?.(total);
-  };
-
   const request = async (path: string, init?: RequestInit): Promise<Answer> => {
     const response = await fetchImpl(new URL(path, engine), {
       cache: "no-store",
@@ -286,19 +284,19 @@ export function createImprovements(options: ImprovementsOptions = {}) {
 
   const loadAttention = () =>
     guarded("attention", async (current) => {
-      const token = ++countToken;
+      const token = count.begin();
       const answer = await request(IMPROVEMENT_ATTENTION_PATH);
       if (!current()) return;
       if (answer.status === 401 || answer.status === 403) {
         view.attention = null;
-        count(token, 0);
+        count.publish(token, 0);
         return;
       }
       if (answer.status !== 200) return;
       const parsed = parseAttention(answer.body);
       if (!parsed.ok) return;
       view.attention = parsed.value;
-      count(token, parsed.value.counts.total);
+      count.publish(token, parsed.value.counts.total);
     });
 
   const loadDetail = () =>
@@ -1015,25 +1013,8 @@ export function createImprovements(options: ImprovementsOptions = {}) {
       listen(null);
       shown = "";
     },
-    /** Clears the count a previous reader saw; a late answer for them is dropped. */
-    resetCount() {
-      count(++countToken, 0);
-    },
-    async refreshCount(nextEngine: string) {
-      const token = ++countToken;
-      try {
-        const response = await fetchImpl(new URL(IMPROVEMENT_ATTENTION_PATH, nextEngine), {
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        });
-        if (response.status === 401 || response.status === 403) return count(token, 0);
-        if (response.status !== 200) return;
-        const parsed = parseAttention(await response.json());
-        if (parsed.ok) count(token, parsed.value.counts.total);
-      } catch (error) {
-        journalCaught(error, "improvements.refreshCount", null);
-      }
-    },
+    resetCount: count.resetCount,
+    refreshCount: count.refreshCount,
     view: () => view,
   };
 }

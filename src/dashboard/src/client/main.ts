@@ -1,14 +1,7 @@
+import type { ReactElement } from "react";
 import { typing } from "./shortcuts";
-import { mountRepositorySettings } from "./repository-settings";
-import { createStorageSettings } from "./storage-settings";
-import { createTelemetrySettings } from "./telemetry-settings";
-import { createStorageDisk } from "./storage-disk";
-import { createIssueVmSettings } from "./issue-vm-settings";
-import { createCloseoutSettings } from "./closeout-settings";
-import { createRunnerVmKeys } from "./runner-vm-keys";
-import { createDoctorChecks } from "./doctor-checks";
 import { journalCaught } from "../journal";
-import { renderMarkup } from "./theme";
+import { renderMarkup, themedMarkup } from "./theme";
 import { mountShell } from "./shell";
 
 import {
@@ -36,11 +29,10 @@ import {
   issueFilterFromSearch,
   issueFilterSearch,
   issueRowMatches,
-  openDetail,
-  render,
   type IssueListFilter,
-  type RenderModel,
-} from "./render";
+} from "./issue-filter";
+import { openDetail, renderBanner, renderPending, type RenderModel } from "./render-model";
+import { viewOverview } from "./overview-view";
 import { selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import {
@@ -58,21 +50,8 @@ import { createPageLoader, errorText } from "./page-loader";
 import { settingsQuery, settingsRedirect, shownSettingsPage } from "./settings-pages";
 import { scrollToSettingsMatch } from "./settings-search";
 
-import { createAgentSettings } from "./agent-settings";
-import { createSkillSettings } from "./skills";
-import { createMergeSettings } from "./merge-settings";
-import { createHookSettings } from "./hooks";
-import { createBriefSettings } from "./brief-settings";
-import { createTimeLimitSettings } from "./time-limit-settings";
-import { createNotebooks } from "./notebooks";
-import { createPerformance } from "./performance";
-import { createQueueSettings } from "./queue-settings";
-import { createSplitSettings } from "./split-settings";
-import { createAgentAccountSettings } from "./agent-account-settings";
 import { createSessionStart } from "./session-start";
-import { createRunners } from "./runners";
-import { createFindings } from "./findings";
-import { createImprovements } from "./improvements-page";
+import { createImprovementCount } from "./improvement-count";
 import { createExecutionControls } from "./execution-controls";
 import { linkAskAnchor } from "./link-ask";
 import { rememberLinkAskDraft, stopFromLinkAsk, submitLinkAsk } from "./link-ask-submit";
@@ -81,7 +60,6 @@ import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
 import { createBlockerCheck } from "./blocker-check";
 import { createReviewDraw } from "./review-draw";
-import { createEvidenceMedia } from "./evidence-media";
 import type { RunEvidenceSource } from "./evidence";
 import {
   initializeWorkspaceAccess,
@@ -94,43 +72,39 @@ import { aliasApiPath, parseAliasResponse } from "../aliases";
 const shell = mountShell(issueShortcut);
 const router = shell.router;
 
-const settings = createAgentSettings(() => paint());
-const skillSettings = createSkillSettings();
-const mergeSettings = createMergeSettings(() => paint());
-const hookSettings = createHookSettings();
-const briefSettings = createBriefSettings();
-const storageSettings = createStorageSettings();
-const telemetrySettings = createTelemetrySettings();
-const storageDisk = createStorageDisk();
-const performancePage = createPerformance();
-const issueVmSettings = createIssueVmSettings();
-const closeoutSettings = createCloseoutSettings();
-const runnerVmKeys = createRunnerVmKeys();
-const doctorChecks = createDoctorChecks();
-const timeLimitSettings = createTimeLimitSettings();
-const queueSettings = createQueueSettings(() => settings.stale());
-const splitSettings = createSplitSettings();
-const notebooks = createNotebooks();
-const agentAccountSettings = createAgentAccountSettings();
 const sessionStart = createSessionStart(reload);
-const runners = createRunners();
-const findings = createFindings();
-const improvements = createImprovements({
-  counted: (total) => shell.setCounts({ improvements: total }),
-  go: (route) => void router.navigate(routePath(route)),
-});
+const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
+const improvementCount = createImprovementCount((total) =>
+  shell.setCounts({ improvements: total }),
+);
+const improvementsPage = lazyPage(async () =>
+  (await import("./improvements-page")).createImprovements({
+    count: improvementCount,
+    go: (route) =>
+      void router
+        .navigate(routePath(route))
+        .catch((cause) => journalCaught(cause, "main.improvements.navigate", null)),
+  }),
+);
 const executionControls = createExecutionControls(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
 const blockerCheck = createBlockerCheck(reload);
 const reviewDraw = createReviewDraw(reload);
-const evidence = createEvidenceMedia(() => paint());
+const pageRenderer = lazyPage(() => import("./render"));
+const runnerPage = lazyPage(async () => (await import("./runners")).createRunners());
+const evidencePage = lazyPage(async () =>
+  (await import("./evidence-media")).createEvidenceMedia(paint),
+);
+const settingsPage = lazyPage(async () =>
+  (await import("./settings-mounts")).createSettingsMounts(paint),
+);
 
 const loader = createPageLoader({ reader: workspaceReader, signedIn });
 const page = loader.data;
 let shownReader = "";
 
 const regions = ["#top", "#banner", "#page-content"] as const;
-const painted = new Map<string, string>();
+const painted = new Map<string, string | ReactElement>();
 
 const closeout = emptyCloseoutView();
 let linkedHash = "";
@@ -235,7 +209,7 @@ async function boot(): Promise<void> {
   booted = true;
   phase = "loading";
   paint();
-  if (currentRoute().view !== "improvements") void improvements.refreshCount(currentEngine());
+  if (currentRoute().view !== "improvements") void improvementCount.refreshCount(currentEngine());
   await reload();
 }
 
@@ -323,12 +297,12 @@ function readerChanged(): void {
   loader.reset();
   closeout.logs = {};
   closeout.filing = {};
-  improvements.resetCount();
+  improvementCount.resetCount();
   phase = "loading";
   error = null;
   if (!workspaceReady) return;
   paint();
-  if (currentRoute().view !== "improvements") void improvements.refreshCount(currentEngine());
+  if (currentRoute().view !== "improvements") void improvementCount.refreshCount(currentEngine());
   void reload();
 }
 
@@ -515,12 +489,59 @@ async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<voi
     await router.navigate(routePath({ view: "issues", id: target }));
 }
 
+function lazyPage<T>(load: () => Promise<T>) {
+  let requested = false;
+  let value: T | undefined;
+  let failed = false;
+  return {
+    get value() {
+      return value;
+    },
+    get failed() {
+      return failed;
+    },
+    load() {
+      if (requested) return;
+      requested = true;
+      void load()
+        .then((loaded) => {
+          value = loaded;
+          paint();
+        })
+        .catch((cause) => {
+          journalCaught(cause, "main.lazyPage", null);
+          failed = true;
+          paint();
+        });
+    },
+  };
+}
+
 function paint(): void {
   if (!workspaceReady) return;
   if (followIssueRedirect()) return;
+  const route = currentRoute();
+  const shownPage = shownSettingsPage(route);
+  const lazy =
+    shownPage !== null || route.view === "notebooks"
+      ? settingsPage
+      : route.view === "runners"
+        ? runnerPage
+        : route.view === "evidence" || (route.view === "issues" && route.id !== null)
+          ? evidencePage
+          : route.view === "findings"
+            ? findingsPage
+            : route.view === "improvements"
+              ? improvementsPage
+              : null;
+  lazy?.load();
+  if (route.view !== "overview") pageRenderer.load();
+  const evidence = evidencePage.value;
+  const settings = settingsPage.value;
+  const chunkFailed = lazy?.failed || (route.view !== "overview" && pageRenderer.failed);
   const model: RenderModel = {
-    route: currentRoute(),
-    phase,
+    route,
+    phase: chunkFailed ? "error" : phase,
     issues: page.issues,
     issue: page.issue,
     overview: page.overview,
@@ -536,13 +557,27 @@ function paint(): void {
     evidenceList: page.evidenceList,
     evidence: page.evidence,
     missingEvidence: page.missingEvidence,
-    error,
+    error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
     closeout,
-    mediaInfo: evidence.info,
+    mediaInfo: evidence?.info,
   };
-  const view = render(model);
-  const route = model.route;
+  const view =
+    route.view === "overview"
+      ? {
+          top: "",
+          banner: renderBanner(model),
+          title: "Paws status · Overview",
+          content: model.overview
+            ? viewOverview(model.overview, model.alerts, themedMarkup, model.overviewSelection)
+            : renderPending(model),
+        }
+      : (pageRenderer.value?.render(model) ?? {
+          top: "",
+          banner: renderBanner(model),
+          title: "Paws status",
+          content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
+        });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id
@@ -561,7 +596,6 @@ function paint(): void {
         ? { issueId: null, entityId: model.route.id }
         : null,
   );
-  const shownPage = shownSettingsPage(model.route);
   const access = document.querySelector<HTMLElement>("#workspace-access");
   if (access && access.dataset.loaded === "true")
     access.hidden =
@@ -571,48 +605,12 @@ function paint(): void {
   setHtml("#top", view.top);
   setHtml("#banner", view.banner);
   setHtml("#page-content", view.content);
-  evidence.attach(data, currentEngine(), shown);
+  evidence?.attach(data, currentEngine(), shown);
   applyIssueFilter();
   if (openLinkedCheck()) return;
   scrollToLinkedCard();
 
-  mountRepositorySettings(currentEngine());
-  const settingsRoot = document.querySelector<HTMLElement>("#agent-settings");
-  if (settingsRoot) settings.mount(settingsRoot, currentEngine());
-  const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");
-  if (skillsRoot) skillSettings.mount(skillsRoot, currentEngine());
-  const mergeRoot = document.querySelector<HTMLElement>("#merge-settings");
-  mergeSettings.mount(mergeRoot, currentEngine());
-  const hooksRoot = document.querySelector<HTMLElement>("#hook-settings");
-  if (hooksRoot) hookSettings.mount(hooksRoot, currentEngine());
-  const accountsRoot = document.querySelector<HTMLElement>("#agent-account-settings");
-  if (accountsRoot) agentAccountSettings.mount(accountsRoot, currentEngine());
-  const queueRoot = document.querySelector<HTMLElement>("#queue-settings");
-  if (queueRoot) queueSettings.mount(queueRoot, currentEngine());
-  const splitRoot = document.querySelector<HTMLElement>("#split-settings");
-  if (splitRoot) splitSettings.mount(splitRoot, currentEngine());
-  const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
-  if (notebooksRoot) notebooks.mount(notebooksRoot, currentEngine());
-  const storageRoot = document.querySelector<HTMLElement>("#storage-settings");
-  if (storageRoot) storageSettings.mount(storageRoot, currentEngine());
-  const telemetryRoot = document.querySelector<HTMLElement>("#telemetry-settings");
-  if (telemetryRoot) telemetrySettings.mount(telemetryRoot, currentEngine());
-  const storageDiskRoot = document.querySelector<HTMLElement>("#storage-disk-settings");
-  if (storageDiskRoot) storageDisk.mount(storageDiskRoot, currentEngine());
-  const performanceRoot = document.querySelector<HTMLElement>("#performance-settings");
-  if (performanceRoot) performancePage.mount(performanceRoot, currentEngine());
-  const issueVmRoot = document.querySelector<HTMLElement>("#issue-vm-settings");
-  if (issueVmRoot) issueVmSettings.mount(issueVmRoot, currentEngine());
-  const closeoutRoot = document.querySelector<HTMLElement>("#closeout-settings");
-  if (closeoutRoot) closeoutSettings.mount(closeoutRoot, currentEngine());
-  const runnerVmKeysRoot = document.querySelector<HTMLElement>("#runner-vm-keys");
-  if (runnerVmKeysRoot) runnerVmKeys.mount(runnerVmKeysRoot, currentEngine());
-  const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
-  if (doctorRoot) doctorChecks.mount(doctorRoot, currentEngine());
-  const timeLimitRoot = document.querySelector<HTMLElement>("#time-limit-settings");
-  if (timeLimitRoot) timeLimitSettings.mount(timeLimitRoot, currentEngine());
-  const briefSettingsRoot = document.querySelector<HTMLElement>("#brief-settings");
-  if (briefSettingsRoot) briefSettings.mount(briefSettingsRoot, currentEngine());
+  settings?.mount(currentEngine());
   scrollToSettingsMatch(
     document.querySelector<HTMLElement>("#content"),
     `${location.pathname}${location.search}`,
@@ -636,14 +634,19 @@ function paint(): void {
   if (drawRoot) reviewDraw.mount(drawRoot, data, currentEngine(), source());
   const runnerRoot = document.querySelector<HTMLElement>("#runner-settings");
   if (runnerRoot && model.route.view === "runners")
-    runners.mount(runnerRoot, currentEngine(), source(), model.route.id);
+    runnerPage.value?.mount(runnerRoot, currentEngine(), source(), model.route.id);
   const findingsRoot = document.querySelector<HTMLElement>("#findings-page");
   if (findingsRoot && model.route.view === "findings")
-    findings.mount(findingsRoot, currentEngine(), source());
+    findingsPage.value?.mount(findingsRoot, currentEngine(), source());
   const improvementsRoot = document.querySelector<HTMLElement>("#improvements-page");
   if (improvementsRoot && model.route.view === "improvements")
-    improvements.mount(improvementsRoot, currentEngine(), model.route, workspaceReader());
-  else improvements.leave();
+    improvementsPage.value?.mount(
+      improvementsRoot,
+      currentEngine(),
+      model.route,
+      workspaceReader(),
+    );
+  else improvementsPage.value?.leave();
   if (loadOpenLogs()) paint();
 }
 
@@ -717,14 +720,14 @@ function scrollToLinkedCard(): void {
   card.scrollIntoView({ block: "start" });
 }
 
-function setHtml(selector: (typeof regions)[number], html: string): void {
+function setHtml(selector: (typeof regions)[number], html: string | ReactElement): void {
   const element = document.querySelector(selector);
   if (!element || painted.get(selector) === html) return;
   const focus = selector === "#page-content" ? captureFocus(element) : null;
   const logs = selector === "#page-content" ? captureLogs(element) : [];
   const scroll = selector === "#page-content" ? window.scrollY : 0;
   painted.set(selector, html);
-  if (selector === "#page-content") evidence.detach();
+  if (selector === "#page-content") evidencePage.value?.detach();
   renderMarkup(element, html);
   if (selector !== "#page-content") return;
   window.scrollTo({ top: scroll, behavior: "instant" });
@@ -828,7 +831,7 @@ function onClick(event: MouseEvent): void {
   if (!action) return;
   if (action === "refresh") {
     void reload();
-    if (currentRoute().view === "runners") void runners.refresh();
+    if (currentRoute().view === "runners") void runnerPage.value?.refresh();
   }
   if (action === "issue-filter") {
     const filter = target.closest("[data-issue-filter]")?.getAttribute("data-issue-filter");
@@ -849,7 +852,7 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "evidence-copy") {
     const button = target.closest<HTMLButtonElement>("button[data-evidence]");
-    if (button) evidence.copyLink(button.dataset.evidence ?? "", button);
+    if (button) evidencePage.value?.copyLink(button.dataset.evidence ?? "", button);
   }
   const holder = target.closest("[data-item]");
   const itemId = holder?.getAttribute("data-item") ?? "";

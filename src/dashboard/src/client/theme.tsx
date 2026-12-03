@@ -157,7 +157,7 @@ function sameControl(
 
 export function renderMarkup(
   root: globalThis.Element,
-  html: string,
+  html: string | ReactElement,
   { preserveEdits = true } = {},
 ): void {
   const held = preserveEdits && typeof document !== "undefined" ? captureFields(root) : [];
@@ -185,14 +185,14 @@ export function renderMarkup(
     reactRoot = createRoot(root);
     roots.set(root, reactRoot);
   }
-  const content = themedMarkup(html);
+  const content = typeof html === "string" ? themedMarkup(html) : html;
   flushSync(() =>
     reactRoot.render(
       ["DETAILS", "P", "SPAN"].includes(root.tagName) ? (
         content
       ) : (
         <div
-          key={++revision}
+          key={typeof html === "string" ? ++revision : "react"}
           className={
             root.classList.contains("settings-section")
               ? SETTINGS_SECTION_LAYOUT

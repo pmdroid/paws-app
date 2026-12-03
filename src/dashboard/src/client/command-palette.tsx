@@ -12,7 +12,7 @@ import {
 import { journalCaught } from "../journal";
 import { itemLabel } from "./format";
 import { NAVIGATION, PAGES } from "./navigation";
-import { issueSearchText } from "./render";
+import { issueSearchText } from "./issue-filter";
 import { routePath, type Route } from "./route";
 import {
   USER_SETTINGS_PAGES,

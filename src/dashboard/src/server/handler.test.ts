@@ -1,6 +1,7 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { brotliCompressSync, brotliDecompressSync, gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, test } from "bun:test";
 import { fakeStatusProvider, handleStatusRequest } from "./handler";
 import type { StatusServerOptions } from "./handler";
@@ -224,4 +225,64 @@ describe("status HTTP stub", () => {
       "/dashboard/evidence/01JEV1DENCE0000000000000AB?t=3",
     );
   });
+});
+
+test("dashboard assets negotiate precompressed variants and preserve cache and MIME headers", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "paws-dashboard-assets-"));
+  dirs.push(dir);
+  const assets = join(dir, "assets");
+  await mkdir(assets);
+  const path = "/dashboard/assets/app-hash.js";
+  const script = "console.log('Paws');\n".repeat(100);
+  await Promise.all([
+    writeFile(join(assets, "app-hash.js"), script),
+    writeFile(join(assets, "app-hash.js.gz"), Bun.gzipSync(script)),
+    writeFile(join(assets, "app-hash.js.br"), brotliCompressSync(script)),
+    writeFile(join(assets, "old.js"), script),
+  ]);
+
+  for (const [accept, encoding] of [
+    [null, null],
+    ["", null],
+    ["br, gzip", "br"],
+    ["br;q=0.4, gzip;q=0.8", "gzip"],
+    ["br;q=0, *;q=0.5", "gzip"],
+    ["BR;q=1, GZIP;q=0", "br"],
+    ["br;q=0.5, identity;q=1", null],
+    ["br;q=0, gzip;q=0", null],
+  ] as const) {
+    const headers: Record<string, string> = accept === null ? {} : { "Accept-Encoding": accept };
+    const response = (await serve({ staticDir: dir }, path, { headers }))!;
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Vary")).toBe("Accept-Encoding");
+    expect(response.headers.get("Content-Type")).toBe("text/javascript; charset=utf-8");
+    expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+    expect(response.headers.get("Content-Encoding")).toBe(encoding);
+    const bytes = await response.bytes();
+    const decoded =
+      encoding === "br"
+        ? brotliDecompressSync(bytes)
+        : encoding === "gzip"
+          ? gunzipSync(bytes)
+          : bytes;
+    expect(new TextDecoder().decode(decoded)).toBe(script);
+    const head = await serve({ staticDir: dir }, path, { method: "HEAD", headers });
+    expect(head?.status).toBe(200);
+    expect(head?.body).toBeNull();
+    expect(head?.headers.get("Content-Encoding")).toBe(encoding);
+    expect(head?.headers.get("Content-Length")).toBe(String(bytes.length));
+  }
+
+  const headers = { "Accept-Encoding": "br, gzip" };
+  const old = await serve({ staticDir: dir }, "/dashboard/assets/old.js", { headers });
+  expect(old?.headers.get("Content-Encoding")).toBeNull();
+  expect(await old?.text()).toBe(script);
+  expect((await serve({ staticDir: dir }, path + ".br", { headers }))?.status).toBe(404);
+  expect(
+    (
+      await serve({ staticDir: dir }, path, {
+        headers: { "Accept-Encoding": "*;q=0" },
+      })
+    )?.status,
+  ).toBe(406);
 });

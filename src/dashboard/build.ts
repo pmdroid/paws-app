@@ -1,5 +1,6 @@
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { brotliCompressSync } from "node:zlib";
 
 const root = import.meta.dir;
 const dist = join(root, "dist");
@@ -11,6 +12,7 @@ const built = await Bun.build({
   outdir: join(dist, "assets"),
   naming: "[name]-[hash].[ext]",
   minify: true,
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
   target: "browser",
   format: "esm",
   // video.js loads as its own chunk the first time a video plays.
@@ -67,6 +69,17 @@ for (const [page, script] of [
     .replaceAll("__CSS__", `assets/${cssName}`)
     .replaceAll("__JS__", `assets/${script}`);
   await Bun.write(join(dist, page), html);
+}
+
+const assets = join(dist, "assets");
+for (const name of await readdir(assets)) {
+  if (!/\.(?:js|css|json|svg|txt)$/.test(name)) continue;
+  const path = join(assets, name);
+  const bytes = await Bun.file(path).bytes();
+  await Promise.all([
+    Bun.write(`${path}.gz`, Bun.gzipSync(bytes, { level: 9 })),
+    Bun.write(`${path}.br`, brotliCompressSync(bytes)),
+  ]);
 }
 
 console.log(`Built dashboard → ${dist}`);
