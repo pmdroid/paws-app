@@ -1,3 +1,4 @@
+import { clearPlacementRace, recordPlacementRace } from "../scheduler";
 import { journal, journalCaught, startPhaseClock } from "../journal";
 import { randomUUID } from "node:crypto";
 import {
@@ -552,6 +553,7 @@ export function createRemoteAgentRunner(options: {
     journal(
       `item ${itemId} placement on runner ${runnerId} raced: ${error.message}; placing again`,
     );
+    recordPlacementRace(store, itemId, runnerId, error.message);
     return new RunnerCapacityWait([], undefined, [`${name}: ${error.message}`]);
   }
   async function modelMissing(
@@ -1815,20 +1817,26 @@ export function createRemoteAgentRunner(options: {
                       undefined,
                       true,
                     );
-                  yield* work.assignSteps(q, assigned, input.role === "implementer");
+                  yield* work.assignSteps(
+                    q,
+                    assigned,
+                    input.role === "implementer",
+                    function* (assignment) {
+                      if (options.placement)
+                        yield* options.placement.startedSteps(assignment, {
+                          commandId: assigned.id,
+                          runnerId: selected.id,
+                          itemId,
+                          runId: selected.runId,
+                          profile,
+                          ...(selected.account ? { account: selected.account } : {}),
+                          role: input.role,
+                          purpose: "work",
+                          startedAt: issuedAt,
+                        });
+                    },
+                  );
                   yield* releaseRunnerReservationSteps(q, selected.runId, instanceId);
-                  if (options.placement)
-                    yield* options.placement.startedSteps(q, {
-                      commandId: assigned.id,
-                      runnerId: selected.id,
-                      itemId,
-                      runId: selected.runId,
-                      profile,
-                      ...(selected.account ? { account: selected.account } : {}),
-                      role: input.role,
-                      purpose: "work",
-                      startedAt: issuedAt,
-                    });
                 });
               } catch (error) {
                 if (error instanceof PlacementRaceError)
@@ -1838,6 +1846,7 @@ export function createRemoteAgentRunner(options: {
                 if (error instanceof ZodError) throw commandRejected(assigned.type, error);
                 throw error;
               }
+              clearPlacementRace(store, itemId);
               phase("issue");
               for (const notice of runtimeNotices)
                 await emit({ type: "progress", text: `${notice}\n` });

@@ -410,6 +410,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "webhook-body",
   ],
   "runner-backend": [
+    "scheduler",
     "finding-groups",
     "github",
     "improvements",

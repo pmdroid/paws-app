@@ -330,7 +330,7 @@ type TaskSlots = {
   open: Map<string, number>;
   capacity: Map<string, number>;
   fix: Map<string, number>;
-  openExcluding: (runId: string) => Map<string, number>;
+  holdsSlot: (runnerId: string, runId: string) => boolean;
 };
 
 function* taskSlots(q: Q, now: number): Steps<TaskSlots | null> {
@@ -342,27 +342,31 @@ function* taskSlots(q: Q, now: number): Steps<TaskSlots | null> {
     runners.map((runner) => runner.id),
     now,
   );
-  const openExcluding = (runId: string) =>
-    new Map(
-      runners.map(({ id }) => {
-        const runner = fleet.get(id)!;
-        const used =
+  const open = new Map(
+    runners.map(({ id }) => {
+      const runner = fleet.get(id)!;
+      return [
+        id,
+        runner.capacity -
           runner.occupied -
-          runner.leasedRunIds.filter((leased) => leased === runId).length +
-          (runner.holderRunIds.includes(runId) ? 0 : runner.holderRunIds.length) +
-          (reservations.get(id) ?? 0);
-        return [id, runner.capacity - Math.min(used, runner.capacity)];
-      }),
-    );
-  const open = openExcluding("");
+          runner.holderRunIds.length -
+          (reservations.get(id) ?? 0),
+      ];
+    }),
+  );
   const total = runners.reduce((sum, { id }) => sum + fleet.get(id)!.capacity, 0);
   return {
     total,
-    busy: total - [...open.values()].reduce((sum, free) => sum + free, 0),
+    busy: total - [...open.values()].reduce((sum, free) => sum + Math.max(free, 0), 0),
     open,
     capacity: new Map(runners.map(({ id }) => [id, fleet.get(id)!.capacity])),
     fix: new Map(runners.map((runner) => [runner.id, runner.fixSlots])),
-    openExcluding,
+    holdsSlot: (id, runId) => {
+      const runner = fleet.get(id);
+      return (
+        !!runner && (runner.leasedRunIds.includes(runId) || runner.holderRunIds.includes(runId))
+      );
+    },
   };
 }
 
@@ -590,6 +594,22 @@ type PassQueue = {
 
 const passes = new WeakMap<Db, PassQueue>();
 
+const placementRaces = new WeakMap<Db, Map<string, { runnerId: string; count: number }>>();
+
+export function recordPlacementRace(db: Db, itemId: string, runnerId: string, reason: string) {
+  const races = placementRaces.get(db) ?? new Map();
+  placementRaces.set(db, races);
+  const previous = races.get(itemId);
+  const count = previous?.runnerId === runnerId ? Math.min(previous.count + 1, 3) : 1;
+  races.set(itemId, { runnerId, count });
+  if (count === 3 && previous?.count !== 3)
+    journal(`item ${itemId} placement race loop on runner ${runnerId}: ${reason}`);
+}
+
+export function clearPlacementRace(db: Db, itemId: string) {
+  placementRaces.get(db)?.delete(itemId);
+}
+
 export function dispatch(db: Db, options: SchedulerOptions = {}): Promise<string[]> {
   let queue = passes.get(db);
   if (!queue) {
@@ -617,12 +637,19 @@ async function admit(
   options: SchedulerOptions,
 ): Promise<string[]> {
   const now = options.now ?? Date.now();
+  const races = placementRaces.get(store);
+  const skipped = new Set<string>();
   const result = await store.transaction(function* (q) {
     let armed = (yield* closeExpiredRunnerLeasesSteps(q, now)).armed;
     armed = (yield* requeueOrphanedWorkSteps(q, now)).armed || armed;
     armed = (yield* requeueUnplacedRunsSteps(q, now)).armed || armed;
     const items = yield* schedulerItemsSteps(q, now);
     const byId = new Map(items.map((item) => [item.id, item]));
+    for (const [itemId, race] of races ?? []) {
+      const item = byId.get(itemId);
+      if (!item || item.cancelRequested || item.absent) races?.delete(itemId);
+      else if (race.count === 3 && !item.placing) skipped.add(itemId);
+    }
     const inputs = admission.steps.readiness
       ? yield* admission.steps.readiness(
           q,
@@ -721,26 +748,12 @@ async function admit(
       (a.priority || 5) - (b.priority || 5) ||
       a.createdAt - b.createdAt ||
       a.id.localeCompare(b.id);
-    const candidates = items.filter((item) => ready.has(item.id)).sort(rank);
+    const candidates = items
+      .filter((item) => ready.has(item.id) && !skipped.has(item.id))
+      .sort(rank);
     const slots = yield* taskSlots(q, now);
-    // A restart can reuse the slot its active run holds between commands. Credit only
-    // that candidate, and consume no additional slot when it resumes on the holder.
-    const credits = new Map<string, Map<string, number>>();
-    if (slots)
-      for (const item of candidates) {
-        if (!item.currentRunId) continue;
-        const excluding = slots.openExcluding(item.currentRunId);
-        credits.set(
-          item.id,
-          new Map(
-            [...slots.open].map(([id, open]) => [
-              id,
-              Math.min(1, Math.max(0, (excluding.get(id) ?? 0) - open)),
-            ]),
-          ),
-        );
-      }
-    const credit = (itemId: string, runnerId: string) => credits.get(itemId)?.get(runnerId) ?? 0;
+    const credit = (itemId: string, runnerId: string) =>
+      Number(slots?.holdsSlot(runnerId, byId.get(itemId)?.currentRunId ?? "") ?? false);
     const answers = new Map<string, ItemRunnerVerdicts | null>();
     function* verdictsFor(itemId: string): Steps<ItemRunnerVerdicts | null> {
       if (!options.itemRunners) return null;
@@ -796,7 +809,12 @@ async function admit(
       pin.closeoutSince !== undefined ? 1 : byId.get(pin.itemId)!.mergeAt !== null ? 0 : 2;
     const pins = slots
       ? (yield* pinnedWaits(q, now))
-          .filter((pin) => byId.has(pin.itemId) && pin.runnerIds.some((id) => slots.open.has(id)))
+          .filter(
+            (pin) =>
+              byId.has(pin.itemId) &&
+              !skipped.has(pin.itemId) &&
+              pin.runnerIds.some((id) => slots.open.has(id)),
+          )
           .sort(
             (a, b) =>
               pinTier(a) - pinTier(b) ||
@@ -836,6 +854,7 @@ async function admit(
     const reserved = items.filter(
       (item) =>
         !item.placed &&
+        !skipped.has(item.id) &&
         (item.placing ||
           (item.state === "queued" && held.some((entry) => entry.itemId === item.id))),
     ).length;
@@ -846,6 +865,7 @@ async function admit(
     for (const item of items)
       if (
         !item.placed &&
+        !skipped.has(item.id) &&
         (item.placing ||
           (item.state === "queued" && held.some((entry) => entry.itemId === item.id)))
       ) {
@@ -1113,7 +1133,7 @@ async function admit(
       );
       const capacity = pin && slots?.capacity.get(pin.id);
       if (pin && capacity)
-        return `waiting for a free slot on ${pin.name}, where its session runs (${capacity - Math.max(slots!.open.get(pin.id) ?? 0, 0)} of ${capacity} busy)`;
+        return `waiting for a free slot on ${pin.name}, where its session runs (${capacity - Math.max((slots!.open.get(pin.id) ?? 0) + credit(itemId, pin.id), 0)} of ${capacity} busy)`;
       const quota = quotaCooldownLine(verdicts);
       if (quota) return quota;
       const unoffered = noRunnerOffersLine(verdicts);
@@ -1182,7 +1202,7 @@ async function admit(
         blockers: [
           names.length
             ? `waiting for a free slot on ${names.join(", ")}`
-            : ((yield* noRunnerLine(row.itemId)) ?? "No runner can take this item"),
+            : ((yield* noRunnerLine(row.itemId)) ?? "waiting to retry placement"),
         ],
       });
     }
@@ -1245,6 +1265,7 @@ async function admit(
   });
   const journaled = skipJournaled.get(store) ?? new Map<string, number>();
   skipJournaled.set(store, journaled);
+  for (const itemId of skipped) clearPlacementRace(store, itemId);
   for (const [pair, reason] of result.skips) {
     if ((journaled.get(pair) ?? -Infinity) > now - SKIP_JOURNAL_MS) continue;
     journaled.set(pair, now);

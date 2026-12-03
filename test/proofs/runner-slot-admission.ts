@@ -105,6 +105,14 @@ export default {
       "an admitted start is still queued before assignment",
       (await getWorkItem(db, "a"))?.state === "queued",
     );
+    const profile = { agent: "claude" as const, model: null };
+    const placement = createRunnerPlacement({ store: db, now: () => NOW });
+    const [selected] = await placement.candidates({
+      itemId: "a",
+      role: "implementer",
+      purpose: "work",
+      profile,
+    });
     await db.transaction((q) =>
       work.assignSteps(
         q,
@@ -118,11 +126,23 @@ export default {
           generation: 1,
           issuedAt: NOW,
           expiresAt: NOW + 60_000,
-          profile: { agent: "claude", model: "fixture" },
+          profile,
           repository: { ...repository, baseSha: "a".repeat(40) },
           prompt: "Implement",
         },
         true,
+        (assignment) =>
+          placement.startedSteps(assignment, {
+            commandId: "assignment-a",
+            runnerId: agentbox,
+            itemId: "a",
+            runId: run.id,
+            account: selected!.account!,
+            profile,
+            role: "implementer",
+            purpose: "work",
+            startedAt: NOW,
+          }),
       ),
     );
     proof.expect(

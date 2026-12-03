@@ -453,7 +453,12 @@ export function createRunnerWork(options: {
     });
     return envelope;
   }
-  function* assignSteps(q: Q, input: WorkCommand, startQueued = false) {
+  function* assignSteps(
+    q: Q,
+    input: WorkCommand,
+    startQueued = false,
+    admit?: (q: Q) => Steps<void>,
+  ) {
     const command = RunnerCommandSchema.parse(input);
     if (command.type !== "run" && command.type !== "review" && command.type !== "task")
       throw new Error("Work command is required.");
@@ -519,6 +524,7 @@ export function createRunnerWork(options: {
       commandId: command.id,
       leaseUntil,
     });
+    if (admit) yield* admit(q);
     if (item.state === "queued")
       yield* applyWorkItemEventSteps(q, item.id, "dispatched", { now: at });
     yield* deleteRunnerWorkGrantsSteps(q, command.runId);

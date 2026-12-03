@@ -290,6 +290,46 @@ async function placeItem(bindTask = true) {
   };
 }
 
+test("assignment errors identify the admission check that failed", async () => {
+  const { db, placement, ids, tick, now, close } = await placeItem();
+  try {
+    const input = {
+      itemId: "item",
+      runnerId: "own",
+      commandId: "test-command",
+      startedAt: now(),
+      profile: { agent: "codex", model: "implementation-model" },
+      purpose: "work",
+      role: "implementer",
+    } as const;
+    const account = await db.run((q) => boundAccountSteps(q, "own"));
+    const start = (overrides = {}) =>
+      db.transaction((q) => placement.startedSteps(q, { ...input, account, ...overrides }));
+    const race = (reason: string) =>
+      `Runner selection authority changed before assignment (${reason})`;
+    await expect(start()).rejects.toThrow(race("admission missing"));
+    await ids();
+    await expect(start({ account: { ...account, accountId: "changed" } })).rejects.toThrow(
+      race("account"),
+    );
+    await expect(start({ profile: { ...input.profile, model: "review-model" } })).rejects.toThrow(
+      race("request"),
+    );
+    await tick(15_001);
+    await expect(start()).rejects.toThrow(race("expired"));
+    await ids();
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ version: 1 }).where(eq(q.t.workItem.id, "item")),
+    );
+    await expect(start()).rejects.toThrow(race("scope"));
+    await ids();
+    await setAgentPolicy(db, "own", { resolvedModel: "changed" });
+    await expect(start()).rejects.toThrow(race("policy"));
+  } finally {
+    await close();
+  }
+});
+
 test("Runner placement uses actual ownership, isolation, provider evidence and independent review", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-placement-"));
   try {
