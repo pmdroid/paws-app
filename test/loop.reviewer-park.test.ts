@@ -19,7 +19,8 @@ import {
   listOpenQuestions,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { readSessionCloseout, sessionCloseoutPath } from "../src/closeout";
+import { attachOrchestrator, itemPathId } from "../src/loop";
 import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
@@ -44,7 +45,7 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 
 type Refusal = PlacementRefusalCode | "empty" | null;
 
-async function verified(rulecheck = false) {
+async function verified(rulecheck: boolean | "missing" = false) {
   const layout = await h.repoLayout("paws-reviewer-park-");
   if (rulecheck) {
     const seed = path.join(layout.root, "seed");
@@ -81,12 +82,18 @@ async function verified(rulecheck = false) {
         reviewed.push(input.profile?.model);
         verification.push("review");
       }
-      if (input.runId.startsWith("checks-rulecheck-")) {
+      if (input.closeoutChecks === "rulecheck") {
         expect(await input.closeoutPolicy?.()).toEqual({ ok: true, absent: true });
         verification.push("rulecheck");
         return {
           ...(await checksRun(input)),
-          closeoutReport: '{"required":[],"rulecheck":{"outcome":"clean"}}',
+          closeoutReport: JSON.stringify(
+            rulecheck === "missing"
+              ? {}
+              : {
+                  rulecheck: { outcome: "clean", findings: [], version: "fixture", stderrTail: "" },
+                },
+          ),
         };
       }
       const checks = input.role === "implementer" && input.checkpoint === false;
@@ -129,6 +136,10 @@ async function verified(rulecheck = false) {
     db,
     reviewed,
     verification,
+    async rulecheckReport() {
+      const file = sessionCloseoutPath(layout.pawsRoot, itemPathId(await state())) + ".rulecheck";
+      return JSON.parse(readSessionCloseout(file)!.report);
+    },
     offered,
     state,
     rechecks: async () =>
@@ -163,9 +174,12 @@ async function verified(rulecheck = false) {
   };
   try {
     await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
-    for (const end = Date.now() + 60_000; Date.now() < end && reviewed.length === 0;)
+    const ready = async () =>
+      rulecheck === "missing" ? (await state())?.state === "awaiting_input" : reviewed.length > 0;
+    for (const end = Date.now() + 60_000; Date.now() < end && !(await ready());)
       if ((await h.tickWithRestartsPg(jobs, orchestrator, db)) === null) await outbox.tick();
-    expect(reviewed).toEqual(["gpt-other"]);
+    expect(await ready()).toBe(true);
+    expect(reviewed).toEqual(rulecheck === "missing" ? [] : ["gpt-other"]);
     while ((await state()).state === "verifying") await jobs.tick();
     return fixture;
   } catch (error) {
@@ -233,4 +247,17 @@ test("a newer reverify job for another head does not supersede an older one", as
 test("Closeout schedules runner Rulecheck before review with no policy commands", async () => {
   await using f = await verified(true);
   expect(f.verification).toEqual(["rulecheck", "review"]);
+});
+
+test("a missing runner Rulecheck result blocks Closeout as Not evaluated", async () => {
+  await using f = await verified("missing");
+  expect(f.verification).toEqual(["rulecheck"]);
+  expect(await f.rulecheckReport()).toMatchObject({
+    blocked: "Rulecheck: Not evaluated (the runner returned no valid Rulecheck result).",
+    rulecheck: {
+      outcome: "not_evaluated",
+      reason: "the runner returned no valid Rulecheck result",
+    },
+  });
+  expect(JSON.stringify(await listOpenQuestions(f.db))).toContain("Rulecheck: Not evaluated");
 });

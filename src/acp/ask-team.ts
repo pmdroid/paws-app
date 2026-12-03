@@ -12,6 +12,7 @@ import type {
   HostToolResult,
   HostTools,
   ReviewFindingGroup,
+  RunAgentOptions,
   SuggestedFindingLine,
 } from "./types";
 import {
@@ -215,6 +216,7 @@ interface HostToolBridgeOptions {
   closeoutWaitMs?: number;
   commandGuard?: GuardContext;
   allowCloseoutRun?: boolean;
+  closeoutChecks?: RunAgentOptions["closeoutChecks"];
   closeoutRulesFirst?: boolean;
   closeoutFocus?: CloseoutFocus;
   pullRequestDraft?: PullRequestDraft;
@@ -309,13 +311,16 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
   const entry = askTeamMcpEntry();
   const worktreePath = options.context.worktreePath;
   const allowCloseoutRun = options.allowCloseoutRun !== false;
-  const checksTurn = allowCloseoutRun && options.context.runId.startsWith("checks-");
+  const checksTurn = allowCloseoutRun && options.closeoutChecks !== undefined;
   const closeoutSignal = (checksTurn ? options.closeoutSignal : undefined) ?? options.signal;
   const closeout = worktreePath
     ? createCloseoutSession(worktreePath, {
-        policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
+        policy:
+          options.closeoutChecks === "rulecheck"
+            ? async () => ({ ok: true, absent: true })
+            : (options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath))),
         signal: closeoutSignal,
-        builtinRulecheck: checksTurn && !options.context.runId.startsWith("checks-policy-"),
+        builtinRulecheck: checksTurn && options.closeoutChecks !== "policy",
         ...(options.runtimeBinPaths?.length ? { runtimeBinPaths: options.runtimeBinPaths } : {}),
         ...(options.closeoutBasePath !== undefined ? { basePath: options.closeoutBasePath } : {}),
         ...(options.closeoutRulesFirst ? { rulesFirst: true } : {}),

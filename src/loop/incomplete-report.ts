@@ -26,3 +26,18 @@ export function incompleteReport(report: string, skipped: readonly string[]): st
 export function listsNoChecks(report: string): boolean {
   return incompleteReport(report, []) === "the runner's Closeout listed no checks";
 }
+
+export function hasRulecheckResult(report: string): boolean {
+  try {
+    const result = JSON.parse(report)?.rulecheck;
+    return (
+      ["clean", "findings", "unjudged"].includes(result?.outcome) &&
+      Array.isArray(result.findings) &&
+      (typeof result.version === "string" || result.version === null) &&
+      typeof result.stderrTail === "string"
+    );
+  } catch (error) {
+    journalCaught(error, "orchestrator.hasRulecheckResult.parse", null);
+    return false;
+  }
+}

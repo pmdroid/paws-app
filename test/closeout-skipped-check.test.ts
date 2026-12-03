@@ -66,6 +66,7 @@ for (const refused of [false, true]) {
     );
     const bridge = await startAskTeamBridge({
       socketPath: join(root, "ask.sock"),
+      closeoutChecks: "full",
       context: {
         itemId: "ENG-1",
         runId: "checks-ENG-1-head-1",
@@ -133,6 +134,7 @@ items:
   );
   const bridge = await startAskTeamBridge({
     socketPath: join(root, "ask.sock"),
+    closeoutChecks: "full",
     context: {
       itemId: "ENG-1",
       runId: "checks-ENG-1-head-1",

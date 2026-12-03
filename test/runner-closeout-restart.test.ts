@@ -685,10 +685,15 @@ test("a checks run asks for rules first", async () => {
     const running = f.services.backend.forItem(f.item.id)({
       ...f.checks(new AbortController().signal),
       closeoutRulesFirst: true,
+      closeoutChecks: "full",
     });
     await f.until(() => f.placed.length === 1);
     const command = f.placed[0]!;
-    expect(command.type === "run" && command.closeoutRulesFirst).toBe(true);
+    expect(command).toMatchObject({
+      type: "run",
+      closeoutRulesFirst: true,
+      closeoutChecks: "full",
+    });
     await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
     expect(await running).toMatchObject({ stopReason: "end_turn" });
   } finally {

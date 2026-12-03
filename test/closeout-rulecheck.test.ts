@@ -6,6 +6,10 @@ import { spawnSync } from "node:child_process";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { startAskTeamBridge } from "../src/acp/ask-team";
 import * as probes from "../src/closeout-spec/run/probe";
+import { ulid } from "../src/core";
+import { RunnerJobSchema } from "../src/runner-execution";
+import { executeRunnerCommand } from "../src/runner-worker";
+import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
@@ -74,6 +78,7 @@ exit ${exit}
     const agent = new AbortController();
     const bridge = await startAskTeamBridge({
       socketPath: join(root, "ask.sock"),
+      closeoutChecks: "full",
       context: {
         itemId: "ENG-1",
         runId: "checks-ENG-1-head-1",
@@ -231,4 +236,79 @@ test("cancelling an active Rulecheck request settles it and removes the worktree
   const worktree = order()[0]!.split(" --root ")[1]!.split(" --format ")[0]!;
   expect(await Bun.file(join(worktree, ".git")).exists()).toBe(false);
   expect(order()).toHaveLength(1);
+});
+
+test("the runner worker reports Rulecheck from an opaque execution ID", async () => {
+  const { root, repo, git, bin, order } = setup("base-rule");
+  const baseSha = (await Bun.$`git -C ${repo} rev-parse HEAD`.text()).trim();
+  const repositoryBundle = join(root, "repo.bundle");
+  git("bundle", "create", repositoryBundle, "--all");
+  chmodSync(repositoryBundle, 0o600);
+  const home = join(root, "home");
+  const outputDirectory = join(root, "output");
+  const workRoot = join(root, "work");
+  for (const dir of [home, outputDirectory, workRoot]) mkdirSync(dir);
+  signInRunnerAccount(home, "claude");
+  const runtime = join(root, "runtime");
+  mkdirSync(runtime);
+  bin("runtime/bin", "0.2.1");
+  const mise = join(root, "mise");
+  writeFileSync(
+    mise,
+    `#!/bin/sh
+if [ "$1" = where ]; then printf '%s' '${runtime}'; fi
+`,
+    { mode: 0o755 },
+  );
+  const script = join(root, "agent.json");
+  writeFileSync(script, JSON.stringify({ model: "fixture-model", steps: [{ type: "end" }] }));
+  const issuedAt = Date.now();
+  const job = RunnerJobSchema.parse({
+    executionId: ulid(),
+    command: {
+      type: "run",
+      id: "cmd",
+      runnerId: "runner",
+      workspaceId: "workspace",
+      runId: "run",
+      itemId: "item",
+      generation: 1,
+      issuedAt,
+      expiresAt: issuedAt + 60_000,
+      profile: { agent: "claude", model: "fixture-model" },
+      account: RUNNER_ACCOUNT,
+      repository: {
+        owner: "acme",
+        repo: "repo",
+        remoteUrl: "https://github.com/acme/repo.git",
+        baseSha,
+        mainSha: baseSha,
+      },
+      checkpoint: false,
+      closeoutChecks: "rulecheck",
+      prompt: "Collect Rulecheck",
+      runtimes: [{ tool: "rulecheck", version: "0.2.1" }],
+    },
+  });
+  const result = await executeRunnerCommand({
+    job,
+    repositoryBundle,
+    outputDirectory,
+    workRoot,
+    home,
+    resultsGid: process.getgid!(),
+    mise: { path: mise },
+    launch: {
+      command: process.execPath,
+      args: [new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname, "", script],
+    },
+  });
+  expect(result.run.stopReason).toBe("end_turn");
+  const delivered = JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8"));
+  expect(JSON.parse(delivered.run.closeoutReport)).toMatchObject({
+    required: [],
+    rulecheck: { outcome: "clean", findings: [], version: "0.2.1" },
+  });
+  expect(order()).toHaveLength(1);
+  expect(order()[0]).toStartWith("rulecheck base-rule ");
 });

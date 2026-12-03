@@ -249,6 +249,7 @@ export const RunnerCommandSchema = z
             .regex(/^paws\/[A-Za-z0-9][A-Za-z0-9._/-]*$/),
         })
         .optional(),
+      closeoutChecks: z.enum(["full", "policy", "rulecheck"]).optional(),
       closeoutRulesFirst: z.literal(true).optional(),
       closeoutFocus: z
         .strictObject({

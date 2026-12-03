@@ -455,6 +455,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           ? { closeoutBasePath: options.closeoutBasePath }
           : {}),
         allowCloseoutRun: options.readOnly !== true,
+        closeoutChecks: options.closeoutChecks,
         ...(options.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
         ...(options.closeoutFocus && options.readOnly !== true
           ? { closeoutFocus: options.closeoutFocus }
