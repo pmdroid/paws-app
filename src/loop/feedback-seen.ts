@@ -1,18 +1,50 @@
 import { randomUUID } from "node:crypto";
 import {
+  commentsWaitingLineSteps,
   enqueueOutboxOnceSteps,
+  lastOutboxSequenceSteps,
   getWorkItemSteps,
   pendingChangeRequestsSteps,
   pendingPullCommentsSteps,
+  replaceUnsentOutboxPayloadSteps,
   type Q,
   type Steps,
 } from "../db";
 import { who } from "./pending-feedback";
 
+const WAITING_EVERY_MS = 10 * 60_000;
+
 export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<void> {
   const item = yield* getWorkItemSteps(q, itemId);
   const sessionId = item?.sessionKey ?? null;
   if (item === null || sessionId === null || sessionId === "") return;
+  if (item.state === "awaiting_input") {
+    const prefix = `linear-comments-waiting:${itemId}:`;
+    const line = yield* commentsWaitingLineSteps(q, itemId);
+    if (line === null) return;
+    const payload = {
+      id: randomUUID(),
+      sessionId,
+      itemId,
+      issueId: item.linearIssueId,
+      kind: "thought",
+      body: line,
+    };
+    const last = yield* lastOutboxSequenceSteps(q, prefix);
+    if (last > 0 && now - last < WAITING_EVERY_MS)
+      yield* replaceUnsentOutboxPayloadSteps(q, `${prefix}${last}`, payload);
+    else
+      yield* enqueueOutboxOnceSteps(q, {
+        target: "linear",
+        op: "activity",
+        orderingKey: sessionId,
+        idempotencyKey: `${prefix}${now}`,
+        delivery: "critical",
+        payload,
+        now,
+      });
+    return;
+  }
   const feedback = [
     ...(yield* pendingPullCommentsSteps(q, itemId)).map((c) => ({
       at: c.receivedAt,

@@ -19,7 +19,7 @@ import {
 } from "../db";
 import { pullCommentOutcome } from "../../test/pglite-fixtures";
 import { REBASE_CONFLICT_INSTRUCTION, ciFixHandoff, returnToAgent } from "../merge";
-import { findOpenQuestion } from "../questions";
+import { answerSteps, findOpenQuestion } from "../questions";
 import { acceptGitHubDelivery } from "./merge-jobs";
 import {
   REBASED_LINES_NOTE,
@@ -34,6 +34,8 @@ import {
   type PullCommentFilter,
 } from "./pull-comments";
 import type { PullReviewCapabilities } from "./pull-reviews";
+import { askSteps } from "./operations";
+import { questionEffects } from "./question-effects";
 import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
 
@@ -348,4 +350,75 @@ test("the merge lane's rebase return carries the stored comment", async () => {
   expect(restarted?.handoff).toContain(`\`src/cache.ts:40\`: ${BOT_FINDING}`);
   expect(await pullCommentOutcome(h.db, "inline", 9801)).toBe("restarted");
   expect(await fixRounds(h.db, "eng-1")).toBe(1);
+});
+
+describe("comments that arrive while the item waits on a question", () => {
+  const WAITING =
+    "2 new review comments on #7 are waiting. Your answer starts a round that includes them.";
+  const waitingThoughts = async (db: Db) =>
+    (await listOutbox(db))
+      .filter((row) => row.idempotencyKey.startsWith("linear-comments-waiting:"))
+      .map((row) => (row.payload as { body: string }).body);
+
+  async function waiting() {
+    const h = await setup("merge_queue");
+    await h.db.transaction(function* (q) {
+      const item = (yield* getWorkItemSteps(q, "eng-1"))!;
+      yield* askSteps(
+        q,
+        { itemId: item.id, runId: item.currentRunId, sessionId: "s-1", version: item.version },
+        "ci-help",
+        "CI failed and all 3 fix rounds are spent.",
+        { reason: "budget_spent", now: 1_000 },
+      );
+    });
+    await h.conversation(9901, "sterling", "Scope the role to the namespace.");
+    await h.conversation(9902, "sterling", "Copy the secret into every namespace.");
+    const answer = (body: string) =>
+      h.db.transaction((q) =>
+        answerSteps(
+          q,
+          { sessionId: "s-1", deliveryId: `a-${body}`, body, answeredBy: "pascal", now: 2_000 },
+          questionEffects(h.db, { now: 2_000 }),
+        ),
+      );
+    return { ...h, answer };
+  }
+
+  test("post one session activity with the count, at most one per 10 minutes", async () => {
+    const h = await waiting();
+    expect(await waitingThoughts(h.db)).toEqual([WAITING]);
+    h.tick(5 * 60_000);
+    await h.conversation(9903, "sterling", "And the third one.");
+    expect(await waitingThoughts(h.db)).toHaveLength(1);
+    h.tick(6 * 60_000);
+    await h.conversation(9904, "sterling", "A fourth.");
+    expect(await waitingThoughts(h.db)).toHaveLength(2);
+  });
+
+  test("a guidance answer restarts with both comments, and the merge lane starts no second round", async () => {
+    const h = await waiting();
+    expect((await h.answer("Skip the flaky check and fix the rest.")).status).toBe("answered");
+    const [restarted] = await handoffs(h.db);
+    expect(await handoffs(h.db)).toHaveLength(1);
+    expect(restarted?.reason).toBe("answer");
+    expect(restarted?.handoff).toContain("Skip the flaky check and fix the rest.");
+    expect(restarted?.handoff).toContain("Scope the role to the namespace.");
+    expect(restarted?.handoff).toContain("Copy the secret into every namespace.");
+    expect(restarted?.handoff).toContain(COMMENT_FIX_INSTRUCTION);
+    expect(await pullCommentOutcome(h.db, "conversation", 9901)).toBe("restarted");
+    expect(await pullCommentOutcome(h.db, "conversation", 9902)).toBe("restarted");
+
+    await backToMergeQueue(h.db);
+    expect(await handlePullComments(h.db, "eng-1", h.caps)).toBe("done");
+    expect(await handoffs(h.db)).toHaveLength(1);
+  });
+
+  test("a Stop answer leaves the comments pending", async () => {
+    const h = await waiting();
+    await h.answer("Stop");
+    expect((await getWorkItem(h.db, "eng-1"))?.state).toBe("failed");
+    expect(await pendingPullComments(h.db, "eng-1")).toHaveLength(2);
+    expect(await handoffs(h.db)).toHaveLength(0);
+  });
 });

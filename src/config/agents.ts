@@ -20,7 +20,7 @@ export type AgentSettings = {
   presets?: Record<string, AgentPreset>;
 };
 
-const profileSchema = z.strictObject({
+export const profileSchema = z.strictObject({
   agent: z.enum(["claude", "grok", "codex", "opencode"]),
   model: z
     .string()

@@ -6,6 +6,7 @@ import {
   type Db,
   type MetricMinuteRow,
 } from "../db";
+import { DB_CALL_METRIC } from "./db-calls";
 import {
   BUCKET_BOUNDS_MS,
   STATUS_BOUNDS_MS,
@@ -137,4 +138,32 @@ export async function readMetricSeries(
     labels,
     points: [...points.get(key)!.values()].map(point),
   }));
+}
+
+export type SlowDbCallSite = { site: string; calls: number; totalMs: number; p95Ms: number | null };
+
+export async function readSlowestDbCalls(
+  db: Db,
+  options: { now: number; limit?: number },
+): Promise<SlowDbCallSite[]> {
+  const from = options.now - HOUR_MS;
+  const rows = await db.run((q) =>
+    metricMinutesSteps(q, { names: [DB_CALL_METRIC], from, to: options.now }),
+  );
+  const sites = new Map<string, MetricMinuteRow>();
+  for (const row of rows) {
+    const site = row.labels.site ?? "anonymous";
+    const found = sites.get(site);
+    if (found) merge(found, row);
+    else sites.set(site, { ...row, buckets: row.buckets && [...row.buckets] });
+  }
+  return [...sites]
+    .map(([site, row]) => ({
+      site,
+      calls: row.count,
+      totalMs: row.sum,
+      p95Ms: row.buckets ? bucketQuantile(row.buckets, row.count, row.max, 0.95) : null,
+    }))
+    .sort((a, b) => b.totalMs - a.totalMs || a.site.localeCompare(b.site))
+    .slice(0, options.limit ?? 10);
 }

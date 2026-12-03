@@ -16,8 +16,8 @@ const ROUTES = `
 /api/settings/linear-session
 /api/settings/runner-prices /api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
 /api/settings/github-access /api/settings/storage /api/settings/closeout-summary
-/api/settings/repository-descriptions /api/settings/repository-vm /api/settings/runner-packages
-/api/settings/issue-vm/members
+/api/settings/repository-descriptions /api/settings/repository-vm /api/settings/repository-agents /api/settings/repository-rules
+/api/settings/runner-packages /api/settings/issue-vm/members
 /api/settings/issue-vm/grants /api/settings/issue-vm/spend /api/settings/issue-vm/grants/:id
 /api/settings/runner-vm-keys /api/settings/linear-client/webhook-secret /api/settings/linear-client
 /api/settings/vm-providers /api/settings/vm-providers/check /api/settings/doctor

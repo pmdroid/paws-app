@@ -63,6 +63,13 @@ test("another SHA, a missing or skipped shard, a missing artifact or a cancelled
     expect((await read(run)).state).toBe("unusable");
 });
 
+test("a receipt that lists no jobs says so instead of naming every shard", async () => {
+  expect(await read({ receipt: { ...receipt(), jobs: [] } })).toEqual({
+    state: "unusable",
+    reason: "the ci-result artifact of CI run 7 lists no jobs",
+  });
+});
+
 test("a 5xx or rate-limited read throws so the caller retries it, and a 404 is unusable", async () => {
   const at = (status: number) =>
     candidateCiResult({

@@ -97,6 +97,35 @@ describe("issue resource routes", () => {
     expect(calls).toEqual(["issues", "issues"]);
   });
 
+  test("a reader that accepts gzip gets the body gzip-encoded; one that refuses it gets JSON", async () => {
+    const big = detailOf("PAS-1");
+    big.issue.title = "x".repeat(4096);
+    const provider: StatusProvider = { issue: () => big };
+    const zipped = (await handleStatusRequest(
+      get("/api/issues/PAS-1", { "Accept-Encoding": "br, gzip;q=0.8" }),
+      { provider, responseSizes: NO_SIZES },
+    ))!;
+    expect(zipped.status).toBe(200);
+    expect(zipped.headers.get("Content-Encoding")).toBe("gzip");
+    expect(zipped.headers.get("Vary")).toBe("Accept-Encoding");
+    expect(zipped.headers.get("ETag")).toMatch(/^W\//);
+    const bytes = new Uint8Array(await zipped.arrayBuffer());
+    expect(bytes.byteLength).toBeLessThan(1024);
+    const parsed = parseIssueDetailResponse(
+      JSON.parse(new TextDecoder().decode(Bun.gunzipSync(bytes))),
+    );
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.response.issue.title).toBe(big.issue.title);
+    for (const header of [null, "gzip;q=0", "identity", "*;q=0"]) {
+      const plain = (await handleStatusRequest(
+        get("/api/issues/PAS-1", header === null ? {} : { "Accept-Encoding": header }),
+        { provider, responseSizes: NO_SIZES },
+      ))!;
+      expect(plain.headers.get("Content-Encoding")).toBeNull();
+      expect(parseIssueDetailResponse(await plain.json()).ok).toBe(true);
+    }
+  });
+
   test("the detail reads one issue; unknown and invisible issues answer the same 404", async () => {
     const { calls, provider } = recording();
     const found = (await handleStatusRequest(get("/api/issues/PAS-1"), {

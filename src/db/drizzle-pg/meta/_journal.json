@@ -635,8 +635,22 @@
     {
       "idx": 90,
       "version": "7",
-      "when": 1796289040530,
-      "tag": "0090_record_fallback_failure",
+      "when": 1796282347820,
+      "tag": "0090_repository_agent_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1796283234094,
+      "tag": "0091_repository_rule_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1796290571843,
+      "tag": "0092_record_fallback_failure",
       "breakpoints": true
     }
   ]

@@ -33,6 +33,7 @@ export * from "./repositories";
 export * from "./repository-catalog";
 export * from "./repository-descriptions";
 export * from "./repository-vm-settings";
+export * from "./repository-agent-settings";
 export * from "./pull-request-drafts";
 export * from "./candidate-risk";
 export * from "./review-findings";

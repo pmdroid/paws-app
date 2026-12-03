@@ -788,8 +788,36 @@ function served(
   headers: Record<string, string> = {},
 ): Response {
   const encoded = JSON.stringify(body);
-  sizes.record(new URL(request.url).pathname, Buffer.byteLength(encoded));
-  return jsonText(encoded, 200, headers);
+  const bytes = Buffer.byteLength(encoded);
+  sizes.record(new URL(request.url).pathname, bytes);
+  if (bytes < GZIP_MIN_BYTES || !acceptsGzip(request.headers.get("Accept-Encoding")))
+    return jsonText(encoded, 200, { Vary: "Accept-Encoding", ...headers });
+  return new Response(Bun.gzipSync(encoded), {
+    status: 200,
+    headers: {
+      ...CORS,
+      ...JSON_HEADERS,
+      "Content-Encoding": "gzip",
+      Vary: "Accept-Encoding",
+      ...headers,
+    },
+  });
+}
+
+const GZIP_MIN_BYTES = 1024;
+
+function acceptsGzip(header: string | null): boolean {
+  if (header === null) return false;
+  const weights = new Map<string, number>();
+  for (const part of header.split(",")) {
+    const [name, ...params] = part.split(";").map((piece) => piece.trim().toLowerCase());
+    if (!name) continue;
+    const q = params.find((param) => param.startsWith("q="));
+    const weight = q === undefined ? 1 : Number(q.slice(2));
+    weights.set(name, Number.isNaN(weight) ? 0 : weight);
+  }
+  const gzip = weights.get("gzip") ?? weights.get("x-gzip") ?? weights.get("*");
+  return gzip !== undefined && gzip > 0;
 }
 
 function json(body: unknown, status: number): Response {

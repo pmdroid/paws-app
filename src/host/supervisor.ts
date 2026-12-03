@@ -2,20 +2,21 @@ import {
   accrueAwakeSteps,
   emitJobReady,
   enqueueJobOnceSteps,
-  listWorkItemsByStatesSteps,
+  listAwakeAccrualItemsSteps,
   recordWakeSteps,
   type Db,
 } from "../db";
 import {
   awakeCapReached,
   countsAwakeTime,
-  IN_FLIGHT_ITEM_STATES,
   JOB_KIND,
   journalCaught,
   sleep,
   type Clock,
 } from "../core";
 import { WakeDetector, type WakeSample } from "./wake";
+
+const AWAKE_ACCRUAL_INTERVAL_MS = 5_000;
 
 export function restartDelayMs(failures: number): number {
   return Math.min(1000 * 2 ** (failures - 1), 30_000);
@@ -34,14 +35,14 @@ export class HostSupervisor {
     readonly stopAgent?: (itemId: string) => void,
   ) {}
 
-  async tick(): Promise<void> {
+  async tick(accrueNow = true): Promise<void> {
     if (this.stopped) return;
     const sample = this.detector.sample();
     if (sample && sample.gapMs > this.detector.thresholdMs) {
       await this.handleWake(sample);
     }
     if (sample) this.detector.commit(sample);
-    await this.accrue();
+    if (accrueNow) await this.accrue();
   }
 
   stop(): void {
@@ -53,9 +54,12 @@ export class HostSupervisor {
     sleeper: (ms: number, signal?: AbortSignal) => Promise<void> = sleep,
   ): Promise<void> {
     let failures = 0;
+    let nextAccrualMono = -Infinity;
     while (!signal.aborted && !this.stopped) {
       try {
-        await this.tick();
+        const accrueNow = this.clock.mono() >= nextAccrualMono;
+        await this.tick(accrueNow);
+        if (accrueNow) nextAccrualMono = this.clock.mono() + AWAKE_ACCRUAL_INTERVAL_MS;
         failures = 0;
       } catch (error) {
         failures += 1;
@@ -74,7 +78,7 @@ export class HostSupervisor {
     const lastObservedMono = this.lastObservedMono;
     const jobReady = await this.store.transaction(function* (q) {
       let ready = false;
-      for (const item of yield* listWorkItemsByStatesSteps(q, IN_FLIGHT_ITEM_STATES)) {
+      for (const item of yield* listAwakeAccrualItemsSteps(q)) {
         observed.set(item.id, mono);
         if (!countsAwakeTime(item.state, item.checkpoint, item.acceptedHead)) continue;
         // Skipped ticks still advance the baseline in memory, excluding parked time.

@@ -636,6 +636,63 @@ export function withRuleResults(full: FullStatus): FullStatus {
   return full;
 }
 
+export const FIXTURE_RULECHECK_DIGEST = `sha256:4929fd14${"0".repeat(48)}ee10d247`;
+
+export function withRulecheckFindings(full: FullStatus): FullStatus {
+  const finding = (ruleId: string, path: string, line: number, remediation: string) => ({
+    ruleId,
+    path,
+    line,
+    column: 15,
+    byteStart: 0,
+    byteEnd: 10,
+    remediation,
+  });
+  const findings = [
+    finding(
+      "tests/no-fixed-sleep",
+      "test/ci-recheck.test.ts",
+      220,
+      "Wait for a completion signal, never a fixed sleep.",
+    ),
+    finding(
+      "imports/module-index",
+      "src/merge/lane.ts",
+      12,
+      "Import another module only through its index.ts.",
+    ),
+  ];
+  const result = {
+    resultVersion: 1,
+    command: "check",
+    outcome: "violation",
+    exitCode: 1,
+    tools: { evaluator: "rulecheck 0.2.1", builder: "rulecheck-builder 0.1.0" },
+    policy: {
+      version: 1,
+      sha256: FIXTURE_RULECHECK_DIGEST,
+      idPrefix: null,
+      ruleIds: ["tests/no-fixed-sleep", "imports/module-index", "docs/links", "db/raw-sql"],
+    },
+    source: { mode: "working-tree", commit: null },
+    findings,
+    diagnostics: [],
+  };
+  const rule: StatusCheck = {
+    ...check("rules", "rule", "failed", "bun .agents/probes/rulecheck.ts", null),
+    attempt: 3,
+    exitCode: 1,
+    elapsedMs: 2_400,
+    probeSha256: FIXTURE_PROBE_SHA,
+    stdout: `${findings.map((entry) => `${entry.path}:${entry.line}:${entry.column}: [${entry.ruleId}] ${entry.remediation}`).join("\n")}\nrulecheck-result: ${JSON.stringify(result)}\n`,
+  };
+  const verdict = full.verdicts.find((entry) => entry.itemId === "ENG-100")!;
+  const last = verdict.attempts!.at(-1)!;
+  last.checks = [rule, ...last.checks];
+  verdict.checks = [rule, ...verdict.checks];
+  return full;
+}
+
 /**
  * The data the dashboard has on `route`: the list of `full`, and on an issue page that issue's
  * detail.

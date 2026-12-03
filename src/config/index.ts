@@ -87,6 +87,7 @@ export {
   readAgentSettings,
   resolveAgentProfiles,
   repositoryAgentProfileSchema,
+  profileSchema,
   writeAgentSettings,
 } from "./agents";
 export type { AgentLabelProblem, AgentProfile, AgentProfiles, AgentSettings } from "./agents";

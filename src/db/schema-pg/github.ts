@@ -1,3 +1,4 @@
+import type { RunnerProfile } from "../../runner-protocol";
 import {
   bigint,
   check,
@@ -116,6 +117,24 @@ export const repositoryVmSetting = pgTable(
       columns: [table.workspaceId, table.repository],
       name: "repository_vm_setting_workspace_id_repository_pk",
     }),
+  ],
+);
+
+export const repositoryRuleSetting = pgTable(
+  "repository_rule_setting",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    repository: text().notNull(),
+    mode: text().notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    updatedBy: text("updated_by"),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.repository],
+      name: "repository_rule_setting_workspace_id_repository_pk",
+    }),
+    check("repository_rule_setting_check_1", sql`mode IN ('shadow','enforce')`),
   ],
 );
 
@@ -321,3 +340,16 @@ export const githubBlob = pgTable("github_blob", {
   content: text().notNull(),
   cachedAt: bigint("cached_at", { mode: "number" }).notNull(),
 });
+
+export const repositoryAgentSetting = pgTable(
+  "repository_agent_settings",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    repository: text().notNull(),
+    allowedAgents: jsonb("allowed_agents").$type<string[]>(),
+    allowedModels: jsonb("allowed_models").$type<Record<string, string[]>>(),
+    maxEffort: jsonb("max_effort").$type<Record<string, string>>(),
+    reviewer: jsonb("reviewer").$type<RunnerProfile>(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.repository] })],
+);

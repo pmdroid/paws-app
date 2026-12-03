@@ -15,6 +15,10 @@ export type { RepositoryDescriptionSettingsOptions } from "./repository-descript
 export { REPOSITORY_VM_SETTINGS_PATH, handleRepositoryVmSettingsRequest } from "./repository-vm";
 export type { RepositoryVmSettingsOptions } from "./repository-vm";
 export {
+  REPOSITORY_RULES_SETTINGS_PATH,
+  handleRepositoryRulesSettingsRequest,
+} from "./repository-rules";
+export {
   RUNNER_PACKAGES_SETTINGS_PATH,
   handleRunnerPackagesSettingsRequest,
 } from "./runner-packages";
@@ -84,3 +88,7 @@ export {
   handleVmProvidersSettingsRequest,
 } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
+export {
+  REPOSITORY_AGENT_SETTINGS_PATH,
+  handleRepositoryAgentSettingsRequest,
+} from "./repository-agents";

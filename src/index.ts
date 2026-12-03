@@ -220,6 +220,7 @@ import {
   QUEUE_DEPTH_EVERY_MS,
   QUEUE_DEPTH_JOB,
   flushMetrics,
+  observeDbCalls,
   recordDuration,
   recordQueueDepths,
   setGauge,
@@ -634,7 +635,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const env = { ...runtime.env, host: publicDashboard ? runtime.env.host : LOOPBACK };
   let repositoryAccess = options?.runnerRepositoryAccess;
   const placeOnRunner = runnerConfig !== null;
-  const store = observeDb(database.store, (ms) => recordDuration("db.transaction", {}, ms));
+  const recordDbCall = observeDbCalls({ log: journal });
+  const store = observeDb(database.store, (ms, site) => {
+    recordDuration("db.transaction", {}, ms);
+    recordDbCall(ms, site);
+  });
   const transcriptStorage = await Promise.try(loadTranscripts).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
@@ -765,6 +770,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     blobs: githubBlobCache(store),
   });
+  const readRepositoryAgentConfig = (name: string) => {
+    const [owner, repo] = name.split("/");
+    return readMirrorRepositoryConfig(
+      mirrorPath(paths.home, owner ?? "", repo ?? ""),
+      githubGitReader,
+    );
+  };
   const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
@@ -1905,12 +1917,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ? null
             : (await memberVmInstaBox.listSizes()).map((spec) => [spec.vcpus, spec.memMiB / 1024]),
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
+        readRepositoryAgentConfig,
         readRepositoryVm: async (name: string) => {
-          const [owner, repo] = name.split("/");
-          const { vm, error } = await readMirrorRepositoryConfig(
-            mirrorPath(paths.home, owner ?? "", repo ?? ""),
-            githubGitReader,
-          );
+          const { vm, error } = await readRepositoryAgentConfig(name);
           return { ...vm, ...(error === undefined ? {} : { error }) };
         },
         highRiskFile: async (name: string) => {
@@ -2215,10 +2224,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
-        repositoryProfile: function* (q, itemId, role, profile, repository) {
+        repositoryProfile: function* (q, itemId, role, profile, repository, limits) {
           if (!placement) return "no usable agent account";
           try {
-            return yield* repositoryProfileSteps(q, placement, itemId, role, profile, repository);
+            return yield* repositoryProfileSteps(
+              q,
+              placement,
+              itemId,
+              role,
+              profile,
+              repository,
+              limits,
+            );
           } catch (error) {
             journalCaught(error, "index.repositoryProfile", itemId);
             return "agent availability could not be checked";

@@ -148,6 +148,26 @@ async function activities(db: Db) {
 }
 
 describe("supervisor accrual writes", () => {
+  test("the polling loop commits accrual once every five awake seconds", async () => {
+    const { db, clock, host } = await boot();
+    await startRun(db, clock);
+    const controller = new AbortController();
+    const transaction = spyOn(db, "transaction");
+    const start = clock.mono();
+    try {
+      await host.run(controller.signal, async (ms) => {
+        expect(ms).toBe(250);
+        const elapsed = clock.mono() - start;
+        expect(transaction).toHaveBeenCalledTimes(1 + Math.floor(elapsed / 5_000));
+        if (elapsed === 10_000) controller.abort();
+        clock.advance(ms);
+      });
+      expect((await getWorkItem(db, "eng-9"))?.awakeMs).toBe(10_000);
+    } finally {
+      transaction.mockRestore();
+    }
+  });
+
   test("hours in the merge queue do not count as agent time after a review restart", async () => {
     const { clock, db, host } = await boot();
     try {

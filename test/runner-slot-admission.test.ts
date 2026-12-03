@@ -963,3 +963,90 @@ test("resumable candidates add no runner occupancy reads to an admission pass", 
   const fresh = await statements(false);
   expect(await statements(true)).toEqual(fresh);
 });
+
+/** "switched" last ran `lastAgent` on agentbox (1 slot); goldbox has 2 free slots. */
+async function lastSessionOnAgentbox(lastAgent: string, agentboxFull: boolean) {
+  const db = await database();
+  const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
+  const goldbox = await pair("goldbox", 2, [REPOSITORY]);
+  const agentbox = await pair("agentbox", 1, [REPOSITORY]);
+  const work = (runId: string, commandId: string, ended: boolean) =>
+    insertRunnerWork(db, {
+      runId,
+      runnerId: agentbox,
+      workspaceId: workspace.id,
+      commandId,
+      ...(ended
+        ? { leaseUntil: NOW - 1, endedAt: NOW - 1, teardownConfirmedAt: NOW - 1 }
+        : { leaseUntil: NOW + 60 * 60_000 }),
+    });
+  if (agentboxFull) {
+    await queue("busy");
+    await applyWorkItemEvent(db, "busy", "dispatched");
+    await work(
+      (await insertRun(db, { itemId: "busy", now: NOW, status: "active" })).id,
+      "busy",
+      false,
+    );
+  }
+  await queue("switched");
+  const earlier = await insertRun(db, { itemId: "switched", now: NOW, status: "ended" });
+  await setCurrentRun(db, "switched", earlier.id);
+  await work(earlier.id, "earlier", true);
+  const binding = (await listAgentBindings(db, workspace.id)).find(
+    (row) => row.runnerId === agentbox,
+  )!;
+  const payload = Buffer.from(
+    JSON.stringify({
+      runnerId: agentbox,
+      runId: earlier.id,
+      profile: { agent: lastAgent },
+      account: { accountId: binding.accountId, bindingId: binding.id },
+    }),
+  ).toString("base64url");
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.runnerCommand).values({
+        id: "earlier",
+        runnerId: agentbox,
+        runId: earlier.id,
+        generation: 1,
+        kind: "run",
+        envelope: json(db, { payload }) as string,
+        expiresAt: NOW + 60 * 60_000,
+      }),
+    (q) =>
+      q.orm.insert(q.t.runnerResult).values({
+        runId: earlier.id,
+        generation: 1,
+        commandId: "earlier",
+        payload: json(db, { stopReason: "end_turn", sessionId: "last-session" }) as string,
+        receivedAt: NOW - 1,
+      }),
+  );
+  const runnerOf = async () =>
+    (await schedulerRunnerSlots(db, NOW)).find((row) => row.itemId === "switched")?.runnerId;
+  return { db, pass, goldbox, agentbox, runnerOf };
+}
+
+test("a Claude turn after an OpenCode session takes a free runner while the session's runner is full", async () => {
+  const { pass, goldbox, runnerOf } = await lastSessionOnAgentbox("opencode", true);
+  expect(await pass()).toEqual(["switched"]);
+  expect(await runnerOf()).toBe(goldbox);
+});
+
+test("a Claude turn after an OpenCode session prefers the session's runner while it has a free slot", async () => {
+  const { pass, agentbox, runnerOf } = await lastSessionOnAgentbox("opencode", false);
+  expect(await pass()).toEqual(["switched"]);
+  expect(await runnerOf()).toBe(agentbox);
+});
+
+test("a Claude turn continuing a Claude session on the same binding stays pinned to its runner", async () => {
+  const { db, pass, runnerOf } = await lastSessionOnAgentbox("claude", true);
+  expect(await pass()).toEqual([]);
+  expect(await runnerOf()).toBeUndefined();
+  expect((await listItemHolds(db)).find((hold) => hold.itemId === "switched")?.blockers).toEqual([
+    "waiting for a free slot on agentbox, where its session runs (1 of 1 busy)",
+  ]);
+});
