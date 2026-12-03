@@ -182,6 +182,7 @@ export { createRunnerPlacementBrowser } from "./browser";
 export {
   credentialRefreshable,
   itemRunnerVerdictsSteps,
+  openRouterModel,
   RETRO_ACCOUNT_CHECKS,
   runnerModelCatalogSteps,
   resolveRunnerAccountSteps,

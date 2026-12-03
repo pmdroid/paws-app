@@ -1,6 +1,7 @@
 export type ProvisioningOperation =
   | "createVm"
   | "deleteVm"
+  | "pauseVm"
   | "execVm"
   | "getVm"
   | "listVms"
@@ -99,7 +100,14 @@ export type ExeDevPool = {
 
 export type VmProviderId = "exe-dev" | "boat" | "instabox";
 
-export type VmState = "running" | "starting" | "stopped" | "stopping" | "error" | "unknown";
+export type VmState =
+  | "running"
+  | "starting"
+  | "stopped"
+  | "paused"
+  | "stopping"
+  | "error"
+  | "unknown";
 
 export type VmCreateRequest = { key: string; from?: string };
 
@@ -127,6 +135,8 @@ export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {
     request?: VmCreateRequest,
   ): Promise<ExeDevCreatedVm & CreatedVm>;
   getVm(name: string): Promise<ExeDevVm & ProviderVm>;
+  pauseVm(name: string): Promise<void>;
+  resumeVm(name: string): Promise<void>;
   /** `ls`: every VM the token's team can see. */
   listVms(): Promise<ExeDevVm[]>;
   /** `pool list`. */
@@ -137,6 +147,6 @@ export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {
 
 export function exeDevVmState(status: string): VmState {
   if (status === "running") return "running";
-  if (status === "paused" || status === "stopped") return "stopped";
+  if (status === "paused" || status === "stopped") return status;
   return "unknown";
 }

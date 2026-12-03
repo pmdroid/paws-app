@@ -41,7 +41,11 @@ import {
   type PolicyFilesLoad,
   type PullRequestDraft,
 } from "../closeout-spec";
-import { CLOSEOUT_FINISH_UNAVAILABLE, closeoutFinishLine } from "./closeout-hook";
+import {
+  CLOSEOUT_FINISH_ALLOW,
+  CLOSEOUT_FINISH_UNAVAILABLE,
+  closeoutFinishLine,
+} from "./closeout-hook";
 import { git } from "./git";
 import { decidePermission, type GuardContext } from "./permissions";
 
@@ -175,7 +179,12 @@ export function askTeamMcpEntry(): { command: string; args: string[] } {
  * Local socket the MCP stdio process calls back into.
  * The run timeout is paused around `hook.ask` so a human answer is not cut off.
  */
-type BridgeFinish = { pullRequestOpened: boolean; nudged: boolean; draft?: PullRequestDraft };
+type BridgeFinish = {
+  pullRequestOpened: boolean;
+  nudged: boolean;
+  draft?: PullRequestDraft;
+  unavailable?: { head: string; count: number };
+};
 
 type RunningCheck = { status: "running"; check: string; started_at: string };
 
@@ -496,14 +505,16 @@ async function handleConnection(
       try {
         let answer =
           options.closeout && options.allowCloseoutRun !== false
-            ? finishAnswer(await finishReport(options.closeout, options.context.itemId))
+            ? await finishAnswer(options.closeout, options.context, options.signal, finish)
             : CLOSEOUT_FINISH_UNAVAILABLE;
-        if (answer === "{}" && options.pullRequest && !finish.pullRequestOpened && !finish.nudged) {
+        const needsDraft = options.pullRequest && !finish.pullRequestOpened && !finish.nudged;
+        if (answer === CLOSEOUT_FINISH_ALLOW && !finish.unavailable && needsDraft) {
           finish.nudged = true;
           answer = OPEN_PULL_REQUEST_FIRST;
         }
         if (!socket.destroyed) socket.end(`${JSON.stringify({ id, answer })}\n`);
       } catch (caughtError4) {
+        delete finish.unavailable;
         journalCaught(caughtError4, "ask-team.handleConnection.closeoutFinishLine", null);
         if (!socket.destroyed) {
           socket.end(`${JSON.stringify({ id, answer: CLOSEOUT_FINISH_UNAVAILABLE })}\n`);
@@ -752,7 +763,7 @@ const FINISH_FALLBACK_MS = 2_000;
  * The report behind `closeout_finish`, from the results this session already recorded. A new
  * report loads the policy again, a runner round trip that took about 44 seconds under load, so it
  * runs only when nothing is recorded yet. Undefined when no answer for the current head is ready
- * in time; the finish is then refused as unavailable.
+ * in time.
  */
 async function finishReport(
   closeout: CloseoutSession,
@@ -764,16 +775,34 @@ async function finishReport(
   );
   if (answer !== undefined) return answer;
   const last = await within(FINISH_FALLBACK_MS, closeout.lastRecorded());
-  journal(
-    last === undefined
-      ? `item ${itemId} closeout_finish took over ${FINISH_ANSWER_MS / 1000} seconds and nothing is recorded for this head: answered unavailable`
-      : `item ${itemId} closeout_finish took over ${FINISH_ANSWER_MS / 1000} seconds: answered from the last recorded Closeout report for this head`,
-  );
+  if (last !== undefined)
+    journal(
+      `item ${itemId} closeout_finish took over ${FINISH_ANSWER_MS / 1000} seconds: answered from the last recorded Closeout report for this head`,
+    );
   return last;
 }
 
-function finishAnswer(report: string | undefined): string {
-  return report === undefined ? CLOSEOUT_FINISH_UNAVAILABLE : closeoutFinishLine(report);
+export async function finishAnswer(
+  closeout: CloseoutSession,
+  { itemId, worktreePath }: { itemId: string; worktreePath?: string },
+  signal: AbortSignal,
+  state: Pick<BridgeFinish, "unavailable">,
+): Promise<string> {
+  const report = await finishReport(closeout, itemId);
+  if (report !== undefined) {
+    delete state.unavailable;
+    return closeoutFinishLine(report);
+  }
+  if (!worktreePath) return CLOSEOUT_FINISH_UNAVAILABLE;
+  const head = (await git(["rev-parse", "--verify", "HEAD"], { cwd: worktreePath, signal })).trim();
+  const count = state.unavailable?.head === head ? state.unavailable.count + 1 : 1;
+  state.unavailable = { head, count };
+  if (count === 3) {
+    journal(
+      `item ${itemId} closeout_finish unavailable 3 times at ${head}: letting the turn end; Closeout runs after the turn`,
+    );
+  }
+  return count >= 3 ? CLOSEOUT_FINISH_ALLOW : CLOSEOUT_FINISH_UNAVAILABLE;
 }
 
 /** The value of `work`, or undefined when it takes longer than `ms`. */

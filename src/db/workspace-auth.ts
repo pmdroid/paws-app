@@ -103,6 +103,19 @@ export function* listWorkspaceMembersSteps(q: Q, workspaceId: string) {
   return rows as ((typeof rows)[number] & { role: WorkspaceRole })[];
 }
 
+export function* activeWorkspaceLinearUserIdsSteps(q: Q, workspaceId: string) {
+  const { workspaceMember: member, workspaceUser: user } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: user.linearUserId })
+      .from(member)
+      .innerJoin(user, eq(user.id, member.userId))
+      .where(and(eq(member.workspaceId, workspaceId), eq(member.active, 1)))
+      .orderBy(asc(user.id)),
+  );
+  return rows.map(({ id }) => id);
+}
+
 export async function listWorkspaceMembers(store: Db, workspaceId: string) {
   return store.run((q) => listWorkspaceMembersSteps(q, workspaceId));
 }

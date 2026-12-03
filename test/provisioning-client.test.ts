@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { setJournalSink } from "../src/journal";
 import {
   createExeDev,
+  createFakeExeDev,
   DEFAULT_TIMEOUT_MS,
   EXE_DEV_ENDPOINT,
   EXE_DEV_EXEC_LIMIT_MS,
@@ -443,7 +444,52 @@ describe("listVms", () => {
   });
 });
 
+describe("pauseVm and resumeVm", () => {
+  test("send the lifecycle commands and accept JSON success", async () => {
+    const { exe, sent } = client(() => json({}));
+    await exe.pauseVm("paws-iv-x");
+    await exe.resumeVm("paws-iv-x");
+    expect(sent.map((request) => request.body)).toEqual([
+      "pause paws-iv-x --json",
+      "resume paws-iv-x --json",
+    ]);
+  });
+
+  test("map HTTP 504 the same way as deleteVm", async () => {
+    const { exe } = client(() => new Response("", { status: 504 }));
+    const deleted = await failure(exe.deleteVm("paws-iv-x"));
+    for (const operation of ["pauseVm", "resumeVm"] as const) {
+      const error = await failure(exe[operation]("paws-iv-x"));
+      expectCode(error, operation, "timeout");
+      expect(error.status).toBe(deleted.status);
+      expect(error.message).toBe(deleted.message.replace("deleteVm", operation));
+    }
+  });
+
+  test("the fake records both calls and changes the VM state", async () => {
+    const exe = createFakeExeDev();
+    exe.addVm("paws-iv-x");
+    await exe.pauseVm("paws-iv-x");
+    expect((await exe.getVm("paws-iv-x")).state).toBe("paused");
+    await exe.resumeVm("paws-iv-x");
+    expect((await exe.getVm("paws-iv-x")).state).toBe("running");
+    expect(exe.calls).toEqual([
+      { operation: "pauseVm", vm: "paws-iv-x" },
+      { operation: "getVm", vm: "paws-iv-x" },
+      { operation: "resumeVm", vm: "paws-iv-x" },
+      { operation: "getVm", vm: "paws-iv-x" },
+    ]);
+  });
+});
+
 describe("getVm", () => {
+  test("reports a paused VM from the listing status", async () => {
+    const { exe } = client(() =>
+      json({ vms: LISTED.vms.map((vm) => ({ ...vm, status: "paused" })) }),
+    );
+    expect(await exe.getVm("ada-paws")).toMatchObject({ status: "paused", state: "paused" });
+  });
+
   test("lists the one VM and returns its status", async () => {
     const { exe, sent } = client(() => json(LISTED));
     expect(await exe.getVm("ada-paws")).toEqual({

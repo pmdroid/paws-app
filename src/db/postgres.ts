@@ -51,7 +51,14 @@ async function migrateOwnPglite(db: PgliteDb): Promise<void> {
 
 export function openPostgres(url: string): PostgresDb {
   const max = Number(new URL(url).searchParams.get("max") ?? 10);
-  const client = new SQL({ url, max, idleTimeout: 30, connectionTimeout: 10, maxLifetime: 0 });
+  const client = new SQL({
+    url,
+    max,
+    idleTimeout: 30,
+    connectionTimeout: 10,
+    maxLifetime: 0,
+    connection: { jit: "off" },
+  });
   return drizzle({ client, schema: pgSchema });
 }
 

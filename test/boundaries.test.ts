@@ -208,6 +208,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "workspace",
     "worktree-checkout",
     "runner-transcript-config",
+    "runner-protocol",
     "telemetry",
   ],
   skills: ["journal", "core", "db", "runner-protocol"],
@@ -511,11 +512,11 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "workspace",
   ],
   "vm-hosts": ["db", "journal", "webhook-body", "workspace"],
+  costs: ["db", "runner-protocol", "workspace"],
   "vm-provider-checks": ["config", "db", "journal", "provisioning"],
   "repository-config": ["closeout-spec", "config"],
   "review-score": ["db"],
-  alerts: ["core", "db", "telemetry"],
-  costs: ["db", "runner-protocol", "workspace"],
+  alerts: ["core", "db", "runner-protocol", "telemetry"],
 };
 
 describe("module boundaries", () => {

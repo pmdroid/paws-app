@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BOOTSTRAP_EXEC_TIMEOUT_MS,
+  BOOTSTRAP_UNIT,
   BootstrapError,
   createExeDev,
   createExeDevBootstrap,
@@ -391,6 +392,18 @@ test("installStatus reports running, succeeded or failed from the unit and the i
   expect(
     (await bootstrapError(createExeDevBootstrap(options(broken)).installStatus(VM))).step,
   ).toBe("status");
+});
+
+test("the install journal tail is bounded and redacts the enrollment token", async () => {
+  const exe = setup();
+  const command = `sudo journalctl --unit=${BOOTSTRAP_UNIT} --output=cat --lines=30 --no-pager`;
+  exe.scriptExec(VM, command, {
+    stdout: `${"x".repeat(2300)}\n${TOKEN}\nE: Unable to locate package foo\n`,
+  });
+  const tail = await createExeDevBootstrap(options(exe)).installFailure(VM, TOKEN);
+  expect(tail?.length).toBeLessThanOrEqual(2000);
+  expect(tail?.endsWith("[redacted]\nE: Unable to locate package foo")).toBe(true);
+  expect(tail).not.toContain(TOKEN);
 });
 
 test("enroll runs the enroll command with the token file and returns the runner", async () => {

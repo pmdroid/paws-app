@@ -1,6 +1,6 @@
 import type { AcceptedLinearEvent } from "./events";
 import type { LinearClient } from "./graphql";
-import { isRecord } from "./read";
+import { isRecord, readString } from "./read";
 
 export type LinearMemberIdentity = {
   userId: string;
@@ -30,10 +30,19 @@ const MEMBER_QUERY = `query PawsBrowserMembership($id: String!, $after: String) 
 
 const MEMBER_CACHE_MS = 15 * 60_000;
 
+export type LinearMembershipChange = {
+  organizationId: string;
+  linearUserId: string | null;
+  deliveryId: string;
+};
+
 export function cacheLinearMemberships(
   reads: LinearMembershipReads,
   now: () => number = Date.now,
-): LinearMembershipReads & { forget(): void; invalidate(event: AcceptedLinearEvent): void } {
+): LinearMembershipReads & {
+  forget(): void;
+  invalidate(event: AcceptedLinearEvent): LinearMembershipChange | undefined;
+} {
   const members = new Map<string, { at: number; identity: LinearMemberIdentity }>();
   let generation = 0;
   function forget(): void {
@@ -62,13 +71,21 @@ export function cacheLinearMemberships(
         return;
       }
       if (!isRecord(payload)) return;
+      const type = payload["type"];
+      const individual = type === "User" || type === "TeamMembership";
       if (
-        payload["type"] === "User" ||
-        payload["type"] === "Team" ||
-        payload["type"] === "TeamMembership" ||
-        (payload["type"] === "PermissionChange" && payload["action"] === "teamAccessChanged")
+        !individual &&
+        type !== "Team" &&
+        !(type === "PermissionChange" && payload["action"] === "teamAccessChanged")
       )
-        forget();
+        return;
+      forget();
+      const organizationId = readString(payload, "organizationId");
+      const data = payload["data"];
+      const linearUserId =
+        individual && isRecord(data) ? readString(data, type === "User" ? "id" : "userId") : null;
+      if (!organizationId?.trim() || (individual && !linearUserId?.trim())) return;
+      return { organizationId, linearUserId, deliveryId: event.deliveryId };
     },
   };
 }

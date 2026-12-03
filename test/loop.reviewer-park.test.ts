@@ -16,6 +16,7 @@ import {
   type ItemRunnerVerdicts,
   type PlacementRefusalCode,
   type Steps,
+  listOpenQuestions,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
@@ -145,7 +146,8 @@ async function verified() {
   }
 }
 
-const cases = "model_not_offered model_not_offered:setting no_free_capacity no_free_capacity:held";
+const cases =
+  "model_not_offered model_not_offered:setting no_free_capacity no_free_capacity:held upgrading";
 for (const name of [...cases.split(" "), "empty", "not_signed_in"])
   test(`a recheck no runner can review (${name}) parks without a run, then starts`, async () => {
     const [refusal, variant] = name.split(":") as [Refusal, string?];
@@ -162,6 +164,7 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     expect(parked).toMatchObject({ status: "pending", payload: { verificationWaitReason: why } });
     expect(parked.runAt).toBeGreaterThan(Date.now() + 4 * 60_000);
     expect([await f.rechecks(), f.reviewed.length]).toEqual([before, 1]);
+    expect(await listOpenQuestions(f.db)).toEqual([]);
     if (variant === "setting") f.reviewWith("gpt-alt");
     else f.offered.refusal = null;
     await wakeRunnerSlotWaits(f.db, "box", Date.now());

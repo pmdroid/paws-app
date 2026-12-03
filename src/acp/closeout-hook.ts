@@ -27,6 +27,8 @@ const CLOSEOUT_STOP_WAIT_SECONDS = 25;
 
 const FINISH_UNAVAILABLE_REASON = "Cannot finish yet. Closeout status is unavailable.";
 
+export const CLOSEOUT_FINISH_ALLOW = "{}";
+
 export const CLOSEOUT_FINISH_UNAVAILABLE = JSON.stringify({
   decision: "block",
   reason: FINISH_UNAVAILABLE_REASON,
@@ -70,7 +72,7 @@ export function closeoutFinishLine(report: string): string {
         item?.status === "deferred" ||
         item?.kind === "review",
     );
-  if (onlyExhausted) return "{}";
+  if (onlyExhausted) return CLOSEOUT_FINISH_ALLOW;
   if (typeof blocked === "string" && blocked.length > 0) {
     const lead = blocked.startsWith("Cannot finish yet.")
       ? blocked
@@ -87,7 +89,7 @@ export function closeoutFinishLine(report: string): string {
       ids.length === 1 ? `Check ${joined} is not finished.` : `Checks ${joined} are not finished.`;
     return block(`Cannot finish yet. ${sentence} Call get_closeout.`);
   }
-  return "{}";
+  return CLOSEOUT_FINISH_ALLOW;
 }
 
 export function codexStopHookTrustHash(command: string, timeoutSeconds: number): string {
