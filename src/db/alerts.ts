@@ -17,15 +17,53 @@ import {
   notExists,
   or,
   sql,
+  sum,
 } from "drizzle-orm";
 import type { AnyColumn } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { JOB_KIND } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { type Q, type Steps } from "./db";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
 import { activeRunnerIdsSteps, runnerOccupancySteps } from "./runner-capacity";
+import type { FixTriggers } from "./fix-records";
+import type { StartupFailure } from "./startup-pause";
 import type { QueueWaitingFor } from "./runner-verdicts";
+
+export function* closeoutAlertFactsSteps(q: Q, from: number, now: number) {
+  const { closeoutCheckHold: hold, fixRecord: fix, runnerExecutionUsage: turn, agentUsage } = q.t;
+  const next = alias(fix, "next_fix");
+  const holds = yield* q.all(q.orm.select().from(hold).where(isNotNull(hold.line)));
+  const rounds = yield* q.all(
+    q.orm
+      .select({
+        repository: fix.repository,
+        triggers: fix.triggers,
+        since: fix.startedAt,
+        tokens: sum(agentUsage.totalTokens),
+      })
+      .from(fix)
+      .leftJoin(next, and(eq(next.itemId, fix.itemId), eq(next.round, sql`${fix.round} + 1`)))
+      .leftJoin(
+        turn,
+        and(
+          eq(turn.itemId, fix.itemId),
+          eq(turn.role, "implementer"),
+          eq(turn.purpose, "work"),
+          gte(turn.startedAt, fix.startedAt),
+          lt(turn.startedAt, sql`least(${next.startedAt}, ${fix.endedAt}, ${now + 1})`),
+        ),
+      )
+      .leftJoin(agentUsage, eq(agentUsage.commandId, turn.commandId))
+      .where(and(eq(fix.reason, "findings"), gte(fix.startedAt, from), lte(fix.startedAt, now)))
+      .groupBy(fix.id),
+  );
+  return {
+    holds: holds.map((row) => ({ ...row, failures: row.failures as StartupFailure[] })),
+    rounds: rounds.map((row) => ({ ...row, checks: (row.triggers as FixTriggers).closeoutChecks })),
+  };
+}
 
 export function* reviewerFailuresSteps(q: Q, from: number, now: number) {
   const { job } = q.t;

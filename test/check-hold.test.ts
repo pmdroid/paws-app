@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { readAlerts } from "../src/alerts";
 import type { GateResult } from "../src/closeout";
 import { JOB_KIND } from "../src/core";
 import {
@@ -143,11 +144,15 @@ test("one held item re-checks every 10 minutes; its pass lifts the hold and re-r
     "a4",
     due + 2 * CHECK_HOLD_RECHECK_MS,
   ]);
+  const alert = async () =>
+    (await readAlerts(db, due)).find(({ id }) => id === `closeout_check_hold:${REPO}:rules`);
+  expect(await alert()).toMatchObject({ severity: "critical", count: 3, since: NOW + 2 * MIN });
   const releasedAt = due + CHECK_HOLD_RECHECK_MS + MIN;
   expect(
     await verdict(db, "a3", [["rules", "passed"]], releasedAt, undefined, probe!.id),
   ).toBeNull();
   expect(await holds(db)).toEqual([]);
+  expect(await alert()).toBeUndefined();
   const released = (await listJobs(db)).filter(
     (job) => job.status === "pending" && job.runAt === releasedAt,
   );

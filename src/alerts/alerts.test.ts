@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { recordRunnerHostStatus } from "../db";
-import { describePglite, seed } from "../../test/pglite-fixtures";
+import { describePglite, describeSharedPglite, seed } from "../../test/pglite-fixtures";
 import { workspaceWithRunners } from "../../test/runner-slot-fixture";
 import { readAlerts } from "./alerts";
 import { normalizeFailure } from "../core";
@@ -184,5 +184,42 @@ describePglite((open) => {
     await recordRunnerHostStatus(db, runner, { filesystems: [fs] }, 3);
     await seed(db, (q) => q.orm.update(q.t.runner).set({ status: "revoked", revokedAt: 3 }));
     expect(await alerts()).toEqual([]);
+  });
+});
+
+describeSharedPglite((db) => {
+  test("five recent rounds for a check in one repository warn with their turn tokens", async () => {
+    for (let i = 0; i < 6; i++) {
+      const itemId = `item-${i}`;
+      const startedAt = NOW - (i === 0 ? 61 : 1) * MIN;
+      const round = { id: itemId, itemId, linearIdentifier: itemId, round: 1, startedAt };
+      const turn = { commandId: itemId, itemId, runnerId: "r", ownerUserId: "u", startedAt };
+      const usage = { id: itemId, commandId: itemId, workspaceId: "w", observedAt: NOW };
+      await seed(
+        db(),
+        (q) =>
+          q.orm.insert(q.t.fixRecord).values({
+            ...round,
+            repository: "paws/app",
+            reason: "findings",
+            triggers: { closeoutChecks: ["rules"] },
+          }),
+        (q) =>
+          q.orm
+            .insert(q.t.runnerExecutionUsage)
+            .values({ ...turn, role: "implementer", purpose: "work" }),
+        (q) =>
+          q.orm
+            .insert(q.t.agentUsage)
+            .values({ ...usage, agent: "codex", reported: true, totalTokens: 10 * i }),
+      );
+      const warning = (await readAlerts(db(), NOW)).find(({ id }) => id === "fix_rounds_spent");
+      if (i < 5) expect(warning).toBeUndefined();
+      else
+        expect(warning).toMatchObject({
+          severity: "warning",
+          detail: "rules in paws/app: 5 fix rounds used 150 tokens.",
+        });
+    }
   });
 });

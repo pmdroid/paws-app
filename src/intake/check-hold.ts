@@ -81,7 +81,7 @@ export function* closeoutChecksSteps(
     const line = checkHoldLine(check.id, check.failure);
     yield* saveCheckHoldSteps(q, {
       ...hold,
-      failures: [],
+      failures: failures.filter((failure) => failure.signature === signature),
       line,
       context,
       probeAt: input.at + CHECK_HOLD_RECHECK_MS,

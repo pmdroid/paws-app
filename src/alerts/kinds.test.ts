@@ -65,6 +65,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
         ],
       },
     ],
+    { holds: [], rounds: [] },
     [{ repository: "paws/app", since }],
     oversize,
     failures,
@@ -110,6 +111,8 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     ).slice(0, count),
   );
   expect([...new Set(alerts.map(({ id }) => alertKind(id)))].sort()).toEqual(
-    ALERT_KINDS.map(({ id }) => id).filter((id) => count > 0 || id !== "issue_vm_oversize"),
+    ALERT_KINDS.map(({ id }) => id)
+      .filter((id) => id !== "closeout_check_hold" && id !== "fix_rounds_spent")
+      .filter((id) => count > 0 || id !== "issue_vm_oversize"),
   );
 });
