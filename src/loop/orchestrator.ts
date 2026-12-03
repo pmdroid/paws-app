@@ -7636,18 +7636,14 @@ export class Orchestrator {
     const candidate = await this.candidateForItem(item, { base, head });
     if (!candidate) return;
     const decide = readBoolean(payload, "decide") === true;
-    const retry = readBoolean(payload, "retry") === true;
+    const retry = readBoolean(payload, "retry") || readBoolean(payload, "retryCandidateCi");
     const heldCheck = readString(payload, "heldCheck") ?? undefined;
     await this.evaluateHead(item, worktree, base, head, candidate, {
       decide,
       reverifyJobId: jobId,
       ...(heldCheck === undefined ? {} : { heldCheck }),
       onOwned,
-      pushCi:
-        !decide &&
-        (retry ||
-          readBoolean(payload, "retryCandidateCi") ||
-          Boolean(this.options.remoteExecution)),
+      pushCi: !decide && (retry === true || Boolean(this.options.remoteExecution)),
     });
   }
 

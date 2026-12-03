@@ -5,7 +5,6 @@ export const GITHUB_WORKSPACE_RETRY_MS = 5 * 60_000;
 
 export class GitHubWorkspaceFault extends Error {
   override readonly name = "GitHubWorkspaceFault";
-
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
   }
