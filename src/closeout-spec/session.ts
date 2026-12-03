@@ -20,7 +20,7 @@ import {
   type PullRequestDraft,
 } from "./run/env";
 import { scrubText } from "./run/scrub";
-import { git, readHead } from "./run/exec";
+import { git, readHead, resolveCommit } from "./run/exec";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
 import { runRulecheck, type RulecheckResult } from "./run/rulecheck";
 import {
@@ -98,7 +98,6 @@ export type CloseoutSession = {
    */
   report(options?: { progress?: boolean; probes?: boolean }): Promise<string>;
   run(id: string, model?: string, keepGoing?: boolean): Promise<string>;
-  rulecheck(): Promise<void>;
   /**
    * The report from the policy and results this session already holds, without loading the
    * policy again. When the head or the changed files moved since then, checks that had passed
@@ -129,6 +128,7 @@ export type CloseoutSessionOptions = {
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
   rulesFirst?: boolean;
+  builtinRulecheck?: boolean;
   focus?: CloseoutFocus;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
 };
@@ -379,9 +379,23 @@ export function createCloseoutSession(
       : undefined;
   };
 
+  const rulecheck = async () => {
+    if (!options.builtinRulecheck || options.signal?.aborted) return;
+    const gitEnv = commandEnv();
+    const base = await resolveCommit(workspace, "refs/remotes/origin/main", gitEnv);
+    const head = await readHead(workspace, gitEnv);
+    if (base === null || head === null || (builtin?.base === base && builtin.head === head)) return;
+    const env = commandEnv({
+      runtimeBinPaths: options.runtimeBinPaths,
+      basePath: options.basePath,
+    });
+    builtin = { base, head, result: await runRulecheck({ repo: workspace, base, head, env }) };
+  };
+
   return {
     report: (request) =>
       exclusive(async () => {
+        await rulecheck();
         const prepared = await prepare();
         listed = prepared;
         if (request?.probes || options.rulesFirst) await judgeRules(prepared);
@@ -403,6 +417,7 @@ export function createCloseoutSession(
       const since = halt.finished;
       const run = (async () => {
         const ready = await exclusive(async () => {
+          await rulecheck();
           const prepared = await prepare();
           listed = prepared;
           if (prepared.kind === "blocked") return prepared.message;
@@ -423,18 +438,6 @@ export function createCloseoutSession(
       inFlight.add(run);
       return run.finally(() => inFlight.delete(run));
     },
-    rulecheck: () =>
-      exclusive(async () => {
-        const base = await comparisonBase(workspace);
-        const head = await readHead(workspace, commandEnv());
-        if (base === undefined || head === null) return;
-        if (builtin?.base === base && builtin.head === head) return;
-        const env = commandEnv({
-          runtimeBinPaths: options.runtimeBinPaths,
-          basePath: options.basePath,
-        });
-        builtin = { base, head, result: await runRulecheck({ repo: workspace, base, head, env }) };
-      }),
     settled: async () => {
       while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
     },

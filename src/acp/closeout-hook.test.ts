@@ -278,7 +278,6 @@ test("finish allows a third unavailable answer at one head and resets on a repor
     report: () => pending,
     lastRecorded: () => pending,
     run: () => pending,
-    rulecheck: () => pending,
     settled: () => Promise.resolve(),
   };
   const state = {};

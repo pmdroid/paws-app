@@ -307,10 +307,13 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
   if (options.signal.aborted) onAbort();
   const entry = askTeamMcpEntry();
   const worktreePath = options.context.worktreePath;
+  const allowCloseoutRun = options.allowCloseoutRun !== false;
+  const checksTurn = allowCloseoutRun && options.context.runId.startsWith("checks-");
   const closeout = worktreePath
     ? createCloseoutSession(worktreePath, {
         policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
         signal: options.signal,
+        builtinRulecheck: checksTurn,
         ...(options.runtimeBinPaths?.length ? { runtimeBinPaths: options.runtimeBinPaths } : {}),
         ...(options.closeoutBasePath !== undefined ? { basePath: options.closeoutBasePath } : {}),
         ...(options.closeoutRulesFirst ? { rulesFirst: true } : {}),
@@ -324,7 +327,6 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
           : {}),
       })
     : undefined;
-  const allowCloseoutRun = options.allowCloseoutRun !== false;
   const runningChecks = new Map<string, RunningCheck>();
   const bridge = { ...options, runningChecks, ...(closeout ? { closeout } : {}) };
   const server = createServer((socket) => {
@@ -395,8 +397,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     async closeoutReport() {
       if (!closeout) return undefined;
       await closeout.settled();
-      if (allowCloseoutRun && options.context.runId.startsWith("checks-")) {
-        await closeout.rulecheck();
+      if (checksTurn) {
         const report = JSON.parse(await closeout.report());
         if (report.blocked === null) {
           for (const check of report.required) {

@@ -1,4 +1,5 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -61,7 +62,7 @@ exit ${exit}
     chmodSync(join(dir, "rulecheck"), 0o755);
     return dir;
   };
-  const report = async (options: { mise?: string[]; system?: string }) => {
+  const report = async (options: { mise?: string[]; system?: string; requestCheck?: boolean }) => {
     const gitDir = dirname(Bun.which("git")!);
     const bridge = await startAskTeamBridge({
       socketPath: join(root, "ask.sock"),
@@ -82,6 +83,18 @@ exit ${exit}
       signal: new AbortController().signal,
     });
     try {
+      if (options.requestCheck) {
+        const socket = connect(join(root, "ask.sock"));
+        socket.once("connect", () =>
+          socket.write(
+            JSON.stringify({ id: 1, tool: "run_closeout", arguments: { id: "test" } }) + "\n",
+          ),
+        );
+        let response = "";
+        for await (const chunk of socket) response += chunk;
+        expect(JSON.parse(response).answer).toBeDefined();
+        expect(order()[1]).toBe("test");
+      }
       return JSON.parse((await bridge.closeoutReport())!);
     } finally {
       await bridge.close();
@@ -108,7 +121,7 @@ test("the runner's checks turn runs Rulecheck first and reports clean", async ()
   git("add", "-A");
   git("commit", "-m", "change");
   const probe = spyOn(probes, "executeProbe");
-  const result = await report({ system: bin("system", "0.2.1") }).finally(() =>
+  const result = await report({ system: bin("system", "0.2.1"), requestCheck: true }).finally(() =>
     probe.mockRestore(),
   );
   expect(probe).not.toHaveBeenCalled();
@@ -125,16 +138,20 @@ test("the runner's checks turn runs Rulecheck first and reports clean", async ()
 
 test("exit 1 gives the parsed findings; the base's rules and baseline are used", async () => {
   const { bin, report, order, git, repo } = setup("base-rule");
+  git("checkout", "-b", "candidate");
+  git("checkout", "main");
   writeFileSync(join(repo, ".rulecheck", "baseline.json"), "{}");
+  writeFileSync(join(repo, ".rulecheck", "rules", "rule"), "updated-main-rule");
   git("add", "-A");
-  git("commit", "-m", "baseline");
+  git("commit", "-m", "update rules and baseline on main");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("checkout", "candidate");
   writeFileSync(join(repo, ".rulecheck", "rules", "rule"), "head-rule");
   git("commit", "-am", "change the rule on the head");
   const result = await report({ system: bin("system", "0.2.1", 1, FINDINGS) });
   expect(result.rulecheck.outcome).toBe("findings");
   expect(result.rulecheck.findings).toEqual(JSON.parse(FINDINGS).findings);
-  expect(order()[0]).toStartWith("rulecheck base-rule check");
+  expect(order()[0]).toStartWith("rulecheck updated-main-rule check");
   expect(order()[0]).toEndWith("--baseline .rulecheck/baseline.json");
   expect(readFileSync(join(repo, ".rulecheck", "rules", "rule"), "utf8")).toBe("head-rule");
 });
