@@ -96,7 +96,7 @@ describePglite((connect) => {
     const db = await connected(connect);
     await seedEvent(db, 1, { type: "activity", keyId: "k" });
     await seedEvent(db, 2, { type: "question", keyId: "k" });
-    await seedEvent(db, 3);
+    await seedEvent(db, 3, { type: "question" });
     await seedEvent(db, 4, { type: "artifact", keyId: "k" });
     await seedEvent(db, 5, { type: "ci_rerun", keyId: "k" });
     await seed(db, (q) =>
