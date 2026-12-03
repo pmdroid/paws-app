@@ -513,6 +513,7 @@ export const closeoutCheckHold = pgTable(
     failures: jsonb().default([]).notNull(),
     line: text(),
     context: text(),
+    probeJobId: bigint("probe_job_id", { mode: "number" }),
     probeAt: bigint("probe_at", { mode: "number" }).default(0).notNull(),
   },
   (table) => [primaryKey({ columns: [table.repository, table.checkId] })],

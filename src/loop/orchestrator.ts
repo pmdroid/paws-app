@@ -2324,7 +2324,9 @@ export class Orchestrator {
       )
         return;
       if (
-        await this.store.transaction((q) => checkHoldParkedSteps(q, item, job.payload, this.now()))
+        await this.store.transaction((q) =>
+          checkHoldParkedSteps(q, item, job.payload, this.now(), job.id),
+        )
       )
         return;
       const kept = await this.supersededReverify(job, item);
@@ -5071,7 +5073,7 @@ export class Orchestrator {
       if ((await this.closeoutStopped(item.id)) !== null) return;
       const after = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (after === null) return;
-      if (await this.holdForCheck(after, verdict.result)) return;
+      if (await this.holdForCheck(after, verdict.result, options.reverifyJobId)) return;
       if (verdict.decision === "accepted" && !verdict.exhausted) {
         const acceptedRef = (await this.itemHead(item)).ref;
         const acceptedHead = this.storedCandidates()
@@ -5149,6 +5151,7 @@ export class Orchestrator {
   private async holdForCheck(
     item: WorkItemRecord,
     result: GateResult | undefined,
+    jobId?: number,
   ): Promise<boolean> {
     const repository = await this.repositoryForItem(item);
     if (!repository || !result?.decision) return false;
@@ -5169,6 +5172,7 @@ export class Orchestrator {
       holdForCheckSteps(q, item, {
         result,
         ...(steps ? { steps } : {}),
+        ...(jobId === undefined ? {} : { jobId }),
         repository: `${repository.owner}/${repository.repo}`,
         now: this.now(),
       }),

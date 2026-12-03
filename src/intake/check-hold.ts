@@ -1,7 +1,7 @@
-import { normalizeFailure } from "../core";
 import {
   checkHoldKey,
   deleteCheckHoldSteps,
+  getJobSteps,
   listCheckHoldsSteps,
   lockCheckHoldSteps,
   releaseCheckHoldJobsSteps,
@@ -12,7 +12,7 @@ import {
   type Steps,
 } from "../db";
 import { journal } from "../journal";
-import { STARTUP_PAUSE_ITEMS, STARTUP_PAUSE_WINDOW_MS } from "./startup-pause";
+import { recordRepeatedFailure, STARTUP_PAUSE_ITEMS } from "./startup-pause";
 
 export const CHECK_HOLD_RECHECK_MS = 10 * 60_000;
 
@@ -51,6 +51,7 @@ export function* closeoutChecksSteps(
     at: number;
     policy: string | null;
     checks: readonly CheckOutcome[];
+    jobId?: number;
   },
 ): Steps<Map<string, string>> {
   const repository = input.repository.toLowerCase();
@@ -59,7 +60,7 @@ export function* closeoutChecksSteps(
     const outcome = input.checks.find((check) => check.id === hold.checkId);
     if (hold.context !== context)
       yield* liftSteps(q, hold, "the Closeout policy or a runner version changed", input.at);
-    else if (outcome && outcome.failure === null)
+    else if (hold.probeJobId === input.jobId && outcome?.failure === null)
       yield* liftSteps(q, hold, `the check passed for ${input.itemId}`, input.at);
   }
   const held = new Map<string, string>();
@@ -70,16 +71,12 @@ export function* closeoutChecksSteps(
       held.set(check.id, hold.line);
       continue;
     }
-    const signature = normalizeFailure(check.failure);
-    const failures = [
-      ...hold.failures.filter(
-        (failure) =>
-          input.at - failure.at < STARTUP_PAUSE_WINDOW_MS && failure.itemId !== input.itemId,
-      ),
-      { itemId: input.itemId, signature, at: input.at },
-    ];
-    const items = new Set(failures.filter((f) => f.signature === signature).map((f) => f.itemId));
-    if (items.size < STARTUP_PAUSE_ITEMS) {
+    const { signature, failures, count } = recordRepeatedFailure(hold.failures, {
+      itemId: input.itemId,
+      message: check.failure,
+      at: input.at,
+    });
+    if (count < STARTUP_PAUSE_ITEMS) {
       yield* saveCheckHoldSteps(q, { ...hold, failures });
       continue;
     }
@@ -92,9 +89,7 @@ export function* closeoutChecksSteps(
       probeAt: input.at + CHECK_HOLD_RECHECK_MS,
     });
     held.set(check.id, line);
-    journal(
-      `check hold ${repository} ${check.id}: ${items.size} items failed it with "${signature}"`,
-    );
+    journal(`check hold ${repository} ${check.id}: ${count} items failed it with "${signature}"`);
   }
   return held;
 }
@@ -103,13 +98,21 @@ export function* checkHoldProbeSteps(
   q: Q,
   key: string,
   now: number,
+  jobId: number,
 ): Steps<{ runAt: number } | null> {
   const hold = (yield* listCheckHoldsSteps(q)).find(
     (entry) => checkHoldKey(entry.repository, entry.checkId) === key,
   );
   if (!hold) return null;
   if (now < hold.probeAt) return { runAt: hold.probeAt };
-  yield* saveCheckHoldSteps(q, { ...hold, probeAt: now + CHECK_HOLD_RECHECK_MS });
+  const probe = hold.probeJobId === null ? null : yield* getJobSteps(q, hold.probeJobId);
+  if (probe?.status === "running" && (probe.lockedUntil ?? 0) > now)
+    return { runAt: now + CHECK_HOLD_RECHECK_MS };
+  yield* saveCheckHoldSteps(q, {
+    ...hold,
+    probeAt: now + CHECK_HOLD_RECHECK_MS,
+    probeJobId: jobId,
+  });
   return null;
 }
 

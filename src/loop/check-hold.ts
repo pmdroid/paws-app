@@ -35,6 +35,7 @@ export function* holdForCheckSteps(
     repository: string;
     now: number;
     steps?: CloseoutStepRecord[];
+    jobId?: number;
   },
 ): Steps<string | null> {
   const { result } = input;
@@ -55,6 +56,7 @@ export function* holdForCheckSteps(
     at: input.now,
     policy: result.decision.policy.digest,
     checks,
+    ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
   });
   const failing = failingChecks(result);
   const current = yield* getWorkItemSteps(q, item.id);
@@ -111,10 +113,11 @@ export function* checkHoldParkedSteps(
   item: WorkItemRecord,
   payload: unknown,
   now: number,
+  jobId: number,
 ): Steps<boolean> {
   const key = (payload as { checkHold?: unknown } | null)?.checkHold;
   if (typeof key !== "string") return false;
-  const wait = yield* checkHoldProbeSteps(q, key, now);
+  const wait = yield* checkHoldProbeSteps(q, key, now, jobId);
   if (wait === null) return false;
   yield* parkSteps(q, item, key, { runAt: wait.runAt, now });
   return true;

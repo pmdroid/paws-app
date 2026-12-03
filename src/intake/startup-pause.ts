@@ -8,6 +8,7 @@ import {
   saveStartupPauseSteps,
   type Q,
   type Steps,
+  type StartupFailure,
 } from "../db";
 import { journal } from "../journal";
 
@@ -37,6 +38,23 @@ export function startupProbeLive(
   );
 }
 
+export function recordRepeatedFailure(
+  previous: readonly StartupFailure[],
+  input: { itemId: string; message: string; at: number },
+) {
+  const signature = normalizeFailure(input.message);
+  const failures = [
+    ...previous.filter(
+      (failure) =>
+        input.at - failure.at < STARTUP_PAUSE_WINDOW_MS &&
+        (failure.itemId !== input.itemId || failure.signature !== signature),
+    ),
+    { itemId: input.itemId, signature, at: input.at },
+  ];
+  const items = new Set(failures.filter((f) => f.signature === signature).map((f) => f.itemId));
+  return { signature, failures, count: items.size };
+}
+
 export function* startupFailedSteps(
   q: Q,
   input: { itemId: string; message: string; at: number },
@@ -53,18 +71,8 @@ export function* startupFailedSteps(
       });
     return;
   }
-  const signature = normalizeFailure(input.message);
-  const failures = [
-    ...pause.failures.filter(
-      (failure) =>
-        input.at - failure.at < STARTUP_PAUSE_WINDOW_MS &&
-        (failure.itemId !== input.itemId || failure.signature !== signature),
-    ),
-    { itemId: input.itemId, signature, at: input.at },
-  ];
-  const items = new Set(failures.filter((f) => f.signature === signature).map((f) => f.itemId));
-  if (items.size < STARTUP_PAUSE_ITEMS)
-    return yield* saveStartupPauseSteps(q, { ...pause, failures });
+  const { signature, failures, count } = recordRepeatedFailure(pause.failures, input);
+  if (count < STARTUP_PAUSE_ITEMS) return yield* saveStartupPauseSteps(q, { ...pause, failures });
   yield* saveStartupPauseSteps(q, {
     repository,
     failures: [],
@@ -73,7 +81,7 @@ export function* startupFailedSteps(
     probeAt: input.at + STARTUP_PROBE_EVERY_MS,
     probeItemId: null,
   });
-  journal(`startup pause ${repository}: ${items.size} items failed to start with "${signature}"`);
+  journal(`startup pause ${repository}: ${count} items failed to start with "${signature}"`);
 }
 
 export function* startupPausedSteps(q: Q, itemId: string, now: number): Steps<string | null> {

@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import type { GateResult } from "../src/closeout";
 import { JOB_KIND } from "../src/core";
 import {
+  claimNextJobSteps,
   getWorkItem,
   insertQueuedItem,
   listCheckHoldsSteps,
@@ -69,10 +70,22 @@ function gate(checks: Check[], digest = "policy-1"): GateResult {
   };
 }
 
-async function verdict(db: Db, id: string, checks: Check[], at: number, digest?: string) {
+async function verdict(
+  db: Db,
+  id: string,
+  checks: Check[],
+  at: number,
+  digest?: string,
+  jobId?: number,
+) {
   const item = (await getWorkItem(db, id)) as WorkItemRecord;
   return db.transaction((q) =>
-    holdForCheckSteps(q, item, { result: gate(checks, digest), repository: REPO, now: at }),
+    holdForCheckSteps(q, item, {
+      result: gate(checks, digest),
+      repository: REPO,
+      now: at,
+      ...(jobId === undefined ? {} : { jobId }),
+    }),
   );
 }
 
@@ -126,25 +139,33 @@ test("one held item re-checks every 10 minutes; its pass lifts the hold and re-r
   for (const [n, id] of ["a1", "a2", "a3", "a4"].entries())
     await verdict(db, id, rules(), NOW + n * MIN);
   const due = NOW + 2 * MIN + CHECK_HOLD_RECHECK_MS;
-  const park = async (id: string, at: number) => {
+  const park = async (id: string, at: number, jobId: number) => {
     const item = (await getWorkItem(db, id)) as WorkItemRecord;
     const payload = { itemId: id, checkHold: `${REPO}\nrules` };
-    return db.transaction((q) => checkHoldParkedSteps(q, item, payload, at));
+    return db.transaction((q) => checkHoldParkedSteps(q, item, payload, at, jobId));
   };
-  expect(await park("a3", due - MIN)).toBe(true);
-  expect(await park("a3", due)).toBe(false);
-  expect(await park("a4", due + MIN)).toBe(true);
+  expect(await park("a3", due - MIN, 0)).toBe(true);
+  const probe = await db.transaction((q) =>
+    claimNextJobSteps(q, { queues: [JOB_KIND.reverify], now: due, leaseMs: 30 * MIN }),
+  );
+  expect(probe?.payload).toMatchObject({ itemId: "a3" });
+  expect(await park("a3", due, probe!.id)).toBe(false);
+  expect(await park("a4", due + MIN, 0)).toBe(true);
+  expect(await park("a4", due + CHECK_HOLD_RECHECK_MS, 0)).toBe(true);
   expect((await parked(db)).filter(([id]) => id === "a4").at(-1)).toEqual([
     "a4",
-    due + CHECK_HOLD_RECHECK_MS,
+    due + 2 * CHECK_HOLD_RECHECK_MS,
   ]);
-  expect(await verdict(db, "a3", [["rules", "passed"]], due + 2 * MIN)).toBeNull();
+  const releasedAt = due + CHECK_HOLD_RECHECK_MS + MIN;
+  expect(
+    await verdict(db, "a3", [["rules", "passed"]], releasedAt, undefined, probe!.id),
+  ).toBeNull();
   expect(await holds(db)).toEqual([]);
   const released = (await listJobs(db)).filter(
-    (job) => job.status === "pending" && job.runAt === due + 2 * MIN,
+    (job) => job.status === "pending" && job.runAt === releasedAt,
   );
   expect(released.map((job) => (job.payload as { itemId: string }).itemId).sort()).toEqual([
-    "a3",
+    "a4",
     "a4",
     "a4",
   ]);

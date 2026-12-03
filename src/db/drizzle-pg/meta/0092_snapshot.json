@@ -1,5 +1,5 @@
 {
-  "id": "4b5d9df5-b207-4b24-9f71-9b2f8874d60a",
+  "id": "27d97fdc-697e-4918-b782-77227aae96fa",
   "prevId": "ba3214d2-275a-4118-abca-e999b5b9b466",
   "version": "7",
   "dialect": "postgresql",
@@ -7113,6 +7113,12 @@
         "context": {
           "name": "context",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "probe_job_id": {
+          "name": "probe_job_id",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },

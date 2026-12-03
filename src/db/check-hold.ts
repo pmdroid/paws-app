@@ -11,6 +11,7 @@ export type CheckHold = {
   line: string | null;
   context: string | null;
   probeAt: number;
+  probeJobId: number | null;
 };
 
 export function checkHoldKey(repository: string, checkId: string): string {
