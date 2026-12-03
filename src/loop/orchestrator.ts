@@ -5129,22 +5129,8 @@ export class Orchestrator {
       const head = range?.head ?? (await git(["-C", at.repo, "rev-parse", at.ref])).trim();
       const base =
         range?.base ?? (await git(["-C", at.repo, "merge-base", at.ref, "origin/main"])).trim();
-      // A local head is read with git: in mirrors-off mode it isn't on GitHub yet.
-      const inputRefusal = linearInputRefusal(
-        range !== null
-          ? (await this.riskPaths(at.repo, repository, base, head, true)).changed
-          : (await git(["-C", at.repo, "diff", "--no-renames", "--name-only", "-z", base, head]))
-              .split("\0")
-              .filter(Boolean),
-      );
-      if (inputRefusal !== null && finished.state === "running") {
-        await restart(this.store, finished, {
-          reason: "follow_up",
-          body: inputRefusal,
-          now: this.now(),
-        });
-        return;
-      }
+      // Mirrors-off local heads publish right after the turn, before Closeout.
+      if (range === null && (await this.refusedLinearInputs(finished, at.repo, base, head))) return;
       if (!this.options.remoteExecution && this.mirrorsOff()) {
         await this.assertPublicationReady(item, "publish", controller.signal, {
           sha: head,
@@ -5491,6 +5477,10 @@ export class Orchestrator {
     assertOwned: () => Promise<void>,
   ): Promise<void> {
     if (await this.askEmptyAtBase(item, base, head)) return;
+    if (await this.refusedLinearInputs(item, worktree, base, head)) {
+      await this.flush();
+      return;
+    }
     if (options.startRound) await this.startCloseoutRound(item, head);
     if (
       (await closeLinkAsksOnHead(
@@ -5730,6 +5720,42 @@ export class Orchestrator {
       ),
       await this.signalForItem(item.id),
     );
+    return true;
+  }
+
+  /** Sends a candidate that commits Paws' attachment folder back to the agent. */
+  private async refusedLinearInputs(
+    item: WorkItemRecord,
+    worktree: string,
+    base: string,
+    head: string,
+  ): Promise<boolean> {
+    let changed: string[];
+    if (this.storedCandidates()) {
+      const repository = await this.repositoryForItem(item);
+      if (!repository) return false;
+      try {
+        changed = (await this.riskPaths(worktree, repository, base, head, true)).changed;
+      } catch (error) {
+        journalCaught(
+          error,
+          "orchestrator.refusedLinearInputs.riskPaths",
+          item.id,
+          "stored candidate paths may be unreadable",
+          this.options.journal,
+        );
+        return false;
+      }
+    } else
+      changed = (
+        await git(["-C", worktree, "diff", "--no-renames", "--name-only", "-z", base, head])
+      )
+        .split("\0")
+        .filter(Boolean);
+    const body = linearInputRefusal(changed);
+    if (body === null) return false;
+    const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+    if (current) await restart(this.store, current, { reason: "follow_up", body, now: this.now() });
     return true;
   }
 

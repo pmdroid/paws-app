@@ -102,8 +102,13 @@ export async function commitCheckpoint(
     if (signal?.aborted) return unchanged;
     const snapshot = (await git(["-C", tree, "write-tree"], { env })).trim();
     if (signal?.aborted) return unchanged;
-    if (snapshot === (await git(["-C", tree, "rev-parse", `${head}^{tree}`], { env })).trim())
+    if (snapshot === (await git(["-C", tree, "rev-parse", `${head}^{tree}`], { env })).trim()) {
+      // Nothing else to save: the attachment folder still leaves the real index unstaged.
+      await git(["-C", tree, "reset", "-q", head, "--", `:(literal)${LINEAR_INPUT_DIRECTORY}`], {
+        env: baseEnv,
+      });
       return unchanged;
+    }
     const sha = (
       await git(
         [

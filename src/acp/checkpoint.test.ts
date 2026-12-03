@@ -84,6 +84,8 @@ test("a fresh task worktree excludes the attachment folder and the save commit l
   await git(["-C", tree, "add", "-f", ".paws-linear-inputs/forced.png"]);
   expect((await commitCheckpoint(tree)).committed).toBe(false);
   expect(await git(["-C", tree, "rev-parse", "HEAD"])).toBe(before);
+  expect(await git(["-C", tree, "diff", "--cached", "--name-only"])).toBe("");
+  expect(await readFile(join(tree, ".paws-linear-inputs", "forced.png"), "utf8")).toBe("forced\n");
 });
 
 test("a candidate that commits the attachment folder is refused", () => {
