@@ -30,6 +30,7 @@ let deviceState: string;
 let polls: number;
 let keyed: boolean;
 let accountLabel: string;
+let mismatch: boolean;
 
 beforeEach(() => {
   window = new Window({ url: `${ENGINE}/settings/agent-accounts` });
@@ -52,11 +53,12 @@ beforeEach(() => {
   polls = 0;
   keyed = false;
   accountLabel = "Work";
+  mismatch = false;
   window.HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
-    const { pathname, search } = new URL(String(url));
+    const { pathname, search } = new URL(String(url), ENGINE);
     const method = init.method ?? "GET";
     if (method !== "GET") {
       requests.push({
@@ -67,7 +69,18 @@ beforeEach(() => {
       expect(new Headers(init.headers).get("x-paws-csrf")).toBe("token-1");
     }
     if (failure && method !== "GET") return Response.json({ error: failure }, { status });
-    if (pathname === "/api/auth/session") return Response.json({ userId: "U1", role: "member" });
+    if (pathname === "/api/auth/session")
+      return Response.json({ userId: "U1", role: mismatch ? "admin" : "member" });
+    if (pathname === "/api/alerts")
+      return Response.json([
+        {
+          id: "account_subscription_mismatch:A1:R1",
+          severity: "warning",
+          title: "Mismatch",
+          detail: "",
+          since: 0,
+        },
+      ]);
     if (pathname === "/api/runners")
       return runners
         ? Response.json({ runners })
@@ -188,8 +201,10 @@ test("accounts show their priority, and an admin disables, enables and removes o
     ["1", "2"],
   );
   expect([...root.querySelectorAll("[data-account-role]")].map((node) => node.textContent)).toEqual(
-    ["Used first", "Used when the account above can't run"],
+    ["Used first", "Duplicate: remove it"],
   );
+  const duplicate = root.querySelector('[data-account-id="A2"]')!;
+  expect(duplicate.querySelector('[data-account-action="remove"]')?.textContent).toBe("Remove");
   await click(root, "A2", "disable");
   await click(root, "A2", "remove");
   expect(root.querySelector('[role="alert"]')?.textContent).toContain("Remove Home?");
@@ -201,6 +216,38 @@ test("accounts show their priority, and an admin disables, enables and removes o
     { method: "PUT", path: "/api/runners/agent-accounts/A2/enabled", body: { enabled: false } },
     { method: "DELETE", path: "/api/runners/agent-accounts/A2", body: undefined },
   ]);
+});
+
+test("the add form omits an agent with an account and disappears when all agents have one", () => {
+  const view = {
+    canManage: true,
+    accounts: [account("A1", "Work")],
+    runners: {},
+    busy: null,
+    error: null,
+    confirm: null,
+  };
+  const html = renderAgentAccountSettings(view);
+  expect(html).toContain("One account per agent. Sign in to it on each runner.");
+  expect(html).not.toContain('<option value="claude">');
+  expect(html).toContain('<option value="codex">');
+  const accounts = (["claude", "codex", "grok", "opencode"] as const).map((kind) => ({
+    ...account(kind, kind),
+    agent: kind,
+  }));
+  expect(renderAgentAccountSettings({ ...view, accounts })).not.toContain("data-account-add");
+});
+
+test("a runner mismatch opens Claude's existing setup token form", async () => {
+  mismatch = true;
+  const root = await mount();
+  const runner = root.querySelector('[data-account-id="A1"] [aria-label="Runners"]')!;
+  expect(runner.textContent).toContain("agentbox");
+  expect(runner.textContent).not.toContain("otherbox");
+  expect(runner.textContent).toContain("Different subscription: sign in again with the same login");
+  expect(runner.querySelector("button")?.textContent).toBe("Sign in");
+  await click(root, "A1", "replace-token");
+  expect(root.querySelector("details.acct-token")?.hasAttribute("open")).toBe(true);
 });
 
 test("a disabled account says runs skip it and offers Enable", () => {
@@ -625,7 +672,7 @@ test("adding an account with API key opens its key field; Subscription is the de
     {
       method: "POST",
       path: "/api/runners/agent-accounts",
-      body: { agent: "claude", label: "Keys" },
+      body: { agent: "codex", label: "Keys" },
     },
   ]);
   expect(root.querySelector('[data-account-id="A1"] [data-account-api-key]')).not.toBeNull();

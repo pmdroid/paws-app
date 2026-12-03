@@ -2480,6 +2480,16 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   background: var(--accent);
   border-radius: var(--radius-s);
 }
+.acct-runners.acct-list {
+  display: grid;
+  gap: var(--s-2);
+  padding: 0 var(--s-4) var(--s-3);
+}
+@media (min-width: 801px) {
+  .acct-runners.acct-list {
+    padding-inline: var(--s-6);
+  }
+}
 .acct-panel,
 .acct-item > [data-account-error],
 .acct-page > :is(.empty, [role]) {

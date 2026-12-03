@@ -11,7 +11,7 @@ export const USER_SETTINGS_PAGES = [
   {
     id: "agent-accounts",
     name: "Agent accounts",
-    description: "The workspace's agent sign-ins, in the order runs try them.",
+    description: "One account per agent. Sign in to it on each runner.",
 
     sections: [
       "Add account",
