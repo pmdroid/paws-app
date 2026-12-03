@@ -697,8 +697,9 @@ export function createRemoteAgentRunner(options: {
               item.currentRunId!,
               runner.workspaceId,
               (yield* work.identitySteps(q, runner.id)).userId,
+              true,
             );
-          else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId);
+          else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId, true);
           yield* releasePinnedSlotSteps(q, itemId);
           yield* clearCiWaitSteps(q, itemId, mono(), now());
           return null;
@@ -1006,6 +1007,7 @@ export function createRemoteAgentRunner(options: {
                 selected.runId,
                 selected.workspaceId,
                 (await work.identity(selected.id)).userId,
+                true,
               )
             : undefined;
           mkdirSync(runDir(input.pawsRoot, input.runId), { recursive: true, mode: 0o700 });
@@ -1068,8 +1070,9 @@ export function createRemoteAgentRunner(options: {
                   selected.runId,
                   selected.workspaceId,
                   (await work.identity(selected.id)).userId,
+                  true,
                 );
-              else await work.scope(selected.runId, selected.workspaceId);
+              else await work.scope(selected.runId, selected.workspaceId, true);
               const result = await health.read(selected.id, id);
               if (result) {
                 const disposition = await store.transaction(function* (q) {
@@ -1161,7 +1164,7 @@ export function createRemoteAgentRunner(options: {
           const importCheckpoint = async (
             networkGit: (args: string[]) => Promise<string>,
           ): Promise<{ sha: string; branch: string } | undefined> => {
-            const scoped = await work.scope(selected.runId, selected.workspaceId);
+            const scoped = await work.scope(selected.runId, selected.workspaceId, true);
             if (!scoped.repository) return;
             if (storedCandidates)
               return importStoredCheckpoint(
@@ -1362,7 +1365,8 @@ export function createRemoteAgentRunner(options: {
             attached ??
             (await (async () => {
               await lane(false);
-              const scoped = taskScope ?? (await work.scope(selected.runId, selected.workspaceId));
+              const scoped =
+                taskScope ?? (await work.scope(selected.runId, selected.workspaceId, true));
               // A runner's saved WIP comes first; then the head it gives must be on GitHub.
               let restoreCheckpoint =
                 !taskScope && input.role === "implementer" && input.networkGit
@@ -1791,6 +1795,8 @@ export function createRemoteAgentRunner(options: {
               };
               try {
                 await store.transaction(function* (q) {
+                  yield* work.identitySteps(q, selected.id, true);
+                  signal.throwIfAborted();
                   const others =
                     (yield* unassignedRunnerReservationsSteps(
                       q,
@@ -1809,7 +1815,7 @@ export function createRemoteAgentRunner(options: {
                       undefined,
                       true,
                     );
-                  yield* work.assignSteps(q, assigned);
+                  yield* work.assignSteps(q, assigned, input.role === "implementer");
                   yield* releaseRunnerReservationSteps(q, selected.runId, instanceId);
                   if (options.placement)
                     yield* options.placement.startedSteps(q, {

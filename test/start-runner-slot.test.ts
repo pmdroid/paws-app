@@ -1,12 +1,8 @@
-import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { promisify } from "node:util";
+import { rm } from "node:fs/promises";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runAgent, type RunAgentResult } from "../src/acp";
-import { JOB_KIND, type Clock } from "../src/core";
+import { JOB_KIND, RunnerCapacityWait, type Clock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -18,6 +14,9 @@ import {
   listItemHolds,
   listJobs,
   listWorkItems,
+  saveTaskMode,
+  applyWorkItemEventSteps,
+  runnerHasCapacitySteps,
   wakeRunnerSlotWaitsSteps,
   type Db,
 } from "../src/db";
@@ -25,36 +24,19 @@ import { createFakeTracker } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
-import { cloneRunner } from "./helpers";
+import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
-import { workspaceWithRunners, REPOSITORY } from "./runner-slot-fixture";
+import { workspaceWithRunners } from "./runner-slot-fixture";
 import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
-const exec = promisify(execFile);
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture(slots: number, issues: number) {
-  const root = await mkdtemp(path.join(tmpdir(), "paws-start-slot-"));
-  const bare = path.join(root, "origin.git");
-  const source = path.join(root, "seed");
-  await exec("git", ["init", "--bare", "-b", "main", bare]);
-  await exec("git", ["clone", bare, source]);
-  for (const [key, value] of [
-    ["user.email", "paws-test@example.com"],
-    ["user.name", "Paws Test"],
-    ["commit.gpgsign", "false"],
-  ])
-    await exec("git", ["-C", source, "config", key!, value!]);
-  await writeFile(path.join(source, "README.md"), "acme\n");
-  await exec("git", ["-C", source, "add", "."]);
-  await exec("git", ["-C", source, "commit", "-m", "init"]);
-  await exec("git", ["-C", source, "push", "origin", "HEAD:main"]);
-  const pawsRoot = path.join(root, "paws");
-  await mkdir(pawsRoot, { recursive: true });
+async function fixture(slots: number, issues: number, beforeAssignment?: () => Promise<void>) {
+  const pawsRoot = tempHome();
   const { db, close } = await tempStore();
   const { pair, workspace } = await workspaceWithRunners(db);
   const runnerId = await pair("agentbox", slots, null);
@@ -70,30 +52,31 @@ async function fixture(slots: number, issues: number) {
       subIssues: [],
     })),
   );
-  const [owner, repo] = REPOSITORY.split("/") as [string, string];
-  const occupy = (runId: string, commandId: string) =>
-    seed(db, (q) =>
-      q.orm.insert(q.t.runnerWork).values({
-        runId,
-        runnerId,
-        workspaceId: workspace.id,
-        generation: 1,
-        runnerFence: 0,
-        commandId,
-        leaseUntil: Date.now() + 3_600_000,
-      }),
-    );
-  const states: string[][] = [];
-  let release = () => {};
-  const released = new Promise<void>((resolve) => (release = resolve));
-  const agent = cloneRunner({ owner, repo }, async (options): Promise<RunAgentResult> => {
-    const items = await listWorkItems(db);
-    const item = items.find((row) => row.currentRunId === options.runId)!;
-    states.push([item.state, ...items.filter((row) => row.state === "running").map((r) => r.id)]);
-    await occupy(options.runId, `run-${options.runId}`);
+  const lease = (runId: string) => ({
+    runId,
+    runnerId,
+    workspaceId: workspace.id,
+    generation: 1,
+    runnerFence: 0,
+    commandId: runId,
+    leaseUntil: Date.now() + 3_600_000,
+  });
+  const occupy = (runId: string) =>
+    seed(db, (q) => q.orm.insert(q.t.runnerWork).values(lease(runId)));
+  const states: number[] = [];
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const agent = async (options: { runId: string; itemId: string }): Promise<RunAgentResult> => {
+    await beforeAssignment?.();
+    await db.transaction(function* (q) {
+      if (!(yield* runnerHasCapacitySteps(q, runnerId, Date.now(), options.runId)))
+        throw new RunnerCapacityWait([runnerId]);
+      yield* q.exec(q.orm.insert(q.t.runnerWork).values(lease(options.runId)));
+      yield* applyWorkItemEventSteps(q, options.itemId, "dispatched");
+    });
+    states.push((await listWorkItems(db)).filter((row) => row.state === "running").length);
     await released;
     throw new Error("the fake runner stops after the dispatch");
-  });
+  };
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
@@ -102,23 +85,27 @@ async function fixture(slots: number, issues: number) {
     clock,
     pawsRoot,
     tracker,
-    repositories: [{ owner, repo, remoteUrl: bare }],
+    linearTaskModes: true,
     launch: () => ({ command: "false", args: [], env: process.env }),
     journal: () => {},
-    remoteExecution: { agentForItem: () => agent, agentForSession: () => runAgent },
+    remoteExecution: {
+      dispatchOnAssignment: true,
+      agentForItem: (itemId) => (input) => agent({ ...input, itemId }),
+      agentForSession: () => runAgent,
+    },
   });
   const controller = new AbortController();
   let loop: Promise<void> | undefined;
   const run = () => {
-    loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
+    loop = jobs.run(controller.signal);
   };
   cleanups.push(async () => {
-    release();
     controller.abort();
+    release();
     await loop;
-    await orchestrator.shutdown().catch(() => undefined);
+    await orchestrator.shutdown();
     await close();
-    await rm(root, { recursive: true, force: true });
+    await rm(pawsRoot, { recursive: true, force: true });
   });
   for (let index = 0; index < issues; index++)
     await orchestrator.onLinearEvent({
@@ -135,6 +122,7 @@ async function fixture(slots: number, issues: number) {
       updatedAtMs: Date.now(),
       payload: "{}",
     });
+  for (const item of await listWorkItems(db)) await saveTaskMode(db, item.id, "plan");
   await seed(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
   const pass = () => dispatch(db, { now: Date.now(), admission: workspaceAdmission(db) });
   return { db, jobs, runnerId, occupy, states, run, pass };
@@ -153,11 +141,17 @@ function dispatchedEvents(db: Db, itemId: string) {
 }
 
 test("a start that finds its runner full stays queued with the wait reason, then runs once a slot frees", async () => {
-  const { db, jobs, runnerId, occupy, states, run, pass } = await fixture(1, 1);
+  let takeLastSlot = async () => {};
+  const { db, jobs, runnerId, occupy, states, run, pass } = await fixture(1, 1, () =>
+    takeLastSlot(),
+  );
   const item = (await listWorkItems(db))[0]!;
   const other = await insertQueuedItem(db, { id: "other", now: Date.now() });
   const otherRun = await insertRun(db, { itemId: other.id, now: Date.now(), status: "active" });
-  await occupy(otherRun.id, "other");
+  takeLastSlot = async () => {
+    takeLastSlot = async () => {};
+    await occupy(otherRun.id);
+  };
 
   await jobs.tick();
 
@@ -182,19 +176,11 @@ test("a start that finds its runner full stays queued with the wait reason, then
     (q) => q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, otherRun.id)),
   );
   await db.transaction((q) => wakeRunnerSlotWaitsSteps(q, runnerId, Date.now()));
+  await pass();
   run();
-  await waitFor(
-    async () => {
-      await pass();
-      return states.length === 1;
-    },
-    {
-      timeoutMs: 20_000,
-      observe: async () => JSON.stringify([await listJobs(db), await getWorkItem(db, item.id)]),
-    },
-  );
+  await waitFor(() => states.length === 1, { timeoutMs: 20_000 });
 
-  expect(states[0]![0]).toBe("running");
+  expect(states).toEqual([1]);
   expect((await dispatchedEvents(db, item.id)).map((row) => row.event)).toContain("dispatched");
 }, 60_000);
 
@@ -218,7 +204,7 @@ test("with two slots and four ready items at most two are ever running", async (
   const items = await listWorkItems(db);
   expect(items.filter((item) => item.state === "running")).toHaveLength(2);
   expect(items.filter((item) => item.state === "queued")).toHaveLength(2);
-  expect(Math.max(...states.map((entry) => entry.length - 1))).toBeLessThanOrEqual(2);
+  expect(Math.max(...states)).toBeLessThanOrEqual(2);
 }, 60_000);
 
 test("a running item with no runner lease for over two minutes goes back to queued", async () => {

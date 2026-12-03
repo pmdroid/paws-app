@@ -976,6 +976,7 @@ export type OrchestratorOptions = {
   pullRequestMember?: (item: WorkItemRecord) => Promise<PullRequestMember | null>;
   launch?: AgentLaunch;
   remoteExecution?: {
+    dispatchOnAssignment?: boolean;
     cancelItem?(itemId: string): Promise<void>;
     slotFree?(): Promise<boolean>;
     /** An importer already owns this run, including backend preparation before attachment. */
@@ -3001,9 +3002,7 @@ export class Orchestrator {
       await this.executeQueued(job);
     } catch (error) {
       const itemId = readString(job.payload, "itemId");
-      let item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (item?.state === "queued" && !this.shuttingDown && (await context.isCurrent()))
-        item = await this.beginQueuedItem(item);
+      const item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (capacityWaitIn(error) && item?.currentRunId)
         capacityRun = { itemId: item.id, runId: item.currentRunId };
       if (
@@ -3013,6 +3012,8 @@ export class Orchestrator {
         capacityWaitIn(error) &&
         (await context.isCurrent())
       ) {
+        if (item.currentRunId)
+          await this.store.run((q) => closeActiveRunSteps(q, item.currentRunId!, this.now()));
         const wait = await this.nextRunnerWait(job, error);
         if (
           wait &&
@@ -3035,7 +3036,10 @@ export class Orchestrator {
         !item ||
         !(await context.isCurrent()) ||
         item.cancelRequested ||
-        (item.state !== "running" && item.state !== "verifying" && item.state !== "recovering")
+        (item.state !== "queued" &&
+          item.state !== "running" &&
+          item.state !== "verifying" &&
+          item.state !== "recovering")
       )
         throw error;
       if (
@@ -3065,6 +3069,16 @@ export class Orchestrator {
           this.options.journal,
         );
         return;
+      }
+      if (item.state === "queued") {
+        if (job.attempts >= job.maxAttempts || error instanceof RunnerCommandRejectedError)
+          await this.fail(
+            item,
+            "run_error",
+            error instanceof Error ? error.message : String(error),
+            error,
+          );
+        throw error;
       }
       const refused = repositoryRefusedIn(error);
       if (refused && (await this.askRunnerRepository(item, refused))) {
@@ -3299,7 +3313,9 @@ export class Orchestrator {
       if (
         !current ||
         current.cancelRequested ||
-        (current.state !== "running" && current.state !== "recovering")
+        (current.state !== "running" &&
+          current.state !== "recovering" &&
+          current.state !== "queued")
       )
         return false;
       if (current.currentRunId !== null) {
@@ -3330,7 +3346,7 @@ export class Orchestrator {
     if (
       !current ||
       current.cancelRequested ||
-      (current.state !== "running" && current.state !== "recovering")
+      (current.state !== "running" && current.state !== "recovering" && current.state !== "queued")
     )
       return false;
     if (current.currentRunId !== null) {
@@ -3626,7 +3642,7 @@ export class Orchestrator {
       !waited ||
       !item ||
       item.cancelRequested ||
-      !["running", "recovering", "verifying", "merge_queue"].includes(item.state) ||
+      !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state) ||
       this.shuttingDown ||
       (waited.runnerIds.length === 0 && this.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS) ||
       this.now() - waited.since >= (waited.holdMs ?? Infinity)
@@ -3770,15 +3786,17 @@ export class Orchestrator {
     if (loaded === null) return;
     if (loaded.cancelRequested || loaded.state === "cancelled") return;
     if (loaded.state === "awaiting_input" || loaded.state === "paused") return;
+    if (
+      loaded.state === "queued" &&
+      loaded.sessionKey &&
+      (await this.store.run((q) => findOpenQuestionSteps(q, loaded.sessionKey!)))?.itemId ===
+        loaded.id
+    )
+      return;
     if ((await this.store.run((q) => restartHoldSteps(q, loaded))) !== null) return;
     const sessionId = loaded.sessionKey;
     if (sessionId && (await this.store.run((q) => getLinearSessionSteps(q, sessionId))))
       await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, loaded.id));
-    if (loaded.state === "queued") {
-      const full = await this.startSlotWait(loaded, payload);
-      if (full) throw full;
-      await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "dispatched"));
-    }
     if (loaded.state === "recovering")
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
@@ -3793,8 +3811,10 @@ export class Orchestrator {
           return;
         const mode = await this.store.run((q) => getTaskModeSteps(q, loaded.id));
         if (isResponseTaskMode(mode)) {
-          item = await this.beginQueuedItem(item);
-          if (!item) return;
+          if (!this.options.remoteExecution?.dispatchOnAssignment) {
+            item = await this.beginQueuedItem(item);
+            if (!item) return;
+          }
           if (
             (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) &&
             !(await this.selectRepository(item, "read"))
@@ -3905,21 +3925,6 @@ export class Orchestrator {
     });
     const main = await git(["-C", path, "rev-parse", "refs/remotes/origin/main"]);
     return readMainPolicy(path, main.trim());
-  }
-
-  private async startSlotWait(
-    item: WorkItemRecord,
-    payload: unknown,
-  ): Promise<RunnerCapacityWait | null> {
-    if (!this.options.remoteExecution) return null;
-    const chosen = readString(payload, "admissionRunnerId");
-    const now = this.now();
-    const runId = item.currentRunId ?? "";
-    return this.store.run(function* (q) {
-      const runners = chosen ? [chosen] : yield* activeRunnerIdsSteps(q, now);
-      if (!runners.length || (yield* runnerSlotFreeSteps(q, runners, now, runId))) return null;
-      return new RunnerCapacityWait(runners);
-    });
   }
 
   private helperRunner(
@@ -4186,7 +4191,11 @@ export class Orchestrator {
     body: string,
   ): Steps<void> {
     const current = yield* getWorkItemSteps(q, item.id);
-    if (current?.state !== "running" || current.cancelRequested)
+    if (
+      !current ||
+      (current.state !== "running" && current.state !== "queued") ||
+      current.cancelRequested
+    )
       throw new Error("The task changed before clarification");
     yield* askSteps(
       q,
@@ -4383,7 +4392,8 @@ export class Orchestrator {
           this.preparationFailures.add(error as object);
           throw error;
         }
-        if (isTransient(error)) throw error;
+        if (error instanceof RunnerSetupRequired || capacityWaitIn(error) || isTransient(error))
+          throw error;
         await this.fail(
           item,
           "answer_error",
@@ -4622,7 +4632,7 @@ export class Orchestrator {
           (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input"
         )
           return;
-        if (isTransient(error)) {
+        if (error instanceof RunnerSetupRequired || capacityWaitIn(error) || isTransient(error)) {
           // A temporary failure before the agent starts retries with backoff. A person is asked
           // only once the retries are spent.
           if (typeof error === "object" && error !== null) this.preparationFailures.add(error);
@@ -4954,7 +4964,12 @@ export class Orchestrator {
         } else if (error instanceof RemoteRunTimedOut && current.state === "running") {
           const clock = this.options.clock ?? systemClock;
           await reachTimeLimit(this.store, current.id, clock.mono(), clock.now());
-        } else if (isTransient(error) || slotsBusy(error)) {
+        } else if (
+          error instanceof RunnerSetupRequired ||
+          capacityWaitIn(error) ||
+          isTransient(error) ||
+          slotsBusy(error)
+        ) {
           deferred = true;
           capacityWaiting = capacityWaitIn(error) !== null;
           throw error;
@@ -10634,6 +10649,7 @@ export class Orchestrator {
       (this.options.journal ?? journal)(line);
     text = boundRunnerError(text);
     if (
+      current.state === "queued" ||
       current.state === "running" ||
       current.state === "verifying" ||
       current.state === "recovering" ||

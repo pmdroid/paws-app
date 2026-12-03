@@ -467,11 +467,11 @@ export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResu
         sql`i.state = 'running' AND i.cancel_requested = 0
        AND (SELECT MAX(e.at) FROM work_item_event e WHERE e.item_id = i.id) < ${now - UNPLACED_RUN_MS}
        AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = i.current_run_id)
+       AND NOT EXISTS (SELECT 1 FROM runner_command c WHERE c.run_id = i.current_run_id)
        AND NOT EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
          AND j.status = 'running' AND (j.locked_until IS NULL OR j.locked_until > ${now}))
        AND EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
-         AND j.status = 'pending' AND j.queue IN (${JOB_KIND.start}, ${JOB_KIND.resume})
-         AND j.payload->'capacityWait' IS NOT NULL)`,
+         AND j.status = 'pending' AND j.queue IN (${JOB_KIND.start}, ${JOB_KIND.resume}))`,
       ),
   );
   const ids: string[] = [];
@@ -496,7 +496,7 @@ export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResu
   return { ids, armed };
 }
 
-const UNPLACED_HANDOFF = "A runner slot is free now; start the task.";
+const UNPLACED_HANDOFF = "Start the task once a runner is available.";
 
 const RUNLESS_BREACH_MS = 10 * 60_000;
 const RUNLESS_RESTART_WINDOW_MS = 60 * 60_000;

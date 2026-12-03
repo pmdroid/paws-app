@@ -677,7 +677,7 @@ async function admit(
         ["pending", "running"].includes(row.status)
       ) {
         const current = footprint(item, options);
-        if (current.repositoryKey === row.repositoryKey) {
+        if (current.repositoryKey === row.repositoryKey || row.capacityWait !== null) {
           held.push(current);
           continue;
         }
