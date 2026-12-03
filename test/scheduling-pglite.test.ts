@@ -87,7 +87,6 @@ describePglite((connect) => {
         status: "running",
         lockedUntil: 500,
         runnerId: null,
-        capacityWait: null,
       },
     ]);
     await db.run((q) => dropSchedulerAdmissionSteps(q, "item"));

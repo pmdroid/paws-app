@@ -42,7 +42,7 @@ export function* askSteps(q: Q, asker: Asker, ...args: AskArgs): Steps<Asked> {
   )
     throw new Error("Question owner is stale");
   const result = yield* openQuestionSteps(q, owner, ...args);
-  if (!pending && !workspace && item.state !== "queued")
+  if (!pending && !workspace)
     yield* awaitQuestionSteps(q, item, result.question, args[2]?.now ?? Date.now());
   return result;
 }
