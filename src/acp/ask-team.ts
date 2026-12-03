@@ -396,6 +396,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
       if (!closeout) return undefined;
       await closeout.settled();
       if (allowCloseoutRun && options.context.runId.startsWith("checks-")) {
+        await closeout.rulecheck();
         const report = JSON.parse(await closeout.report());
         if (report.blocked === null) {
           for (const check of report.required) {

@@ -20,8 +20,9 @@ import {
   type PullRequestDraft,
 } from "./run/env";
 import { scrubText } from "./run/scrub";
-import { git } from "./run/exec";
+import { git, readHead } from "./run/exec";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
+import { runRulecheck, type RulecheckResult } from "./run/rulecheck";
 import {
   countEvidence,
   evidenceRequest,
@@ -97,6 +98,7 @@ export type CloseoutSession = {
    */
   report(options?: { progress?: boolean; probes?: boolean }): Promise<string>;
   run(id: string, model?: string, keepGoing?: boolean): Promise<string>;
+  rulecheck(): Promise<void>;
   /**
    * The report from the policy and results this session already holds, without loading the
    * policy again. When the head or the changed files moved since then, checks that had passed
@@ -255,6 +257,7 @@ export function createCloseoutSession(
   let chain: Promise<unknown> = Promise.resolve();
   let listed: Prepared | undefined;
   let last: { report: string; head: string | undefined } | undefined;
+  let builtin: { base: string; head: string; result: RulecheckResult | undefined } | undefined;
   const halt: Halt = { controller: new AbortController(), finished: 0, last: new Map() };
   const running = new Map<string, Promise<{ ok: boolean; text: string }>>();
   const once: Once = (id, work) => {
@@ -386,7 +389,11 @@ export function createCloseoutSession(
         const listing = reportOf(prepared, memory);
         for (const entry of listing.required as { id: string; running?: boolean }[])
           if (running.has(entry.id)) entry.running = true;
-        const report = { ...listing, ...(broken ? { pending: [], blocked: broken } : {}) };
+        const report = {
+          ...listing,
+          ...(builtin?.result && builtin.head === checkedHead ? { rulecheck: builtin.result } : {}),
+          ...(broken ? { pending: [], blocked: broken } : {}),
+        };
         if (request?.progress && checkedHead !== undefined)
           notifyReport(options, checkedHead, prepared, report);
         last = { report: boundedReport(report), head: checkedHead };
@@ -416,6 +423,18 @@ export function createCloseoutSession(
       inFlight.add(run);
       return run.finally(() => inFlight.delete(run));
     },
+    rulecheck: () =>
+      exclusive(async () => {
+        const base = await comparisonBase(workspace);
+        const head = await readHead(workspace, commandEnv());
+        if (base === undefined || head === null) return;
+        if (builtin?.base === base && builtin.head === head) return;
+        const env = commandEnv({
+          runtimeBinPaths: options.runtimeBinPaths,
+          basePath: options.basePath,
+        });
+        builtin = { base, head, result: await runRulecheck({ repo: workspace, base, head, env }) };
+      }),
     settled: async () => {
       while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
     },
