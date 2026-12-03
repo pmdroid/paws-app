@@ -6,6 +6,8 @@ import {
   getAgentAccountSteps,
   agentAccountOverviewSteps,
   createAgentAccountSteps,
+  AGENT_ACCOUNT_NAMES,
+  ownerHasAgentAccountSteps,
   orderAgentAccountsSteps,
   setAgentAccountEnabledSteps,
   setAgentAccountExtraUsageSteps,
@@ -152,9 +154,19 @@ export function createAccountManagement(
       if (method === "GET") return json({ error: "Unsupported agent account request." }, 405);
       if (!order && !accountId && method === "POST") {
         const input = Create.parse(await request.json());
-        const account = await store.transaction((q) =>
-          createAgentAccountSteps(q, { workspaceId, ownerUserId: userId, ...input, now: now() }),
-        );
+        const account = await store.transaction(function* (q) {
+          if (yield* ownerHasAgentAccountSteps(q, { workspaceId, ownerUserId: userId, ...input }))
+            throw new AgentAccountError(
+              "duplicate",
+              `This member already has a ${AGENT_ACCOUNT_NAMES[input.agent]} account. Sign in to it on each runner instead.`,
+            );
+          return yield* createAgentAccountSteps(q, {
+            workspaceId,
+            ownerUserId: userId,
+            ...input,
+            now: now(),
+          });
+        });
         return json({ id: account.id, agent: account.agent, label: account.label }, 201);
       }
       if (order && method === "PUT") {

@@ -71,6 +71,9 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       accounts: [{ agent: "codex", accountId: "ac", label: "Team", resetsAt: now + minute, since }],
       paused: [],
       queued: [],
+      mismatches: [
+        { accountId: "ac", agent: "claude", runnerId: "r", runner: "b", since, others: ["a"] },
+      ],
     },
     { waiting: [{ ...front, hold: null }], lastMergeAt: null, mainFailedChecks: null },
     [{ id: "C", name: "C", since: old }],
