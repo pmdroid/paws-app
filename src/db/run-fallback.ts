@@ -105,6 +105,7 @@ export function* fallbackHistorySteps(
     q.orm
       .select({
         outcome: runFallbackAttempt.outcome,
+        policyKey: runFallbackAttempt.policyKey,
         runnerId: runFallbackAttempt.runnerId,
         failure: runFallbackAttempt.failure,
         excludedKey: runFallbackAttempt.excludedKey,
@@ -115,7 +116,6 @@ export function* fallbackHistorySteps(
         and(
           eq(runFallbackAttempt.runId, runId),
           eq(runFallbackAttempt.callId, callId),
-          eq(runFallbackAttempt.policyKey, policyKey),
           isNull(runFallbackAttempt.closedAt),
         ),
       )
@@ -123,7 +123,8 @@ export function* fallbackHistorySteps(
   );
   const excluded: string[] = [];
   for (const row of rows)
-    if (row.excludedKey && !excluded.includes(row.excludedKey)) excluded.push(row.excludedKey);
+    if (row.policyKey === policyKey && row.excludedKey && !excluded.includes(row.excludedKey))
+      excluded.push(row.excludedKey);
   return {
     excluded,
     ...(rows.length

@@ -104,9 +104,9 @@ describePglite((open) => {
           category: null,
         })),
       });
-      expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "other"))).toEqual({
+      expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "other"))).toMatchObject({
         excluded: [],
-        recoveries: 0,
+        recoveries: 2,
       });
       await db.run((q) => closeFallbackAttemptsSteps(q, run.id, "call", 9));
       expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "policy"))).toEqual({

@@ -533,16 +533,17 @@ function memoryLedger() {
   const rows: (Parameters<FailoverLedger["record"]>[0] & { closed: boolean })[] = [];
   const ledger: FailoverLedger = {
     async load(policyKey) {
-      const mine = rows.filter((row) => row.policyKey === policyKey && !row.closed);
+      const open = rows.filter((row) => !row.closed);
+      const mine = open.filter((row) => row.policyKey === policyKey);
       return {
-        ...(mine.some((row) => row.failure)
-          ? { stops: mine.flatMap((row) => (row.failure ? [row.failure] : [])) }
+        ...(open.some((row) => row.failure)
+          ? { stops: open.flatMap((row) => (row.failure ? [row.failure] : [])) }
           : {}),
         excluded: [...new Set(mine.map((row) => row.excludedKey).filter(Boolean))],
-        recoveries: mine.filter(
+        recoveries: open.filter(
           (row, index) =>
             row.outcome !== "usage_limit" ||
-            (mine[index + 1] !== undefined && mine[index + 1]!.runnerId !== row.runnerId),
+            (open[index + 1] !== undefined && open[index + 1]!.runnerId !== row.runnerId),
         ).length,
       };
     },
@@ -753,7 +754,7 @@ describe("persisted fallback attempts", () => {
     expect(calls).toBe(0);
   });
 
-  test("changed agent settings start from that configuration's own attempts", async () => {
+  test("changed agent settings keep exclusions specific to the configuration", async () => {
     const { ledger } = memoryLedger();
     await ledger.record({
       policyKey: "another configuration",
