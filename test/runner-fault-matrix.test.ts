@@ -45,6 +45,8 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src
 import { tempStore } from "./pglite";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 
+import { waitFor } from "./wait-for";
+
 type Fault =
   | "fenced"
   | "outage"
@@ -898,7 +900,14 @@ async function runRemoteFault(fault: Fault) {
         }
         if (command.type !== "run") continue;
         if (fault === "fenced" && runner.faulty) {
-          if (runner.faultedAttempts === 0) await checkpoint(command);
+          if (runner.faultedAttempts === 2) {
+            await checkpoint(command);
+            await waitFor(
+              async () =>
+                (await getWorkItem(db, command.itemId))?.checkpoint?.wipCommit ===
+                runner.checkpointSha,
+            );
+          }
           runner.faultedAttempts++;
           runner.stale = true;
           await expireLease(
