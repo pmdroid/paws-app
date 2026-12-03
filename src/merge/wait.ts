@@ -41,6 +41,7 @@ export type MergeWait = {
   githubQueue?: GitHubQueueWatch;
   reread?: boolean;
   ask?: true;
+  recheckAt?: number;
 };
 
 export async function parkMerge(
@@ -110,7 +111,11 @@ export async function parkMerge(
   return park(
     store,
     job,
-    Math.min(now + (wait.reread ? MERGE_RETRY_POLL_MS : MERGE_BACKSTOP_POLL_MS), dueAt),
+    Math.min(
+      now + (wait.reread ? MERGE_RETRY_POLL_MS : MERGE_BACKSTOP_POLL_MS),
+      dueAt,
+      wait.recheckAt ?? Infinity,
+    ),
     {
       ...payload,
       ciWaitDeadline: deadline,

@@ -15,9 +15,6 @@ const ciYml = {
   files: { [path]: "on:\n  push:\n    branches: [main, 'paws-ci/**']\n  pull_request:\n" },
 };
 const push = fakeWorkflowCheck(name, "push", "SUCCESS");
-const pull = (conclusion: string) => fakeWorkflowCheck(name, "pull_request", conclusion);
-const waiting = { outcome: "pending" as const, message: `Waiting for checks: ${name}.` };
-
 function read(checks: FakeCheckContext[], workflows: FakeWorkflows, createdAt = new Date()) {
   return waitForMergeReadiness({
     ...{ owner: "acme", repo: "app", prNumber: 7, head, releaseWhilePending: true },
@@ -38,30 +35,16 @@ function read(checks: FakeCheckContext[], workflows: FakeWorkflows, createdAt = 
   });
 }
 
-test("a required check green on a paws-ci push waits for the pull_request run", async () => {
-  const runs = [{ event: "pull_request", path }];
-  expect(await read([push], { ...ciYml, runs })).toEqual(waiting);
-});
-
-test("the pull_request run's check decides: success is ready, failure is CI failed", async () => {
-  expect((await read([push, pull("SUCCESS")], ciYml)).outcome).toBe("ready");
-  expect(await read([push, pull("FAILURE")], ciYml)).toMatchObject({
-    outcome: "ci_failed",
-    failedChecks: [{ name, url: "https://ci.example/pull_request" }],
-  });
-});
-
-test("no pull_request run ten minutes after the pull request opened is flagged", async () => {
-  const opened = new Date(Date.now() - 11 * 60_000);
-  const missing = await read([push], ciYml, opened);
-  expect(missing).toMatchObject({ outcome: "pending", pullRunMissing: true });
-  expect(missing.message).toStartWith("CI didn't report");
-  const runs = [{ event: "pull_request", path }];
-  expect(await read([push], { ...ciYml, runs }, opened)).toEqual(waiting);
-  expect(await read([push], ciYml)).toEqual(waiting);
-});
-
-test("a workflow without a pull_request trigger is ready on the push run as today", async () => {
-  for (const files of [{ [path]: "on:\n  push:\n" }, {}] as Record<string, string>[])
-    expect((await read([push], { files })).outcome).toBe("ready");
+test("pull request triggers apply branch filters on the base", async () => {
+  for (const [filters, outcome] of [
+    ["", "pending"],
+    ["{branches: [develop]}", "ready"],
+    ["{branches-ignore: [main]}", "ready"],
+    ["{branches: ['**', '!main']}", "ready"],
+    ["{branches: ['**', '!main', main]}", "pending"],
+  ] as const) {
+    const files = { [path]: `on:\n  push:\n  pull_request_target: ${filters}\n` };
+    expect((await read([push], { files })).outcome).toBe(outcome);
+  }
+  expect((await read([push], ciYml, new Date(Date.now() - 11 * 60_000))).pullRunMissing).toBe(true);
 });

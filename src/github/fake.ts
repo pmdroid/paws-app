@@ -28,7 +28,7 @@ export type FakeCheckContext = {
   summary?: string | null;
   checkSuite?: {
     app: { slug: string } | null;
-    workflowRun?: { event: string; file: { path: string } | null } | null;
+    workflowRun?: { event: string; url: string; file: { path: string } | null } | null;
   } | null;
   context?: string;
   state?: string;
@@ -226,11 +226,15 @@ export function fakeRequiredChecks(
 
 export type FakeWorkflows = {
   files?: Record<string, string>;
-  runs?: { event: string; path: string }[];
+  runs?: { path: string; status: string; conclusion: string | null }[];
 };
 
 export function fakeWorkflowCheck(name: string, event: string, conclusion: string | null) {
-  const workflowRun = { event, file: { path: ".github/workflows/ci.yml" } };
+  const workflowRun = {
+    event,
+    url: `https://ci.example/actions/runs/${event === "push" ? 1 : 2}`,
+    file: { path: ".github/workflows/ci.yml" },
+  };
   const startedAt = event === "push" ? "2026-12-03T03:27:00Z" : "2026-12-03T07:46:00Z";
   const checkSuite = { app: { slug: "github-actions" }, workflowRun };
   return { name, conclusion, detailsUrl: `https://ci.example/${event}`, startedAt, checkSuite };
@@ -241,8 +245,21 @@ export function fakeWorkflowReads(
   workflows: FakeWorkflows = {},
 ): GitHubResponse | null {
   if (request.method !== "GET") return null;
-  if (/\/actions\/runs\?head_sha=/.test(request.path))
-    return { status: 200, body: { workflow_runs: workflows.runs ?? [] } };
+  const head = /\/actions\/runs\?head_sha=([^&]+)/.exec(request.path)?.[1];
+  if (head)
+    return {
+      status: 200,
+      body: {
+        workflow_runs:
+          workflows.runs?.map((run) => ({
+            ...run,
+            event: "pull_request",
+            id: 2,
+            head_sha: head,
+            html_url: "https://ci.example/pull_request",
+          })) ?? [],
+      },
+    };
   const file = /\/contents\/([^?]+)\?ref=/.exec(request.path);
   if (!file) return null;
   const text = workflows.files?.[decodeURIComponent(file[1]!)];

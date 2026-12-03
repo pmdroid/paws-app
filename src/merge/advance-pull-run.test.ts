@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { getWorkItem } from "../db";
-import { fakeWorkflowCheck } from "../github";
+import { fakeWorkflowCheck, type FakeWorkflows } from "../github";
 import { mergeHarnessPg, type MergeHarnessPg } from "./advance-harness";
 import { tempStore } from "../../test/pglite";
 
@@ -18,7 +18,7 @@ const pull = (conclusion: string) => fakeWorkflowCheck(name, "pull_request", con
 
 async function start(
   on = "on:\n  push:\n  pull_request:\n",
-  runs = [{ event: "pull_request", path }],
+  runs = [{ path, status: "in_progress", conclusion: null }] as NonNullable<FakeWorkflows["runs"]>,
 ) {
   harness = await mergeHarnessPg(await tempStore());
   harness.state.required = [name];
@@ -35,12 +35,14 @@ test("a paws-ci push success waits for the pull_request run, then merges on its 
   expect(h.github.merged).toEqual([]);
   expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
   h.state.ci = () => [push, pull("SUCCESS")];
+  expect(await h.pass("ENG-1")).toMatchObject(waiting);
+  h.state.workflows.runs = [{ path, status: "completed", conclusion: "success" }];
   expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
 });
 
 test("a failed pull_request run takes the CI-failed path", async () => {
-  const h = await start();
-  h.state.ci = () => [push, pull("FAILURE")];
+  const h = await start(undefined, [{ path, status: "completed", conclusion: "failure" }]);
+  h.state.ci = () => [push, pull("SUCCESS")];
   expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
   expect(h.github.merged).toEqual([]);
 });
