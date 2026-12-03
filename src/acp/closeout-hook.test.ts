@@ -791,6 +791,66 @@ test("short agent check returns its result directly", async () => {
   }
 });
 
+for (const shape of ["broad", "dirty", "narrow", "unit"] as const)
+  test(`the stop hook with a ${shape} selection runs the test in the turn`, async () => {
+    const id = shape === "unit" ? "unit" : "test";
+    const root = temp();
+    const repo = join(root, "repo");
+    initRepo(repo);
+    const marker = join(root, "ran");
+    const check = `{ id: ${id}, kind: command, gate: beforePR, exec: ["bun", "test"], timeoutSeconds: 60, ci: "test (*)", select: { runner: bun, full_on: ["scripts/**"] } }`;
+    writeFileSync(
+      join(repo, ".agents", "closeout.yaml"),
+      `specVersion: "0.1"\nitems:\n  - ${check}\n`,
+    );
+    writeFileSync(join(repo, "a.ts"), "export {};\n");
+    writeFileSync(
+      join(repo, "a.test.ts"),
+      `import { test } from "bun:test";\nimport { appendFileSync } from "node:fs";\nimport "./a";\ntest("a", () => appendFileSync(${JSON.stringify(marker)}, "run"));\n`,
+    );
+    const git = (...args: string[]) => spawnSync("git", args, { cwd: repo });
+    git("add", ".");
+    git("commit", "-m", "policy");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    mkdirSync(join(repo, "scripts"));
+    const committed = ["narrow", "dirty"].includes(shape) ? "a.ts" : "scripts/run.ts";
+    writeFileSync(join(repo, committed), "export const a = 1;\n");
+    git("add", ".");
+    git("commit", "-m", "change");
+    if (shape === "dirty") writeFileSync(join(repo, "scripts/later.ts"), "export {};\n");
+    const runDirectory = join(root, "run");
+    const socketPath = join(runDirectory, "ask-team.sock");
+    const bridge = await startAskTeamBridge({
+      socketPath,
+      context: { itemId: "ENG-1", runId: shape, role: "implementer", worktreePath: repo },
+      commandGuard: { hostAccess: true, worktree: repo, home: root, pawsRoot: root },
+      signal: new AbortController().signal,
+    });
+    try {
+      const installed = await installCloseoutStopHook({
+        agent: "claude",
+        runDirectory,
+        socketPath,
+        sourceEnv: {},
+      });
+      const finish = async () =>
+        JSON.parse((await runScript(installed?.scriptPath ?? "")).stdout) as unknown;
+      const call = async (tool: string, args = {}) =>
+        JSON.parse(await callTool(socketPath, tool, args)).answer as string;
+      expect(await finish()).toEqual({
+        decision: "block",
+        reason: expect.stringContaining(`Check ${id} is`),
+      });
+      const report = JSON.parse(await call("get_closeout"));
+      expect(report.pending).toEqual([id]);
+      expect(report.required[0].status).not.toBe("deferred");
+      expect(await call("run_closeout", { id })).toBe(`${id} passed.`);
+      expect(readFileSync(marker, "utf8")).toBe("run");
+    } finally {
+      await bridge.close();
+    }
+  });
+
 function temp(): string {
   const root = mkdtempSync(join(tmpdir(), "paws-closeout-hook-"));
   roots.push(root);
