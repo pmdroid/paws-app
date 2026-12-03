@@ -10,6 +10,7 @@ import {
   emptyFailedAttemptsSteps,
   insertItemContinuationSteps,
   insertIntakeItemSteps,
+  hydrateWebhookIntakeSteps,
   listDelegationItemsSteps,
   readActiveParentDelegationSteps,
   readDelegatedIntakeSteps,
@@ -111,11 +112,12 @@ export function* insertRunningQueueSteps(
     sessionKey?: string | null;
     /** Issues whose earlier item's branch and pull request the new item takes over. */
     continuations?: ReadonlyMap<string, EarlierAttempt>;
+    pendingItem?: StoredWorkItem;
   },
 ): Steps<{ delegation: StoredDelegation; items: StoredWorkItem[] }> {
-  const delegationId = ulid(input.now);
+  const delegationId = input.pendingItem?.delegationId ?? ulid(input.now);
   const items = input.ordered.map((node, position) => ({
-    id: ulid(input.now + position + 1),
+    id: input.pendingItem?.id ?? ulid(input.now + position + 1),
     delegationId,
     linearIssueId: node.linearIssueId,
     linearIdentifier: node.identifier,
@@ -129,7 +131,8 @@ export function* insertRunningQueueSteps(
   const blockedIssues = new Set(items.map((item) => item.linearIssueId));
   yield* q.transaction(function* (tx) {
     for (const item of items) {
-      yield* insertIntakeItemSteps(tx, {
+      const write = input.pendingItem ? hydrateWebhookIntakeSteps : insertIntakeItemSteps;
+      yield* write(tx, {
         id: item.id,
         delegationId: item.delegationId,
         linearIssueId: item.linearIssueId,

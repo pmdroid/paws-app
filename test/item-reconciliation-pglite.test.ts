@@ -12,6 +12,7 @@ import {
   listItemReconciliationRequestsSteps,
   listReconciliationItemsSteps,
   listReconciliationTargetsSteps,
+  missingSnapshotTargetsSteps,
   listRelationItemsSteps,
   markItemSpecificationAbsentSteps,
   readReconciliationIdentitySteps,
@@ -77,6 +78,13 @@ describeSharedPglite((store) => {
           .values({ id: "acme", linearOrganizationId: "org", name: "Acme", createdAt: 0 }),
       (q) => q.orm.insert(q.t.linearSession).values(SESSION),
     );
+  });
+
+  test("webhook intake keeps its item out of reconciliation until hydration", async () => {
+    await seed(db, (q) => item(q, "a", { taskKey: "webhook-intake:s1" }));
+    expect(await db.run(missingSnapshotTargetsSteps)).toEqual([]);
+    expect(await db.run(listReconciliationTargetsSteps)).toEqual([]);
+    expect(await db.run((q) => readReconciliationIdentitySteps(q, "a", "acme"))).toBeNull();
   });
 
   test("requests and effects list only the delegation's items", async () => {

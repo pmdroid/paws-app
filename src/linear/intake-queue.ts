@@ -1,3 +1,4 @@
+import { webhookIssue } from "./context";
 import { randomUUID } from "node:crypto";
 import { idleBackstopMs, listenForNotify, type Db } from "../db";
 import { linearCommentOf } from "./comments";
@@ -306,8 +307,15 @@ export function createLinearIntake(options: {
   followUp?: (
     event: AcceptedLinearEvent,
     tracker: TrackerAdapter | null,
+    enriched?: true,
   ) => Promise<void | boolean>;
-  beforeEvent?: (event: AcceptedLinearEvent, request?: TrackerRequestOptions) => Promise<boolean>;
+  cancelWebhookIntake?: (sessionId: string) => Promise<void>;
+  beforeAcknowledgement?: (event: AcceptedLinearEvent) => Promise<boolean>;
+  beforeEvent?: (
+    event: AcceptedLinearEvent,
+    request?: TrackerRequestOptions,
+    enrich?: true,
+  ) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
   /** The session already has an item in flight, so a failed follow-up retries quietly. */
   sessionBusy?: (sessionId: string) => Promise<boolean>;
@@ -323,7 +331,6 @@ export function createLinearIntake(options: {
   const { tracker, followUp, beforeEvent, progressReporter } = options;
   const inflight = new Map<string, Promise<void | boolean>>();
   const acknowledged = new Set<string>();
-  /** Events whose access check and first activity already ran on arrival. */
   const arrived = new Set<string>();
   let closed = false;
 
@@ -339,6 +346,8 @@ export function createLinearIntake(options: {
     const key = mode.phase === "arrive" ? `arrive:${event.dedupeKey}` : event.dedupeKey;
     const existing = inflight.get(key);
     if (existing !== undefined) return existing;
+    const early =
+      options.beforeAcknowledgement && webhookIssue(event) !== null && event.signal !== "stop";
     const checked = mode.phase === "intake" && mode.attempts === 0 && arrived.has(event.dedupeKey);
     if (mode.phase === "intake") arrived.delete(event.dedupeKey);
     const request = checked ? undefined : initialActivityRequest(event);
@@ -350,10 +359,11 @@ export function createLinearIntake(options: {
         signal.throwIfAborted();
         if (mode.phase !== "arrive" && linearCommentOf(event) !== null)
           return followUp?.(event, tracker);
-        if (!checked && beforeEvent !== undefined && !(await beforeEvent(event, request)))
+        if (!early && !checked && beforeEvent !== undefined && !(await beforeEvent(event, request)))
           return false;
         signal.throwIfAborted();
         request?.signal?.throwIfAborted();
+        if (early && !checked && !(await options.beforeAcknowledgement!(event))) return false;
         if (tracker === null) {
           if (mode.phase === "arrive") return true;
           if (event.signal === "stop") {
@@ -364,28 +374,46 @@ export function createLinearIntake(options: {
         const acknowledger = reportProgress
           ? { ...tracker, postProgress: reportProgress }
           : tracker;
-        if (mode.phase === "arrive") {
+        if (mode.phase === "arrive" || (early && !checked)) {
           await acknowledgeNewSession(acknowledger, event, undefined, request, {
             acknowledged,
             signal,
           });
-          arrived.add(event.dedupeKey);
-          return true;
+          if (mode.phase === "arrive") {
+            arrived.add(event.dedupeKey);
+            return true;
+          }
         }
-        return acknowledgeNewSession(
+        const outcome = await acknowledgeNewSession(
           acknowledger,
           event,
           (accepted) =>
-            linearCaller("intake", () => followUp?.(accepted, tracker) ?? Promise.resolve()),
+            linearCaller("intake", async () => {
+              if (
+                early &&
+                (await beforeEvent?.(
+                  event,
+                  {
+                    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+                  },
+                  true,
+                )) === false
+              )
+                return false;
+              signal.throwIfAborted();
+              return followUp?.(accepted, tracker, early ? true : undefined);
+            }),
           request,
           {
             acknowledged,
             signal,
-            acknowledgedOnArrival: checked,
+            acknowledgedOnArrival: checked || Boolean(early),
             reportFailure: mode.attempts === 0,
             sessionBusy: options.sessionBusy,
           },
         );
+        if (early && outcome === false) await options.cancelWebhookIntake?.(event.sessionId!);
+        return outcome;
       }),
     );
     const work = (mode.deadline === undefined ? task : untilAborted(mode.deadline, task)).finally(

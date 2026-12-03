@@ -50,9 +50,12 @@ const ISSUE = `query IssueOwnership($id: String!) {
 
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const RELATION = "nodes { type issue { id } relatedIssue { id } }";
-const START = `query IssueStart($id: String!, $actor: String!, $hasActor: Boolean!) {
+const START = `query IssueStart($id: String!, $actor: String!, $hasActor: Boolean!, $fromWebhook: Boolean = false, $knownDescription: Boolean = false) {
   issue(id: $id) {
-    id identifier title description url priority
+    id url priority
+    identifier @skip(if: $fromWebhook)
+    title @skip(if: $fromWebhook)
+    description @skip(if: $knownDescription)
     team { id states(first: 50, filter: { type: { eq: "started" } }) { nodes { id position } ${PAGE} } }
     project { id name content documents(first: 10, orderBy: updatedAt) { nodes { title content } } teams(first: 50) { nodes { id } } lead { id } } assignee { id } delegate { id } state { type }
     labels(first: 100) { nodes { name } }
@@ -137,10 +140,18 @@ function createUnlabelledLifecycle(
       options?.signal?.throwIfAborted();
       const data = await client.query(
         START,
-        { id: issueId, actor: actorId ?? "", hasActor: actorId !== null },
+        {
+          id: issueId,
+          actor: actorId ?? "",
+          hasActor: actorId !== null,
+          fromWebhook: !!options?.webhookIssue,
+          knownDescription: options?.webhookIssue?.description !== undefined,
+        },
         options,
       );
       options?.signal?.throwIfAborted();
+      const issueData = child(data, "issue");
+      if (issueData && options?.webhookIssue) Object.assign(issueData, options.webhookIssue);
       const issue = ownership(data, issueId);
       const actor = child(data, "user");
       if (actorId !== null && actor?.["id"] === actorId && actor["app"] === false)

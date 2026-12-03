@@ -92,9 +92,43 @@ type IntakeItem = Omit<IntakeItemRow, "state" | "version"> & {
   sessionKey: string | null;
 };
 
-export function* insertIntakeItemSteps(q: Q, item: IntakeItem): Steps<void> {
+export function* webhookIntakeItemSteps(q: Q, sessionId: string): Steps<IntakeItemRow | undefined> {
+  const { workItem } = q.t;
+  const item = yield* q.one(
+    q.orm
+      .select()
+      .from(workItem)
+      .where(eq(workItem.taskKey, `webhook-intake:${sessionId}`)),
+  );
+  return item ? { ...item, state: item.state as WorkItemState } : undefined;
+}
+
+export function* insertIntakeItemSteps(q: Q, item: IntakeItem, pending = false): Steps<void> {
   const brief = item.brief === undefined ? item.brief : JSON.parse(item.brief);
-  yield* q.exec(q.orm.insert(q.t.workItem).values({ ...item, brief, state: "queued", version: 0 }));
+  const { workItem } = q.t;
+  const insert = q.orm.insert(workItem).values({ ...item, brief, state: "queued", version: 0 });
+  if (pending) yield* q.exec(insert.onConflictDoNothing());
+  else yield* q.exec(insert);
+}
+
+export function* hydrateWebhookIntakeSteps(q: Q, item: IntakeItem): Steps<void> {
+  const { workItem } = q.t;
+  const { id, createdAt: _createdAt, brief, ...fields } = item;
+  const updated = yield* q.one(
+    q.orm
+      .update(workItem)
+      .set({ ...fields, brief: brief === undefined ? null : JSON.parse(brief) })
+      .where(
+        and(
+          eq(workItem.id, id),
+          eq(workItem.state, "queued"),
+          eq(workItem.cancelRequested, 0),
+          like(workItem.taskKey, "webhook-intake:%"),
+        ),
+      )
+      .returning({ id: workItem.id }),
+  );
+  if (!updated) throw new Error("Webhook intake was superseded");
 }
 
 export function* insertItemContinuationSteps(
@@ -294,13 +328,23 @@ export function* emptyFailedAttemptsSteps(
   return rows.map((row) => row.id);
 }
 
-export function* issueHasUnfinishedItemSteps(q: Q, linearIssueId: string): Steps<boolean> {
+export function* issueHasUnfinishedItemSteps(
+  q: Q,
+  linearIssueId: string,
+  exceptId?: string,
+): Steps<boolean> {
   const { workItem } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ id: workItem.id })
       .from(workItem)
-      .where(and(eq(workItem.linearIssueId, linearIssueId), notInArray(workItem.state, FINISHED)))
+      .where(
+        and(
+          eq(workItem.linearIssueId, linearIssueId),
+          notInArray(workItem.state, FINISHED),
+          exceptId ? ne(workItem.id, exceptId) : undefined,
+        ),
+      )
       .limit(1),
   );
   return row !== undefined;

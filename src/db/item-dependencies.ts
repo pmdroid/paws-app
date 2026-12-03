@@ -480,6 +480,7 @@ export function* missingSnapshotTargetsSteps(q: Q) {
       .where(
         and(
           sql`${picked.id} = (${first})`,
+          sql`COALESCE(${picked.taskKey}, '') NOT LIKE 'webhook-intake:%'`,
           sql.raw(delegationHasOpenWork("picked.delegation_id")),
           isNull(s.stoppedAt),
           exists(unsnapshotted),

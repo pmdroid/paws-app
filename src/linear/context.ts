@@ -1,3 +1,4 @@
+import type { AcceptedLinearEvent } from "./events";
 import { isRecord, readString } from "./read";
 
 export type LinearSessionContext = {
@@ -19,6 +20,29 @@ export function parseLinearSessionContext(payload: string): LinearSessionContext
     previousComments: Array.isArray(root["previousComments"]) ? root["previousComments"] : [],
     guidance: Array.isArray(root["guidance"]) ? root["guidance"] : [],
   };
+}
+
+export function webhookIssue(event: AcceptedLinearEvent) {
+  if (
+    event.source !== "webhook" ||
+    event.action !== "created" ||
+    !event.issueId ||
+    !event.sessionId
+  )
+    return null;
+  const { issue } = parseLinearSessionContext(event.payload);
+  if (!isRecord(issue)) return null;
+  const identifier = readString(issue, "identifier");
+  const title = readString(issue, "title");
+  return identifier && title
+    ? {
+        identifier,
+        title,
+        ...(Object.hasOwn(issue, "description")
+          ? { description: readString(issue, "description") }
+          : {}),
+      }
+    : null;
 }
 
 export function renderLinearSessionContext(context: LinearSessionContext): string {

@@ -26,6 +26,7 @@ import type { createLinearAgentIssueMethods } from "./agent-issues";
 export type TrackerRequestOptions = {
   signal?: AbortSignal;
   reconcile?: boolean;
+  webhookIssue?: { identifier: string; title: string; description?: string | null };
   isCurrent?: () => Promise<boolean>;
 };
 

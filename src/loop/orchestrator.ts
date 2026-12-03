@@ -427,6 +427,8 @@ import {
   fixRoundsSteps,
   restartsSinceHumanTurnSteps,
   getOutboxSteps,
+  insertIntakeItemSteps,
+  webhookIntakeItemSteps,
   type Db,
   CLEANUP_BLOCKED_NOTICE,
   blockConversationSteps,
@@ -620,6 +622,7 @@ import {
   linearCommentOf,
   linearSourceCommentId,
   parseLinearSessionContext,
+  webhookIssue,
   projectOverviewText,
   renderLinearSessionContext,
 } from "../linear";
@@ -812,7 +815,7 @@ import {
   linearSessionProgressSteps,
   type LinearSessionProgress,
 } from "./session-progress";
-import { renderWorkContext, withLeftForLater } from "../core";
+import { renderWorkContext, ulid, withLeftForLater } from "../core";
 import { recordLinearSessionEventSteps, sessionTaskKey } from "./linear-routing";
 import {
   createEvidenceArtifactPublisher,
@@ -923,7 +926,10 @@ export type OrchestratorOptions = {
   tracker?: TrackerAdapter | null;
   linearTaskModes?: boolean;
   linearAccess?: LinearTaskAccess;
-  authorizeLinearEvent?: (event: AcceptedLinearEvent) => Promise<IntakeDecision>;
+  authorizeLinearEvent?: (
+    event: AcceptedLinearEvent,
+    issueRead: boolean,
+  ) => Promise<IntakeDecision>;
   recheckLinearEvent?: (event: AcceptedLinearEvent) => boolean | Promise<boolean>;
   remoteFollowUp?: (itemId: string, body: string) => boolean | Promise<boolean>;
   linearComments?: LinearCommentPolicy;
@@ -1264,10 +1270,12 @@ export class Orchestrator {
 
   onLinearEvent(
     event: AcceptedLinearEvent,
-    options: { awaitAdmission?: boolean } = {},
+    options: { awaitAdmission?: boolean; enriched?: true } = {},
   ): Promise<void | boolean> {
     if (this.shuttingDown) return Promise.reject(new Error("Paws is shutting down"));
-    return this.track(this.receiveLinearEvent(event, options.awaitAdmission !== false));
+    return this.track(
+      this.receiveLinearEvent(event, options.awaitAdmission !== false, options.enriched),
+    );
   }
 
   requestExecution(): void {
@@ -1297,10 +1305,11 @@ export class Orchestrator {
   private async receiveLinearEvent(
     event: AcceptedLinearEvent,
     awaitAdmission: boolean,
+    enriched?: true,
   ): Promise<void | boolean> {
     const comment = linearCommentOf(event);
     if (comment !== null) return this.receiveLinearComment(comment);
-    const decision = await this.options.authorizeLinearEvent?.(event);
+    const decision = await this.options.authorizeLinearEvent?.(event, enriched === true);
     if (!this.admitLinearEvent(event, decision)) return false;
     if (event.signal === "stop") {
       const receiptKey = JSON.stringify(
@@ -1320,7 +1329,7 @@ export class Orchestrator {
     }
     if (event.action === "prompted" && !event.body?.trim()) return;
     if (event.action === "prompted" && (await this.commentAlreadyHandedOff(event))) return;
-    await this.taskAccess()?.assertOpenIssue(event);
+    if (!enriched) await this.taskAccess()?.assertOpenIssue(event);
     let turnEventKey = event.dedupeKey;
     if (
       event.action === "prompted" &&
@@ -1754,7 +1763,17 @@ export class Orchestrator {
     await this.flush();
   }
 
-  sessionProgressReporter(event: AcceptedLinearEvent): TrackerAdapter["postProgress"] {
+  async cancelWebhookIntake(sessionId: string): Promise<void> {
+    await this.store.transaction(function* (q) {
+      const item = yield* webhookIntakeItemSteps(q, sessionId);
+      if (item?.state === "queued") yield* applyWorkItemEventSteps(q, item.id, "cancel");
+    });
+  }
+
+  sessionProgressReporter(
+    event: AcceptedLinearEvent,
+    webhookAcknowledgement = false,
+  ): TrackerAdapter["postProgress"] {
     const sessionId = event.sessionId;
     const generation = sessionId
       ? this.store.run((q) => getLinearSessionGenerationSteps(q, sessionId))
@@ -1772,6 +1791,7 @@ export class Orchestrator {
         event.action === "created" &&
           update.kind === "thought" &&
           update.body === FIRST_ACTIVITY_BODY,
+        webhookAcknowledgement ? event : undefined,
       );
   }
 
@@ -1796,30 +1816,84 @@ export class Orchestrator {
     generation?: number,
     request?: TrackerRequestOptions,
     initialActivity = false,
+    webhook?: AcceptedLinearEvent,
   ): Promise<void> {
+    const issue = initialActivity && webhook ? webhookIssue(webhook) : null;
+    const webhookAcknowledgement = issue !== null;
     request?.signal?.throwIfAborted();
     const linearIdentifier = currentLinearCaller().item;
-    const id = await this.store.transaction((q) =>
-      enqueueOutboxOnceSteps(q, {
+    const now = this.now();
+    const id = await this.store.transaction(function* (q) {
+      if (issue && webhook) {
+        const session = yield* recordLinearSessionEventSteps(q, webhook, now);
+        if (
+          !session ||
+          session.generation !== generation ||
+          session.stoppedAt !== null ||
+          (yield* getLinearSessionAccessSteps(q, update.sessionId)) === "revoked"
+        )
+          throw new Error("Linear acknowledgement was superseded.");
+        if (!(yield* workItemForSessionSteps(q, update.sessionId))) {
+          yield* insertIntakeItemSteps(
+            q,
+            {
+              id: ulid(now),
+              delegationId: ulid(now),
+              linearIssueId: webhook.issueId!,
+              linearIdentifier: issue.identifier,
+              title: issue.title,
+              position: 0,
+              createdAt: now,
+              branchName: `paws/${issue.identifier.toLowerCase()}`,
+              taskKey: `webhook-intake:${update.sessionId}`,
+              sessionKey: update.sessionId,
+              brief: JSON.stringify({
+                epic: null,
+                issue: {
+                  ...issue,
+                  description: issue.description ?? null,
+                  source: "linear",
+                  issueId: webhook.issueId,
+                  acceptanceCriteria: null,
+                },
+              }),
+            },
+            true,
+          );
+        }
+      }
+      return yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
         op: "activity",
         orderingKey: update.sessionId,
         idempotencyKey,
         payload: {
           ...update,
+          ...(webhookAcknowledgement
+            ? {
+                webhookAcknowledgement: true,
+                session: {
+                  sessionId: update.sessionId,
+                  plan: [{ content: "Reading the issue from Linear", status: "inProgress" }],
+                },
+              }
+            : {}),
           id: update.id ?? crypto.randomUUID(),
           // Delivered later from the outbox, so it keeps the issue it counts toward.
           ...(linearIdentifier === undefined ? {} : { linearIdentifier }),
         },
         ...(initialActivity
-          ? { delivery: "critical", notBefore: this.now() + FIRST_ACTIVITY_HOLD_MS }
+          ? {
+              delivery: "critical",
+              notBefore: now + (webhookAcknowledgement ? 0 : FIRST_ACTIVITY_HOLD_MS),
+            }
           : {}),
         ...(generation === undefined ? {} : { generation }),
-        now: this.now(),
-      }),
-    );
+        now: now,
+      });
+    });
     if (request?.signal) this.activityRequests.set(id, request.signal);
-    if (initialActivity) {
+    if (initialActivity && !webhookAcknowledgement) {
       const forget = () => {
         if (this.activityRequests.get(id) === request?.signal) this.activityRequests.delete(id);
       };
@@ -1848,6 +1922,12 @@ export class Orchestrator {
     }
     try {
       await this.flush(request?.signal, update.sessionId);
+      if (
+        webhookAcknowledgement &&
+        (await this.store.run((q) => getOutboxSteps(q, id)))?.status !== "sent"
+      )
+        throw new Error("Linear acknowledgement has not been delivered.");
+
       request?.signal?.throwIfAborted();
     } finally {
       if (this.activityRequests.get(id) === request?.signal) this.activityRequests.delete(id);
@@ -2975,13 +3055,25 @@ export class Orchestrator {
             ?.humanActorId)
       )
         throw new Error("Linear workflow updates require verified human task ownership.");
-      await this.options.linearAccess.assertDelivery(sessionId, context.signal, {
-        itemId,
-        issueId,
-        stop: message.delivery === "stop",
-        fresh: message.op === "status" || message.delivery === "terminal",
-        isCurrent: context.isCurrent,
-      });
+      if (
+        message.op === "activity" &&
+        message.delivery === "critical" &&
+        readString(message.payload, "body") === FIRST_ACTIVITY_BODY &&
+        (message.payload as { webhookAcknowledgement?: boolean }).webhookAcknowledgement === true
+      ) {
+        if (
+          !(await context.isCurrent()) ||
+          !(await this.options.linearAccess.canAcknowledge(sessionId))
+        )
+          throw new Error("Linear delivery access was stopped or superseded.");
+      } else
+        await this.options.linearAccess.assertDelivery(sessionId, context.signal, {
+          itemId,
+          issueId,
+          stop: message.delivery === "stop",
+          fresh: message.op === "status" || message.delivery === "terminal",
+          isCurrent: context.isCurrent,
+        });
     }
     const files = this.options.files;
     const storage = this.evidenceStorage();

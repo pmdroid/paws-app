@@ -189,7 +189,7 @@ export type {
 } from "./project-scope";
 export type { LinearSessionTarget, StartedLinearSession } from "./start-session";
 
-export { parseLinearSessionContext, renderLinearSessionContext } from "./context";
+export { webhookIssue, parseLinearSessionContext, renderLinearSessionContext } from "./context";
 export type { LinearSessionContext } from "./context";
 
 export type {

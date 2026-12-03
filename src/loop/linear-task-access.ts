@@ -24,6 +24,7 @@ import {
   LinearIssueClosedError,
   LinearRateLimitError,
   parseLinearSessionInstallation,
+  webhookIssue,
   type AcceptedLinearEvent,
   type LinearAccessReads,
   type LinearIssueLifecycle,
@@ -101,11 +102,11 @@ export class LinearTaskAccess {
     return this.store.run((q) => getLinearSessionGenerationSteps(q, sessionId));
   }
 
-  private teamStatus(input: LinearSessionInstallation & { teamId: string }) {
+  private teamStatus(input: Parameters<typeof getLinearTeamAccessSteps>[1]) {
     return this.store.run((q) => getLinearTeamAccessSteps(q, input));
   }
 
-  async assertOpenIssue(event: AcceptedLinearEvent): Promise<void> {
+  async assertOpenIssue(event: AcceptedLinearEvent, fresh = false) {
     if (
       this.options.lifecycle === null ||
       event.issueId === null ||
@@ -116,13 +117,23 @@ export class LinearTaskAccess {
     const signal = AbortSignal.timeout(10_000);
     const issue =
       event.action === "created"
-        ? await this.inspect(event.issueId, { signal }, false, linearSessionCreatorId(event))
+        ? await this.inspect(
+            event.issueId,
+            { signal, webhookIssue: fresh ? (webhookIssue(event) ?? undefined) : undefined },
+            fresh,
+            linearSessionCreatorId(event),
+          )
         : await this.inspect(event.issueId, { signal });
     if (["completed", "canceled", "duplicate"].includes(issue.stateType))
       throw new LinearIssueClosedError(issue.identifier ?? "This issue");
+    return issue;
   }
 
-  async accept(event: AcceptedLinearEvent, options?: TrackerRequestOptions): Promise<boolean> {
+  async accept(
+    event: AcceptedLinearEvent,
+    options?: TrackerRequestOptions,
+    phase?: "acknowledge" | "enrich",
+  ): Promise<boolean> {
     const { sessionId } = event;
     if (sessionId === null || !["created", "prompted"].includes(event.action)) return false;
     const generation = await this.sessionGeneration(sessionId);
@@ -141,6 +152,12 @@ export class LinearTaskAccess {
         recordLinearInstallationSteps(q, { ...installation, observedAtMs: event.updatedAtMs }),
       );
     }
+    if (phase === "acknowledge")
+      return (
+        installation !== null &&
+        (await this.sessionGeneration(sessionId)) === generation &&
+        (await this.canAcknowledge(sessionId))
+      );
     if (event.signal === "stop")
       return (
         (await this.store.run((q) => getLinearSessionInstallationSteps(q, sessionId))) !== null &&
@@ -163,7 +180,7 @@ export class LinearTaskAccess {
       return false;
     if (access.issueId !== event.issueId)
       throw new Error("Linear session issue ownership changed.");
-    if (installation?.teamId) this.teams.add(access.teamId);
+    if (installation?.teamId && phase !== "enrich") this.teams.add(access.teamId);
     if (!(await this.teamAccess(access, generation, request))) return false;
     return this.allowed(sessionId);
   }
@@ -272,6 +289,21 @@ export class LinearTaskAccess {
   ): Promise<void> {
     await outlastRateLimits(signal, () =>
       this.check(item, signal, false, options.allowTerminalIssue ?? false, options.fresh ?? false),
+    );
+  }
+
+  async canAcknowledge(sessionId: string): Promise<boolean> {
+    const installation = await this.store.run((q) =>
+      getLinearSessionInstallationSteps(q, sessionId),
+    );
+    return (
+      installation !== null &&
+      installation.oauthClientId === (await this.clientId()) &&
+      (this.options.appUserId === null || installation.appUserId === this.options.appUserId) &&
+      (await this.sessionAccess(sessionId)) !== "revoked" &&
+      (await this.session(sessionId))?.stoppedAt == null &&
+      (!installation.teamId ||
+        (await this.teamStatus({ ...installation, teamId: installation.teamId })) !== "removed")
     );
   }
 

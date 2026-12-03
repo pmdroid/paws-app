@@ -171,6 +171,8 @@ import {
   enabledRunnerIdsSteps,
   listWorkspaceIds,
   missingSnapshotTargetsSteps,
+  webhookIntakeItemSteps,
+  keepTaskLinearReadSteps,
   applyLinearIssueProjectSteps,
   applyLinearUserChangeSteps,
   commandInstance,
@@ -292,6 +294,9 @@ import {
   agentIssueId,
   checkAgentIssueWrite,
   type AcceptedLinearEvent,
+  type TrackerAdapter,
+  webhookIssue,
+  LinearIntakeRefusedError,
   type IntakeDecision,
   POLL_DUE_CURSOR,
   POLL_INTERVAL_FAILING_MS,
@@ -500,11 +505,11 @@ import {
 } from "./runner-backend";
 
 const ACCEPTED: IntakeDecision = { outcome: "accepted" };
-const NOT_DELEGATED: IntakeDecision = {
+const NOT_DELEGATED = {
   outcome: "refused",
   reason: "The issue is no longer delegated to Paws.",
   quiet: true,
-};
+} satisfies IntakeDecision;
 const MEMBERS_ONLY: IntakeDecision = {
   outcome: "refused",
   reason: "Only active members of the Paws workspace can work with Paws.",
@@ -894,9 +899,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const webhooks = runtime.webhooks;
   const inbox = createInboxStore(store);
 
-  const followUp = async (event: AcceptedLinearEvent): Promise<void | boolean> => {
+  const followUp = async (
+    event: AcceptedLinearEvent,
+    _tracker?: TrackerAdapter | null,
+    enriched?: true,
+  ): Promise<void | boolean> => {
     if (orchestrator === null) throw new Error("loop is not attached");
-    const accepted = await orchestrator.onLinearEvent(event, { awaitAdmission: false });
+    const accepted = await orchestrator.onLinearEvent(event, {
+      awaitAdmission: false,
+      enriched,
+    });
     const known = event.sessionId ? orchestrator.takeIntakeReads(event.sessionId) : undefined;
     if (accepted !== false && reconciler && event.sessionId) {
       const sessionId = event.sessionId;
@@ -976,7 +988,55 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     client: linearClient,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
-    beforeEvent: async (event, request) => {
+    cancelWebhookIntake: async (sessionId) => orchestrator?.cancelWebhookIntake(sessionId),
+    beforeAcknowledgement: async (event) =>
+      !linearReconnect &&
+      !(await linearRevoked()) &&
+      (await linearTaskAccess?.accept(event, undefined, "acknowledge")) === true,
+    beforeEvent: async (event, request, enrich) => {
+      if (enrich && event.sessionId && event.issueId && linearTaskAccess) {
+        const [access, issue, hints] = await Promise.allSettled([
+          linearTaskAccess.accept(event, request, "enrich"),
+          linearTaskAccess.assertOpenIssue(event, true),
+          store
+            .run((q) => listRepositoryCandidatesSteps(q, event.sessionId, repositories))
+            .then((candidates) =>
+              candidates.length > 1
+                ? linearCaller("repository-hints", () =>
+                    linear?.tracker?.issueRepositoryHints?.(event.issueId!, {
+                      ...request,
+                      webhookIssue: webhookIssue(event) ?? undefined,
+                    }),
+                  )
+                : undefined,
+            ),
+        ]);
+        if (access.status === "rejected") throw access.reason;
+        if (!access.value) return false;
+        if (issue.status === "rejected") throw issue.reason;
+        if (
+          issue.value &&
+          runtime.linearViewerId &&
+          issue.value.delegateId !== runtime.linearViewerId
+        )
+          throw new LinearIntakeRefusedError(NOT_DELEGATED.reason, { quiet: true });
+        if (hints.status === "rejected")
+          journalCaught(hints.reason, "index.intake.repositoryHints", null);
+        else if (hints.value)
+          await store.transaction(function* (q) {
+            const item = yield* webhookIntakeItemSteps(q, event.sessionId!);
+            if (item?.state === "queued")
+              yield* keepTaskLinearReadSteps(
+                q,
+                item.id,
+                "repository_hints",
+                hints.value,
+                Date.now(),
+              );
+          });
+        return true;
+      }
+
       const membershipChange = members?.invalidate(event);
       if (membershipChange) await memberSync?.enqueue(membershipChange);
       const userChange = parseLinearUserChange(event);
@@ -1102,7 +1162,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     followUp,
     progressReporter: (event) => {
       if (orchestrator === null) throw new Error("loop is not attached");
-      return orchestrator.sessionProgressReporter(event);
+      return orchestrator.sessionProgressReporter(event, webhookIssue(event) !== null);
     },
     submitCommand: submitAsync,
   });
@@ -2388,8 +2448,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               adoptLinearParent: parents.adoptParentSteps,
             }
           : {}),
-        authorizeLinearEvent: async (event) => {
+        authorizeLinearEvent: async (event, issueRead) => {
           if (
+            !issueRead &&
             event.action === "created" &&
             event.issueId &&
             linear?.issueDelegation &&
