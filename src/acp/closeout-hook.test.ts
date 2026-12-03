@@ -620,6 +620,67 @@ test("a run still loading its policy keeps the session unsettled", async () => {
   expect(await run).toBe("test passed.");
 });
 
+test("the sixth consecutive stop refusal hands pending checks to turn-end Closeout", async () => {
+  const root = temp();
+  const repo = join(root, "repo");
+  initRepo(repo);
+  writeTestPolicy(repo);
+  const policyPath = join(repo, ".agents", "closeout.yaml");
+  const policy = readFileSync(policyPath, "utf8");
+  writeFileSync(
+    policyPath,
+    policy + policy.slice(policy.indexOf("  - id:")).replace("id: test", "id: other"),
+  );
+  spawnSync("git", ["add", "."], { cwd: repo });
+  spawnSync("git", ["commit", "-m", "policy"], { cwd: repo });
+  const socketPath = join(root, "run", "ask-team.sock");
+  const bridge = await startAskTeamBridge({
+    socketPath,
+    closeoutChecks: "policy",
+    context: { itemId: "ENG-1", runId: "stop-loop", role: "implementer", worktreePath: repo },
+    commandGuard: { hostAccess: true, worktree: repo, home: root, pawsRoot: root },
+    signal: new AbortController().signal,
+  });
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  const call = async (tool: string, args = {}) =>
+    JSON.parse(await callTool(socketPath, tool, args)).answer as string;
+  const finish = async () => JSON.parse(await call("closeout_finish"));
+  const refuseFive = async (check: string) => {
+    for (let attempt = 0; attempt < 5; attempt++)
+      expect(await finish()).toMatchObject({
+        decision: "block",
+        reason: expect.stringContaining(check),
+      });
+  };
+  try {
+    spawnSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
+    expect(await finish()).toEqual({});
+    writeFileSync(join(repo, "src.txt"), "change\n");
+    await refuseFive("test");
+    expect(await call("run_closeout", { id: "test" })).toBe("test passed.");
+    await refuseFive("other");
+    bridge.resetFinishRefusals();
+    await refuseFive("other");
+    expect(await finish()).toEqual({});
+    expect(lines.filter((line) => line.includes("stop hook loop ended"))).toEqual([
+      "item ENG-1 stop hook loop ended after 5 refusals (pending checks: other)",
+    ]);
+    const report = JSON.parse((await bridge.closeoutReport()) ?? "") as {
+      pending: string[];
+      required: { id: string }[];
+    };
+    expect(report.pending).toEqual([]);
+    expect(report.required.find(({ id }) => id === "other")).toMatchObject({
+      status: "passed",
+      result: { exitCode: 0 },
+    });
+  } finally {
+    restore();
+    await bridge.close();
+  }
+});
+
 test("the turn-end report waits for a check the agent stopped waiting for", async () => {
   const root = temp();
   const repo = join(root, "repo");

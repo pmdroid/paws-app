@@ -360,6 +360,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     .onNotification(methods.client.session.update, (ctx) => {
       if (loading) return;
       const update = ctx.params.update;
+      if (update.sessionUpdate === "tool_call") bridge?.resetFinishRefusals();
       if (update.sessionUpdate === "config_option_update") {
         const model = sessionModel({ configOptions: update.configOptions }).model;
         if (

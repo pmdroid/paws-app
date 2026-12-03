@@ -162,6 +162,7 @@ export interface AskTeamHook {
 
 export interface AskTeamBridge {
   mcpServer: McpServerStdio;
+  resetFinishRefusals(): void;
   closeoutReport(): Promise<string | undefined>;
   close(): Promise<void>;
 }
@@ -186,7 +187,10 @@ type BridgeFinish = {
   nudged: boolean;
   draft?: PullRequestDraft;
   unavailable?: { head: string; count: number };
+  refusals?: number;
 };
+
+const MAX_FINISH_REFUSALS = 5;
 
 type RunningCheck = { status: "running"; check: string; started_at: string };
 
@@ -401,6 +405,9 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
           : []),
       ],
     },
+    resetFinishRefusals() {
+      delete finish.refusals;
+    },
     /** The report that closes the turn. It reuses rule results `get_closeout` already has. */
     async closeoutReport() {
       if (!closeout) return undefined;
@@ -475,6 +482,7 @@ async function handleConnection(
     };
     id = parsed.id ?? 0;
     options.signal.throwIfAborted();
+    if (parsed.tool !== "closeout_finish") delete finish.refusals;
     if (parsed.tool === "get_closeout" || parsed.tool === "run_closeout") {
       options.onHookStart?.();
       let answer: string;
@@ -511,13 +519,15 @@ async function handleConnection(
             ? await finishAnswer(options.closeout, options.context, options.signal, finish)
             : CLOSEOUT_FINISH_UNAVAILABLE;
         const needsDraft = options.pullRequest && !finish.pullRequestOpened && !finish.nudged;
-        if (answer === CLOSEOUT_FINISH_ALLOW && !finish.unavailable && needsDraft) {
+        const endedLoop = (finish.refusals ?? 0) > MAX_FINISH_REFUSALS;
+        if (answer === CLOSEOUT_FINISH_ALLOW && !finish.unavailable && !endedLoop && needsDraft) {
           finish.nudged = true;
           answer = OPEN_PULL_REQUEST_FIRST;
         }
         if (!socket.destroyed) socket.end(`${JSON.stringify({ id, answer })}\n`);
       } catch (caughtError4) {
         delete finish.unavailable;
+        delete finish.refusals;
         journalCaught(caughtError4, "ask-team.handleConnection.closeoutFinishLine", null);
         if (!socket.destroyed) {
           socket.end(`${JSON.stringify({ id, answer: CLOSEOUT_FINISH_UNAVAILABLE })}\n`);
@@ -811,14 +821,28 @@ export async function finishAnswer(
   closeout: CloseoutSession,
   { itemId, worktreePath }: { itemId: string; worktreePath?: string },
   signal: AbortSignal,
-  state: Pick<BridgeFinish, "unavailable">,
+  state: Pick<BridgeFinish, "unavailable" | "refusals">,
 ): Promise<string> {
   const report = await finishReport(closeout, itemId);
   const answer = report === undefined ? CLOSEOUT_FINISH_UNAVAILABLE : closeoutFinishLine(report);
-  if (answer !== CLOSEOUT_FINISH_UNAVAILABLE) {
+  if (report !== undefined && answer !== CLOSEOUT_FINISH_UNAVAILABLE) {
     delete state.unavailable;
+    const { pending } = JSON.parse(report) as { pending: string[] };
+    if (answer === CLOSEOUT_FINISH_ALLOW || pending.length === 0) {
+      delete state.refusals;
+    } else {
+      const refusals = (state.refusals ?? 0) + 1;
+      state.refusals = refusals;
+      if (refusals === MAX_FINISH_REFUSALS + 1) {
+        journal(
+          `item ${itemId} stop hook loop ended after ${MAX_FINISH_REFUSALS} refusals (pending checks: ${pending.join(", ")})`,
+        );
+      }
+      if (refusals > MAX_FINISH_REFUSALS) return CLOSEOUT_FINISH_ALLOW;
+    }
     return answer;
   }
+  delete state.refusals;
   if (!worktreePath) return CLOSEOUT_FINISH_UNAVAILABLE;
   const head = (await git(["rev-parse", "--verify", "HEAD"], { cwd: worktreePath, signal })).trim();
   const count = state.unavailable?.head === head ? state.unavailable.count + 1 : 1;
