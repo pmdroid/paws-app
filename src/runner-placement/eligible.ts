@@ -1,3 +1,4 @@
+import { admissionReads } from "./admission-reads";
 import { bindingReadinessSteps } from "./account-health";
 import { isWorkspaceAdmin } from "../workspace";
 import {
@@ -38,6 +39,21 @@ import type {
 
 /** A runner that has not sent a heartbeat for this long is offline. */
 export const RUNNER_ONLINE_MS = 60_000;
+
+const readAdmissionEligibility = admissionReads<EligibleRunner[]>();
+
+export function* admissionEligibleRunnersSteps(
+  q: Q,
+  input: EligibleRunnersInput & { now: number },
+) {
+  const { workspaceId, teamId, ownerUserId, agent, purpose, now } = input;
+  const runners = yield* readAdmissionEligibility(
+    q,
+    [workspaceId, teamId, ownerUserId, agent, purpose, now],
+    () => eligibleRunnersSteps(q, { ...input, includeRevoked: true }),
+  );
+  return input.includeRevoked ? runners : runners.filter((runner) => runner.reason !== "revoked");
+}
 
 export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<EligibleRunner[]> {
   const at = input.now ?? Date.now();
@@ -182,15 +198,19 @@ export function* itemOwnerScopeSteps(q: Q, itemId: string) {
 
 type ItemRunnerInput = { itemId: string; agent: string; now?: number };
 
-function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
+function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput, admission = false) {
   const scope = yield* itemOwnerScopeSteps(q, input.itemId);
   if (!scope) return null;
-  const runners = yield* eligibleRunnersSteps(q, {
+  const request = {
     ...scope,
     agent: input.agent,
     purpose: "work",
-    ...(input.now === undefined ? {} : { now: input.now }),
-  });
+    now: input.now ?? Date.now(),
+  } as const;
+  const runners = yield* (admission ? admissionEligibleRunnersSteps : eligibleRunnersSteps)(
+    q,
+    request,
+  );
   return { scope, runners };
 }
 
@@ -200,7 +220,7 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
  * workspace, team or owner yet, so the caller keeps its usual behavior.
  */
 export function* itemOwnerHasEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
-  const found = yield* itemWorkRunnersSteps(q, input);
+  const found = yield* itemWorkRunnersSteps(q, input, true);
   return found === null ? null : found.runners.some((runner) => runner.eligible);
 }
 
