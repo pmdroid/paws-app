@@ -14,6 +14,7 @@ import {
   pruneRunnerQuestionAnswersSteps,
   pruneSentOutboxSteps,
   pruneStaleOutboxSteps,
+  pruneWorkspaceAccessAuditSteps,
   pruneSupersededRunnerResultsSteps,
   removeCloseoutOutputs,
   type Db,
@@ -37,6 +38,7 @@ export const LOOP_QUEUE_RETENTION_MS = {
   inbox_event: 14 * DAY,
   linear_access_event: 30 * DAY,
   agent_model_probe: 7 * DAY,
+  workspace_access_audit: 90 * DAY,
 } as const;
 
 type LoopQueue = keyof typeof LOOP_QUEUE_RETENTION_MS;
@@ -51,6 +53,7 @@ const LOOP_QUEUE_PRUNES: Record<LoopQueue, PruneSteps> = {
   inbox_event: pruneHandledInboxEventsSteps,
   linear_access_event: pruneLinearAccessEventsSteps,
   agent_model_probe: pruneFinishedAgentModelProbesSteps,
+  workspace_access_audit: pruneWorkspaceAccessAuditSteps,
 };
 
 export const RUNNER_TABLE_RETENTION_MS = {

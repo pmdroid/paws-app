@@ -198,20 +198,25 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
       await store.transaction(function* (q) {
         yield* currentSteps(q, input.runId, input.generation);
         const question = yield* storedRunnerEventSteps(q, input, input.sequence);
-        if (!question || !QUESTION_TYPES.includes((yield* work.openEventSteps(q, question)).type))
+        const event = question && (yield* work.openEventSteps(q, question));
+        if (!event || !QUESTION_TYPES.includes(event.type))
           throw new Error("Runner question is unavailable.");
         const existing = yield* storedRunnerAnswerSteps(q, input, input.sequence);
         if (existing !== null) {
           if (existing !== answer) throw new Error("Runner answer is immutable.");
           return;
         }
-        yield* insertRunnerQuestionAnswerSteps(q, {
-          runId: input.runId,
-          generation: input.generation,
-          sequence: input.sequence,
-          answer,
-          createdAt: now(),
-        });
+        yield* insertRunnerQuestionAnswerSteps(
+          q,
+          {
+            runId: input.runId,
+            generation: input.generation,
+            sequence: input.sequence,
+            answer,
+            createdAt: now(),
+          },
+          event.type === "closeout_policy",
+        );
       });
     },
     async answers(input: {

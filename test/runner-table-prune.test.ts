@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { join } from "node:path";
+import { rows as sqlRows } from "./pglite";
 import {
+  PG_MIGRATIONS_FOLDER,
+  insertRunnerQuestionAnswerSteps,
+  storedRunnerAnswerSteps,
+  runnerQuestionAnswersAfterSteps,
   lastRunCommandAccountSteps,
   lastRunResultSteps,
   runnerResultPayloadSteps,
@@ -35,6 +41,22 @@ function keys<T, K extends string | number>(
   key: (row: T) => K,
 ) {
   return db.run((q) => q.all(read(q))).then((rows) => rows.map(key).sort());
+}
+
+function transcript(db: Db, runId: string, generation: number, verified = true) {
+  return seed(db, (q) =>
+    q.orm.insert(q.t.runnerTranscript).values({
+      runId,
+      generation,
+      commandId: `${runId}-${generation}`,
+      workspaceId: "workspace",
+      executionId: "execution",
+      sizeBytes: 1,
+      sealedSize: 1,
+      sha256: "a".repeat(64),
+      uri: verified ? "paws-run-file:transcript/stored" : null,
+    }),
+  );
 }
 
 function fixtures(db: Db) {
@@ -117,7 +139,10 @@ describePglite((open) => {
     await run("old", 2);
     await run("recent", 0.5);
     await run("live", null);
-    for (const runId of ["old", "recent", "live"])
+    await run("unverified", 2);
+    await transcript(db, "unverified", 1, false);
+    for (const runId of ["old", "recent", "live"]) await transcript(db, runId, 1);
+    for (const runId of ["old", "recent", "live", "unverified"])
       await seed(
         db,
         (q) =>
@@ -175,12 +200,12 @@ describePglite((open) => {
     expect(await pruneRunnerTables({ store: db, now: NOW })).toEqual({
       ...NOTHING,
       runner_question_answer: 1,
-      runner_follow_up: 2,
+      runner_follow_up: 4,
     });
     expect(await left()).toEqual({
-      answers: ["live", "recent"],
+      answers: ["live", "recent", "unverified"],
       followUps: ["live", "live", "recent", "recent"],
-      events: ["live:1", "live:2", "old:2", "recent:1", "recent:2"],
+      events: ["live:1", "live:2", "old:2", "recent:1", "recent:2", "unverified:1", "unverified:2"],
     });
     expect(await pruneRunnerTables({ store: db, now: NOW })).toEqual(NOTHING);
     await close();
@@ -191,6 +216,7 @@ describePglite((open) => {
     await withoutForeignKeys(db);
     const { run } = fixtures(db);
     await run("answered", 8);
+    await transcript(db, "answered", 2);
     await seed(
       db,
       (q) =>
@@ -214,9 +240,118 @@ describePglite((open) => {
         }),
     );
 
-    await pruneRunnerTables({ store: db, now: NOW });
+    expect(await pruneRunnerTables({ store: db, now: NOW })).toEqual(NOTHING);
+    expect(await pruneRunnerEvents({ store: db, now: NOW })).toEqual({ deleted: 0 });
+    await transcript(db, "answered", 1);
+    expect(await pruneRunnerTables({ store: db, now: NOW })).toEqual({
+      ...NOTHING,
+      runner_question_answer: 1,
+    });
     expect(await pruneRunnerEvents({ store: db, now: NOW })).toEqual({ deleted: 1 });
     await close();
+  });
+
+  test("identical policy responses share storage and both answer reads return the original bytes", async () => {
+    const { db, close } = await open();
+    try {
+      await withoutForeignKeys(db);
+      const answer = JSON.stringify({ hash: "same-policy", offset: 0, data: "policy chunk" });
+      const next = JSON.stringify({ hash: "same-policy", offset: 12, data: "next chunk" });
+      const key = { runId: "one", generation: 1 };
+      for (const [runId, sequence, body, policy] of [
+        ["one", 1, answer, true],
+        ["two", 1, answer, true],
+        ["one", 2, next, true],
+        ["one", 3, answer, false],
+      ] as const)
+        await db.transaction((q) =>
+          insertRunnerQuestionAnswerSteps(
+            q,
+            { runId, generation: 1, sequence, answer: body, createdAt: 0 },
+            policy,
+          ),
+        );
+
+      expect(await db.run((q) => storedRunnerAnswerSteps(q, key, 1))).toBe(answer);
+      expect(await db.run((q) => runnerQuestionAnswersAfterSteps(q, key, 0))).toEqual([
+        { sequence: 1, answer },
+        { sequence: 2, answer: next },
+        { sequence: 3, answer },
+      ]);
+      expect(
+        await keys(
+          db,
+          (q) => q.orm.select().from(q.t.runnerPolicyAnswer),
+          (row) => row.answer,
+        ),
+      ).toEqual([answer, next].sort());
+      const rows = await db.run((q) => q.all(q.orm.select().from(q.t.runnerQuestionAnswer)));
+      expect(
+        rows.find((row) => row.runId === "one" && row.sequence === 1)?.policyAnswerDigest,
+      ).toBe(rows.find((row) => row.runId === "two")?.policyAnswerDigest);
+      expect(rows.filter((row) => row.answer !== null).map((row) => row.sequence)).toEqual([3]);
+    } finally {
+      await close();
+    }
+  });
+
+  test("the policy backfill deduplicates typed and legacy responses and preserves other answers", async () => {
+    const { db, close } = await open();
+    try {
+      await withoutForeignKeys(db);
+      const key = { runId: "old-policy", generation: 1 };
+      const answer = '{"data":"pölicy"}';
+      await seed(
+        db,
+        (q) =>
+          q.orm.insert(q.t.runnerEvent).values([
+            { ...key, sequence: 1, type: "closeout_policy", payload: json(db, {}), receivedAt: 0 },
+            {
+              ...key,
+              sequence: 2,
+              type: null,
+              payload: json(db, { type: "closeout_policy" }),
+              receivedAt: 0,
+            },
+            { ...key, sequence: 3, type: "question", payload: json(db, {}), receivedAt: 0 },
+          ]),
+        (q) =>
+          q.orm
+            .insert(q.t.runnerQuestionAnswer)
+            .values([1, 2, 3].map((sequence) => ({ ...key, sequence, answer, createdAt: 0 }))),
+      );
+      const migration = await Bun.file(
+        join(PG_MIGRATIONS_FOLDER, "0096_backfill_runner_policy_answers.sql"),
+      ).text();
+      for (const statement of migration.split("--> statement-breakpoint"))
+        await sqlRows(db, sql.raw(statement));
+      await db.transaction((q) =>
+        insertRunnerQuestionAnswerSteps(q, { ...key, sequence: 4, answer, createdAt: 0 }, true),
+      );
+
+      expect(await db.run((q) => runnerQuestionAnswersAfterSteps(q, key, 0))).toEqual(
+        [1, 2, 3, 4].map((sequence) => ({ sequence, answer })),
+      );
+      expect(
+        await keys(
+          db,
+          (q) => q.orm.select().from(q.t.runnerPolicyAnswer),
+          (row) => row.answer,
+        ),
+      ).toEqual([answer]);
+      const inline = await keys(
+        db,
+        (q) =>
+          q.orm
+            .select()
+            .from(q.t.runnerQuestionAnswer)
+            .where(eq(q.t.runnerQuestionAnswer.answer, answer)),
+        (row) => row.sequence,
+      );
+      expect(inline).toEqual([3]);
+    } finally {
+      await close();
+    }
   });
 
   test("the prune deletes superseded results a week old and keeps the latest per command kind", async () => {

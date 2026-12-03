@@ -15,7 +15,12 @@ async function setup() {
     id: string,
     endedDaysAgo: number,
     events: number,
-    options: { status?: string; workEnded?: boolean; types?: string[] } = {},
+    options: {
+      status?: string;
+      workEnded?: boolean;
+      types?: string[];
+      verifiedTranscript?: boolean;
+    } = {},
   ) =>
     seed(
       db,
@@ -39,6 +44,18 @@ async function setup() {
           commandId: `command-${id}`,
           leaseUntil: 0,
           endedAt: options.workEnded === false ? null : 0,
+        }),
+      (q) =>
+        q.orm.insert(q.t.runnerTranscript).values({
+          runId: id,
+          generation: 1,
+          commandId: `command-${id}`,
+          workspaceId: "workspace",
+          executionId: "execution",
+          sizeBytes: 1,
+          sealedSize: 1,
+          sha256: "a".repeat(64),
+          uri: options.verifiedTranscript === false ? null : "paws-run-file:transcript/stored",
         }),
       ...Array.from(
         { length: Math.ceil(events / 1000) },
@@ -115,6 +132,7 @@ test("the prune deletes events of runs that ended over a week ago and keeps the 
   await run("finished", 30, 2);
   await item("done", "merged", "finished");
   await run("open-work", 30, 2, { workEnded: false });
+  await run("unverified", 30, 2, { verifiedTranscript: false });
   await run("asked", 30, 3);
   await ask("asked");
   await run("answered", 30, 3);
@@ -135,7 +153,8 @@ test("the prune deletes events of runs that ended over a week ago and keeps the 
   expect(await count("open-work")).toBe(2);
   expect(await count("asked")).toBe(3);
   expect(await count("answered")).toBe(1);
-  expect(await runs()).toBe(9);
+  expect(await count("unverified")).toBe(2);
+  expect(await runs()).toBe(10);
 
   expect(await pruneRunnerEvents({ store: db, now: NOW })).toEqual({ deleted: 0 });
   await close();
