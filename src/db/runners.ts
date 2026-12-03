@@ -1485,27 +1485,27 @@ type AvailableRunnerIdentity = {
 export function* availableRunnerIdentitySteps(
   q: Q,
   runnerId: string,
-  lock = false,
 ): Steps<AvailableRunnerIdentity | null> {
   const { runner: r, workspaceMember: m } = q.t;
-  const query = q.orm
-    .select({
-      workspaceId: r.workspaceId,
-      userId: r.ownerUserId,
-      fence: r.fence,
-      status: r.status,
-    })
-    .from(r)
-    .innerJoin(m, and(eq(m.workspaceId, r.workspaceId), eq(m.userId, r.ownerUserId)))
-    .where(
-      and(
-        eq(r.id, runnerId),
-        isNull(r.revokedAt),
-        ne(r.status, "revoked"),
-        workspaceMemberUsableWhere(m),
+  const row = yield* q.one(
+    q.orm
+      .select({
+        workspaceId: r.workspaceId,
+        userId: r.ownerUserId,
+        fence: r.fence,
+        status: r.status,
+      })
+      .from(r)
+      .innerJoin(m, and(eq(m.workspaceId, r.workspaceId), eq(m.userId, r.ownerUserId)))
+      .where(
+        and(
+          eq(r.id, runnerId),
+          isNull(r.revokedAt),
+          ne(r.status, "revoked"),
+          workspaceMemberUsableWhere(m),
+        ),
       ),
-    );
-  const row = yield* q.one(lock ? query.for("update", { of: r }) : query);
+  );
   return row ?? null;
 }
 

@@ -1525,10 +1525,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
           })
         : yield* enqueueJobOnceSteps(q, {
             queue: JOB_KIND.resume,
-            jobKey:
-              current.state === "queued"
-                ? `resume:${item.id}:${current.version}:${current.currentRunId}`
-                : `resume:${item.id}:${current.version}`,
+            jobKey: `resume:${item.id}:${current.version}`,
             runAt: input.now + input.delayMs,
             payload: {
               itemId: item.id,

@@ -116,7 +116,6 @@ export function* listSchedulerAdmissionsSteps(q: Q) {
         status: job.status,
         lockedUntil: job.lockedUntil,
         runnerId: jsonField(job.payload, "admissionRunnerId"),
-        capacityWait: jsonField(job.payload, "capacityWait"),
       })
       .from(schedulerAdmission)
       .innerJoin(job, eq(job.id, schedulerAdmission.jobId)),

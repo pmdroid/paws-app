@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import { setJournalSink } from "../src/core";
 import { insertRun, listItemHolds, recordRunnerHostStatus } from "../src/db";
 import { runRunnerSteps } from "../src/runner-placement";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { recordPlacementRace } from "../src/scheduler";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -45,10 +44,7 @@ test("pinned items dispatch after an upgrade and a race loop yields one pass", a
     await recordRunnerHostStatus(
       db,
       runnerId,
-      {
-        runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
-        upgradingTo: "99.0.0",
-      },
+      { runnerVersion: "98.0.0", upgradingTo: "99.0.0" },
       NOW,
     );
     expect(await pass()).toEqual([]);
