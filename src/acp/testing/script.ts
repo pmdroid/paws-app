@@ -116,6 +116,8 @@ export interface FakeResult {
     ghConfig?: { directory: string; directoryMode: number; hostsMode?: number; hosts?: string };
     sshAuthSock: boolean;
     aws: boolean;
+    openRouterApiKey?: string;
+    openCodeConfig?: string;
   };
   mcpServers: Array<{
     name?: string;
