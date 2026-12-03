@@ -108,6 +108,8 @@ import {
   githubMirrorsOn,
   useActiveGitHubMirrors,
   loadSettings,
+  linearSessionDetail,
+  readSettingSections,
   MEMBER_VM_PROVIDERS,
   memberVmKeyReadable,
   memberVmProvider,
@@ -2212,6 +2214,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         jobs: created.jobs,
         outbox: created.outbox,
         pawsRoot: paths.home,
+        linearSessionDetail: () =>
+          linearSessionDetail(readSettingSections(paths.home)["linear_session"]),
         tracker,
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),

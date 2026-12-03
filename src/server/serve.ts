@@ -110,6 +110,8 @@ import {
   VM_PROVIDERS_SETTINGS_PATH,
   handleTimeLimitSettingsRequest,
   handleSplitSettingsRequest,
+  handleLinearSessionSettingsRequest,
+  LINEAR_SESSION_SETTINGS_PATH,
   handleGitHubAccessSettingsRequest,
   GITHUB_ACCESS_SETTINGS_PATH,
   handleCloseoutSummaryRequest,
@@ -657,7 +659,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               path === REPOSITORY_VM_SETTINGS_PATH ||
               path === SPLIT_SETTINGS_PATH) &&
             request.method === "GET"
-          )) ||
+          ) &&
+          path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
       const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
       if (
@@ -1232,6 +1235,26 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       store,
       workspaceId: principal?.workspaceId ?? null,
+      ...(principal === undefined ? {} : { role: principal.role }),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    }))!;
+  }
+  if (path === LINEAR_SESSION_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
+    const store = secrets.store;
+    return (await handleLinearSessionSettingsRequest(request, {
+      home: secrets.agentSettings.home,
+      csrfToken,
+      store,
+      workspaceId: principal?.workspaceId ?? null,
+      userId: principal?.userId ?? null,
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
