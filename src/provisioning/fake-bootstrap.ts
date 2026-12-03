@@ -12,6 +12,7 @@ import {
 export type FakeBootstrapCall =
   | { step: "startInstall"; vm: string }
   | { step: "installStatus"; vm: string }
+  | { step: "installFailure"; vm: string }
   | { step: "stageToken"; vm: string }
   | { step: "joinTailnet"; vm: string }
   | { step: "enroll"; vm: string }
@@ -21,6 +22,7 @@ export type FakeBootstrapCall =
 export type FakeBootstrapOptions = {
   enroll?: (vm: string, token: string) => Promise<EnrolledRunner> | EnrolledRunner;
   installPolls?: number;
+  installLogTail?: string;
   /** What `joinTailnet` answers when it does not fail. Defaults to `skipped`. */
   tailnet?: JoinTailnetResult;
 };
@@ -42,6 +44,7 @@ export type FakeBootstrap = ExeDevBootstrap & {
 const STEP: Record<FakeBootstrapCall["step"], BootstrapStep> = {
   startInstall: "install",
   installStatus: "status",
+  installFailure: "status",
   stageToken: "token",
   joinTailnet: "tailnet",
   enroll: "enroll",
@@ -120,6 +123,11 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
       running.delete(vm);
       installed.add(vm);
       return "succeeded";
+    },
+
+    async installFailure(vm) {
+      record("installFailure", vm);
+      return options.installLogTail ?? null;
     },
 
     async stageToken(vm, token) {

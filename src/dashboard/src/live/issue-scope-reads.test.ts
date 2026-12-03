@@ -8,6 +8,7 @@ import {
   applyWorkItemEvent,
   beginImplementRun,
   enqueueJob,
+  enqueueOutbox,
   enterMergeQueue,
   finishCloseoutProgress,
   insertQueuedItem,
@@ -138,6 +139,14 @@ async function item(db: Db, id: string): Promise<string> {
       },
     ],
   });
+  await enqueueOutbox(db, {
+    target: "linear",
+    op: "activity",
+    idempotencyKey: `${run.id}:thought`,
+    orderingKey: `s-${id}`,
+    payload: { kind: "thought", body: `Working on ${id}.` },
+    now: NOW,
+  });
   return run.id;
 }
 
@@ -182,6 +191,27 @@ describe("issue scope reads", () => {
     const many = await readsDuring(20, read);
     for (const table of ["job", "run"]) expect(many.get(table)).toEqual(few.get(table)!);
     expect(few.get("run")?.statements).toBe(1);
+  });
+
+  test("the issue page reads nothing that grows with unrelated items but work items", async () => {
+    const home = mkdtempSync(join(tmpdir(), "paws-scope-"));
+    const read = async (db: Db) => {
+      const detail = await provider(db, home).issue("ENG-1");
+      expect(detail?.verdicts.map((verdict) => verdict.itemId)).toEqual(["ENG-1"]);
+      expect(detail?.verdicts[0]?.attempts?.length).toBe(1);
+      expect(detail?.ciRounds.map((round) => round.itemId)).toEqual(["ENG-1"]);
+      expect(detail?.runs[0]?.activity.map((line) => line.text)).toContain("Working on ENG-1.");
+    };
+    try {
+      const few = await readsDuring(2, read);
+      const many = await readsDuring(20, read);
+      few.delete("work_item");
+      many.delete("work_item");
+      expect(Object.fromEntries(many)).toEqual(Object.fromEntries(few));
+      expect(few.get("outbox")?.rows).toBe(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("the issue list reads jobs and runs of the listed items once", async () => {

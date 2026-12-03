@@ -2,6 +2,7 @@ import type { StatusCheck, StatusCloseoutAttempt, StatusVerdict } from "../contr
 import {
   checkAnchor,
   checkBody,
+  checkKey,
   checkMark,
   isOpen,
   shownAttempt,
@@ -9,6 +10,7 @@ import {
 } from "./closeout";
 import { durationLabel, esc } from "./format";
 import { bypassReason, LINK_ASK_ANSWERERS, linkAskMessage, linkAskPending } from "./link-ask";
+import { parseRulecheckResult, type RulecheckSummary } from "./rulecheck-result";
 
 /**
  * The repository rules of the shown Closeout attempt, apart from its checks: each rule's probe
@@ -67,11 +69,19 @@ function ruleRow(
 ): string {
   const open = isOpen(view, verdict.itemId, attempt.number, rule);
   const anchor = checkAnchor(attempt.number, rule.id, verdict.itemId);
-  const result = ruleResult(rule);
+  const log = view.logs?.[checkKey(verdict.itemId, attempt.number, rule.id)];
+  const rulecheck = parseRulecheckResult(
+    log?.status === "loaded" ? log.stdout : (rule.stdout ?? ""),
+  );
+  const result =
+    rulecheck?.error && !rule.approval ? { label: "Error", tone: "failed" } : ruleResult(rule);
   const hash = rule.probeSha256
     ? `<span class="mono muted check-command" title="${esc(rule.probeSha256)}">probe ${esc(shortHash(rule.probeSha256))}</span>`
     : '<span class="muted check-command">probe hash not recorded</span>';
   const meta = [
+    rulecheck
+      ? `${rulecheck.rules} rules · ${rulecheck.passed} pass · ${rulecheck.failed} fail`
+      : "",
     typeof rule.exitCode === "number" ? `exit ${rule.exitCode}` : "",
     typeof rule.elapsedMs === "number" ? durationLabel(rule.elapsedMs) : "",
   ]
@@ -79,7 +89,7 @@ function ruleRow(
     .join(" · ");
   const head = `<button class="chk${open ? " on" : ""}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(rule.id)}" aria-expanded="${open}" aria-controls="${anchor}-out"><span class="ico ${esc(rule.state)}" aria-label="${esc(rule.state)}">${checkMark(rule.state)}</span><span class="mono check-name">${esc(rule.id)}</span>${hash}<span class="check-meta">${meta}</span><span class="tag ${result.tone}">${esc(result.label)}</span><span class="check-chevron" aria-hidden="true">${open ? "⌄" : "›"}</span></button>`;
   const body = open
-    ? `<div class="check-detail" id="${anchor}-out">${checkBody(verdict, attempt, rule, view, engineUrl)}</div>`
+    ? `<div class="check-detail" id="${anchor}-out">${rulecheck ? rulecheckBlock(rulecheck) : ""}${checkBody(verdict, attempt, rule, view, engineUrl)}</div>`
     : "";
   return `<div class="check-row rule-row" id="${anchor}">${head}${decision(rule)}${body}</div>`;
 }
@@ -102,6 +112,27 @@ function decision(rule: StatusCheck): string {
   const busy = linkAskPending(id) ? ' disabled=""' : "";
   const field = `rule-reason-${esc(id)}-${esc(rule.id.replace(/[^A-Za-z0-9_-]/g, "_"))}`;
   return `<form class="rule-decision link-ask-form" data-link-ask="${esc(id)}" data-rule="${esc(rule.id)}"><label class="field" for="${field}"><span>Reason</span><span class="muted">Approve accepts this break for commit ${commit} only. Send back gives the reason to the agent.</span></label><textarea id="${field}" name="reason" data-check="${esc(rule.id)}" rows="2" maxlength="10000">${esc(bypassReason(id, rule.id))}</textarea><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>Approve</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button></div><p class="muted">${LINK_ASK_ANSWERERS} A reply in Linear never approves a rule.</p><p class="muted" role="status">${esc(linkAskMessage(id))}</p></form>`;
+}
+
+function rulecheckBlock(result: RulecheckSummary): string {
+  const error = result.error
+    ? `<li><span class="tag failed">ERROR</span><span>${esc(result.error)}</span></li>`
+    : "";
+  const findings = result.findings
+    .map(
+      (finding) =>
+        `<li><span class="tag failed">FAIL</span><span class="mono">${esc(finding.ruleId)}</span><span class="mono muted">${esc(`${finding.path}:${finding.line}:${finding.column}`)}</span><span class="rulecheck-remediation">${esc(finding.remediation)}</span></li>`,
+    )
+    .join("");
+  const digest = result.policyDigest
+    ? `policy <span class="mono" title="${esc(result.policyDigest)}">${esc(shortDigest(result.policyDigest))}</span> · `
+    : "";
+  return `${error || findings ? `<ul class="rulecheck-findings">${error}${findings}</ul>` : ""}<p class="muted rulecheck-footer">${digest}${esc(result.version)} · from main</p>`;
+}
+
+function shortDigest(digest: string): string {
+  const hex = digest.replace(/^sha256:/, "");
+  return `sha256:${hex.slice(0, 4)}…${hex.slice(-4)}`;
 }
 
 function shortHash(sha256: string): string {

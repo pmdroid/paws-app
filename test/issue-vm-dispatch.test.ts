@@ -27,6 +27,7 @@ import { setJournalSink } from "../src/journal";
 import {
   createFakeBoat,
   createFakeBootstrap,
+  createFakeExeDev,
   createFakeInstaBox,
   ProvisioningError,
 } from "../src/provisioning";
@@ -108,6 +109,8 @@ const setState = (db: Db, state: string) =>
   seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "PAS-1")));
 
 const cloud = (bootstrap = createFakeBootstrap()) => ({
+  exeDev: createFakeExeDev(),
+  exeDevSize: () => ({ cpu: 4, memoryGb: 16, diskGb: 256, pool: "schnell" }),
   boat: createFakeBoat(),
   instaBox: createFakeInstaBox(),
   readToken: () => "fake-key",
@@ -115,10 +118,11 @@ const cloud = (bootstrap = createFakeBootstrap()) => ({
   clock: { now: Date.now, sleep: async () => undefined },
 });
 
-test("production startup builds the VM-host, boat and InstaBox drivers", async () => {
+test("production startup builds the VM-host and all cloud drivers", async () => {
   const db = await world();
   expect(Object.keys(createIssueVmDrivers(db, undefined, cloud()))).toEqual([
     "host",
+    "exe-dev",
     "boat",
     "instabox",
   ]);
@@ -243,12 +247,14 @@ test.each([
   },
 );
 
-async function failedSetup() {
+async function failedSetup(provider: "boat" | "instabox", readFails = false) {
   const db = await world();
   await member(db);
-  await spendSettings(db, { boatHourlyUsd: 1, boatSnapshot: "paws-base" });
-  const bootstrap = createFakeBootstrap();
-  bootstrap.fail("startInstall", "the runner package could not be downloaded");
+  await spendSettings(db, provider === "boat" ? { boatHourlyUsd: 1 } : { instaboxHourlyUsd: 1 });
+  const tail = "E: Unable to locate package foo";
+  const bootstrap = createFakeBootstrap({ installLogTail: tail });
+  bootstrap.scriptInstallStatus("failed");
+  if (readFails) bootstrap.fail("installFailure", "could not read journal");
   const options = cloud(bootstrap);
   const drivers = createIssueVmDrivers(db, undefined, options);
   const sweep = createIssueVmSweep(db, { drivers });
@@ -260,10 +266,18 @@ async function failedSetup() {
   const [failed, ...others] = await vms(db);
   expect(others).toEqual([]);
   expect(failed).toMatchObject({ state: "failed", runnerId: null, operation: null });
-  expect(failed!.failure).toContain("the runner package could not be downloaded");
+  const name = `paws-${failed!.id.toLowerCase()}`;
+  const failure = `The runner install on ${name} failed${readFails ? "." : `: ${tail}`}`;
+  expect(failed!.failure).toBe(failure);
   expect(failed!.deletedAt).not.toBeNull();
-  expect(options.boat.sandboxes.has(`paws-${failed!.id.toLowerCase()}`)).toBe(false);
-  expect(lines.some((line) => line.startsWith(`issue_vm_failed vm=${failed!.id}`))).toBe(true);
+  const machines = provider === "boat" ? options.boat.sandboxes : options.instaBox.machines;
+  expect(machines.has(name)).toBe(false);
+  expect(lines.find((line) => line.startsWith(`issue_vm_failed vm=${failed!.id}`))).toContain(
+    `reason=${JSON.stringify(failure)}`,
+  );
+  expect(lines.filter((line) => line.includes("could not read journal"))).toHaveLength(
+    readFails ? 1 : 0,
+  );
   expect(lines.some((line) => line.startsWith("issue_vm_replaced"))).toBe(false);
   const inUse = await db.run((q) =>
     issueVmsInUseSteps(q, { workspaceId: "ws", memberUserId: "owner" }),
@@ -273,7 +287,7 @@ async function failedSetup() {
 }
 
 test("a boat issue VM whose install fails is failed and deleted, frees its quota, and placement gives the item another VM", async () => {
-  const { db, drivers, sweep } = await failedSetup();
+  const { db, drivers, sweep } = await failedSetup("boat");
   expect(await tick(db, drivers)).toEqual([]);
   expect(await listItemHolds(db)).toEqual(hold("Waiting for its issue VM to be created"));
   await sweep();
@@ -285,8 +299,12 @@ test("a boat issue VM whose install fails is failed and deleted, frees its quota
   expect(placed.map((row) => row.runnerId)).toEqual([next!.runnerId]);
 });
 
+test("an InstaBox issue VM keeps the failed install log", async () => {
+  await failedSetup("instabox");
+});
+
 test("after a failed issue VM setup, an item with no usable VM provider runs on a normal runner", async () => {
-  const { db, drivers } = await failedSetup();
+  const { db, drivers } = await failedSetup("boat", true);
   await spendSettings(db, { boatHourlyUsd: null });
   expect(await tick(db, drivers)).toEqual(["PAS-1"]);
   expect(await vms(db)).toHaveLength(1);

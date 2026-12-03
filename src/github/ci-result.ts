@@ -80,6 +80,8 @@ export async function candidateCiResult(input: CandidateCiInput): Promise<Candid
   if (result.sha !== input.sha) return unusable(`the ci-result artifact tested ${result.sha}`);
   if (result.run_id !== run.id || result.run_attempt !== run.run_attempt)
     return unusable(`the ci-result artifact belongs to another attempt of CI run ${run.id}`);
+  if (result.jobs.length === 0)
+    return unusable(`the ci-result artifact of CI run ${run.id} lists no jobs`);
   const shards = CI_TEST_SHARDS.map((name) => result.jobs.filter((job) => job.name === name));
   const failed = shards.flat().filter((job) => FAILED.has(job.conclusion ?? ""));
   if (failed.length > 0)

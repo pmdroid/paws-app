@@ -971,6 +971,35 @@ test("Slack sends are at most once: clear refusals retry, unknown and refused ou
   expect(f.prompts.at(-1)!.prompt).not.toMatch(/canary-[567]/);
 });
 
+test("an alert posts at most once: unknown outcomes and earlier sending attempts never post again", async () => {
+  const f = await linked();
+  f.posted.length = 0;
+  const alert = async (key: string, fail?: "lost" | "scope", sending = false) => {
+    const payload = { kind: "alert", workspaceId: "W1", channelId: "CALERT", text: key };
+    const row = { target: "slack" as const, op: "chat.postMessage", idempotencyKey: key };
+    await f.db.transaction(function* (q) {
+      yield* enqueueOutboxOnceSteps(q, { ...row, payload, now: f.now() });
+      const marked = q.orm.update(q.t.outbox).set({ externalId: "sending" });
+      if (sending) yield* q.exec(marked.where(eq(q.t.outbox.idempotencyKey, key)));
+    });
+    f.failNext["chat.postMessage"] = fail;
+    f.advance(60_000);
+    await f.settle();
+  };
+  await alert("a:sent");
+  await alert("a:lost", "lost");
+  await alert("a:crashed", undefined, true);
+  await alert("a:scope", "scope");
+  const rows = (await f.replies()).map((row) => [row.idempotencyKey, row.status, row.externalId]);
+  expect(rows).toEqual([
+    ["a:sent", "sent", expect.stringMatching(/^1800000000\./)],
+    ["a:lost", "dropped", "unknown"],
+    ["a:crashed", "dropped", "unknown"],
+    ["a:scope", "pending", null],
+  ]);
+  expect(f.posts("chat.postMessage").map((post) => post.body.text)).toEqual(["a:sent", "a:lost"]);
+});
+
 test("access, audience or installation changes before processing or delivery fence the reply", async () => {
   for (const change of ["member", "channel", "reconnect", "queued", "running"] as const) {
     const f = await linked();
@@ -3104,6 +3133,36 @@ test("progress updates post one work message with a Stop button and then edit it
   expect(f.posts("chat.postMessage")).toHaveLength(2);
   expect(String(f.posts("chat.postMessage")[1]!.body.text)).toContain("Paws asks");
   expect(f.posts("chat.update")).toHaveLength(1);
+});
+
+test("an activity the Linear session level suppresses isn't mirrored to the Slack thread", async () => {
+  const { f, tracker } = await filedTask();
+  const send = async (key: string, level: "quiet" | "detailed") => {
+    const row = {
+      target: "linear" as const,
+      op: "activity",
+      orderingKey: "S1",
+      idempotencyKey: key,
+    };
+    const payload = { sessionId: "S1", itemId: "item-1", kind: "thought", body: key };
+    await f.db.transaction((q) => enqueueOutboxOnceSteps(q, { ...row, payload, now: f.now() }));
+    const stored = (await f.db.run((q) => listOutboxSteps(q, "S1"))).at(-1)!;
+    await deliverLinearOutbox(
+      stored,
+      tracker,
+      async () => {},
+      undefined,
+      f.db,
+      undefined,
+      () => level,
+    );
+    await f.settle();
+  };
+  await send("update:item-1:1", "quiet");
+  expect(f.posts("chat.postMessage")).toEqual([]);
+  expect(tracker.progress).toEqual([]);
+  await send("update:item-1:2", "detailed");
+  expect(f.posts("chat.postMessage")).toHaveLength(1);
 });
 
 test("the minute reconcile edits the work message when its state line changes, and sends nothing otherwise", async () => {

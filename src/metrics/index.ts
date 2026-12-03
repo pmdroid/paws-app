@@ -17,7 +17,9 @@ export {
   METRICS_RETENTION_MS,
   flushMetrics,
   readMetricSeries,
+  readSlowestDbCalls,
 } from "./store";
-export type { MetricPoint, MetricSeries, MetricStep } from "./store";
+export type { MetricPoint, MetricSeries, MetricStep, SlowDbCallSite } from "./store";
+export { observeDbCalls } from "./db-calls";
 export { QUEUE_DEPTH_EVERY_MS, QUEUE_DEPTH_JOB, recordQueueDepths } from "./queues";
 export { STAGE_WINDOW_MAX_MS, readStageTimes } from "./stages";

@@ -1,0 +1,1 @@
+CREATE INDEX "runner_command_run_kind" ON "runner_command" USING btree ("run_id","generation","kind");

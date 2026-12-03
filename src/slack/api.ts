@@ -64,6 +64,35 @@ export function slackCaller(fetchImpl: SlackFetch, token: string): SlackCall {
   };
 }
 
+export function postSlackAlert(
+  call: SlackCall,
+  channelId: string,
+  text: string,
+  signal: AbortSignal,
+) {
+  return call(
+    "chat.postMessage",
+    { channel: channelId, text, unfurl_links: false, unfurl_media: false },
+    signal,
+  );
+}
+
+export async function listSlackChannels(call: SlackCall, signal: AbortSignal) {
+  const channels = await pages<Record<string, unknown> | null>(
+    call,
+    "conversations.list",
+    { types: "public_channel,private_channel", exclude_archived: true },
+    "channels",
+    signal,
+  );
+  if (!channels) throw new SlackApiError("conversations.list", "invalid_response");
+  return channels.flatMap((channel) =>
+    typeof channel?.id === "string" && typeof channel.name === "string"
+      ? [{ id: channel.id, name: channel.name, isMember: channel.is_member === true }]
+      : [],
+  );
+}
+
 const GONE = new Set(["channel_not_found", "not_in_channel", "is_archived"]);
 const MEMBER_LIMIT = 100;
 const MAX_PAGES = 50;

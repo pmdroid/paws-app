@@ -600,7 +600,12 @@ async function readItemDetail(
   id: string,
   options: LiveStatusOptions,
 ): Promise<ItemDetail | null> {
-  const { scope, blocks, records, current } = await readIssueScope(store, options, id, true);
+  const { scope, blocks, records, visible, facts, current } = await readIssueScope(
+    store,
+    options,
+    id,
+    true,
+  );
   if (scope.items.length === 0 || current === null) return null;
   let risk: StatusItemRisk | null;
   try {
@@ -626,10 +631,21 @@ async function readItemDetail(
   }));
   const detail = {
     ...withoutOutputs({ ...scope, items }),
-    ...(await followUpsFor(store, options, records, pawsHome)),
+    ...(await followUpsFor(
+      store,
+      options,
+      records,
+      pawsHome,
+      options.sessionIds === undefined ? { all: visible, facts } : undefined,
+    )),
   };
   if (!pawsHome || detail.verdicts.length === 0) return { ...detail, id, blocks, risk };
-  const progress = await store.run(listCloseoutProgressSteps);
+  const progress = await store.run((q) =>
+    listCloseoutProgressSteps(
+      q,
+      records.map((record) => record.id),
+    ),
+  );
   const verdicts: typeof detail.verdicts = [];
   for (const verdict of detail.verdicts) {
     const record = records.find((entry) => publicId(entry) === verdict.itemId);
@@ -995,6 +1011,9 @@ type ScopedIssues = {
   scope: IssueScope;
   blocks: string[];
   records: WorkItemRecord[];
+  /** Every item the reader may see, with every item's facts. */
+  visible: WorkItemRecord[];
+  facts: ReadonlyMap<string, WorkItemFact>;
   /** The newest of the scoped items, with its Closeout verdict and its latest Closeout run. */
   current: CurrentItem | null;
 };
@@ -1025,20 +1044,26 @@ async function readIssueScope(
     (await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]),
   );
   const visible = await visibleRecords(store, options, facts);
-  const changed = await store.run(listLastWorkItemEventTimesSteps);
+  // One issue reads its own event times, outbox rows, Closeout progress and rounds only.
+  const listChanged = issuesOnly ? await store.run(listLastWorkItemEventTimesSteps) : undefined;
   const records =
     only === undefined
-      ? await listedRecords(store, visible, facts, now.getTime(), changed)
+      ? await listedRecords(store, visible, facts, now.getTime(), listChanged)
       : visible.filter((record) => publicId(record) === only);
   if (records.length === 0)
     return {
       scope: emptyScope(now, options.project),
       blocks: [],
       records: [],
+      visible,
+      facts,
       current: null,
     };
-  const rows = await readerOutbox(store, options);
   const ids = records.map((record) => record.id);
+  const changed = listChanged ?? (await store.run((q) => listLastWorkItemEventTimesSteps(q, ids)));
+  const rows = issuesOnly
+    ? await readerOutbox(store, options)
+    : await outboxForRecords(store, records);
   const jobs = await store.run((q) => listJobsForItemsSteps(q, ids));
   const itemsByIssue = latestByLinearIssue(visible, facts);
   const openQuestions = await store.run(listOpenQuestionsSteps);
@@ -1107,11 +1132,17 @@ async function readIssueScope(
   const progress = issuesOnly
     ? []
     : await withStepOutputs(
-        await store.run(listCloseoutProgressSteps),
-        new Set(records.map((record) => record.id)),
+        await store.run((q) => listCloseoutProgressSteps(q, ids)),
+        new Set(ids),
         read,
       );
-  const rounds = issuesOnly ? [] : await store.run((q) => listCloseoutRoundsSteps(q));
+  const rounds = issuesOnly
+    ? []
+    : await store.run(function* (q) {
+        const found: CloseoutRound[] = [];
+        for (const id of ids) found.push(...(yield* listCloseoutRoundsSteps(q, id)));
+        return found;
+      });
   const merge: Pick<IssueScope, "mergeQueue" | "mergeHistory"> = issuesOnly
     ? { mergeQueue: [] }
     : await mergeQueueFor(store, {
@@ -1180,6 +1211,8 @@ async function readIssueScope(
     scope,
     blocks,
     records,
+    visible,
+    facts,
     current: {
       record: current,
       verdict: recordVerdicts.get(current.id)?.[0],

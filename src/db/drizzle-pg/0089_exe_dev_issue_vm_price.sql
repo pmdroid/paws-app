@@ -1,0 +1,1 @@
+ALTER TABLE "issue_vm_spend" ADD COLUMN "exe_dev_hourly_usd" double precision;
