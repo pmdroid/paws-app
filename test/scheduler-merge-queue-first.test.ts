@@ -198,12 +198,14 @@ test("findings from a merge-queue re-verify send the fix ahead of a queued item 
   }
 });
 
-test("a fix sent back by a first Closeout keeps the usual order", async () => {
+test("a fix sent back by a first Closeout goes ahead of a new item with a higher priority", async () => {
   const { db, close, free } = await fixture();
   try {
     await insertQueuedItem(db, { id: "F", now: 2 });
     await db.run((q) => saveSchedulingContextSteps(q, { itemId: "F", priority: 4 }));
     await applyWorkItemEvent(db, "F", "dispatched");
+    const runId = (await insertRun(db, { itemId: "F", now: 2, status: "ended" })).id;
+    await exec(db, sql`UPDATE work_item SET current_run_id=${runId} WHERE id='F'`);
     await applyWorkItemEvent(db, "F", "turn_ended");
     await restart(db, (await getWorkItem(db, "F"))!, {
       reason: "findings",
@@ -211,7 +213,7 @@ test("a fix sent back by a first Closeout keeps the usual order", async () => {
       now: NOW,
     });
     await free("A", NOW + 1);
-    expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["N"]);
+    expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["F"]);
   } finally {
     await close();
   }
