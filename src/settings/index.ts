@@ -84,3 +84,7 @@ export {
   handleVmProvidersSettingsRequest,
 } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
+export {
+  REPOSITORY_AGENT_SETTINGS_PATH,
+  handleRepositoryAgentSettingsRequest,
+} from "./repository-agents";

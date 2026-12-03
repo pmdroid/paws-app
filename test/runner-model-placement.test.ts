@@ -254,11 +254,20 @@ test("an OpenRouter OpenCode model places only on an API-key account, without a 
   expect(await placement.candidates({ ...input, onRejected })).toEqual([]);
   expect(rejected).toContain("OpenRouter models need an API-key account");
   const profile = { agent: "opencode" as const, model };
-  const select = () =>
-    db.run((q) => repositoryProfileSteps(q, placement, "item", "implementer", profile));
+  const select = (allowedModels?: string[]) =>
+    db.run((q) =>
+      repositoryProfileSteps(q, placement, "item", "implementer", profile, undefined, {
+        allowedAgents: null,
+        allowedModels: allowedModels ? { opencode: allowedModels } : null,
+        maxEffort: null,
+        reviewer: null,
+      }),
+    );
   expect(await select()).toBe("no usable agent account for the model");
   apiKey = true;
   expect((await placement.candidates(input)).map((runner) => runner.id)).toEqual([runnerId]);
   expect(await select()).toEqual(profile);
+  expect(await select([model])).toEqual(profile);
+  expect(await select(["openrouter/other/model"])).toBe("not allowed for this repository");
   expect(await createRunnerPlacement({ store: db, now: () => NOW }).candidates(input)).toEqual([]);
 });

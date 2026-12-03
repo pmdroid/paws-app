@@ -765,6 +765,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     blobs: githubBlobCache(store),
   });
+  const readRepositoryAgentConfig = (name: string) => {
+    const [owner, repo] = name.split("/");
+    return readMirrorRepositoryConfig(
+      mirrorPath(paths.home, owner ?? "", repo ?? ""),
+      githubGitReader,
+    );
+  };
   const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
@@ -1905,12 +1912,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ? null
             : (await memberVmInstaBox.listSizes()).map((spec) => [spec.vcpus, spec.memMiB / 1024]),
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
+        readRepositoryAgentConfig,
         readRepositoryVm: async (name: string) => {
-          const [owner, repo] = name.split("/");
-          const { vm, error } = await readMirrorRepositoryConfig(
-            mirrorPath(paths.home, owner ?? "", repo ?? ""),
-            githubGitReader,
-          );
+          const { vm, error } = await readRepositoryAgentConfig(name);
           return { ...vm, ...(error === undefined ? {} : { error }) };
         },
         highRiskFile: async (name: string) => {
@@ -2215,10 +2219,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
-        repositoryProfile: function* (q, itemId, role, profile, repository) {
+        repositoryProfile: function* (q, itemId, role, profile, repository, limits) {
           if (!placement) return "no usable agent account";
           try {
-            return yield* repositoryProfileSteps(q, placement, itemId, role, profile, repository);
+            return yield* repositoryProfileSteps(
+              q,
+              placement,
+              itemId,
+              role,
+              profile,
+              repository,
+              limits,
+            );
           } catch (error) {
             journalCaught(error, "index.repositoryProfile", itemId);
             return "agent availability could not be checked";
