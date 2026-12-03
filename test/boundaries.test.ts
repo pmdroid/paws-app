@@ -97,6 +97,7 @@ const MODULES = [
   "runner-host-metrics",
   "metrics",
   "alerts",
+  "costs",
   "telemetry",
 ] as const;
 
@@ -188,6 +189,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "vm-hosts",
     "metrics",
     "alerts",
+    "costs",
   ],
   settings: [
     "alerts",
@@ -513,6 +515,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "repository-config": ["closeout-spec", "config"],
   "review-score": ["db"],
   alerts: ["core", "db", "telemetry"],
+  costs: ["db", "runner-protocol", "workspace"],
 };
 
 describe("module boundaries", () => {

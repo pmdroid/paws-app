@@ -6,6 +6,7 @@ import { refreshStoredSecrets } from "../credentials";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
+import type { createCostsHandler } from "../costs";
 import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
 import { createGitHubRepositorySetup } from "./github-repository-setup";
 import { createHostedGitHubConnect } from "./github-connect";
@@ -207,6 +208,7 @@ export type ServerOptions = {
   vmProviderChecks?: VmProviderCheckService;
   doctor?: () => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
+  costs?: ReturnType<typeof createCostsHandler>;
   retros?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -414,6 +416,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.telemetry ? { telemetry: options.telemetry } : {}),
           ...(options.vmProviderChecks ? { vmProviderChecks: options.vmProviderChecks } : {}),
           ...(options.doctor ? { doctor: options.doctor } : {}),
+          ...(options.costs ? { costs: options.costs } : {}),
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.storageCleanup ? { storageCleanup: options.storageCleanup } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
@@ -486,6 +489,7 @@ type Secrets = {
   vmProviderChecks?: ServerOptions["vmProviderChecks"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
+  costs?: ServerOptions["costs"];
   improvements?: ServerOptions["improvements"];
   executionControls?: ServerOptions["executionControls"];
   blockerChecks?: ServerOptions["blockerChecks"];
@@ -1009,6 +1013,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
+  if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
   if (path === ALERTS_PATH && secrets.store) {
     if (request.method !== "GET")
       return Response.json({ error: "Method not allowed" }, { status: 405 });
