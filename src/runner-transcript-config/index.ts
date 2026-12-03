@@ -28,6 +28,19 @@ const secret = (max: number) =>
     .min(1)
     .max(max)
     .refine((value) => value.trim() === value && withoutControls(value));
+const ENDPOINT_RULE = "The endpoint must use https, or http on localhost or your tailnet.";
+
+function privateHost(hostname: string): boolean {
+  if (hostname === "localhost" || hostname === "[::1]" || hostname.endsWith(".ts.net")) return true;
+  const octets = hostname.split(".").map(Number);
+  if (
+    octets.length !== 4 ||
+    octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
+  )
+    return false;
+  return octets[0] === 127 || (octets[0] === 100 && octets[1]! >= 64 && octets[1]! <= 127);
+}
+
 const s3Schema = z
   .object({
     bucket: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
@@ -39,7 +52,8 @@ const s3Schema = z
           const url = new URL(value);
           return (
             value.trim() === value &&
-            url.protocol === "https:" &&
+            (url.protocol === "https:" ||
+              (url.protocol === "http:" && privateHost(url.hostname))) &&
             url.hostname !== "" &&
             url.username === "" &&
             url.password === "" &&
@@ -50,7 +64,7 @@ const s3Schema = z
           journalCaught(FAILURE, "runner-transcript-config.validateEndpoint", null);
           return false;
         }
-      }),
+      }, ENDPOINT_RULE),
     region: z.string().regex(/^[a-zA-Z0-9-]{1,64}$/),
     accessKeyId: secret(256),
     secretAccessKey: secret(4_096),
@@ -215,6 +229,8 @@ function submittedText(home: string, input: unknown): string {
 }
 
 function invalid(error: z.ZodError) {
+  if (error.issues.some((issue) => issue.message === ENDPOINT_RULE))
+    return new RunnerStorageSettingsError(ENDPOINT_RULE);
   const fields = [...new Set(error.issues.map((issue) => issue.path.join(".") || "body"))];
   return new RunnerStorageSettingsError(`Invalid storage settings: ${fields.join(", ")}.`);
 }

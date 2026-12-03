@@ -1,4 +1,3 @@
-import { admissionReads } from "./admission-reads";
 import { itemWorkPlacementSteps } from "./session";
 import { createRunnerPlacement, PlacementUnavailableError } from "./placement";
 import {
@@ -33,7 +32,7 @@ import {
 import {
   eligibleReasonText,
   eligibleRefusalCode,
-  admissionEligibleRunnersSteps,
+  eligibleRunnersSteps,
   isInRunnerScope,
   itemOwnerScopeSteps,
 } from "./eligible";
@@ -230,54 +229,7 @@ export function* resolveRunnerAccountSteps(
   return { ...(first ?? { reason: "agent not signed in" }), refusals };
 }
 
-type SignInChecks = NonNullable<Parameters<typeof resolveRunnerAccountSteps>[4]>;
-const defaultChecks: SignInChecks = {};
-const accountReads = new WeakMap<
-  SignInChecks,
-  ReturnType<typeof admissionReads<AccountFit | AccountRefusal>>
->();
-
-function admissionAccountResolver(checks: SignInChecks): typeof resolveRunnerAccountSteps {
-  let read = accountReads.get(checks);
-  if (!read) {
-    read = admissionReads<AccountFit | AccountRefusal>();
-    accountReads.set(checks, read);
-  }
-  const memo = read;
-  return function* (q, runner, workspaceId, input) {
-    const {
-      agent,
-      model,
-      purpose,
-      at,
-      exceptCommandId,
-      excludeBindingIds,
-      bindingId,
-      role,
-      catalog,
-      homeReported,
-    } = input;
-    return yield* memo(
-      q,
-      [
-        workspaceId,
-        runner.id,
-        agent,
-        model || null,
-        purpose,
-        at,
-        exceptCommandId,
-        excludeBindingIds?.length ? excludeBindingIds : null,
-        bindingId,
-        role === "reviewer",
-        !!model && catalog !== false,
-        homeReported,
-      ],
-      () => resolveRunnerAccountSteps(q, runner, workspaceId, input, checks),
-    );
-  };
-}
-
+type SignInChecks = Parameters<typeof resolveRunnerAccountSteps>[4];
 type ItemRunnerProfile = {
   itemId: string;
   agent: string;
@@ -286,17 +238,13 @@ type ItemRunnerProfile = {
   repository?: { owner: string; repo: string };
 };
 
-function* runnerVerdictsSteps(
-  q: Q,
-  input: ItemRunnerProfile,
-  resolveAccount: typeof resolveRunnerAccountSteps,
-) {
+function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChecks = {}) {
   const scope = yield* itemOwnerScopeSteps(q, input.itemId);
   if (!scope) return null;
   const binding = (yield* getWorkItemRepositorySteps(q, input.itemId)) ?? input.repository;
   const repository = binding ? `${binding.owner}/${binding.repo}` : null;
   const runners: ItemRunnerVerdict[] = [];
-  for (const runner of yield* admissionEligibleRunnersSteps(q, {
+  for (const runner of yield* eligibleRunnersSteps(q, {
     ...scope,
     agent: input.agent,
     purpose: "work",
@@ -339,12 +287,18 @@ function* runnerVerdictsSteps(
       );
       continue;
     }
-    const fit = yield* resolveAccount(q, runner, scope.workspaceId, {
-      agent: input.agent as RunnerCodingAgent,
-      model: input.model,
-      purpose: "work",
-      at: input.now,
-    });
+    const fit = yield* resolveRunnerAccountSteps(
+      q,
+      runner,
+      scope.workspaceId,
+      {
+        agent: input.agent as RunnerCodingAgent,
+        model: input.model,
+        purpose: "work",
+        at: input.now,
+      },
+      checks,
+    );
     if (!("reason" in fit)) {
       runners.push(verdict(null, null));
       continue;
@@ -371,10 +325,9 @@ export function* itemRunnerVerdictsSteps(
   q: Q,
   store: Db,
   input: ItemRunnerProfile,
-  checks: SignInChecks = defaultChecks,
+  checks: SignInChecks = {},
 ): Steps<ItemRunnerVerdicts | null> {
-  const resolveAccount = admissionAccountResolver(checks);
-  const found = yield* runnerVerdictsSteps(q, input, resolveAccount);
+  const found = yield* runnerVerdictsSteps(q, input, checks);
   if (!found) return null;
   const { repository, runners } = found;
   let order: string[];
@@ -383,23 +336,21 @@ export function* itemRunnerVerdictsSteps(
   const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
     // A new instance is safe here: session grace is kept per database, so this does not restart it.
-    order = (yield* createRunnerPlacement({
-      store,
-      now: () => input.now,
-      ...checks,
-      previewAccountSteps: resolveAccount,
-    }).previewSteps!(q, {
-      itemId: input.itemId,
-      repository: input.repository,
-      profile: { agent: input.agent as RunnerCodingAgent, model: input.model },
-      role: "implementer",
-      purpose: "work",
-      ...placement,
-      onRejected: ({ runnerId, code, detail }) => {
-        if (code === "pinned_elsewhere") pinned.add(runnerId);
-        else if (!reasons.has(runnerId)) reasons.set(runnerId, { detail, code });
+    order = (yield* createRunnerPlacement({ store, now: () => input.now, ...checks }).previewSteps!(
+      q,
+      {
+        itemId: input.itemId,
+        repository: input.repository,
+        profile: { agent: input.agent as RunnerCodingAgent, model: input.model },
+        role: "implementer",
+        purpose: "work",
+        ...placement,
+        onRejected: ({ runnerId, code, detail }) => {
+          if (code === "pinned_elsewhere") pinned.add(runnerId);
+          else if (!reasons.has(runnerId)) reasons.set(runnerId, { detail, code });
+        },
       },
-    })).map((r) => r.id);
+    )).map((r) => r.id);
     // Like the runner backend: the run's runner first, then any other eligible one.
     const prefer = placement.preferRunnerId;
     if (prefer)
