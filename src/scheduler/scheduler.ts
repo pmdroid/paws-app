@@ -26,7 +26,6 @@ import {
   listTaskBlocksSteps,
   mergeQueueReadyTimesSteps,
   pendingRunnerWaitsSteps,
-  getJobSteps,
   runnerNameSteps,
   releaseIdleSessionItemSteps,
   runnerTaskSlotsSteps,
@@ -1172,9 +1171,9 @@ async function admit(
     }
     for (const [itemId, wait] of vmWaits) holds.push({ itemId, reason: "slot", blockers: [wait] });
     for (const row of saved) {
-      if (byId.get(row.itemId)?.state !== "queued" || admitted.includes(row.itemId)) continue;
+      if (row.capacityWait === null || byId.get(row.itemId)?.state !== "queued") continue;
       if (!held.some((entry) => entry.itemId === row.itemId)) continue;
-      const wait = runnerCapacityWait((yield* getJobSteps(q, row.jobId))?.payload);
+      const wait = runnerCapacityWait({ capacityWait: JSON.parse(row.capacityWait) });
       if (!wait) continue;
       const names: string[] = [];
       for (const id of wait.runnerIds) names.push((yield* runnerNameSteps(q, id)) ?? id);
