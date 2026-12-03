@@ -121,7 +121,6 @@ import {
   readRunnerAnswer,
   runnerFollowUpRequestId,
   runnerHandoverRequestId,
-  RUNNER_PRESERVE_STALLED_ID,
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
   runnerGitHubReadId,
@@ -239,7 +238,6 @@ export interface RunnerWorkerOptions {
   codexRateLimits?: RateLimitReader;
   claudeRateLimits?: RateLimitReader;
   resume?: boolean;
-  preserveStalled?: boolean;
   skills?: string;
   /** The mise binary and install cap. Tests point these at a fake. */
   mise?: { path?: string; timeoutMs?: number };
@@ -1570,9 +1568,7 @@ export async function executeRunnerCommand(
     }
     phase("checkout");
     enterPhase("mise");
-    const installed = options.preserveStalled
-      ? { binPaths: [] }
-      : await installCommandRuntimes(command, job.executionId, options, emit);
+    const installed = await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
     if (installed.failure !== undefined) throw new RuntimeInstallFailure(installed.failure);
     let reviewText = "";
@@ -1626,14 +1622,11 @@ export async function executeRunnerCommand(
     const closeoutBasePath = withAgentBin(agentEnv.PATH);
     // Pinned bin dirs, not shims: nothing on PATH reads the repository's mise config.
     agentEnv.PATH = withAgentBin(prependRuntimePath(installed.binPaths, agentEnv.PATH));
-    if (!options.preserveStalled)
-      placedOpenCode = await placeOpenCodeCredential(home, binding.agent, () =>
-        migrateOpenCodeDatabase(resolveOpencodeCommand().command, home, agentEnv),
-      );
+    placedOpenCode = await placeOpenCodeCredential(home, binding.agent, () =>
+      migrateOpenCodeDatabase(resolveOpencodeCommand().command, home, agentEnv),
+    );
     const toolchainQuestion =
-      command.type === "run" && !options.preserveStalled
-        ? missingToolchainQuestion(worktree, agentEnv.PATH ?? "")
-        : undefined;
+      command.type === "run" ? missingToolchainQuestion(worktree, agentEnv.PATH ?? "") : undefined;
     const given =
       repository || task || command.type === "helper"
         ? (options.inputs?.prompt ?? command.prompt)
@@ -1644,8 +1637,7 @@ export async function executeRunnerCommand(
       : command.type === "helper" && command.purpose === "slack_reply"
         ? `${SLACK_REPLY_PREAMBLE}\n\n${prompt}`
         : undefined;
-    if (resumed && !options.preserveStalled)
-      emit({ type: "progress", text: "The agent restarted after a crash." });
+    if (resumed) emit({ type: "progress", text: "The agent restarted after a crash." });
     // A moved run unpacks its saved session at the same paths before the agent starts. Paws
     // learns once whether the agent loaded it; otherwise the run starts a new session.
     const restoreRequest =
@@ -2225,9 +2217,8 @@ export async function executeRunnerCommand(
         );
         return "commit";
       }
-      if (!options.preserveStalled)
-        for (const name of [SESSION_METADATA_FILE, SESSION_BUNDLE_FILE])
-          rmSync(join(options.outputDirectory, name), { force: true });
+      for (const name of [SESSION_METADATA_FILE, SESSION_BUNDLE_FILE])
+        rmSync(join(options.outputDirectory, name), { force: true });
       const sessionAgent = runCommand!.profile.agent;
       try {
         if (!turn.sessionId) throw new Error("The agent reported no session to save");
@@ -2256,9 +2247,8 @@ export async function executeRunnerCommand(
           "runner-worker.executeRunnerCommand.handoverSnapshot",
           runCommand!.itemId,
         );
-        if (!options.preserveStalled)
-          for (const name of [SESSION_METADATA_FILE, SESSION_BUNDLE_FILE])
-            rmSync(join(options.outputDirectory, name), { force: true });
+        for (const name of [SESSION_METADATA_FILE, SESSION_BUNDLE_FILE])
+          rmSync(join(options.outputDirectory, name), { force: true });
         return "snapshot";
       }
     };
@@ -2407,17 +2397,14 @@ export async function executeRunnerCommand(
     const interrupt = new AbortController();
     const watch = new AbortController();
     const handover =
-      runCommand && options.handover && toolchainQuestion === undefined && !options.preserveStalled
+      runCommand && options.handover && toolchainQuestion === undefined
         ? watchHandover(interrupt, watch.signal)
         : undefined;
     const halt = new AbortController();
     let endTurn!: () => void;
     const turnDone = new Promise<void>((resolve) => (endTurn = resolve));
     const checkpoints =
-      runCommand &&
-      runCommand.checkpoint !== false &&
-      toolchainQuestion === undefined &&
-      !options.preserveStalled
+      runCommand && runCommand.checkpoint !== false && toolchainQuestion === undefined
         ? watchCheckpoints(watch.signal, halt, turnDone)
         : undefined;
     const questionEndsTurn = runCommand?.questionEndsTurn === true;
@@ -2451,7 +2438,7 @@ export async function executeRunnerCommand(
             ]),
           }
         : agent;
-    if (runCommand?.livePreview && toolchainQuestion === undefined && !options.preserveStalled)
+    if (runCommand?.livePreview && toolchainQuestion === undefined)
       preview = startLivePreview({
         preview: runCommand.livePreview,
         runner: runCommand.runnerId,
@@ -2498,18 +2485,8 @@ export async function executeRunnerCommand(
       await options.answer(requestId, options.signal ?? new AbortController().signal);
     }
     enterPhase("agent");
-    let run: RunAgentResult = options.preserveStalled
-      ? {
-          role: "implementer",
-          stopReason: "error",
-          failureReason: "worker_stalled",
-          sessionId: resumedId,
-          cancelled: false,
-          timedOut: false,
-          authRequired: false,
-          agentExited: true,
-        }
-      : toolchainQuestion !== undefined
+    let run: RunAgentResult =
+      toolchainQuestion !== undefined
         ? {
             role: agent.role,
             stopReason: "end_turn",
@@ -2603,7 +2580,7 @@ export async function executeRunnerCommand(
     let handoverFailure: RunnerHandoverFailure | null = null;
     if (interrupted && (!run.cancelled || !run.agentExited || options.signal?.aborted))
       console.warn(JSON.stringify({ event: "handover_skipped", executionId: job.executionId }));
-    else if (interrupted || options.preserveStalled) {
+    else if (interrupted) {
       emit({ type: "handover_interrupted" });
       handoverFailure = await prepareHandover(run);
       handoverReady = handoverFailure === null;
@@ -2735,7 +2712,6 @@ export async function executeRunnerCommand(
         result.candidateSha = sha;
         if (sha !== command.repository.baseSha) {
           const candidatePath = join(options.outputDirectory, "candidate.bundle");
-          if (options.preserveStalled) rmSync(candidatePath, { force: true });
           const fd = outputFile(options.outputDirectory, "candidate.bundle", options.resultsGid);
           closeSync(fd);
           await invokeGit([
@@ -2764,10 +2740,8 @@ export async function executeRunnerCommand(
     enterPhase("push");
     if (repository && (run.agentExited || toolchainQuestion !== undefined) && clean)
       await recordCandidate();
-    else if (repository && run.agentExited && wip && !(options.preserveStalled && handoverReady)) {
-      await (
-        options.preserveStalled ? bounded("publication", recordCandidate) : recordCandidate()
-      ).catch((caughtError3) => {
+    else if (repository && run.agentExited && wip) {
+      await recordCandidate().catch((caughtError3) => {
         journalCaught(
           caughtError3,
           "runner-worker.executeRunnerCommand.recordCandidate",
@@ -2808,7 +2782,7 @@ export async function executeRunnerCommand(
     const handedOver = result.run.handedOver === true;
     // A turn that ended, not a cancel or a crash, leaves a session another runner can load. An
     // earlier attempt's bundle never stands in for this one; a handover already took its own.
-    if (command.type === "run" && !handedOver && !options.preserveStalled)
+    if (command.type === "run" && !handedOver)
       for (const name of [SESSION_METADATA_FILE, SESSION_BUNDLE_FILE])
         rmSync(join(options.outputDirectory, name), { force: true });
     if (
@@ -3132,10 +3106,6 @@ export async function runRunnerWorker(options: {
     owners,
     signal: options.signal,
     resume: options.resume,
-    preserveStalled:
-      options.resume &&
-      job.command.type === "run" &&
-      readRunnerAnswer(spool, options.executionId, RUNNER_PRESERVE_STALLED_ID)?.answer === "yes",
     ...(options.skills ? { skills: options.skills } : {}),
     async answer(requestId, signal) {
       while (true) {

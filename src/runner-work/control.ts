@@ -802,13 +802,12 @@ export function createRunnerWork(options: {
       packageStates?: readonly RunnerPackageReport[],
     ) {
       const running =
-        reported &&
-        new Map(
-          reported.map(({ runId, generation, renew }) => [
-            `${runId}:${generation}`,
-            renew !== false,
-          ]),
-        );
+        reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
+      const noRenew = new Set(
+        reported
+          ?.filter((run) => run.renew === false)
+          .map((run) => `${run.runId}:${run.generation}`),
+      );
       // The capacity, repository and slot-wait writes that wake jobs say so once they commit.
       let woke = false;
       const reply = await store.transaction(function* (q) {
@@ -871,7 +870,8 @@ export function createRunnerWork(options: {
         for (const row of rows) {
           try {
             const settled = yield* acceptedSteps(q, row);
-            const named = running?.has(`${row.runId}:${row.generation}`);
+            const key = `${row.runId}:${row.generation}`;
+            const named = running?.has(key);
             const observed =
               running !== undefined &&
               (yield* runnerCommandAcknowledgedBySteps(q, row.commandId, sampledAfter));
@@ -885,13 +885,13 @@ export function createRunnerWork(options: {
               settled,
               named || !causal || observed ? named : undefined,
             );
-            if (named)
+            if (named && !noRenew.has(key))
               yield* confirmRunnerWorkSteps(q, {
                 runId: row.runId,
                 generation: row.generation,
                 at,
               });
-            else if (running && !settled && observed) {
+            else if (!named && running && !settled && observed) {
               yield* loseRunnerWorkSteps(q, row.runId, row.generation, at);
               yield* deleteRunnerWorkGrantsSteps(q, row.runId);
               fenced.push({ runId: row.runId, generation: row.generation });
@@ -901,10 +901,9 @@ export function createRunnerWork(options: {
             leases.push({
               runId: row.runId,
               generation: row.generation,
-              expiresAt:
-                !running || (named ? running.get(`${row.runId}:${row.generation}`) : settled)
-                  ? yield* renewSteps(q, row, at, offlineCredit)
-                  : row.leaseUntil,
+              expiresAt: noRenew.has(key)
+                ? row.leaseUntil
+                : yield* renewSteps(q, row, at, offlineCredit),
             });
           } catch (caughtError2) {
             journalCaught(caughtError2, "control.heartbeat.live", null);
@@ -918,8 +917,9 @@ export function createRunnerWork(options: {
         if (reported && terminated) yield* noteRunnerTerminationsSteps(q, runnerId, at);
         if (reported) {
           yield* noteRunnerLiveReportSteps(q, runnerId, at);
-          for (const { runId, generation } of reported)
-            yield* confirmRunnerWorkSteps(q, { runId, generation, at, runnerId });
+          for (const { runId, generation, renew } of reported)
+            if (renew !== false)
+              yield* confirmRunnerWorkSteps(q, { runId, generation, at, runnerId });
         }
         const finishedRuns = yield* runnerFinishedRunsSteps(q, runnerId);
         return {

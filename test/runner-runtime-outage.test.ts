@@ -357,18 +357,26 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
 );
 
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
-  "a run whose request Paws answers 503 retries it and continues",
+  "a 15-second delivery outage backs off without handling the worker exit",
   async () => {
     const f = await fixture();
     try {
-      f.refuse(503, 3);
-      for (const delay of [0, 1000, 2000, 4000]) {
-        f.advance(delay);
+      f.refuse(503, 4);
+      await f.tick();
+      f.exitWorker();
+      for (let elapsed = 500; elapsed < 15_000; elapsed += 500) {
+        f.advance(500);
         await f.tick();
+        expect(f.stopped()).toBe(0);
+        expect(f.refused()).toBe([0, 1000, 3000, 7000].filter((at) => at <= elapsed).length);
       }
-      expect(f.refused()).toBe(3);
+      f.event({ type: "progress", text: "After outage" });
       f.finish();
+      f.advance(500);
       await f.tickUntil(() => f.posted.length > 0);
+      expect(f.events).toContainEqual(
+        expect.objectContaining({ event: { type: "progress", text: "After outage" } }),
+      );
       expect(f.posted.map((result) => result.stopReason)).toEqual(["end_turn"]);
       expect(f.errors.join("\n")).toContain(
         "Runner request POST /v1/runs/run/answers failed with HTTP 503 after 9000 ms.",
@@ -922,33 +930,6 @@ test("shutdown bounds an in-flight result and ignores its late response", async 
     expect(f.errors.join("\n")).not.toContain("closed");
   } finally {
     f.releasePost();
-    await f.cleanup();
-  }
-});
-
-test("delivery resumes after a 15-second grant outage", async () => {
-  const f = await fixture();
-  try {
-    let elapsed = 0;
-    const attempts: number[] = [];
-    const grant = f.daemon.issueRunGrant;
-    f.daemon.issueRunGrant = async (...args) => {
-      attempts.push(elapsed);
-      if (elapsed < 15_000) throw new RunnerRequestError(503, "POST", "/grant", 1);
-      return grant(...args);
-    };
-    f.jumpWall(31_000);
-    for (; elapsed <= 15_000; elapsed += 1000) {
-      await f.tick();
-      f.advance(1000);
-    }
-    expect(attempts.slice(0, 5)).toEqual([0, 1000, 3000, 7000, 15_000]);
-    f.event({ type: "progress", text: "After outage" });
-    await f.tick();
-    expect(f.events).toContainEqual(
-      expect.objectContaining({ event: { type: "progress", text: "After outage" } }),
-    );
-  } finally {
     await f.cleanup();
   }
 });

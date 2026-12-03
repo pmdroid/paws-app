@@ -1044,6 +1044,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           : [{ ...withLive, repositories: options.allowedRepositories ?? null, terminated }]),
         { ...withLive, repositories: options.allowedRepositories ?? null },
         ...(live === undefined ? [] : [withLive]),
+        ...(live?.some(({ renew }) => renew === false)
+          ? [{ ...withAgents, live: live.filter(({ renew }) => renew !== false) }]
+          : []),
         withAgents,
         ...(coding === undefined ? [] : [withRuntimes]),
         ...(installed === undefined ? [] : [withSkills]),

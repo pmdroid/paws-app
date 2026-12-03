@@ -879,32 +879,26 @@ export async function probeRunnerBackend(
     }
     await clearHostStatus(runnerId);
     observe("a refused, failed or missing stop checkpoint prevents interruption retry", true, {});
-    await git(["-C", source, "reset", "--hard", base]);
-    const stalled = await item();
-    const stallOutcome = backend.forItem(stalled.id)(input(stalled));
-    const stalledTurn = assert.rejects(stallOutcome, /worker stalled/);
-    const stalledCommand = await next();
-    assert.equal(stalledCommand.type, "run");
-    const assignment = { runnerId, runId: stalled.run.id, generation: 1 };
-    const grantForStall = await work.issueGrant({ ...assignment, commandId: stalledCommand.id });
-    await results.submit({
-      ...assignment,
-      token: grantForStall.token,
-      result: {
-        ...result(stalledCommand),
-        candidateSha: head,
-        stopReason: "error",
-        failureReason: "worker_stalled",
-      },
-    });
-    await stalledTurn;
-    await assert.rejects(work.currentAsync(stalled.run.id, 1), /fenced/);
-    const stalledItem = await getWorkItem(db, stalled.id);
-    assert.equal(stalledItem?.state, "recovering");
-    assert.equal(stalledItem?.checkpoint?.wipCommit, head);
-    observe("stalled worker releases its lease and keeps WIP", true, stalledItem?.state);
-    if (interruptionOnly) return;
-    await git(["-C", source, "reset", "--hard", head]);
+    if (interruptionOnly) {
+      const stalled = await item();
+      const outcome = assert.rejects(backend.forItem(stalled.id)(input(stalled)), /worker stalled/);
+      const command = await next();
+      const assignment = { runnerId, runId: stalled.run.id, generation: 1 };
+      const stalledGrant = await work.issueGrant({ ...assignment, commandId: command.id });
+      await results.submit({
+        ...assignment,
+        token: stalledGrant.token,
+        result: { ...result(command), stopReason: "error", failureReason: "worker_stalled" },
+      });
+      await outcome;
+      await assert.rejects(work.currentAsync(assignment.runId, assignment.generation), /fenced/);
+      observe(
+        "stalled worker releases its lease and enters recovery",
+        (await getWorkItem(db, stalled.id))?.state === "recovering",
+        {},
+      );
+      return;
+    }
     const stoppedWith = async (errorMessage: string, sessionId: string) => {
       const record = await item();
       const run = backend.forItem(record.id)(input(record));
@@ -1299,7 +1293,6 @@ export async function probeRunnerBackend(
         recovered: recovered instanceof Error ? recovered.message : recovered,
       },
     );
-    const fetchedBeforeReview = fetched;
     const reviewer = await item();
     let text = "";
     const reviewed = backend.forItem(reviewer.id)(
@@ -1355,7 +1348,7 @@ export async function probeRunnerBackend(
     });
     await reviewed;
     assert.equal(text, "[]");
-    assert.equal(fetched, fetchedBeforeReview);
+    assert.equal(fetched, 1);
     observe(
       "independent remote review replays a resumed prompt, forwards final findings once and cannot publish a candidate",
       true,

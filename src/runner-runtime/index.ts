@@ -45,7 +45,6 @@ import {
   publishRunnerAnswer,
   runnerFollowUpRequestId,
   runnerHandoverRequestId,
-  RUNNER_PRESERVE_STALLED_ID,
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
   runnerGitHubReadId,
@@ -64,7 +63,6 @@ import {
   PAWS_ALIVE_LEASE_SKEW_MS,
   RUNNER_AUTHORITY_STOP_MS,
   RUNNER_LEASE_GRACE_MS,
-  RUNNER_HANDOVER_LIMIT_MS,
   GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
   RunnerResultSchema,
@@ -185,8 +183,6 @@ type Active = {
   delivering?: Promise<void>;
   deliveryRetry?: { tries: number; at: number };
   lastEventAt?: number;
-  stallDeadlineAt?: number;
-  preserving?: boolean;
   agentExit?: { marker: string; at: number };
   stopped?: Promise<void>;
   dispatching?: Promise<void>;
@@ -629,13 +625,11 @@ export async function openRunnerRuntime(options: {
       return await remote(() => request(renewed));
     }
   }
-  function hasWorkerResult(id: string) {
+  function workerFile(id: string, name: "result.json" | "agent-state.txt") {
     try {
-      readRunnerResultFile(options.results, id, "result.json");
-      return true;
+      return readRunnerResultFile(options.results, id, name);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(error);
-      return false;
     }
   }
   function retire(entry: Active) {
@@ -929,21 +923,16 @@ export async function openRunnerRuntime(options: {
         execution.command.itemId,
         "optional file may be absent",
       );
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        report(error);
-        await fail(execution, "the runner restarted and the worker result is invalid");
-        journal.phase(execution.id, "interrupted");
+      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+      if (!missing || failureReason) {
+        await fail(
+          execution,
+          "the runner restarted without a valid worker result",
+          undefined,
+          failureReason,
+        );
         return;
       }
-    }
-    if (!worker && failureReason === "worker_stalled") {
-      await fail(
-        execution,
-        "the worker exited without a result before the runner restarted",
-        undefined,
-        failureReason,
-      );
-      return;
     }
     const { run } = worker ?? {};
     if (
@@ -1382,7 +1371,7 @@ export async function openRunnerRuntime(options: {
                       phase !== "preparing" &&
                       phase !== "publishing" &&
                       broker.alive?.(id) === false &&
-                      !hasWorkerResult(id)
+                      !workerFile(id, "result.json")
                         ? (false as const)
                         : undefined,
                   })),
@@ -1416,7 +1405,7 @@ export async function openRunnerRuntime(options: {
         const observed = monotonic();
         if (unreachable) {
           for (const retry of resultRetries.values()) retry.at = 0;
-          for (const { deliveryRetry } of active.values()) if (deliveryRetry) deliveryRetry.at = 0;
+          for (const entry of active.values()) if (entry.deliveryRetry) entry.deliveryRetry.at = 0;
         }
         unreachable = false;
         advertisedBudget = response.offlineBudgetMs;
@@ -1854,8 +1843,6 @@ export async function openRunnerRuntime(options: {
       journal.sent(entry.execution.id, delivery.sequence);
       entry.lastEventAt = monotonic();
     }
-  }
-  async function pollAnswers(entry: Active) {
     const answers = await withGrant(entry, (token) =>
       options.daemon.answers(
         entry.execution.command.runId,
@@ -1928,7 +1915,6 @@ export async function openRunnerRuntime(options: {
       entry.abort.signal.aborted ||
       !broker.alive ||
       !broker.resume ||
-      entry.preserving ||
       broker.alive(id) ||
       (entry.restarts ?? 0) >= 2
     )
@@ -2026,22 +2012,15 @@ export async function openRunnerRuntime(options: {
     });
   }
   async function complete(entry: Active) {
-    check(entry);
-    const id = entry.execution.id;
-    let publication = journal.publication(id);
-    if (!publication) {
-      const outcome = workerOutcome(entry.execution);
-      if (entry.stallDeadlineAt !== undefined) {
-        outcome.failureReason = "worker_stalled";
-        outcome.stopReason = "error";
-      }
-      publication = await journal.beginPublication(id, outcome);
-    }
-    entry.execution.phase = "publishing";
+    if (!journal.publication(entry.execution.id) && !(await workerFinished(entry))) return;
     await quiesce(entry);
     collectRuntimes(entry);
     check(entry);
     await deliver(entry);
+    const publication =
+      journal.publication(entry.execution.id) ??
+      (await journal.beginPublication(entry.execution.id, workerOutcome(entry.execution)));
+    entry.execution.phase = "publishing";
     const result: RunnerResult = { ...publication.result };
     try {
       await uploadSession(
@@ -2356,64 +2335,19 @@ export async function openRunnerRuntime(options: {
       options.deliveryWaitMs ?? 1_000,
     );
   }
-  async function checkWorkerStall(entry: Active) {
+  function checkWorkerStall(entry: Active) {
     if (entry.execution.phase !== "running") return;
-    let marker = "";
-    if (!entry.preserving) {
-      try {
-        marker = readRunnerResultFile(
-          options.results,
-          entry.execution.id,
-          "agent-state.txt",
-        ).toString();
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(error);
-        return;
-      }
-      if (!marker.startsWith("exited:")) {
-        entry.agentExit = undefined;
-        entry.stallDeadlineAt = undefined;
-        return;
-      }
-    }
-    if (entry.stallDeadlineAt !== undefined && monotonic() >= entry.stallDeadlineAt) {
-      if (!entry.preserving && broker.resume && entry.execution.command.type === "run") {
-        entry.preserving = true;
-        entry.stallDeadlineAt = monotonic() + 2 * RUNNER_HANDOVER_LIMIT_MS;
-        const id = entry.execution.id;
-        entry.resuming = (async () => {
-          await bounded(stopCall(id));
-          check(entry);
-          if (hasWorkerResult(id)) return;
-          publishRunnerAnswer(options.spool, id, {
-            requestId: RUNNER_PRESERVE_STALLED_ID,
-            answer: "yes",
-          });
-          await broker.resume!(id);
-        })().catch((error) => {
-          journalCaught(error, "runner-runtime.preserveStalled", entry.execution.command.itemId);
-          throw new WorkerStalled("could not start stalled worker preservation");
-        });
-        try {
-          await entry.resuming;
-        } finally {
-          entry.resuming = undefined;
-        }
-        return;
-      }
-      throw new WorkerStalled("the agent exited and its worker sent no events for ten minutes");
+    const marker = workerFile(entry.execution.id, "agent-state.txt")?.toString();
+    if (!marker?.startsWith("exited:")) {
+      entry.agentExit = undefined;
+      return;
     }
     const at = monotonic();
     if (entry.agentExit?.marker !== marker) entry.agentExit = { marker, at };
-    if (entry.stallDeadlineAt === undefined) {
-      if (at - Math.max(entry.agentExit.at, entry.lastEventAt ?? 0) < WORKER_STALL_MS) return;
-      if (entry.execution.command.type === "run") {
-        entry.stallDeadlineAt = at + RUNNER_HANDOVER_LIMIT_MS + 180_000;
-        entry.handover ??= { sent: 0 };
-        entry.handover.pending ??= now() + RUNNER_HANDOVER_LIMIT_MS;
-      }
-    }
-    if (entry.stallDeadlineAt === undefined)
+    if (
+      at - Math.max(entry.agentExit.at, entry.lastEventAt ?? 0) >= WORKER_STALL_MS &&
+      !workerFile(entry.execution.id, "result.json")
+    )
       throw new WorkerStalled("the agent exited and its worker sent no events for ten minutes");
   }
   async function advance(entry: Active) {
@@ -2424,21 +2358,10 @@ export async function openRunnerRuntime(options: {
         await deliverResult(entry.execution);
         return;
       }
-      if (await resumeIfCrashed(entry)) return;
-      const retryReady = (entry.deliveryRetry?.at ?? 0) <= monotonic();
-      if (journal.publication(entry.execution.id) || hasWorkerResult(entry.execution.id)) {
-        if (retryReady) await complete(entry);
-        else return;
-      } else {
-        if (entry.stallDeadlineAt !== undefined) await checkWorkerStall(entry);
-        if (retryReady) await deliver(entry);
-        if (await workerFinished(entry)) await complete(entry);
-        else {
-          await checkWorkerStall(entry);
-          if (!retryReady) return;
-          await pollAnswers(entry);
-        }
-      }
+      checkWorkerStall(entry);
+      if ((entry.deliveryRetry?.at ?? 0) > monotonic()) return;
+      await deliver(entry);
+      if (!(await resumeIfCrashed(entry))) await complete(entry);
       entry.deliveryRetry = undefined;
     } catch (error) {
       journalCaught(error, "runner-runtime.advance.deliver", entry.execution.command.itemId);

@@ -135,11 +135,11 @@ async function fixture(agent: "claude" | "codex" | "grok" = "claude") {
       ...extra,
     });
   }
-  const sessionFile = {
+  const sessionFile: FakeScript["steps"][number] = {
     type: "write_file",
     path: join(project, `${SESSION}.jsonl`),
     content: '{"type":"user"}\n',
-  } as const;
+  };
   const toolCall = (status: "in_progress" | "completed", delayMs?: number) => ({
     type: "update" as const,
     update:
@@ -180,45 +180,6 @@ async function fixture(agent: "claude" | "codex" | "grok" = "claude") {
     published,
   };
 }
-
-test.skipIf(!linux)(
-  "a preservation worker checkpoints edits and snapshots the previous session without launching an agent",
-  async () => {
-    const f = await fixture();
-    await f.execute([], {
-      async runAgent({ onEvent, role, worktreePath }) {
-        mkdirSync(join(f.sessionFile.path, ".."), { recursive: true });
-        writeFileSync(f.sessionFile.path, f.sessionFile.content);
-        await onEvent?.({ type: "session_started", role, sessionId: SESSION, cwd: worktreePath });
-        return {
-          role,
-          stopReason: "end_turn",
-          cancelled: false,
-          timedOut: false,
-          authRequired: false,
-          agentExited: true,
-        };
-      },
-    });
-    for (const name of ["result.json", "session.json", "session.ndjson.gz"])
-      rmSync(join(f.output, name), { force: true });
-    writeFileSync(join(f.checkout, "latest.txt"), "unsaved work");
-    const result = await f.execute([], {
-      resume: true,
-      preserveStalled: true,
-      runAgent: () => {
-        throw new Error("Preservation must not launch an agent");
-      },
-    });
-    expect(result.run.failureReason).toBe("worker_stalled");
-    const clone = await f.published(result.candidateSha!);
-    expect(readFileSync(join(clone, "latest.txt"), "utf8")).toBe("unsaved work");
-    expect(JSON.parse(readFileSync(join(f.output, "session.json"), "utf8"))).toMatchObject({
-      sessionId: SESSION,
-      commitSha: result.candidateSha,
-    });
-  },
-);
 
 test.skipIf(!linux)(
   "a handover waits for the running tool call, then publishes a WIP commit of the worktree and the Claude session",

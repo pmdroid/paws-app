@@ -16,8 +16,6 @@ import {
   readRunnerAnswer,
   runnerGitHubReadFailedId,
   runnerGitHubReadId,
-  runnerHandoverRequestId,
-  RUNNER_PRESERVE_STALLED_ID,
 } from "../src/runner-answers";
 import { z } from "zod";
 import { waitFor } from "./wait-for";
@@ -64,7 +62,6 @@ async function settleUntil(
 
 async function fixture(input: {
   pushMs?: number;
-  preserve?: boolean;
   chunkMs?: number;
   refuse?: Refusal;
   inTransit?: InTransit;
@@ -127,8 +124,6 @@ async function fixture(input: {
   };
   let pending: RunnerCommand[] = [command];
   let execution = "";
-  let alive = true;
-  const renewals: boolean[] = [];
   let issued = 0;
   const grants = new Map<string, number>();
   const sent: { type: string; token: string }[] = [];
@@ -186,20 +181,11 @@ async function fixture(input: {
       async stop(id) {
         stopped.push(id);
       },
-      alive: () => alive,
-      ...(input.preserve && {
-        async resume(id: string) {
-          expect(readRunnerAnswer(spool, id, RUNNER_PRESERVE_STALLED_ID)?.answer).toBe("yes");
-          alive = true;
-        },
-      }),
+      alive: () => true,
     },
     daemon: {
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live) {
-        renewals.push(
-          live?.some(({ runId, renew }) => runId === "run" && renew !== false) ?? false,
-        );
+      async heartbeat() {
         return { leases: [{ runId: "run", generation: 1, expiresAt: wall + 60_000 }], fenced: [] };
       },
       async pollCommands() {
@@ -282,7 +268,6 @@ async function fixture(input: {
     appendFileSync(join(directory, "events.jsonl"), `${JSON.stringify(value)}\n`);
   return {
     sent,
-    renewals,
     chunks,
     stopped,
     grants,
@@ -290,10 +275,6 @@ async function fixture(input: {
     calls,
     accesses,
     checkpointSha,
-    exitWorker: () => (alive = false),
-    agentExited: () =>
-      writeFileSync(join(directory, "agent-state.txt"), "exited:1", { mode: 0o640 }),
-    handover: () => readRunnerAnswer(spool, execution, runnerHandoverRequestId(1)),
     finish() {
       const bundle = join(directory, "candidate.bundle");
       copyFileSync(join(root, "checkpoint.bundle"), bundle);
@@ -369,72 +350,6 @@ async function fixture(input: {
 const linuxOnly = test.skipIf(
   process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0,
 );
-
-linuxOnly("a dead worker delivers its checkpoint before failure", async () => {
-  const f = await fixture({});
-  try {
-    f.checkpoint();
-    f.exitWorker();
-    await f.settleUntil("the failure is posted", () => f.posted.length > 0);
-    expect(f.sent.map(({ type }) => type)).toContain("checkpoint");
-    expect(f.posted[0]?.failureReason).toBe("worker_stalled");
-  } finally {
-    await f.cleanup();
-  }
-});
-
-linuxOnly("a finished worker keeps its lease while buffered events drain", async () => {
-  const f = await fixture({});
-  try {
-    f.finish();
-    f.checkpoint();
-    f.exitWorker();
-    await f.settleUntil("publication", () => f.posted.length > 0);
-    expect(f.renewals.at(-1)).toBe(true);
-    expect(f.sent.map(({ type }) => type)).toContain("checkpoint");
-  } finally {
-    await f.cleanup();
-  }
-});
-
-linuxOnly("an unresponsive worker is replaced by a preservation worker", async () => {
-  const f = await fixture({ preserve: true });
-  try {
-    f.agentExited();
-    await f.tick();
-    f.advance(600_000);
-    await f.settleUntil("handover requested", () => Boolean(f.handover()));
-    f.advance(300_000);
-    await f.settleUntil("stalled worker stopped", () => f.stopped.length > 0);
-    f.finish();
-    await f.settleUntil("preserved candidate posted", () => f.posted.length > 0);
-    expect(f.posted[0]).toMatchObject({
-      failureReason: "worker_stalled",
-      candidateSha: f.checkpointSha,
-    });
-  } finally {
-    await f.cleanup();
-  }
-});
-
-linuxOnly("a stalled run publishes its handover candidate before failure", async () => {
-  const f = await fixture({});
-  try {
-    f.agentExited();
-    await f.tick();
-    f.advance(600_000);
-    await f.settleUntil("handover requested", () => Boolean(f.handover()));
-    expect(f.stopped).toEqual([]);
-    f.finish();
-    await f.settleUntil("the preserved failure is posted", () => f.posted.length > 0);
-    expect(f.posted[0]).toMatchObject({
-      failureReason: "worker_stalled",
-      candidateSha: f.checkpointSha,
-    });
-  } finally {
-    await f.cleanup();
-  }
-});
 
 linuxOnly(
   "a checkpoint whose push outlasts the run grant still sends its event with a fresh grant",
