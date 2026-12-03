@@ -139,6 +139,8 @@ test("a fenced lease on every attempt asks after three attempts instead of defer
   expect(result.questions[0]!.body, result.detail).toContain(
     "The runner stopped sending heartbeats.",
   );
+  expect(result.checkpointSha).toMatch(/^[a-f0-9]{40}$/);
+  expect(result.questions[0]!.body, result.detail).toContain(`WIP commit ${result.checkpointSha}`);
   expect(result.runs, result.detail).toEqual(["implement:lost"]);
 }, 60_000);
 
@@ -896,6 +898,7 @@ async function runRemoteFault(fault: Fault) {
         }
         if (command.type !== "run") continue;
         if (fault === "fenced" && runner.faulty) {
+          if (runner.faultedAttempts === 0) await checkpoint(command);
           runner.faultedAttempts++;
           runner.stale = true;
           await expireLease(

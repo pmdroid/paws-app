@@ -74,8 +74,11 @@ async function answerSpentBudget(answer: string) {
       "runner-wait",
       recoveryBudgetQuestion("ACME-7", spent, null, "paws/acme-7"),
       {
-        options: ["Retry", RETRY_ANOTHER_AGENT, "Stop"],
-        context: "codex",
+        options: [
+          "Retry",
+          { label: RETRY_ANOTHER_AGENT, value: `${RETRY_ANOTHER_AGENT} (codex)` },
+          "Stop",
+        ],
         reason: RECOVERY_BUDGET_REASON,
         now: clock.now(),
       },

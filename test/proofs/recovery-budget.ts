@@ -1,6 +1,10 @@
 import { RecoveryBudgetExhausted } from "../../src/core";
 import { syncSteps } from "../../src/db";
+import { seed } from "../pglite-fixtures";
+import { workspaceWithRunners } from "../runner-slot-fixture";
 import type { Proof } from "./harness";
+
+let runnerId: string;
 
 export default {
   covers: ["src/loop/recovery-budget.ts"],
@@ -11,7 +15,7 @@ export default {
       agent,
       runners:
         agent === "codex" || agent === "claude"
-          ? [{ id: "fixture", name: "Fixture", rejection: null, hostConfig: null }]
+          ? [{ id: runnerId, name: "Fixture", rejection: null, hostConfig: null }]
           : [],
     })),
   agent(input) {
@@ -29,6 +33,9 @@ export default {
     return [];
   },
   async run(proof) {
+    const { pair } = await workspaceWithRunners(proof.store);
+    runnerId = await pair("Fixture", 2, null);
+    await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     await proof.delegate();
     const waiting = await proof.waitFor(
       "recovery question in Linear",

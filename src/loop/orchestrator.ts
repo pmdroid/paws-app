@@ -3518,9 +3518,12 @@ export class Orchestrator {
         {
           reason,
           options: alternate
-            ? [UNCHANGING_ERROR_RETRY, RETRY_ANOTHER_AGENT, UNCHANGING_ERROR_STOP]
+            ? [
+                UNCHANGING_ERROR_RETRY,
+                { label: RETRY_ANOTHER_AGENT, value: `${RETRY_ANOTHER_AGENT} (${alternate})` },
+                UNCHANGING_ERROR_STOP,
+              ]
             : [UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
-          ...(alternate ? { context: alternate } : {}),
           now,
         },
       );
