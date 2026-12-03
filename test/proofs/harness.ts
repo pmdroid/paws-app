@@ -323,7 +323,8 @@ function fixtureGitHub(input: {
         request.body as { query: string; variables: Record<string, unknown> },
       );
       if (update) return update;
-      if (ci.unreadable) return { status: 502, body: { message: "Bad Gateway" } };
+      if (ci.unreadable)
+        return { status: 200, body: { errors: [{ message: "CI data unavailable" }] } };
       if ((request.body as { query: string }).query.startsWith("query PullReview"))
         return {
           status: 200,

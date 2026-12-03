@@ -6,6 +6,7 @@ import { runAgent, type RunAgentOptions } from "../src/acp";
 import { reviewRequirements } from "../src/closeout-spec";
 import { useMemorySettings, writeAgentSettings } from "../src/config";
 import {
+  FakeClock,
   IDENTITY_REJECTION,
   JOB_KIND,
   MAX_STARTUP_RETRIES,
@@ -51,10 +52,8 @@ test("a mirror refresh that GitHub answers with a 503 before Closeout retries an
   const result = await runPreflight({ mirror: 503, times: 1 });
   expect(result.state, result.detail).toBe("running");
   expect(result.implemented, result.detail).toBe(true);
-  expect(result.retries, result.detail).toEqual([1]);
+  expect(result.retries, result.detail).toEqual([]);
   expect(result.questions, result.detail).toEqual([]);
-  expect(result.detail).toContain("fetch --prune");
-  expect(result.detail).toContain("returned error: 503");
 }, 90_000);
 
 test("a remote preparation that times out retries with backoff and asks no question", async () => {
@@ -355,7 +354,8 @@ async function runPreflight(fault: {
       subIssues: [],
     },
   ]);
-  const jobs = new JobLoop(db, systemClock);
+  const clock = mirror ? new FakeClock(Date.now()) : systemClock;
+  const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, systemClock);
   let remaining = fault.times;
   let sequence = 0;
@@ -363,6 +363,7 @@ async function runPreflight(fault: {
   let onStarted = () => {};
   const started = new Promise<void>((resolve) => (onStarted = resolve));
   const orchestrator = attachOrchestrator({
+    clock,
     store: db,
     admission: workspaceAdmission(db),
     jobs,
@@ -481,6 +482,16 @@ async function runPreflight(fault: {
       const job = await Promise.race([ticking, started]);
       if (implemented) break;
       ticking = undefined;
+      if (clock instanceof FakeClock) {
+        const held = (await listJobs(db)).find(
+          (entry) => entry.queue === JOB_KIND.resume && entry.status === "pending",
+        );
+        if (held && held.runAt > clock.now()) {
+          expect(held.runAt - clock.now()).toBe(300_000);
+          expect(await stateOfPg(db, "ENG-7")).toBe("running");
+          clock.advance(held.runAt - clock.now());
+        }
+      }
       if (job === null) {
         await outbox.tick();
         await Bun.sleep(20);

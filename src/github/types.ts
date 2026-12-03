@@ -95,6 +95,13 @@ export class GitHubTokenError extends Error {
   }
 }
 
+export class GitHubNetworkError extends Error {
+  override readonly name = "GitHubNetworkError";
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
+
 /** HTTP and GraphQL failures retain the response for the shared retry classifier. */
 export class GitHubHttpError extends Error {
   override readonly name = "GitHubHttpError";

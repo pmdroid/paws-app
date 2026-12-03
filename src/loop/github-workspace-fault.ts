@@ -1,0 +1,35 @@
+import { isTransient, isTransientGitError } from "../core";
+import { GitHubHttpError, GitHubNetworkError, GitHubTokenError } from "../github";
+
+export const GITHUB_WORKSPACE_RETRY_MS = 5 * 60_000;
+
+export class GitHubWorkspaceFault extends Error {
+  override readonly name = "GitHubWorkspaceFault";
+
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
+
+export function isGitHubWorkspaceFault(error: unknown, githubRequest = false): boolean {
+  let current = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth++) {
+    if (current instanceof GitHubTokenError && (current.status === 401 || current.status === 404))
+      return true;
+    if (current instanceof GitHubHttpError && current.status >= 500) return true;
+    if (current instanceof GitHubNetworkError || current instanceof GitHubWorkspaceFault)
+      return true;
+    const { name, code, message, stderr, cause } = current as Record<string, unknown>;
+    if (
+      (typeof stderr === "string" && isTransientGitError(stderr)) ||
+      name === "GitTransportError" ||
+      (githubRequest &&
+        (name === "TimeoutError" ||
+          isTransient({ code }) ||
+          (message === "fetch failed" && cause === undefined)))
+    )
+      return true;
+    current = cause;
+  }
+  return false;
+}
