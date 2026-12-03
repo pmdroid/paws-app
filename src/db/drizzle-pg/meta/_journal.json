@@ -607,8 +607,36 @@
     {
       "idx": 86,
       "version": "7",
-      "when": 1796275875331,
-      "tag": "0086_repository_agent_settings",
+      "when": 1796279152450,
+      "tag": "0086_member_linear_session_detail",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1796281951704,
+      "tag": "0087_runner_command_run_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1796281953954,
+      "tag": "0088_drop_manual_runner_command_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1796282204553,
+      "tag": "0089_exe_dev_issue_vm_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1796282347820,
+      "tag": "0090_repository_agent_settings",
       "breakpoints": true
     }
   ]

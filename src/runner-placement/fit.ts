@@ -110,12 +110,17 @@ export function* runnerModelCatalogSteps(
   return { models, updatedAt: row.updatedAt };
 }
 
+export const openRouterModel = (agent: string, model: string | null | undefined) =>
+  agent === "opencode" && (model?.startsWith("openrouter/") ?? false);
+
 export function* runnerOffersModelSteps(
   q: Q,
   runnerId: string,
   agent: string,
   model: string,
+  apiKeyChecked = false,
 ): Steps<boolean> {
+  if (apiKeyChecked && openRouterModel(agent, model)) return true;
   const catalog = yield* runnerModelCatalogSteps(q, runnerId, agent);
   return catalog?.models.includes(model) ?? false;
 }
@@ -134,9 +139,11 @@ export function* resolveRunnerAccountSteps(
   checks: {
     requiresOAuthSteps?: (q: Q, accountId: string) => Steps<boolean>;
     refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
+    apiKeySteps?: (q: Q, accountId: string) => Steps<boolean>;
   } = {},
 ): Steps<AccountFit | AccountRefusal> {
-  const { requiresOAuthSteps, refreshableSteps } = checks;
+  const { requiresOAuthSteps, refreshableSteps, apiKeySteps } = checks;
+  const routed = apiKeySteps && openRouterModel(input.agent, input.model) ? apiKeySteps : null;
   const bindings = (yield* listAgentBindingsSteps(q, workspaceId)).filter(
     (binding) => binding.runnerId === runner.id && binding.agent === input.agent,
   );
@@ -145,7 +152,7 @@ export function* resolveRunnerAccountSteps(
     input.role !== "reviewer" &&
     input.catalog !== false &&
     input.model &&
-    !(yield* runnerOffersModelSteps(q, runner.id, input.agent, input.model))
+    !(yield* runnerOffersModelSteps(q, runner.id, input.agent, input.model, !!routed))
   )
     return {
       reason: modelUnofferedReason(input.agent, input.model),
@@ -159,6 +166,10 @@ export function* resolveRunnerAccountSteps(
       (input.bindingId && input.bindingId !== binding.id)
     )
       continue;
+    if (routed && !(yield* routed(q, binding.accountId))) {
+      refusals.push({ reason: "OpenRouter models need an API-key account", code: "model" });
+      continue;
+    }
     if (
       input.agent === "claude" &&
       input.role === "reviewer" &&

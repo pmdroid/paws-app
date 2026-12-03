@@ -52,6 +52,7 @@ export const workspaceMember = pgTable(
     manualRole: text("manual_role"),
     revokedAt: bigint("revoked_at", { mode: "number" }),
     revokedBy: text("revoked_by").references(() => workspaceUser.id),
+    linearSessionDetail: text("linear_session_detail"),
   },
   (table) => [
     primaryKey({
@@ -62,6 +63,10 @@ export const workspaceMember = pgTable(
     check("workspace_member_check_2", sql`source IN ('linear','manual')`),
     check("workspace_member_check_3", sql`active IN (0,1)`),
     check("workspace_member_check_4", sql`manual_role IN ('owner','admin','member','observer')`),
+    check(
+      "workspace_member_check_5",
+      sql`linear_session_detail IN ('quiet','standard','detailed')`,
+    ),
   ],
 );
 

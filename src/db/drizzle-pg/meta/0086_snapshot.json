@@ -1,5 +1,5 @@
 {
-  "id": "648744d2-8a75-455e-bec6-f32e2850f809",
+  "id": "c971c6bf-97ea-459d-8a34-e3f18c8e5de4",
   "prevId": "b5a0cd61-9e11-40b7-b911-34c77f1799fe",
   "version": "7",
   "dialect": "postgresql",
@@ -4068,60 +4068,6 @@
           "value": "confirmed_at >= 0"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.repository_agent_settings": {
-      "name": "repository_agent_settings",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "repository": {
-          "name": "repository",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "allowed_agents": {
-          "name": "allowed_agents",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "allowed_models": {
-          "name": "allowed_models",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "max_effort": {
-          "name": "max_effort",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reviewer": {
-          "name": "reviewer",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "repository_agent_settings_workspace_id_repository_pk": {
-          "name": "repository_agent_settings_workspace_id_repository_pk",
-          "columns": ["workspace_id", "repository"]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.repository_catalog": {
@@ -19258,6 +19204,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "linear_session_detail": {
+          "name": "linear_session_detail",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -19314,6 +19266,10 @@
         "workspace_member_check_4": {
           "name": "workspace_member_check_4",
           "value": "manual_role IN ('owner','admin','member','observer')"
+        },
+        "workspace_member_check_5": {
+          "name": "workspace_member_check_5",
+          "value": "linear_session_detail IN ('quiet','standard','detailed')"
         }
       },
       "isRLSEnabled": false

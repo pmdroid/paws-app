@@ -1,15 +1,15 @@
 import { chmodSync, closeSync, constants, lstatSync, openSync, readdirSync } from "node:fs";
+import { utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { journal, journalCaught } from "../journal";
+import { EXECUTION_FOLDER, RUN_FOLDER, removeSweepRoot } from "./agent-sweep";
 import { removeRunnerTreeSteps } from "./accounts";
 
 export const RUNNER_WORK_SWEEP_EVERY_MS = 3_600_000;
 const CHECKOUT_IDLE_MS = 24 * 3_600_000;
 const RUN_STATE_IDLE_MS = 3 * CHECKOUT_IDLE_MS;
 const RUN_STATE_SWEEP_LIMIT = 5_000;
-const RUN_FOLDER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const EXECUTION_FOLDER = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const PACE_ENTRIES = 1_000;
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "";
@@ -50,12 +50,14 @@ export function* measureSteps(path: string): Generator<void, { bytes: number; ne
 }
 
 export async function paced<T>(
-  steps: Generator<void, T>,
+  steps: Generator<void | number, T>,
   stop: () => boolean,
+  onRemove?: (size: number) => void,
 ): Promise<T | undefined> {
   for (let count = 1; ; count++) {
     const next = steps.next();
     if (next.done) return next.value;
+    if (next.value !== undefined) onRemove?.(next.value);
     if (count % PACE_ENTRIES) continue;
     await yieldToLoop();
     if (stop()) return undefined;
@@ -121,6 +123,11 @@ export function createRunnerWorkCleaner(options: {
   holds: () => ReadonlySet<string>;
   now?: () => number;
   signal?: AbortSignal;
+  agentSweep?: {
+    remove: (name: string, stop: () => boolean) => Promise<number | undefined>;
+    docker: () => Promise<{ bytes: number; failures: number }>;
+    stamp: string;
+  };
 }) {
   const now = options.now ?? Date.now;
   const queue = new Set<string>();
@@ -151,18 +158,26 @@ export function createRunnerWorkCleaner(options: {
       const measured = await paced(measureSteps(path), stop);
       if (!measured || (idleBefore !== undefined && measured.newest >= idleBefore) || stop())
         return false;
-      const done = await paced(
-        (function* () {
-          yield* removeRunnerTreeSteps(path);
-          return true;
-        })(),
-        stop,
-      );
-      if (!done) return false;
+      const agent = runStates ? undefined : options.agentSweep;
+      const deletion = agent
+        ? removeSweepRoot(options.workRoot, name, 0o770)
+        : removeRunnerTreeSteps(path);
+      let bytes = agent ? 0 : measured.bytes;
+      try {
+        await paced(deletion, stop, (size) => (bytes += size));
+        if (stop()) return false;
+      } catch (error) {
+        if (!agent || stop() || !["EACCES", "EPERM"].includes(errorCode(error))) throw error;
+        const swept = await agent.remove(name, stop);
+        if (swept === undefined) return false;
+        bytes += swept;
+      } finally {
+        deletion.return(undefined);
+      }
       failed.delete(key);
       removed++;
-      removedBytes += measured.bytes;
-      journal(`runner work root removed name=${key} reason=${reason} bytes=${measured.bytes}`);
+      removedBytes += bytes;
+      journal(`runner work root removed name=${key} reason=${reason} bytes=${bytes}`);
       return true;
     } catch (error) {
       failed.add(key);
@@ -216,7 +231,27 @@ export function createRunnerWorkCleaner(options: {
     } finally {
       if (runs !== undefined) closeSync(runs);
     }
-    journal(`runner work root swept removed=${removed} bytes=${removedBytes} failed=${failures}`);
+    let dockerBytes = 0;
+    const agent = options.agentSweep;
+    if (agent && !options.signal?.aborted) {
+      try {
+        const last = stat(agent.stamp);
+        if (!last || now() - last.mtimeMs >= CHECKOUT_IDLE_MS) {
+          writeFileSync(agent.stamp, "");
+          const at = new Date(now());
+          utimesSync(agent.stamp, at, at);
+          const result = await agent.docker();
+          dockerBytes = result.bytes;
+          failures += result.failures;
+        }
+      } catch (error) {
+        failures++;
+        journalCaught(error, "runner-execution.workRoot.docker", null);
+      }
+    }
+    journal(
+      `runner work root swept removed=${removed} bytes=${removedBytes} failed=${failures} docker_reclaimed_bytes=${dockerBytes}`,
+    );
   }
 
   return {

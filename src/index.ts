@@ -108,6 +108,8 @@ import {
   githubMirrorsOn,
   useActiveGitHubMirrors,
   loadSettings,
+  linearSessionDetail,
+  readSettingSections,
   MEMBER_VM_PROVIDERS,
   memberVmKeyReadable,
   memberVmProvider,
@@ -351,6 +353,7 @@ import {
 import { createExecutionControls } from "./execution-controls";
 import {
   createIssueVmDrivers,
+  enabledIssueVmProviders,
   issueVmProviderVmId,
   createIssueVmSweep,
   ISSUE_VM_SWEEP_EVERY_MS,
@@ -411,6 +414,7 @@ import {
   STORAGE_CLEANUP_TICK_MS,
   createStorageCleanup,
 } from "./storage-cleanup";
+import { createCostsHandler } from "./costs";
 import { createRunnerHostMetrics } from "./runner-host-metrics";
 import {
   createImprovementsHttp,
@@ -1393,24 +1397,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
   });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
+    exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
+    exeDevSize: () => vmSizeFor(memberVmSettings(), "exe-dev"),
     boat: memberVmBoat,
     instaBox: memberVmInstaBox,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
   });
-  const issueVmProviderOn = (provider: IssueVmProvider) => {
-    if (provider === "host" || options?.issueVmDrivers !== undefined) return true;
-    if (provider === "exe-dev" || memberVmSettings()?.offProviders?.includes(provider))
-      return false;
-    try {
-      return readVmProviderToken(paths.home, provider) !== null;
-    } catch (caughtError) {
-      journalCaught(caughtError, "index.issueVmProviderOn", null);
-      return false;
-    }
-  };
   const issueVmProviders = () =>
-    (Object.keys(issueVmDrivers) as IssueVmProvider[]).filter(issueVmProviderOn);
+    options?.issueVmDrivers
+      ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
+      : enabledIssueVmProviders(issueVmDrivers, paths.home, memberVmSettings());
   const MEMBER_VM_STOP_WAIT_MS = 15_000;
   const provisionMemberVm = createMemberVmProvisioning({
     readToken: exeDevToken,
@@ -1485,6 +1482,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     requiresOAuthSteps: function* (q: Q, accountId: string) {
       const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
       return stored?.blob?.includes(".claude/paws-oauth.json") ?? false;
+    },
+    apiKeySteps: function* (q: Q, accountId: string) {
+      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
+      return stored?.blob?.includes(".paws/api-key.json") ?? false;
     },
     refreshableSteps: function* (q: Q, accountId: string) {
       if ((yield* readAgentAuthSteps(q, accountId)) !== null) return false;
@@ -1725,6 +1726,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       storageUsage,
       telemetry,
       deployLag,
+      costs: createCostsHandler(store),
       doctor: () =>
         realProbe(envSource, store).then(
           async (probe) =>
@@ -2210,6 +2212,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         jobs: created.jobs,
         outbox: created.outbox,
         pawsRoot: paths.home,
+        linearSessionDetail: () =>
+          linearSessionDetail(readSettingSections(paths.home)["linear_session"]),
         tracker,
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),
@@ -2288,6 +2292,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   memberUserId: scope.ownerUserId,
                   itemId,
                   providers: issueVmProviders(),
+                  exeDevSize: vmSizeFor(memberVmSettings(), "exe-dev"),
                   now,
                 });
               },
@@ -2795,8 +2800,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       created.jobs.register(ALERTS_EXPORT_JOB, async () => {
-        const { muted } = await readAlertSettings(store);
-        await exportAlerts(store, telemetry, Date.now(), muted);
+        const { muted, slack, workspaceId } = await readAlertSettings(store);
+        await exportAlerts(store, telemetry, Date.now(), muted, {
+          settings: { ...slack, ...(workspaceId === undefined ? {} : { workspaceId }) },
+          origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+        });
       });
       await enqueueJobOnce(store, {
         queue: ALERTS_EXPORT_JOB,

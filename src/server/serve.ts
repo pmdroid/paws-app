@@ -6,6 +6,7 @@ import { refreshStoredSecrets } from "../credentials";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
+import type { createCostsHandler } from "../costs";
 import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
 import { createGitHubRepositorySetup } from "./github-repository-setup";
 import { createHostedGitHubConnect } from "./github-connect";
@@ -19,6 +20,8 @@ import {
   acceptSlackInteraction,
   acceptSlackMention,
   acceptSlackSessionStop,
+  createSlackAuth,
+  slackCaller,
   createSlackChannelAccess,
   createSlackConnect,
   createSlackLinkPage,
@@ -82,7 +85,7 @@ import {
   handleRunnerPackagesSettingsRequest,
   type RepositoryVmSettingsOptions,
   handleBriefSettingsRequest,
-  ALERT_SETTINGS_PATH,
+  ALERT_SETTINGS_PATHS,
   FINDING_SETTINGS_PATH,
   AGENT_UPDATE_SETTINGS_PATH,
   handleAgentUpdateSettingsRequest,
@@ -109,6 +112,8 @@ import {
   VM_PROVIDERS_SETTINGS_PATH,
   handleTimeLimitSettingsRequest,
   handleSplitSettingsRequest,
+  handleLinearSessionSettingsRequest,
+  LINEAR_SESSION_SETTINGS_PATH,
   handleGitHubAccessSettingsRequest,
   GITHUB_ACCESS_SETTINGS_PATH,
   handleCloseoutSummaryRequest,
@@ -211,6 +216,7 @@ export type ServerOptions = {
   vmProviderChecks?: VmProviderCheckService;
   doctor?: () => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
+  costs?: ReturnType<typeof createCostsHandler>;
   retros?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -421,6 +427,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.telemetry ? { telemetry: options.telemetry } : {}),
           ...(options.vmProviderChecks ? { vmProviderChecks: options.vmProviderChecks } : {}),
           ...(options.doctor ? { doctor: options.doctor } : {}),
+          ...(options.costs ? { costs: options.costs } : {}),
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.storageCleanup ? { storageCleanup: options.storageCleanup } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
@@ -493,6 +500,7 @@ type Secrets = {
   vmProviderChecks?: ServerOptions["vmProviderChecks"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
+  costs?: ServerOptions["costs"];
   improvements?: ServerOptions["improvements"];
   executionControls?: ServerOptions["executionControls"];
   blockerChecks?: ServerOptions["blockerChecks"];
@@ -656,7 +664,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               path === REPOSITORY_VM_SETTINGS_PATH ||
               path === SPLIT_SETTINGS_PATH) &&
             request.method === "GET"
-          )) ||
+          ) &&
+          path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
       const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
       if (
@@ -845,11 +854,24 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path === ALERT_SETTINGS_PATH && secrets.store) {
+  if (ALERT_SETTINGS_PATHS.includes(path) && secrets.store) {
     const store = secrets.store;
     return (await handleAlertSettingsRequest(request, {
       store,
       csrfToken,
+      ...(principal === undefined ? {} : { workspaceId: principal.workspaceId }),
+      slackCall: async () => {
+        const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+        if (!workspaceId) return null;
+        const env = secrets.statusEnv ?? process.env;
+        const auth = createSlackAuth({
+          home: loadRuntime(env).env.home,
+          db: store,
+          env,
+          workspaceId,
+        });
+        return slackCaller(fetch, await auth.ensureFresh());
+      },
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
@@ -1016,6 +1038,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
+  if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
   if (path === ALERTS_PATH && secrets.store) {
     if (request.method !== "GET")
       return Response.json({ error: "Method not allowed" }, { status: 405 });
@@ -1242,6 +1265,26 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       store,
       workspaceId: principal?.workspaceId ?? null,
+      ...(principal === undefined ? {} : { role: principal.role }),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    }))!;
+  }
+  if (path === LINEAR_SESSION_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
+    const store = secrets.store;
+    return (await handleLinearSessionSettingsRequest(request, {
+      home: secrets.agentSettings.home,
+      csrfToken,
+      store,
+      workspaceId: principal?.workspaceId ?? null,
+      userId: principal?.userId ?? null,
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {

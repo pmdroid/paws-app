@@ -42,6 +42,7 @@ Repository rules live in `.rulecheck/rules`. Run `rulecheck test --strict-fixtur
 | `src/closeout-spec`                                      | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
 | `src/core`                                               | Domain types, states, pure transition() and execution policies        |
+| `src/costs`                                              | Workspace cost totals and member visibility                           |
 | `src/credentials`                                        | Secret file access and credential refresh                             |
 | `src/dashboard`                                          | Dashboard client, server contract and build                           |
 | `src/dashboard-links`                                    | Canonical dashboard paths and links                                   |

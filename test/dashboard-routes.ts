@@ -302,6 +302,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     "hooks",
     "issue-vm",
     "splits",
+    "linear-session",
     "vm-sizes",
     "merging",
     "skills",
@@ -319,6 +320,14 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
       },
     ),
   ),
+  api("GET", "/api/settings/alerts/slack-channels", "preserved", "src/settings", {
+    sample: "/api/settings/alerts/slack-channels",
+    member: 403,
+  }),
+  api("POST", "/api/settings/alerts/test", "preserved", "src/settings", {
+    sample: "/api/settings/alerts/test",
+    member: 403,
+  }),
   api("GET", "/api/settings/closeout-summary", "preserved", "src/settings", {
     sample: "/api/settings/closeout-summary",
   }),
@@ -372,6 +381,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET", "/api/metrics", "preserved", "src/settings", {
     sample: "/api/metrics?names=http.request&step=hour",
   }),
+  api("GET", "/api/costs", "canonical", "src/costs", { sample: "/api/costs" }),
   api("GET", "/api/alerts", "canonical", "src/alerts", { sample: "/api/alerts", member: 403 }),
   api("GET", "/api/metrics/stages", "preserved", "src/settings", {
     sample: "/api/metrics/stages?repository=acme/app",

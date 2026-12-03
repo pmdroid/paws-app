@@ -10,7 +10,7 @@ const BOAT_SIZES = [
   [16, 32, 251],
 ] as const;
 
-type Size = readonly [cpu: number, memory: number, disk?: number];
+type Size = readonly [cpu: number, memory: number, disk?: number | undefined];
 
 const compareSizes = ([c1, m1, d1]: Size, [c2, m2, d2]: Size) =>
   c1 - c2 || m1 - m2 || (d1 ?? 0) - (d2 ?? 0);
@@ -31,7 +31,7 @@ export class IssueVmTooLargeError extends Error {
   }
 }
 
-function fits([cpu, memory, disk]: Size, spec: IssueVmSpec) {
+export function fits([cpu, memory, disk]: Size, spec: IssueVmSpec) {
   return (
     cpu >= spec.vcpus &&
     memory >= spec.memoryGb &&

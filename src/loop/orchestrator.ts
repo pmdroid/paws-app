@@ -227,6 +227,7 @@ import {
   type AgentLabelProblem,
   type AgentProfile,
   type AgentProfiles,
+  type LinearSessionDetail,
   type MergeSettings,
 } from "../config";
 import type { RepositoryConfig, RepositoryConfigReader } from "../repository-config";
@@ -904,6 +905,7 @@ export type OrchestratorOptions = {
   outbox: OutboxDispatcher;
   pawsRoot: string;
   home?: string;
+  linearSessionDetail?: () => LinearSessionDetail;
   /** Builds the Closeout gate for one evaluation. Tests pass the Closeout fake. */
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   /** Reads the review requirements from the trusted Closeout policy. Tests pass a fake. */
@@ -2975,6 +2977,7 @@ export class Orchestrator {
       context,
       this.store,
       files && storage ? { files, ...storage } : undefined,
+      this.options.linearSessionDetail,
     );
   }
 
