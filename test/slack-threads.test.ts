@@ -3106,6 +3106,36 @@ test("progress updates post one work message with a Stop button and then edit it
   expect(f.posts("chat.update")).toHaveLength(1);
 });
 
+test("an activity the Linear session level suppresses isn't mirrored to the Slack thread", async () => {
+  const { f, tracker } = await filedTask();
+  const send = async (key: string, level: "quiet" | "detailed") => {
+    const row = {
+      target: "linear" as const,
+      op: "activity",
+      orderingKey: "S1",
+      idempotencyKey: key,
+    };
+    const payload = { sessionId: "S1", itemId: "item-1", kind: "thought", body: key };
+    await f.db.transaction((q) => enqueueOutboxOnceSteps(q, { ...row, payload, now: f.now() }));
+    const stored = (await f.db.run((q) => listOutboxSteps(q, "S1"))).at(-1)!;
+    await deliverLinearOutbox(
+      stored,
+      tracker,
+      async () => {},
+      undefined,
+      f.db,
+      undefined,
+      () => level,
+    );
+    await f.settle();
+  };
+  await send("update:item-1:1", "quiet");
+  expect(f.posts("chat.postMessage")).toEqual([]);
+  expect(tracker.progress).toEqual([]);
+  await send("update:item-1:2", "detailed");
+  expect(f.posts("chat.postMessage")).toHaveLength(1);
+});
+
 test("the minute reconcile edits the work message when its state line changes, and sends nothing otherwise", async () => {
   const { f } = await filedTask();
   const tick = async () => {

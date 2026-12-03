@@ -5,6 +5,7 @@ import {
   type Q,
   type Steps,
 } from "../db";
+import type { LinearSessionDetail } from "../config";
 
 /**
  * Responses that may follow the PR response: the final merged, closed or stopped line, a
@@ -28,6 +29,25 @@ export const AFTER_PULL_REQUEST_RESPONSE =
  */
 export const AFTER_PULL_REQUEST_THOUGHT =
   /^(pull-request-opened:|risk-approval:|pull-feedback:|linear-feedback-seen:|merge-conflict:|turn:ack:|fresh-budget:)/;
+
+const QUIET_THOUGHT = /^(turn:ack:|understood:|fresh-budget:)|:wait:|:keep:/;
+
+export function activityDetail(kind: string, idempotencyKey: string): LinearSessionDetail {
+  if (kind === "elicitation" || kind === "error" || kind === "response") return "quiet";
+  if (kind !== "thought") return "standard";
+  if (QUIET_THOUGHT.test(idempotencyKey)) return "quiet";
+  return idempotencyKey.startsWith("update:") ? "detailed" : "standard";
+}
+
+const DETAIL_ORDER: readonly LinearSessionDetail[] = ["quiet", "standard", "detailed"];
+
+export function activityPosts(
+  level: LinearSessionDetail,
+  kind: string,
+  idempotencyKey: string,
+): boolean {
+  return DETAIL_ORDER.indexOf(activityDetail(kind, idempotencyKey)) <= DETAIL_ORDER.indexOf(level);
+}
 
 export function* hasPublishedPullRequestSteps(
   q: Q,

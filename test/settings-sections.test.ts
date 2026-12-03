@@ -67,6 +67,9 @@ exclude = ["node_modules"]
 [splits]
 enabled = false
 max_sub_issues = 3
+
+[linear_session]
+detail = "quiet"
 `;
 
 const EVERY_SECTION = `${KNOWN}\n[project_memory]\nwork_summary = true\n`;
