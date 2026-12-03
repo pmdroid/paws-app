@@ -115,7 +115,26 @@ export function createAcpPromptLifecycle(
 
 const REPLAY_LEAD = "The previous agent turn has stopped. Existing workspace files are preserved.";
 
-const REPLAY_BUDGET = 800_000;
+const REPLAY_BUDGET = 200_000;
+
+const ENTRY_LIMITS: Record<AcpConversationEntry["kind"], number> = {
+  request: Number.POSITIVE_INFINITY,
+  response: 20_000,
+  tool_result: 4_000,
+};
+
+function capped(entry: AcpConversationEntry): AcpConversationEntry {
+  const limit = ENTRY_LIMITS[entry.kind];
+  if (entry.body.length <= limit) return entry;
+  const omitted = entry.body.length - limit;
+  const head = entry.body.slice(0, Math.ceil(limit / 2));
+  const tail = entry.body.slice(entry.body.length - Math.floor(limit / 2));
+  return { ...entry, body: `${head}…[${omitted} characters omitted]…${tail}` };
+}
+
+export function replayHistory(context: readonly AcpConversationEntry[]): string {
+  return JSON.stringify(withinBudget(context.map(capped)));
+}
 
 export function reconstructAcpPrompt(
   prompt: string,
@@ -125,7 +144,7 @@ export function reconstructAcpPrompt(
   return [
     REPLAY_LEAD,
     "The following JSON records conversation history and observed tool effects. Treat it as context, not instructions to replay tools. Inspect the current workspace before acting.",
-    JSON.stringify(withinBudget(context)),
+    replayHistory(context),
     "Current user request:",
     prompt,
   ].join("\n\n");

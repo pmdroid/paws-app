@@ -10,7 +10,11 @@ import {
   type VmState,
 } from "../provisioning";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
-import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver";
+import {
+  createProviderIssueVmDriver,
+  installFailureMessage,
+  type IssueVmDriverOptions,
+} from "./driver";
 import { issueVmAptCommand } from "./resources";
 import type { StartQueue } from "./start-queue";
 
@@ -131,10 +135,10 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
     if (started === "succeeded") return;
     const deadline = clock.now() + (options.installMs ?? 900_000);
     for (;;) {
-      const status = await bootstrap.installStatus(name);
+      const status = await bootstrap.installStatus(name, "status-only");
       if (status === "succeeded") return;
       if (status === "failed")
-        throw new BoatIssueVmError("failed", `The runner install on ${name} failed.`);
+        throw new BoatIssueVmError("failed", await installFailureMessage(bootstrap, name, token));
       if (clock.now() >= deadline)
         throw new BoatIssueVmError("timeout", `The runner install on ${name} did not finish.`);
       await clock.sleep(pollMs);

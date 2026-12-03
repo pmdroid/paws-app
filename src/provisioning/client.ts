@@ -13,7 +13,6 @@ import {
   type ExeDev,
   type ExeDevCreatedVm,
   type ExeDevVmSize,
-  type ExeDevDeleteResult,
   type ExeDevExecOptions,
   type ExeDevExecResult,
   type ExeDevPool,
@@ -41,6 +40,7 @@ export type ExeDevOptions = {
 export const DEFAULT_TIMEOUT_MS: Readonly<Record<ProvisioningOperation, number>> = {
   createVm: 120_000,
   deleteVm: 120_000,
+  pauseVm: 120_000,
   getVm: 15_000,
   listVms: 10_000,
   // A little past exe.dev's own limit, so its 504 arrives before Paws gives up.
@@ -48,12 +48,13 @@ export const DEFAULT_TIMEOUT_MS: Readonly<Record<ProvisioningOperation, number>>
   listPools: 15_000,
   adoptVm: EXE_DEV_EXEC_LIMIT_MS + 5_000,
   stopVm: 60_000,
-  resumeVm: 60_000,
+  resumeVm: 120_000,
 };
 
 export const DEFAULT_MAX_RESPONSE_BYTES: Readonly<Record<ProvisioningOperation, number>> = {
   createVm: 64 * 1024,
   deleteVm: 64 * 1024,
+  pauseVm: 64 * 1024,
   getVm: 64 * 1024,
   listVms: 1024 * 1024,
   execVm: 8 * 1024 * 1024,
@@ -134,6 +135,19 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async function setPaused(operation: "pauseVm" | "resumeVm", name: string): Promise<void> {
+    const vm = assertVmName(operation, name);
+    const command = operation === "pauseVm" ? "pause" : "resume";
+    const { status, text } = await call(
+      operation,
+      vm,
+      `${command} ${vm} --json`,
+      "application/json",
+      timeout[operation],
+    );
+    checkCommandSuccess(operation, vm, status, text);
   }
 
   async function unlisted(vm: string): Promise<boolean> {
@@ -238,7 +252,8 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
           "application/json",
           timeout.deleteVm,
         );
-        return parseDeleted(vm, status, text);
+        checkCommandSuccess("deleteVm", vm, status, text);
+        return "deleted";
       } catch (error) {
         if (error instanceof ProvisioningError && error.code === "missing") {
           journalCaught(error, "client.deleteVm.call", null);
@@ -255,6 +270,9 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
         throw error;
       }
     },
+
+    pauseVm: (name) => setPaused("pauseVm", name),
+    resumeVm: (name) => setPaused("resumeVm", name),
 
     async getVm(name) {
       const vm = assertVmName("getVm", name);
@@ -490,12 +508,16 @@ function parseCreated(vm: string, status: number, text: string): ExeDevCreatedVm
   return { name: vm, sshDest, httpsUrl };
 }
 
-function parseDeleted(vm: string, status: number, text: string): ExeDevDeleteResult {
-  if (text.trim().length === 0) return "deleted";
+function checkCommandSuccess(
+  operation: ProvisioningOperation,
+  vm: string,
+  status: number,
+  text: string,
+): void {
+  if (text.trim().length === 0) return;
   const body = parseJson(text);
-  if (body === undefined) throw invalid("deleteVm", vm, status);
-  commandFailure("deleteVm", vm, status, body);
-  return "deleted";
+  if (body === undefined) throw invalid(operation, vm, status);
+  commandFailure(operation, vm, status, body);
 }
 
 function parseListed(vm: string, status: number, text: string): ExeDevVm {

@@ -23,6 +23,7 @@ import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
 import {
+  openRouterModel,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
   type RunnerPlacement,
@@ -30,13 +31,22 @@ import {
 import type { AgentProfile } from "../config";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
 import type { z } from "zod";
-import { BUNDLED_MODELS, MODELS_DEV_URL, bundledList, mergeModelsDev } from "./defaults";
+import {
+  BUNDLED_MODELS,
+  MODELS_DEV_URL,
+  OPENROUTER_MODELS_URL,
+  bundledList,
+  mergeModelsDev,
+  openRouterModels,
+  type OpenRouterModel,
+} from "./defaults";
 
 type Agent = AgentModelSource["agent"];
 type Choice = { id: string; name: string };
 type Source = AgentModelSource;
 const ModelProbeSchema = RunnerHealthResultSchema.pick({ efforts: true, effort: true, fast: true });
 type ModelProbe = z.infer<typeof ModelProbeSchema>;
+type Principal = { workspaceId: string; userId: string };
 export type AgentModelCatalog = {
   agent: Agent;
   /** Labelled for people: a 1M entry is named "<model> · 1M context" and flagged. */
@@ -97,6 +107,10 @@ export function* repositoryProfileSteps(
     const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
     if (!candidates.length) return "no usable agent account";
     if (model === null && effort === undefined) return profile;
+    if (openRouterModel(agent, model) && effort === undefined)
+      return (yield* preview(q, { ...request, profile: { agent, model } })).length
+        ? profile
+        : "no usable agent account for the model";
     const listed = new Set<string>();
     const supported = new Map<string, Set<string>>();
     for (const runner of candidates) {
@@ -144,21 +158,36 @@ export function createRunnerModels(options: {
   work: RunnerWork;
   now?: () => number;
   fetch?: typeof fetch;
+  apiKeyAccountSteps?: (q: Q, principal: Principal, agent: Agent) => Steps<boolean>;
 }) {
   const { store, work } = options;
   const now = options.now ?? Date.now;
   const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
   let bundled = bundledList();
   let bundledAt = 0;
-  async function refreshDefaults() {
+  let openRouter: OpenRouterModel[] = [];
+  let openRouterAt = 0;
+  const failing = new Set<string>();
+  async function download<T>(url: string, read: (document: unknown) => T): Promise<T | null> {
     try {
-      const response = await (options.fetch ?? fetch)(MODELS_DEV_URL);
-      if (!response.ok) throw new Error(`models.dev answered ${response.status}.`);
-      bundled = mergeModelsDev(await response.json());
-      bundledAt = now();
+      const response = await (options.fetch ?? fetch)(url);
+      if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
+      const result = read(await response.json());
+      failing.delete(url);
+      return result;
     } catch (caught) {
-      journalCaught(caught, "runner-models.refreshDefaults", null);
+      if (!failing.has(url)) journalCaught(caught, "runner-models.refreshDefaults", null);
+      failing.add(url);
+      return null;
     }
+  }
+  async function refreshDefaults() {
+    const [merged, routed] = await Promise.all([
+      download(MODELS_DEV_URL, mergeModelsDev),
+      download(OPENROUTER_MODELS_URL, openRouterModels),
+    ]);
+    if (merged) [bundled, bundledAt] = [merged, now()];
+    if (routed) [openRouter, openRouterAt] = [routed, now()];
   }
   async function receive() {
     const pending = await store.run((q) => pendingAgentModelProbesSteps(q));
@@ -303,10 +332,19 @@ export function createRunnerModels(options: {
       return parsed.get(rowKey)!;
     };
     const catalogs: AgentModelCatalog[] = [];
+    const apiKey = openRouter.length > 0 && options.apiKeyAccountSteps;
+    const routed =
+      apiKey && (yield* apiKey(q, principal, "opencode"))
+        ? openRouter.map((model) => ({ ...model, efforts: null, defaultEffort: null }))
+        : [];
     for (const agent of ["claude", "codex", "grok", "opencode"] as const) {
       const header = newest.get(`${agent}\n`);
       if (!header) {
-        if (agent === "opencode") continue;
+        if (agent === "opencode") {
+          const empty = { efforts: [], defaultModel: null, updatedAt: openRouterAt };
+          if (routed.length) catalogs.push({ agent, ...empty, models: routed });
+          continue;
+        }
         const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
         const { efforts, defaultModel } = BUNDLED_MODELS[agent];
         catalogs.push({
@@ -342,6 +380,9 @@ export function createRunnerModels(options: {
             ...(current(id)?.fast === undefined ? {} : { fast: current(id)!.fast }),
           })),
       });
+      const listed = catalogs.at(-1)!.models;
+      if (agent === "opencode")
+        listed.push(...routed.filter(({ id }) => !listed.some((model) => model.id === id)));
     }
     catalogsByPrincipal.set(key, catalogs);
     return catalogs;

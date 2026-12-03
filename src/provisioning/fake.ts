@@ -18,6 +18,8 @@ export type FakeExeDevCall =
   /** `command` is the `new` line the real client would send. */
   | { operation: "createVm"; vm: string; command: string | null }
   | { operation: "deleteVm"; vm: string }
+  | { operation: "pauseVm"; vm: string }
+  | { operation: "resumeVm"; vm: string }
   | { operation: "getVm"; vm: string }
   | { operation: "listVms" }
   | { operation: "listPools" }
@@ -103,6 +105,13 @@ export function createFakeExeDev(): FakeExeDev {
       "missing",
       `fake exe.dev ${operation}: ${vm} is not listed.`,
     );
+  }
+
+  async function setPaused(operation: "pauseVm" | "resumeVm", name: string): Promise<void> {
+    calls.push({ operation, vm: String(name) });
+    const vm = assertVmName(operation, name);
+    failIfScripted(operation, vm);
+    existing(operation, vm).status = operation === "pauseVm" ? "paused" : "running";
   }
 
   /** exe.dev's refusal of a pool it does not know, as the real client reports it. */
@@ -231,6 +240,9 @@ export function createFakeExeDev(): FakeExeDev {
       }
       placement.set(name, pool);
     },
+
+    pauseVm: (name) => setPaused("pauseVm", name),
+    resumeVm: (name) => setPaused("resumeVm", name),
 
     async getVm(name) {
       calls.push({ operation: "getVm", vm: String(name) });
