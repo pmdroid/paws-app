@@ -158,16 +158,27 @@ export const runnerResult = pgTable(
   ],
 );
 
+export const runnerPolicyAnswer = pgTable("runner_policy_answer", {
+  digest: text().primaryKey(),
+  answer: text().notNull(),
+});
+
 export const runnerQuestionAnswer = pgTable(
   "runner_question_answer",
   {
     runId: text("run_id").notNull(),
     generation: bigint({ mode: "number" }).notNull(),
     sequence: bigint({ mode: "number" }).notNull(),
-    answer: text().notNull(),
+    answer: text(),
+    policyAnswerDigest: text("policy_answer_digest").references(() => runnerPolicyAnswer.digest),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [
+    index("runner_question_answer_policy_digest").on(table.policyAnswerDigest),
+    check(
+      "runner_question_answer_storage_check",
+      sql`(${table.answer} IS NULL) <> (${table.policyAnswerDigest} IS NULL)`,
+    ),
     primaryKey({
       columns: [table.runId, table.generation, table.sequence],
       name: "runner_question_answer_run_id_generation_sequence_pk",

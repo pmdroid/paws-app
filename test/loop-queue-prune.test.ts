@@ -13,6 +13,7 @@ const NOTHING = {
   inbox_event: 0,
   linear_access_event: 0,
   agent_model_probe: 0,
+  workspace_access_audit: 0,
 };
 
 const WORK_ITEM = {
@@ -30,6 +31,50 @@ function keys<T>(db: Db, read: (q: Q) => PromiseLike<T[]>, key: (row: T) => stri
 }
 
 describePglite((open) => {
+  test("workspace audit pruning keeps recent rows and the audit data used by open items and members", async () => {
+    const { db, close } = await open();
+    try {
+      await withoutForeignKeys(db);
+      await seed(
+        db,
+        (q) => q.orm.insert(q.t.workItem).values({ ...WORK_ITEM, id: "paused", state: "paused" }),
+        (q) =>
+          q.orm.insert(q.t.workspaceMember).values({
+            workspaceId: "workspace",
+            userId: "member",
+            active: 1,
+            role: "member",
+            source: "linear",
+            checkedAt: 0,
+          }),
+        (q) =>
+          q.orm.insert(q.t.workspaceAccessAudit).values(
+            [
+              { id: 1, action: "session.created", subject: "member", createdAt: ago(95) },
+              { id: 2, action: "session.created", subject: "member", createdAt: ago(94) },
+              { id: 3, action: "execution.pause", subject: "paused", createdAt: ago(92) },
+              { id: 4, action: "execution.pause", subject: "closed", createdAt: ago(91) },
+              { id: 5, action: "session.created", subject: "other", createdAt: ago(90) },
+            ].map((row) => ({ ...row, workspaceId: "workspace", userId: "member" })),
+          ),
+      );
+      expect(await pruneLoopQueues({ store: db, now: NOW })).toEqual({
+        ...NOTHING,
+        workspace_access_audit: 2,
+      });
+      expect(
+        await keys(
+          db,
+          (q) => q.orm.select().from(q.t.workspaceAccessAudit),
+          (row) => row.id,
+        ),
+      ).toEqual([2, 3, 5]);
+      expect(await pruneLoopQueues({ store: db, now: NOW })).toEqual(NOTHING);
+    } finally {
+      await close();
+    }
+  });
+
   test("the prune deletes finished one-off jobs a week after they finish", async () => {
     const { db, close } = await open();
     await withoutForeignKeys(db);

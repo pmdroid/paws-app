@@ -1,14 +1,23 @@
 import { writeFileSync } from "node:fs";
-import { isNotNull } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import { pgSchema, type Db } from "../../src/db";
 
 export async function writeRunnerFacts(db: Db, path: string, commandIds: string[]): Promise<void> {
   const inCommandOrder = <T extends { commandId: string }>(rows: T[]) =>
     rows.sort((a, b) => commandIds.indexOf(a.commandId) - commandIds.indexOf(b.commandId));
-  const { runnerResult, runnerEvent, runnerQuestionAnswer, runnerTranscript } = pgSchema;
+  const { runnerResult, runnerEvent, runnerQuestionAnswer, runnerPolicyAnswer, runnerTranscript } =
+    pgSchema;
   const results = inCommandOrder(await db.orm.select().from(runnerResult));
   const events = await db.orm.select().from(runnerEvent).orderBy(runnerEvent.receivedAt);
-  const answers = await db.orm.select().from(runnerQuestionAnswer);
+  const answers = await db.orm
+    .select({
+      answer: sql<string>`coalesce(${runnerQuestionAnswer.answer}, ${runnerPolicyAnswer.answer})`,
+    })
+    .from(runnerQuestionAnswer)
+    .leftJoin(
+      runnerPolicyAnswer,
+      eq(runnerQuestionAnswer.policyAnswerDigest, runnerPolicyAnswer.digest),
+    );
   const transcripts = inCommandOrder(
     await db.orm.select().from(runnerTranscript).where(isNotNull(runnerTranscript.uri)),
   );

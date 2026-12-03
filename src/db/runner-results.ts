@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, gt, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
@@ -138,11 +139,12 @@ export function* storedRunnerAnswerSteps(
   key: RunKey,
   sequence: number,
 ): Steps<string | null> {
-  const { runnerQuestionAnswer: answer } = q.t;
+  const { runnerQuestionAnswer: answer, runnerPolicyAnswer: policy } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ answer: answer.answer })
+      .select({ answer: sql<string>`coalesce(${answer.answer}, ${policy.answer})` })
       .from(answer)
+      .leftJoin(policy, eq(answer.policyAnswerDigest, policy.digest))
       .where(
         and(
           eq(answer.runId, key.runId),
@@ -156,8 +158,27 @@ export function* storedRunnerAnswerSteps(
 
 type NewRunnerAnswer = RunKey & { sequence: number; answer: string; createdAt: number };
 
-export function* insertRunnerQuestionAnswerSteps(q: Q, row: NewRunnerAnswer) {
-  yield* q.exec(q.orm.insert(q.t.runnerQuestionAnswer).values(row));
+export function* insertRunnerQuestionAnswerSteps(q: Q, row: NewRunnerAnswer, policy = false) {
+  const { runnerQuestionAnswer, runnerPolicyAnswer } = q.t;
+  if (!policy) {
+    yield* q.exec(q.orm.insert(runnerQuestionAnswer).values(row));
+    return;
+  }
+  const digest = createHash("sha256").update(row.answer).digest("hex");
+  yield* q.exec(
+    q.orm
+      .insert(runnerPolicyAnswer)
+      .values({ digest, answer: row.answer })
+      // Lock an existing payload until its new reference is inserted, without rewriting it.
+      .onConflictDoUpdate({
+        target: runnerPolicyAnswer.digest,
+        set: { digest },
+        setWhere: sql`false`,
+      }),
+  );
+  yield* q.exec(
+    q.orm.insert(runnerQuestionAnswer).values({ ...row, answer: null, policyAnswerDigest: digest }),
+  );
 }
 
 export function* unansweredRunnerQuestionsSteps(
@@ -198,11 +219,15 @@ export function* runnerQuestionAnswersAfterSteps(
   key: RunKey,
   after: number,
 ): Steps<{ sequence: number; answer: string }[]> {
-  const { runnerQuestionAnswer: answer } = q.t;
+  const { runnerQuestionAnswer: answer, runnerPolicyAnswer: policy } = q.t;
   return yield* q.all(
     q.orm
-      .select({ sequence: answer.sequence, answer: answer.answer })
+      .select({
+        sequence: answer.sequence,
+        answer: sql<string>`coalesce(${answer.answer}, ${policy.answer})`,
+      })
       .from(answer)
+      .leftJoin(policy, eq(answer.policyAnswerDigest, policy.digest))
       .where(
         and(
           eq(answer.runId, key.runId),
@@ -368,6 +393,8 @@ export function* pruneRunnerEventsSteps(
   const prunable = sql`
     SELECT e.run_id, e.generation, e.sequence FROM runner_event e
     WHERE e.run_id IN (${prunableRuns})
+      AND EXISTS(SELECT 1 FROM runner_transcript t WHERE t.run_id=e.run_id
+        AND t.generation=e.generation AND t.uri IS NOT NULL AND t.sealed_size IS NOT NULL)
       AND ${type === undefined ? sql`1=1` : sql`e.type=${type}`}
       AND NOT EXISTS(SELECT 1 FROM runner_question_answer a
         WHERE a.run_id=e.run_id AND a.generation=e.generation AND a.sequence=e.sequence)
@@ -397,7 +424,9 @@ export function* pruneRunnerQuestionAnswersSteps(
       .where(
         sql`(${a.runId}, ${a.generation}, ${a.sequence}) IN (
           SELECT p.run_id, p.generation, p.sequence FROM runner_question_answer p
-          WHERE p.run_id IN (${endedRunsBefore(cutoff)}) LIMIT ${limit})`,
+          WHERE p.run_id IN (${endedRunsBefore(cutoff)})
+            AND EXISTS(SELECT 1 FROM runner_transcript t WHERE t.run_id=p.run_id
+              AND t.generation=p.generation AND t.uri IS NOT NULL AND t.sealed_size IS NOT NULL) LIMIT ${limit})`,
       )
       .returning({ runId: a.runId, generation: a.generation, sequence: a.sequence }),
   );
@@ -424,6 +453,43 @@ export function* pruneRunnerQuestionAnswersSteps(
           ),
         ),
     );
+  return deleted.length;
+}
+
+export function* pruneOrphanedRunnerPolicyAnswersSteps(q: Q, limit: number): Steps<number> {
+  const { runnerPolicyAnswer: policy, runnerQuestionAnswer: answer } = q.t;
+  const unreferenced = notExists(
+    q.orm
+      .select({ one: sql`1` })
+      .from(answer)
+      .where(eq(answer.policyAnswerDigest, policy.digest)),
+  );
+  const candidates = yield* q.all(
+    q.orm
+      .select({ digest: policy.digest })
+      .from(policy)
+      .where(unreferenced)
+      .orderBy(policy.digest)
+      .limit(limit)
+      .for("update", { skipLocked: true }),
+  );
+  if (candidates.length === 0) return 0;
+
+  // A writer may have committed between the first query's snapshot and the lock.
+  const deleted = yield* q.all(
+    q.orm
+      .delete(policy)
+      .where(
+        and(
+          inArray(
+            policy.digest,
+            candidates.map(({ digest }) => digest),
+          ),
+          unreferenced,
+        ),
+      )
+      .returning({ digest: policy.digest }),
+  );
   return deleted.length;
 }
 

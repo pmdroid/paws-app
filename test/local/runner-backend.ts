@@ -34,6 +34,7 @@ import {
   runnerOccupancy,
   enqueueOutbox,
   listOutbox,
+  storedRunnerAnswerSteps,
   type Db,
   type Q,
 } from "../../src/db";
@@ -116,22 +117,6 @@ export async function probeRunnerBackend(
     (
       await db.run((q) =>
         q.all(q.orm.select().from(q.t.runnerWork).where(eq(q.t.runnerWork.runId, runId))),
-      )
-    )[0];
-  const questionAnswer = async (runId: string, sequence: number) =>
-    (
-      await db.run((q) =>
-        q.all(
-          q.orm
-            .select({ answer: q.t.runnerQuestionAnswer.answer })
-            .from(q.t.runnerQuestionAnswer)
-            .where(
-              and(
-                eq(q.t.runnerQuestionAnswer.runId, runId),
-                eq(q.t.runnerQuestionAnswer.sequence, sequence),
-              ),
-            ),
-        ),
       )
     )[0];
   const busyWork = (runId: string, runnerId: string, workspace: string, commandId: string) =>
@@ -722,14 +707,14 @@ export async function probeRunnerBackend(
     const completed = await running;
     assert.equal(completed.stopReason, "end_turn");
     assert.equal(published, true);
-    const refusal = await questionAnswer(assigned.runId, 3);
-    assert.deepEqual(JSON.parse(refusal!.answer), { error: "The file is larger than 200 MB." });
-    const dropped = await questionAnswer(assigned.runId, 4);
-    assert.deepEqual(JSON.parse(dropped!.answer), {
+    const refusal = await db.run((q) => storedRunnerAnswerSteps(q, assigned, 3));
+    assert.deepEqual(JSON.parse(refusal!), { error: "The file is larger than 200 MB." });
+    const dropped = await db.run((q) => storedRunnerAnswerSteps(q, assigned, 4));
+    assert.deepEqual(JSON.parse(dropped!), {
       error: "reports/extra.png was not published: Paws keeps at most 20 artifacts per run.",
     });
-    const publicationAnswer = await questionAnswer(assigned.runId, 2);
-    assert.equal(JSON.parse(publicationAnswer!.answer).url, "https://linear.app/artifact/backend");
+    const publicationAnswer = await db.run((q) => storedRunnerAnswerSteps(q, assigned, 2));
+    assert.equal(JSON.parse(publicationAnswer!).url, "https://linear.app/artifact/backend");
     assert.equal(fetched, 1);
     assert.equal(await git(["-C", source, "rev-parse", "HEAD"]), head);
     assert.equal((await getWorkItem(db, first.id))?.state, "running");
@@ -1222,7 +1207,7 @@ export async function probeRunnerBackend(
     const replayResult = await afterReplay;
     fetched = fetchedBeforeReplay;
     const replayRows = (await listOutbox(db, `session-${replayed.id}`)).length;
-    const replayAnswer = (await questionAnswer(replayCommand.runId, 1))?.answer;
+    const replayAnswer = await db.run((q) => storedRunnerAnswerSteps(q, replayCommand, 1));
     const sameOrigin = {
       runId: replayCommand.runId,
       generation: replayCommand.generation,

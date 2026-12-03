@@ -400,6 +400,34 @@ export async function auditWorkspaceAccess(store: Db, input: WorkspaceAuditInput
   await store.run((q) => auditWorkspaceAccessSteps(q, input));
 }
 
+export function* pruneWorkspaceAccessAuditSteps(q: Q, cutoff: number, limit: number) {
+  const { workspaceAccessAudit: audit } = q.t;
+  const deleted = yield* q.all(
+    q.orm
+      .delete(audit)
+      .where(sql`${audit.id} IN (
+        SELECT a.id FROM workspace_access_audit a
+        WHERE a.created_at < ${cutoff}
+          AND NOT (a.action = 'execution.pause' AND EXISTS (
+            SELECT 1 FROM work_item i WHERE i.id = a.subject
+              AND i.state NOT IN ('merged','completed','cancelled')
+          ))
+          AND NOT (a.action = 'session.created' AND EXISTS (
+            SELECT 1 FROM workspace_member m
+            WHERE m.workspace_id = a.workspace_id AND m.user_id = a.subject
+          ) AND NOT EXISTS (
+            SELECT 1 FROM workspace_access_audit newer
+            WHERE newer.workspace_id = a.workspace_id AND newer.subject = a.subject
+              AND newer.action = 'session.created'
+              AND (newer.created_at, newer.id) > (a.created_at, a.id)
+          ))
+        ORDER BY a.created_at, a.id LIMIT ${limit}
+      )`)
+      .returning({ id: audit.id }),
+  );
+  return deleted.length;
+}
+
 export function* listWorkspaceAuditSteps(q: Q, workspaceId: string, before: number) {
   const { workspaceAccessAudit: audit, workspaceUser: user } = q.t;
   const rows = yield* q.all(
