@@ -136,9 +136,9 @@ function selectItems(q: Q, columns: object = q.t.workItem) {
     .$dynamic();
 }
 
-export function* getWorkItemSteps(q: Q, id: string) {
-  const items = selectItems(q);
-  const row = yield* q.one(items.where(eq(q.t.workItem.id, id)));
+export function* getWorkItemSteps(q: Q, id: string, lock = false) {
+  const items = selectItems(q).where(eq(q.t.workItem.id, id));
+  const row = yield* q.one(lock ? items.for("update", { of: q.t.workItem }) : items);
   return row === undefined ? null : mapItem(row);
 }
 
@@ -400,6 +400,25 @@ export function* listLastWorkItemEventTimesSteps(q: Q, itemIds?: readonly string
       .groupBy(workItemEvent.itemId),
   );
   return new Map(rows.map((row) => [row.itemId, row.at!]));
+}
+
+export function* retriedCloseoutPolicySteps(q: Q, itemId: string, digest: string) {
+  const { workItemEvent: event } = q.t;
+  const seen = yield* q.one(
+    q.orm
+      .select({ id: event.id })
+      .from(event)
+      .where(
+        and(
+          eq(event.itemId, itemId),
+          eq(event.event, "reverify_requested"),
+          eq(event.reason, "closeout_policy_changed"),
+          eq(event.payloadDigest, digest),
+        ),
+      )
+      .limit(1),
+  );
+  return seen !== undefined;
 }
 
 /** An item's history, oldest first. `limit` keeps the newest rows. */

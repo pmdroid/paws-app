@@ -71,6 +71,7 @@ export const WORK_ITEM_EDGES: readonly Edge<WorkItemState, WorkItemEvent>[] = [
   { from: "paused", event: "closeout_accepted", to: "merge_queue" },
   { from: "recovering", event: "closeout_accepted", to: "merge_queue" },
   { from: "awaiting_input", event: "closeout_accepted", to: "merge_queue" },
+  { from: "verifying", event: "reverify_requested", to: "verifying" },
   { from: "merge_queue", event: "reverify_requested", to: "verifying" },
   { from: "merge_queue", event: "merge_accepted", to: "merged" },
   { from: "merge_queue", event: "work_failed", to: "failed" },

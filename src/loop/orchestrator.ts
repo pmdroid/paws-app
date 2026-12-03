@@ -291,6 +291,7 @@ import {
   trustedMergeResultPolicyError,
   mainTestChecks,
   POLICY_SCHEMA_SUMMARY,
+  STALE_POLICY_EVIDENCE,
 } from "../closeout-spec";
 import {
   hydrateCloseoutEvidence,
@@ -382,6 +383,8 @@ import {
   closeoutHeadsStartedSteps,
   dropUnsentSessionActivitySteps,
   enqueueJobOnceSteps,
+  enqueueJobSteps,
+  retriedCloseoutPolicySteps,
   getConfirmedRemoteMergeSteps,
   getLinearSessionContextSteps,
   getLinearTaskDelegationSteps,
@@ -5356,6 +5359,7 @@ export class Orchestrator {
         decide = true;
         continue;
       }
+      if (await this.retryChangedCloseoutPolicy(owner, verdict.result, head)) return;
       if (pass < 2 && decide) {
         decide = false;
         continue;
@@ -5414,6 +5418,52 @@ export class Orchestrator {
     await this.post(item, "thought", line, `${item.id}:check-hold:${result.head}:${line}`);
     await this.flush();
     return true;
+  }
+
+  private async retryChangedCloseoutPolicy(
+    item: WorkItemRecord,
+    result: GateResult | undefined,
+    head: string,
+  ): Promise<boolean> {
+    const decision = result?.decision;
+    const digest = decision?.policy.digest;
+    const stalePolicy = (check: { state: string; message: string }) =>
+      check.state === "stale" && check.message === STALE_POLICY_EVIDENCE;
+    if (
+      result?.outcome !== "blocked" ||
+      !digest ||
+      decision?.head !== head ||
+      !decision.items.some(stalePolicy) ||
+      !decision.items.every(
+        (check) => stalePolicy(check) || check.state === "passed" || check.state === "skipped",
+      )
+    )
+      return false;
+
+    const now = this.now();
+    const armed = await this.store.transaction(function* (q) {
+      const current = yield* getWorkItemSteps(q, item.id, true);
+      if (
+        current?.version !== item.version ||
+        current.cancelRequested ||
+        (current.state !== "verifying" && current.state !== "merge_queue") ||
+        (yield* retriedCloseoutPolicySteps(q, item.id, digest))
+      )
+        return false;
+      yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", {
+        now,
+        reason: "closeout_policy_changed",
+        payloadDigest: digest,
+      });
+      yield* enqueueJobSteps(q, {
+        queue: JOB_KIND.reverify,
+        payload: { itemId: item.id, retry: true },
+        now,
+      });
+      return true;
+    });
+    if (armed) emitJobReady(this.store);
+    return armed;
   }
 
   private async askEmptyAtBase(item: WorkItemRecord, base: string, head: string): Promise<boolean> {
