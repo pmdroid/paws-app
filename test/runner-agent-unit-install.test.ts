@@ -36,6 +36,16 @@ test("the agent execution service has private temporary directories", () => {
   expect(service).toMatch(/^PrivateTmp=yes$/m);
 });
 
+test("the agent sweep uses the worker sandbox and agent identity", () => {
+  const read = (name: string) =>
+    readFileSync(new URL(`../deploy/linux/${name}@.service`, import.meta.url), "utf8").split("\n");
+  const sweep = read("paws-agent-sweep");
+  expect(sweep).toContain("User=paws-agent");
+  const sandbox =
+    /^(Group|UMask|PrivateTmp|NoNewPrivileges|CapabilityBoundingSet|KillMode|KillSignal|SendSIGKILL)=/;
+  for (const line of read("paws-agent")) if (sandbox.test(line)) expect(sweep).toContain(line);
+});
+
 test("an install names paws-agent only where the host config has no agent user", async () => {
   expect(await releaseTests("AgentUserDefault")).toMatch(/Ran 4 tests[\s\S]*\nOK\n?$/);
 });
@@ -69,6 +79,8 @@ test("the polkit rule lets paws-runner start and stop agent units and nothing el
     unit: string,
     id = "org.freedesktop.systemd1.manage-units",
   ) => rules[0]!({ id, lookup: (name) => ({ verb, unit })[name] }, { user });
+  expect(decide("paws-runner", "start", "paws-agent-sweep@docker.service")).toBe("yes");
+  expect(decide("paws-runner", "start", "paws-agent-sweep@..service")).toBeUndefined();
   const execution = "paws-agent@01K00000000000000000000000.service";
   expect(decide("paws-runner", "start", execution)).toBe("yes");
   expect(decide("paws-runner", "stop", execution)).toBe("yes");

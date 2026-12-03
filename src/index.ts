@@ -413,6 +413,7 @@ import {
   STORAGE_CLEANUP_TICK_MS,
   createStorageCleanup,
 } from "./storage-cleanup";
+import { createCostsHandler } from "./costs";
 import { createRunnerHostMetrics } from "./runner-host-metrics";
 import {
   createImprovementsHttp,
@@ -1724,6 +1725,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       storageUsage,
       telemetry,
       deployLag,
+      costs: createCostsHandler(store),
       doctor: () =>
         realProbe(envSource, store).then(
           async (probe) =>
@@ -2791,8 +2793,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       created.jobs.register(ALERTS_EXPORT_JOB, async () => {
-        const { muted } = await readAlertSettings(store);
-        await exportAlerts(store, telemetry, Date.now(), muted);
+        const { muted, slack, workspaceId } = await readAlertSettings(store);
+        await exportAlerts(store, telemetry, Date.now(), muted, {
+          settings: { ...slack, ...(workspaceId === undefined ? {} : { workspaceId }) },
+          origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+        });
       });
       await enqueueJobOnce(store, {
         queue: ALERTS_EXPORT_JOB,
