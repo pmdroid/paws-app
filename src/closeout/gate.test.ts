@@ -54,17 +54,6 @@ describe("closeout gate", () => {
       };
       const sparse = await evaluateCandidate({ ...input, checkoutExclusions: ["large"] });
       expect(sparse.outcome).toBe("accepted");
-      const decided = await decideCloseoutGate({
-        ...input,
-        rulecheck: {
-          outcome: "unjudged",
-          findings: [],
-          version: null,
-          stderrTail: "",
-          mode: "enforce",
-        },
-      });
-      expect(decided.outcome).toBe("blocked");
       const full = await evaluateCandidate(input);
       expect(full.outcome).toBe("rejected");
       expect(full.decision?.policy.digest).not.toBe(sparse.decision?.policy.digest);

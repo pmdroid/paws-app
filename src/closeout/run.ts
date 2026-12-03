@@ -1089,20 +1089,17 @@ function recordRulecheck(input: EvaluateInput, evaluation: Evaluation): Evaluati
     rulecheck,
     decision: decision && {
       ...decision,
-      items: [
-        ...decision.items,
-        {
-          id: "rulecheck",
-          kind: "rulecheck",
-          state:
-            rulecheck.mode === "shadow" || rulecheck.outcome === "clean"
-              ? "passed"
-              : rulecheck.outcome === "findings"
-                ? "failed"
-                : "missing",
-          message: rulecheckSummary(rulecheck),
-        },
-      ],
+      items: decision.items.concat({
+        id: "rulecheck",
+        kind: "rulecheck",
+        state:
+          rulecheck.mode === "shadow" || rulecheck.outcome === "clean"
+            ? "passed"
+            : rulecheck.outcome === "findings"
+              ? "failed"
+              : "missing",
+        message: rulecheckSummary(rulecheck),
+      }),
     },
   };
 }
