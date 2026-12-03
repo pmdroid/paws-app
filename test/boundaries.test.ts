@@ -97,6 +97,7 @@ const MODULES = [
   "runner-host-metrics",
   "metrics",
   "alerts",
+  "costs",
   "telemetry",
 ] as const;
 
@@ -188,6 +189,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "vm-hosts",
     "metrics",
     "alerts",
+    "costs",
   ],
   settings: [
     "alerts",
@@ -511,6 +513,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "workspace",
   ],
   "vm-hosts": ["db", "journal", "webhook-body", "workspace"],
+  costs: ["db", "runner-protocol", "workspace"],
   "vm-provider-checks": ["config", "db", "journal", "provisioning"],
   "repository-config": ["closeout-spec", "config"],
   "review-score": ["db"],

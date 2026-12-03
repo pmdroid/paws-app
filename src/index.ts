@@ -411,6 +411,7 @@ import {
   STORAGE_CLEANUP_TICK_MS,
   createStorageCleanup,
 } from "./storage-cleanup";
+import { createCostsHandler } from "./costs";
 import { createRunnerHostMetrics } from "./runner-host-metrics";
 import {
   createImprovementsHttp,
@@ -1722,6 +1723,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       storageUsage,
       telemetry,
       deployLag,
+      costs: createCostsHandler(store),
       doctor: () =>
         realProbe(envSource, store).then(
           async (probe) =>
