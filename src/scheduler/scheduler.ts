@@ -126,7 +126,7 @@ const HOLD_LINES: Record<ItemHold["reason"], string> = {
   blocked: "blocked by another issue",
   project: "its project has not released it yet",
   reconciling: "Linear changes are still syncing",
-  snapshot: "reading its dependencies from Linear",
+  snapshot: "Reading the issue from Linear",
   cap: "its owner already runs the most tasks at once",
   slot: "no free slot on any runner",
   workspace: "no Linear workspace",

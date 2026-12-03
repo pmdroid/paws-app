@@ -1,13 +1,15 @@
-import { listWorkItems } from "../../src/db";
-import { intakeDelegatedIssue } from "../../src/intake";
+import { systemClock } from "../../src/core";
+import { JobLoop, listWorkItems, OutboxDispatcher } from "../../src/db";
 import { createFakeTracker, createInboxStore, createLinearIntake } from "../../src/linear";
+import { attachOrchestrator } from "../../src/loop";
+import { tempHome } from "../helpers";
 import { tempStore } from "../pglite";
 import { waitFor } from "../wait-for";
 import type { Proof } from "./harness";
 
 export default {
   covers: ["src/linear/intake-queue.ts", "src/loop/linear-task-access.ts"],
-  summary: "Eight delegated sessions receive their first activity while Linear reads are blocked.",
+  summary: "Eight delegated sessions create held items before the first Linear read returns.",
   agent: () => [],
   async run(proof) {
     const { db, close } = await tempStore();
@@ -22,31 +24,31 @@ export default {
       })),
     );
     const store = createInboxStore(db);
-    const reads: { id: string; acknowledged: boolean }[] = [];
+    const loop = attachOrchestrator({
+      store: db,
+      tracker,
+      pawsRoot: tempHome(),
+      outbox: new OutboxDispatcher(db, systemClock),
+      jobs: new JobLoop(db, systemClock),
+    });
     const release = Promise.withResolvers<void>();
+    let reads = 0;
     const { queue, onEvent } = createLinearIntake({
       store,
-      tracker: {
-        ...tracker,
-        async loadEpic(id) {
-          reads.push({
-            id,
-            acknowledged: tracker.progress.some((update) => update.sessionId === id),
-          });
-          await release.promise;
-          return tracker.loadEpic(id);
-        },
-      },
+      tracker,
       signal: new AbortController().signal,
       beforeAcknowledgement: async () => true,
-      beforeEvent: async (event) => event.issueId !== ids[7],
-      followUp: async (event, prefetchedTracker) => {
-        await intakeDelegatedIssue(db, prefetchedTracker!, {
-          linearIssueId: event.issueId!,
-          sessionId: event.sessionId,
-          acknowledged: true,
-        });
+      progressReporter: (event) => loop.sessionProgressReporter(event, true),
+      readIssueStart: async (event) => {
+        if (!tracker.progress.some(({ sessionId }) => sessionId === event.sessionId))
+          throw new Error("Linear read started before acknowledgement");
+        reads++;
+        await release.promise;
       },
+      beforeEvent: async (event) => event.issueId !== ids[7],
+      followUp: (event, intakeTracker) =>
+        loop.onLinearEvent(event, { intakeTracker: intakeTracker!, awaitAdmission: false }),
+      cancelWebhookIntake: (id) => loop.cancelWebhookIntake(id),
     });
     try {
       for (const id of ids) {
@@ -61,38 +63,40 @@ export default {
           body: null,
           signal: null,
           updatedAtMs: Date.now(),
-          payload: "{}",
+          payload: JSON.stringify({ agentSession: { issue: { id, identifier: id, title: id } } }),
         } as const;
         await store.commit(event);
         queue.arrive(event);
       }
-      const acknowledgements = () =>
-        tracker.progress.filter(({ body }) => body === "Picked up this issue.");
-      await waitFor(() => acknowledgements().length === ids.length && reads.length > 0);
+      const acks = () => tracker.progress.filter(({ body }) => body === "Picked up this issue.");
+      await waitFor(() => acks().length === ids.length && reads > 0);
+      const accepted = await listWorkItems(db);
       proof.expect(
-        "all eight sessions are acknowledged while intake reads are pending",
-        (await listWorkItems(db)).length === 0,
-        acknowledgements(),
+        "all eight sessions have one acknowledgement and a queued item",
+        new Set(acks().map(({ sessionId }) => sessionId)).size === ids.length &&
+          accepted.length === ids.length &&
+          accepted.every(({ state }) => state === "queued"),
+        accepted.map(({ id, state }) => ({ id, state })),
       );
       release.resolve();
       await queue.idle();
-      proof.expect(
-        "each session is acknowledged once before its first read",
-        reads.length === ids.length &&
-          reads.every(({ acknowledged }) => acknowledged) &&
-          new Set(acknowledgements().map(({ sessionId }) => sessionId)).size === ids.length,
-        reads,
-      );
       const items = await listWorkItems(db);
       proof.expect(
-        "only the seven authorized sessions create work",
-        items.length === 7 && items.every(({ linearIssueId }) => linearIssueId !== ids[7]),
-        items,
+        "the denied item is cancelled and every accepted item keeps its identity",
+        reads === 8 &&
+          items.length === 8 &&
+          items.every(
+            ({ id, state, linearIssueId }) =>
+              accepted.some((item) => item.id === id) &&
+              state === (linearIssueId === ids[7] ? "cancelled" : "queued"),
+          ),
+        items.map(({ id, state }) => ({ id, state })),
       );
     } finally {
       release.resolve();
       await queue.stop();
       await onEvent.close();
+      await loop.shutdown();
       await close();
     }
   },

@@ -24,6 +24,7 @@ import {
   LinearIssueClosedError,
   LinearRateLimitError,
   parseLinearSessionInstallation,
+  webhookIssue,
   type AcceptedLinearEvent,
   type LinearAccessReads,
   type LinearIssueLifecycle,
@@ -105,7 +106,7 @@ export class LinearTaskAccess {
     return this.store.run((q) => getLinearTeamAccessSteps(q, input));
   }
 
-  async assertOpenIssue(event: AcceptedLinearEvent): Promise<void> {
+  async assertOpenIssue(event: AcceptedLinearEvent, fresh = false) {
     if (
       this.options.lifecycle === null ||
       event.issueId === null ||
@@ -116,10 +117,16 @@ export class LinearTaskAccess {
     const signal = AbortSignal.timeout(10_000);
     const issue =
       event.action === "created"
-        ? await this.inspect(event.issueId, { signal }, false, linearSessionCreatorId(event))
+        ? await this.inspect(
+            event.issueId,
+            { signal, webhookIssue: fresh ? (webhookIssue(event) ?? undefined) : undefined },
+            fresh,
+            linearSessionCreatorId(event),
+          )
         : await this.inspect(event.issueId, { signal });
     if (["completed", "canceled", "duplicate"].includes(issue.stateType))
       throw new LinearIssueClosedError(issue.identifier ?? "This issue");
+    return issue;
   }
 
   async accept(
@@ -173,7 +180,7 @@ export class LinearTaskAccess {
       return false;
     if (access.issueId !== event.issueId)
       throw new Error("Linear session issue ownership changed.");
-    if (installation?.teamId) this.teams.add(access.teamId);
+    if (installation?.teamId && !webhookIssue(event)) this.teams.add(access.teamId);
     if (!(await this.teamAccess(access, generation, request))) return false;
     return this.allowed(sessionId);
   }

@@ -1,6 +1,6 @@
 import type { TrackerRequestOptions } from "./adapter";
 import { LinearGraphQLError, type LinearClient } from "./graphql";
-import { isRecord } from "./read";
+import { readString, isRecord } from "./read";
 
 export type CandidateRepository = { hostname: string; repositoryFullName: string };
 
@@ -51,9 +51,9 @@ const SUGGESTIONS_QUERY = `query IssueRepositorySuggestions(
 
 const LABELS = "labels(first: 50) { nodes { name parent { name } } }";
 
-const HINTS_QUERY = `query IssueRepositoryHints($id: String!) {
+const HINTS_QUERY = `query IssueRepositoryHints($id: String!, $fromWebhook: Boolean = false) {
   issue(id: $id) {
-    description
+    description @skip(if: $fromWebhook)
     ${LABELS}
     parent { ${LABELS} }
     project { ${LABELS} }
@@ -140,7 +140,11 @@ export function createLinearRepositoryMethods(client: LinearClient): LinearRepos
     },
     async issueRepositoryHints(issueId, options) {
       options?.signal?.throwIfAborted();
-      const data = await client.query(HINTS_QUERY, { id: issueId }, options);
+      const data = await client.query(
+        HINTS_QUERY,
+        { id: issueId, fromWebhook: options?.webhookIssue?.description !== undefined },
+        options,
+      );
       options?.signal?.throwIfAborted();
       const issue = isRecord(data) ? data["issue"] : null;
       if (!isRecord(issue)) throw new Error("Linear returned no issue for repository hints");
@@ -151,7 +155,10 @@ export function createLinearRepositoryMethods(client: LinearClient): LinearRepos
           at: typeof comment["createdAt"] === "string" ? comment["createdAt"] : "",
         }))
         .sort((left, right) => left.at.localeCompare(right.at));
-      const description = typeof issue["description"] === "string" ? issue["description"] : "";
+      const description =
+        options?.webhookIssue?.description === undefined
+          ? (readString(issue, "description") ?? "")
+          : (options.webhookIssue.description ?? "");
       return {
         mentions: [description, ...comments.map((comment) => comment.body)].flatMap((text) =>
           [...text.matchAll(REPO_MENTION)].map((match) => match[1]!),

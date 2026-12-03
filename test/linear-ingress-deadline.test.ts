@@ -7,6 +7,7 @@ import { JobLoop, OutboxDispatcher } from "../src/db";
 import {
   getLinearSessionGeneration,
   listOutbox,
+  listWorkItems,
   ensureLinearSession,
   enqueueOutbox,
   recordLinearInstallation,
@@ -21,6 +22,7 @@ import {
   type AcceptedLinearEvent,
   type TrackerRequestOptions,
 } from "../src/linear";
+import { createAdmission } from "../src/scheduler";
 import { attachOrchestrator, LinearTaskAccess } from "../src/loop";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
@@ -103,12 +105,23 @@ async function fixture(early: "allow" | "deny" | false = false) {
         ) => Promise<boolean>
       )(event, args[0] as TrackerRequestOptions | undefined),
     beforeAcknowledgement: early ? (event) => gate.accept(event, undefined, true) : undefined,
+    readIssueStart: early
+      ? async (event) => {
+          await gate.assertOpenIssue(event, true);
+        }
+      : undefined,
+    cancelWebhookIntake: (sessionId) => orchestrator.cancelWebhookIntake(sessionId),
     progressReporter: (event) => orchestrator.sessionProgressReporter(event, Boolean(early)),
-    followUp: async (event) => {
+    followUp: async (event, tracker) => {
       if (event.signal === "stop") await orchestrator.onLinearEvent(event);
       else {
         followedUp++;
-        await followUpOperation?.(event);
+        if (early)
+          await orchestrator.onLinearEvent(event, {
+            intakeTracker: tracker!,
+            awaitAdmission: false,
+          });
+        else await followUpOperation?.(event);
       }
     },
     async fetch(_url, init) {
@@ -126,7 +139,12 @@ async function fixture(early: "allow" | "deny" | false = false) {
             agentSession: {
               id: variables.id,
               appUser: { id: "app", app: true, organization: { id: "org" } },
-              issue: { id: "issue", team: { id: "team" } },
+              issue: {
+                id: "issue",
+                team: { id: "team" },
+                identifier: "ENG-1",
+                title: "Early task",
+              },
             },
           },
         });
@@ -163,10 +181,11 @@ async function fixture(early: "allow" | "deny" | false = false) {
         return Response.json({
           data: {
             agentActivityCreate: { success: true, agentActivity: { id: variables.input.id } },
+            agentSessionUpdate: { success: true, agentSession: { id: variables.id } },
           },
         });
       }
-      if (early && /IssueSnapshot|IssueRelations|IssueRepositoryHints/.test(query)) {
+      if (early && /IssueStart|IssueRepositoryHints/.test(query)) {
         await teamRelease.promise;
         const empty = { nodes: [], pageInfo: { hasNextPage: false } };
         return Response.json({
@@ -175,6 +194,10 @@ async function fixture(early: "allow" | "deny" | false = false) {
               id: "issue",
               identifier: "ENG-1",
               title: "Early task",
+              team: { id: "team" },
+              state: { type: "started" },
+              assignee: null,
+              delegate: { id: "app" },
               children: empty,
               relations: empty,
               inverseRelations: empty,
@@ -187,13 +210,15 @@ async function fixture(early: "allow" | "deny" | false = false) {
   });
   gate = new LinearTaskAccess(db, {
     access: linear.access,
-    lifecycle: createFakeLinearIssueLifecycle({
-      id: "issue",
-      teamId: "team",
-      assigneeId: "human",
-      delegateId: "app",
-      stateType: "started",
-    }),
+    lifecycle: early
+      ? linear.issueLifecycle
+      : createFakeLinearIssueLifecycle({
+          id: "issue",
+          teamId: "team",
+          assigneeId: "human",
+          delegateId: "app",
+          stateType: "started",
+        }),
     oauthClientId: "client",
     appUserId: "app",
     stopSession: () => syncSteps(() => {}),
@@ -217,7 +242,7 @@ async function fixture(early: "allow" | "deny" | false = false) {
       ...scope,
       id: "session",
       creatorId: "human",
-      issue: { id: "issue", team: { id: "team" } },
+      issue: { id: "issue", team: { id: "team" }, identifier: "ENG-1", title: "Early task" },
     },
   };
   return {
@@ -282,7 +307,8 @@ async function fixture(early: "allow" | "deny" | false = false) {
     },
     delayTeam() {
       delayTeam = true;
-      payload["agentSession"] = { ...scope, id: "session", creatorId: "human", issueId: "issue" };
+      if (!early)
+        payload["agentSession"] = { ...scope, id: "session", creatorId: "human", issueId: "issue" };
     },
     delayActivity() {
       delayActivity = true;
@@ -561,16 +587,29 @@ for (const outcome of ["allow", "deny"] as const) {
       expect((await f.deliver()).status).toBe(200);
       await f.teamStarted.promise;
       await waitFor(() =>
-        ["IssueSnapshot", "IssueRelations", "IssueRepositoryHints"].every((operation) =>
+        ["IssueStart", "IssueRepositoryHints"].every((operation) =>
           f.requests.some((query) => query.includes(operation)),
         ),
       );
-      expect(f.requests[0]).toContain("mutation AgentActivityCreate");
+      expect(f.requests[0]).toContain("agentActivityCreate");
+      const [pending] = await listWorkItems(f.db);
+      expect(pending?.state).toBe("queued");
+      expect(await createAdmission({ db: f.db }).canStart(pending!.id)).toEqual({
+        ok: false,
+        held: "snapshot",
+      });
       expect(f.sent.map(({ body }) => body)).toEqual(["Picked up this issue."]);
       expect(f.followedUp).toBe(0);
       f.teamRelease.resolve();
       expect(await f.outcome()).toBeNull();
       expect(f.followedUp).toBe(outcome === "allow" ? 1 : 0);
+      expect((await listWorkItems(f.db))[0]).toMatchObject({
+        id: pending!.id,
+        state: outcome === "allow" ? "queued" : "cancelled",
+      });
+      expect(
+        f.requests.filter((query) => /query IssueSnapshot|query IssueRelations/.test(query)),
+      ).toEqual([]);
     } finally {
       f.teamRelease.resolve();
       await f.close();

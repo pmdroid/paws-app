@@ -1,5 +1,12 @@
 import type { IssueBrief } from "../core";
-import { issueHasUnfinishedItemSteps, type Q, type Steps, type Db } from "../db";
+import {
+  applyWorkItemEventSteps,
+  getWorkItemSteps,
+  issueHasUnfinishedItemSteps,
+  type Q,
+  type Steps,
+  type Db,
+} from "../db";
 import { LinearIntakeRefusedError, type TrackerAdapter } from "../linear";
 import type { DependencyEdge, EpicSnapshot } from "../linear";
 import { orderByBlocks, type OrderNode } from "./order";
@@ -74,6 +81,7 @@ export async function intakeDelegatedIssue(
     acknowledged?: boolean;
     isCurrent?: () => boolean | Promise<boolean>;
     onAccepted?: (q: Q, result: IntakeResult) => Steps<void>;
+    pendingItem?: StoredWorkItem;
     beforeAdmit?: (q: Q) => Steps<void>;
     reconcileSessions?: (issueIds: readonly string[]) => Promise<void>;
     /** The delegation asked to start fresh: no earlier branch is continued. */
@@ -160,6 +168,12 @@ export async function intakeDelegatedIssue(
         if (input.onAccepted) yield* input.onAccepted(q, admitted);
         return admitted;
       }
+      if (input.pendingItem && !delegatedAlone) {
+        const pending = yield* getWorkItemSteps(q, input.pendingItem.id);
+        if (pending?.state !== "queued" || pending.cancelRequested)
+          throw new Error("Webhook intake was superseded");
+        yield* applyWorkItemEventSteps(q, pending.id, "cancel", { now });
+      }
       if (input.beforeAdmit) yield* input.beforeAdmit(q);
       if (
         snapshot.subIssues.length > 0 &&
@@ -181,7 +195,7 @@ export async function intakeDelegatedIssue(
       }
       if (delegatedAlone && sessionId.length > 0)
         yield* retireEmptyFailedAttemptSteps(q, snapshot.linearIssueId, sessionId);
-      const conflict = yield* activeElsewhereSteps(q, ordered.ordered);
+      const conflict = yield* activeElsewhereSteps(q, ordered.ordered, input.pendingItem?.id);
       if (conflict) throw new ActiveIssueError(conflict.identifier);
       const saved = yield* insertRunningQueueSteps(q, {
         taskKey,
@@ -205,6 +219,7 @@ export async function intakeDelegatedIssue(
         now,
         sessionKey: sessionId.length > 0 ? sessionId : null,
         continuations,
+        pendingItem: delegatedAlone ? input.pendingItem : undefined,
       });
       const admitted = {
         ok: true,
@@ -244,9 +259,13 @@ export class ActiveIssueError extends LinearIntakeRefusedError {
   }
 }
 
-function* activeElsewhereSteps(q: Q, nodes: readonly OrderNode[]): Steps<OrderNode | undefined> {
+function* activeElsewhereSteps(
+  q: Q,
+  nodes: readonly OrderNode[],
+  exceptId?: string,
+): Steps<OrderNode | undefined> {
   for (const node of nodes)
-    if (yield* issueHasUnfinishedItemSteps(q, node.linearIssueId)) return node;
+    if (yield* issueHasUnfinishedItemSteps(q, node.linearIssueId, exceptId)) return node;
   return undefined;
 }
 

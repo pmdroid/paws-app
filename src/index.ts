@@ -290,6 +290,8 @@ import {
   checkAgentIssueWrite,
   type AcceptedLinearEvent,
   type TrackerAdapter,
+  webhookIssue,
+  LinearIntakeRefusedError,
   type IntakeDecision,
   POLL_DUE_CURSOR,
   POLL_INTERVAL_FAILING_MS,
@@ -495,11 +497,11 @@ import {
 } from "./runner-backend";
 
 const ACCEPTED: IntakeDecision = { outcome: "accepted" };
-const NOT_DELEGATED: IntakeDecision = {
+const NOT_DELEGATED = {
   outcome: "refused",
   reason: "The issue is no longer delegated to Paws.",
   quiet: true,
-};
+} satisfies IntakeDecision;
 const MEMBERS_ONLY: IntakeDecision = {
   outcome: "refused",
   reason: "Only active members of the Paws workspace can work with Paws.",
@@ -885,10 +887,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (orchestrator === null) throw new Error("loop is not attached");
     const accepted = await orchestrator.onLinearEvent(event, {
       awaitAdmission: false,
-      intakeTracker:
-        event.source === "webhook" && event.action === "created"
-          ? (tracker ?? undefined)
-          : undefined,
+      intakeTracker: webhookIssue(event) !== null ? (tracker ?? undefined) : undefined,
     });
     const known = event.sessionId ? orchestrator.takeIntakeReads(event.sessionId) : undefined;
     if (accepted !== false && reconciler && event.sessionId) {
@@ -969,6 +968,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     client: linearClient,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    cancelWebhookIntake: async (sessionId) => orchestrator?.cancelWebhookIntake(sessionId),
+    readIssueStart: async (event) => {
+      const issue = await linearTaskAccess?.assertOpenIssue(event, true);
+      if (issue && runtime.linearViewerId && issue.delegateId !== runtime.linearViewerId)
+        throw new LinearIntakeRefusedError(NOT_DELEGATED.reason, { quiet: true });
+    },
     beforeAcknowledgement: async (event) =>
       !linearReconnect &&
       !(await linearRevoked()) &&
@@ -1098,10 +1103,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     followUp,
     progressReporter: (event) => {
       if (orchestrator === null) throw new Error("loop is not attached");
-      return orchestrator.sessionProgressReporter(
-        event,
-        event.source === "webhook" && event.issueId !== null,
-      );
+      return orchestrator.sessionProgressReporter(event, webhookIssue(event) !== null);
     },
     submitCommand: submitAsync,
   });
@@ -2382,8 +2384,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               adoptLinearParent: parents.adoptParentSteps,
             }
           : {}),
-        authorizeLinearEvent: async (event) => {
+        authorizeLinearEvent: async (event, issueRead) => {
           if (
+            !issueRead &&
             event.action === "created" &&
             event.issueId &&
             linear?.issueDelegation &&

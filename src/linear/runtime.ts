@@ -83,6 +83,8 @@ export async function openLinear(options: {
     event: AcceptedLinearEvent,
     tracker: TrackerAdapter | null,
   ) => Promise<void | boolean>;
+  cancelWebhookIntake?: (sessionId: string) => Promise<void>;
+  readIssueStart?: (event: AcceptedLinearEvent) => Promise<void>;
   beforeAcknowledgement?: (event: AcceptedLinearEvent) => Promise<boolean>;
   beforeEvent?: (event: AcceptedLinearEvent, request?: TrackerRequestOptions) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
@@ -138,6 +140,8 @@ export async function openLinear(options: {
           tracker,
           followUp: options.followUp,
           beforeEvent: options.beforeEvent,
+          cancelWebhookIntake: options.cancelWebhookIntake,
+          readIssueStart: options.readIssueStart,
           beforeAcknowledgement: options.beforeAcknowledgement,
           progressReporter: options.progressReporter,
           sessionBusy: (sessionId) => sessionHasItemInFlight(options.store, sessionId),

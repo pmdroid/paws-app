@@ -60,7 +60,7 @@ export async function sessionTaskKey(store: Db, session: StoredLinearSession): P
     session.delegationId;
   if (delegationId) {
     const taskKey = await store.run((q) => delegationParentTaskKeySteps(q, delegationId));
-    if (taskKey) return taskKey;
+    if (taskKey && !taskKey.startsWith("webhook-intake:")) return taskKey;
   }
   return `session:${session.sessionId}`;
 }
