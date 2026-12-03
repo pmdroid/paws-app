@@ -37,10 +37,7 @@ describePglite((open) => {
       await withoutForeignKeys(db);
       await seed(
         db,
-        (q) =>
-          q.orm
-            .insert(q.t.workItem)
-            .values({ ...WORK_ITEM, id: "paused", state: "paused", updatedAt: 0 }),
+        (q) => q.orm.insert(q.t.workItem).values({ ...WORK_ITEM, id: "paused", state: "paused" }),
         (q) =>
           q.orm.insert(q.t.workspaceMember).values({
             workspaceId: "workspace",
