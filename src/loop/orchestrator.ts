@@ -4677,8 +4677,13 @@ export class Orchestrator {
       const head = range?.head ?? (await git(["-C", at.repo, "rev-parse", at.ref])).trim();
       const base =
         range?.base ?? (await git(["-C", at.repo, "merge-base", at.ref, "origin/main"])).trim();
+      // A local head is read with git: in mirrors-off mode it isn't on GitHub yet.
       const inputRefusal = linearInputRefusal(
-        (await this.riskPaths(at.repo, repository, base, head, range !== null)).changed,
+        range !== null
+          ? (await this.riskPaths(at.repo, repository, base, head, true)).changed
+          : (await git(["-C", at.repo, "diff", "--no-renames", "--name-only", "-z", base, head]))
+              .split("\0")
+              .filter(Boolean),
       );
       if (inputRefusal !== null && finished.state === "running") {
         await restart(this.store, finished, {
