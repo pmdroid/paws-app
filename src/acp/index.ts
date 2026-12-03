@@ -83,6 +83,7 @@ export {
   recoverAcpConversation,
   createAcpPromptLifecycle,
   reconstructAcpPrompt,
+  replayHistory,
   requestText,
   currentRequest,
   type AcpConversationEntry,
