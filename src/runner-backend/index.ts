@@ -26,6 +26,9 @@ import {
   questionRowByIdSteps,
   anyActiveRunnerSteps,
   endLostRunnerWorkSteps,
+  applyWorkItemEventSteps,
+  finishRunnerWorkSteps,
+  deleteRunnerWorkGrantsSteps,
   recordRunHangSteps,
   itemStartedRunnerWorkSteps,
   lastRunResultSteps,
@@ -2621,6 +2624,18 @@ export function createRemoteAgentRunner(options: {
             if (released) throw released;
             timedOut = true;
             throw new RemoteRunTimedOut();
+          }
+          if (complete.failureReason === "worker_stalled") {
+            await store.transaction(function* (q) {
+              if (!(yield* finishRunnerWorkSteps(q, assigned.runId, assigned.generation, now())))
+                return;
+              yield* deleteRunnerWorkGrantsSteps(q, assigned.runId);
+              const item = yield* getWorkItemSteps(q, itemId);
+              if (item?.currentRunId === assigned.runId && item.state === "running")
+                yield* applyWorkItemEventSteps(q, itemId, "lease_expired");
+            });
+            command = undefined;
+            throw new RunnerWorkFencedError("The runner worker stalled after the agent exited.");
           }
           // A handover can stop the agent while Paws still posts its question, whether the
           // handover then succeeds or fails after the interrupt; the question stays either way.

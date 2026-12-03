@@ -879,6 +879,30 @@ export async function probeRunnerBackend(
     }
     await clearHostStatus(runnerId);
     observe("a refused, failed or missing stop checkpoint prevents interruption retry", true, {});
+    const stalled = await item();
+    const turn = backend.forItem(stalled.id)(input(stalled));
+    const stalledTurn = assert.rejects(turn, /worker stalled/);
+    const stalledCommand = await next();
+    assert.equal(stalledCommand.type, "run");
+    const assignment = { runnerId, runId: stalled.run.id, generation: 1 };
+    const grantForStall = await work.issueGrant({ ...assignment, commandId: stalledCommand.id });
+    await work.event({
+      ...assignment,
+      token: grantForStall.token,
+      sequence: 1,
+      event: { type: "checkpoint", reason: "stop", sha: head },
+    });
+    await results.submit({
+      ...assignment,
+      token: grantForStall.token,
+      result: { ...result(stalledCommand), stopReason: "error", failureReason: "worker_stalled" },
+    });
+    await stalledTurn;
+    await assert.rejects(work.currentAsync(stalled.run.id, 1), /fenced/);
+    const stalledItem = await getWorkItem(db, stalled.id);
+    assert.equal(stalledItem?.state, "recovering");
+    assert.equal(stalledItem?.checkpoint?.wipCommit, head);
+    observe("stalled worker releases its lease and keeps WIP", true, stalledItem?.state);
     if (interruptionOnly) return;
     const stoppedWith = async (errorMessage: string, sessionId: string) => {
       const record = await item();

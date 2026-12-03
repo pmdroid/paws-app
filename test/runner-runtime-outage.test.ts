@@ -43,6 +43,7 @@ async function fixture(
   let releasePost: (() => void) | undefined;
   let postGate: Promise<void> | undefined;
   const reports: string[][] = [];
+  let renewed = false;
   const events: unknown[] = [];
   let down = false;
   let fenced = false;
@@ -126,6 +127,7 @@ async function fixture(
       status: () => paired,
       async heartbeat(_skills, _runtimes, _agents, live) {
         reachable();
+        renewed = live?.some(({ runId, renew }) => runId === "run" && renew !== false) ?? false;
         reports.push((live ?? []).map((value) => value.runId));
         if (!pending.length && !posted.length && !live?.some((value) => value.runId === "run"))
           serverEnded = true;
@@ -225,6 +227,10 @@ async function fixture(
     status: () => runtime.status(),
     stop: () => runtime.stop(),
     reports,
+    renewed: () => renewed,
+    exitWorker: () => (finished = true),
+    agentExited: () =>
+      writeFileSync(join(results.root, execution, "agent-state.txt"), "exited:1", { mode: 0o640 }),
     seals: () => seals,
     grantAttempts: () => grantAttempts,
     rejectPermanently: (status: number, reason?: string) => {
@@ -356,7 +362,11 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     const f = await fixture();
     try {
       f.refuse(503, 3);
-      await f.tickUntil(() => f.refused() === 3);
+      for (const delay of [0, 1000, 2000, 4000]) {
+        f.advance(delay);
+        await f.tick();
+      }
+      expect(f.refused()).toBe(3);
       f.finish();
       await f.tickUntil(() => f.posted.length > 0);
       expect(f.posted.map((result) => result.stopReason)).toEqual(["end_turn"]);
@@ -915,3 +925,59 @@ test("shutdown bounds an in-flight result and ignores its late response", async 
     await f.cleanup();
   }
 });
+
+test("delivery resumes after a 15-second grant outage", async () => {
+  const f = await fixture();
+  try {
+    let elapsed = 0;
+    const attempts: number[] = [];
+    const grant = f.daemon.issueRunGrant;
+    f.daemon.issueRunGrant = async (...args) => {
+      attempts.push(elapsed);
+      if (elapsed < 15_000) throw new RunnerRequestError(503, "POST", "/grant", 1);
+      return grant(...args);
+    };
+    f.jumpWall(31_000);
+    for (; elapsed <= 15_000; elapsed += 1000) {
+      await f.tick();
+      f.advance(1000);
+    }
+    expect(attempts.slice(0, 5)).toEqual([0, 1000, 3000, 7000, 15_000]);
+    f.event({ type: "progress", text: "After outage" });
+    await f.tick();
+    expect(f.events).toContainEqual(
+      expect.objectContaining({ event: { type: "progress", text: "After outage" } }),
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (const dead of [false, true])
+  test(
+    dead
+      ? "dead worker fails without renewing its lease"
+      : "only an exited agent stalls after ten silent minutes",
+    async () => {
+      const f = await fixture();
+      try {
+        if (dead) f.exitWorker();
+        else {
+          f.advance(600_000);
+          await f.tick();
+          expect(f.stopped()).toBe(0);
+          f.agentExited();
+          await f.tick();
+          f.advance(599_999);
+          await f.tick();
+          expect(f.stopped()).toBe(0);
+          f.advance(1);
+        }
+        await f.tickUntil(() => f.posted.length > 0);
+        expect(f.posted).toEqual([expect.objectContaining({ failureReason: "worker_stalled" })]);
+        if (dead) expect(f.renewed()).toBe(false);
+      } finally {
+        await f.cleanup();
+      }
+    },
+  );

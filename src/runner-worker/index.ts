@@ -1223,6 +1223,7 @@ export async function executeRunnerCommand(
       closeSync(claim);
     }
   }
+  replaceOutputFile(options, "agent-state.txt", "starting");
   const eventJournal = resumed ? appendJournal(options.outputDirectory) : createJournal(options);
   let journalSize = fstatSync(eventJournal).size;
   let activityOmitted = false;
@@ -2415,6 +2416,15 @@ export async function executeRunnerCommand(
             Math.max(0, command.expiresAt - Date.now() - CONVERSATION_RESULT_MARGIN_MS),
           )
         : undefined;
+    let agentProcess = 0;
+    agent.onAgentProcessState = (state) => {
+      if (state === "running") agentProcess++;
+      try {
+        replaceOutputFile(options, "agent-state.txt", `${state}:${agentProcess}`);
+      } catch (error) {
+        journalCaught(error, "runner-worker.agentProcessState", runCommand?.itemId ?? null);
+      }
+    };
     const current: RunAgentOptions =
       handover || checkpoints || questionEndsTurn || talk
         ? {

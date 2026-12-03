@@ -793,7 +793,7 @@ export function createRunnerWork(options: {
       installed?: readonly RunnerInstalledSkill[],
       runtimes?: readonly RunnerInstalledRuntime[],
       agents?: readonly RunnerInstalledAgent[],
-      reported?: readonly { runId: string; generation: number }[],
+      reported?: readonly { runId: string; generation: number; renew?: false }[],
       repositories?: readonly string[] | null,
       terminated?: readonly { runId: string; generation: number; commandId: string }[],
       liveAfter?: number,
@@ -802,7 +802,13 @@ export function createRunnerWork(options: {
       packageStates?: readonly RunnerPackageReport[],
     ) {
       const running =
-        reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
+        reported &&
+        new Map(
+          reported.map(({ runId, generation, renew }) => [
+            `${runId}:${generation}`,
+            renew !== false,
+          ]),
+        );
       // The capacity, repository and slot-wait writes that wake jobs say so once they commit.
       let woke = false;
       const reply = await store.transaction(function* (q) {
@@ -895,7 +901,10 @@ export function createRunnerWork(options: {
             leases.push({
               runId: row.runId,
               generation: row.generation,
-              expiresAt: yield* renewSteps(q, row, at, offlineCredit),
+              expiresAt:
+                !running || (named ? running.get(`${row.runId}:${row.generation}`) : settled)
+                  ? yield* renewSteps(q, row, at, offlineCredit)
+                  : row.leaseUntil,
             });
           } catch (caughtError2) {
             journalCaught(caughtError2, "control.heartbeat.live", null);
