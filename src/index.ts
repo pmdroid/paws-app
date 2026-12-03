@@ -150,6 +150,7 @@ import {
   convertConfigSettingsSteps,
   settingSectionsStore,
   openPawsStore,
+  duplicateAgentAccountsSteps,
   PgliteInUseError,
   type PawsStore,
   prepareShutdown,
@@ -660,6 +661,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     join(paths.secretsDir, "slack-oauth.json"),
   );
   await store.run(clearUsagePausesSteps);
+  for (const duplicate of await store.run(duplicateAgentAccountsSteps))
+    journal(
+      `Member ${duplicate.ownerUserId} has ${duplicate.count} ${duplicate.agent} accounts in workspace ${duplicate.workspaceId}. Remove all but one.`,
+    );
   let linearReconnect = false;
   const reconnectNeeded = Promise.withResolvers<void>();
   const needsReconnect = (error: unknown) => {

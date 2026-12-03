@@ -8,7 +8,7 @@ import {
   insertRunnerResultSteps,
   itemRunnerFollowUpTargetSteps,
   recordAgentUsageSteps,
-  recordRunnerAgentUsageSteps,
+  recordAccountSubscriptionUsageSteps,
   runnerEventPageSteps,
   runnerFollowUpsAfterSteps,
   runnerLeaseCutoff,
@@ -137,13 +137,14 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
           payload,
           receivedAt: at,
         });
-        if (result.agentLimits)
-          yield* recordRunnerAgentUsageSteps(q, {
+        if (result.agentLimits) {
+          yield* recordAccountSubscriptionUsageSteps(q, {
             runnerId: input.runnerId,
             agent: command.profile.agent,
             limits: result.agentLimits,
             observedAt: at,
           });
+        }
         yield* recordAgentUsageSteps(q, {
           runId: input.runId,
           generation: input.generation,

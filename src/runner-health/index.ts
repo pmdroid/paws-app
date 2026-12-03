@@ -15,6 +15,7 @@ import {
   LOGIN_CHECK_KINDS,
   pendingHealthChecksSteps,
   recordAccountObservationSteps,
+  recordAccountSubscriptionUsageSteps,
   runnerAgentCheckStatesSteps,
   runnerLaneHelperWaitingSteps,
   runnerLastSeenSteps,
@@ -389,6 +390,12 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
             : null;
           const resetsAt = spent.every((limit) => limit.resetsAt !== null) ? until : null;
           const low = result.agentLimits.some((limit) => limit.usedPercent >= 80);
+          yield* recordAccountSubscriptionUsageSteps(q, {
+            runnerId,
+            agent: assigned.agent,
+            limits: result.agentLimits,
+            observedAt: at,
+          });
           if (
             yield* observe(spent.length > 0 ? "exhausted" : low ? "low" : "ok", "quota", resetsAt)
           )

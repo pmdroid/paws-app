@@ -299,7 +299,7 @@ export function* recordRunnerHostStatusSteps(
 
 export type RunnerAgentLimit = { window: string; usedPercent: number; resetsAt: number | null };
 
-type RunnerAgentUsageReport = {
+export type RunnerAgentUsageReport = {
   runnerId: string;
   agent: string;
   limits: RunnerAgentLimit[];

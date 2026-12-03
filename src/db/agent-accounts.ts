@@ -91,7 +91,7 @@ export class AgentAccountError extends Error {
   }
 }
 
-const AGENT_NAMES: Record<RunnerCodingAgent, string> = {
+export const AGENT_ACCOUNT_NAMES: Record<RunnerCodingAgent, string> = {
   claude: "Claude",
   codex: "Codex",
   grok: "Grok",
@@ -264,7 +264,7 @@ export function* createAgentAccountSteps(
 ) {
   const { agentAccount, workspace } = q.t;
   const label = parseLabel(input.label);
-  if (!AGENT_NAMES[input.agent]) throw new AgentAccountError("invalid", "Unknown agent");
+  if (!AGENT_ACCOUNT_NAMES[input.agent]) throw new AgentAccountError("invalid", "Unknown agent");
   const found = yield* q.one(
     q.orm
       .select({ one: sql`1` })
@@ -310,6 +310,51 @@ export async function createAgentAccount(
   },
 ): Promise<AgentAccount> {
   return store.transaction((q) => createAgentAccountSteps(q, input));
+}
+
+export function* ownerHasAgentAccountSteps(
+  q: Q,
+  input: { workspaceId: string; ownerUserId: string; agent: RunnerCodingAgent },
+) {
+  const { agentAccount: a, workspace } = q.t;
+  yield* q.all(
+    q.orm
+      .select({ id: workspace.id })
+      .from(workspace)
+      .where(eq(workspace.id, input.workspaceId))
+      .for("update"),
+  );
+  const found = yield* q.one(
+    q.orm
+      .select({ id: a.id })
+      .from(a)
+      .where(
+        and(
+          eq(a.workspaceId, input.workspaceId),
+          eq(a.ownerUserId, input.ownerUserId),
+          eq(a.agent, input.agent),
+          isNull(a.removedAt),
+        ),
+      ),
+  );
+  return found !== undefined;
+}
+
+export function* duplicateAgentAccountsSteps(q: Q) {
+  const { agentAccount: a } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        workspaceId: a.workspaceId,
+        ownerUserId: a.ownerUserId,
+        agent: a.agent,
+        count: count(),
+      })
+      .from(a)
+      .where(and(isNotNull(a.ownerUserId), isNull(a.removedAt)))
+      .groupBy(a.workspaceId, a.ownerUserId, a.agent)
+      .having(gt(count(), 1)),
+  );
 }
 
 function* liveAccountSteps(q: Q, workspaceId: string, id: string) {

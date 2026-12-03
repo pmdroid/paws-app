@@ -8,6 +8,8 @@ import { readAgentCredentialSteps } from "../src/credentials";
 import {
   agentCredentialCiphertextSteps,
   centralAgentAccountsSteps,
+  createAgentAccountSteps,
+  duplicateAgentAccountsSteps,
   listAgentBindingsSteps,
   saveProviderUsageSteps,
   writeAgentCredentialCiphertextSteps,
@@ -307,8 +309,25 @@ describePglite((connect) => {
           body: (await response!.json()) as Answer,
         }));
       const work = (await send("POST", "", { agent: "claude", label: "Work" })).body;
-      const home = (await send("POST", "", { agent: "claude", label: "Home" })).body;
-      expect((await send("POST", "", { agent: "claude", label: "work" })).status).toBe(409);
+      const second = await send("POST", "", { agent: "claude", label: "Home" });
+      expect(second).toEqual({
+        status: 409,
+        body: {
+          error: "This member already has a Claude account. Sign in to it on each runner instead.",
+        } as unknown as Answer,
+      });
+      const home = await db.transaction((q) =>
+        createAgentAccountSteps(q, {
+          workspaceId: "acme",
+          ownerUserId: "ada",
+          agent: "claude",
+          label: "Home",
+          now: NOW,
+        }),
+      );
+      expect((await db.run(duplicateAgentAccountsSteps)).map((row) => row.ownerUserId)).toEqual([
+        "ada",
+      ]);
       expect((await send("PUT", "/order", { agent: "claude", ids: [work.id] })).status).toBe(400);
       expect(
         (await send("PUT", "/order", { agent: "claude", ids: [home.id, work.id] })).status,
@@ -405,7 +424,7 @@ describePglite((connect) => {
       const member = { ...principal, userId: "bea", role: "member" as const };
       expect((await send("GET", "", undefined, member)).body.canManage).toBe(true);
       expect((await send("GET", "", undefined, member)).body.accounts).toEqual([]);
-      const mine = await send("POST", "", { agent: "codex", label: "Mine" }, member);
+      const mine = await send("POST", "", { agent: "claude", label: "Mine" }, member);
       expect(mine.status).toBe(201);
       expect((await send("GET", "", undefined, member)).body.accounts.map((a) => a.id)).toEqual([
         mine.body.id,

@@ -613,6 +613,64 @@ export function* quotaExhaustionFactsSteps(q: Q): Steps<QuotaExhaustionFacts> {
   return { accounts: [...accounts.values()], paused, queued };
 }
 
+export type SubscriptionMismatch = {
+  accountId: string;
+  agent: string;
+  runnerId: string;
+  runner: string;
+  since: number;
+  others: string[];
+};
+
+export function* subscriptionMismatchFactsSteps(
+  q: Q,
+  workspaceId?: string,
+): Steps<SubscriptionMismatch[]> {
+  const { agentAccount: a, agentAccountBinding: b, agentAccountHealth: h, runner: r } = q.t;
+  const marked = q.orm
+    .select({ id: b.accountId })
+    .from(h)
+    .innerJoin(b, eq(b.id, h.scopeId))
+    .where(eq(h.kind, "subscription"));
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        accountId: b.accountId,
+        agent: b.agent,
+        runnerId: r.id,
+        runner: r.name,
+        since: h.observedAt,
+      })
+      .from(b)
+      .innerJoin(a, eq(a.id, b.accountId))
+      .innerJoin(r, eq(r.id, b.runnerId))
+      .leftJoin(h, and(eq(h.kind, "subscription"), eq(h.scopeId, b.id)))
+      .where(
+        and(
+          inArray(b.accountId, marked),
+          workspaceId === undefined ? undefined : eq(a.workspaceId, workspaceId),
+          isNull(b.removedAt),
+          isNull(a.removedAt),
+          isNull(r.revokedAt),
+        ),
+      )
+      .orderBy(asc(r.name), asc(r.id)),
+  );
+  return rows.flatMap((row) =>
+    row.since === null
+      ? []
+      : [
+          {
+            ...row,
+            since: row.since,
+            others: rows
+              .filter((other) => other.accountId === row.accountId && other.since === null)
+              .map((other) => other.runner),
+          },
+        ],
+  );
+}
+
 export type MergeStallFacts = {
   waiting: { identifier: string; since: number; hold: string | null }[];
   lastMergeAt: number | null;

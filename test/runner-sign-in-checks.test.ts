@@ -458,7 +458,10 @@ test("a spent usage window marks the checked account exhausted until it resets",
       (row) => row.kind === "quota",
     ),
   ).toMatchObject({ state: "exhausted", resetsAt });
-  expect(await runnerAgentUsage(f.db, runnerId, "claude")).toBeNull();
+  expect((await runnerAgentUsage(f.db, runnerId, "claude"))?.limits).toEqual([
+    { window: "5-hour", usedPercent: 100, resetsAt },
+    { window: "Weekly", usedPercent: 46, resetsAt: null },
+  ]);
 });
 
 test("usage windows accept only well-formed readings", () => {
