@@ -484,11 +484,11 @@ async function runPreflight(fault: {
       ticking = undefined;
       if (clock instanceof FakeClock) {
         const held = (await listJobs(db)).find(
-          (entry) => entry.queue === JOB_KIND.resume && entry.status === "pending",
+          (entry) => entry.queue === JOB_KIND.start && entry.status === "pending",
         );
         if (held && held.runAt > clock.now()) {
           expect(held.runAt - clock.now()).toBe(300_000);
-          expect(await stateOfPg(db, "ENG-7")).toBe("running");
+          expect(await stateOfPg(db, "ENG-7")).toBe("queued");
           clock.advance(held.runAt - clock.now());
         }
       }
