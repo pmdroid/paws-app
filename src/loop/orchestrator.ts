@@ -152,6 +152,7 @@ import {
   getLinearCommentSteps,
   getLinearSessionSteps,
   getTaskModeSteps,
+  getCloseoutProgressSteps,
   getWorkItemSteps,
   isWorkItemRepositoryQuestionSteps,
   recordLinearTurnSteps,
@@ -4958,6 +4959,7 @@ export class Orchestrator {
       ci?: CiChecks;
       ciCandidate?: boolean;
       pushCi?: boolean;
+      heldCheck?: string;
     } = {},
   ): Promise<void> {
     const startRound =
@@ -4998,6 +5000,7 @@ export class Orchestrator {
       ci?: CiChecks;
       ciCandidate?: boolean;
       pushCi?: boolean;
+      heldCheck?: string;
     },
     assertCurrent: () => Promise<void>,
     assertOwned: () => Promise<void>,
@@ -5057,6 +5060,7 @@ export class Orchestrator {
         options.fromTurn,
         carried,
         fromCiFix?.since,
+        options.heldCheck,
       );
       // A finished verdict may decide an aborted but still-owned run (PAS-771).
       await assertOwned();
@@ -5147,10 +5151,24 @@ export class Orchestrator {
     result: GateResult | undefined,
   ): Promise<boolean> {
     const repository = await this.repositoryForItem(item);
-    if (!repository) return false;
+    if (!repository || !result?.decision) return false;
+    const logs = this.options.closeoutLogs;
+    const progress =
+      logs && (await this.store.run((q) => getCloseoutProgressSteps(q, item.id, result.head)));
+    const steps =
+      logs && progress
+        ? await Promise.all(
+            progress.steps.map((step) =>
+              step.state === "failed" || step.state === "exhausted"
+                ? withCloseoutOutput(this.store, logs, step)
+                : step,
+            ),
+          )
+        : undefined;
     const line = await this.store.transaction((q) =>
       holdForCheckSteps(q, item, {
         result,
+        ...(steps ? { steps } : {}),
         repository: `${repository.owner}/${repository.repo}`,
         now: this.now(),
       }),
@@ -5439,6 +5457,7 @@ export class Orchestrator {
     fromTurn: readonly TurnPass[] = [],
     carried: readonly CarriedPass[] = [],
     since?: CiSince,
+    heldCheck?: string,
   ): Promise<CloseoutVerdict> {
     const repository = await this.repositoryForItem(item);
     const mirror =
@@ -5493,6 +5512,13 @@ export class Orchestrator {
       return saved.report;
     };
     const recovery = await recoveryOptions(this.store, item.id);
+    if (heldCheck !== undefined) {
+      const baseline = await snapshotRetryBaseline(itemPathId(item), this.options.pawsRoot);
+      recovery.retryBaseline = [
+        ...recovery.retryBaseline,
+        ...baseline.filter((key) => JSON.parse(key)[4] === heldCheck),
+      ];
+    }
     let rulesFirst = !recovery.bypasses.some((bypass) => bypass.head === head);
     let stoppedOnRule: string | undefined;
     const runnerChecks = new Map<string, Promise<void>>();
@@ -7146,9 +7172,11 @@ export class Orchestrator {
     if (!candidate) return;
     const decide = readBoolean(payload, "decide") === true;
     const retry = readBoolean(payload, "retry") === true;
+    const heldCheck = readString(payload, "heldCheck") ?? undefined;
     await this.evaluateHead(item, worktree, base, head, candidate, {
       decide,
       reverifyJobId: jobId,
+      ...(heldCheck === undefined ? {} : { heldCheck }),
       onOwned,
       pushCi: !decide && (retry || Boolean(this.options.remoteExecution)),
     });

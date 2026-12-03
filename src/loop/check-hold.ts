@@ -6,6 +6,7 @@ import {
   enqueueOutboxOnceSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
+  type CloseoutStepRecord,
   type Q,
   type Steps,
   type WorkItemRecord,
@@ -29,11 +30,17 @@ function failingChecks(result: GateResult) {
 export function* holdForCheckSteps(
   q: Q,
   item: WorkItemRecord,
-  input: { result: GateResult | undefined; repository: string; now: number },
+  input: {
+    result: GateResult | undefined;
+    repository: string;
+    now: number;
+    steps?: CloseoutStepRecord[];
+  },
 ): Steps<string | null> {
   const { result } = input;
   if (!result?.decision) return null;
-  const steps = (yield* getCloseoutProgressSteps(q, item.id, result.head))?.steps ?? [];
+  const steps =
+    input.steps ?? (yield* getCloseoutProgressSteps(q, item.id, result.head))?.steps ?? [];
   const checks: CheckOutcome[] = result.decision.items.flatMap((check): CheckOutcome[] => {
     if (check.kind === "review") return [];
     if (check.state === "passed") return [{ id: check.id, failure: null }];
@@ -92,6 +99,7 @@ function* parkSteps(
       recheckHead: true,
       failClosed: true,
       checkHold: key,
+      heldCheck: key.split("\n")[1],
     },
     now: at.now,
   });
