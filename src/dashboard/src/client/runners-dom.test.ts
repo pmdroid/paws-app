@@ -19,6 +19,7 @@ const DOM_GLOBALS = [
   "HTMLFormElement",
   "HTMLInputElement",
   "HTMLSelectElement",
+  "FormData",
   "CSS",
 ] as const;
 const ORIGIN = "http://127.0.0.1:8787";
@@ -487,15 +488,33 @@ test("the Runners page leaves member VM size to Settings, for admins too", async
 
 const HOST = "01JHOST00000000000000000AA";
 
+const agentUpdates = {
+  newRunners: true,
+  daily: true,
+  hourUtc: 10,
+  agents: { claude: true, codex: true, grok: true },
+  agentNames: ["claude", "codex", "grok"],
+  lastDaily: "2026-12-01",
+};
+
 async function mountSections(
   role: string,
-  options: { runners: Runner[]; grant?: { limit: number } | null; defaultLimit?: number },
+  options: {
+    runners: Runner[];
+    grant?: { limit: number } | null;
+    defaultLimit?: number;
+    updates?: typeof agentUpdates;
+  },
 ) {
   const fallback = globalThis.fetch;
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
     const path = new URL(String(url), ORIGIN).pathname;
     if (path === "/api/auth/session") return Response.json({ userId: "owner", role });
     if (path === "/api/workspaces/repositories") return Response.json({ repositories: [] });
+    if (path === "/api/settings/agent-updates") {
+      requests.push({ url: path, init });
+      return Response.json(options.updates ?? agentUpdates);
+    }
     if (path === "/api/runners")
       return Response.json({ runners: options.runners, serverVersion: null });
     if (path === "/api/runners/vm")
@@ -610,4 +629,99 @@ test("a member with no runner of their own sees the empty state and the default 
   );
   expect(root.querySelector("[data-runner-row]")).toBeNull();
   expect(root.querySelector("[data-runner-add]")).toBeNull();
+});
+
+const putSettings = () =>
+  requests
+    .filter(
+      (request) => request.url === "/api/settings/agent-updates" && request.init?.method === "PUT",
+    )
+    .map((request) => JSON.parse(String(request.init!.body)));
+
+function changeField(form: HTMLElement, selector: string, value?: string) {
+  const field = form.querySelector<HTMLInputElement | HTMLSelectElement>(selector)!;
+  if (field.tagName === "INPUT") (field as HTMLInputElement).checked = value === "on";
+  else (field as HTMLSelectElement).value = value!;
+  field.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+}
+
+test("an admin's Agent updates block loads the settings and starts saved", async () => {
+  const root = await mountSections("admin", { runners: [runner] });
+  const form = root.querySelector<HTMLElement>("[data-agent-updates]")!;
+  expect(form).not.toBeNull();
+  expect(form.textContent).toContain("Update new runners to the newest agents");
+  expect(form.textContent).toContain("Update all runners daily");
+  expect(form.querySelector<HTMLInputElement>('[name="newRunners"]')!.checked).toBe(true);
+  expect(form.querySelector<HTMLInputElement>('[name="daily"]')!.checked).toBe(true);
+  expect(form.querySelector<HTMLSelectElement>('[name="hourUtc"]')!.value).toBe("10");
+  expect(form.textContent).toContain("Last daily run 2026-12-01 · next");
+  expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+});
+
+test("toggling daily and saving sends the PUT", async () => {
+  const root = await mountSections("admin", { runners: [runner] });
+  changeField(root.querySelector<HTMLElement>("[data-agent-updates]")!, '[name="daily"]');
+  await settle();
+  const form = root.querySelector<HTMLFormElement>("[data-agent-updates]")!;
+  expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
+  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+  await settle();
+  expect(putSettings()).toEqual([
+    {
+      newRunners: true,
+      daily: false,
+      hourUtc: 10,
+      agents: { claude: true, codex: true, grok: true },
+    },
+  ]);
+});
+
+test("the hour picker sends hourUtc", async () => {
+  const root = await mountSections("admin", { runners: [runner] });
+  changeField(root.querySelector<HTMLElement>("[data-agent-updates]")!, '[name="hourUtc"]', "14");
+  await settle();
+  const form = root.querySelector<HTMLFormElement>("[data-agent-updates]")!;
+  expect(form.querySelector<HTMLSelectElement>('[name="hourUtc"]')!.value).toBe("14");
+  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+  await settle();
+  expect(putSettings()[0]!.hourUtc).toBe(14);
+});
+
+test("a member does not see the Agent updates block or load its settings", async () => {
+  const root = await mountSections("member", { runners: [runner] });
+  expect(root.querySelector("[data-agent-updates]")).toBeNull();
+  expect(root.textContent).not.toContain("Agent updates");
+  expect(requests.some((request) => request.url === "/api/settings/agent-updates")).toBe(false);
+});
+
+test("a waiting agent row shows the session count", async () => {
+  const waiting: Runner = {
+    ...runner,
+    codingAgents: [
+      {
+        agent: "claude",
+        current: "2.0.0",
+        pending: {
+          version: "2.1.0",
+          status: "waiting",
+          sessions: 2,
+          error: null,
+          requestedAt: 1,
+        },
+        reportedAt: 1,
+      },
+    ],
+  };
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+    const path = new URL(String(url), ORIGIN).pathname;
+    if (path === "/api/runners") return Response.json({ runners: [waiting], serverVersion: null });
+    return fallback(url as string, init);
+  }) as typeof fetch;
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  window.document.body.append(root as never);
+  createRunners().mount(root, ORIGIN, "live", RUNNER);
+  await settle();
+  const block = root.querySelector(`section[aria-labelledby="runner-${RUNNER}-agents"]`)!;
+  expect(block.textContent).toContain("Update to 2.1.0 waiting for 2 sessions to end");
 });

@@ -72,6 +72,7 @@ import {
   SlackApiError,
   SlackNotSentError,
   slackCaller,
+  postSlackAlert,
   slackChannelAudience,
   slackChannelReaders,
   type SlackAudience,
@@ -115,7 +116,7 @@ import {
   type SlackFetch,
 } from "./oauth";
 import type { SlackInteraction, SlackMention, SlackSessionStop } from "./webhook";
-import type { SlackTaskPost } from "./delivery";
+import type { SlackAlertPost, SlackTaskPost } from "./delivery";
 import { saveSlackWorkTsSteps, slackWorkTsSteps } from "./work-message";
 import {
   reconcileSlackStatusSteps,
@@ -2038,7 +2039,28 @@ export function createSlackThreads<Profile>(options: {
     row: OutboxRow,
     context: { signal: AbortSignal; isCurrent(): Promise<boolean> },
   ): Promise<void> {
-    const payload = row.payload as Payload;
+    const message = row.payload as Payload | SlackAlertPost;
+    if (message.kind === "alert") {
+      const call = await slackFor(message.workspaceId);
+      if (!(await context.isCurrent())) return;
+      const dropped = (note: string) =>
+        store.run((q) => settleSlackOutboxSteps(q, row, { kind: "unknown", note }, now()));
+      if (!(await store.transaction((q) => slackSendingSteps(q, row, true))))
+        return dropped("an earlier attempt may have posted it; not resent");
+      try {
+        const sent = await postSlackAlert(call, message.channelId, message.text, context.signal);
+        const ts = typeof sent.ts === "string" && sent.ts ? sent.ts : "ok";
+        return await store.run((q) => settleSlackOutboxSteps(q, row, { kind: "sent", ts }, now()));
+      } catch (caught) {
+        const unsent =
+          caught instanceof SlackNotSentError ||
+          (caught instanceof SlackApiError && caught.code !== "fatal_error");
+        if (!unsent) return dropped("Slack's response was lost; not resent");
+        await store.run((q) => slackSendingSteps(q, row, false));
+        throw caught;
+      }
+    }
+    const payload = message;
     const settle = (outcome: SlackSendOutcome) => {
       if ("note" in outcome) journal(`slack outbox ${row.id}: ${outcome.kind}; ${outcome.note}`);
       return store.run((q) => settleSlackOutboxSteps(q, row, outcome, now()));

@@ -47,7 +47,7 @@ import { installCloseoutStopHook, installCodexSkillsHome } from "./closeout-hook
 import { watchHookFailures } from "./workspace-hooks";
 import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth, type AuthCheckResult } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
-import { accountAgentEnv, minimalAgentEnv } from "./env";
+import { accountAgentEnv, minimalAgentEnv, openCodeModelEnv } from "./env";
 import { TerminalRegistry, readGuarded, writeGuarded } from "./host-tools";
 import { decidePermission, decideReadOnlyPermission, type GuardContext } from "./permissions";
 import { captureStderr, killTree, spawnAgent, stopChild, waitForExit } from "./process";
@@ -239,6 +239,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const agentEnv = {
     ...minimalAgentEnv(sourceEnv),
     ...(sourceEnv.HOME ? accountAgentEnv(profile.agent, sourceEnv.HOME) : {}),
+    ...openCodeModelEnv(profile.agent, profile.model),
     ...(options.ghConfigDir ? { GH_CONFIG_DIR: options.ghConfigDir } : {}),
     ...attributionEnv,
     ...stopHook?.env,

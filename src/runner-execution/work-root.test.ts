@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pruneAgentDocker, removeSweepRoot } from "./agent-sweep";
 import { setJournalSink } from "../journal";
 import {
   createRunnerWorkCleaner,
@@ -304,4 +305,65 @@ test("a worker opens folders it owns to the group and keeps their other bits", (
   expect([mode("node_modules"), mode("node_modules/pkg")]).toEqual([0o770, 0o770]);
   expect(mode("src/a.ts")).toBe(0o600);
   expect(statSync(join(path, "src", "a.ts")).mtimeMs).toBe(before);
+});
+
+test("the cleanup unit takes only a named work directory", () => {
+  const { root } = fixture();
+  const path = checkout(root, RUN, 25);
+  symlinkSync(tmpdir(), join(root, OTHER_RUN));
+  for (const name of ["..", "/var/tmp/" + RUN, OTHER_RUN])
+    expect(() => [...removeSweepRoot(root, name, 0o770)]).toThrow();
+  for (const _ of removeSweepRoot(root, RUN, 0o770));
+  expect(existsSync(path)).toBe(false);
+});
+
+test("permission failures reach the unit and Docker is pruned daily across restarts", async () => {
+  const { root, lines } = fixture();
+  const path = checkout(root, RUN, 25);
+  const source = join(path, "src");
+  const bytes = statSync(path).size + statSync(source).size + statSync(join(source, "a.ts")).size;
+  chmodSync(source, 0);
+  let now = NOW;
+  const commands: string[] = [];
+  const open = () =>
+    createRunnerWorkCleaner({
+      workRoot: root,
+      holds: () => new Set(),
+      now: () => now,
+      agentSweep: {
+        stamp: join(root, "docker-sweep"),
+        remove: async (name) => {
+          expect(name).toBe(RUN);
+          chmodSync(source, 0o700);
+          return [...removeSweepRoot(root, name, 0o770)].reduce((total, size) => total + size, 0);
+        },
+        docker: async () =>
+          pruneAgentDocker((argv) => {
+            commands.push(argv.join(" "));
+            return {
+              status: 0,
+              stdout: argv.includes("builder") ? "Total: 1.5MB" : "Total reclaimed space: 1.5MB",
+            };
+          }),
+      },
+    });
+  const uid = spyOn(process, "getuid").mockReturnValue(process.getuid!() + 1);
+  try {
+    await open().sweep();
+  } finally {
+    uid.mockRestore();
+  }
+  expect(lines.at(-1)).toContain(
+    `removed=1 bytes=${bytes} failed=0 docker_reclaimed_bytes=3000000`,
+  );
+  now += 23 * HOUR;
+  await open().sweep();
+  const host = "unix:///run/paws-agent-docker/docker.sock";
+  const expected = ["builder", "image"].map(
+    (kind) => `/usr/bin/docker --host ${host} ${kind} prune -af --filter until=24h`,
+  );
+  expect(commands).toEqual(expected);
+  now += HOUR;
+  await open().sweep();
+  expect(commands).toEqual([...expected, ...expected]);
 });

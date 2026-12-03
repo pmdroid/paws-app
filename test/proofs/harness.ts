@@ -143,6 +143,7 @@ function fixtureGitHub(input: {
     dirty: boolean;
     unreadable: boolean;
     review: "REVIEW_REQUIRED" | "APPROVED" | null;
+    required: string[];
   };
   /** `failRemote`: publication git calls to a remote throw, as when git cleanup cannot be verified. */
   git: { failRemote: boolean; calls: string[][] };
@@ -164,6 +165,7 @@ function fixtureGitHub(input: {
     dirty: false,
     unreadable: false,
     review: null as "REVIEW_REQUIRED" | "APPROVED" | null,
+    required: [] as string[],
   };
   const publication = { failRemote: false, calls: [] as string[][] };
   const comments = new Map<number, { id: number; body: string; html_url: string }[]>();
@@ -344,7 +346,7 @@ function fixtureGitHub(input: {
         });
       return { status: 200, body };
     }
-    const required = fakeRequiredChecks(request);
+    const required = fakeRequiredChecks(request, { protection: ci.required });
     if (required) return required;
     if (method === "GET" && path.endsWith("/protection/required_status_checks"))
       return { status: 404, body: { message: "Branch not protected" } };

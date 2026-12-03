@@ -108,6 +108,8 @@ import {
   githubMirrorsOn,
   useActiveGitHubMirrors,
   loadSettings,
+  linearSessionDetail,
+  readSettingSections,
   MEMBER_VM_PROVIDERS,
   memberVmKeyReadable,
   memberVmProvider,
@@ -411,6 +413,7 @@ import {
   STORAGE_CLEANUP_TICK_MS,
   createStorageCleanup,
 } from "./storage-cleanup";
+import { createCostsHandler } from "./costs";
 import { createRunnerHostMetrics } from "./runner-host-metrics";
 import {
   createImprovementsHttp,
@@ -1253,7 +1256,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     periodic.push(
       {
         queue: "runner.models.refresh",
-        everyMs: 15_000,
+        everyMs: 60_000,
         atStartup: true,
         run: async () => (await runnerReady)?.models.refresh(),
       },
@@ -1478,6 +1481,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     requiresOAuthSteps: function* (q: Q, accountId: string) {
       const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
       return stored?.blob?.includes(".claude/paws-oauth.json") ?? false;
+    },
+    apiKeySteps: function* (q: Q, accountId: string) {
+      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
+      return stored?.blob?.includes(".paws/api-key.json") ?? false;
     },
     refreshableSteps: function* (q: Q, accountId: string) {
       if ((yield* readAgentAuthSteps(q, accountId)) !== null) return false;
@@ -1718,6 +1725,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       storageUsage,
       telemetry,
       deployLag,
+      costs: createCostsHandler(store),
       doctor: () =>
         realProbe(envSource, store).then(
           async (probe) =>
@@ -2206,6 +2214,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         jobs: created.jobs,
         outbox: created.outbox,
         pawsRoot: paths.home,
+        linearSessionDetail: () =>
+          linearSessionDetail(readSettingSections(paths.home)["linear_session"]),
         tracker,
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),
@@ -2783,8 +2793,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       created.jobs.register(ALERTS_EXPORT_JOB, async () => {
-        const { muted } = await readAlertSettings(store);
-        await exportAlerts(store, telemetry, Date.now(), muted);
+        const { muted, slack, workspaceId } = await readAlertSettings(store);
+        await exportAlerts(store, telemetry, Date.now(), muted, {
+          settings: { ...slack, ...(workspaceId === undefined ? {} : { workspaceId }) },
+          origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+        });
       });
       await enqueueJobOnce(store, {
         queue: ALERTS_EXPORT_JOB,

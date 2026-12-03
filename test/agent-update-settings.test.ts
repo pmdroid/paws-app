@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { updateSetting } from "../src/db";
 import { AGENT_PACKAGES } from "../src/agent-catalog";
 import {
   AGENT_UPDATE_SETTINGS_PATH,
@@ -54,13 +55,20 @@ function request(body?: unknown, role = "admin", csrf = "csrf") {
 }
 
 test("GET and the settings reader return defaults before anything is saved", async () => {
-  expect(await (await request())!.json()).toEqual({ ...defaults, agentNames });
+  expect(await (await request())!.json()).toEqual({ ...defaults, agentNames, lastDaily: null });
   expect(await readAgentUpdateSettings(store.db)).toEqual(defaults);
 });
 
 test("an admin can save settings and read them back", async () => {
-  expect((await request({ ...changed, agents: { codex: false } }))!.status).toBe(200);
-  expect(await (await request())!.json()).toEqual({ ...changed, agentNames });
+  await updateSetting(store.db, "agent-updates.last-daily", () => "2026-12-01");
+  expect(
+    (await request({ ...changed, agents: { codex: false }, lastDaily: "2026-12-02" }))!.status,
+  ).toBe(200);
+  expect(await (await request())!.json()).toEqual({
+    ...changed,
+    agentNames,
+    lastDaily: "2026-12-01",
+  });
   expect(audits).toEqual(["settings.agent_updates.saved"]);
 });
 
