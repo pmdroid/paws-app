@@ -290,7 +290,10 @@ export function createRunnerModels(options: {
       });
     });
   }
-  function* readSteps(q: Q, principal: Principal): Steps<AgentModelCatalog[]> {
+  function* readSteps(
+    q: Q,
+    principal: { workspaceId: string; userId: string },
+  ): Steps<AgentModelCatalog[]> {
     if (
       !workspaceMemberUsable(
         yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId),
@@ -313,14 +316,8 @@ export function createRunnerModels(options: {
       const header = rows.find((row) => row.agent === agent && row.model === "");
       if (!header) {
         if (agent === "opencode") {
-          if (routed.length)
-            catalogs.push({
-              agent,
-              updatedAt: openRouterAt,
-              efforts: [],
-              defaultModel: null,
-              models: routed,
-            });
+          const empty = { efforts: [], defaultModel: null, updatedAt: openRouterAt };
+          if (routed.length) catalogs.push({ agent, ...empty, models: routed });
           continue;
         }
         const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
@@ -346,25 +343,25 @@ export function createRunnerModels(options: {
       };
       const current = (model: string) =>
         probed(model) ?? (result.identity?.model === model ? result : null);
-      const models: AgentModelCatalog["models"] = labelModels(result.models ?? [])
-        .filter((model) => concrete(model.id))
-        .map(({ id, name, longContext }) => ({
-          id,
-          name,
-          longContext,
-          efforts: current(id) ? (current(id)!.efforts ?? []) : null,
-          defaultEffort: current(id)?.effort ?? null,
-          ...(current(id)?.fast === undefined ? {} : { fast: current(id)!.fast }),
-        }));
-      if (agent === "opencode")
-        models.push(...routed.filter(({ id }) => !models.some((model) => model.id === id)));
       catalogs.push({
         agent,
         updatedAt: header.updatedAt,
         efforts: result.efforts ?? [],
         defaultModel: result.identity?.model ?? null,
-        models,
+        models: labelModels(result.models ?? [])
+          .filter((model) => concrete(model.id))
+          .map(({ id, name, longContext }) => ({
+            id,
+            name,
+            longContext,
+            efforts: current(id) ? (current(id)!.efforts ?? []) : null,
+            defaultEffort: current(id)?.effort ?? null,
+            ...(current(id)?.fast === undefined ? {} : { fast: current(id)!.fast }),
+          })),
       });
+      const listed = catalogs.at(-1)!.models;
+      if (agent === "opencode")
+        listed.push(...routed.filter(({ id }) => !listed.some((model) => model.id === id)));
     }
     return catalogs;
   }
@@ -372,8 +369,9 @@ export function createRunnerModels(options: {
     refresh,
     refreshDefaults,
     readSteps,
-    read: (principal: Principal) => store.run((q) => readSteps(q, principal)),
-    async browser(request: Request, principal: Principal) {
+    read: (principal: { workspaceId: string; userId: string }) =>
+      store.run((q) => readSteps(q, principal)),
+    async browser(request: Request, principal: { workspaceId: string; userId: string }) {
       if (new URL(request.url).pathname !== "/api/runners/models") return null;
       if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
       try {

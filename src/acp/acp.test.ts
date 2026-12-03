@@ -1811,6 +1811,49 @@ test("ACP selects the advertised model and returns real session identity", async
   });
 });
 
+test("an OpenRouter model starts OpenCode with that model and the key only in its environment", async () => {
+  const layout = await layoutRepo();
+  const key = "sk-or-v1-openrouter-turn-key";
+  await mkdir(join(layout.home, ".paws"), { recursive: true });
+  await writeFile(
+    join(layout.home, ".paws", "api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "opencode", key }),
+  );
+  const model = "openrouter/qwen/qwen3-coder";
+  const files = await writeScript(layout.root, {
+    sessionId: "openrouter-session",
+    model: "opencode-go/deepseek-v4-pro",
+    models: ["opencode-go/deepseek-v4-pro", model],
+    steps: [{ type: "end" }],
+  });
+  const result = await runAgent({
+    role: "implementer",
+    profile: { agent: "opencode", model },
+    itemId: "ENG-1",
+    runId: "openrouter-model",
+    prompt: "work",
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    env: { ...agentEnv(), HOME: layout.home },
+    checkpoint: false,
+  });
+  expect(result.identity?.model).toBe(model);
+  const trace = await readResult(files.resultPath);
+  expect(trace.modelSelection).toEqual({
+    sessionId: "openrouter-session",
+    configId: "model",
+    value: model,
+  });
+  expect(trace.env?.openRouterApiKey).toBe(key);
+  expect(JSON.parse(trace.env!.openCodeConfig!)).toEqual({
+    model,
+    provider: { openrouter: { models: { "qwen/qwen3-coder": {} } } },
+  });
+  expect(trace.env!.openCodeConfig).not.toContain(key);
+});
+
 for (const offered of [true, false]) {
   test(`a 1M profile ${offered ? "selects the [1m] entry" : "runs the standard model with one Linear line when the entry is missing"}`, async () => {
     const layout = await layoutRepo();
