@@ -1,7 +1,9 @@
 export const ALERT_KINDS = [
   { id: "agent_quota_exhausted", label: "Agent usage limit reached" },
+  { id: "closeout_check_hold", label: "Closeout check failures are holding fix rounds" },
   { id: "dead_outbox", label: "Outbox delivery failed permanently" },
   { id: "deploy_lag", label: "Paws deployment is behind" },
+  { id: "fix_rounds_spent", label: "Repeated Closeout fix rounds" },
   { id: "github_budget_low", label: "GitHub API budget is low" },
   { id: "idle_capacity", label: "Runner slots are idle" },
   { id: "intake_backlog", label: "Linear intake is backed up" },

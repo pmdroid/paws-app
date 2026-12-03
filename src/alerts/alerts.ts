@@ -1,6 +1,7 @@
 import {
   activeRunnerFilesystemsSteps,
   alertFactsSteps,
+  closeoutAlertFactsSteps,
   reviewerFailuresSteps,
   closeoutTestFailuresSteps,
   closeoutTestPassesSteps,
@@ -541,6 +542,50 @@ function runnerDiskAlerts(rows: RunnerReports): Alert[] {
   );
 }
 
+function closeoutAlerts({
+  holds,
+  rounds,
+}: ReturnType<typeof closeoutAlertFactsSteps> extends Steps<infer Facts> ? Facts : never): Alert[] {
+  const alerts = holds.map(({ repository, checkId, failures, line, probeAt }): Alert => {
+    const opening = failures.at(-1);
+    const count = failures.length || 3;
+    const shown = line?.split("items: ")[1]?.split(". Paws re-checks")[0] ?? "Check failed";
+    const failure = opening?.signature ?? normalizeFailure(shown);
+    return {
+      id: `closeout_check_hold:${repository}:${checkId}`,
+      severity: "critical",
+      title: `Closeout check ${checkId} fails on ${count} items in ${repository}`,
+      detail: `${failure.replace(/[.\s]+$/, "")}. Fix rounds for it are held, so no tokens are spent on it. Paws re-checks every 10 minutes.`,
+      since: opening?.at ?? probeAt - 10 * MINUTE_MS,
+      count,
+    };
+  });
+  const groups = new Map<string, { count: number; since: number; tokens: number }>();
+  for (const { repository, checks, since, tokens } of rounds) {
+    if (!repository) continue;
+    for (const check of new Set(checks)) {
+      const key = `${check} in ${repository.toLowerCase()}`;
+      const group = groups.get(key) ?? { count: 0, tokens: 0, since };
+      group.count++;
+      group.tokens += Number(tokens);
+      group.since = Math.min(group.since, since);
+      groups.set(key, group);
+    }
+  }
+  const spent = [...groups].filter(([, group]) => group.count >= 5);
+  if (spent.length)
+    alerts.push({
+      id: "fix_rounds_spent",
+      severity: "warning",
+      title: "Repeated Closeout fix rounds in the last hour",
+      detail: spent
+        .map(([check, { count, tokens }]) => `${check}: ${count} fix rounds used ${tokens} tokens.`)
+        .join(" "),
+      since: Math.min(...spent.map(([, group]) => group.since)),
+    });
+  return alerts;
+}
+
 export async function readAlerts(
   db: Db,
   now = Date.now(),
@@ -576,6 +621,7 @@ export async function readAlerts(
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
+  const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
   const oversize = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
@@ -612,6 +658,7 @@ export async function readAlerts(
     ...runnerPinnedBacklog(pinned, now),
     ...runnerDiskAlerts(disks),
     ...startupPauses(paused),
+    ...closeoutAlerts(closeout),
     ...oversize.map(({ repository, vcpus, memoryGb, diskGb, largest, since }): Alert => ({
       id: `issue_vm_oversize:${repository}`,
       severity: "critical",

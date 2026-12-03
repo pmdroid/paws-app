@@ -99,16 +99,18 @@ test("a new alert raises once, stays quiet while unchanged and clears once when 
 test("muted alerts stay visible and are marked delivered without sending to OTLP", async () => {
   const db = await store();
   const { handle, sent } = await telemetry();
-  await runnerErrors(db, "/v1/heartbeat");
+  const hold = { repository: "paws/app", checkId: "rules", line: "broken", probeAt: NOW };
+  await seed(db, (q) => q.orm.insert(q.t.closeoutCheckHold).values(hold));
+  const holdId = "closeout_check_hold:paws/app:rules";
 
-  await exportAlerts(db, handle, NOW, ["runner_http_4xx"]);
+  await exportAlerts(db, handle, NOW, ["closeout_check_hold"]);
 
   expect(sent()).toEqual([]);
   expect(await queued(db)).toEqual([]);
   expect((await queued(db, "slack")).map(({ event, key }) => ({ event, key }))).toEqual([
-    { event: "paws.alert.raised", key: HEARTBEAT },
+    { event: "paws.alert.raised", key: holdId },
   ]);
-  expect((await readAlerts(db, NOW)).map(({ id }) => id)).toContain(HEARTBEAT);
+  expect((await readAlerts(db, NOW)).map(({ id }) => id)).toContain(holdId);
 });
 
 test("a restart with stored state emits nothing new", async () => {
