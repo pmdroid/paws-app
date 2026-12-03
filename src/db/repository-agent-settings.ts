@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import type { repositoryAgentSetting } from "./schema-pg/github";
 
@@ -6,6 +6,16 @@ export type RepositoryAgentSettings = Omit<
   typeof repositoryAgentSetting.$inferSelect,
   "workspaceId" | "repository"
 >;
+
+export function* repositoryReviewerProfilesSteps(q: Q, workspaceId: string) {
+  const t = q.t.repositoryAgentSetting;
+  return yield* q.all(
+    q.orm
+      .selectDistinct({ reviewer: t.reviewer })
+      .from(t)
+      .where(and(eq(t.workspaceId, workspaceId), isNotNull(t.reviewer))),
+  );
+}
 
 export function* repositoryAgentSettingsSteps(
   q: Q,

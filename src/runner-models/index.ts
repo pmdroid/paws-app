@@ -7,6 +7,8 @@ import {
   insertAgentModelProbeSteps,
   lastAgentModelProbeAtSteps,
   pendingAgentModelProbesSteps,
+  recentAgentModelsSteps,
+  repositoryReviewerProfilesSteps,
   runnerHealthCommandOutstandingSteps,
   runnerAgentCurrentVersionSteps,
   runnerOccupancySteps,
@@ -29,7 +31,7 @@ import {
   resolveRunnerAccountSteps,
   type RunnerPlacement,
 } from "../runner-placement";
-import type { AgentProfile } from "../config";
+import type { AgentProfile, AgentProfiles } from "../config";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
 import type { z } from "zod";
 import {
@@ -48,6 +50,7 @@ type Source = AgentModelSource;
 const ModelProbeSchema = RunnerHealthResultSchema.pick({ efforts: true, effort: true, fast: true });
 type ModelProbe = z.infer<typeof ModelProbeSchema>;
 type Principal = { workspaceId: string; userId: string };
+type ModelSelection = { agent: string | null; model: string | null };
 export type AgentModelCatalog = {
   agent: Agent;
   /** Labelled for people: a 1M entry is named "<model> · 1M context" and flagged. */
@@ -64,6 +67,8 @@ export type AgentModelCatalog = {
   updatedAt: number;
 };
 const refreshMs = 6 * 60 * 60_000;
+const modelRefreshMs = 24 * 60 * 60_000;
+const recentUsageMs = 7 * 24 * 60 * 60_000;
 const retryMs = 10 * 60_000;
 const concrete = (id: string) =>
   !["default", "auto", "claude", "codex", "grok", "opencode"].includes(id.toLowerCase());
@@ -199,6 +204,7 @@ export function createRunnerModels(options: {
   work: RunnerWork;
   now?: () => number;
   fetch?: typeof fetch;
+  defaultProfiles?: () => AgentProfiles;
   apiKeyAccountSteps?: (q: Q, principal: Principal, agent: Agent) => Steps<boolean>;
 }) {
   const { store, work } = options;
@@ -267,28 +273,53 @@ export function createRunnerModels(options: {
       ranked.push({ source, lastAt: yield* lastAgentModelProbeAtSteps(q, source) });
     return ranked.sort((a, b) => a.lastAt - b.lastAt).map(({ source }) => source);
   }
-  function* dueSteps(q: Q, source: Source): Steps<string | undefined> {
+  function* dueSteps(
+    q: Q,
+    source: Source,
+    modelsInUse: () => Steps<ModelSelection[]>,
+  ): Steps<string | undefined> {
     const rows = yield* cachedAgentModelsSteps(q, source);
     const header = rows.find((row) => row.model === "");
     const catalog = header ? RunnerHealthResultSchema.parse(JSON.parse(header.resultJson)) : null;
     const version = yield* runnerAgentCurrentVersionSteps(q, source.runnerId, source.agent);
-    const fresh = (row: { updatedAt: number; agentVersion: string | null }) =>
-      row.updatedAt > now() - refreshMs &&
+    const fresh = (row: NonNullable<typeof header>, interval: number) =>
+      row.updatedAt > now() - interval &&
       (row.agentVersion === null || version === null || row.agentVersion === version);
-    for (const model of [
-      "",
-      ...(catalog?.models ?? []).map((entry) => entry.id).filter(concrete),
-    ]) {
-      const row =
-        rows.find((entry) => entry.model === model) ??
-        (model && catalog?.identity?.model === model ? header : undefined);
-      if (row && fresh(row)) continue;
+    if (!header || !fresh(header, refreshMs)) {
+      const last = yield* lastAgentModelProbeAtSteps(q, source, "");
+      if (!last || last <= now() - retryMs) return "";
+    }
+    const ids = (catalog?.models ?? []).map(({ id }) => id).filter(concrete);
+    if (!ids.length) return undefined;
+    const eligible = new Set<string>();
+    for (const { agent, model } of yield* modelsInUse()) {
+      if (agent === source.agent && model) eligible.add(resolveModelFamily(model, ids));
+    }
+    for (const model of ids) {
+      if (!eligible.has(model)) continue;
+      const row = rows.find((entry) => entry.model === model);
+      if (row && fresh(row, modelRefreshMs)) continue;
       const last = yield* lastAgentModelProbeAtSteps(q, source, model);
       if (!last || last <= now() - retryMs) return model;
     }
     return undefined;
   }
   function* nextProbeSteps(q: Q) {
+    const byWorkspace = new Map<string, ModelSelection[]>();
+    function* modelsInUse(workspaceId: string) {
+      const cached = byWorkspace.get(workspaceId);
+      if (cached) return cached;
+      const defaults = options.defaultProfiles?.();
+      const profiles = defaults ? [defaults.implementer, defaults.reviewer] : [];
+      const overrides = yield* repositoryReviewerProfilesSteps(q, workspaceId);
+      const models = [
+        ...profiles,
+        ...overrides.flatMap(({ reviewer }) => (reviewer ? [reviewer] : [])),
+        ...(yield* recentAgentModelsSteps(q, workspaceId, now() - recentUsageMs)),
+      ];
+      byWorkspace.set(workspaceId, models);
+      return models;
+    }
     for (const source of yield* availableSteps(q)) {
       const standing = yield* runnerStandingSteps(q, source.runnerId);
       if (
@@ -300,7 +331,7 @@ export function createRunnerModels(options: {
       const { capacity, occupied } = yield* runnerOccupancySteps(q, source.runnerId, now());
       if (occupied >= capacity) continue;
       if (yield* runnerHealthCommandOutstandingSteps(q, source.runnerId, now())) continue;
-      const due = yield* dueSteps(q, source);
+      const due = yield* dueSteps(q, source, () => modelsInUse(source.workspaceId));
       if (due === undefined) continue;
       const fit = yield* resolveRunnerAccountSteps(q, { id: source.runnerId }, source.workspaceId, {
         agent: source.agent,

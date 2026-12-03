@@ -5,6 +5,7 @@ import { z } from "zod";
 import { isAbsolute, join } from "node:path";
 import { createRunnerInputStore } from "../runner-inputs";
 import { createRunnerModels } from "../runner-models";
+import type { AgentProfiles } from "../config";
 import {
   readAgentCredentialSteps,
   readSecretFile,
@@ -126,6 +127,7 @@ export async function openRunnerCoordinator(options: {
   eventKey: Buffer;
   secretsDir?: string;
   discoverModels?: boolean;
+  defaultProfiles?: () => AgentProfiles;
   /** Queue login_check commands in the background so agent sign-in status stays current. */
   checkSignIn?: boolean;
   /** Registered skill bundles runners download, `<name>/<version>/skill.tar.gz`. */
@@ -205,6 +207,7 @@ export async function openRunnerCoordinator(options: {
     store: options.db,
     work,
     now: options.now,
+    defaultProfiles: options.defaultProfiles,
     ...(secretsDir && {
       *apiKeyAccountSteps(q, principal, agent) {
         const { workspaceId, userId } = principal;

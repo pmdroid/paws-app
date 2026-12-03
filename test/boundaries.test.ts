@@ -469,6 +469,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "core",
   ],
   "runner-coordinator": [
+    "config",
     "journal",
     "db",
     "runner-repository-commands",

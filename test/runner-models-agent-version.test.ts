@@ -19,7 +19,7 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-async function codexRunner() {
+async function modelRunner(agent: "codex" | "opencode" = "codex", ids = ["gpt-6.1-sol"]) {
   const { db, close } = await tempStore();
   closers.push(close);
   let now = Date.now();
@@ -61,11 +61,11 @@ async function codexRunner() {
   const account = await createAgentAccount(db, {
     workspaceId: workspace,
     ownerUserId: userId,
-    agent: "codex",
-    label: "codex",
+    agent,
+    label: agent,
     now,
   });
-  await seedCredential(db, account.id, "codex", now);
+  await seedCredential(db, account.id, agent, now);
   await bindAgentAccount(db, {
     workspaceId: workspace,
     userId,
@@ -81,11 +81,39 @@ async function codexRunner() {
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
-  const models = createRunnerModels({ store: db, work, now: () => now });
+  let configured: string | null = null;
+  const models = createRunnerModels({
+    store: db,
+    work,
+    now: () => now,
+    defaultProfiles: () => ({
+      implementer: { agent, model: configured },
+      reviewer: { agent: "claude", model: null },
+    }),
+  });
   const probes = async () =>
     (await sqlRows<{ model: string }>(db, "SELECT model FROM agent_model_probe")).length;
   return {
     probes,
+    pick(model: string) {
+      configured = model;
+    },
+    catalog: () => models.read({ workspaceId: workspace, userId }),
+    usage: (model: string, age: number, resolvedModel: string | null) =>
+      seed(db, (q) =>
+        q.orm.insert(q.t.runnerExecutionUsage).values({
+          commandId: workspaceId(),
+          runnerId,
+          ownerUserId: userId,
+          agent,
+          model,
+          resolvedModel,
+          role: "implementer",
+          purpose: "work",
+          startedAt: now - age,
+          endedAt: now - age + 1,
+        }),
+      ),
     stored: () =>
       sqlRows<{ model: string; agent_version: string | null }>(
         db,
@@ -93,7 +121,7 @@ async function codexRunner() {
       ),
     reports: (version: string) =>
       db.run((q) =>
-        recordRunnerAgentsSteps(q, runnerId, [{ agent: "codex", version, status: "current" }], now),
+        recordRunnerAgentsSteps(q, runnerId, [{ agent, version, status: "current" }], now),
       ),
     later: (ms: number) => {
       now += ms;
@@ -101,14 +129,13 @@ async function codexRunner() {
         q.orm.update(q.t.runner).set({ lastSeenAt: now }).where(eq(q.t.runner.id, runnerId)),
       );
     },
-    async probeAnswered() {
-      const before = await probes();
+    async probeAnswered(model = "") {
       await models.refresh();
-      expect(await probes()).toBe(before + 1);
-      const [probe] = await sqlRows<{ command_id: string }>(
+      const [probe] = await sqlRows<{ command_id: string; model: string }>(
         db,
-        "SELECT command_id FROM agent_model_probe WHERE finished_at IS NULL",
+        "SELECT command_id, model FROM agent_model_probe WHERE finished_at IS NULL",
       );
+      expect(probe?.model).toBe(model);
       await seed(db, (q) =>
         q.orm.insert(q.t.runnerHealthResult).values({
           commandId: probe!.command_id,
@@ -122,8 +149,9 @@ async function codexRunner() {
             cancelled: false,
             authRequired: false,
             agentExited: true,
-            identity: { session: "s", model: "gpt-6.1-sol", provider: "openai" },
-            models: [{ id: "gpt-6.1-sol", name: "6.1 Sol" }],
+            identity: { session: "s", model: model || ids[0]!, provider: "openai" },
+            models: ids.map((id) => ({ id, name: id })),
+            efforts: [{ id: "high", name: "High" }],
           }),
           receivedAt: now,
         }),
@@ -138,7 +166,7 @@ const minutes = 11 * 60_000;
 const hours = 6 * 60 * 60_000;
 
 test("a catalog probed under an older agent version is due again once the runner reports a new one", async () => {
-  const runner = await codexRunner();
+  const runner = await modelRunner();
   await runner.reports("2.1.1");
   await runner.probeAnswered();
   expect(await runner.stored()).toEqual([{ model: "", agent_version: "2.1.1" }]);
@@ -155,7 +183,7 @@ test("a catalog probed under an older agent version is due again once the runner
 });
 
 test("a catalog saved without an agent version waits out the usual six hours", async () => {
-  const runner = await codexRunner();
+  const runner = await modelRunner();
   await runner.probeAnswered();
   expect(await runner.stored()).toEqual([{ model: "", agent_version: null }]);
   await runner.reports("2.12.1");
@@ -165,4 +193,40 @@ test("a catalog saved without an agent version waits out the usual six hours", a
   await runner.later(hours);
   await runner.probeAnswered();
   expect(await runner.stored()).toEqual([{ model: "", agent_version: "2.12.1" }]);
+});
+
+test("OpenCode probes configured and recent models daily and refreshes the header every six hours", async () => {
+  const ids = Array.from({ length: 85 }, (_, i) => `provider/model-${i}`);
+  const configured = ids[1]!,
+    used = ids[3]!,
+    selected = ids[5]!;
+  const runner = await modelRunner("opencode", ids);
+  runner.pick(configured);
+  await runner.usage(ids[2]!, 4 * hours, used);
+  await runner.usage(ids[4]!, 29 * hours, null);
+
+  await runner.probeAnswered();
+  await runner.probeAnswered(configured);
+  await runner.probeAnswered(used);
+  await runner.refresh();
+  expect(await runner.probes()).toBe(3);
+  const catalog = (await runner.catalog()).find(({ agent }) => agent === "opencode");
+  expect(catalog?.models).toHaveLength(85);
+  expect(catalog?.models.find(({ id }) => id === selected)?.efforts).toBeNull();
+
+  await runner.later(hours);
+  await runner.probeAnswered();
+  await runner.refresh();
+  expect(await runner.probes()).toBe(4);
+  await runner.later(3 * hours);
+  await runner.probeAnswered();
+  await runner.probeAnswered(configured);
+  await runner.probeAnswered(used);
+  await runner.refresh();
+  expect(await runner.probes()).toBe(7);
+
+  runner.pick(selected);
+  await runner.probeAnswered(selected);
+  await runner.refresh();
+  expect(await runner.probes()).toBe(8);
 });

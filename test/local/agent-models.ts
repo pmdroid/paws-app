@@ -120,7 +120,17 @@ export async function probeAgentModels(
       now: () => now,
     });
   const health = () => createRunnerHealth({ store: db, work: work(), now: () => now });
-  let catalog = createRunnerModels({ store: db, work: work(), now: () => now });
+  const openCatalog = () =>
+    createRunnerModels({
+      store: db,
+      work: work(),
+      now: () => now,
+      defaultProfiles: () => ({
+        implementer: { agent: "codex", model: "model-b" },
+        reviewer: { agent: "claude", model: null },
+      }),
+    });
+  let catalog = openCatalog();
   const principal = { workspaceId: workspace, userId };
   const read = async (who: { workspaceId: string; userId: string }) =>
     (await catalog.read(who)).filter((entry) => entry.agent === "codex" && entry.updatedAt > 0);
@@ -259,7 +269,7 @@ export async function probeAgentModels(
     await open.close();
     open = await openPawsStore({ url: null, pgliteDir });
     db = open.store;
-    catalog = createRunnerModels({ store: db, work: work(), now: () => now });
+    catalog = openCatalog();
     assert.deepEqual(await read(principal), before);
     observe("catalog survives process storage reopen", true, { models: before[0]!.models.length });
     assert.deepEqual(await read({ workspaceId: workspace, userId: otherUser }), []);
