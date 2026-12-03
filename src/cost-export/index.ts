@@ -114,8 +114,12 @@ export async function registerCostExport(
     const { day } = job.payload as { day: number };
     for (const { id } of await store.run(costExportWorkspacesSteps)) {
       const settings = readCostSettings(home, id);
+      const runs = await store.run((q) => costExportRunsSteps(q, id));
+      const last = runs.find((run) => run.trigger === "schedule" && run.status !== "running");
+      const retry = last?.status === "failed" ? Date.parse(last.fromDay) : day;
+      const from = Math.min(day, Math.max(retry, day - 91 * DAY_MS));
       if (settings.enabled)
-        await runCostExport(store, id, settings, "schedule", { from: day, to: day }, objects, now);
+        await runCostExport(store, id, settings, "schedule", { from, to: day }, objects, now);
     }
   });
   await enqueue(now());

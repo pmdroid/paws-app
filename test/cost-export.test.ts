@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parquetMetadata, parquetReadObjects } from "hyparquet";
 import { handleCostExportRequest, registerCostExport } from "../src/cost-export";
-import { listJobs, pgSchema } from "../src/db";
+import { listJobs, pgSchema, type JobContext, type JobHandler } from "../src/db";
 import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
 
@@ -118,8 +118,17 @@ test("admin export writes typed daily Parquet and records redacted failures", as
       expect(parquetMetadata(empty).schema).toEqual(metadata.schema);
       expect(await parquetReadObjects({ file: empty })).toEqual([]);
     }
-    await registerCostExport(db, { register() {} }, home, () => time);
-    expect((await listJobs(db))[0]?.runAt).toBe(time + 3_600_000);
+    let daily: JobHandler = () => {};
+    const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
+    await registerCostExport(db, loop, home, () => time, objects);
+    const [job] = await listJobs(db);
+    expect(job?.runAt).toBe(time + 3_600_000);
+    fail = true;
+    await daily(job!, {} as JobContext);
+    fail = false;
+    files.clear();
+    await daily({ ...job!, payload: { day: Date.parse(to) } }, {} as JobContext);
+    expect(files.size).toBe(8);
     fail = true;
     const failed = await request("/run", "POST", { from, to });
     expect(await failed.json()).toMatchObject({
