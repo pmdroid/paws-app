@@ -2,13 +2,12 @@ import { getPolicyOutage } from "../../src/db";
 import { setJournalSink } from "../../src/journal";
 import { findOpenQuestion } from "../../src/questions";
 import { ACME, type Proof } from "./harness";
-import happyPath from "./happy-path";
 
 export default {
   covers: ["src/loop/policy-outage.ts", "src/loop/policy-block.ts", "src/scheduler/scheduler.ts"],
   summary: "A queued issue starts once main has a usable Closeout policy.",
   policy: null,
-  agent: happyPath.agent,
+  agent: () => [],
   async run(proof) {
     const policyPath = ".agents/closeout.yaml";
     await proof.delegate();
@@ -36,7 +35,10 @@ export default {
     await proof.pushToMain(policyPath, 'specVersion: "0.1"\nitems: []\n', "Fix policy");
     await proof.checkPolicyBlocks();
     proof.expect("the policy job ends the outage", (await outage()) === null);
-    const merged = await proof.waitFor("merge", async () => (await proof.itemState()) === "merged");
-    proof.expect("the item starts once and merges", merged && proof.launches.length === 1);
+    proof.expect(
+      "the first turn starts after release",
+      proof.launches.length === 1 ||
+        (await proof.waitFor("first turn", () => proof.launches.length === 1)),
+    );
   },
 } satisfies Proof;

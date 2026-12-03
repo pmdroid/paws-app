@@ -1,4 +1,5 @@
 import { boundResultSubmissions } from "./bound-runner-account";
+import { EMPTY_CLOSEOUT_POLICY, writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { generateKeyPairSync } from "node:crypto";
@@ -74,6 +75,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   }
   await git(["init", "-b", "main", source]);
   writeFileSync(join(source, "README.md"), "Fixture\n");
+  writeFixturePolicy(source);
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture"]);
   await git(["clone", "--bare", source, origin]);
@@ -174,6 +176,21 @@ test("with mirrors off a runner run starts from the stored candidate and never c
       refCalls.push(`${method} ${path}`);
       if (path === `/repos/acme/fixture/compare/main...${candidate}?per_page=1`)
         return { status: 200, body: { merge_base_commit: { sha: main }, ahead_by: 1 } };
+      if (path === `/repos/acme/fixture/git/trees/${main}?recursive=1`)
+        return {
+          status: 200,
+          body: {
+            tree: [{ path: ".agents/closeout.yaml", mode: "100644", type: "blob", sha: main }],
+          },
+        };
+      if (path === `/repos/acme/fixture/git/blobs/${main}`)
+        return {
+          status: 200,
+          body: {
+            encoding: "base64",
+            content: Buffer.from(EMPTY_CLOSEOUT_POLICY).toString("base64"),
+          },
+        };
       return path === "/repos/acme/fixture/git/ref/heads/main"
         ? { status: 200, body: { object: { sha: main, type: "commit" } } }
         : { status: 404, body: { message: "Not Found" } };

@@ -2999,8 +2999,9 @@ export class Orchestrator {
       await this.executeQueued(job);
     } catch (error) {
       const itemId = readString(job.payload, "itemId");
-      const item =
-        itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
+      let item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
+      if (item?.state === "queued" && !this.shuttingDown && (await context.isCurrent()))
+        item = await this.beginQueuedItem(item);
       if (capacityWaitIn(error) && item?.currentRunId)
         capacityRun = { itemId: item.id, runId: item.currentRunId };
       if (
@@ -14266,9 +14267,6 @@ export class Orchestrator {
       });
       await this.flush();
       return false;
-    } catch (error) {
-      await this.beginQueuedItem(item);
-      throw error;
     } finally {
       this.endLive(liveKey, live);
     }

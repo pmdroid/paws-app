@@ -1,4 +1,5 @@
 import { boundResultSubmissions } from "./bound-runner-account";
+import { writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { generateKeyPairSync } from "node:crypto";
@@ -85,6 +86,7 @@ async function runItem(wrap: (fixture: Fixture) => RunnerPlacement) {
   }
   await git(["init", "-b", "main", source]);
   writeFileSync(join(source, "README.md"), "Fixture\n");
+  writeFixturePolicy(source);
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture"]);
   await git(["clone", "--bare", source, origin]);

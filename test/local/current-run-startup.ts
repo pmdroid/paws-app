@@ -17,6 +17,7 @@ import {
   syncSteps,
 } from "../../src/db";
 import { Orchestrator } from "../../src/loop";
+import { policyFixtureRepo } from "../helpers";
 import { workspaceAdmission, workspaceDispatchPg } from "../fake-workspace";
 import { tempStore } from "../pglite";
 
@@ -51,7 +52,7 @@ export async function probeCurrentRunStartup(root: string) {
     const repository = {
       owner: "fixture",
       repo: "repository",
-      remoteUrl: "/unused-fixture-repository",
+      remoteUrl: policyFixtureRepo(home),
     };
     if (mode !== "clarified-artifact") await bindWorkItemRepository(db, item.id, repository);
     let probes = 0;

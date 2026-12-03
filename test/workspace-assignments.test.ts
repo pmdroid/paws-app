@@ -1,4 +1,5 @@
 import { currentRunnerHost } from "./pglite-fixtures";
+import { writeFixturePolicy } from "./helpers";
 import { expect, test } from "bun:test";
 import { count, eq, inArray, ne } from "drizzle-orm";
 import { execFileSync } from "node:child_process";
@@ -2015,6 +2016,7 @@ function promptRecorder() {
   git("-C", seed, "config", "user.email", "paws@example.com");
   git("-C", seed, "config", "commit.gpgsign", "false");
   writeFileSync(join(seed, "README.md"), "seed\n");
+  writeFixturePolicy(seed);
   git("-C", seed, "add", ".");
   git("-C", seed, "commit", "-m", "Seed");
   git("-C", seed, "push", "origin", "main");

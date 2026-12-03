@@ -28,14 +28,14 @@ import {
   itemRepositoryRefusalsSteps,
 } from "../src/runner-placement";
 import { json, seed } from "./pglite-fixtures";
-import { tempHome } from "./helpers";
+import { policyFixtureRepo, tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
 const START = 1_000;
 const RUNNERS_URL = "https://paws.example/dashboard/runners";
 
-async function workspace(db: Db) {
+async function workspace(db: Db, root: string) {
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)
@@ -82,7 +82,7 @@ async function workspace(db: Db) {
   await bindWorkItemRepository(db, "cli", {
     owner: "acme",
     repo: "cli",
-    remoteUrl: "https://github.com/acme/cli.git",
+    remoteUrl: policyFixtureRepo(root),
   });
 }
 
@@ -174,7 +174,7 @@ async function withPaws(
   const jobs = new JobLoop(db, clock);
   const paws = orchestrator(db, clock, jobs);
   try {
-    await workspace(db);
+    await workspace(db, tempHome());
     await run({ db, clock, jobs, paws });
   } finally {
     await paws.shutdown();
@@ -230,7 +230,7 @@ test("the runner page's list refuses: the question names the runner page", async
 test("a runner that allows the repository is only offline: no question, and the wait says it is offline", async () => {
   const { db, close } = await tempStore();
   try {
-    await workspace(db);
+    await workspace(db, tempHome());
     await recordRunnerRepositories(db, "runner-1", ["acme/monorepo"], START);
     await addRunner(db, "runner-2", 0);
     await recordRunnerRepositories(db, "runner-2", ["acme/cli"], 0);

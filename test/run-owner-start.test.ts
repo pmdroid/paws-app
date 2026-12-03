@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { writeFixturePolicy } from "./helpers";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,6 +34,7 @@ test("a run the orchestrator starts records the instance that started it", async
   await exec("git", ["-C", seed, "config", "user.name", "Paws Test"]);
   await exec("git", ["-C", seed, "config", "commit.gpgsign", "false"]);
   await writeFile(path.join(seed, "README.md"), "acme\n");
+  writeFixturePolicy(seed);
   await exec("git", ["-C", seed, "add", "."]);
   await exec("git", ["-C", seed, "commit", "-m", "init"]);
   await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);
