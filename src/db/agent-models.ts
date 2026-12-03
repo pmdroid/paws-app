@@ -15,7 +15,9 @@ export type AgentModelSource = {
   agent: Agent;
 };
 
-export function* agentModelSourcesSteps(q: Q, at: number) {
+type CatalogPrincipal = Pick<AgentModelSource, "workspaceId" | "userId">;
+
+export function* agentModelSourcesSteps(q: Q, at: number, principal?: CatalogPrincipal) {
   const { runner: r, runnerAgentPolicy: p, workspaceMember: owner } = q.t;
   return yield* q.all(
     q.orm
@@ -30,6 +32,8 @@ export function* agentModelSourcesSteps(q: Q, at: number) {
       .innerJoin(owner, and(eq(owner.workspaceId, r.workspaceId), eq(owner.userId, r.ownerUserId)))
       .where(
         and(
+          principal && eq(r.workspaceId, principal.workspaceId),
+          principal && eq(r.ownerUserId, principal.userId),
           ne(r.status, "revoked"),
           isNull(r.revokedAt),
           boundAgentAccountWhere(q, r.id, p.agent),

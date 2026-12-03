@@ -143,6 +143,7 @@ export function createRunnerModels(options: {
 }) {
   const { store, work } = options;
   const now = options.now ?? Date.now;
+  const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
   let bundled = bundledList();
   let bundledAt = 0;
   async function refreshDefaults() {
@@ -270,6 +271,14 @@ export function createRunnerModels(options: {
     q: Q,
     principal: { workspaceId: string; userId: string },
   ): Steps<AgentModelCatalog[]> {
+    const key = JSON.stringify([principal.workspaceId, principal.userId]);
+    let catalogsByPrincipal = catalogsByQuery.get(q);
+    if (!catalogsByPrincipal) {
+      catalogsByPrincipal = new Map();
+      catalogsByQuery.set(q, catalogsByPrincipal);
+    }
+    const cached = catalogsByPrincipal.get(key);
+    if (cached) return cached;
     if (
       !workspaceMemberUsable(
         yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId),
@@ -277,10 +286,8 @@ export function createRunnerModels(options: {
     )
       throw new Error("Workspace access is unavailable.");
     const rows: Array<Source & { model: string; resultJson: string; updatedAt: number }> = [];
-    for (const source of yield* agentModelSourcesSteps(q, Number.MAX_SAFE_INTEGER))
-      if (source.workspaceId === principal.workspaceId && source.userId === principal.userId)
-        for (const row of yield* cachedAgentModelsSteps(q, source))
-          rows.push({ ...source, ...row });
+    for (const source of yield* agentModelSourcesSteps(q, Number.MAX_SAFE_INTEGER, principal))
+      for (const row of yield* cachedAgentModelsSteps(q, source)) rows.push({ ...source, ...row });
     rows.sort((a, b) => b.updatedAt - a.updatedAt);
     const catalogs: AgentModelCatalog[] = [];
     for (const agent of ["claude", "codex", "grok", "opencode"] as const) {
@@ -327,6 +334,7 @@ export function createRunnerModels(options: {
           })),
       });
     }
+    catalogsByPrincipal.set(key, catalogs);
     return catalogs;
   }
   return {
