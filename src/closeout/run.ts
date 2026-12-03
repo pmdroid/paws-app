@@ -20,6 +20,7 @@ import {
   type GateResult,
   type ReviewFindings,
   type RuleApproval,
+  type RulecheckEvaluation,
   type StoredReviewFinding,
 } from "./types";
 import { isSha, readHead, readRef } from "./worktree";
@@ -53,6 +54,7 @@ import {
 } from "../closeout-spec";
 
 export type EvaluateInput = {
+  rulecheck?: RulecheckEvaluation;
   checkoutExclusions?: readonly string[];
   worktree: string;
   mirror?: CloseoutMirror;
@@ -81,6 +83,7 @@ export type EvaluateInput = {
 };
 
 export type Evaluation = {
+  rulecheck?: RulecheckEvaluation;
   outcome: "accepted" | "rejected" | "exhausted" | "blocked" | "invalid";
   exitCode: number | null;
   decision: DecisionDocument | null;
@@ -92,6 +95,7 @@ export type Evaluation = {
 };
 
 export type GateInput = {
+  rulecheck?: RulecheckEvaluation;
   checkoutExclusions?: readonly string[];
   worktree: string;
   mirror?: CloseoutMirror;
@@ -135,6 +139,8 @@ type RunningSteps = Map<string, { identity: CloseoutProgressIdentity; step: Clos
 
 export async function evaluateCandidate(input: EvaluateInput): Promise<Evaluation> {
   if (input.progress) liveIdentity.delete(input.progress);
+  const stopped = rejectedByRulecheck(input);
+  if (stopped) return stopped;
   const running: RunningSteps = new Map();
   let native: Evaluation;
   try {
@@ -151,7 +157,7 @@ export async function evaluateCandidate(input: EvaluateInput): Promise<Evaluatio
   }
   const evaluation = applyBypasses(native, input.bypasses ?? []);
   await seal(input.progress, evaluation.outcome);
-  return evaluation;
+  return recordRulecheck(input, evaluation);
 }
 
 async function stopRunning(
@@ -364,6 +370,7 @@ export async function runCloseoutGate(input: GateInput): Promise<GateResult> {
       evaluation: 1,
       exitCode: evaluation.exitCode,
       decision: evaluation.decision,
+      ...(evaluation.rulecheck ? { rulecheck: evaluation.rulecheck } : {}),
       ...(evaluation.error ? { error: evaluation.error } : {}),
     });
   }
@@ -386,12 +393,15 @@ export async function decideCloseoutGate(input: GateInput): Promise<GateResult> 
       return finalResult(input, "invalid", 0, 0, "", null, message);
     }
   }
-  const evaluation = await decideRecorded({ ...input, head });
+  const candidate = { ...input, head };
+  const evaluation =
+    rejectedByRulecheck(candidate) ?? recordRulecheck(candidate, await decideRecorded(candidate));
   if (input.reportDir) {
     await appendDecisionHistory(input.reportDir, {
       evaluation: 1,
       exitCode: evaluation.exitCode,
       decision: evaluation.decision,
+      ...(evaluation.rulecheck ? { rulecheck: evaluation.rulecheck } : {}),
       ...(evaluation.error ? { error: evaluation.error } : {}),
     });
   }
@@ -677,6 +687,16 @@ async function repairFeedback(
       journalCaught(caughtError2, "run.repairFeedback.push", input.taskId);
       parts.push(`${item.id} log is unavailable.`);
     }
+  }
+  const check = evaluation.rulecheck;
+  if (check?.mode === "enforce" && check.outcome === "findings") {
+    parts.push(
+      ...check.findings.map(
+        ({ path: file, line, column, ruleId, remediation }) =>
+          `${file}:${line}:${column} [${ruleId}] ${remediation}`,
+      ),
+    );
+    if (check.findingsOmitted) parts.push(`${check.findingsOmitted} more Rulecheck findings.`);
   }
   return parts.join("\n\n");
 }
@@ -1041,6 +1061,77 @@ function findingText(review: ReviewFindings): string | null {
   );
 }
 
+function rulecheckSummary(check: RulecheckEvaluation): string {
+  const count = check.findings.length + (check.findingsOmitted ?? 0);
+  const mode = check.mode === "shadow" ? "monitor" : "fail";
+  const reason = check.outcome === "unjudged" ? ` — unjudged: ${check.reason ?? "no verdict"}` : "";
+  return `rulecheck: ${count} findings (${mode})${reason}`;
+}
+
+function recordRulecheck(input: EvaluateInput, evaluation: Evaluation): Evaluation {
+  if (!input.rulecheck) return evaluation;
+  const check = input.rulecheck;
+  const rulecheck: RulecheckEvaluation = {
+    ...check,
+    findings: check.findings.map((finding) => ({
+      ...finding,
+      path: scrub(finding.path),
+      ruleId: scrub(finding.ruleId),
+      remediation: scrub(finding.remediation),
+    })),
+    stderrTail: scrub(check.stderrTail),
+    version: check.version === null ? null : scrub(check.version),
+    ...(check.reason === undefined ? {} : { reason: scrub(check.reason) }),
+  };
+  const { decision } = evaluation;
+  return {
+    ...evaluation,
+    rulecheck,
+    decision: decision && {
+      ...decision,
+      items: [
+        ...decision.items,
+        {
+          id: "rulecheck",
+          kind: "rulecheck",
+          state:
+            rulecheck.mode === "shadow" || rulecheck.outcome === "clean"
+              ? "passed"
+              : rulecheck.outcome === "findings"
+                ? "failed"
+                : "missing",
+          message: rulecheckSummary(rulecheck),
+        },
+      ],
+    },
+  };
+}
+
+function rejectedByRulecheck(input: EvaluateInput): Evaluation | undefined {
+  const check = input.rulecheck;
+  if (check?.mode !== "enforce" || check.outcome === "clean") return undefined;
+  const decision = check.outcome === "findings" ? "rejected" : "blocked";
+  return recordRulecheck(
+    input,
+    finish(
+      {
+        specVersion: "0.1",
+        decision,
+        gate: CLOSEOUT_GATE,
+        base: input.base,
+        head: input.head,
+        candidate: input.candidate,
+        policy: { absent: false, path: null, digest: null },
+        items: [],
+        warnings: [],
+      },
+      input.base,
+      input.head,
+      [],
+    ),
+  );
+}
+
 function scrub(text: string): string {
   return scrubText(text, credentialSecrets());
 }
@@ -1141,7 +1232,9 @@ async function fixesLeft(
   head: string,
   decision: DecisionDocument | null,
 ): Promise<number | null> {
-  const failed = (decision?.items ?? []).filter((item) => item.state === "failed");
+  const failed = (decision?.items ?? []).filter(
+    (item) => item.state === "failed" && item.kind !== "rulecheck",
+  );
   if (failed.length === 0) return null;
   try {
     return await readFixesLeft(
@@ -1245,6 +1338,7 @@ async function finalResult(
   const approvals = evaluation && held.size > 0 ? await ruleApprovals(input, evaluation, held) : [];
   const left = handoff === undefined ? null : await fixesLeft(input, head, decision);
   const result: GateResult = {
+    ...(evaluation?.rulecheck ? { rulecheck: evaluation.rulecheck } : {}),
     ...(handoff ? { handoff, reviewFindings: evaluation?.reviewFindings } : {}),
     ...(left !== null ? { fixesLeft: left } : {}),
     outcome,

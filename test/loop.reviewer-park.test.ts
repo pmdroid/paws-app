@@ -17,10 +17,15 @@ import {
   type PlacementRefusalCode,
   type Steps,
   listOpenQuestions,
+  fixRoundsSteps,
+  itemOwnerScopeRowSteps,
+  setRepositoryRuleModeSteps,
+  type RepositoryRuleMode,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { readSessionCloseout, sessionCloseoutPath } from "../src/closeout";
 import { attachOrchestrator, itemPathId } from "../src/loop";
+import { findOpenQuestion } from "../src/questions";
 import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
@@ -45,7 +50,18 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 
 type Refusal = PlacementRefusalCode | "empty" | null;
 
-async function verified(rulecheck: boolean | "missing" = false) {
+const finding = {
+  path: "ok.txt",
+  line: 1,
+  column: 2,
+  ruleId: "required-header",
+  remediation: "Add the header.",
+};
+
+async function verified(
+  rulecheck: false | "clean" | "missing" | "findings" | "unjudged" = false,
+  mode: RepositoryRuleMode = "shadow",
+) {
   const layout = await h.repoLayout("paws-reviewer-park-");
   if (rulecheck) {
     const seed = path.join(layout.root, "seed");
@@ -85,13 +101,34 @@ async function verified(rulecheck: boolean | "missing" = false) {
       if (input.closeoutChecks === "rulecheck") {
         expect(await input.closeoutPolicy?.()).toEqual({ ok: true, absent: true });
         verification.push("rulecheck");
+        if (mode === "enforce")
+          await db.run(function* (q) {
+            const scope = yield* itemOwnerScopeRowSteps(
+              q,
+              (yield* q.one(q.orm.select().from(q.t.workItem)))!.id,
+            );
+            expect(scope?.workspaceId).toBeTruthy();
+            yield* setRepositoryRuleModeSteps(q, {
+              workspaceId: scope!.workspaceId!,
+              repository: "pmdroid/paws-demo",
+              mode,
+              now: Date.now(),
+              updatedBy: null,
+            });
+          });
         return {
           ...(await checksRun(input)),
           closeoutReport: JSON.stringify(
             rulecheck === "missing"
               ? {}
               : {
-                  rulecheck: { outcome: "clean", findings: [], version: "fixture", stderrTail: "" },
+                  rulecheck: {
+                    outcome: rulecheck,
+                    findings: rulecheck === "findings" ? [finding] : [],
+                    version: rulecheck === "unjudged" ? null : "fixture",
+                    stderrTail: "",
+                    ...(rulecheck === "unjudged" ? { reason: "Rulecheck isn't installed" } : {}),
+                  },
                 },
           ),
         };
@@ -140,6 +177,10 @@ async function verified(rulecheck: boolean | "missing" = false) {
       const file = sessionCloseoutPath(layout.pawsRoot, itemPathId(await state())) + ".rulecheck";
       return JSON.parse(readSessionCloseout(file)!.report);
     },
+    async verdict() {
+      const task = itemPathId(await state());
+      return Bun.file(path.join(layout.pawsRoot, "runs", task, "closeout-verdict.json")).json();
+    },
     offered,
     state,
     rechecks: async () =>
@@ -174,12 +215,19 @@ async function verified(rulecheck: boolean | "missing" = false) {
   };
   try {
     await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
-    const ready = async () =>
-      rulecheck === "missing" ? (await state())?.state === "awaiting_input" : reviewed.length > 0;
+    const fixes = mode === "enforce" && rulecheck === "findings";
+    const blocked = rulecheck === "missing" || (mode === "enforce" && rulecheck === "unjudged");
+    const ready = async () => {
+      const item = await state();
+      if (!item) return false;
+      if (fixes) return (await db.run((q) => fixRoundsSteps(q, item.id))) > 0;
+      return blocked ? item.state === "awaiting_input" : reviewed.length > 0;
+    };
     for (const end = Date.now() + 60_000; Date.now() < end && !(await ready());)
-      if ((await h.tickWithRestartsPg(jobs, orchestrator, db)) === null) await outbox.tick();
+      if ((await (fixes ? jobs.tick() : h.tickWithRestartsPg(jobs, orchestrator, db))) === null)
+        await outbox.tick();
     expect(await ready()).toBe(true);
-    expect(reviewed).toEqual(rulecheck === "missing" ? [] : ["gpt-other"]);
+    expect(reviewed).toEqual(blocked || fixes ? [] : ["gpt-other"]);
     while ((await state()).state === "verifying") await jobs.tick();
     return fixture;
   } catch (error) {
@@ -245,7 +293,7 @@ test("a newer reverify job for another head does not supersede an older one", as
 });
 
 test("Closeout schedules runner Rulecheck before review with no policy commands", async () => {
-  await using f = await verified(true);
+  await using f = await verified("clean");
   expect(f.verification).toEqual(["rulecheck", "review"]);
 });
 
@@ -260,4 +308,47 @@ test("a missing runner Rulecheck result blocks Closeout as Not evaluated", async
     },
   });
   expect(JSON.stringify(await listOpenQuestions(f.db))).toContain("Rulecheck: Not evaluated");
+});
+
+for (const outcome of ["findings", "unjudged"] as const) {
+  test(`Monitor accepts Rulecheck ${outcome} and records it in the summary`, async () => {
+    await using f = await verified(outcome);
+    const verdict = await f.verdict();
+    expect(verdict).toMatchObject({ outcome: "accepted", rulecheck: { mode: "shadow", outcome } });
+    expect(verdict.summary).toContain(
+      outcome === "findings"
+        ? "rulecheck: 1 findings (monitor)"
+        : "rulecheck: 0 findings (monitor) — unjudged",
+    );
+    expect(await listOpenQuestions(f.db)).toEqual([]);
+    const item = await f.state();
+    expect(await f.db.run((q) => fixRoundsSteps(q, item.id))).toBe(0);
+  });
+}
+
+test("Fail sends Rulecheck findings back in a single fix round", async () => {
+  await using f = await verified("findings", "enforce");
+  const item = await f.state();
+  expect(await f.db.run((q) => fixRoundsSteps(q, item.id))).toBe(1);
+  const jobs = (await listJobs(f.db)).filter((job) => job.queue === JOB_KIND.resume);
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0]!.payload).toMatchObject({
+    handoff: expect.stringContaining("ok.txt:1:2 [required-header] Add the header."),
+  });
+});
+
+test("Fail asks once when Rulecheck cannot judge the head", async () => {
+  await using f = await verified("unjudged", "enforce");
+  expect(await f.verdict()).toMatchObject({ outcome: "blocked" });
+  expect(await findOpenQuestion(f.db, created.sessionId)).toMatchObject({
+    reason: "blocked_check",
+  });
+  expect(await listOpenQuestions(f.db)).toEqual([
+    expect.objectContaining({ options: ["Retry Closeout", "Stop"] }),
+  ]);
+});
+
+test("a repository without rules has no Rulecheck summary line", async () => {
+  await using f = await verified();
+  expect((await f.verdict()).summary).not.toContain("rulecheck:");
 });

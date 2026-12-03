@@ -4,7 +4,13 @@
  * `src/closeout-spec`. This module does not load the policy file.
  */
 
-import type { DecisionDocument, DecisionItem, Finding, Gate } from "../closeout-spec";
+import type {
+  DecisionDocument,
+  DecisionItem,
+  Finding,
+  Gate,
+  RulecheckResult,
+} from "../closeout-spec";
 
 export type { CandidateIdentity, DecisionDocument, Finding } from "../closeout-spec";
 
@@ -41,7 +47,10 @@ export type CloseoutItem = DecisionItem;
 /** How the gate finished. Only `accepted` may be published or merged. */
 export type GateOutcome = "accepted" | "exhausted" | "blocked" | "invalid" | "fix_failed";
 
+export type RulecheckEvaluation = RulecheckResult & { mode: "shadow" | "enforce" };
+
 export type GateResult = {
+  rulecheck?: RulecheckEvaluation;
   outcome: GateOutcome;
   taskId: string;
   base: string;

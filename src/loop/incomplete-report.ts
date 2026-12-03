@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { RulecheckResult } from "../closeout-spec";
 import { journalCaught } from "../journal";
 
 export function incompleteReport(report: string, skipped: readonly string[]): string | undefined {
@@ -27,17 +29,28 @@ export function listsNoChecks(report: string): boolean {
   return incompleteReport(report, []) === "the runner's Closeout listed no checks";
 }
 
-export function hasRulecheckResult(report: string): boolean {
+const rulecheckResult = z.object({
+  outcome: z.enum(["clean", "findings", "unjudged"]),
+  findings: z.array(
+    z.object({
+      path: z.string(),
+      line: z.number(),
+      column: z.number(),
+      ruleId: z.string(),
+      remediation: z.string(),
+    }),
+  ),
+  findingsOmitted: z.number().int().nonnegative().optional(),
+  version: z.string().nullable(),
+  stderrTail: z.string(),
+  reason: z.string().optional(),
+});
+
+export function readRulecheckResult(report: string): RulecheckResult | undefined {
   try {
-    const result = JSON.parse(report)?.rulecheck;
-    return (
-      ["clean", "findings", "unjudged"].includes(result?.outcome) &&
-      Array.isArray(result.findings) &&
-      (typeof result.version === "string" || result.version === null) &&
-      typeof result.stderrTail === "string"
-    );
+    return rulecheckResult.safeParse(JSON.parse(report)?.rulecheck).data;
   } catch (error) {
-    journalCaught(error, "orchestrator.hasRulecheckResult.parse", null);
-    return false;
+    journalCaught(error, "orchestrator.readRulecheckResult.parse", null);
+    return undefined;
   }
 }

@@ -133,7 +133,12 @@ export async function askCloseoutHelp(
               : rewritten
                 ? { options: rewritten }
                 : retry
-                  ? { options: [RETRY_CLOSEOUT] }
+                  ? {
+                      options:
+                        input.reason === "blocked_check"
+                          ? [RETRY_CLOSEOUT, "Stop"]
+                          : [RETRY_CLOSEOUT],
+                    }
                   : fresh
                     ? { options: [RESTART_IMPLEMENTATION] }
                     : {}),

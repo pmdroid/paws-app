@@ -21,6 +21,7 @@ export async function appendDecisionHistory(
   reportDir: string,
   entry: {
     evaluation: number;
+    rulecheck?: GateResult["rulecheck"];
     exitCode: number | null;
     decision: DecisionDocument | null;
     error?: string;

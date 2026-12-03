@@ -1,5 +1,5 @@
 import { decideCloseoutGate, runCloseoutGate, type GateInput } from "./run";
-import type { CloseoutMirror, GateResult } from "./types";
+import type { CloseoutMirror, GateResult, RulecheckEvaluation } from "./types";
 
 export type CloseoutDecision = "accepted" | "rejected" | "blocked" | "invalid";
 
@@ -11,6 +11,7 @@ export type CloseoutRunInput = {
   mirror?: CloseoutMirror;
   baseSha: string;
   headSha: string;
+  rulecheck?: RulecheckEvaluation;
 };
 
 export type CloseoutVerdict = {
@@ -48,6 +49,7 @@ export function createCloseoutGate(options: CloseoutGateOptions): CloseoutGate {
       toVerdict(
         await gate({
           ...options,
+          ...(input.rulecheck ? { rulecheck: input.rulecheck } : {}),
           worktree: input.worktree,
           ...(input.mirror ? { mirror: input.mirror } : {}),
           taskId: input.taskId,

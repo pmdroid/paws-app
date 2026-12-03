@@ -1,8 +1,17 @@
 import { join } from "node:path";
+import { createCloseoutGate } from "../../src/closeout";
 import { type FakeStep } from "../../src/acp/testing/script";
 import { type Proof } from "./harness";
 
 const FAILURE = "widgets.txt is missing the line: shelf b: 7";
+
+const finding = {
+  path: "widgets.txt",
+  line: 1,
+  column: 1,
+  ruleId: "shelves",
+  remediation: FAILURE,
+};
 
 function commit(worktree: string, content: string, message: string): FakeStep[] {
   return [
@@ -35,8 +44,28 @@ export default {
     "src/loop/operations.ts",
     "src/loop/orchestrator.ts",
   ],
-  summary:
-    "The policy's test check fails on the first commit; Closeout sends the item back with the failure, the fix turn sees it in its prompt and adds the line, and the item merges.",
+  summary: "Fail mode sends Rulecheck findings to the fix turn. The repaired commit merges.",
+  closeoutGate(options) {
+    const gate = createCloseoutGate(options);
+    return {
+      ...gate,
+      async run(input) {
+        const clean = (await Bun.file(join(input.worktree, "widgets.txt")).text()).includes(
+          "shelf b: 7",
+        );
+        return gate.run({
+          ...input,
+          rulecheck: {
+            mode: "enforce",
+            outcome: clean ? "clean" : "findings",
+            findings: clean ? [] : [finding],
+            version: "fixture",
+            stderrTail: "",
+          },
+        });
+      },
+    };
+  },
   policy: `specVersion: "0.1"
 retry:
   maxFailedAttemptsPerItem: 3
@@ -77,8 +106,14 @@ items:
     );
     proof.expect(
       "the fix turn sees the failure text in its prompt",
-      turns.length === 2 && turns[1]!.purpose === "fix" && turns[1]!.prompt.includes(FAILURE),
+      turns.length === 2 &&
+        turns[1]!.purpose === "fix" &&
+        turns[1]!.prompt.includes(`widgets.txt:1:1 [shelves] ${FAILURE}`),
       { purposes, fixPrompt: turns[1]?.prompt.slice(0, 2_000) ?? null },
+    );
+    proof.expect(
+      "the pull request summary includes the clean Rulecheck result in Fail mode",
+      proof.github.opened[0]?.body.includes("rulecheck: 0 findings (fail)") ?? false,
     );
     const log = await proof.originMainLog();
     proof.expect(
