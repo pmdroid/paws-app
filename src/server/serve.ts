@@ -76,6 +76,8 @@ import {
   handleRepositoryDescriptionSettingsRequest,
   REPOSITORY_VM_SETTINGS_PATH,
   handleRepositoryVmSettingsRequest,
+  REPOSITORY_RULES_SETTINGS_PATH,
+  handleRepositoryRulesSettingsRequest,
   type RepositoryVmSettingsOptions,
   handleBriefSettingsRequest,
   ALERT_SETTINGS_PATH,
@@ -1093,6 +1095,27 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(principal === undefined
         ? {}
         : { role: principal.role, workspaceId: principal.workspaceId }),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    }))!;
+  }
+  if (path === REPOSITORY_RULES_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
+    const store = secrets.store;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    return (await handleRepositoryRulesSettingsRequest(request, {
+      store,
+      csrfToken,
+      workspaceId,
+      pawsHome: loadRuntime(secrets.statusEnv ?? process.env).env.home,
+      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
           workspaceId: principal?.workspaceId ?? null,

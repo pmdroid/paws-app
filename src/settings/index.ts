@@ -14,6 +14,10 @@ export {
 export type { RepositoryDescriptionSettingsOptions } from "./repository-descriptions";
 export { REPOSITORY_VM_SETTINGS_PATH, handleRepositoryVmSettingsRequest } from "./repository-vm";
 export type { RepositoryVmSettingsOptions } from "./repository-vm";
+export {
+  REPOSITORY_RULES_SETTINGS_PATH,
+  handleRepositoryRulesSettingsRequest,
+} from "./repository-rules";
 export type { AgentSettingsOptions } from "./handler";
 export { activeRunnerReadiness } from "./reviewer-runners";
 export { activeAgentFleet } from "./agent-fleet";
