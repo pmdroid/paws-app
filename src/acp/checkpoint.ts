@@ -21,6 +21,7 @@ import {
   type GitCommitPolicy,
 } from "../core";
 import { git } from "./git";
+import { LINEAR_INPUT_DIRECTORY } from "./input-exclude";
 
 export interface CheckpointResult {
   committed: boolean;
@@ -94,13 +95,14 @@ export async function commitCheckpoint(
       ],
       { env },
     );
+    // Paws' attachment folder stays as HEAD has it, even when tracked or force-added.
+    await git(["-C", tree, "reset", "-q", head, "--", `:(literal)${LINEAR_INPUT_DIRECTORY}`], {
+      env,
+    });
     if (signal?.aborted) return unchanged;
     const snapshot = (await git(["-C", tree, "write-tree"], { env })).trim();
     if (signal?.aborted) return unchanged;
-    if (
-      excludePaths.length &&
-      snapshot === (await git(["-C", tree, "rev-parse", `${head}^{tree}`], { env })).trim()
-    )
+    if (snapshot === (await git(["-C", tree, "rev-parse", `${head}^{tree}`], { env })).trim())
       return unchanged;
     const sha = (
       await git(
