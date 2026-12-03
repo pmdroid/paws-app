@@ -233,3 +233,7 @@ export function parseEngineUrl(input: string): string | null {
   if (!HTTP.has(url.protocol) || url.username || url.password) return null;
   return url.toString();
 }
+
+export function waitingLabel(tasks: number, runner: string): string {
+  return `Waiting for ${tasks} running ${tasks === 1 ? "item" : "items"} on ${runner}`;
+}

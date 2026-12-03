@@ -1,8 +1,7 @@
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
-import { esc } from "./format";
+import { esc, waitingLabel } from "./format";
 import { readCsrfToken } from "./csrf";
-import { waitingLabel } from "./runners";
 
 export type SkillAgent = "claude" | "codex" | "grok";
 

@@ -672,19 +672,43 @@ function pageResponse(request: Request, staticDir: string | null, csrfToken?: st
   if (/^runs\/[A-Za-z0-9_-]{1,128}\/transcript\/?$/.test(relative))
     return pageHtml(staticDir, "transcript.html", csrfToken);
   if (relative === "index.html" || !isPublicFile(relative)) return indexHtml(staticDir, csrfToken);
-  if (!staticDir) return text("Not found", 404);
+  if (!staticDir || /\.(?:br|gz)$/.test(relative)) return text("Not found", 404);
   const file = safeFile(staticDir, relative);
   if (!file || !existsSync(file)) {
     if (relative.startsWith("assets/")) return text("Not found", 404);
     return indexHtml(staticDir, csrfToken);
   }
-  const cache = relative.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-store";
-  return new Response(Bun.file(file), {
-    headers: {
-      "Content-Type": contentType(file),
-      "Cache-Control": cache,
-      "X-Content-Type-Options": "nosniff",
-    },
+  const headers = {
+    "Content-Type": contentType(file),
+    "Cache-Control": "public, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff",
+    Vary: "Accept-Encoding",
+  };
+  const weights = encodingWeights(request.headers.get("Accept-Encoding"));
+  const wildcard = weights.get("*");
+  const gzip = weights.get("gzip") ?? weights.get("x-gzip") ?? wildcard ?? 0;
+  const identity = weights.get("identity") ?? (wildcard === 0 ? 0 : undefined);
+  const variants = [
+    { encoding: "br", path: `${file}.br`, weight: weights.get("br") ?? wildcard ?? 0 },
+    { encoding: "gzip", path: `${file}.gz`, weight: gzip },
+  ].sort((a, b) => b.weight - a.weight);
+  for (const variant of variants) {
+    if (variant.weight <= 0 || variant.weight < (identity ?? 0) || !existsSync(variant.path))
+      continue;
+    const body = Bun.file(variant.path);
+    return new Response(request.method === "HEAD" ? null : body, {
+      headers: {
+        ...headers,
+        "Content-Encoding": variant.encoding,
+        "Content-Length": String(body.size),
+      },
+    });
+  }
+  if (identity === 0)
+    return new Response(null, { status: 406, headers: { Vary: "Accept-Encoding" } });
+  const body = Bun.file(file);
+  return new Response(request.method === "HEAD" ? null : body, {
+    headers: { ...headers, "Content-Length": String(body.size) },
   });
 }
 
@@ -807,17 +831,21 @@ function served(
 const GZIP_MIN_BYTES = 1024;
 
 function acceptsGzip(header: string | null): boolean {
-  if (header === null) return false;
+  const weights = encodingWeights(header);
+  const gzip = weights.get("gzip") ?? weights.get("x-gzip") ?? weights.get("*");
+  return gzip !== undefined && gzip > 0;
+}
+
+function encodingWeights(header: string | null): Map<string, number> {
   const weights = new Map<string, number>();
-  for (const part of header.split(",")) {
+  for (const part of (header ?? "").split(",")) {
     const [name, ...params] = part.split(";").map((piece) => piece.trim().toLowerCase());
     if (!name) continue;
     const q = params.find((param) => param.startsWith("q="));
     const weight = q === undefined ? 1 : Number(q.slice(2));
-    weights.set(name, Number.isNaN(weight) ? 0 : weight);
+    weights.set(name, weight >= 0 && weight <= 1 ? weight : 0);
   }
-  const gzip = weights.get("gzip") ?? weights.get("x-gzip") ?? weights.get("*");
-  return gzip !== undefined && gzip > 0;
+  return weights;
 }
 
 function json(body: unknown, status: number): Response {

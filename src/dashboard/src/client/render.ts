@@ -1,11 +1,32 @@
+import {
+  ISSUE_GROUPS,
+  issueSearchText,
+  issueBucket,
+  issueGroup,
+  NO_PROJECT_FILTER,
+} from "./issue-filter";
+export {
+  issueFilterFromSearch,
+  issueFilterSearch,
+  issueRowMatches,
+  issueSearchText,
+  NO_PROJECT_FILTER,
+} from "./issue-filter";
+import parse from "html-react-parser";
+import { renderToStaticMarkup } from "react-dom/server.browser";
+import { EMPTY_ISSUES, viewOverview } from "./overview-view";
+import {
+  openDetail,
+  pageHeading,
+  renderBanner,
+  renderPending,
+  type RenderModel,
+  type Rendered,
+} from "./render-model";
+export type { RenderModel } from "./render-model";
 import { SETTINGS_PAGES, renderSettingsPage, shownSettingsPage } from "./settings-pages";
 import { ITEM_STATES } from "../contract";
 import type {
-  EvidenceListResponse,
-  EvidenceMetadataResponse,
-  MergeQueueResponse,
-  OverviewResponse,
-  OverviewIssue,
   IssueDetailResponse,
   ItemState,
   IssueListItem,
@@ -13,8 +34,6 @@ import type {
   StatusItem,
   StatusItemEvent,
   StatusLink,
-  QuestionDetailResponse,
-  QuestionListResponse,
   StatusRun,
   StatusRunSetup,
   StatusUsagePause,
@@ -29,14 +48,13 @@ import {
   safeHref,
   linkList,
   queueHeading,
-  queueLine,
   capLine,
   heldLine,
   waitReason,
   skillVersionLabel,
   utcClock,
 } from "./format";
-import { routeHref, routeResource, type Route } from "./route";
+import { routeHref, type Route } from "./route";
 import { itemLabel, parseEngineUrl } from "./format";
 import {
   attemptsOf,
@@ -53,33 +71,19 @@ import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
 import { issueCi, resultsSection } from "./results";
 import { reviewFindingsSection } from "./review-findings";
-import {
-  evidenceSlot,
-  renderEvidenceGallery,
-  renderEvidencePage,
-  type MediaInfo,
-} from "./evidence";
+import { evidenceSlot, renderEvidenceGallery, renderEvidencePage } from "./evidence";
 import { PAGES } from "./navigation";
-import { renderMergeQueue, type LaneFilter } from "./merge-queue";
+import { renderMergeQueue } from "./merge-queue";
 import { renderPushOutages } from "./push-outage";
-import {
-  compactIssueAge,
-  hoursLabel,
-  itemAgeLine,
-  mergedTimesSection,
-  stateTimeBar,
-} from "./state-times";
+import { compactIssueAge, stateTimeBar } from "./state-times";
 import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { journey, journeyStepper } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
-import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
+import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
 import { detailLine, detailGlyph, timeInState } from "./issue-detail";
 import { riskCard } from "./risk";
 import { renderQuestions } from "./questions";
-import { renderHealthAlerts, type HealthAlert } from "./health-alerts";
-import { renderIntakeAlerts } from "./intake";
-import { renderSetupChecklist } from "./setup-checklist";
 import { dashboardPath } from "../../../dashboard-links";
 
 import {
@@ -92,35 +96,6 @@ import {
   statusGlyph,
   toolbar,
 } from "./ui/design-markup";
-
-export interface RenderModel {
-  route: Route;
-  phase: "loading" | "ready" | "error";
-  overview?: OverviewResponse | null;
-  overviewSelection?: string;
-  alerts?: readonly HealthAlert[];
-  mergeQueue?: MergeQueueResponse | null;
-  mergeLanes?: { filter: LaneFilter; userId: string | null; query?: string };
-  issues?: IssueListResponse | null;
-  issue?: IssueDetailResponse | null;
-  questions?: QuestionListResponse | null;
-  question?: QuestionDetailResponse | null;
-  missingQuestion?: string | null;
-  evidenceList?: EvidenceListResponse | null;
-  evidence?: EvidenceMetadataResponse | null;
-  missingEvidence?: string | null;
-  error: string | null;
-  engineUrl: string | null;
-  closeout?: CloseoutView;
-  mediaInfo?: ReadonlyMap<string, MediaInfo>;
-}
-
-export interface Rendered {
-  top: string;
-  banner: string;
-  content: string;
-  title: string;
-}
 
 /** The Findings page loads its own data into this root. */
 const FINDINGS_ROOT = `${pageHeading("findings")}<div id="findings-page"></div>`;
@@ -137,7 +112,7 @@ export function render(model: RenderModel): Rendered {
     : PAGES[model.route.view].title;
   const title = `Paws status · ${pageTitle}`;
   return {
-    top: renderTop(model),
+    top: "",
     banner: renderBanner(model),
     content:
       model.route.view === "alias"
@@ -163,7 +138,14 @@ export function render(model: RenderModel): Rendered {
                     ? renderEvidence(model)
                     : model.route.view === "overview"
                       ? model.overview
-                        ? viewOverview(model.overview, model.alerts, model.overviewSelection)
+                        ? renderToStaticMarkup(
+                            viewOverview(
+                              model.overview,
+                              model.alerts,
+                              parse,
+                              model.overviewSelection,
+                            ),
+                          )
                         : renderPending(model)
                       : model.route.view === "mergeQueue"
                         ? viewMergeQueue(model)
@@ -180,52 +162,10 @@ export function render(model: RenderModel): Rendered {
   };
 }
 
-/** The issue page has its detail; the issue list is not read for it. */
-export function openDetail(model: Pick<RenderModel, "route" | "issue">): boolean {
-  return (
-    model.route.view === "issues" &&
-    model.route.id !== null &&
-    model.issue?.issue.id === model.route.id
-  );
-}
-
-function renderTop(_model: RenderModel): string {
-  return "";
-}
-
-function renderBanner(model: RenderModel): string {
-  const resource = routeResource(model.route);
-  if (model.phase === "error" && resource !== null) {
-    const kept =
-      resource === "overview"
-        ? model.overview
-        : resource === "mergeQueue"
-          ? model.mergeQueue
-          : resource === "questions"
-            ? model.questions
-            : resource === "question"
-              ? model.question
-              : resource === "evidenceGallery"
-                ? model.evidenceList
-                : resource === "evidence"
-                  ? model.evidence
-                  : openDetail(model) || model.issues;
-    return `<div class="err-bar" role="status"><span class="n">Offline</span><span>${esc(model.error ?? "Could not load status")}.${kept ? " Showing the last loaded page." : ""}</span></div>`;
-  }
-  return "";
-}
-
 function viewMergeQueue(model: RenderModel): string {
   const queue = model.mergeQueue;
   if (!queue || model.phase === "loading") return renderPending(model);
   return `${pageHeading("mergeQueue")}${renderPushOutages(queue)}${renderMergeQueue(queue, model.mergeLanes)}`;
-}
-
-function renderPending(model: RenderModel): string {
-  if (model.phase === "error") {
-    return `${pageHeading(model.route.view)}<div class="empty"><div>Status unavailable</div>${esc(model.error ?? "The engine did not return this page.")}<div><button class="btn primary" type="button" data-action="refresh">Retry</button></div></div>`;
-  }
-  return `${pageHeading(model.route.view)}<div class="empty" role="status">Loading status…</div>`;
 }
 
 function renderAlias(model: RenderModel): string {
@@ -246,196 +186,6 @@ function renderEvidence(model: RenderModel): string {
   if (model.missingEvidence === route.id) return renderEvidencePage(null, info, model.engineUrl);
   return renderPending(model);
 }
-
-type NeedsYou = {
-  itemId: string;
-  title: string;
-  reason: string;
-  action: string;
-  href: string;
-};
-
-function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
-  const attention = overview.issues.flatMap((item): NeedsYou[] => {
-    const run = item.run;
-    const question = overview.questions.find((entry) => entry.itemId === item.id);
-    if (question?.linkAsk)
-      return [
-        {
-          itemId: item.id,
-          title: item.title,
-          reason: question.linkAsk.detail || question.linkAsk.title,
-          action: LINK_ASK_ACTIONS[question.linkAsk.kind],
-          href: `${routeHref({ view: "issues", id: item.id })}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}`,
-        },
-      ];
-    if (question)
-      return [
-        {
-          itemId: item.id,
-          title: item.title,
-          reason: question.title,
-          action: "Answer question",
-          href: routeHref({ view: "questions", id: question.id }),
-        },
-      ];
-    if (DONE_STATES.includes(item.state) && run?.state !== "paused") return [];
-    const stopped = item.state === "awaiting_input" || item.state === "needs_human";
-    const verdict = stopped ? item.verdict : null;
-    const blocker =
-      item.doing?.question ||
-      (item.blockers.length ? `Blocked by ${item.blockers.join(", ")}` : null);
-    const reason =
-      verdict?.decision === "exhausted"
-        ? ["Closeout exhausted", verdict.failingCheck].filter(Boolean).join(" · ")
-        : verdict?.decision === "blocked"
-          ? ["Closeout blocked", verdict.failingCheck || blocker].filter(Boolean).join(" · ")
-          : stopped || run?.state === "awaiting_input"
-            ? blocker ||
-              (item.state === "needs_human"
-                ? "Work stopped and needs a person"
-                : "Waiting for your input")
-            : run?.state === "paused"
-              ? "This issue is paused."
-              : null;
-    return reason
-      ? [
-          {
-            itemId: item.id,
-            title: item.title,
-            reason,
-            action: "Review issue",
-            href: routeHref({ view: "issues", id: item.id }),
-          },
-        ]
-      : [];
-  });
-  const needs = new Map(attention.map((entry) => [entry.itemId, entry]));
-  const visible = new Set(overview.issues.map((item) => item.id));
-  for (const question of overview.questions) {
-    if (visible.has(question.itemId) || needs.has(question.itemId)) continue;
-    needs.set(question.itemId, {
-      itemId: question.itemId,
-      title: question.title,
-      reason: question.linkAsk?.detail || question.title,
-      action: question.linkAsk ? LINK_ASK_ACTIONS[question.linkAsk.kind] : "Answer question",
-      href: question.linkAsk
-        ? `${routeHref({ view: "issues", id: question.itemId })}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}`
-        : routeHref({ view: "questions", id: question.id }),
-    });
-  }
-  return needs;
-}
-
-const DONE_STATES: readonly string[] = ["merged", "completed", "stopped"];
-function statusDetail(item: OverviewIssue): string {
-  const pr = item.pr ? `#${item.pr.number}` : "";
-  if (item.state === "merged") return pr ? `Merged ${pr}` : "Merged";
-  if (item.state === "merge_queue") {
-    const ahead = item.mergeQueue?.ahead;
-    const detail = ahead ? `behind ${ahead}` : (item.mergeDetail ?? "Waiting to merge");
-    return [pr, detail].filter(Boolean).join(" · ");
-  }
-  if (item.doing?.stalled)
-    return `Stalled: ${doingLabel(item) ?? "no live work and no change for 30 min"}`;
-  if (item.state === "verifying" && item.verdict?.attempt && item.verdict.maxAttempts)
-    return `Closeout round ${item.verdict.attempt} of ${item.verdict.maxAttempts}`;
-  if (item.queue && item.state === "queued" && !item.held && !item.blockers.length)
-    return queueLine(item.queue);
-  return waitReason(item) ?? doingLabel(item) ?? itemLabel(item.state);
-}
-
-function mergedAt(item: OverviewIssue): string {
-  return (
-    item.timeline?.findLast((event) => event.to === "merged")?.at ?? item.stateTimes?.until ?? ""
-  );
-}
-
-function viewOverview(
-  overview: OverviewResponse,
-  alerts?: readonly HealthAlert[],
-  selection?: string,
-): string {
-  const warnings = `${renderHealthAlerts(alerts, overview.generatedAt)}${renderSetupChecklist(overview.setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
-  const stats = mergedTimesSection(overview.mergedTimes ?? undefined);
-  if (!overview.issues.length && !overview.questions.length)
-    return `<div class="mx-6">${pageHeading("overview")}${warnings}<div class="empty">${esc(EMPTY_ISSUES)}<p class="muted">${esc(EMPTY_PAGES)}</p></div>${stats}</div>`;
-  const needs = needsYou(overview);
-  const items = new Map(overview.issues.map((item) => [item.id, item]));
-  const open = overview.issues.filter((item) => !needs.has(item.id));
-  const merge = overview.issues.filter((item) => item.state === "merge_queue");
-  const queued = open.filter((item) => item.state === "queued");
-  const flight = open.filter((item) => item.state === "running" || item.state === "verifying");
-  const merged = overview.issues
-    .filter((item) => item.state === "merged" && !needs.has(item.id))
-    .sort((left, right) => mergedAt(right).localeCompare(mergedAt(left)))
-    .slice(0, 5);
-  const attentionIds = [...needs.keys()].filter((id) => items.get(id)?.state !== "merge_queue");
-  const groups = [
-    ["attention", "Needs you", "awaiting_input", "need you", attentionIds],
-    ["flight", "In flight", "running", "in flight", flight.map((item) => item.id)],
-    ["merge", "Merge queue", "merge_queue", "waiting to merge", merge.map((item) => item.id)],
-    ["queued", "Queued", "queued", "queued", queued.map((item) => item.id)],
-    ["merged", "Recently merged", "merged", "", merged.map((item) => item.id)],
-  ] as const;
-  const ids = groups.flatMap((group) => group[4]);
-  const selected = selection && ids.includes(selection) ? selection : ids[0];
-  const summary = groups
-    .filter((group) => group[3])
-    .map(
-      ([id, , , tally, rows]) =>
-        `<span><b data-overview-count="${id}">${rows.length}</b> ${tally}</span>`,
-    )
-    .join("");
-  const heading = toolbar(
-    "Overview",
-    "",
-    `<a class="overview-all" href="${routeHref({ view: "issues", id: null })}">All issues</a>`,
-    `<div class="overview-tally">${summary}</div>`,
-  );
-  return `<div class="overview-home">${heading}<div class="mx-6">${warnings}</div>
-    ${groups
-      .map(
-        ([id, name, state, , rows]) =>
-          `<section aria-labelledby="${id}-heading">${groupHeader({ id: `${id}-heading`, name, state, count: rows.length })}
-      ${rows.map((key) => overviewRow(key, items.get(key), needs.get(key), key === selected, overview.generatedAt)).join("")}</section>`,
-      )
-      .join("")}
-    ${stats}</div>`;
-}
-
-function overviewRow(
-  id: string,
-  item: OverviewIssue | undefined,
-  need: NeedsYou | undefined,
-  selected: boolean,
-  now: string,
-): string {
-  const href = item ? routeHref({ view: "issues", id }) : need!.href;
-  const title = item?.title ?? need!.title;
-  const detail = need?.reason ?? statusDetail(item!);
-  const since =
-    item?.state === "merged" ? mergedAt(item) : (item?.doing?.since ?? item?.stateTimes?.since);
-  const active = !need && item?.state === "running" ? item.activeMs : undefined;
-  const ms = active ?? Date.parse(now) - Date.parse(since ?? "");
-  const age = Number.isFinite(ms)
-    ? hoursLabel(Math.max(0, ms)).replace(/ min/g, "m").replace(/ h/g, "h")
-    : "";
-  const ageDetail = item ? itemAgeLine(item) : null;
-  const answer = need?.action === "Answer question";
-  return gridRow(
-    { selected, className: "overview-grid" },
-    `${statusGlyph({ state: item?.state ?? "awaiting_input", glyphOnly: true })}
-    <a class="overview-id" data-overview-open="${esc(id)}" href="${esc(href)}">${esc(id)}</a>
-    <a class="overview-title" href="${esc(href)}" tabindex="-1" title="${esc(title)}">${esc(title)}</a>
-    <span class="overview-detail${need ? " overview-wait" : ""}" title="${esc(detail)}">${esc(detail)}</span>
-    <span class="overview-action">${need ? `<a href="${esc(need.href)}" aria-label="${esc(`${need.action}: ${id}`)}"${answer ? " data-overview-answer" : ""}>${answer ? "Answer" : "Review"}</a>` : ""}</span>
-    <span class="overview-age" title="${esc(ageDetail ?? "")}">${age}</span>`,
-  );
-}
-
-const EMPTY_PAGES = "Questions, the merge queue and findings fill as work moves through Paws.";
-const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in Linear.";
 
 function viewIssues(list: IssueListResponse, id: string | null): string {
   const selected = id ? list.issues.find((item) => item.id === id) : undefined;
@@ -502,115 +252,12 @@ function issuePending(): string {
   return `${pageHeading("issues")}<div class="empty" role="status">Loading issue…</div>`;
 }
 
-/** The value the project filter uses for issues without a Linear project. */
-export const NO_PROJECT_FILTER = "none";
-
-export type IssueStateFilter = "all" | "active" | "needs" | "done";
-
-export type IssueListFilter = {
-  state: IssueStateFilter;
-  project: string;
-  agent?: string;
-  query?: string;
-};
-
 const ISSUE_TABS = [
   ["all", "All"],
   ["active", "Active"],
   ["needs", "Needs you"],
   ["done", "Done"],
 ] as const;
-
-const ISSUE_GROUPS = [
-  ["needs", "Needs you", "awaiting_input"],
-  ["flight", "In flight", "running"],
-  ["merge", "Merge queue", "merge_queue"],
-  ["queued", "Queued", "queued"],
-  ["done", "Done", "merged"],
-] as const;
-
-function issueGroup(item: IssueListItem): (typeof ISSUE_GROUPS)[number][0] {
-  switch (item.state) {
-    case "awaiting_input":
-    case "needs_human":
-      return "needs";
-    case "merge_queue":
-      return "merge";
-    case "queued":
-      return "queued";
-    case "merged":
-    case "completed":
-    case "stopped":
-      return "done";
-    default:
-      return "flight";
-  }
-}
-
-const ISSUE_BUCKET_LABELS: Record<Exclude<IssueStateFilter, "all"> | "queued", string> = {
-  active: "Active",
-  queued: "Queued",
-  needs: "Needs attention",
-  done: "Done",
-};
-
-/** Whether an Issues row shows under a state filter, a project filter (empty for any) and a text query. */
-export function issueRowMatches(
-  row: {
-    state: string | undefined;
-    project: string | undefined;
-    agent?: string | undefined;
-    text?: string | undefined;
-  },
-  filter: IssueListFilter,
-): boolean {
-  const query = (filter.query ?? "").trim().toLowerCase();
-  return (
-    (filter.state === "all" || row.state === filter.state) &&
-    (!filter.project || row.project === filter.project) &&
-    (!filter.agent || row.agent === filter.agent) &&
-    (!query || (row.text ?? "").toLowerCase().includes(query))
-  );
-}
-
-/** The Issues list filter a URL query string asks for (`state`, `project`, `q`). */
-export function issueFilterFromSearch(search: string): Required<IssueListFilter> {
-  const params = new URLSearchParams(search);
-  const state = params.get("state");
-  return {
-    state: state === "active" || state === "needs" || state === "done" ? state : "all",
-    project: params.get("project") ?? "",
-    agent: params.get("agent") ?? "",
-    query: params.get("q") ?? "",
-  };
-}
-
-/** A URL query string carrying an Issues list filter, leaving out defaults and keeping other params. */
-export function issueFilterSearch(search: string, filter: IssueListFilter): string {
-  const params = new URLSearchParams(search);
-  const set = (key: string, value: string) => (value ? params.set(key, value) : params.delete(key));
-  set("state", filter.state === "all" ? "" : filter.state);
-  set("project", filter.project);
-  set("agent", filter.agent ?? "");
-  set("q", filter.query ?? "");
-  const text = params.toString();
-  return text ? `?${text}` : "";
-}
-
-export function issueSearchText(item: IssueListItem): string {
-  return [
-    item.id,
-    item.title,
-    item.state,
-    itemLabel(item.state),
-    ISSUE_BUCKET_LABELS[issueBucket(item)],
-    item.project?.name ?? "",
-    item.agent ?? "",
-    ISSUE_GROUPS.find(([key]) => key === issueGroup(item))?.[1],
-  ]
-    .join(" ")
-    .toLowerCase();
-}
 
 function issuePicker(kind: "project" | "agent", choices: Map<string, string>): string {
   if (!choices.size && kind === "project") return "";
@@ -662,11 +309,6 @@ function issueRow(generatedAt: string, item: IssueListItem): string {
     <span role="cell" class="issue-detail${waiting ? " issue-wait" : ""}" title="${esc(status)}" data-wait-reason>${esc(status)}</span>
     <span role="cell" class="issue-age" title="${esc(itemTimingDetail(item, now) ?? age)}">${age}</span>`,
   );
-}
-
-function issueBucket(item: IssueListItem): "needs" | "done" | "active" | "queued" {
-  const group = issueGroup(item);
-  return group === "flight" || group === "merge" ? "active" : group;
 }
 
 function issueLinks(ids: readonly string[], separator = ""): string {
@@ -1318,10 +960,6 @@ function activityActions(transcriptHref: string | null, links: StatusLink[]): st
       : `<a class="btn" href="${esc(transcriptHref)}" target="_blank" rel="noopener">Open full agent transcript</a>`;
   const buttons = transcript + linkButtons(links);
   return buttons ? `<div class="row wrap">${buttons}</div>` : "";
-}
-
-function pageHeading(view: Route["view"]): string {
-  return `<h1 class="sr-only">${PAGES[view].title}</h1>`;
 }
 
 function entityPicker(

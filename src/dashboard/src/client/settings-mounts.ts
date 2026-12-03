@@ -1,0 +1,82 @@
+import { createAgentAccountSettings } from "./agent-account-settings";
+import { createAgentSettings } from "./agent-settings";
+import { createBriefSettings } from "./brief-settings";
+import { createCloseoutSettings } from "./closeout-settings";
+import { createDoctorChecks } from "./doctor-checks";
+import { createHookSettings } from "./hooks";
+import { createIssueVmSettings } from "./issue-vm-settings";
+import { createMergeSettings } from "./merge-settings";
+import { createNotebooks } from "./notebooks";
+import { createPerformance } from "./performance";
+import { createQueueSettings } from "./queue-settings";
+import { createRunnerVmKeys } from "./runner-vm-keys";
+import { createSkillSettings } from "./skills";
+import { createSplitSettings } from "./split-settings";
+import { createStorageDisk } from "./storage-disk";
+import { createStorageSettings } from "./storage-settings";
+import { createTelemetrySettings } from "./telemetry-settings";
+import { createTimeLimitSettings } from "./time-limit-settings";
+import { mountRepositorySettings } from "./repository-settings";
+
+export function createSettingsMounts(paint: () => void) {
+  const settings = createAgentSettings(paint);
+  const skillSettings = createSkillSettings();
+  const mergeSettings = createMergeSettings(paint);
+  const hookSettings = createHookSettings();
+  const briefSettings = createBriefSettings();
+  const storageSettings = createStorageSettings();
+  const telemetrySettings = createTelemetrySettings();
+  const storageDisk = createStorageDisk();
+  const performancePage = createPerformance();
+  const issueVmSettings = createIssueVmSettings();
+  const closeoutSettings = createCloseoutSettings();
+  const runnerVmKeys = createRunnerVmKeys();
+  const doctorChecks = createDoctorChecks();
+  const timeLimitSettings = createTimeLimitSettings();
+  const queueSettings = createQueueSettings(() => settings.stale());
+  const splitSettings = createSplitSettings();
+  const notebooks = createNotebooks();
+  const agentAccountSettings = createAgentAccountSettings();
+
+  return {
+    mount(engine: string) {
+      mountRepositorySettings(engine);
+      const settingsRoot = document.querySelector<HTMLElement>("#agent-settings");
+      if (settingsRoot) settings.mount(settingsRoot, engine);
+      const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");
+      if (skillsRoot) skillSettings.mount(skillsRoot, engine);
+      const mergeRoot = document.querySelector<HTMLElement>("#merge-settings");
+      mergeSettings.mount(mergeRoot, engine);
+      const hooksRoot = document.querySelector<HTMLElement>("#hook-settings");
+      if (hooksRoot) hookSettings.mount(hooksRoot, engine);
+      const accountsRoot = document.querySelector<HTMLElement>("#agent-account-settings");
+      if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
+      const queueRoot = document.querySelector<HTMLElement>("#queue-settings");
+      if (queueRoot) queueSettings.mount(queueRoot, engine);
+      const splitRoot = document.querySelector<HTMLElement>("#split-settings");
+      if (splitRoot) splitSettings.mount(splitRoot, engine);
+      const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
+      if (notebooksRoot) notebooks.mount(notebooksRoot, engine);
+      const storageRoot = document.querySelector<HTMLElement>("#storage-settings");
+      if (storageRoot) storageSettings.mount(storageRoot, engine);
+      const telemetryRoot = document.querySelector<HTMLElement>("#telemetry-settings");
+      if (telemetryRoot) telemetrySettings.mount(telemetryRoot, engine);
+      const storageDiskRoot = document.querySelector<HTMLElement>("#storage-disk-settings");
+      if (storageDiskRoot) storageDisk.mount(storageDiskRoot, engine);
+      const performanceRoot = document.querySelector<HTMLElement>("#performance-settings");
+      if (performanceRoot) performancePage.mount(performanceRoot, engine);
+      const issueVmRoot = document.querySelector<HTMLElement>("#issue-vm-settings");
+      if (issueVmRoot) issueVmSettings.mount(issueVmRoot, engine);
+      const closeoutRoot = document.querySelector<HTMLElement>("#closeout-settings");
+      if (closeoutRoot) closeoutSettings.mount(closeoutRoot, engine);
+      const runnerVmKeysRoot = document.querySelector<HTMLElement>("#runner-vm-keys");
+      if (runnerVmKeysRoot) runnerVmKeys.mount(runnerVmKeysRoot, engine);
+      const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
+      if (doctorRoot) doctorChecks.mount(doctorRoot, engine);
+      const timeLimitRoot = document.querySelector<HTMLElement>("#time-limit-settings");
+      if (timeLimitRoot) timeLimitSettings.mount(timeLimitRoot, engine);
+      const briefSettingsRoot = document.querySelector<HTMLElement>("#brief-settings");
+      if (briefSettingsRoot) briefSettings.mount(briefSettingsRoot, engine);
+    },
+  };
+}

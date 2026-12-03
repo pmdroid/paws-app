@@ -1,7 +1,7 @@
+import { agentAccountShortcut } from "./agent-account-shortcuts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
-  agentAccountShortcut,
   createAgentAccountSettings,
   renderAgentAccountSettings,
   type CentralAccount,
