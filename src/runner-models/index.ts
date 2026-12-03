@@ -28,11 +28,20 @@ import {
 } from "../runner-placement";
 import type { AgentProfile } from "../config";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
-import { BUNDLED_MODELS, MODELS_DEV_URL, bundledList, mergeModelsDev } from "./defaults";
+import {
+  BUNDLED_MODELS,
+  MODELS_DEV_URL,
+  OPENROUTER_MODELS_URL,
+  bundledList,
+  mergeModelsDev,
+  openRouterModels,
+  type OpenRouterModel,
+} from "./defaults";
 
 type Agent = AgentModelSource["agent"];
 type Choice = { id: string; name: string };
 type Source = AgentModelSource;
+type Principal = { workspaceId: string; userId: string };
 export type AgentModelCatalog = {
   agent: Agent;
   /** Labelled for people: a 1M entry is named "<model> · 1M context" and flagged. */
@@ -140,20 +149,35 @@ export function createRunnerModels(options: {
   work: RunnerWork;
   now?: () => number;
   fetch?: typeof fetch;
+  apiKeyAccountSteps?: (q: Q, principal: Principal, agent: Agent) => Steps<boolean>;
 }) {
   const { store, work } = options;
   const now = options.now ?? Date.now;
   let bundled = bundledList();
   let bundledAt = 0;
-  async function refreshDefaults() {
+  let openRouter: OpenRouterModel[] = [];
+  let openRouterAt = 0;
+  const failing = new Set<string>();
+  async function download<T>(url: string, read: (document: unknown) => T): Promise<T | null> {
     try {
-      const response = await (options.fetch ?? fetch)(MODELS_DEV_URL);
-      if (!response.ok) throw new Error(`models.dev answered ${response.status}.`);
-      bundled = mergeModelsDev(await response.json());
-      bundledAt = now();
+      const response = await (options.fetch ?? fetch)(url);
+      if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
+      const result = read(await response.json());
+      failing.delete(url);
+      return result;
     } catch (caught) {
-      journalCaught(caught, "runner-models.refreshDefaults", null);
+      if (!failing.has(url)) journalCaught(caught, "runner-models.refreshDefaults", null);
+      failing.add(url);
+      return null;
     }
+  }
+  async function refreshDefaults() {
+    const [merged, routed] = await Promise.all([
+      download(MODELS_DEV_URL, mergeModelsDev),
+      download(OPENROUTER_MODELS_URL, openRouterModels),
+    ]);
+    if (merged) [bundled, bundledAt] = [merged, now()];
+    if (routed) [openRouter, openRouterAt] = [routed, now()];
   }
   async function receive() {
     const pending = await store.run((q) => pendingAgentModelProbesSteps(q));
@@ -266,10 +290,7 @@ export function createRunnerModels(options: {
       });
     });
   }
-  function* readSteps(
-    q: Q,
-    principal: { workspaceId: string; userId: string },
-  ): Steps<AgentModelCatalog[]> {
+  function* readSteps(q: Q, principal: Principal): Steps<AgentModelCatalog[]> {
     if (
       !workspaceMemberUsable(
         yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId),
@@ -283,10 +304,25 @@ export function createRunnerModels(options: {
           rows.push({ ...source, ...row });
     rows.sort((a, b) => b.updatedAt - a.updatedAt);
     const catalogs: AgentModelCatalog[] = [];
+    const apiKey = openRouter.length > 0 && options.apiKeyAccountSteps;
+    const routed =
+      apiKey && (yield* apiKey(q, principal, "opencode"))
+        ? openRouter.map((model) => ({ ...model, efforts: null, defaultEffort: null }))
+        : [];
     for (const agent of ["claude", "codex", "grok", "opencode"] as const) {
       const header = rows.find((row) => row.agent === agent && row.model === "");
       if (!header) {
-        if (agent === "opencode") continue;
+        if (agent === "opencode") {
+          if (routed.length)
+            catalogs.push({
+              agent,
+              updatedAt: openRouterAt,
+              efforts: [],
+              defaultModel: null,
+              models: routed,
+            });
+          continue;
+        }
         const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
         const { efforts, defaultModel } = BUNDLED_MODELS[agent];
         catalogs.push({
@@ -310,21 +346,24 @@ export function createRunnerModels(options: {
       };
       const current = (model: string) =>
         probed(model) ?? (result.identity?.model === model ? result : null);
+      const models: AgentModelCatalog["models"] = labelModels(result.models ?? [])
+        .filter((model) => concrete(model.id))
+        .map(({ id, name, longContext }) => ({
+          id,
+          name,
+          longContext,
+          efforts: current(id) ? (current(id)!.efforts ?? []) : null,
+          defaultEffort: current(id)?.effort ?? null,
+          ...(current(id)?.fast === undefined ? {} : { fast: current(id)!.fast }),
+        }));
+      if (agent === "opencode")
+        models.push(...routed.filter(({ id }) => !models.some((model) => model.id === id)));
       catalogs.push({
         agent,
         updatedAt: header.updatedAt,
         efforts: result.efforts ?? [],
         defaultModel: result.identity?.model ?? null,
-        models: labelModels(result.models ?? [])
-          .filter((model) => concrete(model.id))
-          .map(({ id, name, longContext }) => ({
-            id,
-            name,
-            longContext,
-            efforts: current(id) ? (current(id)!.efforts ?? []) : null,
-            defaultEffort: current(id)?.effort ?? null,
-            ...(current(id)?.fast === undefined ? {} : { fast: current(id)!.fast }),
-          })),
+        models,
       });
     }
     return catalogs;
@@ -333,9 +372,8 @@ export function createRunnerModels(options: {
     refresh,
     refreshDefaults,
     readSteps,
-    read: (principal: { workspaceId: string; userId: string }) =>
-      store.run((q) => readSteps(q, principal)),
-    async browser(request: Request, principal: { workspaceId: string; userId: string }) {
+    read: (principal: Principal) => store.run((q) => readSteps(q, principal)),
+    async browser(request: Request, principal: Principal) {
       if (new URL(request.url).pathname !== "/api/runners/models") return null;
       if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
       try {
