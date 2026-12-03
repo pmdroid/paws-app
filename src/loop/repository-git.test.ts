@@ -8,13 +8,14 @@ import { createRepositoryGit, repositoryGitEnv } from "./repository-git";
 
 const token = "acme-repository-token";
 
-function reader(remoteUrl: string) {
+function reader(remoteUrl: string, options?: Partial<Parameters<typeof createRepositoryGit>[0]>) {
   return createRepositoryGit({
     remoteUrl,
     token: async () => token,
     signal: new AbortController().signal,
     assert: async () => {},
     onCleanupFailure: () => {},
+    ...options,
   });
 }
 
@@ -76,4 +77,27 @@ test("a mirror fetch from a missing repository is not transient", async () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+const branch = "paws/pas-3164-01m8vxh1axvh8xb754hmw25yjr";
+const target = `refs/heads/${branch}`;
+const sha = "a".repeat(40);
+const refspec = `${sha}:${target}`;
+
+test.each([
+  [["--force", "--", "/remote", refspec], "forbid plain force"],
+  [["--", "/remote", `+${refspec}`], "forbid + refspecs"],
+  [["--", "/remote", `${sha}:refs/heads/other`], "must target the item's own branch"],
+  [["--", "/remote", refspec, refspec], "require exactly one refspec"],
+  [["/remote", refspec], "require -- before the remote"],
+  [[`--force-with-lease=refs/heads/other:${sha}`, "--", "/remote", refspec], "lease must target"],
+  [[`--force-with-lease=${target}:`, "--", "/remote", refspec], "expected commit SHA"],
+] as const)("logs the specific rule for refused push %j", async (args, rule) => {
+  const refusals: Error[] = [];
+  const run = reader("/remote", {
+    pushBranch: branch,
+    onPushRefused: (error) => refusals.push(error),
+  });
+  await expect(run(["-C", "/mirror", "push", ...args])).rejects.toThrow(rule);
+  expect(refusals.map((error) => error.message)).toEqual([expect.stringContaining(rule)]);
 });

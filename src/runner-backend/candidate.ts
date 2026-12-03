@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
-import { assertDescendsFromAny, git } from "../acp";
+import { GitError, assertDescendsFromAny, git } from "../acp";
 
 const CANDIDATE_REF = /^refs\/paws\/candidates\/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 
@@ -46,13 +46,19 @@ export async function restartCandidateFrom(input: {
       await run(["update-ref", input.ref, tip]);
       return { start: tip, base };
     }
-    if (tip !== main)
-      await net(
-        ["push", `--force-with-lease=refs/heads/${input.branch}:${tip}`],
-        `${main}:refs/heads/${input.branch}`,
-      ).catch((error: unknown) => {
+    if (tip !== main) {
+      const target = `refs/heads/${input.branch}`;
+      const flags = await run(["merge-base", "--is-ancestor", tip, main]).then(
+        () => ["push"],
+        (error: unknown) => {
+          if (!(error instanceof GitError) || error.code !== 1) throw error;
+          return ["push", `--force-with-lease=${target}:${tip}`];
+        },
+      );
+      await net(flags, `${main}:${target}`).catch((error: unknown) => {
         throw /stale info|rejected/.test(String(error)) ? new CandidateMismatch(tip) : error;
       });
+    }
     await run(["update-ref", input.ref, main]);
     return { start: main, base: main };
   } finally {
