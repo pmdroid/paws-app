@@ -1008,7 +1008,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       skills?: readonly RunnerInstalledSkill[],
       runtimes?: readonly RunnerInstalledRuntime[],
       agents?: readonly RunnerInstalledAgent[],
-      live?: readonly { runId: string; generation: number }[],
+      live?: readonly { runId: string; generation: number; renew?: false }[],
       terminated?: readonly import("../runner-protocol").RunnerTermination[],
     ) {
       const body = {
@@ -1026,10 +1026,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       // A Paws release without agents, runtimes or skills refuses the unknown field with 403.
       // Drop the newest fields one at a time so the leases still renew.
       const withAgents = coding === undefined ? withRuntimes : { ...withRuntimes, agents: coding };
-      const withLive =
-        live === undefined
-          ? withAgents
-          : { ...withAgents, live: live.map(({ runId, generation }) => ({ runId, generation })) };
+      const withLive = live === undefined ? withAgents : { ...withAgents, live };
       const liveAfter = observedAt;
       const attempts: unknown[] = [
         ...(live === undefined
@@ -1047,6 +1044,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           : [{ ...withLive, repositories: options.allowedRepositories ?? null, terminated }]),
         { ...withLive, repositories: options.allowedRepositories ?? null },
         ...(live === undefined ? [] : [withLive]),
+        ...(live?.some(({ renew }) => renew === false)
+          ? [{ ...withAgents, live: live.filter(({ renew }) => renew !== false) }]
+          : []),
         withAgents,
         ...(coding === undefined ? [] : [withRuntimes]),
         ...(installed === undefined ? [] : [withSkills]),
