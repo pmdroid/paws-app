@@ -380,7 +380,7 @@ export function createLinearIntake(options: {
             return true;
           }
         }
-        const accepted = await acknowledgeNewSession(
+        const outcome = await acknowledgeNewSession(
           acknowledger,
           event,
           (accepted) =>
@@ -422,8 +422,8 @@ export function createLinearIntake(options: {
             sessionBusy: options.sessionBusy,
           },
         );
-        if (early && accepted === false) await options.cancelWebhookIntake?.(event.sessionId!);
-        return accepted;
+        if (early && outcome === false) await options.cancelWebhookIntake?.(event.sessionId!);
+        return outcome;
       }),
     );
     const work = (mode.deadline === undefined ? task : untilAborted(mode.deadline, task)).finally(
