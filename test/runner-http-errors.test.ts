@@ -30,7 +30,7 @@ test("keeps refusal and fencing statuses", () => {
 test("certificate renewal returns 503 when its authorization read fails", async () => {
   const store = { run: () => Promise.reject(wrapped) } satisfies Pick<Db, "run">;
   const control = createRunnerControl({
-    store: store as Db,
+    store: store as unknown as Db,
     authority: {} as RunnerAuthority,
     disconnect() {},
     serverVersion: null,
