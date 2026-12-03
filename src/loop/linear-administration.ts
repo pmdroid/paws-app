@@ -5,6 +5,7 @@ import {
   applyLinearCommandSteps,
   mergeCallInFlightSteps,
   changeLinearTeamAccessSteps,
+  clearSyncCursorSteps,
   commandInstance,
   completeMergedItemSteps,
   emitJobReady,
@@ -165,6 +166,7 @@ export async function stopUndelegatedIssue(
     notifications: { ready: false },
   };
   const { commands, stopped } = await store.transaction(function* (q) {
+    yield* clearSyncCursorSteps(q, `delegated:${undelegation.issueId}`, undelegation.createdAtMs);
     const affected = new Set(yield* linearSessionsForUndelegatedIssueSteps(q, undelegation));
     const cancelled = yield* cancelSessionsSteps(q, affected, undelegation.createdAtMs, context);
     return { commands: cancelled, stopped: affected };

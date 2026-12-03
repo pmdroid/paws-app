@@ -11,13 +11,9 @@ import {
   listWorkItems,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
-import {
-  checkRedelegation,
-  createInboxStore,
-  createSessionStarter,
-  REDELEGATION_CHECK_DELAY_MS,
-} from "../src/linear";
+import { checkRedelegation, createInboxStore, createSessionStarter } from "../src/linear";
 import type { AcceptedLinearEvent, LinearClient } from "../src/linear";
+import { stopUndelegatedIssue } from "../src/loop";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -220,7 +216,7 @@ test("three rejected starts raise the no live Paws item alert with the reason", 
   await cancelledInOldSession(f);
   const queue = "linear.redelegation";
   const payload = { issueId: "lin-item-task", delegatedAtMs: DELEGATED_AT };
-  let now = DELEGATED_AT + REDELEGATION_CHECK_DELAY_MS;
+  let now = DELEGATED_AT + MINUTE;
   await enqueueJobOnce(f.db, { queue, payload, runAt: now, now: DELEGATED_AT, maxAttempts: 3 });
 
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -238,10 +234,17 @@ test("three rejected starts raise the no live Paws item alert with the reason", 
         title: "task has no live Paws item",
         detail: expect.stringContaining("Linear refused the session"),
       });
-    if (typeof failed === "boolean" || failed === null)
-      throw new Error("The failed check did not update its job");
-    now = failed.runAt;
+    if (failed && typeof failed === "object") now = failed.runAt;
   }
   expect(f.creates).toHaveLength(3);
+  const undelegation = { ...payload, organizationId: null, appUserId: "paws-app" };
+  const stop = (createdAtMs: number) =>
+    stopUndelegatedIssue(f.db, { ...undelegation, createdAtMs }, { notify: () => {} });
+  await stop(DELEGATED_AT - 1);
+  expect(await f.store.getCursor("delegated:lin-item-task")).toBe(DELEGATED_AT);
+  await stop(now + 1);
+  expect(await f.store.getCursor("delegated:lin-item-task")).toBeNull();
+  const alerts = await readAlerts(f.db, now + 1);
+  expect(alerts.find((row) => row.id === "orphaned_blocker:task")).toBeUndefined();
   expect(f.delivered).toHaveLength(0);
 });

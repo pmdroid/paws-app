@@ -21,12 +21,7 @@ import type { Proof } from "./harness";
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
 
 export default {
-  covers: [
-    "src/linear/poller.ts",
-    "src/linear/catchup.ts",
-    "src/linear/administration.ts",
-    "src/linear/redelegation.ts",
-  ],
+  covers: ["src/linear/{poller,catchup,administration,redelegation}.ts"],
   summary:
     "The catch-up poll cancels an undelegated task. Delegating again starts a fresh session without a mention.",
   agent: () => [],

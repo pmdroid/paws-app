@@ -233,8 +233,10 @@ export async function incrementSyncCounter(store: Db, name: string): Promise<num
   return store.run((q) => incrementSyncCounterSteps(q, name));
 }
 
-export function* clearSyncCursorSteps(q: Q, name: string) {
-  yield* q.exec(q.orm.delete(q.t.syncCursor).where(eq(q.t.syncCursor.name, name)));
+export function* clearSyncCursorSteps(q: Q, name: string, through?: number) {
+  const cursor = q.t.syncCursor;
+  const cutoff = through === undefined ? undefined : lte(cursor.cursorMs, through);
+  yield* q.exec(q.orm.delete(cursor).where(and(eq(cursor.name, name), cutoff)));
 }
 
 export async function clearSyncCursor(store: Db, name: string): Promise<void> {
