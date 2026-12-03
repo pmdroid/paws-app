@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { startAskTeamBridge } from "../src/acp/ask-team";
 import * as probes from "../src/closeout-spec/run/probe";
+import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -62,8 +63,15 @@ exit ${exit}
     chmodSync(join(dir, "rulecheck"), 0o755);
     return dir;
   };
-  const report = async (options: { mise?: string[]; system?: string; requestCheck?: boolean }) => {
+  const report = async (options: {
+    mise?: string[];
+    system?: string;
+    requestCheck?: boolean;
+    finishAgent?: boolean;
+    cancel?: AbortController;
+  }) => {
     const gitDir = dirname(Bun.which("git")!);
+    const agent = new AbortController();
     const bridge = await startAskTeamBridge({
       socketPath: join(root, "ask.sock"),
       context: {
@@ -80,7 +88,8 @@ exit ${exit}
       },
       ...(options.mise ? { runtimeBinPaths: options.mise } : {}),
       closeoutBasePath: [options.system ?? join(root, "none"), gitDir, "/bin"].join(delimiter),
-      signal: new AbortController().signal,
+      signal: agent.signal,
+      closeoutSignal: options.cancel?.signal ?? new AbortController().signal,
     });
     try {
       if (options.requestCheck) {
@@ -90,11 +99,18 @@ exit ${exit}
             JSON.stringify({ id: 1, tool: "run_closeout", arguments: { id: "test" } }) + "\n",
           ),
         );
+        if (options.cancel) {
+          await waitFor(() => Bun.file(log).exists());
+          options.cancel.abort();
+        }
         let response = "";
         for await (const chunk of socket) response += chunk;
-        expect(JSON.parse(response).answer).toBeDefined();
-        expect(order()[1]).toBe("test");
+        if (!options.cancel) {
+          expect(JSON.parse(response).answer).toBeDefined();
+          expect(order()[1]).toBe("test");
+        }
       }
+      if (options.finishAgent) agent.abort();
       return JSON.parse((await bridge.closeoutReport())!);
     } finally {
       await bridge.close();
@@ -158,12 +174,22 @@ test("exit 1 gives the parsed findings; the base's rules and baseline are used",
 
 test("exit 2 is unjudged with the stderr tail", async () => {
   const { bin, report } = setup("base-rule");
-  const result = await report({ system: bin("system", "0.2.1", 2, "") });
+  const system = bin("system", "0.2.1", 2);
+  const path = join(system, "rulecheck");
+  const script = readFileSync(path, "utf8");
+  writeFileSync(
+    path,
+    script.replace(
+      "exit 2",
+      "head -c 300000 /dev/zero | tr '\\000' x >&2\necho final-diagnostic >&2\nexit 2",
+    ),
+  );
+  const result = await report({ system });
   expect(result.rulecheck).toEqual({
     outcome: "unjudged",
     findings: [],
     version: "0.2.1",
-    stderrTail: "stderr from 0.2.1",
+    stderrTail: "x".repeat(2000 - "final-diagnostic".length) + "final-diagnostic",
     reason: "Rulecheck couldn't judge this head",
   });
 });
@@ -182,4 +208,27 @@ test("no Rulecheck anywhere says it isn't installed", async () => {
   expect(result.rulecheck.outcome).toBe("unjudged");
   expect(result.rulecheck.reason).toBe("Rulecheck isn't installed; pin it in mise.toml");
   expect(result.rulecheck.version).toBeNull();
+});
+
+test("the final report includes Rulecheck after the agent exits even without a policy", async () => {
+  const { bin, report, git } = setup("base-rule");
+  git("rm", ".agents/closeout.yaml");
+  git("commit", "-m", "remove policy");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const result = await report({ system: bin("system", "0.2.1"), finishAgent: true });
+  expect(result.required).toEqual([]);
+  expect(result.rulecheck.outcome).toBe("clean");
+});
+
+test("cancelling an active Rulecheck request settles it and removes the worktree", async () => {
+  const { bin, report, order } = setup("base-rule");
+  const system = bin("system", "0.2.1");
+  const path = join(system, "rulecheck");
+  writeFileSync(path, readFileSync(path, "utf8").replace("exit 0\n", "exec /bin/sleep 600\n"));
+  await expect(
+    report({ system, requestCheck: true, cancel: new AbortController() }),
+  ).rejects.toThrow();
+  const worktree = order()[0]!.split(" --root ")[1]!.split(" --format ")[0]!;
+  expect(await Bun.file(join(worktree, ".git")).exists()).toBe(false);
+  expect(order()).toHaveLength(1);
 });

@@ -380,22 +380,27 @@ export function createCloseoutSession(
   };
 
   const rulecheck = async () => {
-    if (!options.builtinRulecheck || options.signal?.aborted) return;
+    if (!options.builtinRulecheck) return;
+    options.signal?.throwIfAborted();
     const gitEnv = commandEnv();
     const base = await resolveCommit(workspace, "refs/remotes/origin/main", gitEnv);
     const head = await readHead(workspace, gitEnv);
-    if (base === null || head === null || (builtin?.base === base && builtin.head === head)) return;
+    if (base === null || head === null) return;
+    if (builtin?.base === base && builtin.head === head) return builtin.result;
     const env = commandEnv({
       runtimeBinPaths: options.runtimeBinPaths,
       basePath: options.basePath,
     });
-    builtin = { base, head, result: await runRulecheck({ repo: workspace, base, head, env }) };
+    const result = await runRulecheck({ repo: workspace, base, head, env, signal: options.signal });
+    options.signal?.throwIfAborted();
+    builtin = { base, head, result };
+    return result;
   };
 
   return {
     report: (request) =>
       exclusive(async () => {
-        await rulecheck();
+        const rulecheckResult = await rulecheck();
         const prepared = await prepare();
         listed = prepared;
         if (request?.probes || options.rulesFirst) await judgeRules(prepared);
@@ -405,7 +410,7 @@ export function createCloseoutSession(
           if (running.has(entry.id)) entry.running = true;
         const report = {
           ...listing,
-          ...(builtin?.result && builtin.head === checkedHead ? { rulecheck: builtin.result } : {}),
+          ...(rulecheckResult ? { rulecheck: rulecheckResult } : {}),
           ...(broken ? { pending: [], blocked: broken } : {}),
         };
         if (request?.progress && checkedHead !== undefined)

@@ -32,8 +32,10 @@ export async function runRulecheck(input: {
   base: string;
   head: string;
   env: Record<string, string>;
+  signal?: AbortSignal;
 }): Promise<RulecheckResult | undefined> {
-  const { repo, base, head, env } = input;
+  const { repo, base, head, env, signal } = input;
+  const capture = { signal, stderrTailBytes: STDERR_TAIL_CHARS * 4 };
   const run = async (cwd: string, args: string[]): Promise<string> => {
     const ran = await git(cwd, ["-c", "core.hooksPath=/dev/null", ...args], env);
     if (!ran.ok) throw new Error(`git ${args.join(" ")}: ${ran.stderr.trim()}`);
@@ -43,7 +45,16 @@ export async function runRulecheck(input: {
   try {
     const rules = await run(repo, ["ls-tree", "--full-tree", base, "--", ".rulecheck/rules"]);
     if (!rules.startsWith("040000 tree ")) return undefined;
-    const asked = await spawnArgv(["rulecheck", "--version"], repo, env, 30);
+    const asked = await spawnArgv(
+      ["rulecheck", "--version"],
+      repo,
+      env,
+      30,
+      undefined,
+      undefined,
+      capture,
+    );
+    if (signal?.aborted) return undefined;
     if (!asked.started) return unjudged(RULECHECK_MISSING, null, asked.stderr);
     version = asked.stdout.trim().replace(/^rulecheck\s+/, "") || null;
     const baseline = await run(repo, [
@@ -58,8 +69,9 @@ export async function runRulecheck(input: {
       await run(worktree, ["add", "-A", "--", ".rulecheck"]);
       const argv = ["rulecheck", "check", "--root", worktree, "--format", "json"];
       if (baseline) argv.push("--baseline", ".rulecheck/baseline.json");
-      return spawnArgv(argv, worktree, env, TIMEOUT_SECONDS, undefined, DIFF_OUTPUT_BYTES);
+      return spawnArgv(argv, worktree, env, TIMEOUT_SECONDS, undefined, DIFF_OUTPUT_BYTES, capture);
     });
+    if (signal?.aborted) return undefined;
     if (!ran.started) return unjudged(RULECHECK_MISSING, version, ran.stderr);
     if (ran.timedOut)
       return unjudged(`Rulecheck ran past ${TIMEOUT_SECONDS} seconds`, version, ran.stderr);

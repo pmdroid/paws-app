@@ -273,6 +273,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     resume() {},
   };
   const runAbort = new AbortController();
+  const closeoutAbort = new AbortController();
   let activeCtx: ClientContext | undefined;
   let activeSessionId: string | undefined;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -284,6 +285,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       journal(
         `item ${options.itemId} run ${options.runId} interrupt source=acp_signal followUp=external`,
       );
+    closeoutAbort.abort();
     runAbort.abort();
     if (activeCtx && activeSessionId) {
       void activeCtx
@@ -463,6 +465,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           : {}),
         ...(options.reviewFindings?.length ? { reviewFindings: options.reviewFindings } : {}),
         signal: runAbort.signal,
+        closeoutSignal: closeoutAbort.signal,
         onAsk: (question) => emit({ type: "ask_team", question, phase: "asked" }),
         onAnswer: (question, answer) =>
           emit({ type: "ask_team", question, phase: "answered", answer }),
