@@ -15,7 +15,7 @@ import { RunnerRequestError } from "../src/runner-daemon";
 import {
   readRunnerAnswer,
   runnerGitHubReadFailedId,
-  runnerHandoverRequestId,
+  RUNNER_PRESERVE_STALLED_ID,
   runnerGitHubReadId,
 } from "../src/runner-answers";
 import { z } from "zod";
@@ -132,6 +132,8 @@ async function fixture(input: {
   const stopped: string[] = [];
   let refusedOnce = false;
   let offline = false;
+  let alive = true;
+  let preserving = false;
   let readAttempts = 0;
   const calls = { credential: 0, transcript: 0, finish: 0 };
   const posted: RunnerResult[] = [];
@@ -181,9 +183,15 @@ async function fixture(input: {
         return { alreadyAdmitted: false };
       },
       async stop(id) {
+        alive = false;
         stopped.push(id);
       },
-      alive: () => true,
+      alive: () => alive,
+      async resume(id) {
+        expect(alive).toBe(false);
+        expect(readRunnerAnswer(spool, id, RUNNER_PRESERVE_STALLED_ID)?.answer).toBe("yes");
+        alive = preserving = true;
+      },
     },
     daemon: {
       status: () => paired,
@@ -278,7 +286,7 @@ async function fixture(input: {
     calls,
     accesses,
     checkpointSha,
-    handover: () => readRunnerAnswer(spool, execution, runnerHandoverRequestId(1)),
+    preserving: () => preserving,
     offline(value: boolean) {
       offline = value;
     },
@@ -369,10 +377,9 @@ linuxOnly("a stalled run publishes its queued checkpoint after reconnecting", as
     await f.tick();
     f.advance(600_000);
     await f.tick();
-    await f.settleUntil("handover requested", () => Boolean(f.handover()));
-    expect(f.stopped).toHaveLength(0);
-    f.advance(300_000);
-    await f.settleUntil("worker stopped", () => f.stopped.length > 0);
+    await f.settleUntil("preservation started", f.preserving);
+    f.advance(240_000);
+    await f.settleUntil("preservation timed out", () => f.stopped.length === 2);
     expect(f.posted).toHaveLength(0);
     f.offline(false);
     f.advance(60_000);
@@ -386,13 +393,13 @@ linuxOnly("a stalled run publishes its queued checkpoint after reconnecting", as
   }
 });
 
-linuxOnly("handover retains the stalled worker's candidate", async () => {
+linuxOnly("the independent worker preserves the stalled run's candidate", async () => {
   const f = await fixture({});
   try {
     f.agentExited();
     await f.tick();
     f.advance(600_000);
-    await f.settleUntil("handover requested", () => Boolean(f.handover()));
+    await f.settleUntil("preservation started", f.preserving);
     f.finish();
     await f.settleUntil("failure delivered", () => f.posted.length > 0);
     expect(f.posted[0]).toMatchObject({
