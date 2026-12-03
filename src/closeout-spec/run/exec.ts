@@ -308,7 +308,10 @@ export function spawnArgv(
   timeoutSeconds: number,
   tap?: StreamTap,
   stdoutCap = OUTPUT_CAP_BYTES,
+  options?: { signal?: AbortSignal; stderrTailBytes?: number },
 ): Promise<Spawned> {
+  const signal = options?.signal;
+  if (signal?.aborted) return Promise.resolve(notStarted("command cancelled"));
   const program = argv[0];
   if (program === undefined || program.length === 0) {
     return Promise.resolve(notStarted("command argv is empty"));
@@ -340,7 +343,14 @@ export function spawnArgv(
       ? collectText(child.stderr, OUTPUT_CAP_BYTES, tap.secrets, (text, truncated) => {
           tap.onText?.("stderr", text, truncated);
         })
-      : collect(child.stderr, OUTPUT_CAP_BYTES);
+      : collect(
+          child.stderr,
+          options?.stderrTailBytes ?? OUTPUT_CAP_BYTES,
+          options?.stderrTailBytes !== undefined,
+        );
+    const onAbort = () => killGroup(child.pid);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     const timer = setTimeout(() => {
       timedOut = true;
       killGroup(child.pid);
@@ -350,6 +360,7 @@ export function spawnArgv(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
 
@@ -486,6 +497,7 @@ function clipUtf8(text: string, maxBytes: number): string {
 function collect(
   stream: NodeJS.ReadableStream | null,
   cap: number,
+  keepTail = false,
 ): Promise<{ text: string; bytes: Buffer; truncated: boolean }> {
   return new Promise((resolve) => {
     if (!stream) {
@@ -504,6 +516,12 @@ function collect(
     };
     stream.on("data", (chunk: Buffer | string) => {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (keepTail) {
+        const bytes = Buffer.concat([...chunks, buf]);
+        truncated ||= bytes.length > cap;
+        chunks[0] = Buffer.from(bytes.subarray(Math.max(0, bytes.length - cap)));
+        return;
+      }
       if (truncated) return;
       if (size + buf.length > cap) {
         const room = cap - size;

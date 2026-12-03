@@ -20,8 +20,9 @@ import {
   type PullRequestDraft,
 } from "./run/env";
 import { scrubText } from "./run/scrub";
-import { git } from "./run/exec";
+import { git, readHead, resolveCommit } from "./run/exec";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
+import { runRulecheck, type RulecheckResult } from "./run/rulecheck";
 import {
   countEvidence,
   evidenceRequest,
@@ -127,6 +128,7 @@ export type CloseoutSessionOptions = {
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
   rulesFirst?: boolean;
+  builtinRulecheck?: boolean;
   focus?: CloseoutFocus;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
 };
@@ -255,6 +257,7 @@ export function createCloseoutSession(
   let chain: Promise<unknown> = Promise.resolve();
   let listed: Prepared | undefined;
   let last: { report: string; head: string | undefined } | undefined;
+  let builtin: { base: string; head: string; result: RulecheckResult | undefined } | undefined;
   const halt: Halt = { controller: new AbortController(), finished: 0, last: new Map() };
   const running = new Map<string, Promise<{ ok: boolean; text: string }>>();
   const once: Once = (id, work) => {
@@ -376,9 +379,28 @@ export function createCloseoutSession(
       : undefined;
   };
 
+  const rulecheck = async () => {
+    if (!options.builtinRulecheck) return;
+    options.signal?.throwIfAborted();
+    const gitEnv = commandEnv();
+    const base = await resolveCommit(workspace, "refs/remotes/origin/main", gitEnv);
+    const head = await readHead(workspace, gitEnv);
+    if (base === null || head === null) return;
+    if (builtin?.base === base && builtin.head === head) return builtin.result;
+    const env = commandEnv({
+      runtimeBinPaths: options.runtimeBinPaths,
+      basePath: options.basePath,
+    });
+    const result = await runRulecheck({ repo: workspace, base, head, env, signal: options.signal });
+    options.signal?.throwIfAborted();
+    builtin = { base, head, result };
+    return result;
+  };
+
   return {
     report: (request) =>
       exclusive(async () => {
+        const rulecheckResult = await rulecheck();
         const prepared = await prepare();
         listed = prepared;
         if (request?.probes || options.rulesFirst) await judgeRules(prepared);
@@ -386,7 +408,11 @@ export function createCloseoutSession(
         const listing = reportOf(prepared, memory);
         for (const entry of listing.required as { id: string; running?: boolean }[])
           if (running.has(entry.id)) entry.running = true;
-        const report = { ...listing, ...(broken ? { pending: [], blocked: broken } : {}) };
+        const report = {
+          ...listing,
+          ...(rulecheckResult ? { rulecheck: rulecheckResult } : {}),
+          ...(broken ? { pending: [], blocked: broken } : {}),
+        };
         if (request?.progress && checkedHead !== undefined)
           notifyReport(options, checkedHead, prepared, report);
         last = { report: boundedReport(report), head: checkedHead };
@@ -396,6 +422,7 @@ export function createCloseoutSession(
       const since = halt.finished;
       const run = (async () => {
         const ready = await exclusive(async () => {
+          await rulecheck();
           const prepared = await prepare();
           listed = prepared;
           if (prepared.kind === "blocked") return prepared.message;

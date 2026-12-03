@@ -1,4 +1,5 @@
 import type { GitCommitIdentity, GitCommitPolicy, HookEvent, WorkspaceHook } from "../core";
+import type { RunnerCommand } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type { AgentProfile } from "../config";
 import type {
@@ -114,6 +115,7 @@ export interface RunAgentOptions {
   readOnly?: boolean;
   /** Run the agent in a sandboxed unit; `writable` is the one worktree folder it may write. */
   sandbox?: { writable?: string };
+  closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutRulesFirst?: boolean;
   testLane?: (placed: {
     runId: string;

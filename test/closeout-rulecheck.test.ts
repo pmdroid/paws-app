@@ -1,0 +1,314 @@
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { startAskTeamBridge } from "../src/acp/ask-team";
+import * as probes from "../src/closeout-spec/run/probe";
+import { ulid } from "../src/core";
+import { RunnerJobSchema } from "../src/runner-execution";
+import { executeRunnerCommand } from "../src/runner-worker";
+import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
+import { waitFor } from "./wait-for";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const FINDINGS = JSON.stringify({
+  findings: [
+    { path: "src/a.ts", line: 3, column: 1, ruleId: "R", remediation: "Use waitFor." },
+    { path: "src/b.ts", line: 9, column: 5, ruleId: "R", remediation: "Use waitFor." },
+  ],
+});
+
+function setup(rules: string | undefined) {
+  const root = mkdtempSync(join(tmpdir(), "closeout-rulecheck-test-"));
+  roots.push(root);
+  const repo = join(root, "repo");
+  const log = join(root, "order.log");
+  mkdirSync(join(repo, ".agents"), { recursive: true });
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+    if (result.status !== 0) throw new Error(result.stderr);
+  };
+  git("init", "-b", "main");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  writeFileSync(
+    join(repo, ".agents", "closeout.yaml"),
+    `specVersion: "0.1"
+items:
+  - { id: test, kind: command, gate: beforePR, exec: ["sh", "-c", "echo test >> ${log}"], timeoutSeconds: 30 }
+`,
+  );
+  if (rules !== undefined) {
+    mkdirSync(join(repo, ".rulecheck", "rules"), { recursive: true });
+    writeFileSync(join(repo, ".rulecheck", "rules", "rule"), rules);
+  }
+  git("add", "-A");
+  git("commit", "-m", "base");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const bin = (name: string, version: string, exit = 0, stdout = '{"findings":[]}') => {
+    const dir = join(root, name);
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, "rulecheck"),
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "rulecheck ${version}"; exit 0; fi
+echo "rulecheck $(cat "$3/.rulecheck/rules/rule") $*" >> ${log}
+echo "stderr from ${version}" >&2
+echo '${stdout}'
+exit ${exit}
+`,
+    );
+    chmodSync(join(dir, "rulecheck"), 0o755);
+    return dir;
+  };
+  const report = async (options: {
+    mise?: string[];
+    system?: string;
+    requestCheck?: boolean;
+    finishAgent?: boolean;
+    cancel?: AbortController;
+  }) => {
+    const gitDir = dirname(Bun.which("git")!);
+    const agent = new AbortController();
+    const bridge = await startAskTeamBridge({
+      socketPath: join(root, "ask.sock"),
+      closeoutChecks: "full",
+      context: {
+        itemId: "ENG-1",
+        runId: "checks-ENG-1-head-1",
+        role: "implementer",
+        worktreePath: repo,
+      },
+      commandGuard: {
+        worktree: repo,
+        home: join(root, "home"),
+        pawsRoot: join(root, "paws"),
+        hostAccess: true,
+      },
+      ...(options.mise ? { runtimeBinPaths: options.mise } : {}),
+      closeoutBasePath: [options.system ?? join(root, "none"), gitDir, "/bin"].join(delimiter),
+      signal: agent.signal,
+      closeoutSignal: options.cancel?.signal ?? new AbortController().signal,
+    });
+    try {
+      if (options.requestCheck) {
+        const socket = connect(join(root, "ask.sock"));
+        socket.once("connect", () =>
+          socket.write(
+            JSON.stringify({ id: 1, tool: "run_closeout", arguments: { id: "test" } }) + "\n",
+          ),
+        );
+        if (options.cancel) {
+          await waitFor(() => Bun.file(log).exists());
+          options.cancel.abort();
+        }
+        let response = "";
+        for await (const chunk of socket) response += chunk;
+        if (!options.cancel) {
+          expect(JSON.parse(response).answer).toBeDefined();
+          expect(order()[1]).toBe("test");
+        }
+      }
+      if (options.finishAgent) agent.abort();
+      return JSON.parse((await bridge.closeoutReport())!);
+    } finally {
+      await bridge.close();
+    }
+  };
+  const order = () => readFileSync(log, "utf8").trim().split("\n");
+  return { root, repo, git, bin, report, order };
+}
+
+test("the runner's checks turn runs no Rulecheck when main has no rules", async () => {
+  const { bin, report, order, git, repo } = setup(undefined);
+  mkdirSync(join(repo, ".rulecheck", "rules"), { recursive: true });
+  writeFileSync(join(repo, ".rulecheck", "rules", "rule"), "head-rule");
+  git("add", "-A");
+  git("commit", "-m", "rules only on the head");
+  const result = await report({ system: bin("system", "0.2.1") });
+  expect(result.rulecheck).toBeUndefined();
+  expect(order()).toEqual(["test"]);
+});
+
+test("the runner's checks turn runs Rulecheck first and reports clean", async () => {
+  const { bin, report, order, git, repo } = setup("base-rule");
+  writeFileSync(join(repo, "README.md"), "change\n");
+  git("add", "-A");
+  git("commit", "-m", "change");
+  const probe = spyOn(probes, "executeProbe");
+  const result = await report({ system: bin("system", "0.2.1"), requestCheck: true }).finally(() =>
+    probe.mockRestore(),
+  );
+  expect(probe).not.toHaveBeenCalled();
+  expect(result.rulecheck).toEqual({
+    outcome: "clean",
+    findings: [],
+    version: "0.2.1",
+    stderrTail: "stderr from 0.2.1",
+  });
+  expect(order()[0]).toStartWith("rulecheck base-rule check --root ");
+  expect(order()[0]).toEndWith(" --format json");
+  expect(order()[1]).toBe("test");
+});
+
+test("exit 1 gives the parsed findings; the base's rules and baseline are used", async () => {
+  const { bin, report, order, git, repo } = setup("base-rule");
+  git("checkout", "-b", "candidate");
+  git("checkout", "main");
+  writeFileSync(join(repo, ".rulecheck", "baseline.json"), "{}");
+  writeFileSync(join(repo, ".rulecheck", "rules", "rule"), "updated-main-rule");
+  git("add", "-A");
+  git("commit", "-m", "update rules and baseline on main");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("checkout", "candidate");
+  writeFileSync(join(repo, ".rulecheck", "rules", "rule"), "head-rule");
+  git("commit", "-am", "change the rule on the head");
+  const result = await report({ system: bin("system", "0.2.1", 1, FINDINGS) });
+  expect(result.rulecheck.outcome).toBe("findings");
+  expect(result.rulecheck.findings).toEqual(JSON.parse(FINDINGS).findings);
+  expect(order()[0]).toStartWith("rulecheck updated-main-rule check");
+  expect(order()[0]).toEndWith("--baseline .rulecheck/baseline.json");
+  expect(readFileSync(join(repo, ".rulecheck", "rules", "rule"), "utf8")).toBe("head-rule");
+});
+
+test("exit 2 is unjudged with the stderr tail", async () => {
+  const { bin, report } = setup("base-rule");
+  const system = bin("system", "0.2.1", 2);
+  const path = join(system, "rulecheck");
+  const script = readFileSync(path, "utf8");
+  writeFileSync(
+    path,
+    script.replace(
+      "exit 2",
+      "head -c 300000 /dev/zero | tr '\\000' x >&2\necho final-diagnostic >&2\nexit 2",
+    ),
+  );
+  const result = await report({ system });
+  expect(result.rulecheck).toEqual({
+    outcome: "unjudged",
+    findings: [],
+    version: "0.2.1",
+    stderrTail: "x".repeat(2000 - "final-diagnostic".length) + "final-diagnostic",
+    reason: "Rulecheck couldn't judge this head",
+  });
+});
+
+test("the checkout's mise bin path comes before the system PATH", async () => {
+  const { bin, report } = setup("base-rule");
+  const system = bin("system", "0.1.0");
+  expect((await report({ system })).rulecheck.version).toBe("0.1.0");
+  const mise = bin("mise", "0.2.1");
+  expect((await report({ system, mise: [mise] })).rulecheck.version).toBe("0.2.1");
+});
+
+test("no Rulecheck anywhere says it isn't installed", async () => {
+  const { report } = setup("base-rule");
+  const result = await report({});
+  expect(result.rulecheck.outcome).toBe("unjudged");
+  expect(result.rulecheck.reason).toBe("Rulecheck isn't installed; pin it in mise.toml");
+  expect(result.rulecheck.version).toBeNull();
+});
+
+test("the final report includes Rulecheck after the agent exits even without a policy", async () => {
+  const { bin, report, git } = setup("base-rule");
+  git("rm", ".agents/closeout.yaml");
+  git("commit", "-m", "remove policy");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const result = await report({ system: bin("system", "0.2.1"), finishAgent: true });
+  expect(result.required).toEqual([]);
+  expect(result.rulecheck.outcome).toBe("clean");
+});
+
+test("cancelling an active Rulecheck request settles it and removes the worktree", async () => {
+  const { bin, report, order } = setup("base-rule");
+  const system = bin("system", "0.2.1");
+  const path = join(system, "rulecheck");
+  writeFileSync(path, readFileSync(path, "utf8").replace("exit 0\n", "exec /bin/sleep 600\n"));
+  await expect(
+    report({ system, requestCheck: true, cancel: new AbortController() }),
+  ).rejects.toThrow();
+  const worktree = order()[0]!.split(" --root ")[1]!.split(" --format ")[0]!;
+  expect(await Bun.file(join(worktree, ".git")).exists()).toBe(false);
+  expect(order()).toHaveLength(1);
+});
+
+test("the runner worker reports Rulecheck from an opaque execution ID", async () => {
+  const { root, repo, git, bin, order } = setup("base-rule");
+  const baseSha = (await Bun.$`git -C ${repo} rev-parse HEAD`.text()).trim();
+  const repositoryBundle = join(root, "repo.bundle");
+  git("bundle", "create", repositoryBundle, "--all");
+  chmodSync(repositoryBundle, 0o600);
+  const home = join(root, "home");
+  const outputDirectory = join(root, "output");
+  const workRoot = join(root, "work");
+  for (const dir of [home, outputDirectory, workRoot]) mkdirSync(dir);
+  signInRunnerAccount(home, "claude");
+  const runtime = join(root, "runtime");
+  mkdirSync(runtime);
+  bin("runtime/bin", "0.2.1");
+  const mise = join(root, "mise");
+  writeFileSync(
+    mise,
+    `#!/bin/sh
+if [ "$1" = where ]; then printf '%s' '${runtime}'; fi
+`,
+    { mode: 0o755 },
+  );
+  const script = join(root, "agent.json");
+  writeFileSync(script, JSON.stringify({ model: "fixture-model", steps: [{ type: "end" }] }));
+  const issuedAt = Date.now();
+  const job = RunnerJobSchema.parse({
+    executionId: ulid(),
+    command: {
+      type: "run",
+      id: "cmd",
+      runnerId: "runner",
+      workspaceId: "workspace",
+      runId: "run",
+      itemId: "item",
+      generation: 1,
+      issuedAt,
+      expiresAt: issuedAt + 60_000,
+      profile: { agent: "claude", model: "fixture-model" },
+      account: RUNNER_ACCOUNT,
+      repository: {
+        owner: "acme",
+        repo: "repo",
+        remoteUrl: "https://github.com/acme/repo.git",
+        baseSha,
+        mainSha: baseSha,
+      },
+      checkpoint: false,
+      closeoutChecks: "rulecheck",
+      prompt: "Collect Rulecheck",
+      runtimes: [{ tool: "rulecheck", version: "0.2.1" }],
+    },
+  });
+  const result = await executeRunnerCommand({
+    job,
+    repositoryBundle,
+    outputDirectory,
+    workRoot,
+    home,
+    resultsGid: process.getgid!(),
+    mise: { path: mise },
+    launch: {
+      command: process.execPath,
+      args: [new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname, "", script],
+    },
+  });
+  expect(result.run.stopReason).toBe("end_turn");
+  const delivered = JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8"));
+  expect(JSON.parse(delivered.run.closeoutReport)).toMatchObject({
+    required: [],
+    rulecheck: { outcome: "clean", findings: [], version: "0.2.1" },
+  });
+  expect(order()).toHaveLength(1);
+  expect(order()[0]).toStartWith("rulecheck base-rule ");
+});

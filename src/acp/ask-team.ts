@@ -12,6 +12,7 @@ import type {
   HostToolResult,
   HostTools,
   ReviewFindingGroup,
+  RunAgentOptions,
   SuggestedFindingLine,
 } from "./types";
 import {
@@ -215,12 +216,14 @@ interface HostToolBridgeOptions {
   closeoutWaitMs?: number;
   commandGuard?: GuardContext;
   allowCloseoutRun?: boolean;
+  closeoutChecks?: RunAgentOptions["closeoutChecks"];
   closeoutRulesFirst?: boolean;
   closeoutFocus?: CloseoutFocus;
   pullRequestDraft?: PullRequestDraft;
   suggestedFindings?: readonly SuggestedFindingLine[];
   reviewFindings?: readonly ReviewFindingGroup[];
   signal: AbortSignal;
+  closeoutSignal?: AbortSignal;
   onAsk?: (question: string) => void | Promise<void>;
   onAnswer?: (question: string, answer: string) => void | Promise<void>;
   onHookStart?: () => void;
@@ -307,10 +310,17 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
   if (options.signal.aborted) onAbort();
   const entry = askTeamMcpEntry();
   const worktreePath = options.context.worktreePath;
+  const allowCloseoutRun = options.allowCloseoutRun !== false;
+  const checksTurn = allowCloseoutRun && options.closeoutChecks !== undefined;
+  const closeoutSignal = (checksTurn ? options.closeoutSignal : undefined) ?? options.signal;
   const closeout = worktreePath
     ? createCloseoutSession(worktreePath, {
-        policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
-        signal: options.signal,
+        policy:
+          options.closeoutChecks === "rulecheck"
+            ? async () => ({ ok: true, absent: true })
+            : (options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath))),
+        signal: closeoutSignal,
+        builtinRulecheck: checksTurn && options.closeoutChecks !== "policy",
         ...(options.runtimeBinPaths?.length ? { runtimeBinPaths: options.runtimeBinPaths } : {}),
         ...(options.closeoutBasePath !== undefined ? { basePath: options.closeoutBasePath } : {}),
         ...(options.closeoutRulesFirst ? { rulesFirst: true } : {}),
@@ -324,7 +334,6 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
           : {}),
       })
     : undefined;
-  const allowCloseoutRun = options.allowCloseoutRun !== false;
   const runningChecks = new Map<string, RunningCheck>();
   const bridge = { ...options, runningChecks, ...(closeout ? { closeout } : {}) };
   const server = createServer((socket) => {
@@ -395,12 +404,13 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     async closeoutReport() {
       if (!closeout) return undefined;
       await closeout.settled();
-      if (allowCloseoutRun && options.context.runId.startsWith("checks-")) {
+      if (checksTurn) {
+        closeoutSignal.throwIfAborted();
         const report = JSON.parse(await closeout.report());
         if (report.blocked === null) {
           for (const check of report.required) {
             if (check.kind === "command" && !check.result) {
-              options.signal.throwIfAborted();
+              closeoutSignal.throwIfAborted();
               await closeout.run(check.id, undefined, true);
             }
           }

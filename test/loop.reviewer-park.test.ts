@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
@@ -19,7 +19,8 @@ import {
   listOpenQuestions,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { readSessionCloseout, sessionCloseoutPath } from "../src/closeout";
+import { attachOrchestrator, itemPathId } from "../src/loop";
 import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
@@ -44,8 +45,22 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 
 type Refusal = PlacementRefusalCode | "empty" | null;
 
-async function verified() {
+async function verified(rulecheck: boolean | "missing" = false) {
   const layout = await h.repoLayout("paws-reviewer-park-");
+  if (rulecheck) {
+    const seed = path.join(layout.root, "seed");
+    const rules = path.join(seed, ".rulecheck", "rules");
+    mkdirSync(rules, { recursive: true });
+    writeFileSync(path.join(rules, "rule"), "base rule");
+    const policy = path.join(seed, ".agents", "closeout.yaml");
+    writeFileSync(
+      policy,
+      h.CLOSEOUT_POLICY.replace(/  - id: test\n[\s\S]+?(?=  - id: adversarial-review)/, ""),
+    );
+    await Bun.$`git -C ${seed} add .`.quiet();
+    await Bun.$`git -C ${seed} commit -m "Seed rule and review-only policy"`.quiet();
+    await Bun.$`git -C ${seed} push origin HEAD:main`.quiet();
+  }
   const reviewWith = (model: string) =>
     useMemorySettings(
       layout.pawsRoot,
@@ -58,10 +73,29 @@ async function verified() {
   const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const reviewed: (string | null | undefined)[] = [];
+  const verification: string[] = [];
   const runner = h.cloneRunnerPg(
     repository,
     async (input) => {
-      if (input.role === "reviewer" && !input.prepareOnly) reviewed.push(input.profile?.model);
+      if (input.prepareOnly) return runAgent(input);
+      if (input.role === "reviewer") {
+        reviewed.push(input.profile?.model);
+        verification.push("review");
+      }
+      if (input.closeoutChecks === "rulecheck") {
+        expect(await input.closeoutPolicy?.()).toEqual({ ok: true, absent: true });
+        verification.push("rulecheck");
+        return {
+          ...(await checksRun(input)),
+          closeoutReport: JSON.stringify(
+            rulecheck === "missing"
+              ? {}
+              : {
+                  rulecheck: { outcome: "clean", findings: [], version: "fixture", stderrTail: "" },
+                },
+          ),
+        };
+      }
       const checks = input.role === "implementer" && input.checkpoint === false;
       return checks && !input.prepareOnly ? checksRun(input) : runAgent(input);
     },
@@ -101,6 +135,11 @@ async function verified() {
   const fixture = {
     db,
     reviewed,
+    verification,
+    async rulecheckReport() {
+      const file = sessionCloseoutPath(layout.pawsRoot, itemPathId(await state())) + ".rulecheck";
+      return JSON.parse(readSessionCloseout(file)!.report);
+    },
     offered,
     state,
     rechecks: async () =>
@@ -135,9 +174,12 @@ async function verified() {
   };
   try {
     await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
-    for (const end = Date.now() + 60_000; Date.now() < end && reviewed.length === 0;)
+    const ready = async () =>
+      rulecheck === "missing" ? (await state())?.state === "awaiting_input" : reviewed.length > 0;
+    for (const end = Date.now() + 60_000; Date.now() < end && !(await ready());)
       if ((await h.tickWithRestartsPg(jobs, orchestrator, db)) === null) await outbox.tick();
-    expect(reviewed).toEqual(["gpt-other"]);
+    expect(await ready()).toBe(true);
+    expect(reviewed).toEqual(rulecheck === "missing" ? [] : ["gpt-other"]);
     while ((await state()).state === "verifying") await jobs.tick();
     return fixture;
   } catch (error) {
@@ -200,4 +242,22 @@ test("a newer reverify job for another head does not supersede an older one", as
   await f.enqueueReverify({ reverifyTarget: { head: "0".repeat(40), policy: "other" } });
   expect((await f.tickReverify())?.id).toBe(older);
   expect(await f.rechecks()).toBe(before + 1);
+});
+
+test("Closeout schedules runner Rulecheck before review with no policy commands", async () => {
+  await using f = await verified(true);
+  expect(f.verification).toEqual(["rulecheck", "review"]);
+});
+
+test("a missing runner Rulecheck result blocks Closeout as Not evaluated", async () => {
+  await using f = await verified("missing");
+  expect(f.verification).toEqual(["rulecheck"]);
+  expect(await f.rulecheckReport()).toMatchObject({
+    blocked: "Rulecheck: Not evaluated (the runner returned no valid Rulecheck result).",
+    rulecheck: {
+      outcome: "not_evaluated",
+      reason: "the runner returned no valid Rulecheck result",
+    },
+  });
+  expect(JSON.stringify(await listOpenQuestions(f.db))).toContain("Rulecheck: Not evaluated");
 });
