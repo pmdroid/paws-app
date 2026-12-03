@@ -1714,7 +1714,7 @@ export function createRemoteAgentRunner(options: {
                       ...(input.role !== "reviewer" && input.checkpoint === false
                         ? { checkpoint: false as const }
                         : {}),
-                      ...(input.role !== "reviewer" && input.closeoutChecks
+                      ...(input.role !== "reviewer" && input.closeoutChecks === "rulecheck"
                         ? { closeoutChecks: input.closeoutChecks }
                         : {}),
                       ...(input.role !== "reviewer" && input.closeoutRulesFirst

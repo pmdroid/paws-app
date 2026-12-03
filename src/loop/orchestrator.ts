@@ -5880,11 +5880,7 @@ export class Orchestrator {
             const activity = this.checksActivity.get(item.id);
             if (activity) activity.since = this.now();
           },
-          closeoutChecks: input.rulecheckOnly
-            ? "rulecheck"
-            : input.rulecheckScheduled
-              ? "policy"
-              : "full",
+          closeoutChecks: input.rulecheckOnly ? "rulecheck" : "policy",
           ...(input.rulesFirst ? { closeoutRulesFirst: true } : {}),
           ...(input.since
             ? {

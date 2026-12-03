@@ -679,27 +679,29 @@ test("a review command carries the brief and earlier findings", async () => {
   }
 }, 60_000);
 
-test("a checks run asks for rules first", async () => {
-  const f = await fixture();
-  try {
-    const running = f.services.backend.forItem(f.item.id)({
-      ...f.checks(new AbortController().signal),
-      closeoutRulesFirst: true,
-      closeoutChecks: "full",
-    });
-    await f.until(() => f.placed.length === 1);
-    const command = f.placed[0]!;
-    expect(command).toMatchObject({
-      type: "run",
-      closeoutRulesFirst: true,
-      closeoutChecks: "full",
-    });
-    await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
-    expect(await running).toMatchObject({ stopReason: "end_turn" });
-  } finally {
-    await f.close();
-  }
-}, 60_000);
+test.each(["full", "policy", "rulecheck"] as const)(
+  "a %s checks run keeps the expected runner wire format",
+  async (mode) => {
+    const f = await fixture();
+    try {
+      const running = f.services.backend.forItem(f.item.id)({
+        ...f.checks(new AbortController().signal),
+        closeoutRulesFirst: true,
+        closeoutChecks: mode,
+      });
+      await f.until(() => f.placed.length === 1);
+      const command = f.placed[0]!;
+      expect(command).toMatchObject({ type: "run", closeoutRulesFirst: true });
+      if (mode === "rulecheck") expect(command).toHaveProperty("closeoutChecks", mode);
+      else expect(command).not.toHaveProperty("closeoutChecks");
+      await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
+      expect(await running).toMatchObject({ stopReason: "end_turn" });
+    } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
 
 const READ_TOKEN = `ghs_${"r".repeat(36)}`;
 const READ_PROMPT = "`gh` is signed in with read-only access to this task's repositories.";
