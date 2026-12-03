@@ -1,5 +1,6 @@
 import {
   closeFallbackAttemptsSteps,
+  pendingRestartHandoffSteps,
   getCandidatePathsSteps,
   getTaskMergeSettingsSteps,
   getTaskLinearReadEntrySteps,
@@ -223,6 +224,7 @@ import {
   readQueueSettings,
   readAgentSettings,
   resolveAgentProfiles,
+  isImplementer,
   resolveBriefTemplate,
   suggestedFindingsMode,
   type AgentLabelProblem,
@@ -887,7 +889,11 @@ import {
   signedOutQuestion,
   unchangingErrorQuestion,
 } from "./unchanging-error";
-import { RECOVERY_BUDGET_REASON, recoveryBudgetQuestion } from "./recovery-budget";
+import {
+  RECOVERY_BUDGET_REASON,
+  RETRY_ANOTHER_AGENT,
+  recoveryBudgetQuestion,
+} from "./recovery-budget";
 import { GitHubInstallationCheck, type GitHubIntegration } from "./github-integration";
 import {
   interpretRepositoryAnswer,
@@ -3039,19 +3045,7 @@ export class Orchestrator {
         return;
       }
       const budget = recoveryBudgetIn(error);
-      if (
-        budget &&
-        (await this.askUnchangingError(
-          item,
-          recoveryBudgetQuestion(
-            item.linearIdentifier,
-            budget,
-            item.checkpoint?.wipCommit ?? null,
-            item.branchName || worktreeBranch(item),
-          ),
-          RECOVERY_BUDGET_REASON,
-        ))
-      ) {
+      if (budget && (await this.askUnchangingError(item, budget, RECOVERY_BUDGET_REASON))) {
         journalCaught(
           error,
           "orchestrator.executeRetried.recoveryBudget",
@@ -3461,11 +3455,16 @@ export class Orchestrator {
 
   private async askUnchangingError(
     item: WorkItemRecord,
-    body: string,
+    fault: string | NonNullable<ReturnType<typeof recoveryBudgetIn>>,
     reason = UNCHANGING_ERROR_REASON,
   ): Promise<boolean> {
     const now = this.now();
+    const profile =
+      typeof fault !== "string" && item.currentRunId
+        ? (await this.profileSnapshot(item.currentRunId)).implementer
+        : null;
     await this.settleItemAwake(item.id);
+    const { itemRunners } = this.options;
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
       const sessionId = current?.sessionKey;
@@ -3476,6 +3475,35 @@ export class Orchestrator {
         !["running", "verifying", "recovering"].includes(current.state)
       )
         return false;
+      let alternate: string | undefined;
+      if (profile && itemRunners) {
+        for (const agent of ["claude", "codex", "grok", "opencode"]) {
+          if (agent === profile.agent) continue;
+          const verdicts = yield* itemRunners(q, item.id, { agent }, now);
+          if (
+            verdicts?.runners.some(
+              (runner) =>
+                runner.rejection === null ||
+                runner.code === "no_free_capacity" ||
+                runner.code === "account_concurrency_limit" ||
+                runner.code === "quota_cooldown",
+            )
+          ) {
+            alternate = agent;
+            break;
+          }
+        }
+      }
+      const body =
+        typeof fault === "string"
+          ? fault
+          : recoveryBudgetQuestion(
+              current.linearIdentifier,
+              fault,
+              current.checkpoint?.wipCommit ?? null,
+              current.branchName || worktreeBranch(current),
+              alternate,
+            );
       if (current.currentRunId !== null) {
         const run = yield* getRunSteps(q, current.currentRunId);
         if (run && (run.status === "active" || run.status === "provisioning"))
@@ -3489,14 +3517,17 @@ export class Orchestrator {
         body,
         {
           reason,
-          options: [UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
+          options: alternate
+            ? [UNCHANGING_ERROR_RETRY, RETRY_ANOTHER_AGENT, UNCHANGING_ERROR_STOP]
+            : [UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
+          ...(alternate ? { context: alternate } : {}),
           now,
         },
       );
-      return true;
+      return body;
     });
     if (!asked) return false;
-    this.options.journal?.(`item ${item.linearIdentifier} asked: ${body}`);
+    this.options.journal?.(`item ${item.linearIdentifier} asked: ${asked}`);
     await this.flush();
     return true;
   }
@@ -4826,6 +4857,10 @@ export class Orchestrator {
         ci,
       );
     } catch (error) {
+      if (recoveryBudgetIn(error)) {
+        deferred = true;
+        throw error;
+      }
       if (starting && !toolCalled && (await this.startupFailure(item.id, error, workBefore)))
         this.preparationFailures.add(error as object);
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
@@ -9662,12 +9697,15 @@ export class Orchestrator {
     item: WorkItemRecord,
     config: ReturnType<typeof loadSettings>,
   ): Steps<AgentProfile | undefined> {
+    const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
+    if (recoveryAgent && isImplementer(recoveryAgent)) return { agent: recoveryAgent, model: null };
     const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
     const saved =
       current && (current.status === "active" || current.status === "ended")
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
-    if (saved?.sources?.implementer === "repository") return saved.profiles.implementer;
+    if (saved?.recoveryAgent || saved?.sources?.implementer === "repository")
+      return saved.profiles.implementer;
     const entry =
       item.state === "queued"
         ? this.repositoryAdmission(q, item)
@@ -9995,6 +10033,13 @@ export class Orchestrator {
     );
     // Only an unannounced switch carries over, while it still changes the agent. A changed
     // Implementer label that changes the agent is announced the same way.
+    const recoveryAgent = readString(payload, "recoveryAgent");
+    const switched = recoveryAgent !== null && isImplementer(recoveryAgent);
+    if (switched)
+      selection.profiles = {
+        ...selection.profiles,
+        implementer: { agent: recoveryAgent, model: null },
+      };
     const pending = previous?.settingsSwitch;
     const settingsSwitch =
       pending && pending.previousAgent !== selection.profiles.implementer.agent
@@ -10008,6 +10053,7 @@ export class Orchestrator {
     const now = this.now();
     const snapshot: ProfileSnapshot = {
       ...selection,
+      ...(switched ? { recoveryAgent } : {}),
       profileLabels,
       defaultRoles,
       settingsSwitch,
@@ -12944,7 +12990,7 @@ export class Orchestrator {
     const now = this.now();
     for (const run of await this.store.run((q) => listWaitingProfileRunsSteps(q, now))) {
       const saved = await this.readProfileSnapshot(run.id);
-      if (!saved) continue;
+      if (!saved || saved.recoveryAgent) continue;
       if (applies && !applies(saved)) continue;
       const selection = saved.repositoryConfig
         ? await this.selectRunProfiles(
@@ -14323,6 +14369,7 @@ function profileDescription(profile: AgentProfile): string {
 }
 
 type ProfileSnapshot = ProfileSelection & {
+  recoveryAgent?: string;
   sources?: Record<ProfileRole, "label" | "repository" | "workspace">;
   mainCommit?: string | null;
   profileThoughts?: string[];

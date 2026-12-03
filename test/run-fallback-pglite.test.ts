@@ -67,6 +67,7 @@ describePglite((open) => {
             runnerId: "box",
             excludedKey,
             now: 5,
+            failure: { where: "box / binding", reason: outcome, category: null },
           }),
         );
       expect(await record("failed", "box")).toBe(true);
@@ -97,6 +98,11 @@ describePglite((open) => {
       expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "policy"))).toEqual({
         excluded: ["box", "account", "other"],
         recoveries: 2,
+        stops: ["failed", "usage_limit", "handed_over"].map((reason) => ({
+          where: "box / binding",
+          reason,
+          category: null,
+        })),
       });
       expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "other"))).toEqual({
         excluded: [],

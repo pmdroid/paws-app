@@ -8,6 +8,7 @@ const MAX_FALLBACK_ATTEMPTS = 256;
 export type FallbackHistory = {
   excluded: string[];
   recoveries: number;
+  stops?: { where: string; reason: string; category: string | null }[];
 };
 
 type FallbackAttempt = {
@@ -17,6 +18,7 @@ type FallbackAttempt = {
   outcome: FallbackOutcome;
   runnerId: string;
   excludedKey: string;
+  failure?: { where: string; reason: string; category: string | null };
   now: number;
 };
 
@@ -83,6 +85,7 @@ export function* recordFallbackAttemptSteps(q: Q, input: FallbackAttempt): Steps
         excludedKey: input.excludedKey,
         accountId: account?.accountId ?? null,
         bindingId: account?.bindingId ?? null,
+        failure: input.failure ?? null,
         recordedAt: input.now,
       })
       .onConflictDoNothing()
@@ -102,6 +105,8 @@ export function* fallbackHistorySteps(
     q.orm
       .select({
         outcome: runFallbackAttempt.outcome,
+        runnerId: runFallbackAttempt.runnerId,
+        failure: runFallbackAttempt.failure,
         excludedKey: runFallbackAttempt.excludedKey,
         place: sql<string>`COALESCE(${runFallbackAttempt.accountId}, ${runFallbackAttempt.runnerId})`,
       })
@@ -121,6 +126,15 @@ export function* fallbackHistorySteps(
     if (row.excludedKey && !excluded.includes(row.excludedKey)) excluded.push(row.excludedKey);
   return {
     excluded,
+    ...(rows.length
+      ? {
+          stops: rows.map((row) => ({
+            where: row.failure?.where ?? row.runnerId,
+            reason: row.failure?.reason ?? row.outcome,
+            category: row.failure?.category ?? null,
+          })),
+        }
+      : {}),
     recoveries: rows.filter(
       (row, index) =>
         row.outcome !== "usage_limit" ||

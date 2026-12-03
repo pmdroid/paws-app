@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FallbackHistory, FallbackOutcome } from "../db";
 import { RecoveryBudgetExhausted, USAGE_LIMIT_RETRY_MS, type RecoveryStop } from "../core";
+import { redactAgentText } from "../runner-protocol";
 import { journal, journalCaught } from "../journal";
 import {
   DEFAULT_RUN_TIMEOUT_MS,
@@ -67,6 +68,7 @@ export type FailoverLedger = {
     outcome: FallbackOutcome;
     runnerId: string;
     excludedKey: string;
+    failure?: { where: string; reason: string; category: string | null };
   }): Promise<void>;
   finish(): Promise<void>;
 };
@@ -74,7 +76,7 @@ export type FailoverLedger = {
 export const MAX_RECOVERIES = 2;
 
 export function failureCategory(error: Error): string {
-  return `${error.name}: ${error.message.replace(/[\w-]*\d[\w-]*/g, "#")}`;
+  return `${error.name}: ${redactAgentText(error.message).replace(/[\w-]*\d[\w-]*/g, "#")}`;
 }
 
 export function failoverCallId(input: RunAgentOptions): string {
@@ -139,12 +141,23 @@ export async function runWithFailover(
     if (!ledger) return;
     const history = await ledger.load(configuredProfilesKey);
     excluded.push(...history.excluded);
+    if (stops.length === 0 && history.stops) {
+      stops.push(...history.stops.map(({ where, reason }) => ({ where, reason })));
+      const last = history.stops.at(-1);
+      if (last?.category) previous = { where: last.where, category: last.category };
+    }
     recoveries = Math.max(recoveries, history.recoveries);
-    if (recoveries > MAX_RECOVERIES)
+    const penultimate = history.stops?.at(-2);
+    const latest = history.stops?.at(-1);
+    const repeated =
+      !!latest?.category &&
+      penultimate?.category === latest.category &&
+      penultimate.where !== latest.where;
+    if (repeated || recoveries > MAX_RECOVERIES)
       throw new RecoveryBudgetExhausted(
-        recoveries,
+        Math.max(recoveries, stops.length),
         [...stops],
-        false,
+        repeated,
         new Error("The recovery budget was spent before Paws restarted"),
       );
   };
@@ -230,21 +243,25 @@ export async function runWithFailover(
           : error.restarted
             ? ""
             : (error.bindingId ?? error.runnerId);
+      const category =
+        usageLimit || error.handedOver ? null : failureCategory(error).slice(0, 1000);
+      const where = error.bindingId ? `${error.runnerId} / ${error.bindingId}` : error.runnerId;
+      const reason = redactAgentText(error.message).slice(0, 1000);
       await ledger?.record({
         policyKey: configuredProfilesKey,
         outcome: usageLimit ? "usage_limit" : error.handedOver ? "handed_over" : "failed",
         runnerId: error.runnerId,
         excludedKey,
+        failure: { where, reason, category },
       });
       await settle(error);
       input.signal?.throwIfAborted();
-      if (performance.now() >= deadline) throw error;
-      stops.push({ where: error.runnerId, reason: error.message });
-      const where = error.bindingId ?? error.runnerId;
-      const category = usageLimit || error.handedOver ? null : failureCategory(error);
+      stops.push({ where, reason });
       const repeated =
         category !== null && previous?.category === category && previous.where !== where;
       previous = category === null ? undefined : { category, where };
+      if (!usageLimit) spend(error, repeated);
+      if (performance.now() >= deadline) throw error;
       if (usageLimit) {
         limit = {
           runnerId: error.runnerId,
@@ -270,10 +287,8 @@ export async function runWithFailover(
           limit = undefined;
         }
       } else if (error.handedOver) {
-        spend(error);
         if (!excluded.includes(excludedKey)) excluded.push(excludedKey);
       } else {
-        spend(error, repeated);
         if (excludedKey && !excluded.includes(excludedKey)) excluded.push(excludedKey);
       }
       let approved = "";

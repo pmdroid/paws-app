@@ -631,6 +631,13 @@
       "when": 1796282204553,
       "tag": "0089_exe_dev_issue_vm_price",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1796289040530,
+      "tag": "0090_record_fallback_failure",
+      "breakpoints": true
     }
   ]
 }

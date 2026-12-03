@@ -565,6 +565,7 @@ export const runFallbackAttempt = pgTable(
     runnerId: text("runner_id").notNull(),
     generation: bigint({ mode: "number" }).notNull(),
     excludedKey: text("excluded_key").notNull(),
+    failure: jsonb("failure").$type<{ where: string; reason: string; category: string | null }>(),
     accountId: text("account_id"),
     bindingId: text("binding_id"),
     recordedAt: bigint("recorded_at", { mode: "number" }).notNull(),

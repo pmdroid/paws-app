@@ -13,7 +13,11 @@ import {
 import { answerSteps } from "../questions";
 import { askSteps } from "./operations";
 import { questionEffects } from "./question-effects";
-import { RECOVERY_BUDGET_REASON, recoveryBudgetQuestion } from "./recovery-budget";
+import {
+  RECOVERY_BUDGET_REASON,
+  RETRY_ANOTHER_AGENT,
+  recoveryBudgetQuestion,
+} from "./recovery-budget";
 import { tempStore } from "../../test/pglite";
 
 const open: (() => Promise<void>)[] = [];
@@ -37,13 +41,13 @@ test("the question names every attempt, where it ran, why it stopped and the WIP
     [
       "ENG-7 stopped after 3 attempts. That's as many as Paws tries on its own.",
       "1. agentbox: Interrupted\n2. goldbox: Lost the session\n3. spare-box: Crashed",
-      "The work is saved at WIP commit 0123456789ab on `paws/eng-7`.",
+      "The work is saved at WIP commit 0123456789abcdef on `paws/eng-7`.",
       "Choose Retry to try again with a fresh recovery budget, or Stop.",
     ].join("\n\n"),
   );
   const repeated = new RecoveryBudgetExhausted(2, spent.stops.slice(0, 2), true, new Error("x"));
   expect(recoveryBudgetQuestion("ENG-7", repeated, null, "paws/eng-7")).toContain(
-    "The same failure happened twice in a row on different runners, so Paws stopped early.",
+    "The same failure happened twice in a row on different runners or accounts, so Paws stopped early.",
   );
 });
 
@@ -69,7 +73,12 @@ async function answerSpentBudget(answer: string) {
       { itemId: item.id, runId: run.id, sessionId: "ses" },
       "runner-wait",
       recoveryBudgetQuestion("ACME-7", spent, null, "paws/acme-7"),
-      { options: ["Retry", "Stop"], reason: RECOVERY_BUDGET_REASON, now: clock.now() },
+      {
+        options: ["Retry", RETRY_ANOTHER_AGENT, "Stop"],
+        context: "codex",
+        reason: RECOVERY_BUDGET_REASON,
+        now: clock.now(),
+      },
     );
   });
   expect(
@@ -110,4 +119,12 @@ test("Stop after a spent recovery budget applies answer_stopped", async () => {
   expect(state).toBe("failed");
   expect(events).toContain("answer_stopped");
   expect(jobs.filter((job) => job.status === "pending")).toEqual([]);
+});
+
+test("Retry on another agent starts a fresh run with the selected agent", async () => {
+  const { state, jobs } = await answerSpentBudget(RETRY_ANOTHER_AGENT);
+  expect(state).toBe("queued");
+  expect(
+    jobs.find((job) => job.queue === JOB_KIND.resume && job.status === "pending")?.payload,
+  ).toMatchObject({ recoveryAgent: "codex", freshRun: true });
 });

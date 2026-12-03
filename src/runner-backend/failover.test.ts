@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import { quotaSignal, RecoveryBudgetExhausted, usageLimitCause } from "../core";
 import {
@@ -508,12 +508,36 @@ test("a failed named account binding is excluded on its own, not its whole runne
   expect(excluded).toEqual([[], ["binding-a"], ["binding-a", "runner-2"]]);
 });
 
+test("the final failure exhausts the recovery budget even after the deadline", async () => {
+  let now = 0;
+  let attempt = 0;
+  const clock = spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    await expect(
+      runWithFailover(
+        { ...input(), timeoutMs: 100 },
+        async () => {
+          throw new RetryableRunnerError("runner", `Failure ${++attempt}`);
+        },
+        async () => {
+          if (attempt === 3) now = 101;
+        },
+      ),
+    ).rejects.toMatchObject({ name: "RecoveryBudgetExhausted", attempts: 3 });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 function memoryLedger() {
   const rows: (Parameters<FailoverLedger["record"]>[0] & { closed: boolean })[] = [];
   const ledger: FailoverLedger = {
     async load(policyKey) {
       const mine = rows.filter((row) => row.policyKey === policyKey && !row.closed);
       return {
+        ...(mine.some((row) => row.failure)
+          ? { stops: mine.flatMap((row) => (row.failure ? [row.failure] : [])) }
+          : {}),
         excluded: [...new Set(mine.map((row) => row.excludedKey).filter(Boolean))],
         recoveries: mine.filter(
           (row, index) =>
@@ -616,6 +640,43 @@ describe("persisted fallback attempts", () => {
     expect(after).toEqual(["runner-2", "runner-3"]);
   });
 
+  test("the same failure on another runner after a restart includes both attempts", async () => {
+    const { ledger } = memoryLedger();
+    const first = new RetryableRunnerError("runner-1", "Worker 12 exited");
+    const second = new RetryableRunnerError("runner-2", "Worker 34 exited");
+    await expect(
+      runWithFailover(
+        input(),
+        async () => {
+          throw first;
+        },
+        async () => {
+          throw new Error("Paws stopped");
+        },
+        undefined,
+        ledger,
+      ),
+    ).rejects.toThrow("Paws stopped");
+    await expect(
+      runWithFailover(
+        input(),
+        async () => {
+          throw second;
+        },
+        async () => {},
+        undefined,
+        ledger,
+      ),
+    ).rejects.toMatchObject({
+      repeated: true,
+      attempts: 2,
+      stops: [
+        { where: "runner-1", reason: first.message },
+        { where: "runner-2", reason: second.message },
+      ],
+    });
+  });
+
   test("the old execution is recorded before it settles, so an unconfirmed teardown keeps the attempt", async () => {
     const { rows, ledger } = memoryLedger();
     const order: string[] = [];
@@ -644,6 +705,7 @@ describe("persisted fallback attempts", () => {
     expect(await ledger.load(rows[0]!.policyKey)).toEqual({
       excluded: ["runner-1"],
       recoveries: 1,
+      stops: [expect.objectContaining({ where: "runner-1", reason: "Interrupted" })],
     });
   });
 

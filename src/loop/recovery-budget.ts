@@ -1,5 +1,6 @@
 import type { RecoveryBudgetExhausted } from "../core";
 
+export const RETRY_ANOTHER_AGENT = "Retry on another agent";
 export const RECOVERY_BUDGET_REASON = "recovery_budget";
 
 export function recoveryBudgetQuestion(
@@ -7,21 +8,24 @@ export function recoveryBudgetQuestion(
   budget: RecoveryBudgetExhausted,
   wipCommit: string | null,
   branch: string,
+  anotherAgent?: string,
 ): string {
   const why = budget.repeated
-    ? "The same failure happened twice in a row on different runners, so Paws stopped early."
+    ? "The same failure happened twice in a row on different runners or accounts, so Paws stopped early."
     : "That's as many as Paws tries on its own.";
   const attempts = budget.stops.map(
     (stop, index) => `${index + 1}. ${stop.where}: ${stop.reason.trim()}`,
   );
   const saved = wipCommit
-    ? `The work is saved at WIP commit ${wipCommit.slice(0, 12)} on \`${branch}\`.`
+    ? `The work is saved at WIP commit ${wipCommit} on \`${branch}\`.`
     : `No WIP commit was saved yet; the branch is \`${branch}\`.`;
   return [
     `${identifier} stopped after ${budget.attempts} attempts. ${why}`,
     attempts.join("\n"),
     saved,
-    "Choose Retry to try again with a fresh recovery budget, or Stop.",
+    anotherAgent
+      ? `Choose Retry, Retry on another agent (${anotherAgent}), or Stop.`
+      : "Choose Retry to try again with a fresh recovery budget, or Stop.",
   ]
     .filter(Boolean)
     .join("\n\n");
