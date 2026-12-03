@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, lte, max, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, lte, max, ne, or, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { workspaceMemberUsableWhere } from "./workspace";
@@ -81,6 +81,33 @@ export function* cachedAgentModelsSteps(q: Q, owner: ProbeOwner) {
         and(eq(m.runnerId, owner.runnerId), eq(m.userId, owner.userId), eq(m.agent, owner.agent)),
       )
       .orderBy(desc(m.updatedAt)),
+  );
+}
+
+export function* newestAgentModelsSteps(q: Q, sources: readonly ProbeOwner[]) {
+  if (sources.length === 0) return [];
+  const { agentModelCatalog: m } = q.t;
+  return yield* q.all(
+    q.orm
+      .selectDistinctOn([m.agent, m.model], {
+        agent: sql<Agent>`${m.agent}`,
+        model: m.model,
+        resultJson: sql<string>`(case when ${m.model} = '' then ${m.resultJson} else jsonb_strip_nulls(jsonb_build_object('efforts', ${m.resultJson}->'efforts', 'effort', ${m.resultJson}->'effort', 'fast', ${m.resultJson}->'fast')) end)::text`,
+        updatedAt: m.updatedAt,
+      })
+      .from(m)
+      .where(
+        or(
+          ...sources.map((source) =>
+            and(
+              eq(m.runnerId, source.runnerId),
+              eq(m.userId, source.userId),
+              eq(m.agent, source.agent),
+            ),
+          ),
+        ),
+      )
+      .orderBy(m.agent, m.model, desc(m.updatedAt), m.runnerId),
   );
 }
 

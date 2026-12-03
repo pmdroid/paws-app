@@ -1,6 +1,7 @@
 import {
   agentModelSourcesSteps,
   cachedAgentModelsSteps,
+  newestAgentModelsSteps,
   latestModelCatalogRowSteps,
   finishAgentModelProbeSteps,
   insertAgentModelProbeSteps,
@@ -28,11 +29,14 @@ import {
 } from "../runner-placement";
 import type { AgentProfile } from "../config";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
+import type { z } from "zod";
 import { BUNDLED_MODELS, MODELS_DEV_URL, bundledList, mergeModelsDev } from "./defaults";
 
 type Agent = AgentModelSource["agent"];
 type Choice = { id: string; name: string };
 type Source = AgentModelSource;
+const ModelProbeSchema = RunnerHealthResultSchema.pick({ efforts: true, effort: true, fast: true });
+type ModelProbe = z.infer<typeof ModelProbeSchema>;
 export type AgentModelCatalog = {
   agent: Agent;
   /** Labelled for people: a 1M entry is named "<model> · 1M context" and flagged. */
@@ -285,13 +289,22 @@ export function createRunnerModels(options: {
       )
     )
       throw new Error("Workspace access is unavailable.");
-    const rows: Array<Source & { model: string; resultJson: string; updatedAt: number }> = [];
-    for (const source of yield* agentModelSourcesSteps(q, Number.MAX_SAFE_INTEGER, principal))
-      for (const row of yield* cachedAgentModelsSteps(q, source)) rows.push({ ...source, ...row });
-    rows.sort((a, b) => b.updatedAt - a.updatedAt);
+    const sources = yield* agentModelSourcesSteps(q, Number.MAX_SAFE_INTEGER, principal);
+    const newest = new Map(
+      (yield* newestAgentModelsSteps(q, sources)).map((row) => [`${row.agent}\n${row.model}`, row]),
+    );
+    const parsed = new Map<string, ModelProbe | null>();
+    const modelProbe = (agent: string, model: string) => {
+      const rowKey = `${agent}\n${model}`;
+      if (!parsed.has(rowKey)) {
+        const row = newest.get(rowKey);
+        parsed.set(rowKey, row ? ModelProbeSchema.parse(JSON.parse(row.resultJson)) : null);
+      }
+      return parsed.get(rowKey)!;
+    };
     const catalogs: AgentModelCatalog[] = [];
     for (const agent of ["claude", "codex", "grok", "opencode"] as const) {
-      const header = rows.find((row) => row.agent === agent && row.model === "");
+      const header = newest.get(`${agent}\n`);
       if (!header) {
         if (agent === "opencode") continue;
         const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
@@ -311,12 +324,8 @@ export function createRunnerModels(options: {
         continue;
       }
       const result = RunnerHealthResultSchema.parse(JSON.parse(header.resultJson));
-      const probed = (model: string) => {
-        const row = rows.find((entry) => entry.agent === agent && entry.model === model);
-        return row ? RunnerHealthResultSchema.parse(JSON.parse(row.resultJson)) : null;
-      };
       const current = (model: string) =>
-        probed(model) ?? (result.identity?.model === model ? result : null);
+        modelProbe(agent, model) ?? (result.identity?.model === model ? result : null);
       catalogs.push({
         agent,
         updatedAt: header.updatedAt,

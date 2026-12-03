@@ -106,7 +106,7 @@ test("scheduler ticks read one model catalog per owner without retaining it acro
         const start = performance.now();
         assert.equal((await jobs.tick())?.queue, "scheduler.tick");
         samples.push(performance.now() - start);
-        assert.equal(catalogReads, 3);
+        assert.equal(catalogReads, 1);
         clock.advance(30_000);
       }
       assert.equal((await listItemHolds(db)).length, 20);
