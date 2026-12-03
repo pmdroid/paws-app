@@ -276,8 +276,7 @@ export async function openRunnerCoordinator(options: {
     ...(options.observeRequest ? { observe: options.observeRequest } : {}),
     async authorize(peer) {
       try {
-        await control.authenticate(peer);
-        return true;
+        return await control.authenticate(peer);
       } catch (caughtError1) {
         journalCaught(caughtError1, "runner-coordinator.authorize.authenticate", null);
         if (runnerFailureStatus(caughtError1) === 503) throw caughtError1;
@@ -285,8 +284,7 @@ export async function openRunnerCoordinator(options: {
       }
     },
     revoked: (peer) => control.revoked(peer),
-    async fetch(request, peer) {
-      const runnerId = (await control.authenticate(peer)).id;
+    async fetch(request, peer, { id: runnerId }) {
       const renewal = await http.runner(request, peer);
       if (renewal) return withSigningKeys(renewal, signing.signingKeys);
       return (
