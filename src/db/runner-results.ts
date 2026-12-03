@@ -166,7 +166,15 @@ export function* insertRunnerQuestionAnswerSteps(q: Q, row: NewRunnerAnswer, pol
   }
   const digest = createHash("sha256").update(row.answer).digest("hex");
   yield* q.exec(
-    q.orm.insert(runnerPolicyAnswer).values({ digest, answer: row.answer }).onConflictDoNothing(),
+    q.orm
+      .insert(runnerPolicyAnswer)
+      .values({ digest, answer: row.answer })
+      // Lock an existing payload until its new reference is inserted, without rewriting it.
+      .onConflictDoUpdate({
+        target: runnerPolicyAnswer.digest,
+        set: { digest },
+        setWhere: sql`false`,
+      }),
   );
   yield* q.exec(
     q.orm.insert(runnerQuestionAnswer).values({ ...row, answer: null, policyAnswerDigest: digest }),
@@ -445,6 +453,43 @@ export function* pruneRunnerQuestionAnswersSteps(
           ),
         ),
     );
+  return deleted.length;
+}
+
+export function* pruneOrphanedRunnerPolicyAnswersSteps(q: Q, limit: number): Steps<number> {
+  const { runnerPolicyAnswer: policy, runnerQuestionAnswer: answer } = q.t;
+  const unreferenced = notExists(
+    q.orm
+      .select({ one: sql`1` })
+      .from(answer)
+      .where(eq(answer.policyAnswerDigest, policy.digest)),
+  );
+  const candidates = yield* q.all(
+    q.orm
+      .select({ digest: policy.digest })
+      .from(policy)
+      .where(unreferenced)
+      .orderBy(policy.digest)
+      .limit(limit)
+      .for("update", { skipLocked: true }),
+  );
+  if (candidates.length === 0) return 0;
+
+  // A writer may have committed between the first query's snapshot and the lock.
+  const deleted = yield* q.all(
+    q.orm
+      .delete(policy)
+      .where(
+        and(
+          inArray(
+            policy.digest,
+            candidates.map(({ digest }) => digest),
+          ),
+          unreferenced,
+        ),
+      )
+      .returning({ digest: policy.digest }),
+  );
   return deleted.length;
 }
 

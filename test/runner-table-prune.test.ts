@@ -28,6 +28,7 @@ const ago = (days: number) => NOW - days * DAY;
 
 const NOTHING = {
   runner_question_answer: 0,
+  runner_policy_answer: 0,
   runner_follow_up: 0,
   runner_result: 0,
   runner_health_result: 0,
@@ -290,6 +291,49 @@ describePglite((open) => {
         rows.find((row) => row.runId === "one" && row.sequence === 1)?.policyAnswerDigest,
       ).toBe(rows.find((row) => row.runId === "two")?.policyAnswerDigest);
       expect(rows.filter((row) => row.answer !== null).map((row) => row.sequence)).toEqual([3]);
+    } finally {
+      await close();
+    }
+  });
+
+  test("policy payloads are pruned after their last reference and can be stored again", async () => {
+    const { db, close } = await open();
+    try {
+      await withoutForeignKeys(db);
+      const { run } = fixtures(db);
+      await run("old-policy", 3);
+      await run("recent-policy", 0.5);
+      await transcript(db, "old-policy", 1);
+      await transcript(db, "recent-policy", 1);
+      const answer = '{"data":"shared policy"}';
+      const insert = (runId: string) =>
+        db.transaction((q) =>
+          insertRunnerQuestionAnswerSteps(
+            q,
+            { runId, generation: 1, sequence: 1, answer, createdAt: 0 },
+            true,
+          ),
+        );
+      const read = (runId: string) =>
+        db.run((q) => storedRunnerAnswerSteps(q, { runId, generation: 1 }, 1));
+      await insert("old-policy");
+      await insert("recent-policy");
+
+      expect(await pruneRunnerTables({ store: db, now: NOW })).toEqual({
+        ...NOTHING,
+        runner_question_answer: 1,
+      });
+      expect(await read("old-policy")).toBeNull();
+      expect(await read("recent-policy")).toBe(answer);
+      expect(await pruneRunnerTables({ store: db, now: NOW + DAY })).toEqual({
+        ...NOTHING,
+        runner_question_answer: 1,
+        runner_policy_answer: 1,
+      });
+      expect(await db.run((q) => q.all(q.orm.select().from(q.t.runnerPolicyAnswer)))).toEqual([]);
+
+      await insert("new-policy");
+      expect(await read("new-policy")).toBe(answer);
     } finally {
       await close();
     }
