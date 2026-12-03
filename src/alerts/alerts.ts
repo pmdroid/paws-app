@@ -1,5 +1,8 @@
 import {
   activeRunnerFilesystemsSteps,
+  agentQuotaStopsSteps,
+  issueVmSetupFactsSteps,
+  listAgentAccountsSteps,
   alertFactsSteps,
   closeoutAlertFactsSteps,
   reviewerFailuresSteps,
@@ -355,7 +358,11 @@ export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): 
   });
 }
 
-type AgentRoles = { reviewer: { agent: string }; reviewerFallback?: unknown };
+type AgentRoles = {
+  implementer?: { agent: string };
+  reviewer: { agent: string };
+  reviewerFallback?: unknown;
+};
 
 export function agentQuotaExhausted(
   facts: QuotaExhaustionFacts,
@@ -717,6 +724,85 @@ function questionAlerts(
   return alerts;
 }
 
+async function setupAndQuotaAlerts(
+  db: Db,
+  now: number,
+  quota: QuotaExhaustionFacts["accounts"],
+  implementer?: string,
+  workspaceId?: string,
+) {
+  const hourAgo = now - 60 * MINUTE_MS;
+  const stalled = now - 10 * MINUTE_MS;
+  const facts = await db.run(function* (q) {
+    const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
+    if (id === null) return null;
+    const vms = yield* issueVmSetupFactsSteps(q, id, hourAgo, stalled);
+    const stops = yield* agentQuotaStopsSteps(q, id, now - 15 * MINUTE_MS, now);
+    const accounts = implementer
+      ? (yield* listAgentAccountsSteps(q, id)).filter(
+          (account) =>
+            account.agent === implementer && account.enabled && account.removedAt === null,
+        )
+      : [];
+    return { vms, stops, accounts };
+  });
+  if (!facts) return [];
+  const alerts: Alert[] = [];
+  for (const [provider, vms] of Map.groupBy(facts.vms, (vm) => vm.provider)) {
+    const failed = vms.filter(
+      (vm) => vm.state === "failed" && vm.stateAt >= hourAgo && vm.setupAt === null,
+    );
+    const succeeded = vms.some(
+      (vm) =>
+        (vm.setupAt ??
+          (vm.state === "awake" && vm.createdAt >= hourAgo ? vm.stateAt : -Infinity)) >= hourAgo,
+    );
+    const critical = failed.length >= 2 && !succeeded;
+    const affected = critical
+      ? failed
+      : vms.filter((vm) => vm.state === "creating" && vm.createdAt < stalled);
+    if (!affected.length) continue;
+    const error = vms.find((vm) => vm.failure)?.failure;
+    alerts.push({
+      id: `issue_vm_setup_failing:${provider}`,
+      severity: critical ? "critical" : "warning",
+      title: `${provider} issue VM setup ${critical ? "failures" : "over 10 minutes"}`,
+      detail: `${provider} VMs ${affected.map((vm) => vm.id).join(", ")}.${error ? ` Last setup error: ${error}` : ""}`,
+      since: Math.min(...affected.map((vm) => (critical ? vm.stateAt : vm.createdAt))),
+      count: affected.length,
+    });
+  }
+  const paused = quota.filter(
+    ({ accountId, resetsAt }) =>
+      (resetsAt === null || resetsAt > now) && facts.accounts.some(({ id }) => id === accountId),
+  );
+  const blocked =
+    paused.length > 0 && paused.length === facts.accounts.length ? paused[0]!.agent : null;
+  const groups = Map.groupBy(facts.stops, (stop) => stop.agent);
+  if (blocked && !groups.has(blocked)) groups.set(blocked, []);
+  for (const [agent, stops] of groups) {
+    if (!agent || (agent !== blocked && stops.length < 2)) continue;
+    const critical = agent === blocked;
+    const accounts = (critical ? paused : stops).map(
+      ({ label, resetsAt }) =>
+        `${label ?? "Unknown account"}${resetsAt === null ? "" : ` resets ${utcWhen(resetsAt)}`}`,
+    );
+    alerts.push({
+      id: `agent_quota_stops:${agent}`,
+      severity: critical ? "critical" : "warning",
+      title: critical
+        ? `All ${agent} implementer accounts are paused by quota`
+        : `${agent} stopped repeatedly at its usage limit`,
+      detail: [...new Set(accounts)].join(", "),
+      since: critical
+        ? Math.min(...paused.map((account) => account.since))
+        : (stops.at(-1)!.at ?? now),
+      count: stops.length,
+    });
+  }
+  return alerts;
+}
+
 export async function readAlerts(
   db: Db,
   now = Date.now(),
@@ -784,10 +870,18 @@ export async function readAlerts(
     }),
   );
   const running = await db.run((q) => runningAlertFactsSteps(q, now));
+  const setup = await setupAndQuotaAlerts(
+    db,
+    now,
+    quota.accounts,
+    agents?.implementer?.agent,
+    workspaceId,
+  );
   const questions = await db.run((q) =>
     questionAlertFactsSteps(q, now - QUESTION_BURST_WINDOW_MS, now, QUESTION_INFRA_REASONS),
   );
   return [
+    ...setup,
     ...questionAlerts(questions),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),

@@ -2813,6 +2813,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         await exportAlerts(store, telemetry, Date.now(), muted, {
           settings: { ...slack, ...(workspaceId === undefined ? {} : { workspaceId }) },
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+          agents: resolveAgentProfiles(loadSettings(paths.home)),
         });
       });
       await enqueueJobOnce(store, {

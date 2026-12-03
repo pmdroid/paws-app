@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   exists,
+  getTableColumns,
   gt,
   gte,
   inArray,
@@ -33,6 +34,57 @@ import { runnerLeaseCutoff } from "./runner-lease";
 import type { FixTriggers } from "./fix-records";
 import type { StartupFailure } from "./startup-pause";
 import type { QueueWaitingFor } from "./runner-verdicts";
+
+export function* issueVmSetupFactsSteps(q: Q, workspaceId: string, since: number, stalled: number) {
+  const { issueVm: vm, issueVmAwake: awake } = q.t;
+  const firstAwake = q.orm
+    .select({ at: min(awake.startedAt) })
+    .from(awake)
+    .where(eq(awake.issueVmId, vm.id));
+  const setupAt = sql<number | null>`(${firstAwake})`.mapWith(Number);
+  return yield* q.all(
+    q.orm
+      .select({ ...getTableColumns(vm), setupAt })
+      .from(vm)
+      .where(
+        and(
+          eq(vm.workspaceId, workspaceId),
+          or(
+            and(eq(vm.state, "creating"), lt(vm.createdAt, stalled)),
+            and(inArray(vm.state, ["failed", "awake"]), gte(vm.stateAt, since)),
+            gte(setupAt, since),
+          ),
+        ),
+      )
+      .orderBy(desc(vm.stateAt), asc(vm.id)),
+  );
+}
+
+export function* agentQuotaStopsSteps(q: Q, workspaceId: string, from: number, now: number) {
+  const { runnerExecutionUsage: turn, runner, runnerCommandAccount, agentAccount } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        agent: turn.agent,
+        at: turn.endedAt,
+        label: agentAccount.label,
+        resetsAt: turn.resetsAt,
+      })
+      .from(turn)
+      .innerJoin(runner, eq(turn.runnerId, runner.id))
+      .leftJoin(runnerCommandAccount, eq(turn.commandId, runnerCommandAccount.commandId))
+      .leftJoin(agentAccount, eq(runnerCommandAccount.accountId, agentAccount.id))
+      .where(
+        and(
+          eq(runner.workspaceId, workspaceId),
+          eq(turn.outcome, "quota_exhausted"),
+          gte(turn.endedAt, from),
+          lte(turn.endedAt, now),
+        ),
+      )
+      .orderBy(desc(turn.endedAt)),
+  );
+}
 
 export function* questionAlertFactsSteps(q: Q, from: number, now: number, infra: string[]) {
   const { question, workItem } = q.t;

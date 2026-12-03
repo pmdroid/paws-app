@@ -27,6 +27,28 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     { repository: "paws/app", vcpus: 64, memoryGb: 128, diskGb: 256, largest: "size-32", since },
     { repository: "paws/tool", vcpus: 96, memoryGb: 192, diskGb: null, largest: "size-32", since },
   ].slice(0, count);
+  const critical = count !== 1;
+  const setup = {
+    vms: Array.from({ length: critical ? 2 : 1 }, (_, index) => ({
+      id: `vm-${index}`,
+      provider: "boat",
+      state: critical ? "failed" : "creating",
+      stateAt: recent,
+      createdAt: now - 11 * minute,
+      setupAt: null,
+      failure: "Install failed",
+    })),
+    stops:
+      count === 2
+        ? []
+        : Array.from({ length: 2 }, () => ({
+            agent: "codex",
+            at: recent,
+            label: "Team",
+            resetsAt: now + minute,
+          })),
+    accounts: count === 2 ? [{ id: "ac" }] : [],
+  };
   const facts = [
     [{ minute: recent, labels: { route: "/v1/heartbeat", status_class: "4xx" }, count: 30 }],
     [
@@ -45,7 +67,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     { depth: 1, oldestAt: since },
     [{ blocker: "A", blocked: "B", state: "cancelled", endedAt: since, heldSince: since }],
     {
-      accounts: [{ agent: "codex", accountId: "ac", resetsAt: null, since }],
+      accounts: [{ agent: "codex", accountId: "ac", label: "Team", resetsAt: now + minute, since }],
       paused: [],
       queued: [],
     },
@@ -86,6 +108,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       { name: "job.wait", labels: { queue: "run.resume" }, minute: recent, max: 400_000 },
     ],
     [{ identifier: "PAS-1", since, lease: null }],
+    setup,
     [
       ...["PAS-8", "PAS-9", "PAS-10"].map((identifier) => ({
         identifier,
@@ -108,7 +131,19 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     latestRelease: async () => ({ version: "2.0.0", publishedAt: old }),
   };
   const deployLag = createDeployLagCheck(db, source, () => now);
-  const alerts = await readAlerts(db, now, deployLag);
+  const alerts = await readAlerts(db, now, deployLag, {
+    implementer: { agent: "codex" },
+    reviewer: { agent: "claude" },
+  });
+  expect(alerts.find(({ id }) => id === "issue_vm_setup_failing:boat")).toMatchObject({
+    severity: critical ? "critical" : "warning",
+    count: critical ? 2 : 1,
+    detail: expect.stringContaining("vm-0"),
+  });
+  expect(alerts.find(({ id }) => id === "agent_quota_stops:codex")).toMatchObject({
+    severity: count === 2 ? "critical" : "warning",
+    detail: expect.stringContaining("Team resets"),
+  });
   expect(facts).toEqual([]);
   expect(alerts.filter(({ id }) => alertKind(id) === "issue_vm_oversize")).toEqual(
     (
