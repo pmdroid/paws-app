@@ -14,11 +14,13 @@ export function createExeDevIssueVms({
   exeDev,
   bootstrap,
   size,
+  remember,
   clock = { now: Date.now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
 }: {
   exeDev: ExeDev;
   bootstrap: ExeDevBootstrap;
   size: () => ExeDevVmSize;
+  remember: (name: string, id: string) => void | Promise<void>;
   clock?: BootstrapClock;
 }): ProviderIssueVms {
   async function exec(name: string, command: string, timeoutMs: number, action: string) {
@@ -31,12 +33,13 @@ export function createExeDevIssueVms({
     async create(input) {
       const configured = size();
       const diskGb = Math.max(configured.diskGb ?? 0, input.size.diskGb ?? 0);
-      await exeDev.createVm(input.name, {
+      const created = await exeDev.createVm(input.name, {
         ...configured,
         cpu: Math.max(configured.cpu ?? 0, input.size.cpu ?? 0),
         memoryGb: Math.max(configured.memoryGb ?? 0, input.size.memoryGb ?? 0),
         ...(diskGb > 0 ? { diskGb } : {}),
       });
+      await remember(input.name, created.id);
       if (input.packages?.length)
         await exec(input.name, issueVmAptCommand(input.packages), 300_000, "installing packages");
       const deadline = clock.now() + 900_000;

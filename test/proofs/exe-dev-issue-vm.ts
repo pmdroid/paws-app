@@ -1,7 +1,12 @@
 import { eq } from "drizzle-orm";
 import { boatTokenPath, exeDevTokenPath } from "../../src/config";
 import { writeSecretFile } from "../../src/credentials";
-import { latestItemIssueVmSteps, saveIssueVmSpendSettingsSteps, type Q } from "../../src/db";
+import {
+  issueVmProviderIdSteps,
+  latestItemIssueVmSteps,
+  saveIssueVmSpendSettingsSteps,
+  type Q,
+} from "../../src/db";
 import {
   createIssueVmDrivers,
   createIssueVmSweep,
@@ -110,6 +115,10 @@ export default {
         (await vm())?.state === "awake" &&
         created?.command === `new --name=${name} --cpu=4 --disk=256GB --memory=16GB --pool=schnell`,
       { created, vm: await vm() },
+    );
+    proof.expect(
+      "the created VM's exe.dev id is stored for presence checks",
+      (await db.run((q) => issueVmProviderIdSteps(q, row.id))) === name,
     );
     for (const [itemState, vmState, operation] of [
       ["awaiting_input", "asleep", "pauseVm"],

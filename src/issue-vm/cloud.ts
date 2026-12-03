@@ -28,7 +28,7 @@ import { createStartQueue } from "./start-queue";
 
 const ENROLLMENT_MS = 10 * 60_000;
 const STARTS_PER_MINUTE = 10;
-const NAME = /^paws-([0-9a-z]{26})$/;
+const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 
 export type CloudIssueVmDriverOptions = {
   store: Db;
