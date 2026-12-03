@@ -557,6 +557,7 @@ import {
   type PullCi,
   githubCaller,
 } from "../github";
+import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
 import {
   asksForFreshStart,
   blockingIssuesSteps,
@@ -2313,6 +2314,10 @@ export class Orchestrator {
         !this.reverifyEligible(item) ||
         !(await context.isCurrent()) ||
         !(await this.reverifyJobCurrent(job, item))
+      )
+        return;
+      if (
+        await this.store.transaction((q) => checkHoldParkedSteps(q, item, job.payload, this.now()))
       )
         return;
       const kept = await this.supersededReverify(job, item);
@@ -5055,6 +5060,7 @@ export class Orchestrator {
       if ((await this.closeoutStopped(item.id)) !== null) return;
       const after = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (after === null) return;
+      if (await this.holdForCheck(after, verdict.result)) return;
       if (verdict.decision === "accepted" && !verdict.exhausted) {
         const acceptedRef = (await this.itemHead(item)).ref;
         const acceptedHead = this.storedCandidates()
@@ -5127,6 +5133,25 @@ export class Orchestrator {
       await this.askCloseoutHelp(after, verdict.result, verdict.summary);
       return;
     }
+  }
+
+  private async holdForCheck(
+    item: WorkItemRecord,
+    result: GateResult | undefined,
+  ): Promise<boolean> {
+    const repository = await this.repositoryForItem(item);
+    if (!repository) return false;
+    const line = await this.store.transaction((q) =>
+      holdForCheckSteps(q, item, {
+        result,
+        repository: `${repository.owner}/${repository.repo}`,
+        now: this.now(),
+      }),
+    );
+    if (line === null) return false;
+    this.options.journal?.(`item ${item.linearIdentifier} waits in verifying: ${line}`);
+    await this.flush();
+    return true;
   }
 
   private async askEmptyAtBase(item: WorkItemRecord, base: string, head: string): Promise<boolean> {

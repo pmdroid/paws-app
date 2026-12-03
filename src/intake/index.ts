@@ -50,3 +50,10 @@ export {
   startupProbeLive,
   startupProbeStartedSteps,
 } from "./startup-pause";
+export {
+  CHECK_HOLD_RECHECK_MS,
+  checkHoldProbeSteps,
+  closeoutChecksSteps,
+  liftCheckHoldsSteps,
+} from "./check-hold";
+export type { CheckOutcome } from "./check-hold";
