@@ -10,7 +10,7 @@ import { eq } from "drizzle-orm";
 import { worktreePath } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
 import * as closeoutCommands from "../src/closeout-spec/run/exec";
-import { RunnerCapacityWait, systemClock } from "../src/core";
+import { FakeClock, JOB_KIND, RunnerCapacityWait, systemClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -303,6 +303,7 @@ type Selection =
   | "transient";
 
 async function pushedCandidate(mode: Selection): Promise<void> {
+  const clock = mode === "transient" ? new FakeClock(Date.now()) : systemClock;
   const refused = mode === "refused";
   const unwritable = mode === "unwritable";
   const files = {
@@ -337,8 +338,8 @@ async function pushedCandidate(mode: Selection): Promise<void> {
     },
   ]);
   const { db, close } = await tempStore();
-  const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
-  const outbox = new OutboxDispatcher(db, systemClock);
+  const jobs = new JobLoop(db, clock, { backoffBaseMs: 10 });
+  const outbox = new OutboxDispatcher(db, clock);
   const ran: string[] = [];
   const slotFree: boolean[] = [];
   const realCommands = closeoutCommands.createCommandRunner;
@@ -364,6 +365,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
   const ciRuns = createFakeCiRuns(runs);
   let resets = 0;
   const orchestrator = attachOrchestrator({
+    clock,
     store: db,
     admission: workspaceAdmission(db),
     jobs,
@@ -419,7 +421,11 @@ async function pushedCandidate(mode: Selection): Promise<void> {
     }),
     launch(input) {
       if (input.purpose === "review")
-        marks.push(listJobs(db).then((all) => all.map((job) => job.payload)));
+        marks.push(
+          listJobs(db).then((all) =>
+            all.filter((job) => job.status === "running").map((job) => job.payload),
+          ),
+        );
       const steps =
         input.purpose === "implement"
           ? [
@@ -457,6 +463,17 @@ async function pushedCandidate(mode: Selection): Promise<void> {
     await waitFor(
       async () => {
         if ((await tickWithRestartsPg(jobs, orchestrator, db)) === null) await outbox.tick();
+        if (clock instanceof FakeClock) {
+          const held = (await listJobs(db)).find(
+            (job) => job.queue === JOB_KIND.reverify && job.status === "pending",
+          );
+          if (held) {
+            expect(held.runAt - clock.now()).toBe(300_000);
+            expect(await stateOfPg(db, "ENG-8")).toBe("verifying");
+            expect(tracker.questions).toHaveLength(0);
+            clock.advance(300_000);
+          }
+        }
         return ["failed", "merged", "awaiting_input"].includes(
           (await stateOfPg(db, "ENG-8")) ?? "",
         );
@@ -471,7 +488,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
     );
     expect(slotFree, detail).toEqual(mode === "late" ? [false, true, false] : slotFree);
     const waits = journal.filter((line) => line.includes("waits for CI to run test"));
-    expect(waits, detail).toHaveLength(pushed ? 1 : 0);
+    expect(waits, detail).toHaveLength(mode === "transient" ? 2 : pushed ? 1 : 0);
     if (mode === "parked")
       expect(
         ran.filter((entry) => entry.startsWith("test@")),

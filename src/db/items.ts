@@ -1434,6 +1434,7 @@ type DeferInput = {
   message: string | null;
   now: number;
   lastError?: string;
+  retryCandidateCi?: boolean;
   capacityWait?: RunnerCapacityWaitState;
   usageLimitAgent?: string;
   closeoutFault?: CloseoutFaults & { jobId: number; reviewer?: string };
@@ -1490,6 +1491,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
               retry: input.retry,
               recheckHead: true,
               failClosed: true,
+              ...(input.retryCandidateCi ? { retryCandidateCi: true } : {}),
               ...waits,
               ...lastError,
             },

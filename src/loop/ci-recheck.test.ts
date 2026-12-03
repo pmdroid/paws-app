@@ -21,7 +21,6 @@ import {
   testFromCandidateCi,
   type CiMapping,
 } from "./ci-recheck";
-import { isGitHubWorkspaceFault } from "./github-workspace-fault";
 
 const HEAD = "a".repeat(40);
 const RUNS = "https://github.com/pmdroid/paws-app/actions/runs";
@@ -373,27 +372,10 @@ test("a transient read error waits for CI, and a deferring runner asks instead o
   sleeps.length = 0;
   expect(await wait(true)).toEqual(unreported);
   expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
-});
-
-test.each([
-  new GitHubTokenError("Installation missing", { status: 404, body: null }),
-  new GitHubTokenError("App credentials refused", { status: 401, body: null }),
-  Object.assign(new Error("Connection reset"), { code: "ECONNRESET" }),
-])("candidate CI hands %s to Closeout as a retryable workspace fault", async (cause) => {
-  const failure = await testFromCandidateCi({
-    id: "test",
-    head: HEAD,
-    read: async () => {
-      throw cause;
-    },
-    runUrl: (id) => `${RUNS}/${id}`,
-    sleep: async () => {
-      throw new Error("Candidate CI should leave the retry to the job");
-    },
-    now: () => 0,
-  }).catch((error: unknown) => error);
-
-  expect(failure).toMatchObject({ cause });
-  expect(isTransient(failure)).toBe(true);
-  expect(isGitHubWorkspaceFault(failure)).toBe(true);
+  for (const status of [401, 404]) {
+    const cause = new GitHubTokenError("Installation unavailable", { status, body: null });
+    const failure = await wait(true, cause).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ cause });
+    expect(isTransient(failure)).toBe(true);
+  }
 });

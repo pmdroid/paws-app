@@ -3003,6 +3003,7 @@ export class Orchestrator {
           await this.settleItemAwake(item.id);
           await deferWorkItem(this.store, item, {
             retry: 0,
+            retryCandidateCi: true,
             delayMs: GITHUB_WORKSPACE_RETRY_MS,
             handoff: null,
             message: null,
@@ -7233,7 +7234,11 @@ export class Orchestrator {
       decide,
       reverifyJobId: jobId,
       onOwned,
-      pushCi: !decide && (retry || Boolean(this.options.remoteExecution)),
+      pushCi:
+        !decide &&
+        (retry ||
+          readBoolean(payload, "retryCandidateCi") ||
+          Boolean(this.options.remoteExecution)),
     });
   }
 
