@@ -880,6 +880,7 @@ export async function probeRunnerBackend(
     await clearHostStatus(runnerId);
     observe("a refused, failed or missing stop checkpoint prevents interruption retry", true, {});
     if (interruptionOnly) {
+      await git(["-C", source, "reset", "--hard", base]);
       const stalled = await item();
       const outcome = assert.rejects(backend.forItem(stalled.id)(input(stalled)), /worker stalled/);
       const command = await next();
@@ -888,13 +889,19 @@ export async function probeRunnerBackend(
       await results.submit({
         ...assignment,
         token: stalledGrant.token,
-        result: { ...result(command), stopReason: "error", failureReason: "worker_stalled" },
+        result: {
+          ...result(command),
+          candidateSha: head,
+          stopReason: "error",
+          failureReason: "worker_stalled",
+        },
       });
       await outcome;
       await assert.rejects(work.currentAsync(assignment.runId, assignment.generation), /fenced/);
+      const recovered = await getWorkItem(db, stalled.id);
       observe(
-        "stalled worker releases its lease and enters recovery",
-        (await getWorkItem(db, stalled.id))?.state === "recovering",
+        "stalled worker releases its lease and recovers from its WIP commit",
+        recovered?.state === "recovering" && recovered.checkpoint?.wipCommit === head,
         {},
       );
       return;

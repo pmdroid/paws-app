@@ -2578,7 +2578,7 @@ export async function executeRunnerCommand(
     }
     let handoverReady = false;
     let handoverFailure: RunnerHandoverFailure | null = null;
-    if (interrupted && (!run.cancelled || !run.agentExited || options.signal?.aborted))
+    if (interrupted && (!run.agentExited || options.signal?.aborted))
       console.warn(JSON.stringify({ event: "handover_skipped", executionId: job.executionId }));
     else if (interrupted) {
       emit({ type: "handover_interrupted" });

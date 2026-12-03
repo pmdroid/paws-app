@@ -63,6 +63,7 @@ import {
   PAWS_ALIVE_LEASE_SKEW_MS,
   RUNNER_AUTHORITY_STOP_MS,
   RUNNER_LEASE_GRACE_MS,
+  RUNNER_HANDOVER_LIMIT_MS,
   GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
   RunnerResultSchema,
@@ -183,6 +184,7 @@ type Active = {
   delivering?: Promise<void>;
   deliveryRetry?: { tries: number; at: number };
   lastEventAt?: number;
+  preserveUntil?: number;
   agentExit?: { marker: string; at: number };
   stopped?: Promise<void>;
   dispatching?: Promise<void>;
@@ -625,7 +627,7 @@ export async function openRunnerRuntime(options: {
       return await remote(() => request(renewed));
     }
   }
-  function workerFile(id: string, name: "result.json" | "agent-state.txt") {
+  function workerFile(id: string, name: "result.json" | "agent-state.txt" | "events.jsonl") {
     try {
       return readRunnerResultFile(options.results, id, name);
     } catch (error) {
@@ -863,6 +865,17 @@ export async function openRunnerRuntime(options: {
       ? (options.daemon.filesystems?.() ?? []).flatMap((fs) => filesystemAlmostFull(fs) ?? [])
       : [];
     const stopped = full.length ? `${reason} (${full.join(", ")})` : reason;
+    let candidateSha: string | undefined;
+    if (failureReason === "worker_stalled" && command.type === "run") {
+      const raw = workerFile(execution.id, "events.jsonl");
+      if (raw) await journal.ingest(execution.id, raw);
+      const event = journal
+        .pending(execution.id)
+        .findLast(
+          ({ event }) => event.type === "checkpoint" && event.sha && event.dropped === undefined,
+        )?.event;
+      if (event?.type === "checkpoint") candidateSha = event.sha;
+    }
     journal.saveResult(
       execution.id,
       RunnerResultSchema.parse({
@@ -879,6 +892,7 @@ export async function openRunnerRuntime(options: {
             0,
             16_384,
           ),
+        ...(candidateSha ? { candidateSha } : {}),
         ...(pushFailure ? { pushFailure } : {}),
         ...(failureReason ? { failureReason } : {}),
       }),
@@ -1017,13 +1031,32 @@ export async function openRunnerRuntime(options: {
       }
     };
     try {
+      const result = pending.result;
       if (pending.failure) await prepareFailure(execution, token, request);
+      if (pending.failure && command.type === "run" && result.candidateSha) {
+        const sha = result.candidateSha;
+        const { branch, token: writeToken } = await request((sent) =>
+          options.daemon.repositoryCredential(command.runId, command.generation, "write", sent),
+        );
+        if (!branch) throw new Error("Runner publication branch is missing");
+        await repositories.publish(
+          command,
+          {
+            bundle: readRunnerResultFile(options.results, execution.id, `checkpoint-${sha}.bundle`),
+            sha,
+            branch,
+          },
+          closing.signal,
+          undefined,
+          writeToken,
+        );
+      }
       posting = true;
       await request((sent) =>
         options.daemon.postResult(
           command.runId,
           command.generation,
-          command.account ? { ...pending.result, account: command.account } : pending.result,
+          command.account ? { ...result, account: command.account } : result,
           sent,
         ),
       );
@@ -2019,7 +2052,13 @@ export async function openRunnerRuntime(options: {
     await deliver(entry);
     const publication =
       journal.publication(entry.execution.id) ??
-      (await journal.beginPublication(entry.execution.id, workerOutcome(entry.execution)));
+      (await journal.beginPublication(entry.execution.id, {
+        ...workerOutcome(entry.execution),
+        ...(entry.preserveUntil !== undefined && {
+          failureReason: "worker_stalled",
+          stopReason: "error",
+        }),
+      }));
     entry.execution.phase = "publishing";
     const result: RunnerResult = { ...publication.result };
     try {
@@ -2340,15 +2379,29 @@ export async function openRunnerRuntime(options: {
     const marker = workerFile(entry.execution.id, "agent-state.txt")?.toString();
     if (!marker?.startsWith("exited:")) {
       entry.agentExit = undefined;
+      entry.preserveUntil = undefined;
       return;
     }
     const at = monotonic();
     if (entry.agentExit?.marker !== marker) entry.agentExit = { marker, at };
     if (
-      at - Math.max(entry.agentExit.at, entry.lastEventAt ?? 0) >= WORKER_STALL_MS &&
-      !workerFile(entry.execution.id, "result.json")
+      at <
+        (entry.preserveUntil ??
+          Math.max(entry.agentExit.at, entry.lastEventAt ?? 0) + WORKER_STALL_MS) ||
+      workerFile(entry.execution.id, "result.json")
     )
-      throw new WorkerStalled("the agent exited and its worker sent no events for ten minutes");
+      return;
+    if (
+      entry.preserveUntil === undefined &&
+      entry.execution.command.type === "run" &&
+      broker.alive?.(entry.execution.id) !== false
+    ) {
+      entry.preserveUntil = at + RUNNER_HANDOVER_LIMIT_MS + 180_000;
+      entry.handover ??= { sent: 0 };
+      entry.handover.pending ??= now() + RUNNER_HANDOVER_LIMIT_MS;
+      return;
+    }
+    throw new WorkerStalled("the agent exited and its worker sent no events for ten minutes");
   }
   async function advance(entry: Active) {
     try {
