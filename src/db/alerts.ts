@@ -34,6 +34,30 @@ import type { FixTriggers } from "./fix-records";
 import type { StartupFailure } from "./startup-pause";
 import type { QueueWaitingFor } from "./runner-verdicts";
 
+export function* questionAlertFactsSteps(q: Q, from: number, now: number, infra: string[]) {
+  const { question, workItem } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        identifier: workItem.linearIdentifier,
+        reason: question.reason,
+        body: question.body,
+        createdAt: question.createdAt,
+      })
+      .from(question)
+      .innerJoin(workItem, eq(workItem.id, question.itemId))
+      .where(
+        and(
+          eq(question.status, "open"),
+          isNull(question.cancelledAt),
+          lte(question.createdAt, now),
+          or(gte(question.createdAt, from), inArray(question.reason, infra)),
+        ),
+      )
+      .orderBy(asc(question.createdAt), asc(question.id)),
+  );
+}
+
 export function* closeoutAlertFactsSteps(q: Q, from: number, now: number) {
   const { closeoutCheckHold: hold, fixRecord: fix, runnerExecutionUsage: turn, agentUsage } = q.t;
   const next = alias(fix, "next_fix");

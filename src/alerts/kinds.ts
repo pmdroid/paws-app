@@ -11,6 +11,8 @@ export const ALERT_KINDS = [
   { id: "merge_stalled", label: "Merge queue is stalled" },
   { id: "orphaned_blocker", label: "A blocker has no active Paws item" },
   { id: "paws_overloaded", label: "Paws is overloaded" },
+  { id: "question_burst", label: "Several open questions have the same reason" },
+  { id: "question_infra", label: "An open question reports an infrastructure fault" },
   { id: "repeated_failure", label: "An item repeatedly failed with the same error" },
   { id: "resume_waiting", label: "Work waited over five minutes for a runner slot" },
   { id: "reviewer_failure", label: "Reviews are repeatedly failing" },
