@@ -45,7 +45,7 @@ async function row(
   db: Db,
   op: string,
   idempotencyKey: string,
-  orderingKey: string | null,
+  orderingKey: string | undefined,
   body: string,
   kind = "thought",
 ) {
@@ -81,9 +81,9 @@ async function world(): Promise<{ db: Db; runs: Record<string, string> }> {
     const run = runs[id]!;
     const session = `session-${id}`;
     await row(db, "activity", `${run}:turn-1`, session, `${id} run thought`);
-    await row(db, "activity", `${id}:note`, null, `${id} item note`, "response");
+    await row(db, "activity", `${id}:note`, undefined, `${id} item note`, "response");
     await row(db, "activity", `cap:${id}:1`, session, `${id} capped`);
-    await row(db, "activity", `fail:${id}:1`, null, `${id} failed once`, "error");
+    await row(db, "activity", `fail:${id}:1`, undefined, `${id} failed once`, "error");
     await row(db, "activity", `session:${id}:a`, session, `Posted for ${id} in session`);
     await row(db, "activity", `session:${id}:b`, session, "Session line without identifier");
     await row(db, "elicitation", `ask:q-${id}`, session, `Which way for ${id}?`);
@@ -91,7 +91,7 @@ async function world(): Promise<{ db: Db; runs: Record<string, string> }> {
     await row(db, "activity", `${id}:verdict:${HEAD}:accepted`, session, "Closeout: accepted");
   }
   await row(db, "activity", "PAS-2:pr:4", "session-PAS-2", "Opened https://github.com/o/r/pull/4.");
-  await row(db, "comment", "PAS-1:pr:9", null, "Opened https://github.com/o/r/pull/9.");
+  await row(db, "comment", "PAS-1:pr:9", undefined, "Opened https://github.com/o/r/pull/9.");
   return { db, runs };
 }
 
@@ -100,7 +100,7 @@ async function unrelated(db: Db) {
   await row(db, "activity", "run-elsewhere:turn", "session-PAS-99", "Another run");
   await row(db, "elicitation", "ask:q-other", "session-other", "Not ours");
   await row(db, "comment", "session:PAS-1:c", "session-PAS-1", "PAS-1 comment in session");
-  await row(db, "activity", "PAS-99:pr:12", null, "Opened https://github.com/o/r/pull/12.");
+  await row(db, "activity", "PAS-99:pr:12", undefined, "Opened https://github.com/o/r/pull/12.");
 }
 
 async function responses(db: Db, sessionIds?: string[]) {
