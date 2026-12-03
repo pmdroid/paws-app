@@ -1479,6 +1479,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
       return stored?.blob?.includes(".claude/paws-oauth.json") ?? false;
     },
+    apiKeySteps: function* (q: Q, accountId: string) {
+      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
+      return stored?.blob?.includes(".paws/api-key.json") ?? false;
+    },
     refreshableSteps: function* (q: Q, accountId: string) {
       if ((yield* readAgentAuthSteps(q, accountId)) !== null) return false;
       const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);

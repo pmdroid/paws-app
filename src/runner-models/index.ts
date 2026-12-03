@@ -22,6 +22,7 @@ import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
 import {
+  openRouterModel,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
   type RunnerPlacement,
@@ -102,6 +103,10 @@ export function* repositoryProfileSteps(
     const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
     if (!candidates.length) return "no usable agent account";
     if (model === null && effort === undefined) return profile;
+    if (openRouterModel(agent, model) && effort === undefined)
+      return (yield* preview(q, { ...request, profile: { agent, model } })).length
+        ? profile
+        : "no usable agent account for the model";
     const listed = new Set<string>();
     const supported = new Map<string, Set<string>>();
     for (const runner of candidates) {
