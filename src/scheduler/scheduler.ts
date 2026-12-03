@@ -26,6 +26,8 @@ import {
   listTaskBlocksSteps,
   mergeQueueReadyTimesSteps,
   pendingRunnerWaitsSteps,
+  getJobSteps,
+  runnerNameSteps,
   releaseIdleSessionItemSteps,
   runnerTaskSlotsSteps,
   runPendingJobNowSteps,
@@ -39,6 +41,7 @@ import {
   type SchedulerItem,
   latestCandidatePathsSteps,
   requeueOrphanedWorkSteps,
+  requeueUnplacedRunsSteps,
   runnerCapacityWait,
   listOverlapHoldAgesSteps,
   saveItemHoldsSteps,
@@ -617,6 +620,7 @@ async function admit(
   const result = await store.transaction(function* (q) {
     let armed = (yield* closeExpiredRunnerLeasesSteps(q, now)).armed;
     armed = (yield* requeueOrphanedWorkSteps(q, now)).armed || armed;
+    armed = (yield* requeueUnplacedRunsSteps(q, now)).armed || armed;
     const items = yield* schedulerItemsSteps(q, now);
     const byId = new Map(items.map((item) => [item.id, item]));
     const inputs = admission.steps.readiness
@@ -1167,6 +1171,23 @@ async function admit(
       });
     }
     for (const [itemId, wait] of vmWaits) holds.push({ itemId, reason: "slot", blockers: [wait] });
+    for (const row of saved) {
+      if (byId.get(row.itemId)?.state !== "queued" || admitted.includes(row.itemId)) continue;
+      if (!held.some((entry) => entry.itemId === row.itemId)) continue;
+      const wait = runnerCapacityWait((yield* getJobSteps(q, row.jobId))?.payload);
+      if (!wait) continue;
+      const names: string[] = [];
+      for (const id of wait.runnerIds) names.push((yield* runnerNameSteps(q, id)) ?? id);
+      holds.push({
+        itemId: row.itemId,
+        reason: "slot",
+        blockers: [
+          names.length
+            ? `waiting for a free slot on ${names.join(", ")}`
+            : ((yield* noRunnerLine(row.itemId)) ?? "No runner can take this item"),
+        ],
+      });
+    }
     holds.push(
       ...[...overlaps].map(([itemId, overlap]): ItemHold => ({
         itemId,

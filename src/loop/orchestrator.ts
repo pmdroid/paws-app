@@ -3007,6 +3007,30 @@ export class Orchestrator {
       if (capacityWaitIn(error) && item?.currentRunId)
         capacityRun = { itemId: item.id, runId: item.currentRunId };
       if (
+        item?.state === "queued" &&
+        !item.cancelRequested &&
+        !this.shuttingDown &&
+        capacityWaitIn(error) &&
+        (await context.isCurrent())
+      ) {
+        const wait = await this.nextRunnerWait(job, error);
+        if (
+          wait &&
+          (await waitForRunnerSlot(this.store, job, this.now(), this.runnerWaitMs(wait), wait)) ===
+            "parked"
+        ) {
+          capacityParked = true;
+          journalCaught(
+            error,
+            "orchestrator.executeRetried.startSlot",
+            item.id,
+            "queued until its runner has a free slot",
+            this.options.journal,
+          );
+          return;
+        }
+      }
+      if (
         this.shuttingDown ||
         !item ||
         !(await context.isCurrent()) ||
@@ -3750,6 +3774,11 @@ export class Orchestrator {
     const sessionId = loaded.sessionKey;
     if (sessionId && (await this.store.run((q) => getLinearSessionSteps(q, sessionId))))
       await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, loaded.id));
+    if (loaded.state === "queued") {
+      const full = await this.startSlotWait(loaded, payload);
+      if (full) throw full;
+      await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "dispatched"));
+    }
     if (loaded.state === "recovering")
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
@@ -3876,6 +3905,21 @@ export class Orchestrator {
     });
     const main = await git(["-C", path, "rev-parse", "refs/remotes/origin/main"]);
     return readMainPolicy(path, main.trim());
+  }
+
+  private async startSlotWait(
+    item: WorkItemRecord,
+    payload: unknown,
+  ): Promise<RunnerCapacityWait | null> {
+    if (!this.options.remoteExecution) return null;
+    const chosen = readString(payload, "admissionRunnerId");
+    const now = this.now();
+    const runId = item.currentRunId ?? "";
+    return this.store.run(function* (q) {
+      const runners = chosen ? [chosen] : yield* activeRunnerIdsSteps(q, now);
+      if (!runners.length || (yield* runnerSlotFreeSteps(q, runners, now, runId))) return null;
+      return new RunnerCapacityWait(runners);
+    });
   }
 
   private helperRunner(
