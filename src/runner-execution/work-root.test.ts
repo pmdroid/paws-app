@@ -320,7 +320,9 @@ test("the cleanup unit takes only a named work directory", () => {
 test("permission failures reach the unit and Docker is pruned daily across restarts", async () => {
   const { root, lines } = fixture();
   const path = checkout(root, RUN, 25);
-  chmodSync(join(path, "src"), 0o500);
+  const source = join(path, "src");
+  const bytes = statSync(path).size + statSync(source).size + statSync(join(source, "a.ts")).size;
+  chmodSync(source, 0);
   let now = NOW;
   const commands: string[] = [];
   const open = () =>
@@ -332,9 +334,8 @@ test("permission failures reach the unit and Docker is pruned daily across resta
         stamp: join(root, "docker-sweep"),
         remove: async (name) => {
           expect(name).toBe(RUN);
-          chmodSync(join(path, "src"), 0o700);
-          for (const _ of removeSweepRoot(root, name, 0o770));
-          return true;
+          chmodSync(source, 0o700);
+          return [...removeSweepRoot(root, name, 0o770)].reduce((total, size) => total + size, 0);
         },
         docker: async () =>
           pruneAgentDocker((argv) => {
@@ -352,7 +353,9 @@ test("permission failures reach the unit and Docker is pruned daily across resta
   } finally {
     uid.mockRestore();
   }
-  expect(lines.at(-1)).toMatch(/removed=1 bytes=\d+ failed=0 docker_reclaimed_bytes=3000000/);
+  expect(lines.at(-1)).toContain(
+    `removed=1 bytes=${bytes} failed=0 docker_reclaimed_bytes=3000000`,
+  );
   now += 23 * HOUR;
   await open().sweep();
   const host = "unix:///run/paws-agent-docker/docker.sock";

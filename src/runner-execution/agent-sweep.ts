@@ -10,14 +10,18 @@ export const EXECUTION_FOLDER = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const requestPath = (name: string) => join(RUNNER_AGENT_ENV_ROOT, `sweep-${name}`);
 const fdPath = (fd: number) => `/proc/self/fd/${fd}`;
 const validName = (name: string) => RUN_FOLDER.test(name) || EXECUTION_FOLDER.test(name);
-export function* removeSweepRoot(root: string, name: string, mode: number): Generator<void> {
+export function* removeSweepRoot(
+  root: string,
+  name: string,
+  mode: number,
+): Generator<number, void> {
   if (!validName(name) || fs.realpathSync(root) !== root)
     throw new Error("Invalid sweep work directory");
   const flags = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
   const parent = fs.openSync(root, flags);
   const pathOnly = 0o10000000; // Linux O_PATH can open a directory before its mode is repaired.
   const dev = fs.fstatSync(parent).dev;
-  function* remove(path: string, top = false): Generator<void> {
+  function* remove(path: string, top = false): Generator<number, void> {
     const info = fs.lstatSync(path);
     if (info.dev !== dev) throw new Error("Sweep cannot cross filesystems");
     if (top && !info.isDirectory()) throw new Error("Sweep root must be a directory");
@@ -36,7 +40,7 @@ export function* removeSweepRoot(root: string, name: string, mode: number): Gene
       }
       fs.rmdirSync(path);
     }
-    yield;
+    yield info.size;
   }
   try {
     yield* remove(join(fdPath(parent), name), true);
@@ -55,9 +59,8 @@ export async function startAgentSweep(name: string) {
       305_000,
     );
     if (code !== 0) throw new Error(output.trim().slice(0, 300) || "Agent sweep unit failed");
-    if (name !== "docker") return { bytes: 0, failures: 0 };
     const result = /^(\d+) ([0-2])\n$/.exec(fs.readFileSync(request, "utf8"));
-    if (!result) throw new Error("Invalid Docker sweep result");
+    if (!result) throw new Error("Invalid agent sweep result");
     return { bytes: Number(result[1]), failures: Number(result[2]) };
   } finally {
     fs.unlinkSync(request);
@@ -89,15 +92,17 @@ export function runAgentSweep(name: string) {
   const fd = fs.openSync(requestPath(name), fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
   try {
     if (!fs.fstatSync(fd).isFile()) throw new Error("Invalid agent sweep request");
+    let bytes = 0;
+    let failures = 0;
     if (name === "docker") {
-      const { bytes, failures } = pruneAgentDocker((argv) => {
+      ({ bytes, failures } = pruneAgentDocker((argv) => {
         const result = Bun.spawnSync(argv, { stdout: "pipe", stderr: "inherit", timeout: 140_000 });
         return { status: result.exitCode, stdout: result.stdout.toString() };
-      });
-      fs.writeFileSync(fd, `${bytes} ${failures}\n`);
+      }));
     } else {
-      for (const _ of removeSweepRoot(RUNNER_WORK_ROOT, name, 0o770));
+      for (const size of removeSweepRoot(RUNNER_WORK_ROOT, name, 0o770)) bytes += size;
     }
+    fs.writeFileSync(fd, `${bytes} ${failures}\n`);
   } finally {
     fs.closeSync(fd);
   }

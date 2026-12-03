@@ -50,12 +50,14 @@ export function* measureSteps(path: string): Generator<void, { bytes: number; ne
 }
 
 export async function paced<T>(
-  steps: Generator<void, T>,
+  steps: Generator<void | number, T>,
   stop: () => boolean,
+  onRemove?: (size: number) => void,
 ): Promise<T | undefined> {
   for (let count = 1; ; count++) {
     const next = steps.next();
     if (next.done) return next.value;
+    if (next.value !== undefined) onRemove?.(next.value);
     if (count % PACE_ENTRIES) continue;
     await yieldToLoop();
     if (stop()) return undefined;
@@ -122,7 +124,7 @@ export function createRunnerWorkCleaner(options: {
   now?: () => number;
   signal?: AbortSignal;
   agentSweep?: {
-    remove: (name: string, stop: () => boolean) => Promise<boolean>;
+    remove: (name: string, stop: () => boolean) => Promise<number | undefined>;
     docker: () => Promise<{ bytes: number; failures: number }>;
     stamp: string;
   };
@@ -160,22 +162,22 @@ export function createRunnerWorkCleaner(options: {
       const deletion = agent
         ? removeSweepRoot(options.workRoot, name, 0o770)
         : removeRunnerTreeSteps(path);
-      const remove = function* () {
-        yield* deletion;
-        return true;
-      };
+      let bytes = agent ? 0 : measured.bytes;
       try {
-        if (!(await paced(remove(), stop))) return false;
+        await paced(deletion, stop, (size) => (bytes += size));
+        if (stop()) return false;
       } catch (error) {
         if (!agent || stop() || !["EACCES", "EPERM"].includes(errorCode(error))) throw error;
-        if (!(await agent.remove(name, stop))) return false;
+        const swept = await agent.remove(name, stop);
+        if (swept === undefined) return false;
+        bytes += swept;
       } finally {
         deletion.return(undefined);
       }
       failed.delete(key);
       removed++;
-      removedBytes += measured.bytes;
-      journal(`runner work root removed name=${key} reason=${reason} bytes=${measured.bytes}`);
+      removedBytes += bytes;
+      journal(`runner work root removed name=${key} reason=${reason} bytes=${bytes}`);
       return true;
     } catch (error) {
       failed.add(key);

@@ -127,7 +127,8 @@ export async function runPairedDaemon(
     onError: report,
   });
   let cleaner: RunnerWorkCleaner | undefined;
-  const sweeps: ((stopping?: boolean) => Promise<void>)[] = [];
+  const sweeps: ((closing?: boolean) => Promise<void>)[] = [];
+  let sweeping: Promise<void> | undefined;
   const release = (runIds: readonly string[]) => {
     void cleaner
       ?.released(runIds)
@@ -197,8 +198,11 @@ export async function runPairedDaemon(
               remove: (name, held) =>
                 new Promise((resolve, reject) => {
                   sweeps.push(async (closing) => {
-                    if (closing || held()) return resolve(false);
-                    await startAgentSweep(name).then(() => resolve(true), reject);
+                    try {
+                      resolve(closing || held() ? undefined : (await startAgentSweep(name)).bytes);
+                    } catch (error) {
+                      reject(error);
+                    }
                   });
                 }),
               docker: () => startAgentSweep("docker"),
@@ -239,9 +243,13 @@ export async function runPairedDaemon(
             .catch(journalRejection("runner-cli/daemon.runPairedDaemon.spool", report, null));
         }
         if (!signal.aborted) await reconcileVms();
-        for (const sweep of sweeps.splice(0)) await sweep();
-        if (!signal.aborted) await runtime.tick();
-        if (!signal.aborted) await health.tick();
+        const sweep = sweeping ? undefined : sweeps.shift();
+        if (sweep)
+          sweeping = sweep().finally(() => {
+            sweeping = undefined;
+          });
+        if (!signal.aborted) await runtime.tick(!sweeping);
+        if (!signal.aborted) await health.tick(!sweeping);
         if (!signal.aborted) await retro.tick();
         if (!signal.aborted) await storage.tick();
         if (!signal.aborted) hostMetrics.tick();
@@ -257,5 +265,6 @@ export async function runPairedDaemon(
     signal.removeEventListener("abort", interrupt);
     for (const sweep of sweeps.splice(0)) await sweep(true);
     await stop();
+    await sweeping;
   }
 }
