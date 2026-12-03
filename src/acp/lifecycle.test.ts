@@ -192,7 +192,7 @@ test("recovery preserves complete ACP history among worker question and artifact
 
 test("a replayed history over the budget keeps the task request and the newest entries", () => {
   const task = { kind: "request" as const, body: "Implement the task." };
-  const old = Array.from({ length: 40 }, (_, index) => ({
+  const old = Array.from({ length: 80 }, (_, index) => ({
     kind: "tool_result" as const,
     body: `old-${index} ${"x".repeat(100_000)}`,
   }));
@@ -204,7 +204,7 @@ test("a replayed history over the budget keeps the task request and the newest e
     first: context[0],
     omitted: context[1]?.body,
     last: context.at(-1),
-    keptNewest: context.at(-2)?.body.startsWith("old-39 "),
+    keptNewest: context.at(-2)?.body.startsWith("old-79 "),
     request: prompt.endsWith("Current user request:\n\nContinue."),
   }).toEqual({
     withinBudget: true,
@@ -255,4 +255,41 @@ test("recovery rebuilds the same conversation from runner lines with and without
   const timed = await recoverAcpConversation(await write("timed.jsonl", true));
   expect(timed).toHaveLength(2);
   expect(timed).toEqual(await recoverAcpConversation(await write("untimed.jsonl", false)));
+});
+
+test("a replayed tool result is cut to its start and end", () => {
+  const body = `start ${"x".repeat(50_000)} end`;
+  const prompt = reconstructAcpPrompt("Continue.", [
+    { kind: "request", body: "Implement the task." },
+    { kind: "tool_result", body },
+  ]);
+  const context = JSON.parse(prompt.split("\n\n")[2]!) as { kind: string; body: string }[];
+  const replayed = context[1]!.body;
+  expect({
+    short: replayed.length < 4_100,
+    start: replayed.startsWith("start "),
+    end: replayed.endsWith(" end"),
+    marker: /…\[\d+ characters omitted\]…/.test(replayed),
+  }).toEqual({ short: true, start: true, end: true, marker: true });
+});
+
+test("a long turn of large tool results replays within the budget", () => {
+  const prompt = reconstructAcpPrompt("Continue.", [
+    { kind: "request", body: "Implement the task." },
+    ...Array.from({ length: 300 }, (_, index) => ({
+      kind: "tool_result" as const,
+      body: `tool-${index} ${"x".repeat(64 * 1024)}`,
+    })),
+  ]);
+  expect(prompt.length).toBeLessThan(220_000);
+});
+
+test("a small history replays unchanged", () => {
+  const history = [
+    { kind: "request" as const, body: "Implement the task." },
+    { kind: "tool_result" as const, body: "ok" },
+    { kind: "response" as const, body: "Done." },
+  ];
+  const prompt = reconstructAcpPrompt("Continue.", history);
+  expect(JSON.parse(prompt.split("\n\n")[2]!)).toEqual(history);
 });

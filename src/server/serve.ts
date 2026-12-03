@@ -78,6 +78,8 @@ import {
   handleRepositoryDescriptionSettingsRequest,
   REPOSITORY_VM_SETTINGS_PATH,
   handleRepositoryVmSettingsRequest,
+  RUNNER_PACKAGES_SETTINGS_PATH,
+  handleRunnerPackagesSettingsRequest,
   type RepositoryVmSettingsOptions,
   handleBriefSettingsRequest,
   ALERT_SETTINGS_PATHS,
@@ -166,6 +168,8 @@ import {
 import { createNotebookHttp, type NotebookChannelAccess } from "../notebook";
 import {
   handleIssueVmGrantRequest,
+  handleIssueVmListRequest,
+  ISSUE_VMS_PATH,
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
   ISSUE_VM_SPEND_PATH,
@@ -704,6 +708,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.blockerChecks(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
+      if (path === ISSUE_VMS_PATH)
+        return handleIssueVmListRequest(request, store, access.principal, sessionIds);
       if (isVmHostPath(path))
         return (await handleVmHostRequest(request, { db: store, principal: access.principal }))!;
       if (path === VM_HOSTS_PATH)
@@ -1027,7 +1033,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     const home = secrets.agentSettings?.home;
     const agents = home === undefined ? undefined : resolveAgentProfiles(loadSettings(home));
-    return Response.json(await readAlerts(secrets.store, Date.now(), secrets.deployLag, agents));
+    return Response.json(
+      await readAlerts(
+        secrets.store,
+        Date.now(),
+        secrets.deployLag,
+        agents,
+        principal?.workspaceId,
+      ),
+    );
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
     if (request.method !== "GET")
@@ -1126,6 +1140,31 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(principal === undefined
         ? {}
         : { role: principal.role, userId: principal.userId, teamIds: principal.teamIds }),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    }))!;
+  }
+  if (
+    path === RUNNER_PACKAGES_SETTINGS_PATH &&
+    secrets.agentSettings?.readRepositoryVm &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    return (await handleRunnerPackagesSettingsRequest(request, {
+      store,
+      csrfToken,
+      workspaceId,
+      readVm: secrets.agentSettings.readRepositoryVm,
+      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
           workspaceId: principal?.workspaceId ?? null,

@@ -6,6 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { createRunnerInputStore } from "../runner-inputs";
 import { createRunnerModels } from "../runner-models";
 import {
+  readAgentCredentialSteps,
   readSecretFile,
   removeSecret,
   saveSecret,
@@ -46,7 +47,7 @@ import {
   type RunnerTranscriptObjects,
 } from "../runner-transcripts";
 import { createSealedRunnerFiles, type RunFileObjects } from "../run-files";
-import { runnerCommandRuns, type Db } from "../db";
+import { agentAccountOverviewSteps, runnerCommandRuns, type Db } from "../db";
 import {
   createAgentSessions,
   createAgentSessionsHttp,
@@ -199,7 +200,25 @@ export async function openRunnerCoordinator(options: {
       };
     },
   });
-  const models = createRunnerModels({ store: options.db, work, now: options.now });
+  const { secretsDir } = options;
+  const models = createRunnerModels({
+    store: options.db,
+    work,
+    now: options.now,
+    ...(secretsDir && {
+      *apiKeyAccountSteps(q, principal, agent) {
+        const { workspaceId, userId } = principal;
+        const at = (options.now ?? Date.now)();
+        for (const account of yield* agentAccountOverviewSteps(q, workspaceId, at, userId)) {
+          if (account.agent !== agent || !account.enabled || !account.credential) continue;
+          const blob = (yield* readAgentCredentialSteps(q, secretsDir, account.id))?.blob;
+          const files: Array<{ path: string }> = blob ? JSON.parse(blob) : [];
+          if (files.some(({ path }) => path === ".paws/api-key.json")) return true;
+        }
+        return false;
+      },
+    }),
+  });
   const artifacts = createRunnerArtifactStore({
     root: join(options.root, "artifacts"),
     work,

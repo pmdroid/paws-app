@@ -523,16 +523,12 @@ function judgeChecks(
   return { outcome: "ready", message: `CI passed.${notes}` };
 }
 
-/**
- * A third-party check that branch protection does not require. When nothing else is CI
- * (no Actions check and nothing required), every check keeps holding the merge.
- */
 function optional(check: Check, required: Set<string>, checks: Check[]): boolean {
-  if (!check.thirdParty || required.has(check.name)) return false;
-  return required.size > 0 || checks.some((other) => !other.thirdParty);
+  if (required.has(check.name)) return false;
+  if (required.size > 0) return true;
+  return check.thirdParty && checks.some((other) => !other.thirdParty);
 }
 
-/** Names the optional third-party checks that are not green, such as a preview deploy that hangs. */
 function optionalNote(checks: Check[], required: Set<string>): string {
   const notGreen = checks.filter(
     (check) => optional(check, required, checks) && !GREEN.has(check.result ?? ""),

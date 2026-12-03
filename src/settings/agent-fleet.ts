@@ -5,7 +5,7 @@ import {
   verifyingItemsSteps,
   type Db,
 } from "../db";
-import { runnerModelCatalogSteps } from "../runner-placement";
+import { openRouterModel, runnerModelCatalogSteps } from "../runner-placement";
 
 export type FleetRunner = {
   name: string;
@@ -63,7 +63,10 @@ export function checkAgentDefaults(
     for (const [role, profile] of roles) {
       const runners = fleet.runners.filter((runner) => runner.agent === profile.agent);
       const offering = runners.filter(
-        (runner) => !profile.model || (runner.models?.includes(profile.model) ?? false),
+        (runner) =>
+          !profile.model ||
+          openRouterModel(profile.agent, profile.model) ||
+          (runner.models?.includes(profile.model) ?? false),
       );
       for (const runner of offering)
         if (runner.catalogAt !== null && now - runner.catalogAt > STALE_CATALOG_MS)

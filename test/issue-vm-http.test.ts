@@ -1,0 +1,102 @@
+import { expect, test } from "bun:test";
+import { startDashboardFixture } from "./dashboard-fixture";
+import { seed } from "./pglite-fixtures";
+
+test("the issue VM route lists recent workspace VMs within the viewer's session scope", async () => {
+  const fixture = await startDashboardFixture();
+  try {
+    const now = Date.now();
+    const hour = 3_600_000;
+    const spec = { vcpus: 2, memoryGb: 4, diskGb: 30, packages: [] };
+    await seed(
+      fixture.db,
+      (q) =>
+        q.orm.insert(q.t.runner).values(
+          [
+            { id: "host", name: "Build host" },
+            { id: "runner", name: "Issue runner" },
+          ].map((runner) => ({
+            ...runner,
+            workspaceId: "workspace",
+            ownerUserId: "admin",
+            status: "active",
+            createdAt: now,
+          })),
+        ),
+      (q) =>
+        q.orm.insert(q.t.issueVm).values(
+          [
+            {
+              id: "awake",
+              itemId: "PAS-1",
+              memberUserId: "admin",
+              state: "awake",
+              stateAt: now,
+              createdAt: now - 3 * hour,
+              hostRunnerId: "host",
+              runnerId: "runner",
+              spec,
+            },
+            {
+              id: "creating",
+              itemId: "PAS-2",
+              memberUserId: "member",
+              state: "creating",
+              stateAt: now,
+              createdAt: now,
+              operation: "create",
+            },
+            ...[
+              { id: "deleted", state: "deleted", stateAt: now },
+              { id: "old-failure", state: "failed", stateAt: now - 48 * hour },
+              {
+                id: "recent-failure",
+                state: "failed",
+                stateAt: now - hour,
+                failure: "No capacity",
+              },
+            ].map((vm) => ({
+              ...vm,
+              itemId: "PAS-1",
+              memberUserId: "admin",
+              createdAt: now - 49 * hour,
+            })),
+          ].map((vm) => ({ ...vm, workspaceId: "workspace", provider: "host" })),
+        ),
+    );
+    const url = `${fixture.origin}/api/runners/issue-vms`;
+    expect((await fetch(url)).status).toBe(401);
+
+    const list = async (cookie: string) => {
+      const response = await fetch(url, { headers: { cookie } });
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { vms: unknown[] }).vms;
+    };
+    const admin = await list(fixture.adminCookie);
+    expect(admin).toHaveLength(3);
+    expect(admin).toMatchObject([
+      { id: "creating", memberName: "Member", operation: "create", runnerName: null },
+      {
+        id: "awake",
+        provider: "host",
+        state: "awake",
+        stateSince: now,
+        createdAt: now - 3 * hour,
+        operation: null,
+        spec,
+        failure: null,
+        identifier: "PAS-1",
+        title: "Fixture PAS-1",
+        memberName: "Admin",
+        hostRunnerName: "Build host",
+        runnerName: "Issue runner",
+      },
+      { id: "recent-failure", failure: "No capacity" },
+    ]);
+    expect(await list(fixture.cookie)).toEqual(admin.slice(1));
+    await fixture.revoke();
+    expect(await list(fixture.cookie)).toEqual(admin.slice(0, 1));
+  } finally {
+    await fixture.close();
+  }
+});

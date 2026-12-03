@@ -54,6 +54,37 @@ export function bundledList(): BundledList {
   };
 }
 
+export const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
+
+export type OpenRouterModel = { id: string; name: string; longContext: boolean };
+
+const OpenRouterSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string().min(1),
+      name: z.string().optional(),
+      context_length: z.number().nullish(),
+      supported_parameters: z.array(z.string()).nullish(),
+    }),
+  ),
+});
+
+function contextLabel(tokens: number): string {
+  if (tokens < 1_000_000) return `${Math.round(tokens / 1000)}K`;
+  return `${Number((tokens / 1_000_000).toFixed(1))}M`;
+}
+
+export function openRouterModels(document: unknown): OpenRouterModel[] {
+  return OpenRouterSchema.parse(document)
+    .data.filter((model) => model.supported_parameters?.includes("tools"))
+    .map(({ id, name, context_length: context }) => ({
+      id: `openrouter/${id}`,
+      name: context ? `${name ?? id} · ${contextLabel(context)} context` : (name ?? id),
+      longContext: (context ?? 0) >= 1_000_000,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
 export function mergeModelsDev(document: unknown): BundledList {
   const providers = ModelsDevSchema.parse(document);
   const list = bundledList();

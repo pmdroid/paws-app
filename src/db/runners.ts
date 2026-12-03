@@ -1024,6 +1024,31 @@ export function* runnerFilesystemsSteps(q: Q, runnerId: string) {
   return row?.filesystems ? (JSON.parse(row.filesystems) as RunnerFilesystem[]) : [];
 }
 
+export function* activeRunnerFilesystemsSteps(q: Q, workspaceId?: string) {
+  const { runner, runnerHostStatus } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        name: runner.name,
+        filesystems: runnerHostStatus.filesystems,
+        reportedAt: runnerHostStatus.reportedAt,
+      })
+      .from(runnerHostStatus)
+      .innerJoin(runner, eq(runner.id, runnerHostStatus.runnerId))
+      .where(
+        and(
+          eq(runner.status, "active"),
+          isNull(runner.revokedAt),
+          workspaceId === undefined ? undefined : eq(runner.workspaceId, workspaceId),
+        ),
+      ),
+  );
+  return rows.map(({ filesystems, ...row }) => ({
+    ...row,
+    filesystems: filesystems ? (JSON.parse(filesystems) as RunnerFilesystem[]) : [],
+  }));
+}
+
 export function* runnerCpuPercentSteps(q: Q, runnerId: string, since: number) {
   const { runner, runnerHostStatus } = q.t;
   const row = yield* q.one(

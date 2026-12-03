@@ -7,7 +7,7 @@ import {
   withOpenP1,
   withRuleResults,
 } from "../../test/fixtures";
-import { emptyCloseoutView, type CloseoutView } from "./closeout";
+import { attemptsOf, emptyCloseoutView, type CloseoutView } from "./closeout";
 import { render } from "./render";
 
 type Full = ReturnType<typeof fullStatusFixture>;
@@ -41,15 +41,26 @@ function text(html: string): string {
 }
 
 describe("the issue page's Closeout section", () => {
-  test("an accepted verdict says the decision, commit, round, counts and risk", () => {
-    const html = section(issuePage(fullStatusFixture(), "ENG-101"));
-    expect(text(html)).toContain("Accepted at b7e21aa · round 1 of 3");
-    expect(text(html)).toContain("typecheck bun run typecheck 8.4s");
-    expect(text(html)).toContain("unit bun test 21.3s");
+  test("five attempts in one round share a single summary and a chip row", () => {
+    const full = fullStatusFixture();
+    const verdict = full.verdicts.find((entry) => entry.itemId === "ENG-101")!;
+    const [accepted] = attemptsOf(verdict);
+    verdict.attempts = Array.from({ length: 5 }, (_, i) => ({
+      ...accepted!,
+      number: i + 1,
+      decision: i === 4 ? "accepted" : "rejected",
+      round: 1,
+    }));
+    const html = section(issuePage(full, "ENG-101"));
+    expect(text(html)).toContain("Accepted at b7e21aa · round 1 of 3 · attempt 5");
+    expect(html.match(/data-closeout-summary/g)).toHaveLength(1);
+    expect(html.match(/data-action="closeout-attempt"/g)).toHaveLength(5);
+    expect(html).toContain('data-check="typecheck" aria-expanded="false"');
+    expect(html).not.toContain("bun test");
     expect(text(html)).toContain("adversarial-review");
     expect(text(html)).toContain("Rules: none ran · Risk: normal");
-    expect(html).toContain("View verification details");
-    expect(html).not.toContain('data-action="toggle-check"');
+    expect(html).not.toContain("View verification details");
+    expect(html).toContain('data-action="toggle-check"');
   });
 
   test("the exhausted issue shows one callout and retains failure, finding and rule details", () => {
@@ -59,22 +70,14 @@ describe("the issue page's Closeout section", () => {
       openedView(),
     );
     expect(page.match(/class="issue-blocking"/g)).toHaveLength(1);
-    expect(page).toContain("<strong>Closeout exhausted</strong>");
+    expect(page).toContain("<strong>Closeout needs a decision</strong>");
+    expect(page).toContain('href="#issue-questions">Review decision</a>');
     const html = section(page);
-    const blockers = [...html.matchAll(/<li data-closeout-blocker>(.*?)<\/li>/g)].map((match) =>
-      text(match[1]!),
-    );
-    expect(blockers).toContain(
-      "Failed unit retention.test.ts keeps rows under legal hold: expected 0 deletions, received 14",
-    );
-    expect(blockers).toContain(
-      "Open P1 src/retention/job.ts:44 Rows under legal hold are deleted.",
-    );
-    expect(blockers).toContain("Rule broke api-contract waiting for approval");
-    expect(text(html)).toContain("1 passed · 1 failed · failing unit");
-    expect(text(html)).toContain("3 held · 2 broke");
-    expect(text(html)).toContain("· 2 checks · 1 review ·");
-    expect(text(html)).toContain("Reviews independent-review failed · 1 open finding");
+    expect(text(html)).toContain("retention.test.ts keeps rows under legal hold");
+    expect(text(html)).toContain("Rows under legal hold are deleted.");
+    expect(text(html)).toContain("Rules: 5 ran · Risk: normal");
+    expect(page).toContain("Waiting for approval");
+    expect(html).not.toContain("data-closeout-row");
   });
 
   test("a running verdict names its running checks", () => {
@@ -94,13 +97,14 @@ describe("the issue page's Closeout section", () => {
     );
   });
 
-  test("the one disclosure holds the checks, findings, rules and risk card", () => {
+  test("checks and the rules and risk disclosures remain available", () => {
     const html = issuePage(withRuleResults(fullStatusFixture()), "ENG-100", openedView());
     const shown = section(html);
     expect(shown).toContain('data-action="toggle-check"');
     expect(shown).toContain(">Repository rules</h2>");
     expect(shown).toContain('id="risk-heading"');
-    expect(shown).toContain('data-link-ask="q-rule-100"');
+    expect(shown).toContain('id="closeout-rules"');
+    expect(shown).toContain('id="closeout-risk"');
     for (const gone of ["Review findings", "Rules", "Risk"])
       expect(html).not.toContain(`<section class="issue-fold" aria-label="${gone}"`);
   });

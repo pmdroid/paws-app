@@ -123,7 +123,7 @@ describe("review findings on the issue page", () => {
 
     const blocking = findingHtml(html, "src/retention/job.ts:44");
     expect(blocking).toContain('class="review-finding finding-blocking"');
-    expect(blocking).toContain("Blocked: meets failOn P1");
+    expect(blocking).toContain("Blocked · threshold P1");
     expect(blocking).toContain("Still open since round 1");
 
     const old = findingHtml(html, "src/retention/legacy.ts:7");
@@ -159,7 +159,7 @@ describe("review findings on the issue page", () => {
     expect(open).toContain("Hide earlier rounds (1)");
     expect(open).toContain("Round 1 · head 6ae7f93 · fails on P1 or worse");
     const first = findingHtml(open, "src/retention/job.ts:40");
-    expect(first).toContain("Blocked: meets failOn P1");
+    expect(first).toContain("Blocked · threshold P1");
     expect(first).not.toContain("since round");
   });
 

@@ -45,7 +45,8 @@ export async function issueVmProviderVmId(store: Db, name: string): Promise<stri
 function lazyBootstrap(load: () => Promise<ExeDevBootstrap>): ExeDevBootstrap {
   return {
     startInstall: async (vm, token) => (await load()).startInstall(vm, token),
-    installStatus: async (vm) => (await load()).installStatus(vm),
+    installStatus: async (vm, mode) => (await load()).installStatus(vm, mode),
+    installFailure: async (vm, token) => (await load()).installFailure(vm, token),
     stageToken: async (vm, token) => (await load()).stageToken(vm, token),
     joinTailnet: async (vm) => (await load()).joinTailnet(vm),
     enroll: async (vm) => (await load()).enroll(vm),

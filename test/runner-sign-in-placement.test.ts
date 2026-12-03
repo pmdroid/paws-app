@@ -18,6 +18,7 @@ import {
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import {
   currentRunnerHost,
+  CURRENT_RUNNER_RELEASE,
   offerFixtureModels,
   reportFixtureBindings,
   seed,
@@ -309,7 +310,7 @@ test("a Claude review with a setup token needs a runner that passes the token to
   for (const id of ["acme-1", "acme-2"]) await f.bind(id, selected.id);
   for (const [runnerId, runnerVersion] of [
     ["acme-1", "0.1.87"],
-    ["acme-2", "0.1.113"],
+    ["acme-2", CURRENT_RUNNER_RELEASE],
   ] as const)
     await seed(f.db, (q) =>
       q.orm
@@ -340,10 +341,10 @@ test("a Claude review with a setup token needs a runner that passes the token to
   };
   expect(await place("implementer")).toEqual({
     placed: ["acme-2"],
-    rejected: ["Upgrade this runner to 0.1.113"],
+    rejected: [`Upgrade this runner to ${CURRENT_RUNNER_RELEASE}`],
   });
   expect(await place("reviewer")).toEqual({
     placed: ["acme-2"],
-    rejected: ["Upgrade this runner to 0.1.113"],
+    rejected: [`Upgrade this runner to ${CURRENT_RUNNER_RELEASE}`],
   });
 });

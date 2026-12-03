@@ -29,6 +29,10 @@ const state: FakeResult = {
     ...(process.env.GH_CONFIG_DIR ? { ghConfig: ghConfig(process.env.GH_CONFIG_DIR) } : {}),
     sshAuthSock: present("SSH_AUTH_SOCK"),
     aws: Object.keys(process.env).some((key) => key.startsWith("AWS_") && present(key)),
+    ...(present("OPENROUTER_API_KEY") ? { openRouterApiKey: process.env.OPENROUTER_API_KEY } : {}),
+    ...(present("OPENCODE_CONFIG_CONTENT")
+      ? { openCodeConfig: process.env.OPENCODE_CONFIG_CONTENT }
+      : {}),
   },
   temp: [process.env.TMPDIR, process.env.TMP, process.env.TEMP],
   mcpServers: [],

@@ -338,6 +338,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     member: 200,
   }),
   api("PUT DELETE", "/api/settings/repository-vm", "preserved", "src/settings"),
+  api("GET PUT", "/api/settings/runner-packages", "preserved", "src/settings"),
   api("GET", "/api/settings/issue-vm/members", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/members",
     member: 200,
@@ -497,6 +498,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
       sample: pattern!.replaceAll(":id", "01JRUNNER0000000000000000A"),
     }),
   ),
+  api("GET", "/api/runners/issue-vms", "delegated", "src/issue-vm"),
   api("GET POST", "/api/runners/agent-accounts", "delegated", "src/account-management"),
   ...[
     ["PUT", "/api/runners/agent-accounts/order"],
