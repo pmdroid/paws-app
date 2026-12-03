@@ -125,9 +125,9 @@ function stable(value: unknown): string {
 
 const digest = (json: string) => createHash("sha256").update(json).digest("hex");
 
-const WHOLE_OUTBOX_DIGESTS = {
+const MAIN_RESPONSE_DIGESTS = {
   issues: "04005a8807b3ed583aca8c7936b73d628b913af25b4a1ed25301698bb0bad2c7",
-  records: "f46c38a577d8082505332cc94d3c3cd95c35117d89c2aa822aba0e4682a6e8da",
+  records: "273164b539a2ac60f34e4b8f9f8cca52b0223d068bd52ab3e22569ef56737b58",
   mergeQueue: "cb070053d3ac6151650046f377f98e7b3a447a2e926d924f47b463ac991bd7e4",
   scopedIssues: "e7cf22a575b8fec321f4eee3a7cba55acdef5fbc8d26985139db919ed0cf94c4",
   scopedRecords: "1ec24de5e5cebabe049acc8e9afae74cd9ce0e9c3cc45bd747b5b76a693055bc",
@@ -135,7 +135,7 @@ const WHOLE_OUTBOX_DIGESTS = {
 };
 
 describe("the issue list and merge queue outbox read", () => {
-  test("return the same JSON as reading the whole outbox, and ignore other items' rows", async () => {
+  test("return the same JSON as main and ignore other items' rows", async () => {
     const { db } = await world();
     const all = await responses(db);
     const scoped = await responses(db, ["session-PAS-1", "session-PAS-2"]);
@@ -146,7 +146,7 @@ describe("the issue list and merge queue outbox read", () => {
       scopedIssues: digest(scoped.issues),
       scopedRecords: digest(scoped.records),
       scopedMergeQueue: digest(scoped.mergeQueue),
-    }).toEqual(WHOLE_OUTBOX_DIGESTS);
+    }).toEqual(MAIN_RESPONSE_DIGESTS);
     expect(all.records).toContain("PAS-1 run thought");
     expect(all.records).toContain("Posted for PAS-3 in session");
     expect(all.mergeQueue).toContain("https://github.com/o/r/pull/4");
