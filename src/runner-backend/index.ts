@@ -885,6 +885,7 @@ export function createRemoteAgentRunner(options: {
                   runId,
                   continuesSession,
                   ...(sessionRunnerId ? { sessionRunnerId } : {}),
+                  agentChanged: holder !== undefined && holder.agent !== profile.agent,
                 }),
               )
             : {};

@@ -70,15 +70,29 @@ export function* sessionHolderSteps(q: Q, itemId: string): Steps<SessionHolder |
  * review, is not pinned: it prefers the run's runner and takes any eligible one. So when such
  * work last ran on another runner, the merge-queue item's next turn is pinned to the runner
  * holding its session. A run that moved because its runner went away keeps its new runner.
+ * A turn whose agent differs from the one holding the item's last session continues no session,
+ * so it is not pinned either: it prefers the run's runner and takes any eligible one.
  */
 export function* runRunnerSteps(
   q: Q,
-  input: { itemId: string; runId: string; continuesSession: boolean; sessionRunnerId?: string },
+  input: {
+    itemId: string;
+    runId: string;
+    continuesSession: boolean;
+    sessionRunnerId?: string;
+    /** The item's last session belongs to another agent. */
+    agentChanged?: boolean;
+  },
 ): Steps<{ pinnedRunnerId?: string; preferRunnerId?: string }> {
   const row = yield* runPlacementCommandSteps(q, input.runId);
   if (!row) return {};
   const merging = yield* inMergeQueueSteps(q, input.itemId);
   if (!input.continuesSession && merging) return { preferRunnerId: row.runnerId };
+  if (
+    input.agentChanged &&
+    !(yield* slotMovedFromSteps(q, input.itemId, input.runId, row.runnerId))
+  )
+    return { preferRunnerId: row.runnerId };
   const backToSession =
     input.continuesSession &&
     input.sessionRunnerId !== undefined &&
@@ -111,6 +125,7 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
         runId,
         continuesSession: true,
         ...(sessionRunnerId ? { sessionRunnerId } : {}),
+        agentChanged: holder !== undefined && holder.agent !== agent,
       })
     : {};
   const moved =
