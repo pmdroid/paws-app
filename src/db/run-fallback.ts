@@ -7,8 +7,7 @@ const MAX_FALLBACK_ATTEMPTS = 256;
 
 export type FallbackHistory = {
   excluded: string[];
-  failures: number;
-  usageLimits: number;
+  recoveries: number;
 };
 
 type FallbackAttempt = {
@@ -101,7 +100,11 @@ export function* fallbackHistorySteps(
   const { runFallbackAttempt } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ outcome: runFallbackAttempt.outcome, excludedKey: runFallbackAttempt.excludedKey })
+      .select({
+        outcome: runFallbackAttempt.outcome,
+        excludedKey: runFallbackAttempt.excludedKey,
+        place: sql<string>`COALESCE(${runFallbackAttempt.accountId}, ${runFallbackAttempt.runnerId})`,
+      })
       .from(runFallbackAttempt)
       .where(
         and(
@@ -118,8 +121,11 @@ export function* fallbackHistorySteps(
     if (row.excludedKey && !excluded.includes(row.excludedKey)) excluded.push(row.excludedKey);
   return {
     excluded,
-    failures: rows.filter((row) => row.outcome === "failed").length,
-    usageLimits: rows.filter((row) => row.outcome === "usage_limit").length,
+    recoveries: rows.filter(
+      (row, index) =>
+        row.outcome !== "usage_limit" ||
+        (index + 1 < rows.length && rows[index + 1]!.place !== row.place),
+    ).length,
   };
 }
 

@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
-import { quotaSignal, usageLimitCause } from "../core";
+import { quotaSignal, RecoveryBudgetExhausted, usageLimitCause } from "../core";
 import {
   failoverCallId,
   RetryableRunnerError,
   runWithFailover,
   UsageLimitPause,
-  UsageLimitExhaustedError,
-  MAX_USAGE_LIMIT_EVENTS,
+  MAX_RECOVERIES,
   type FailoverAttempt,
   type FailoverLedger,
   type UsageLimit,
@@ -107,28 +106,34 @@ describe("usage limits pause the task instead of failing it", () => {
     );
   });
 
-  test("a runner that always reports a usage limit exhausts a typed budget", async () => {
+  test("waiting for the same account's reset spends no recovery", async () => {
     const runners = fleet(oneRunner);
-    for (let index = 0; index < 10; index++) runners.outcomes.push(limited("agentbox", null));
-    let settled = 0;
-    const run = runWithFailover(
+    for (let index = 0; index < 5; index++) runners.outcomes.push(limited("agentbox", null));
+    const result = await runWithFailover(
       input(),
       runners.attempt,
-      async () => {
-        settled++;
-      },
+      async () => undefined,
       runners.wait,
     );
-    await expect(run).rejects.toBeInstanceOf(UsageLimitExhaustedError);
-    await expect(run).rejects.toMatchObject({
-      runnerId: "agentbox",
-      cause: { name: "RetryableRunnerError", runnerId: "agentbox" },
-    });
-    expect(runners.calls).toHaveLength(MAX_USAGE_LIMIT_EVENTS);
-    expect(settled).toBe(MAX_USAGE_LIMIT_EVENTS);
-    expect(runners.pauses).toHaveLength(MAX_USAGE_LIMIT_EVENTS - 1);
+    expect(result.stopReason).toBe("end_turn");
+    expect(runners.calls).toHaveLength(6);
+    expect(runners.pauses).toHaveLength(5);
     expect(runners.pauses[0]!.resumeAt - runners.pauses[0]!.at).toBe(15 * 60_000);
     expect(runners.calls.at(-1)!.prompt.match(/usage limit/g)).toHaveLength(1);
+  });
+
+  test("moving to another account after a usage limit spends a recovery", async () => {
+    const runners = fleet((limit) => (limit ? "spare-box" : "agentbox"));
+    runners.outcomes.push(
+      limited("agentbox", RESET),
+      new RetryableRunnerError("spare-box", "Interrupted"),
+      new RetryableRunnerError("spare-box", "Lost the session"),
+    );
+    await expect(
+      runWithFailover(input(), runners.attempt, async () => undefined, runners.wait),
+    ).rejects.toMatchObject({ name: "RecoveryBudgetExhausted", attempts: 3, repeated: false });
+    expect(runners.calls).toHaveLength(MAX_RECOVERIES + 1);
+    expect(runners.pauses).toEqual([]);
   });
 
   test("placement pauses that would not wait stop instead of spinning", async () => {
@@ -139,16 +144,16 @@ describe("usage limits pause the task instead of failing it", () => {
     });
     await expect(
       runWithFailover(input(), runners.attempt, async () => undefined, runners.wait),
-    ).rejects.toBeInstanceOf(UsageLimitExhaustedError);
-    expect(attempts).toBe(MAX_USAGE_LIMIT_EVENTS + 1);
-    expect(runners.pauses).toHaveLength(MAX_USAGE_LIMIT_EVENTS);
+    ).rejects.toBeInstanceOf(RecoveryBudgetExhausted);
+    expect(attempts).toBe(MAX_RECOVERIES + 2);
+    expect(runners.pauses).toHaveLength(MAX_RECOVERIES + 1);
     expect(runners.pauses.slice(1).every((pause) => pause.at === RESET)).toBe(true);
   });
 
   test("waiting for every account to recover spends no attempt budget", async () => {
     let waits = 0;
     const runners = fleet((_limit, now) => {
-      if (waits >= MAX_USAGE_LIMIT_EVENTS * 2) return "agentbox";
+      if (waits >= 6) return "agentbox";
       waits++;
       return new UsageLimitPause("claude", now + 30 * 60_000, null, null);
     });
@@ -159,7 +164,7 @@ describe("usage limits pause the task instead of failing it", () => {
       runners.wait,
     );
     expect(result.stopReason).toBe("end_turn");
-    expect(runners.pauses).toHaveLength(MAX_USAGE_LIMIT_EVENTS * 2);
+    expect(runners.pauses).toHaveLength(6);
     expect(runners.calls).toHaveLength(1);
   });
 
@@ -177,14 +182,22 @@ describe("usage limits pause the task instead of failing it", () => {
     ]);
   });
 
-  test("usage-limit responses without a placement pause are also bounded", async () => {
+  test("a usage limit after the budget is spent waits for the reset instead of moving", async () => {
     const runners = fleet(() => "agentbox");
-    for (let index = 0; index < 10; index++) runners.outcomes.push(limited("agentbox", RESET));
-    await expect(
-      runWithFailover(input(), runners.attempt, async () => undefined, runners.wait),
-    ).rejects.toBeInstanceOf(UsageLimitExhaustedError);
-    expect(runners.calls).toHaveLength(MAX_USAGE_LIMIT_EVENTS);
-    expect(runners.pauses).toHaveLength(0);
+    runners.outcomes.push(
+      new RetryableRunnerError("agentbox", "Interrupted"),
+      new RetryableRunnerError("agentbox", "Lost the session"),
+      limited("agentbox", RESET),
+    );
+    const result = await runWithFailover(
+      input(),
+      runners.attempt,
+      async () => undefined,
+      runners.wait,
+    );
+    expect(result.stopReason).toBe("end_turn");
+    expect(runners.pauses.map((pause) => pause.resumeAt)).toEqual([RESET + 60_000]);
+    expect(runners.calls.at(-1)!.at).toBe(RESET + 60_000);
   });
 
   test("work that cannot start for a usage limit waits for the reset", async () => {
@@ -438,9 +451,9 @@ describe("agent settings changed during a quota wait", () => {
           },
         },
       ),
-    ).rejects.toBeInstanceOf(UsageLimitExhaustedError);
-    expect(attempts).toBe(MAX_USAGE_LIMIT_EVENTS);
-    expect(waits).toBe(MAX_USAGE_LIMIT_EVENTS);
+    ).rejects.toBeInstanceOf(RecoveryBudgetExhausted);
+    expect(attempts).toBe(MAX_RECOVERIES + 1);
+    expect(waits).toBe(MAX_RECOVERIES + 1);
   });
 
   test("a fallback added while waiting is used", async () => {
@@ -502,8 +515,11 @@ function memoryLedger() {
       const mine = rows.filter((row) => row.policyKey === policyKey && !row.closed);
       return {
         excluded: [...new Set(mine.map((row) => row.excludedKey).filter(Boolean))],
-        failures: mine.filter((row) => row.outcome === "failed").length,
-        usageLimits: mine.filter((row) => row.outcome === "usage_limit").length,
+        recoveries: mine.filter(
+          (row, index) =>
+            row.outcome !== "usage_limit" ||
+            (mine[index + 1] !== undefined && mine[index + 1]!.runnerId !== row.runnerId),
+        ).length,
       };
     },
     async record(entry) {
@@ -563,7 +579,12 @@ describe("persisted fallback attempts", () => {
 
   test("the failure budget spent before a restart is not granted again", async () => {
     const { ledger } = memoryLedger();
-    const fail = (runnerId: string) => new RetryableRunnerError(runnerId, "Interrupted");
+    const reasons: Record<string, string> = {
+      "runner-1": "Interrupted",
+      "runner-2": "Lost the session",
+      "runner-3": "Crashed",
+    };
+    const fail = (runnerId: string) => new RetryableRunnerError(runnerId, reasons[runnerId]!);
     let calls = 0;
     await expect(
       runWithFailover(
@@ -591,7 +612,7 @@ describe("persisted fallback attempts", () => {
         undefined,
         ledger,
       ),
-    ).rejects.toBeInstanceOf(RetryableRunnerError);
+    ).rejects.toBeInstanceOf(RecoveryBudgetExhausted);
     expect(after).toEqual(["runner-2", "runner-3"]);
   });
 
@@ -622,12 +643,11 @@ describe("persisted fallback attempts", () => {
     expect(order).toEqual(["record", "settle"]);
     expect(await ledger.load(rows[0]!.policyKey)).toEqual({
       excluded: ["runner-1"],
-      failures: 1,
-      usageLimits: 0,
+      recoveries: 1,
     });
   });
 
-  test("a handover is recorded without spending an attempt, and a pure wait is not recorded", async () => {
+  test("a handover spends a recovery, and a pure wait is not recorded", async () => {
     const { rows, ledger } = memoryLedger();
     const runners = fleet((limit, now) =>
       limit && limit.resumeAt > now
@@ -644,17 +664,16 @@ describe("persisted fallback attempts", () => {
       ["handed_over", "old"],
       ["usage_limit", ""],
     ]);
-    expect((await ledger.load(rows[0]!.policyKey)).failures).toBe(0);
   });
 
-  test("usage-limit events spent before a restart stay spent", async () => {
+  test("recoveries spent before a restart stay spent", async () => {
     const { ledger } = memoryLedger();
-    for (let event = 0; event < MAX_USAGE_LIMIT_EVENTS; event++)
+    for (let event = 0; event <= MAX_RECOVERIES; event++)
       await ledger.record({
         policyKey: JSON.stringify([null, null, null]),
-        outcome: "usage_limit",
-        runnerId: "agentbox",
-        excludedKey: "",
+        outcome: "failed",
+        runnerId: `runner-${event}`,
+        excludedKey: `runner-${event}`,
       });
     let calls = 0;
     await expect(
@@ -668,7 +687,7 @@ describe("persisted fallback attempts", () => {
         fleet(oneRunner).wait,
         ledger,
       ),
-    ).rejects.toBeInstanceOf(UsageLimitExhaustedError);
+    ).rejects.toBeInstanceOf(RecoveryBudgetExhausted);
     expect(calls).toBe(0);
   });
 
@@ -758,7 +777,7 @@ test("switching to saved settings keeps that configuration's spent failures and 
       },
       ledger,
     ),
-  ).rejects.toBeInstanceOf(RetryableRunnerError);
+  ).rejects.toBeInstanceOf(RecoveryBudgetExhausted);
   expect(attempted).toEqual([
     ["claude", []],
     ["codex", ["runner-1", "runner-2"]],
@@ -840,5 +859,51 @@ describe("the transcript replayed after a failure stays small", () => {
     );
     await runWithFailover(input(), runners.attempt, async () => undefined);
     expect(runners.calls[1]!.prompt.length).toBeLessThan(220_000);
+  });
+});
+
+describe("one recovery budget per turn", () => {
+  test("two failures then a third raise the budget error naming each attempt", async () => {
+    const runners = fleet(() => "agentbox");
+    runners.outcomes.push(
+      new RetryableRunnerError("runner-1", "Interrupted"),
+      new RetryableRunnerError("runner-2", "Lost the session"),
+      new RetryableRunnerError("runner-3", "Crashed"),
+    );
+    const run = runWithFailover(input(), runners.attempt, async () => undefined);
+    await expect(run).rejects.toMatchObject({
+      name: "RecoveryBudgetExhausted",
+      attempts: 3,
+      repeated: false,
+      stops: [
+        { where: "runner-1", reason: "Interrupted" },
+        { where: "runner-2", reason: "Lost the session" },
+        { where: "runner-3", reason: "Crashed" },
+      ],
+    });
+    expect(runners.calls).toHaveLength(3);
+  });
+
+  test("the same failure on two runners stops after the second", async () => {
+    const runners = fleet(() => "agentbox");
+    runners.outcomes.push(
+      new RetryableRunnerError("runner-1", "Worker exited with signal 9 in phase 01M8TF7Y"),
+      new RetryableRunnerError("runner-2", "Worker exited with signal 15 in phase 01M8W0T3"),
+    );
+    await expect(
+      runWithFailover(input(), runners.attempt, async () => undefined),
+    ).rejects.toMatchObject({ name: "RecoveryBudgetExhausted", attempts: 2, repeated: true });
+    expect(runners.calls).toHaveLength(2);
+  });
+
+  test("a handover spends a recovery", async () => {
+    const runners = fleet(() => "agentbox");
+    const handover = (runnerId: string) =>
+      new RetryableRunnerError(runnerId, "Handed over", undefined, false, undefined, false, true);
+    runners.outcomes.push(handover("runner-1"), handover("runner-2"), handover("runner-3"));
+    await expect(
+      runWithFailover(input(), runners.attempt, async () => undefined),
+    ).rejects.toBeInstanceOf(RecoveryBudgetExhausted);
+    expect(runners.calls).toHaveLength(3);
   });
 });

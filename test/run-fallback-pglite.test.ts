@@ -96,19 +96,16 @@ describePglite((open) => {
       );
       expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "policy"))).toEqual({
         excluded: ["box", "account", "other"],
-        failures: 1,
-        usageLimits: 1,
+        recoveries: 2,
       });
       expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "other"))).toEqual({
         excluded: [],
-        failures: 0,
-        usageLimits: 0,
+        recoveries: 0,
       });
       await db.run((q) => closeFallbackAttemptsSteps(q, run.id, "call", 9));
       expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "policy"))).toEqual({
         excluded: [],
-        failures: 0,
-        usageLimits: 0,
+        recoveries: 0,
       });
     } finally {
       await close();

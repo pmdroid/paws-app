@@ -3183,7 +3183,7 @@ async function handoverWaitNotice(store: Db, move: HandoverMove, why: string): P
   return `Waiting to move this session from ${from}: ${why} Paws moves it as soon as a runner fits.\n`;
 }
 
-export { UsageLimitExhaustedError, UsageLimitPause } from "./failover";
+export { UsageLimitPause } from "./failover";
 export { createFindingGroupHelper } from "./finding-groups";
 
 async function hiddenCheckpoint(
