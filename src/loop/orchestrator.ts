@@ -3006,32 +3006,6 @@ export class Orchestrator {
       if (capacityWaitIn(error) && item?.currentRunId)
         capacityRun = { itemId: item.id, runId: item.currentRunId };
       if (
-        item?.state === "queued" &&
-        !item.cancelRequested &&
-        !this.shuttingDown &&
-        capacityWaitIn(error) &&
-        (await context.isCurrent())
-      ) {
-        if (item.currentRunId)
-          await this.store.run((q) => closeActiveRunSteps(q, item.currentRunId!, this.now()));
-        const wait = await this.nextRunnerWait(job, error);
-        if (
-          wait &&
-          (await waitForRunnerSlot(this.store, job, this.now(), this.runnerWaitMs(wait), wait)) ===
-            "parked"
-        ) {
-          capacityParked = true;
-          journalCaught(
-            error,
-            "orchestrator.executeRetried.startSlot",
-            item.id,
-            "queued until its runner has a free slot",
-            this.options.journal,
-          );
-          return;
-        }
-      }
-      if (
         this.shuttingDown ||
         !item ||
         !(await context.isCurrent()) ||
@@ -3071,6 +3045,21 @@ export class Orchestrator {
         return;
       }
       if (item.state === "queued") {
+        const now = this.now();
+        if (item.currentRunId)
+          await this.store.transaction(function* (q) {
+            if (yield* context.isCurrentSteps(q))
+              yield* closeActiveRunSteps(q, item.currentRunId!, now);
+          });
+        const wait = await this.nextRunnerWait(job, error);
+        if (
+          wait &&
+          (await waitForRunnerSlot(this.store, job, this.now(), this.runnerWaitMs(wait), wait)) ===
+            "parked"
+        ) {
+          capacityParked = true;
+          return;
+        }
         if (job.attempts >= job.maxAttempts || error instanceof RunnerCommandRejectedError)
           await this.fail(
             item,
