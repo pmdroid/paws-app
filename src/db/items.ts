@@ -189,6 +189,34 @@ export function* listInFlightItemsSteps(q: Q): Steps<WorkItemRecord[]> {
   return yield* listWorkItemsByStatesSteps(q, IN_FLIGHT_ITEM_STATES);
 }
 
+export function* listAwakeAccrualItemsSteps(q: Q) {
+  const { workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: workItem.id,
+        state: workItem.state,
+        checkpoint: workItem.checkpoint,
+        acceptedHead: workItem.acceptedHead,
+        lastMonoMs: workItem.lastMonoMs,
+        implementMs: workItem.implementMs,
+        fixMs: workItem.fixMs,
+        closeoutMs: workItem.closeoutMs,
+        maxAwakeMs: workItem.maxAwakeMs,
+        maxFixMs: workItem.maxFixMs,
+        maxCloseoutMs: workItem.maxCloseoutMs,
+      })
+      .from(workItem)
+      .where(inArray(workItem.state, [...IN_FLIGHT_ITEM_STATES]))
+      .orderBy(asc(workItem.createdAt), asc(workItem.id)),
+  );
+  return rows.map((row) => ({
+    ...row,
+    state: row.state as WorkItemState,
+    checkpoint: row.checkpoint as Checkpoint | null,
+  }));
+}
+
 /**
  * What the `work_item_event` row of a transition records beyond the edge itself. A plain
  * transition passes nothing. `restart()` passes kind `restart` with its reason and `ask()` passes
