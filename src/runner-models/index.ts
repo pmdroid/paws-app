@@ -1,6 +1,7 @@
 import {
   agentModelSourcesSteps,
   cachedAgentModelsSteps,
+  newestAgentModelsSteps,
   latestModelCatalogRowSteps,
   finishAgentModelProbeSteps,
   insertAgentModelProbeSteps,
@@ -30,6 +31,7 @@ import {
 } from "../runner-placement";
 import type { AgentProfile } from "../config";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
+import type { z } from "zod";
 import {
   BUNDLED_MODELS,
   MODELS_DEV_URL,
@@ -43,6 +45,8 @@ import {
 type Agent = AgentModelSource["agent"];
 type Choice = { id: string; name: string };
 type Source = AgentModelSource;
+const ModelProbeSchema = RunnerHealthResultSchema.pick({ efforts: true, effort: true, fast: true });
+type ModelProbe = z.infer<typeof ModelProbeSchema>;
 type Principal = { workspaceId: string; userId: string };
 export type AgentModelCatalog = {
   agent: Agent;
@@ -199,6 +203,7 @@ export function createRunnerModels(options: {
 }) {
   const { store, work } = options;
   const now = options.now ?? Date.now;
+  const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
   let bundled = bundledList();
   let bundledAt = 0;
   let openRouter: OpenRouterModel[] = [];
@@ -340,18 +345,33 @@ export function createRunnerModels(options: {
     q: Q,
     principal: { workspaceId: string; userId: string },
   ): Steps<AgentModelCatalog[]> {
+    const key = JSON.stringify([principal.workspaceId, principal.userId]);
+    let catalogsByPrincipal = catalogsByQuery.get(q);
+    if (!catalogsByPrincipal) {
+      catalogsByPrincipal = new Map();
+      catalogsByQuery.set(q, catalogsByPrincipal);
+    }
+    const cached = catalogsByPrincipal.get(key);
+    if (cached) return cached;
     if (
       !workspaceMemberUsable(
         yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId),
       )
     )
       throw new Error("Workspace access is unavailable.");
-    const rows: Array<Source & { model: string; resultJson: string; updatedAt: number }> = [];
-    for (const source of yield* agentModelSourcesSteps(q, Number.MAX_SAFE_INTEGER))
-      if (source.workspaceId === principal.workspaceId && source.userId === principal.userId)
-        for (const row of yield* cachedAgentModelsSteps(q, source))
-          rows.push({ ...source, ...row });
-    rows.sort((a, b) => b.updatedAt - a.updatedAt);
+    const sources = yield* agentModelSourcesSteps(q, Number.MAX_SAFE_INTEGER, principal);
+    const newest = new Map(
+      (yield* newestAgentModelsSteps(q, sources)).map((row) => [`${row.agent}\n${row.model}`, row]),
+    );
+    const parsed = new Map<string, ModelProbe | null>();
+    const modelProbe = (agent: string, model: string) => {
+      const rowKey = `${agent}\n${model}`;
+      if (!parsed.has(rowKey)) {
+        const row = newest.get(rowKey);
+        parsed.set(rowKey, row ? ModelProbeSchema.parse(JSON.parse(row.resultJson)) : null);
+      }
+      return parsed.get(rowKey)!;
+    };
     const catalogs: AgentModelCatalog[] = [];
     const apiKey = openRouter.length > 0 && options.apiKeyAccountSteps;
     const routed =
@@ -359,7 +379,7 @@ export function createRunnerModels(options: {
         ? openRouter.map((model) => ({ ...model, efforts: null, defaultEffort: null }))
         : [];
     for (const agent of ["claude", "codex", "grok", "opencode"] as const) {
-      const header = rows.find((row) => row.agent === agent && row.model === "");
+      const header = newest.get(`${agent}\n`);
       if (!header) {
         if (agent === "opencode") {
           const empty = { efforts: [], defaultModel: null, updatedAt: openRouterAt };
@@ -383,12 +403,8 @@ export function createRunnerModels(options: {
         continue;
       }
       const result = RunnerHealthResultSchema.parse(JSON.parse(header.resultJson));
-      const probed = (model: string) => {
-        const row = rows.find((entry) => entry.agent === agent && entry.model === model);
-        return row ? RunnerHealthResultSchema.parse(JSON.parse(row.resultJson)) : null;
-      };
       const current = (model: string) =>
-        probed(model) ?? (result.identity?.model === model ? result : null);
+        modelProbe(agent, model) ?? (result.identity?.model === model ? result : null);
       catalogs.push({
         agent,
         updatedAt: header.updatedAt,
@@ -409,6 +425,7 @@ export function createRunnerModels(options: {
       if (agent === "opencode")
         listed.push(...routed.filter(({ id }) => !listed.some((model) => model.id === id)));
     }
+    catalogsByPrincipal.set(key, catalogs);
     return catalogs;
   }
   return {
