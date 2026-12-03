@@ -14,6 +14,7 @@ import {
   workspaceMemberSteps,
   workspaceMemberUsable,
   type AgentModelSource,
+  type RepositoryAgentSettings,
   type Q,
   type Steps,
   type Db,
@@ -79,22 +80,27 @@ export function resolveModelFamily(value: string, catalogIds: readonly string[])
 
 export function* repositoryProfileSteps(
   q: Q,
-  placement: RunnerPlacement,
+  placement: Pick<RunnerPlacement, "previewSteps">,
   itemId: string,
   role: "implementer" | "reviewer",
   profile: AgentProfile,
   repository?: { owner: string; repo: string },
+  limits?: RepositoryAgentSettings,
 ): Steps<AgentProfile | string> {
+  const { agent, model, effort } = profile;
+  const allowedModels = limits?.allowedModels?.[agent];
+  const maxEffort = limits?.maxEffort?.[agent];
+  if (limits?.allowedAgents && !limits.allowedAgents.includes(agent))
+    return "not allowed for this repository";
   const preview = placement.previewSteps;
   if (!preview) return "no usable agent account";
   const request = { itemId, role, repository, purpose: "work" as const };
-  const { agent, model, effort } = profile;
   try {
     const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
     if (!candidates.length) return "no usable agent account";
-    if (model === null && effort === undefined) return profile;
+    if (model === null && effort === undefined && !allowedModels && !maxEffort) return profile;
     const listed = new Set<string>();
-    const supported = new Map<string, Set<string>>();
+    const supported = new Map<string, Map<string, string | undefined>>();
     for (const runner of candidates) {
       const row = yield* latestModelCatalogRowSteps(q, runner.id, agent);
       if (!row) continue;
@@ -103,32 +109,59 @@ export function* repositoryProfileSteps(
       for (const id of ids ?? []) {
         if (!id) continue;
         listed.add(id);
-        if (effort !== undefined) {
+        let selectedEffort = effort;
+        if (effort !== undefined || maxEffort !== undefined) {
           const probe = yield* latestModelCatalogRowSteps(q, runner.id, agent, id);
           const result = probe
             ? RunnerHealthResultSchema.parse(JSON.parse(probe.resultJson))
             : header.identity?.model === id
               ? header
               : null;
-          if (!result?.efforts?.some((choice) => choice.id === effort)) continue;
+          const efforts = result?.efforts?.map((choice) => choice.id) ?? [];
+          const requested = effort ?? result?.effort;
+          const rank = efforts.indexOf(requested ?? "");
+          if (maxEffort !== undefined) {
+            const maximum = efforts.indexOf(maxEffort);
+            if (maximum < 0) continue;
+            selectedEffort = rank < 0 || rank > maximum ? maxEffort : (requested ?? undefined);
+          } else if (rank < 0) continue;
         }
         let runners = supported.get(id);
-        if (!runners) supported.set(id, (runners = new Set()));
-        runners.add(runner.id);
+        if (!runners) supported.set(id, (runners = new Map()));
+        runners.set(runner.id, selectedEffort);
       }
     }
-    if (model === null)
+    if (model === null && !allowedModels && maxEffort === undefined)
       return supported.size ? profile : "the default model has no matching probed effort";
-    const selected = resolveModelFamily(model, [...supported.keys()]);
-    const runners = supported.get(selected);
-    if (!runners)
-      return listed.has(resolveModelFamily(model, [...listed]))
-        ? "the model has no matching probed effort"
-        : "the model is missing from eligible runners' probed catalogs";
-    const matching = yield* preview(q, { ...request, profile: { agent, model: selected } });
-    return matching.some(({ id }) => runners.has(id))
-      ? { ...profile, model: selected }
-      : "no usable agent account for the model";
+    const listedModel = model === null ? null : resolveModelFamily(model, [...listed]);
+    const selected =
+      model === null
+        ? [...supported.keys()].find((id) => !allowedModels || allowedModels.includes(id))
+        : resolveModelFamily(model, [...supported.keys()]);
+    const concreteModel = selected && supported.has(selected) ? selected : listedModel;
+    if (
+      allowedModels &&
+      (concreteModel !== null
+        ? !allowedModels.includes(concreteModel)
+        : ![...listed].some((id) => allowedModels.includes(id)))
+    )
+      return "not allowed for this repository";
+    const runners = concreteModel === null ? undefined : supported.get(concreteModel);
+    if (!runners || concreteModel === null)
+      return model === null
+        ? "the default model has no matching probed effort"
+        : listed.has(concreteModel ?? model)
+          ? "the model has no matching probed effort"
+          : "the model is missing from eligible runners' probed catalogs";
+    const matching = yield* preview(q, { ...request, profile: { agent, model: concreteModel } });
+    const runner = matching.find(({ id }) => runners.has(id));
+    if (!runner) return "no usable agent account for the model";
+    const chosenEffort = runners.get(runner.id);
+    return {
+      ...profile,
+      model: concreteModel,
+      ...(chosenEffort === undefined ? {} : { effort: chosenEffort }),
+    };
   } catch (error) {
     if (error instanceof PlacementUnavailableError) return "no usable agent account";
     throw error;

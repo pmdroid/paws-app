@@ -603,6 +603,13 @@
       "when": 1796270063469,
       "tag": "0085_runner_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1796275875331,
+      "tag": "0086_repository_agent_settings",
+      "breakpoints": true
     }
   ]
 }

@@ -467,6 +467,9 @@ import {
   listWorkItemsSteps,
   afterCommit,
   getWorkItemRepositorySteps,
+  itemOwnerScopeRowSteps,
+  repositoryAgentSettingsSteps,
+  type RepositoryAgentSettings,
   acceptLinearStopSteps,
   advanceLinearSessionGenerationSteps,
   applyLinearCommandSteps,
@@ -1006,6 +1009,7 @@ export type OrchestratorOptions = {
     role: ProfileRole,
     profile: AgentProfile,
     repository?: RepositoryBinding,
+    limits?: RepositoryAgentSettings,
   ) => Steps<AgentProfile | string>;
   modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
   itemRunners?: (
@@ -10062,10 +10066,24 @@ export class Orchestrator {
     binding?: RepositoryBinding,
     keepRepository = false,
   ): Steps<ProfileSnapshot> {
+    const bound = binding ?? (yield* getWorkItemRepositorySteps(q, itemId));
+    const scope = bound && (yield* itemOwnerScopeRowSteps(q, itemId));
+    const limits =
+      bound && scope?.workspaceId
+        ? yield* repositoryAgentSettingsSteps(q, scope.workspaceId, `${bound.owner}/${bound.repo}`)
+        : null;
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
     const preset = !problems && Boolean(labels?.implementer || labels?.reviewer);
     const source = preset ? "label" : "workspace";
+    const thoughts: string[] = [];
+    const override = limits?.reviewer;
+    if (override) {
+      resolved.reviewer = override;
+      const fallback = readAgentSettings(config).defaults.reviewerFallback;
+      if (fallback) resolved.reviewerFallback = fallback;
+      else delete resolved.reviewerFallback;
+    }
     const selection = yield* this.resolveProfileModelSteps(
       q,
       itemId,
@@ -10074,17 +10092,23 @@ export class Orchestrator {
     );
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
-    const refused: string[] = [];
     if (!preset && !problems) {
       for (const role of ["implementer", "reviewer"] as const) {
         const profile = repository?.agents?.[role];
-        if (!profile) continue;
+        if (!profile || (role === "reviewer" && override)) continue;
         const result = keepRepository
           ? previous?.sources?.[role] === "repository"
             ? previous.profiles[role]
             : undefined
           : this.options.repositoryProfile
-            ? yield* this.options.repositoryProfile(q, itemId, role, profile, binding)
+            ? yield* this.options.repositoryProfile(
+                q,
+                itemId,
+                role,
+                profile,
+                binding,
+                limits ?? undefined,
+              )
             : "no usable agent account";
         checked[role] = result;
         if (typeof result !== "string") accepted[role] = result;
@@ -10103,8 +10127,13 @@ export class Orchestrator {
       }
       for (const role of ["implementer", "reviewer"] as const) {
         const profile = repository?.agents?.[role];
+        if (role === "reviewer" && override) continue;
         const chosen = accepted[role];
         if (chosen) {
+          if (!keepRepository && profile?.effort && chosen.effort !== profile.effort)
+            thoughts.push(
+              `\`.agents/paws.yaml\` ${role} effort was clamped to ${chosen.effort} for this repository.`,
+            );
           selection.profiles[role] = chosen;
           delete selection.requestedModels?.[role];
         } else if (profile && (checked[role] || !keepRepository)) {
@@ -10113,7 +10142,7 @@ export class Orchestrator {
             typeof result === "string"
               ? result
               : "implementer and reviewer must use different agents or models";
-          refused.push(
+          thoughts.push(
             `\`.agents/paws.yaml\` asks for ${role} ${profileDescription(profile)}; ${reason}. Using ${profileDescription(base[role])}.`,
           );
         }
@@ -10121,7 +10150,7 @@ export class Orchestrator {
     }
     const { implementer, reviewer, reviewerFallback } = selection.profiles;
     if (
-      repository &&
+      (repository || override) &&
       reviewerFallback &&
       (reviewerFallback.agent === reviewer.agent ||
         (reviewerFallback.agent === implementer.agent &&
@@ -10134,13 +10163,13 @@ export class Orchestrator {
       ...selection,
       sources: {
         implementer: accepted.implementer ? "repository" : source,
-        reviewer: accepted.reviewer ? "repository" : source,
+        reviewer: override ? "override" : accepted.reviewer ? "repository" : source,
       },
       mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
       profileThoughts: repository?.error
-        ? [repository.error]
-        : refused.length
-          ? refused
+        ? [repository.error, ...thoughts]
+        : thoughts.length
+          ? thoughts
           : keepRepository
             ? previous?.profileThoughts
             : undefined,
@@ -10253,6 +10282,19 @@ export class Orchestrator {
       return false;
     }
     if (answered) await this.saveProfileSnapshot(runId, saved);
+    const { implementer, reviewer } = saved.profiles;
+    if (
+      saved.sources?.reviewer === "override" &&
+      implementer.agent === reviewer.agent &&
+      implementer.model === reviewer.model
+    ) {
+      await this.fail(
+        item,
+        "reviewer_profile_conflict",
+        "The repository reviewer override matches the implementer. Choose a different reviewer in repository settings, then retry.",
+      );
+      return false;
+    }
     for (const thought of saved.profileThoughts ?? [])
       await this.post(
         item,
@@ -10260,9 +10302,12 @@ export class Orchestrator {
         thought,
         `${item.id}:repository-profile:${createHash("sha256").update(thought).digest("hex")}`,
       );
-    const sources = Object.entries(saved.profileLabels ?? {}).map(
-      ([role, label]) => `${role === "implementer" ? "Implementer" : "Reviewer"}: ${label} (label)`,
-    );
+    const sources = Object.entries(saved.profileLabels ?? {})
+      .filter(([role]) => role !== "reviewer" || saved.sources?.reviewer !== "override")
+      .map(
+        ([role, label]) =>
+          `${role === "implementer" ? "Implementer" : "Reviewer"}: ${label} (label)`,
+      );
     if (sources.length > 0)
       await this.post(item, "thought", sources.join("\n"), `${runId}:profile-labels`);
     return true;
@@ -12912,20 +12957,21 @@ export class Orchestrator {
       const saved = await this.readProfileSnapshot(run.id);
       if (!saved) continue;
       if (applies && !applies(saved)) continue;
-      const selection = saved.repositoryConfig
-        ? await this.selectRunProfiles(
-            run.itemId,
-            config,
-            saved.profileLabels,
-            saved.repositoryConfig,
-            saved,
-            true,
-          )
-        : await this.resolveProfileModels(
-            run.itemId,
-            withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels)),
-            saved,
-          );
+      const selection =
+        saved.repositoryConfig || this.options.readRepositoryConfig
+          ? await this.selectRunProfiles(
+              run.itemId,
+              config,
+              saved.profileLabels,
+              saved.repositoryConfig,
+              saved,
+              true,
+            )
+          : await this.resolveProfileModels(
+              run.itemId,
+              withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels)),
+              saved,
+            );
       const { profiles } = selection;
       if (
         Bun.deepEquals(saved.profiles, profiles) &&
@@ -14289,7 +14335,7 @@ function profileDescription(profile: AgentProfile): string {
 }
 
 type ProfileSnapshot = ProfileSelection & {
-  sources?: Record<ProfileRole, "label" | "repository" | "workspace">;
+  sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override">;
   mainCommit?: string | null;
   profileThoughts?: string[];
   repositoryConfig?: RepositoryConfig;
