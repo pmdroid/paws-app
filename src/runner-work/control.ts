@@ -173,8 +173,8 @@ export function createRunnerWork(options: {
     });
     const entry = { until: now() + REPOSITORY_VM_TTL_MS, vm };
     repositoryVms.set(repository, entry);
-    void vm.then((read) => {
-      if (read.error && repositoryVms.get(repository) === entry)
+    void vm.then((result) => {
+      if (result.error && repositoryVms.get(repository) === entry)
         entry.until = Math.min(entry.until, now() + REPOSITORY_VM_FAILED_TTL_MS);
     });
     return vm;

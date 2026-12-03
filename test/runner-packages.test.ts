@@ -184,14 +184,12 @@ test("heartbeats read a repository's packages once per 10 minutes", async () => 
   await db.run(function* (q) {
     yield* insertWorkItemSteps(q, "PAS-2");
     yield* q.exec(
-      q.orm
-        .insert(q.t.workItemRepository)
-        .values({
-          itemId: "PAS-2",
-          owner: "acme",
-          repo: "api",
-          remoteUrl: "https://github.com/acme/api.git",
-        }),
+      q.orm.insert(q.t.workItemRepository).values({
+        itemId: "PAS-2",
+        owner: "acme",
+        repo: "api",
+        remoteUrl: "https://github.com/acme/api.git",
+      }),
     );
     yield* q.exec(
       q.orm.insert(q.t.runnerExecutionUsage).values({
