@@ -299,3 +299,9 @@ export {
 } from "./toolchain-question";
 
 export { RunnerPackageRequestsSchema, RunnerPackageStatusSchema } from "./packages";
+
+export {
+  RunnerWorkFencedError,
+  runnerFailureStatus,
+  runnerRequestUnavailable,
+} from "./http-errors";
