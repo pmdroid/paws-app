@@ -1,5 +1,6 @@
 export const ALERT_KINDS = [
   { id: "agent_quota_exhausted", label: "Agent usage limit reached" },
+  { id: "agent_quota_stops", label: "Agent executions stopped at usage limits" },
   { id: "closeout_check_hold", label: "Closeout check failures are holding fix rounds" },
   { id: "dead_outbox", label: "Outbox delivery failed permanently" },
   { id: "deploy_lag", label: "Paws deployment is behind" },
@@ -8,6 +9,7 @@ export const ALERT_KINDS = [
   { id: "idle_capacity", label: "Runner slots are idle" },
   { id: "intake_backlog", label: "Linear intake is backed up" },
   { id: "issue_vm_oversize", label: "A repository requests an issue VM larger than available" },
+  { id: "issue_vm_setup_failing", label: "Issue VM setup is failing or stalled" },
   { id: "merge_stalled", label: "Merge queue is stalled" },
   { id: "orphaned_blocker", label: "A blocker has no active Paws item" },
   { id: "paws_overloaded", label: "Paws is overloaded" },

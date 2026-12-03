@@ -123,10 +123,11 @@ export async function exportAlerts(
   telemetry: Telemetry,
   now = Date.now(),
   muted: readonly string[] = [],
-  slack?: { settings: SlackDestination; origin: string },
+  slack?: { settings: SlackDestination; origin: string; agents?: Parameters<typeof readAlerts>[3] },
 ): Promise<void> {
   const open = new Map<string, ExportedAlertRow>();
-  for (const alert of await readAlerts(db, now))
+  const workspaceId = slack?.settings.workspaceId;
+  for (const alert of await readAlerts(db, now, undefined, slack?.agents, workspaceId))
     open.set(alert.id, {
       key: alert.id,
       severity: alert.severity,
