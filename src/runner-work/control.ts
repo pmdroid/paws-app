@@ -149,6 +149,7 @@ type ReadRepositoryVm = (repository: string) => Promise<RepositoryPackages>;
 
 const REPOSITORY_VM_TTL_MS = 10 * 60_000;
 const REPOSITORY_VM_FAILED_TTL_MS = 60_000;
+const EMPTY_PACKAGES: RepositoryPackages = { packages: [] };
 
 export function createRunnerWork(options: {
   store: Db;
@@ -167,17 +168,18 @@ export function createRunnerWork(options: {
   function repositoryVm(read: ReadRepositoryVm, repository: string): Promise<RepositoryPackages> {
     const cached = repositoryVms.get(repository);
     if (cached && now() < cached.until) return cached.vm;
-    const vm = read(repository).catch((error: unknown) => {
-      journalCaught(error, "control.heartbeat.readRepositoryVm", null);
-      return { packages: [], error: "unreadable" };
-    });
-    const entry = { until: now() + REPOSITORY_VM_TTL_MS, vm };
+    const entry = { until: now() + REPOSITORY_VM_TTL_MS, vm: Promise.resolve(EMPTY_PACKAGES) };
+    entry.vm = read(repository)
+      .catch((error: unknown) => {
+        journalCaught(error, "control.heartbeat.readRepositoryVm", null);
+        return { packages: [], error: "unreadable" };
+      })
+      .then((result) => {
+        if (result.error) entry.until = Math.min(entry.until, now() + REPOSITORY_VM_FAILED_TTL_MS);
+        return result;
+      });
     repositoryVms.set(repository, entry);
-    void vm.then((result) => {
-      if (result.error && repositoryVms.get(repository) === entry)
-        entry.until = Math.min(entry.until, now() + REPOSITORY_VM_FAILED_TTL_MS);
-    });
-    return vm;
+    return entry.vm;
   }
   /** Registered skills a runner should have installed. Removed ones are left out, so runners delete them. */
   function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
