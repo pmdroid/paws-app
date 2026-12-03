@@ -4,6 +4,7 @@ import {
   listWorkItemFactsSteps,
   listWorkItemsByStatesSteps,
   type Db,
+  type WorkItemFact,
   type WorkItemRecord,
 } from "../../../db";
 import { dashboardIssuePath } from "../../../dashboard-links";
@@ -22,12 +23,15 @@ export async function followUpsFor(
   options: LiveStatusOptions,
   records: readonly WorkItemRecord[],
   pawsHome?: string,
+  /** Every work item and its facts, when the caller has already read them all. */
+  known?: { all: readonly WorkItemRecord[]; facts: ReadonlyMap<string, WorkItemFact> },
 ): Promise<{ followUps: StatusFollowUp[]; filedFrom?: StatusFiledFrom }> {
   if (records.length === 0) return { followUps: [] };
-  const all = await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES));
-  const facts = new Map(
-    (await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]),
-  );
+  const all =
+    known?.all ?? (await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES)));
+  const facts =
+    known?.facts ??
+    new Map((await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]));
   const visible = (record: WorkItemRecord) =>
     options.sessionIds === undefined ||
     (record.sessionKey !== null && options.sessionIds.includes(record.sessionKey));
