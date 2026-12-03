@@ -488,6 +488,7 @@ try {
   else if (repositoriesOnly) await verifyRepositoryVm();
   else {
     await prepareDashboard();
+    await verifyIssueLayout();
     await verifyIssuesList();
     if (screenshotsOnly) await captureDesignScreens();
     else await verifyDashboard();
@@ -495,6 +496,51 @@ try {
 } finally {
   await browser.close();
   await f.close();
+}
+
+async function verifyIssueLayout() {
+  for (const width of [1440, 1024, 390]) {
+    current = `issue-layout@${width}`;
+    const page = await open(width);
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(f.origin + f.fill("/dashboard/issues/PAS-1"));
+    const frame = page.locator(".issue-page");
+    const document = frame.locator(".issue-document");
+    const rail = frame.getByRole("complementary", { name: "Issue properties" });
+    await expect(document.getByRole("heading", { name: "Fixture PAS-1" })).toBeVisible();
+    await expect(rail).toBeVisible();
+    await page.evaluate(() => window.document.fonts.ready.then(() => undefined));
+    const frameBox = (await frame.boundingBox())!;
+    const documentBox = (await document.boundingBox())!;
+    const railBox = (await rail.boundingBox())!;
+    expect(documentBox.x).toBeCloseTo(frameBox.x);
+    if (width === 390) {
+      expect(documentBox.width).toBeCloseTo(frameBox.width);
+      expect(railBox.y).toBeCloseTo(documentBox.y + documentBox.height);
+    } else {
+      expect(documentBox.width).toBeGreaterThanOrEqual(520);
+      expect(railBox.width).toBeCloseTo(240);
+      expect(railBox.x).toBeCloseTo(documentBox.x + documentBox.width);
+      expect(railBox.x + railBox.width).toBeCloseTo(frameBox.x + frameBox.width);
+    }
+    const [leftInset, rightInset] = await document.evaluate((element) => {
+      const { paddingLeft, paddingRight } = getComputedStyle(element);
+      return [parseFloat(paddingLeft), parseFloat(paddingRight)] as const;
+    });
+    for (const selector of [
+      ".issue-heading",
+      ".issue-id-row",
+      ".journey-activity",
+      ".journey-stepper",
+      ".issue-blocking",
+    ]) {
+      const box = (await document.locator(selector).boundingBox())!;
+      expect(box.x, selector).toBeCloseTo(documentBox.x + leftInset);
+      expect(box.width, selector).toBeCloseTo(documentBox.width - leftInset - rightInset);
+    }
+    await page.screenshot({ path: join(out, `issue-layout-${width}x900.png`) });
+    await page.context().close();
+  }
 }
 
 async function verifyIssuesList() {

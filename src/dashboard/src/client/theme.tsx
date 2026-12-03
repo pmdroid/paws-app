@@ -336,7 +336,10 @@ function replace(node: DOMNode): ReactElement | undefined {
         defaultValue={node.children.map((child) => ("data" in child ? child.data : "")).join("")}
       />
     );
-  if ((name === "button" && has("issue-more")) || (name === "a" && "data-issue-link" in attribs))
+  if (
+    (name === "button" && has("issue-more", "closeout-chip", "closeout-disclosure")) ||
+    (name === "a" && "data-issue-link" in attribs)
+  )
     return createElement(name, props, children());
   if (name === "button") {
     if (has("chk"))

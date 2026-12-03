@@ -283,7 +283,7 @@ function riskSection(repositories: readonly HighRiskRepository[]): string {
     settingsRow(
       {
         label: "High-risk paths",
-        hint: "Paws always treats .agents/** and .paws/** as high-risk. Globs here and in the repository's .paws/high-risk-paths add paths. The Risk card on each issue shows which lists matched.",
+        hint: "Paws always treats .agents/**, .paws/** and .rulecheck/** as high-risk. Globs here and in the repository's .paws/high-risk-paths add paths. The Risk card on each issue shows which lists matched.",
       },
       body,
     )

@@ -12,15 +12,16 @@ const ROUTES = `
 /api/link-asks /api/questions/answer /api/execution-controls /api/blocker-checks /api/fix-records
 /api/findings /api/finding-groups /api/review-findings/issues /api/visual-review-changes
 /api/settings/agents /api/settings/brief /api/settings/brief/preview
-/api/settings/agent-updates /api/settings/findings /api/settings/hooks /api/settings/issue-vm /api/settings/splits
+/api/settings/agent-updates /api/settings/alerts /api/settings/alerts/slack-channels /api/settings/alerts/test /api/settings/findings /api/settings/hooks /api/settings/issue-vm /api/settings/splits
 /api/settings/runner-prices /api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
 /api/settings/github-access /api/settings/storage /api/settings/closeout-summary
-/api/settings/repository-descriptions /api/settings/repository-vm /api/settings/issue-vm/members
+/api/settings/repository-descriptions /api/settings/repository-vm /api/settings/runner-packages
+/api/settings/issue-vm/members
 /api/settings/issue-vm/grants /api/settings/issue-vm/spend /api/settings/issue-vm/grants/:id
 /api/settings/runner-vm-keys /api/settings/linear-client/webhook-secret /api/settings/linear-client
 /api/settings/vm-providers /api/settings/vm-providers/check /api/settings/doctor
 /api/settings/storage/check /api/settings/telemetry /api/settings/telemetry/check
-/api/metrics /api/metrics/stages /api/alerts /api/settings/storage-usage /api/settings/storage-usage/refresh
+/api/metrics /api/metrics/stages /api/alerts /api/costs /api/settings/storage-usage /api/settings/storage-usage/refresh
 /api/settings/storage-cleanup /api/settings/storage-cleanup/preview
 /api/settings/storage-cleanup/run /api/settings/storage-cleanup/history
 /api/settings/probes/collect /api/retros/settings
@@ -39,7 +40,7 @@ const ROUTES = `
 /api/runners/:id/status /api/runners/:id/health /api/runners/:id/concurrency
 /api/runners/:id/repositories /api/runners/:id/policy /api/runners/:id/fix-slots
 /api/runners/:id/sessions/move /api/runners/:id/sessions/:session/move /api/runners/vm
-/api/runners/vm/delete /api/runners/vm/retry /api/runners/vm/pool /api/runners/vm/pools
+/api/runners/vm/delete /api/runners/vm/retry /api/runners/vm/pool /api/runners/vm/pools /api/runners/issue-vms
 /api/runners/agent-accounts /api/runners/agent-accounts/order
 /api/runners/agent-accounts/:id/extra-usage /api/runners/agent-accounts/:id/enabled
 /api/runners/agent-accounts/:id /api/runners/agent-accounts/:id/sign-in

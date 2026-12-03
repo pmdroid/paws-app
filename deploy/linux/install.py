@@ -711,7 +711,7 @@ def admitted_release(manifest, fingerprint, reinstall=False):
 
 def active_executions():
     """The agent and check units still running, as systemctl lists them; raises when systemctl cannot say."""
-    return release.command(["/usr/bin/systemctl", "list-units", "--all", "--state=active,activating,deactivating", "--no-legend", "--no-pager", "--plain", "paws-agent@*.service", "paws-check@*.service", "paws-check-witness@*.service"]).strip()
+    return release.command(["/usr/bin/systemctl", "list-units", "--all", "--state=active,activating,deactivating", "--no-legend", "--no-pager", "--plain", "paws-agent@*.service", "paws-agent-sweep@*.service", "paws-check@*.service", "paws-check-witness@*.service"]).strip()
 
 
 def refuse_active_executions():
@@ -1042,6 +1042,99 @@ def lock_install():
     return lock
 
 
+def process_tmp_references(root, proc):
+    held = set()
+    for process in proc.iterdir():
+        if not process.name.isdecimal():
+            continue
+        links = [process / "cwd"]
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            links.extend((process / "fd").iterdir())
+        for link in links:
+            try:
+                target = os.readlink(link)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            for path in {target, target.removesuffix(" (deleted)")}:
+                parts = pathlib.Path(path).parts
+                depth = len(root.parts)
+                if parts[:depth] == root.parts and len(parts) > depth:
+                    held.add(parts[depth])
+    return held
+
+
+def directory_mount(fd):
+    with open(f"/proc/self/fdinfo/{fd}") as info:
+        for line in info:
+            if line.startswith("mnt_id:"):
+                return line.split()[1]
+    raise OSError("Could not identify temporary directory mount")
+
+
+def remove_agent_tmp(parent, name, info, device, mount, uid, totals):
+    if info.st_dev != device or info.st_uid != uid:
+        raise OSError("Temporary entry has a different device or owner")
+    if stat.S_ISDIR(info.st_mode):
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            opened = os.fstat(fd)
+            if (not os.path.samestat(info, opened) or info.st_ctime_ns != opened.st_ctime_ns
+                    or directory_mount(fd) != mount):
+                raise OSError("Temporary directory changed or is a mount point")
+            for child in os.listdir(fd):
+                child_info = os.stat(child, dir_fd=fd, follow_symlinks=False)
+                remove_agent_tmp(fd, child, child_info, device, mount, uid, totals)
+            if not os.path.samestat(info, os.stat(name, dir_fd=parent, follow_symlinks=False)):
+                raise OSError("Temporary directory changed during cleanup")
+            os.rmdir(name, dir_fd=parent)
+        finally:
+            os.close(fd)
+    else:
+        current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if not os.path.samestat(info, current) or current.st_ctime_ns != info.st_ctime_ns:
+            raise OSError("Temporary entry changed during cleanup")
+        os.unlink(name, dir_fd=parent)
+        totals["bytes"] += info.st_size
+
+
+def cleanup_agent_tmp(roots=(pathlib.Path("/tmp"), pathlib.Path("/var/tmp")),
+                      owner=pwd.getpwnam, proc=pathlib.Path("/proc")):
+    totals = {"event": "agent_tmp_cleanup", "removed": 0, "skipped": 0, "bytes": 0}
+    cutoff = time.time() - 6 * 3600
+    try:
+        uid = owner("paws-agent").pw_uid
+    except KeyError:
+        uid = None
+    for root in roots:
+        if uid is None:
+            break
+        try:
+            parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            continue
+        try:
+            names = os.listdir(parent)
+            try:
+                held = process_tmp_references(root, proc)
+                device, mount = os.fstat(parent).st_dev, directory_mount(parent)
+            except OSError:
+                totals["skipped"] += len(names)
+                continue
+            for name in names:
+                try:
+                    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                    if info.st_uid == uid and info.st_mtime <= cutoff and name not in held:
+                        remove_agent_tmp(parent, name, info, device, mount, uid, totals)
+                        totals["removed"] += 1
+                        continue
+                except (OSError, RecursionError):
+                    pass
+                totals["skipped"] += 1
+        finally:
+            os.close(parent)
+    print(json.dumps(totals), file=sys.stderr)
+
+
 def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: None, journal=None, defer=None):
     """Put the release in place beside the running one and run `prepare`, then stop the runner and switch `current`.
 
@@ -1104,6 +1197,7 @@ def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: No
             journal.end("agents")
             if defer is not None and active_executions():
                 return defer(), prepared
+            cleanup_agent_tmp()
             # deb-control.py ends this phase once the runner has started again.
             journal.start("stop-to-start")
             try:

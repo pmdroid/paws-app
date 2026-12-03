@@ -11,7 +11,11 @@ import {
   type ProviderVm,
 } from "../provisioning";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
-import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver";
+import {
+  createProviderIssueVmDriver,
+  installFailureMessage,
+  type IssueVmDriverOptions,
+} from "./driver";
 import { issueVmAptCommand, smallestIssueVmSize } from "./resources";
 import type { StartQueue } from "./start-queue";
 
@@ -181,10 +185,13 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
     if ((await bootstrap.startInstall(name, token)) === "succeeded") return;
     const deadline = clock.now() + (options.installMs ?? 900_000);
     for (;;) {
-      const status = await bootstrap.installStatus(name);
+      const status = await bootstrap.installStatus(name, "status-only");
       if (status === "succeeded") return;
       if (status === "failed")
-        throw new InstaBoxIssueVmError("failed", `The runner install on ${name} failed.`);
+        throw new InstaBoxIssueVmError(
+          "failed",
+          await installFailureMessage(bootstrap, name, token),
+        );
       if (clock.now() >= deadline)
         throw new InstaBoxIssueVmError("timeout", `The runner install on ${name} did not finish.`);
       await clock.sleep(pollMs);
@@ -220,7 +227,7 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
         input.size.cpu === undefined && input.size.memoryGb === undefined
           ? input.size
           : smallestIssueVmSize(
-              plan.sizes.map((s) => [s.vcpus, s.memMiB / 1024]),
+              plan.sizes.map((s) => [s.vcpus, s.memMiB / 1024, s.persistentDiskGiB]),
               {
                 vcpus: input.size.cpu ?? 0,
                 memoryGb: input.size.memoryGb ?? 0,

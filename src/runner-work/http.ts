@@ -76,7 +76,7 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
           liveAfter,
           accounts,
           conversationConcurrency,
-          packages: _,
+          packages,
           ...host
         } = heartbeat.parse(await readBoundedJson(request, WORK_BODY_LIMIT));
         return jsonResponse(
@@ -94,6 +94,7 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
             liveAfter,
             accounts,
             conversationConcurrency,
+            packages,
           ),
         );
       }

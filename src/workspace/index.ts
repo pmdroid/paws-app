@@ -46,3 +46,9 @@ export type { LinearBrowserIdentity } from "./oauth";
 
 export { canAct, isWorkspaceAdmin, LINEAR_GUEST_REFUSAL } from "./eligibility";
 export type { ActionActor, ActorAction, ActorEligibility } from "./eligibility";
+
+export {
+  createWorkspaceMemberSync,
+  WORKSPACE_MEMBER_SYNC_JOB,
+  WORKSPACE_MEMBER_SYNC_EVERY_MS,
+} from "./member-sync";

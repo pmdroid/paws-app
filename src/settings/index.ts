@@ -14,6 +14,11 @@ export {
 export type { RepositoryDescriptionSettingsOptions } from "./repository-descriptions";
 export { REPOSITORY_VM_SETTINGS_PATH, handleRepositoryVmSettingsRequest } from "./repository-vm";
 export type { RepositoryVmSettingsOptions } from "./repository-vm";
+export {
+  RUNNER_PACKAGES_SETTINGS_PATH,
+  handleRunnerPackagesSettingsRequest,
+} from "./runner-packages";
+export type { RunnerPackagesSettingsOptions } from "./runner-packages";
 export type { AgentSettingsOptions } from "./handler";
 export { activeRunnerReadiness } from "./reviewer-runners";
 export { activeAgentFleet } from "./agent-fleet";
@@ -30,6 +35,12 @@ export type {
 } from "./merging";
 export { HOOK_SETTINGS_PATH, handleHookSettingsRequest } from "./hooks";
 export type { HookSettingsOptions } from "./hooks";
+export {
+  ALERT_SETTINGS_PATH,
+  ALERT_SETTINGS_PATHS,
+  handleAlertSettingsRequest,
+  readAlertSettings,
+} from "./alerts";
 export { FINDING_SETTINGS_PATH, handleFindingSettingsRequest } from "./findings";
 export type { FindingSettingsOptions } from "./findings";
 export { TIME_LIMIT_SETTINGS_PATH, handleTimeLimitSettingsRequest } from "./time-limits";

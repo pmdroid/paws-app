@@ -122,6 +122,7 @@ export function createRunnerPlacement(options: {
   store: Db;
   requiresOAuthSteps?: (q: Q, accountId: string) => Steps<boolean>;
   refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
+  apiKeySteps?: (q: Q, accountId: string) => Steps<boolean>;
   sessionActorSteps?: (q: Q, sessionId: string) => Steps<string | undefined>;
   now?: () => number;
 }): RunnerPlacement {
@@ -435,7 +436,13 @@ export function createRunnerPlacement(options: {
       pinnedReachable &&
       (!catalog ||
         !input.profile.model ||
-        (yield* runnerOffersModelSteps(q, pinnedRunnerId!, agent, input.profile.model))) &&
+        (yield* runnerOffersModelSteps(
+          q,
+          pinnedRunnerId!,
+          agent,
+          input.profile.model,
+          !!options.apiKeySteps,
+        ))) &&
       !(
         pinnedFit &&
         "reason" in pinnedFit &&

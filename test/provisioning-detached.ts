@@ -93,6 +93,8 @@ export function detaching(exe: FakeExeDev): ExeDev & { outer: OuterCall[] } {
     id: exe.id,
     createVm: (name) => exe.createVm(name),
     deleteVm: (name) => exe.deleteVm(name),
+    pauseVm: (name) => exe.pauseVm(name),
+    resumeVm: (name) => exe.resumeVm(name),
     getVm: (name) => exe.getVm(name),
     listVms: () => exe.listVms(),
     listPools: () => exe.listPools(),

@@ -36,6 +36,9 @@ import {
   recordRunAgentSetupSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerAgentsSteps,
+  recordRunnerPackageStatesSteps,
+  runnerPackageRequestSteps,
+  type RunnerPackageReport,
   recordRunnerCapacityWakingSteps,
   recordRunnerHostStatusSteps,
   recordRunnerRepositoriesSteps,
@@ -772,6 +775,7 @@ export function createRunnerWork(options: {
       liveAfter?: number,
       accounts?: RunnerAccountCapability,
       conversations?: number,
+      packageStates?: readonly RunnerPackageReport[],
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -803,6 +807,8 @@ export function createRunnerWork(options: {
         if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
+        if (packageStates) yield* recordRunnerPackageStatesSteps(q, runnerId, packageStates, at);
+        const packages = yield* runnerPackageRequestSteps(q, runnerId);
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -893,6 +899,7 @@ export function createRunnerWork(options: {
           ...(concurrency === undefined ? {} : { concurrency }),
           ...(skills === undefined ? {} : { skills }),
           ...(targets === undefined ? {} : { agents: targets }),
+          ...(packages === undefined ? {} : { packages }),
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
         };
       });

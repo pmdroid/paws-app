@@ -183,3 +183,11 @@ export function accountAgentEnv(agent: string, home: string): Record<string, str
   }
   return { [variable]: credential.key };
 }
+
+export function openCodeModelEnv(agent: string, model: string | null): Record<string, string> {
+  if (agent !== "opencode" || !model?.startsWith("openrouter/")) return {};
+  const models = { [model.slice("openrouter/".length)]: {} };
+  return {
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({ model, provider: { openrouter: { models } } }),
+  };
+}

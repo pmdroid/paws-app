@@ -27,7 +27,6 @@ import {
   emptyCloseoutView,
   isOpen,
   parseCheckHash,
-  checkListKey,
   type CheckLogView,
 } from "./closeout";
 import { captureLogs, restoreLogs } from "./log-scroll";
@@ -865,13 +864,6 @@ function onClick(event: MouseEvent): void {
     closeout.attempt[itemId] = attempt;
     paint();
   }
-  if (action === "closeout-expand-all") {
-    const checks = closeoutChecks(itemId, attempt).filter((check) => check.kind !== "rule");
-    const open = !checks.every((check) => isOpen(closeout, itemId, attempt, check));
-    for (const check of checks) closeout.open[checkKey(itemId, attempt, check.id)] = open;
-    closeout.open[`section\n${checkListKey(itemId, attempt)}`] = open;
-    paint();
-  }
   if (!checkId) return;
   const key = checkKey(itemId, attempt, checkId);
   if (action === "file-finding-issue") {
@@ -1042,34 +1034,20 @@ function openLinkedCheck(): boolean {
     linkedHash = hash;
     return false;
   }
-  const route = currentRoute();
-  const fold = `section\ncloseout:${openIssue(route)}`;
-  if (openDetail({ route, issue: page.issue }) && closeout.open[fold] === undefined) {
-    closeout.open[fold] = true;
-    paint();
-    return true;
-  }
-  const sections = document.querySelectorAll(
-    '#page-content section[aria-label="Closeout"] [data-item]',
-  );
-  const found = [
-    ...new Set([...sections].map((element) => element.getAttribute("data-item") ?? "")),
-  ].flatMap((key) => {
-    const verdict = closeoutVerdict(key);
-    const attempt = verdict
-      ? attemptsOf(verdict).find((entry) => entry.number === linked.attempt)
-      : undefined;
-    return attempt?.checks.some((check) => check.id === linked.checkId) ? [{ key, attempt }] : [];
-  })[0];
-  if (!found) return false;
+  const itemId = document.querySelector<HTMLElement>("#issue-closeout")?.dataset.closeoutItem;
+  const verdict = itemId ? closeoutVerdict(itemId) : undefined;
+  const attempt = verdict
+    ? attemptsOf(verdict).find((entry) => entry.number === linked.attempt)
+    : undefined;
+  const check = attempt?.checks.find((entry) => entry.id === linked.checkId);
+  if (!itemId || !attempt || !check) return false;
   linkedHash = hash;
-  const itemId = found.key;
-  const attempt = found.attempt;
   closeout.attempt[itemId] = attempt.number;
-  closeout.open[checkKey(itemId, attempt.number, linked.checkId)] = true;
+  closeout.open[checkKey(itemId, attempt.number, check.id)] = true;
+  if (check.kind === "rule") closeout.open[`section\nrules:${itemId}`] = true;
   paint();
   document
-    .getElementById(checkAnchor(attempt.number, linked.checkId, itemId))
+    .getElementById(checkAnchor(attempt.number, check.id, itemId))
     ?.scrollIntoView({ block: "start" });
   return true;
 }

@@ -61,7 +61,9 @@ describe("Risk card", () => {
       page({ ...high, paths: [{ path: ".agents/closeout.yaml", lists: ["built-in"] }] }),
     );
     expect(html).toContain("Matched by Paws built-in globs");
-    expect(html).toContain("<code>.agents/**</code> and <code>.paws/**</code>");
+    expect(html).toContain(
+      "Paws always treats <code>.agents/**</code>, <code>.paws/**</code> and <code>.rulecheck/**</code> as high-risk.",
+    );
   });
 
   test("a normal tier lists no path and says the security review skipped", () => {

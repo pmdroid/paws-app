@@ -76,10 +76,7 @@ describe("status views", () => {
   });
 
   test("terminal closeout outcomes override a stale verifying run in both views", () => {
-    for (const [decision, detail] of [
-      ["blocked", "Closeout blocked"],
-      ["exhausted", "Closeout exhausted"],
-    ] as const) {
+    for (const decision of ["blocked", "exhausted"] as const) {
       const snapshot = fullStatusFixture();
       const verdict = snapshot.verdicts[0];
       const item = snapshot.items.find((entry) => entry.id === verdict?.itemId);
@@ -90,7 +87,7 @@ describe("status views", () => {
       run.state = "verifying";
       const html = render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content;
       expect(html).toContain("<h2>Closeout</h2>");
-      expect(html).toContain(detail);
+      expect(html).toContain("Closeout needs a decision");
       expect(html).not.toContain("Closeout is verifying this candidate.");
     }
   });

@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
   applyLinearUserChangeSteps,
+  enqueueJobOnce,
+  JobLoop,
   auditWorkspaceAccessSteps,
   consumeWorkspaceBootstrapSteps,
   createWorkspaceBootstrapSteps,
@@ -18,8 +21,16 @@ import {
   workspaceLinearMemberSteps,
   workspaceMemberSteps,
   workspaceSessionCandidatesSteps,
+  workspaceSessionIdsSteps,
   type Db,
 } from "../src/db";
+import { FakeClock } from "../src/core";
+import { cacheLinearMemberships, createInboxStore, handleLinearWebhook } from "../src/linear";
+import {
+  createWorkspaceMemberSync,
+  WORKSPACE_MEMBER_SYNC_EVERY_MS,
+  WORKSPACE_MEMBER_SYNC_JOB,
+} from "../src/workspace";
 import { describePglite, insertWorkItemSteps, seed, type PgliteTestDb } from "./pglite-fixtures";
 
 const opened: PgliteTestDb[] = [];
@@ -140,12 +151,13 @@ describePglite((open) => {
     ]);
   });
 
-  test("session scope follows teams, linked repositories and the catalog", async () => {
+  test("session scope follows teams, repositories and background membership refreshes", async () => {
     const db = await connect(open);
     const session = (sessionId: string, teamId: string | null, observed: number | null = 1) => ({
       sessionId,
       organizationId: "org",
       oauthClientId: "client",
+      appUserId: "app",
       teamId,
       installationObservedAt: observed,
       createdAt: 0,
@@ -162,6 +174,7 @@ describePglite((open) => {
             session("s4", "team-a", null),
             session("s5", null),
             { ...session("s6", "team-a"), oauthClientId: "other" },
+            session("s7", "team-b"),
           ]),
       (q) =>
         q.orm.insert(q.t.workspaceRepository).values({
@@ -197,8 +210,8 @@ describePglite((open) => {
     });
     const candidates = (userId: string) =>
       db.run((q) => workspaceSessionCandidatesSteps(q, "w", userId, "client"));
-    expect(await candidates("u1")).toEqual(["s1", "s2"]);
-    expect(await candidates("u2")).toEqual(["s1"]);
+    expect(await candidates("u1")).toEqual(["s1", "s2", "s7"]);
+    expect(await candidates("u2")).toEqual(["s1", "s7"]);
     expect(await candidates("u3")).toEqual([]);
     const allowed = (sessions: string[], repositories: string[]) =>
       db.run((q) => sessionRepositoriesAllowedSteps(q, sessions, repositories));
@@ -208,6 +221,95 @@ describePglite((open) => {
     expect(await allowed(["s2", "s5"], ["acme/app", "Acme/Cat"])).toEqual(new Set(["Acme/Cat"]));
     expect(await allowed([], ["acme/app"])).toEqual(new Set());
     expect(await allowed(["s1"], [])).toEqual(new Set());
+
+    const clock = new FakeClock(1_700_000_000_000);
+    const reads: { userId: string; at: number }[] = [];
+    let active = true;
+    let fail = false;
+    const provider = {
+      installation: async () => ({ id: "org", name: "Acme" }),
+      async member(organizationId: string, userId: string) {
+        reads.push({ userId, at: clock.now() });
+        if (fail) throw new Error("Linear unavailable");
+        return { organizationId, userId, active, guest: false, admin: false, teamIds: ["team-a"] };
+      },
+    };
+    const cache = cacheLinearMemberships(provider);
+    const now = () => clock.now();
+    const sync = createWorkspaceMemberSync(db, provider, now, async (ms) => clock.advance(ms));
+    const jobs = new JobLoop(db, clock);
+    jobs.register(WORKSPACE_MEMBER_SYNC_JOB, (job, context) =>
+      sync.run(job.payload, context.signal),
+    );
+
+    const inbox = createInboxStore(db);
+    async function webhook(type: string, data: object) {
+      const queued = Promise.withResolvers<void>();
+      const body = JSON.stringify({ type, data, organizationId: "org", webhookTimestamp: now() });
+      const response = await handleLinearWebhook(
+        new Request("http://paws.test/webhook", {
+          method: "POST",
+          headers: {
+            "linear-delivery": type,
+            "linear-signature": createHmac("sha256", "secret").update(body).digest("hex"),
+          },
+          body,
+        }),
+        "secret",
+        {
+          store: inbox,
+          now,
+          onEvent: async (event) => {
+            const change = cache.invalidate(event);
+            if (change) await sync.enqueue(change);
+            queued.resolve();
+          },
+        },
+      );
+      expect(response.status).toBe(200);
+      await queued.promise;
+    }
+    const sessions = (id: string) => db.run((q) => workspaceSessionIdsSteps(q, "w", id, "client"));
+    const member = (id: string) => db.run((q) => workspaceMemberSteps(q, "w", id));
+
+    await webhook("TeamMembership", { userId: "linear-u2" });
+    expect(reads).toEqual([]);
+    await jobs.tick();
+    expect((await member("u2"))?.teamIds).toEqual(["team-a"]);
+    expect(await sessions("u2")).toEqual(["s1"]);
+
+    const login = { ...storedSession, userId: "u2", expiresAt: clock.now() + 60_000 };
+    await db.run((q) => saveWorkspaceSessionSteps(q, login));
+    active = false;
+    await webhook("User", { id: "linear-u2" });
+    await jobs.tick();
+    expect((await member("u2"))?.active).toBe(false);
+    expect(
+      await db.run((q) => readWorkspaceSessionSteps(q, login.tokenHash, clock.now(), 60_000)),
+    ).toBeNull();
+
+    active = true;
+    await webhook("Team", {});
+    reads.length = 0;
+    while (await jobs.tick()) {}
+    expect(reads.map(({ userId }) => userId)).toEqual(["linear-u1", "linear-u3"]);
+    expect((await member("u1"))?.role).toBe("admin");
+
+    await enqueueJobOnce(db, {
+      queue: WORKSPACE_MEMBER_SYNC_JOB,
+      jobKey: WORKSPACE_MEMBER_SYNC_JOB,
+      recurringEveryMs: WORKSPACE_MEMBER_SYNC_EVERY_MS,
+      now: clock.now(),
+    });
+    reads.length = 0;
+    await jobs.tick();
+    expect(await jobs.tick()).toBeNull();
+    expect(reads.map(({ userId }) => userId)).toEqual(["linear-u1", "linear-u3"]);
+    expect(reads[1]!.at - reads[0]!.at).toBe(1_000);
+
+    fail = true;
+    await sync.resyncWorkspaceMember("w", "linear-u1");
+    expect((await member("u1"))?.teamIds).toEqual(["team-a"]);
   });
 
   test("a bootstrap is claimed once and creates the workspace with its admin", async () => {

@@ -119,7 +119,7 @@ describe("issue journey", () => {
 });
 
 describe("issue page sections", () => {
-  test("details start folded: Closeout shows its summary and no checks until opened", () => {
+  test("Closeout shows its summary and collapsed passing checks", () => {
     const html = render({
       phase: "ready",
       error: null,
@@ -130,7 +130,7 @@ describe("issue page sections", () => {
     expect(html).toContain('aria-label="Issue progress"');
     expect(html).toContain("<h2>Closeout</h2>");
     expect(html).toContain('aria-expanded="false"');
-    expect(html).not.toContain('data-action="toggle-check"');
+    expect(html).toContain('data-action="toggle-check"');
   });
 
   test("a section holding a decision opens by itself", () => {
@@ -156,7 +156,7 @@ describe("issue page sections", () => {
       ...pageData(snapshot, { view: "issues", id: "ENG-100" }),
     }).content;
     const rules = html.slice(html.indexOf('id="issue-closeout"'));
-    expect(rules).toContain('aria-expanded="true"');
+    expect(rules).toMatch(/data-item="rules:ENG-100"[^>]*aria-expanded="true"/);
     expect(rules).toContain("api-contract");
   });
 });

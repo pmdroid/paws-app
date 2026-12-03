@@ -79,7 +79,7 @@ function ruleRow(
     .join(" · ");
   const head = `<button class="chk${open ? " on" : ""}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(rule.id)}" aria-expanded="${open}" aria-controls="${anchor}-out"><span class="ico ${esc(rule.state)}" aria-label="${esc(rule.state)}">${checkMark(rule.state)}</span><span class="mono check-name">${esc(rule.id)}</span>${hash}<span class="check-meta">${meta}</span><span class="tag ${result.tone}">${esc(result.label)}</span><span class="check-chevron" aria-hidden="true">${open ? "⌄" : "›"}</span></button>`;
   const body = open
-    ? `<div class="check-detail" id="${anchor}-out">${checkBody(verdict, attempt, rule, view, engineUrl, {})}</div>`
+    ? `<div class="check-detail" id="${anchor}-out">${checkBody(verdict, attempt, rule, view, engineUrl)}</div>`
     : "";
   return `<div class="check-row rule-row" id="${anchor}">${head}${decision(rule)}${body}</div>`;
 }

@@ -1,10 +1,13 @@
 import {
+  activeRunnerFilesystemsSteps,
   alertFactsSteps,
   reviewerFailuresSteps,
   closeoutTestFailuresSteps,
   closeoutTestPassesSteps,
   failureOccurrencesSteps,
+  firstWorkspaceIdSteps,
   inboxBacklogSteps,
+  listIssueVmOversizeSteps,
   mergeStallFactsSteps,
   mergedPathsSinceSteps,
   metricMinutesSteps,
@@ -24,8 +27,10 @@ import {
   type StartupPause,
   type PinnedRunnerBacklog,
   type QuotaExhaustionFacts,
+  type Steps,
 } from "../db";
-import { normalizeFailure } from "../core";
+import { formatBytes, normalizeFailure } from "../core";
+import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 
 export const ALERTS_PATH = "/api/alerts";
@@ -504,11 +509,44 @@ async function failureOccurrences(db: Db, now: number): Promise<FailureOccurrenc
   }
 }
 
+type RunnerReports =
+  ReturnType<typeof activeRunnerFilesystemsSteps> extends Steps<infer T> ? T : never;
+
+function runnerDiskAlerts(rows: RunnerReports): Alert[] {
+  return rows.flatMap(({ name, filesystems, reportedAt }) =>
+    filesystems.flatMap((fs) => {
+      const bytesPct = fs.totalBytes > 0 ? (100 * fs.freeBytes) / fs.totalBytes : 0;
+      const inodesPct = fs.totalInodes > 0 ? (100 * fs.freeInodes) / fs.totalInodes : 100;
+      const bytesBlockPlacement = filesystemAlmostFull({ ...fs, totalInodes: 0 }) !== null;
+      const id = `runner_disk_low:${name}:${fs.mount}`;
+      const alerts: Alert[] = [];
+      if (bytesPct < 25 || bytesBlockPlacement)
+        alerts.push({
+          id,
+          severity: bytesPct < 10 || bytesBlockPlacement ? "critical" : "warning",
+          title: `${name} has ${formatBytes(fs.freeBytes)} free on ${fs.mount} (${Number(bytesPct.toFixed(2))}%)`,
+          detail: "Below 5% or 2 GB free, Paws stops placing work on it.",
+          since: reportedAt,
+        });
+      if (inodesPct < 25)
+        alerts.push({
+          id: `${id}:inodes`,
+          severity: inodesPct < 10 ? "critical" : "warning",
+          title: `${name} has ${fs.freeInodes} inodes free on ${fs.mount} (${Number(inodesPct.toFixed(2))}%)`,
+          detail: "Below 5% free inodes, Paws stops placing work on it.",
+          since: reportedAt,
+        });
+      return alerts;
+    }),
+  );
+}
+
 export async function readAlerts(
   db: Db,
   now = Date.now(),
   deployLag?: DeployLagCheck,
   agents?: AgentRoles,
+  workspaceId?: string,
 ): Promise<Alert[]> {
   const from = Math.floor((now - RUNNER_4XX_WINDOW_MS) / MINUTE_MS) * MINUTE_MS;
   const metrics = await db.run((q) =>
@@ -537,7 +575,12 @@ export async function readAlerts(
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const pinned = await db.run((q) => pinnedRunnerBacklogsSteps(q));
+  const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const paused = await db.run((q) => listStartupPausesSteps(q));
+  const oversize = await db.run(function* (q) {
+    const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
+    return id === null ? [] : yield* listIssueVmOversizeSteps(q, id);
+  });
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
   );
@@ -567,7 +610,15 @@ export async function readAlerts(
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),
     ...runnerPinnedBacklog(pinned, now),
+    ...runnerDiskAlerts(disks),
     ...startupPauses(paused),
+    ...oversize.map(({ repository, vcpus, memoryGb, diskGb, largest, since }): Alert => ({
+      id: `issue_vm_oversize:${repository}`,
+      severity: "critical",
+      title: `${repository} asks for a larger issue VM than any available`,
+      detail: `Requested ${vcpus} vCPU / ${memoryGb} GB / ${diskGb ?? 0} GB disk; the largest available is ${largest}. Its items wait until .agents/paws.yaml asks for less or a larger provider is added.`,
+      since,
+    })),
     ...sharedCheckFailures(failures, passes, now, fixes),
     ...sharedFailureCauses(causes, now),
     ...reviews.map(({ agent, model, message, since, count }): Alert => ({

@@ -73,7 +73,7 @@ import {
 } from "./credentials";
 import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
 import { repositoryProfileSteps } from "./runner-models";
-import { readMirrorRepositoryConfig, type RepositoryVm } from "./repository-config";
+import { createRepositoryVmReader, readMirrorRepositoryConfig } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -154,7 +154,6 @@ import {
   COMMAND_DELIVERY_MS,
   bindInstance,
   INSTANCE_HEARTBEAT_MS,
-  MEMBERSHIP_BACKSTOP_MS,
   roleRunsJobs,
   RUN_TAKEOVER_JOB,
   RUN_TAKEOVER_MS,
@@ -195,7 +194,6 @@ import {
   workspaceUserLinearIdSteps,
   type Db,
   clearUsagePausesSteps,
-  afterCommit,
   emitJobReady,
   heartbeatInstanceSteps,
   isLinearAppRevokedSteps,
@@ -377,7 +375,12 @@ import {
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
 import { startServer } from "./server";
-import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
+import {
+  activeAgentFleet,
+  activeRunnerReadiness,
+  linearWebhookSecret,
+  readAlertSettings,
+} from "./settings";
 import {
   createRetroDispatcher,
   createRetroPreviewHttp,
@@ -408,6 +411,7 @@ import {
   STORAGE_CLEANUP_TICK_MS,
   createStorageCleanup,
 } from "./storage-cleanup";
+import { createCostsHandler } from "./costs";
 import { createRunnerHostMetrics } from "./runner-host-metrics";
 import {
   createImprovementsHttp,
@@ -433,6 +437,9 @@ import {
   delegatorCommitCredit,
   delegatorPullRequestToken,
   createWorkspaceAssignments,
+  createWorkspaceMemberSync,
+  WORKSPACE_MEMBER_SYNC_EVERY_MS,
+  WORKSPACE_MEMBER_SYNC_JOB,
   type WorkspacePrincipal,
 } from "./workspace";
 import {
@@ -755,25 +762,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     blobs: githubBlobCache(store),
   });
-  const issueVmFiles = new Map<string, { file?: RepositoryVm; expires: number }>();
-  const issueVmRepositoryFile = (q: Q, mirror: string, now: number): RepositoryVm | undefined => {
-    const cached = issueVmFiles.get(mirror);
-    if (cached && now < cached.expires) return cached.file;
-    afterCommit(q, () => {
-      if ((issueVmFiles.get(mirror)?.expires ?? 0) > Date.now()) return;
-      issueVmFiles.set(mirror, { expires: Infinity });
-      const save = (file: RepositoryVm) =>
-        issueVmFiles.set(mirror, { file, expires: Date.now() + 60_000 });
-      void readMirrorRepositoryConfig(mirror, githubGitReader).then(
-        ({ vm }) => save(vm),
-        (error: unknown) => {
-          journalCaught(error, "index.issueVmRepositoryFile", null);
-          save({ packages: [] });
-        },
-      );
-    });
-    return undefined;
-  };
+  const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
+    journalCaught(error, "index.issueVmRepositoryFile", null),
+  );
   useGitReader(!startupMirrors ? githubGitReader : null);
   // Before this instance's runs can move to another one, store the profiles only its home has.
   await backfillRunProfiles(store, paths.home);
@@ -946,6 +937,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
   let assignments: ReturnType<typeof createWorkspaceAssignments> | undefined;
   let members: ReturnType<typeof cacheLinearMemberships> | null = null;
+  let memberSync: ReturnType<typeof createWorkspaceMemberSync> | undefined;
   function* stopLinearSessionSteps(q: Q, sessionId: string): Steps<void> {
     for (const item of yield* listWorkItemsSteps(q)) {
       if (item.sessionKey !== sessionId) continue;
@@ -969,7 +961,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     client: linearClient,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
     beforeEvent: async (event, request) => {
-      members?.invalidate(event);
+      const membershipChange = members?.invalidate(event);
+      if (membershipChange) await memberSync?.enqueue(membershipChange);
       const userChange = parseLinearUserChange(event);
       if (userChange) {
         if (
@@ -1077,15 +1070,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const administration = parseLinearAdministration(event);
         if (administration?.kind === "revoked" || administration?.kind === "teams")
           await invalidateAuthorization();
-        if (
-          workspace !== undefined &&
-          administration?.kind === "teams" &&
-          administration.oauthClientId === (await linearClient()).clientId &&
-          (runtime.linearViewerId === null ||
-            administration.appUserId === runtime.linearViewerId) &&
-          administration.organizationId === (await workspace.access).organizationId
-        )
-          await workspace.refresh();
         return false;
       }
       const sessionId = event.sessionId;
@@ -1145,7 +1129,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return null;
         }),
     );
-  if (linear?.memberships) members = cacheLinearMemberships(linear.memberships);
+  if (linear?.memberships) {
+    members = cacheLinearMemberships(linear.memberships);
+    memberSync = createWorkspaceMemberSync(store, linear.memberships);
+  }
   if (publicDashboard) {
     if (linear?.memberships === null || linear?.memberships === undefined) {
       releaseSettings();
@@ -1206,11 +1193,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close();
       throw error;
     }
-    periodic.push({
-      queue: "workspace.memberships.refresh",
-      everyMs: MEMBERSHIP_BACKSTOP_MS,
-      run: async () => workspace?.refresh(),
-    });
   }
   const commitPolicyForItem = async (
     item: WorkItemRecord,
@@ -1272,7 +1254,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     periodic.push(
       {
         queue: "runner.models.refresh",
-        everyMs: 15_000,
+        everyMs: 60_000,
         atStartup: true,
         run: async () => (await runnerReady)?.models.refresh(),
       },
@@ -1497,6 +1479,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     requiresOAuthSteps: function* (q: Q, accountId: string) {
       const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
       return stored?.blob?.includes(".claude/paws-oauth.json") ?? false;
+    },
+    apiKeySteps: function* (q: Q, accountId: string) {
+      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
+      return stored?.blob?.includes(".paws/api-key.json") ?? false;
     },
     refreshableSteps: function* (q: Q, accountId: string) {
       if ((yield* readAgentAuthSteps(q, accountId)) !== null) return false;
@@ -1737,6 +1723,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       storageUsage,
       telemetry,
       deployLag,
+      costs: createCostsHandler(store),
       doctor: () =>
         realProbe(envSource, store).then(
           async (probe) =>
@@ -2286,11 +2273,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ? {
                       name: `${binding.owner}/${binding.repo}`,
                       read: () =>
-                        issueVmRepositoryFile(
-                          q,
-                          mirrorPath(paths.home, binding.owner, binding.repo),
-                          now,
-                        ),
+                        issueVmRepositoryFile(mirrorPath(paths.home, binding.owner, binding.repo)),
                     }
                   : null;
                 return yield* issueVmPlacementSteps(q, {
@@ -2805,7 +2788,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: TRACES_EXPORT_EVERY_MS,
         now: Date.now(),
       });
-      created.jobs.register(ALERTS_EXPORT_JOB, () => exportAlerts(store, telemetry));
+      created.jobs.register(ALERTS_EXPORT_JOB, async () => {
+        const { muted, slack, workspaceId } = await readAlertSettings(store);
+        await exportAlerts(store, telemetry, Date.now(), muted, {
+          settings: { ...slack, ...(workspaceId === undefined ? {} : { workspaceId }) },
+          origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+        });
+      });
       await enqueueJobOnce(store, {
         queue: ALERTS_EXPORT_JOB,
         jobKey: ALERTS_EXPORT_JOB,
@@ -2897,6 +2886,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           queue: AGENT_UPDATES_JOB,
           jobKey: AGENT_UPDATES_JOB,
           recurringEveryMs: AGENT_UPDATES_TICK_MS,
+          now: Date.now(),
+        });
+      }
+      if (memberSync) {
+        const sync = memberSync;
+        created.jobs.register(WORKSPACE_MEMBER_SYNC_JOB, (job, context) =>
+          sync.run(job.payload, AbortSignal.any([context.signal, abort.signal])),
+        );
+        await enqueueJobOnce(store, {
+          queue: WORKSPACE_MEMBER_SYNC_JOB,
+          jobKey: WORKSPACE_MEMBER_SYNC_JOB,
+          recurringEveryMs: WORKSPACE_MEMBER_SYNC_EVERY_MS,
           now: Date.now(),
         });
       }

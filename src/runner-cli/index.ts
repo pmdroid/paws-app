@@ -11,16 +11,18 @@ import {
   onTmpfs,
   RUNNER_ACCOUNT_HOMES,
   RUNNER_AGENT_USER_ENV,
+  RUNNER_WORK_ROOT,
   RUNNER_AGENT_USERS,
   type RunnerAgentUser,
   RUNNER_SKILLS_ENV,
   runnerAccountBindings,
+  runAgentSweep,
   runnerAgentCredentials,
 } from "../runner-execution";
 import { runRunnerWorker } from "../runner-worker";
 import { heartbeatHealthFailure, helperSandboxFailure } from "../runner-health-runtime";
 import { describeRunnerFailure, RunnerCliFailure, journalRunnerFailure } from "../runner-failure";
-import { RUNNER_WORK_ROOT, runPairedDaemon } from "./daemon";
+import { runPairedDaemon } from "./daemon";
 import { hostResources, runnerConcurrency } from "./slots";
 import { ISSUE_VM_CREDENTIALS, runnerSleepLeftovers } from "./sleep-check";
 
@@ -269,6 +271,11 @@ export async function runRunnerCli(
     const ids = accounts();
     abort.signal.throwIfAborted();
     if (operation === "worker" || operation === "daemon") process.umask(SHARED_UMASK);
+    if (operation === "agent-sweep" && args.length === 1) {
+      workerAgentUser("paws-agent", process.getuid?.(), ids);
+      runAgentSweep(args[0]!);
+      return 0;
+    }
     if (operation === "worker") {
       if (
         args[0] !== "--execution-id" ||

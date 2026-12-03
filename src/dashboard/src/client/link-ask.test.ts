@@ -76,9 +76,17 @@ function withBypass() {
 }
 
 test("the bypass card replaces the blocking banner and preselects a single failed check", () => {
-  const html = render(
-    model({ snapshot: withBypass(), route: { view: "issues", id: "ENG-103" } }),
-  ).content;
+  const snapshot = withBypass();
+  snapshot.verdicts.push({
+    ...snapshot.verdicts[0]!,
+    itemId: "ENG-103",
+    runId: undefined,
+    decision: "blocked",
+    attempts: undefined,
+  });
+  const html = render(model({ snapshot, route: { view: "issues", id: "ENG-103" } })).content;
+  expect(html.indexOf('id="closeout"')).toBeLessThan(html.indexOf('id="issue-closeout"'));
+  expect(html).toMatch(/href="#closeout">Review decision<\/a>/);
   expect(html).toContain("Closeout decision");
   expect(html).not.toContain('class="issue-blocking"');
   expect(html).not.toContain("Closeout needs your help");

@@ -32,7 +32,9 @@ export {
 } from "./linear-tools";
 export { markSlackInstallationSteps } from "./oauth";
 export { slackHandoffSteps, slackTaskUpdateSteps } from "./delivery";
-export type { SlackTaskUpdateKind } from "./delivery";
+export type { SlackAlertPost, SlackTaskUpdateKind } from "./delivery";
 export { SLACK_STATUS_EVERY_MS, SLACK_STATUS_JOB } from "./status";
 export { createSlackChannelAccess } from "./notebook-access";
 export { slackNotebookTools } from "./notebook";
+export { SlackApiError, listSlackChannels, postSlackAlert, slackCaller } from "./api";
+export type { SlackCall } from "./api";
