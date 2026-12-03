@@ -66,6 +66,7 @@ import { retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
 import { answerRunnerRepositorySteps } from "./runner-repository";
 import { UNCHANGING_ERROR_REASON } from "./unchanging-error";
+import { RECOVERY_BUDGET_REASON } from "./recovery-budget";
 import { AGENT_HUNG_REASON, AGENT_HUNG_STOP, REVIEWER_MODEL_REASON } from "./runner-wait";
 import { recordVisualReviewOutcomeSteps, visualReviewHandoffSteps } from "./visual-review";
 import { replyListSection } from "./review-replies";
@@ -464,6 +465,10 @@ export function questionEffects(
       }
       if (question.reason === UNCHANGING_ERROR_REASON) {
         yield* outOfMemory(q, question, "an error waiting can't change");
+        return;
+      }
+      if (question.reason === RECOVERY_BUDGET_REASON) {
+        yield* outOfMemory(q, question, "the runner recovery budget was spent");
         return;
       }
       if (question.reason === RUNNER_OVERLOADED_REASON) {

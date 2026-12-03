@@ -1,4 +1,5 @@
 import {
+  closeFallbackAttemptsSteps,
   getCandidatePathsSteps,
   getTaskMergeSettingsSteps,
   getTaskLinearReadEntrySteps,
@@ -329,6 +330,7 @@ import {
   isHostDiskFull,
   isTransient,
   isTransientGitError,
+  recoveryBudgetIn,
   AgentHungError,
   RemoteRunTimedOut,
   OUT_OF_MEMORY_REASON,
@@ -885,6 +887,7 @@ import {
   signedOutQuestion,
   unchangingErrorQuestion,
 } from "./unchanging-error";
+import { RECOVERY_BUDGET_REASON, recoveryBudgetQuestion } from "./recovery-budget";
 import { GitHubInstallationCheck, type GitHubIntegration } from "./github-integration";
 import {
   interpretRepositoryAnswer,
@@ -3035,6 +3038,29 @@ export class Orchestrator {
         );
         return;
       }
+      const budget = recoveryBudgetIn(error);
+      if (
+        budget &&
+        (await this.askUnchangingError(
+          item,
+          recoveryBudgetQuestion(
+            item.linearIdentifier,
+            budget,
+            item.checkpoint?.wipCommit ?? null,
+            item.branchName || worktreeBranch(item),
+          ),
+          RECOVERY_BUDGET_REASON,
+        ))
+      ) {
+        journalCaught(
+          error,
+          "orchestrator.executeRetried.recoveryBudget",
+          item.id,
+          "asked after the recovery budget was spent",
+          this.options.journal,
+        );
+        return;
+      }
       const resetAt = usageResetAt(error);
       if (resetAt !== null) {
         const agent = (error as Error & { agent: string }).agent;
@@ -3433,7 +3459,11 @@ export class Orchestrator {
     return true;
   }
 
-  private async askUnchangingError(item: WorkItemRecord, body: string): Promise<boolean> {
+  private async askUnchangingError(
+    item: WorkItemRecord,
+    body: string,
+    reason = UNCHANGING_ERROR_REASON,
+  ): Promise<boolean> {
     const now = this.now();
     await this.settleItemAwake(item.id);
     const asked = await this.store.transaction(function* (q) {
@@ -3450,6 +3480,7 @@ export class Orchestrator {
         const run = yield* getRunSteps(q, current.currentRunId);
         if (run && (run.status === "active" || run.status === "provisioning"))
           yield* markRunSteps(q, run.id, "lost", now);
+        yield* closeFallbackAttemptsSteps(q, current.currentRunId, null, now);
       }
       yield* askSteps(
         q,
@@ -3457,7 +3488,7 @@ export class Orchestrator {
         "runner-wait",
         body,
         {
-          reason: UNCHANGING_ERROR_REASON,
+          reason,
           options: [UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
           now,
         },

@@ -132,7 +132,7 @@ export function* fallbackHistorySteps(
 export function* closeFallbackAttemptsSteps(
   q: Q,
   runId: string,
-  callId: string,
+  callId: string | null,
   now: number,
 ): Steps<void> {
   const { runFallbackAttempt } = q.t;
@@ -143,7 +143,7 @@ export function* closeFallbackAttemptsSteps(
       .where(
         and(
           eq(runFallbackAttempt.runId, runId),
-          eq(runFallbackAttempt.callId, callId),
+          callId === null ? undefined : eq(runFallbackAttempt.callId, callId),
           isNull(runFallbackAttempt.closedAt),
         ),
       ),

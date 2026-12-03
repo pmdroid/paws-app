@@ -11,6 +11,7 @@ import {
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
+  RecoveryBudgetExhausted,
   ReviewerModelConflict,
   RunnerCapacityWait,
   RunnerSlotsBusyError,
@@ -489,6 +490,30 @@ const errorRows: [string, Row][] = [
         times: 3,
       },
       ...{ state: "merge_queue", asks: null, faults: 3 },
+    },
+  ],
+  [
+    "a spent recovery budget",
+    {
+      fault: {
+        error: () =>
+          new RecoveryBudgetExhausted(
+            3,
+            [
+              { where: "runner-1", reason: "Interrupted" },
+              { where: "runner-2", reason: "Lost the session" },
+              { where: "runner-3", reason: "Crashed" },
+            ],
+            false,
+            new Error("Crashed"),
+          ),
+        times: Infinity,
+      },
+      ...{
+        state: "awaiting_input",
+        asks: /^ENG-7 stopped after 3 attempts\.[\s\S]*3\. runner-3: Crashed[\s\S]*`paws\//,
+        faults: 1,
+      },
     },
   ],
   [
