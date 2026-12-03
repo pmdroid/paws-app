@@ -44,6 +44,7 @@ const WORKSPACE_PAGE_IDS = [
   "closeout",
   "storage",
   "limits",
+  "alerts",
   "telemetry",
   "splits",
   "issue-vms",
