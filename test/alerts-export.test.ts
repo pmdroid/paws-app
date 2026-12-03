@@ -108,7 +108,7 @@ test("muted alerts stay visible and are marked delivered without sending to OTLP
   expect(sent()).toEqual([]);
   expect(await queued(db)).toEqual([]);
   expect((await queued(db, "slack")).map(({ event, key }) => ({ event, key }))).toEqual([
-    { event: "paws.alert.raised", key },
+    { event: "paws.alert.raised", key: holdId },
   ]);
   expect((await readAlerts(db, NOW)).map(({ id }) => id)).toContain(holdId);
 });
