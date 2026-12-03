@@ -85,6 +85,15 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       { name: "job.wait", labels: { queue: "run.resume" }, minute: recent, max: 400_000 },
     ],
     [{ identifier: "PAS-1", since, lease: null }],
+    [
+      ...["PAS-8", "PAS-9", "PAS-10"].map((identifier) => ({
+        identifier,
+        reason: "merge_denied",
+        body: "Merge refused",
+        createdAt: recent,
+      })),
+      { identifier: "PAS-11", reason: "out_of_memory", body: "Out of memory", createdAt: recent },
+    ],
     [{ version: "git:abcdef" }], // Revision availability
     [{ version: "git:abcdef" }], // Running refs
     [{ id: "r", name: "runner", version: "1.0.0" }],

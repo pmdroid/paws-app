@@ -16,6 +16,7 @@ import {
   listStartupPausesSteps,
   pinnedRunnerBacklogsSteps,
   quotaExhaustionFactsSteps,
+  questionAlertFactsSteps,
   runningAlertFactsSteps,
   type AlertJobRow,
   type CloseoutTestFailureRow,
@@ -38,6 +39,8 @@ import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 export const ALERTS_PATH = "/api/alerts";
 
 const MINUTE_MS = 60_000;
+const QUESTION_BURST_WINDOW_MS = 15 * MINUTE_MS;
+const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_stalled"];
 export const RUNNER_4XX_THRESHOLD = 30;
 export const RUNNER_4XX_WINDOW_MS = 10 * MINUTE_MS;
 const GITHUB_INSTALLATION_MISSING_WINDOW_MS = 10 * MINUTE_MS;
@@ -685,6 +688,34 @@ function runningAlerts(
   return alerts;
 }
 
+function questionAlerts(
+  rows: ReturnType<typeof questionAlertFactsSteps> extends Steps<infer T> ? T : never,
+): Alert[] {
+  const groups = Map.groupBy(rows, ({ reason, body }) =>
+    reason === "agent_question" && /get_closeout|Closeout status/i.test(body)
+      ? "closeout_status"
+      : reason,
+  );
+  const alerts: Alert[] = [];
+  for (const [reason, questions] of groups) {
+    if (reason === null) continue;
+    const infra = QUESTION_INFRA_REASONS.includes(reason);
+    const count = questions.length;
+    if (!infra && count < 3) continue;
+    const first = questions[0]!;
+    const items = [...new Set(questions.map(({ identifier }) => identifier))];
+    alerts.push({
+      id: `${infra ? "question_infra" : "question_burst"}:${reason}`,
+      severity: "warning",
+      title: `${count} open ${count === 1 ? "question" : "questions"} (${reason.replaceAll("_", " ")})`,
+      detail: `${items.join(", ")}. ${first.body.split(/\r?\n/, 1)[0]}`,
+      since: first.createdAt,
+      count,
+    });
+  }
+  return alerts;
+}
+
 export async function readAlerts(
   db: Db,
   now = Date.now(),
@@ -750,7 +781,11 @@ export async function readAlerts(
     }),
   );
   const running = await db.run((q) => runningAlertFactsSteps(q, now));
+  const questions = await db.run((q) =>
+    questionAlertFactsSteps(q, now - QUESTION_BURST_WINDOW_MS, now, QUESTION_INFRA_REASONS),
+  );
   return [
+    ...questionAlerts(questions),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),
     ...runnerHttp4xx(metrics),
