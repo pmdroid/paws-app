@@ -21,6 +21,8 @@ import { openRunnerRetroRuntime } from "../runner-retro-runtime";
 import {
   RUNNER_AGENT_ENV_ROOT,
   RUNNER_WORK_SWEEP_EVERY_MS,
+  RUNNER_WORK_ROOT,
+  startAgentSweep,
   createRunnerSkillInstaller,
   createRunnerSpoolCleaner,
   createRunnerWorkCleaner,
@@ -30,8 +32,6 @@ import {
 import { openRunnerAgents, openRunnerRuntime } from "../runner-runtime";
 import { createRunnerStorageCleaner } from "../storage-cleanup";
 import { createRunnerStorageReporter } from "../storage-usage";
-
-export const RUNNER_WORK_ROOT = "/var/lib/paws-agent/work";
 
 const ISSUE_VM_UNIT = "/etc/systemd/system/paws-issue-vm@.service";
 const ISSUE_VM_DISK_UNIT = "/etc/systemd/system/paws-issue-vm-disk@.service";
@@ -127,6 +127,7 @@ export async function runPairedDaemon(
     onError: report,
   });
   let cleaner: RunnerWorkCleaner | undefined;
+  const sweeps: ((stopping?: boolean) => Promise<void>)[] = [];
   const release = (runIds: readonly string[]) => {
     void cleaner
       ?.released(runIds)
@@ -186,7 +187,26 @@ export async function runPairedDaemon(
         ...healthNow.holds(),
         ...retroNow.status().active.map((entry) => entry.executionId),
       ]);
-    cleaner = createRunnerWorkCleaner({ workRoot: RUNNER_WORK_ROOT, signal, holds });
+    cleaner = createRunnerWorkCleaner({
+      workRoot: RUNNER_WORK_ROOT,
+      signal,
+      holds,
+      ...(ids.agentUser === "paws-agent"
+        ? {
+            agentSweep: {
+              remove: (name, held) =>
+                new Promise((resolve, reject) => {
+                  sweeps.push(async (closing) => {
+                    if (closing || held()) return resolve(false);
+                    await startAgentSweep(name).then(() => resolve(true), reject);
+                  });
+                }),
+              docker: () => startAgentSweep("docker"),
+              stamp: join(root, "docker-sweep"),
+            },
+          }
+        : {}),
+    });
     const spool = createRunnerSpoolCleaner({
       spool: shared.spool,
       signal,
@@ -219,6 +239,7 @@ export async function runPairedDaemon(
             .catch(journalRejection("runner-cli/daemon.runPairedDaemon.spool", report, null));
         }
         if (!signal.aborted) await reconcileVms();
+        for (const sweep of sweeps.splice(0)) await sweep();
         if (!signal.aborted) await runtime.tick();
         if (!signal.aborted) await health.tick();
         if (!signal.aborted) await retro.tick();
@@ -234,6 +255,7 @@ export async function runPairedDaemon(
     }
   } finally {
     signal.removeEventListener("abort", interrupt);
+    for (const sweep of sweeps.splice(0)) await sweep(true);
     await stop();
   }
 }

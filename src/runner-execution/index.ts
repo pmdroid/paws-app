@@ -1,3 +1,4 @@
+export { RUNNER_WORK_ROOT, runAgentSweep, startAgentSweep } from "./agent-sweep";
 export { ExecutionIdSchema, RunnerJobSchema, type RunnerJob } from "./jobs";
 export {
   publishRunnerJob,
