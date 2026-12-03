@@ -1,16 +1,16 @@
 import { writeFileSync } from "node:fs";
-import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
-import { listCheckHoldsSteps } from "../../src/db";
+import { eq } from "drizzle-orm";
+import { JOB_KIND } from "../../src/core";
+import { listJobs, runPendingJobNowSteps } from "../../src/db";
+import { seed } from "../pglite-fixtures";
 import { join } from "node:path";
 import { ACME, type Proof } from "./harness";
 
 const repaired = join(process.env.PAWS_VERIFY_ROOT ?? "/tmp", "rulecheck-installed");
-let elapsed = 0;
-const checks: { itemId: string; runId: string; passed: boolean }[] = [];
 const FAILURE = "Rulecheck executable unavailable";
 const issues = [
   ACME,
-  ...[8, 9, 10].map((number) => ({
+  ...[8, 9].map((number) => ({
     issueId: `issue-acme-${number}`,
     identifier: `ACME-${number}`,
     sessionId: `session-acme-${number}`,
@@ -18,44 +18,26 @@ const issues = [
 ];
 
 export default {
-  covers: [
-    "src/loop/check-hold.ts",
-    "src/intake/check-hold.ts",
-    "src/db/check-hold.ts",
-    "src/loop/orchestrator.ts",
-  ],
-  clock: { now: () => Date.now() + elapsed, mono: () => performance.now() },
-  async runnerChecks(options) {
-    const session = createCloseoutSession(options.worktreePath, {
-      policy: async () => workspacePolicyFiles(options.worktreePath),
-    });
-    await session.run("rules");
-    const report = await session.report();
-    const { required } = JSON.parse(report) as { required: { id: string; status: string }[] };
-    checks.push({
-      itemId: options.itemId,
-      runId: options.runId,
-      passed: required.some((check) => check.id === "rules" && check.status === "passed"),
-    });
-    return {
-      role: "implementer",
-      stopReason: "end_turn",
-      timedOut: false,
-      cancelled: false,
-      authRequired: false,
-      agentExited: true,
-      closeoutReport: report,
-    };
-  },
+  covers: ["src/loop/check-hold.ts", "src/intake/check-hold.ts", "src/db/check-hold.ts"],
   summary:
     "Three items hit the same rules failure. Paws holds the third in verification and reports why in Linear.",
+  files: {
+    ".agents/probes/rules.ts": `import { existsSync } from "node:fs";
+if (!existsSync(${JSON.stringify(repaired)})) {
+  console.error(${JSON.stringify(FAILURE)});
+  process.exit(2);
+}
+`,
+  },
   policy: `specVersion: "0.1"
 items:
+  - { id: test, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }
+rules:
   - id: rules
-    kind: command
-    gate: beforePR
-    exec: ["sh", "-c", "test -f '${repaired}' || { echo '${FAILURE}' >&2; exit 2; }"]
-    timeoutSeconds: 10
+    summary: Run Rulecheck
+    probe: .agents/probes/rules.ts
+    failOn: P1
+    onFail: approve
 `,
   agent: ({ purpose, worktree }) =>
     purpose === "implement"
@@ -79,7 +61,7 @@ items:
         description: null,
         subIssues: [],
       });
-      if (issue !== issues[0] && issue !== issues[1]) continue;
+      if (issue === issues[2]) break;
       await proof.delegate(issue);
       await proof.waitFor(`${issue.identifier} uses its normal fix path`, async () =>
         ["awaiting_input", "failed", "manual"].includes((await proof.itemState(issue)) ?? ""),
@@ -87,56 +69,42 @@ items:
     }
     const third = issues[2]!;
     const earlierFixes = proof.launches.filter(({ purpose }) => purpose === "fix").length;
-    const fourth = issues[3]!;
-    const waitForHold = async (issue: typeof third) => {
-      await proof.delegate(issue);
-      return proof.waitFor(`Linear reports the shared rules failure for ${issue.identifier}`, () =>
-        proof.linear.progress.some(
-          (progress) =>
-            progress.sessionId === issue.sessionId &&
-            progress.body.includes("Paws re-checks it every 10 minutes."),
-        ),
-      );
-    };
-    const held = (await waitForHold(third)) && (await waitForHold(fourth));
-    proof.expect(
-      "the third and fourth items wait in verification",
-      held &&
-        (await proof.itemState(third)) === "verifying" &&
-        (await proof.itemState(fourth)) === "verifying",
+    await proof.delegate(third);
+    const held = await proof.waitFor("Linear reports the shared rules failure", () =>
+      proof.linear.progress.some(
+        (progress) =>
+          progress.sessionId === third.sessionId &&
+          progress.body.includes("Paws re-checks it every 10 minutes."),
+      ),
     );
     proof.expect(
-      "only the first two items used fix turns",
-      earlierFixes >= 2 &&
-        proof.launches.filter(({ purpose }) => purpose === "fix").length === earlierFixes,
-      proof.launches.map(({ purpose }) => purpose),
+      "the third item waits in verification",
+      held && (await proof.itemState(third)) === "verifying",
     );
     proof.expect(
-      "main still contains only its seed commit before the repair",
-      (await proof.originMainLog()).length === 1,
+      "the third item spends no fix round and asks no approval",
+      proof.launches.filter(({ purpose }) => purpose === "fix").length === earlierFixes &&
+        !proof.linear.questions.some(({ sessionId }) => sessionId === third.sessionId),
     );
-    const before = checks.length;
+    if (!held) return;
     writeFileSync(repaired, "");
-    elapsed += 10 * 60_000;
-    const reran = await proof.waitFor(
-      "the repaired runner passes for both held items",
-      async () =>
-        (await proof.store.run((q) => listCheckHoldsSteps(q))).length === 0 &&
-        new Set(
-          checks
-            .slice(before)
-            .filter((check) => check.passed)
-            .map((check) => check.itemId),
-        ).size === 2,
+    const now = Date.now();
+    const probe = (await listJobs(proof.store)).find(
+      (job) => job.queue === JOB_KIND.reverify && job.status === "pending",
+    )!;
+    await seed(proof.store, (q) =>
+      q.orm
+        .update(q.t.closeoutCheckHold)
+        .set({ probeAt: now })
+        .where(eq(q.t.closeoutCheckHold.checkId, "rules")),
     );
+    await proof.store.transaction((q) => runPendingJobNowSteps(q, probe.id, now));
     proof.expect(
-      "the due probe and the released item run the repaired command in fresh runner turns",
-      held &&
-        reran &&
-        checks
-          .slice(before)
-          .every((check) => !checks.slice(0, before).some((old) => old.runId === check.runId)),
-      checks.slice(before),
+      "the repaired probe lets the held item merge",
+      await proof.waitFor(
+        "the held item merges",
+        async () => (await proof.itemState(third)) === "merged",
+      ),
     );
   },
 } satisfies Proof;

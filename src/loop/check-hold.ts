@@ -1,37 +1,23 @@
 import type { GateResult } from "../closeout";
-import { JOB_KIND, OUTBOX_ACTIVITY } from "../core";
+import { JOB_KIND } from "../core";
 import {
   checkHoldKey,
   enqueueJobOnceSteps,
-  enqueueOutboxOnceSteps,
-  getCloseoutProgressSteps,
   getWorkItemSteps,
   type CloseoutStepRecord,
   type Q,
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import {
-  CHECK_HOLD_RECHECK_MS,
-  checkHoldProbeSteps,
-  closeoutChecksSteps,
-  type CheckOutcome,
-} from "../intake";
+import { CHECK_HOLD_RECHECK_MS, checkHoldProbeSteps, closeoutChecksSteps } from "../intake";
 
 const FAILING = new Set(["failed", "exhausted", "missing", "stale", "invalid", "untrusted"]);
 
-function failingChecks(result: GateResult) {
-  const approvals = new Set((result.ruleApprovals ?? []).map((rule) => rule.id));
-  return (result.decision?.items ?? []).filter(
-    (check) => !approvals.has(check.id) && FAILING.has(check.state),
-  );
-}
-
 export function* holdForCheckSteps(
   q: Q,
-  item: WorkItemRecord,
+  itemId: string,
   input: {
-    result: GateResult | undefined;
+    result: GateResult;
     repository: string;
     now: number;
     steps?: CloseoutStepRecord[];
@@ -39,46 +25,44 @@ export function* holdForCheckSteps(
   },
 ): Steps<string | null> {
   const { result } = input;
-  if (!result?.decision) return null;
-  const steps =
-    input.steps ?? (yield* getCloseoutProgressSteps(q, item.id, result.head))?.steps ?? [];
-  const checks: CheckOutcome[] = result.decision.items.flatMap((check): CheckOutcome[] => {
+  if (!result.decision) return null;
+  const items = result.decision.items;
+  const brokenRule = items.some(
+    ({ kind, state }) => kind === "rule" && (state === "failed" || state === "exhausted"),
+  );
+  const failing = items.filter(
+    ({ kind, state, message }) =>
+      FAILING.has(state) &&
+      !(
+        brokenRule &&
+        kind !== "rule" &&
+        state === "missing" &&
+        message === "no evidence for this candidate and policy"
+      ),
+  );
+  const checks = items.flatMap((check): { id: string; failure: string | null }[] => {
     if (check.kind === "review") return [];
     if (check.state === "passed") return [{ id: check.id, failure: null }];
     if (check.state !== "failed" && check.state !== "exhausted") return [];
-    const step = steps.find((entry) => entry.id === check.id);
+    const step = input.steps?.find((entry) => entry.id === check.id);
     const failure = [step?.detail ?? "", (step?.stderr ?? "").slice(-1000)].join("\n").trim();
     return [{ id: check.id, failure: failure || check.message }];
   });
   const held = yield* closeoutChecksSteps(q, {
     repository: input.repository,
-    itemId: item.id,
+    itemId,
     at: input.now,
     policy: result.decision.policy.digest,
     checks,
     ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
   });
-  const failing = failingChecks(result);
-  const current = yield* getWorkItemSteps(q, item.id);
-  if (
-    failing.length === 0 ||
-    !failing.every((check) => held.has(check.id)) ||
-    current?.state !== "verifying" ||
-    current.cancelRequested
-  )
-    return null;
-  const checkId = failing[0]!.id;
-  const line = held.get(checkId)!;
+  const checkId = failing.length === 1 ? failing[0]?.id : undefined;
+  const line = checkId === undefined ? undefined : held.get(checkId);
+  if (!line || checkId === undefined) return null;
+  const current = yield* getWorkItemSteps(q, itemId);
+  if (current?.state !== "verifying" || current.cancelRequested) return null;
   yield* parkSteps(q, current, checkHoldKey(input.repository.toLowerCase(), checkId), {
     runAt: input.now + CHECK_HOLD_RECHECK_MS,
-    now: input.now,
-  });
-  yield* enqueueOutboxOnceSteps(q, {
-    target: OUTBOX_ACTIVITY.target,
-    op: OUTBOX_ACTIVITY.op,
-    orderingKey: current.sessionKey ?? current.id,
-    idempotencyKey: `check-hold:${current.id}:${result.head}:${checkId}`,
-    payload: { sessionId: current.sessionKey ?? current.id, kind: "thought", body: line },
     now: input.now,
   });
   return line;
@@ -89,8 +73,8 @@ function* parkSteps(
   item: WorkItemRecord,
   key: string,
   at: { runAt: number; now: number },
-): Steps<boolean> {
-  const { inserted } = yield* enqueueJobOnceSteps(q, {
+): Steps<void> {
+  yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
     jobKey: `reverify:check-hold:${item.id}:${item.version}:${at.runAt}`,
     runAt: at.runAt,
@@ -105,7 +89,6 @@ function* parkSteps(
     },
     now: at.now,
   });
-  return inserted;
 }
 
 export function* checkHoldParkedSteps(

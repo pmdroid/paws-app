@@ -16,9 +16,7 @@ import { recordRepeatedFailure, STARTUP_PAUSE_ITEMS } from "./startup-pause";
 
 export const CHECK_HOLD_RECHECK_MS = 10 * 60_000;
 
-export type CheckOutcome = { id: string; failure: string | null };
-
-export function checkHoldLine(checkId: string, failure: string): string {
+function checkHoldLine(checkId: string, failure: string): string {
   const line = (
     failure
       .trim()
@@ -50,7 +48,7 @@ export function* closeoutChecksSteps(
     itemId: string;
     at: number;
     policy: string | null;
-    checks: readonly CheckOutcome[];
+    checks: readonly { id: string; failure: string | null }[];
     jobId?: number;
   },
 ): Steps<Map<string, string>> {

@@ -56,4 +56,3 @@ export {
   closeoutChecksSteps,
   liftCheckHoldsSteps,
 } from "./check-hold";
-export type { CheckOutcome } from "./check-hold";

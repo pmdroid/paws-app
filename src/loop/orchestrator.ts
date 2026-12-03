@@ -5157,8 +5157,7 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     if (!repository || !result?.decision) return false;
     const logs = this.options.closeoutLogs;
-    const progress =
-      logs && (await this.store.run((q) => getCloseoutProgressSteps(q, item.id, result.head)));
+    const progress = await this.store.run((q) => getCloseoutProgressSteps(q, item.id, result.head));
     const steps =
       logs && progress
         ? await Promise.all(
@@ -5168,9 +5167,9 @@ export class Orchestrator {
                 : step,
             ),
           )
-        : undefined;
+        : progress?.steps;
     const line = await this.store.transaction((q) =>
-      holdForCheckSteps(q, item, {
+      holdForCheckSteps(q, item.id, {
         result,
         ...(steps ? { steps } : {}),
         ...(jobId === undefined ? {} : { jobId }),
@@ -5179,7 +5178,7 @@ export class Orchestrator {
       }),
     );
     if (line === null) return false;
-    this.options.journal?.(`item ${item.linearIdentifier} waits in verifying: ${line}`);
+    await this.post(item, "thought", line, `${item.id}:check-hold:${result.head}:${line}`);
     await this.flush();
     return true;
   }

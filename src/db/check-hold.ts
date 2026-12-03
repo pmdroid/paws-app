@@ -62,16 +62,15 @@ export function* deleteCheckHoldSteps(q: Q, hold: Pick<CheckHold, "repository" |
   );
 }
 
-export function* runnerVersionsSteps(q: Q): Steps<string> {
+export function* runnerVersionsSteps(q: Q) {
   const { runnerHostStatus: r } = q.t;
-  const rows = yield* q.all(
+  return yield* q.all(
     q.orm
-      .selectDistinct({ version: r.runnerVersion })
+      .select({ id: r.runnerId, version: r.runnerVersion })
       .from(r)
       .where(isNotNull(r.runnerVersion))
-      .orderBy(asc(r.runnerVersion)),
+      .orderBy(asc(r.runnerId)),
   );
-  return rows.map((row) => row.version).join(",");
 }
 
 export function* releaseCheckHoldJobsSteps(q: Q, key: string, now: number): Steps<number> {
