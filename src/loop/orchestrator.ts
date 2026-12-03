@@ -5063,6 +5063,7 @@ export class Orchestrator {
         carried,
         fromCiFix?.since,
         options.heldCheck,
+        options.reverifyJobId,
       );
       // A finished verdict may decide an aborted but still-owned run (PAS-771).
       await assertOwned();
@@ -5462,6 +5463,7 @@ export class Orchestrator {
     carried: readonly CarriedPass[] = [],
     since?: CiSince,
     heldCheck?: string,
+    reverifyJobId?: number,
   ): Promise<CloseoutVerdict> {
     const repository = await this.repositoryForItem(item);
     const mirror =
@@ -5542,6 +5544,9 @@ export class Orchestrator {
           assertCurrent,
           report: (body) => report(body),
           rulesFirst,
+          ...(heldCheck === undefined || reverifyJobId === undefined
+            ? {}
+            : { probeJobId: reverifyJobId }),
           // CI's results are for the head it ran on; a fixed head runs every check.
           fromCi:
             commit === head
@@ -5559,7 +5564,10 @@ export class Orchestrator {
           runLogged: async (request: Parameters<typeof loggedSessionCloseout>[1]) => {
             await assertCurrent();
             const commit = request.expectedHead;
-            if (!sessionCloseoutResult(await savedReport(commit, request.argv), request))
+            if (
+              heldCheck !== undefined ||
+              !sessionCloseoutResult(await savedReport(commit, request.argv), request)
+            )
               await runnerResults(commit, request.itemId);
             await assertCurrent();
             const broken = rulesFirst ? brokenRuleOf(await savedReport(commit)) : undefined;
@@ -5712,11 +5720,13 @@ export class Orchestrator {
       carried?: readonly string[];
       since?: CiSince;
       rulesFirst: boolean;
+      probeJobId?: number;
     },
   ): Promise<void> {
     const { worktree, head, assertCurrent } = input;
     const skipped = [...(input.fromCi ?? []), ...(input.carried ?? [])];
     const short = head.slice(0, 7);
+    const probe = input.probeJobId === undefined ? "" : `-recheck-${input.probeJobId}`;
     const { attempts, delayMs } = this.options.remoteCloseoutRetry ?? {
       attempts: 3,
       delayMs: 30_000,
@@ -5740,7 +5750,7 @@ export class Orchestrator {
         );
       const lane = this.testLane(item, input, skipped, deps.signal);
       const draft = await this.savedDraft(item.id);
-      const checksRunId = `checks-${itemPathId(item)}-${short}-${attempt}`;
+      const checksRunId = `checks-${itemPathId(item)}-${short}-${attempt}${probe}`;
       try {
         const options: RunAgentOptions = {
           repository: deps.repository,
@@ -5748,7 +5758,12 @@ export class Orchestrator {
           profile: (await deps.profiles?.())?.implementer,
           itemId: itemPathId(item),
           runId: checksRunId,
-          prompt: closeoutChecksPrompt(head, input.fromCi, input.carried),
+          prompt: [
+            closeoutChecksPrompt(head, input.fromCi, input.carried),
+            ...(input.probeJobId === undefined
+              ? []
+              : [`Run the checks again for scheduled recheck ${input.probeJobId}.`]),
+          ].join("\n"),
           worktreePath: this.runnerWorkspace(checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,

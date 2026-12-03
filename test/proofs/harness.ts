@@ -4,11 +4,14 @@ import {
   type CloseoutGateOptions,
   type CodexReviewer,
 } from "../../src/closeout";
+import { runAgent, type RunAgentOptions, type RunAgentResult } from "../../src/acp";
+import { cloneRunnerPg } from "../e2e-harness";
+import { runnerCheckout } from "../helpers";
 import { useGitReader } from "../../src/closeout-spec";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
-import { systemClock, WORK_ITEM_STATES } from "../../src/core";
+import { systemClock, WORK_ITEM_STATES, type Clock } from "../../src/core";
 import {
   getItemCandidate,
   recordItemCandidate,
@@ -533,6 +536,8 @@ export type Proof = {
   githubApp?: Pick<GitHubBinding, "appId" | "installationId" | "privateKeyPem">;
   covers: string[];
   summary: string;
+  clock?: Clock;
+  runnerChecks?(options: RunAgentOptions): Promise<RunAgentResult>;
   ciPending?: boolean;
   noCi?: boolean;
   /** How many squash merges GitHub answers with HTTP 500 before it merges. */
@@ -667,8 +672,18 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const { launch, launches } = scriptedAgent(dir, pawsRoot, proof.agent, proof.agentOptions);
   const [owner, repo] = ACME.repository.split("/") as [string, string];
   const attach = () => {
-    const jobs = new JobLoop(db, systemClock);
-    const outbox = new OutboxDispatcher(db, systemClock);
+    const clock = proof.clock ?? systemClock;
+    const jobs = new JobLoop(db, clock);
+    const outbox = new OutboxDispatcher(db, clock);
+    const runnerChecks = proof.runnerChecks;
+    const runner =
+      runnerChecks &&
+      cloneRunnerPg(
+        { owner, repo },
+        (options) => (options.checkpoint === false ? runnerChecks(options) : runAgent(options)),
+        db,
+      );
+
     const orchestrator = attachOrchestrator({
       ...(proof.reviewer || proof.closeoutGate
         ? {
@@ -700,7 +715,14 @@ export async function runProof(name: string, proof: Proof, dir: string) {
           tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
         }),
       }),
-      launch,
+      clock,
+      ...(runner
+        ? {
+            remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+            launch: (input) =>
+              launch({ ...input, worktree: runnerCheckout(pawsRoot, input.itemId) }),
+          }
+        : { launch }),
       publicationGitExec: async (args, options) => {
         github.git.calls.push(args);
         if (github.git.failRemote && REMOTE_GIT.some((command) => args.includes(command)))
