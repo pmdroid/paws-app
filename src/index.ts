@@ -1063,6 +1063,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     delegatedAtMs: notification.createdAtMs,
                   },
                   runAt: Date.now() + REDELEGATION_CHECK_DELAY_MS,
+                  maxAttempts: 3,
                   now: Date.now(),
                 });
               }

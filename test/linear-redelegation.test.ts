@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import { readAlerts } from "../src/alerts";
 import {
+  acceptLinearStop,
   applyWorkItemEvent,
+  claimNextJob,
+  enqueueJobOnce,
+  failJobSteps,
   ensureLinearSession,
   insertQueuedItem,
   listWorkItems,
@@ -8,14 +13,18 @@ import {
 import { setJournalSink } from "../src/journal";
 import { checkRedelegation, createInboxStore, createSessionStarter } from "../src/linear";
 import type { AcceptedLinearEvent, LinearClient } from "../src/linear";
+import { stopUndelegatedIssue } from "../src/loop";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
 const MINUTE = 60_000;
 const DELEGATED_AT = 100 * MINUTE;
 
+let closeDb: (() => Promise<void>) | undefined;
 let restoreJournal: (() => void) | null = null;
-afterEach(() => {
+afterEach(async () => {
+  await closeDb?.();
+  closeDb = undefined;
   restoreJournal?.();
   restoreJournal = null;
 });
@@ -24,7 +33,8 @@ async function fixture(
   delegateId: string | null = "paws-app",
   options: { fail?: boolean; noItem?: boolean } = {},
 ) {
-  const db = (await tempStore()).db;
+  const { db, close } = await tempStore();
+  closeDb = close;
   const store = createInboxStore(db);
   const delivered: AcceptedLinearEvent[] = [];
   const creates: unknown[] = [];
@@ -158,9 +168,10 @@ async function cancelledInOldSession(f: Awaited<ReturnType<typeof fixture>>) {
   await f.session("old-session", "lin-item-task", 10 * MINUTE);
 }
 
-test("a cancelled issue re-delegated into its old session starts one fresh session", async () => {
+test("re-delegation after undelegation starts a new session and item", async () => {
   const f = await fixture();
   await cancelledInOldSession(f);
+  await acceptLinearStop(f.db, "old-session", "undelegated", DELEGATED_AT - 1);
 
   expect(await f.check("lin-item-task")).toBe(true);
   const items = await waitFor(async () => {
@@ -175,7 +186,7 @@ test("a cancelled issue re-delegated into its old session starts one fresh sessi
   expect(
     f.lines.some((line) =>
       line.includes(
-        "redelegation_new_session issue=lin-item-task old_session=old-session new_session=fresh-session-1",
+        "redelegation_new_session issue=lin-item-task old_session=null new_session=fresh-session-1",
       ),
     ),
   ).toBe(true);
@@ -200,19 +211,40 @@ test("a cancelled issue no longer delegated to Paws starts no session", async ()
   expect(f.creates).toHaveLength(0);
 });
 
-test("a failed session create is journaled and creates no item", async () => {
+test("three rejected starts raise the no live Paws item alert with the reason", async () => {
   const f = await fixture("paws-app", { fail: true });
   await cancelledInOldSession(f);
+  const queue = "linear.redelegation";
+  const payload = { issueId: "lin-item-task", delegatedAtMs: DELEGATED_AT };
+  let now = DELEGATED_AT + MINUTE;
+  await enqueueJobOnce(f.db, { queue, payload, runAt: now, now: DELEGATED_AT, maxAttempts: 3 });
 
-  expect(await f.check("lin-item-task")).toBe(false);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const job = await claimNextJob(f.db, { queues: [queue], now });
+    expect(job?.attempts).toBe(attempt);
+    const start = f.check(payload.issueId);
+    await expect(start).rejects.toThrow("Linear refused the session");
+    const failed = await start.catch((error) =>
+      f.db.run((q) => failJobSteps(q, job!, error, { now })),
+    );
+    const alert = (await readAlerts(f.db, now)).find((row) => row.id === "orphaned_blocker:task");
+    if (attempt < 3) expect(alert).toBeUndefined();
+    else
+      expect(alert).toMatchObject({
+        title: "task has no live Paws item",
+        detail: expect.stringContaining("Linear refused the session"),
+      });
+    if (failed && typeof failed === "object") now = failed.runAt;
+  }
+  expect(f.creates).toHaveLength(3);
+  const undelegation = { ...payload, organizationId: null, appUserId: "paws-app" };
+  const stop = (createdAtMs: number) =>
+    stopUndelegatedIssue(f.db, { ...undelegation, createdAtMs }, { notify: () => {} });
+  await stop(DELEGATED_AT - 1);
+  expect(await f.store.getCursor("delegated:lin-item-task")).toBe(DELEGATED_AT);
+  await stop(now + 1);
+  expect(await f.store.getCursor("delegated:lin-item-task")).toBeNull();
+  const alerts = await readAlerts(f.db, now + 1);
+  expect(alerts.find((row) => row.id === "orphaned_blocker:task")).toBeUndefined();
   expect(f.delivered).toHaveLength(0);
-  expect(
-    f.lines.some((line) =>
-      line.includes(
-        "redelegation_new_session_failed issue=lin-item-task old_session=old-session reason=Linear refused the session",
-      ),
-    ),
-  ).toBe(true);
-  expect(await f.check("lin-item-task")).toBe(false);
-  expect(f.creates).toHaveLength(2);
 });

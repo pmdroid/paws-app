@@ -1,7 +1,15 @@
-import { bindLinearSessionTask, getWorkItem, recordLinearInstallation } from "../../src/db";
+import {
+  bindLinearSessionTask,
+  ensureLinearSession,
+  getWorkItem,
+  recordLinearInstallation,
+} from "../../src/db";
 import { intakeDelegatedIssue } from "../../src/intake";
 import {
+  checkRedelegation,
+  createFakeLinearIssueLifecycle,
   createFakeTracker,
+  REDELEGATION_CHECK_DELAY_MS,
   createInboxStore,
   parsePolledUndelegation,
   startCatchUpPoller,
@@ -13,9 +21,9 @@ import type { Proof } from "./harness";
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
 
 export default {
-  covers: ["src/linear/poller.ts", "src/linear/catchup.ts", "src/linear/administration.ts"],
+  covers: ["src/linear/{poller,catchup,administration,redelegation}.ts"],
   summary:
-    "Without webhooks, the catch-up poll sees an issue whose delegate is no longer Paws and stops its queued task.",
+    "The catch-up poll cancels an undelegated task. Delegating again starts a fresh session without a mention.",
   agent: () => [],
   async run(proof) {
     const { db, close } = await tempStore();
@@ -39,6 +47,7 @@ export default {
     await bindLinearSessionTask(db, "session", task.delegation.id, { actorId: "human" });
     const itemId = task.items[0]!.id;
     let delegated = true;
+    const store = createInboxStore(db);
     const poller = startCatchUpPoller({
       source: {
         poll: async () => ({
@@ -61,7 +70,7 @@ export default {
           queried: true,
         }),
       },
-      store: createInboxStore(db),
+      store,
       db,
       onEvent: async (event) => {
         const undelegation = parsePolledUndelegation(event, scope.appUserId, scope.organizationId);
@@ -82,6 +91,44 @@ export default {
         state === "cancelled",
         state,
       );
+      const linear = createFakeLinearIssueLifecycle({
+        id: "issue",
+        teamId: "team",
+        assigneeId: "human",
+        delegateId: scope.appUserId,
+        stateType: "started",
+      });
+      const delegatedAtMs = Date.now();
+      const dueAt = delegatedAtMs + REDELEGATION_CHECK_DELAY_MS;
+      await store.setCursor("delegated:issue", delegatedAtMs);
+      const started = await checkRedelegation(
+        {
+          db,
+          store,
+          appUserId: scope.appUserId,
+          inspect: linear.inspect,
+          onEvent: () => false,
+          startSession: async (issueId) => {
+            const sessionId = "fresh";
+            await ensureLinearSession(db, { issueId, sessionId, now: dueAt });
+            const result = await intakeDelegatedIssue(db, tracker, {
+              linearIssueId: issueId,
+              taskKey: `session:${sessionId}`,
+              sessionId,
+              now: dueAt,
+            });
+            const item =
+              result.ok && result.items[0] && (await getWorkItem(db, result.items[0].id));
+            proof.expect(
+              "a fresh session has a queued item",
+              !!item && item.sessionKey === sessionId && item.state === "queued",
+            );
+            return { id: sessionId, url: null };
+          },
+        },
+        { issueId: "issue", delegatedAtMs },
+      );
+      proof.expect("re-delegation starts a session", started);
     } finally {
       await poller.stop();
       await close();
