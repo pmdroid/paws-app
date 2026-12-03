@@ -3,13 +3,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, link, lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { git, requestText, type AgentInputFile } from "../acp";
+import { excludeInputs, LINEAR_INPUT_DIRECTORY, requestText, type AgentInputFile } from "../acp";
 import type { LinearFileTransfer } from "../linear";
 import { getVisualReviewMarkSteps, type Db } from "../db";
 import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
 
 const MAX_BYTES = 20 * 1024 * 1024;
-const INPUT_DIRECTORY = ".paws-linear-inputs";
 
 type CachedInput = { filename: string; mimeType: string; sha256: string; data: string };
 
@@ -33,8 +32,8 @@ export function createLinearInputLoader(options: {
     if (sources.size > 20) throw new Error("Linear input files exceed the file limit");
     const workspace = await realpath(request.workspace);
     await guardDirectory(options.cacheDir);
-    await excludeInputs(workspace, INPUT_DIRECTORY);
-    const directory = join(workspace, INPUT_DIRECTORY);
+    await excludeInputs(workspace, LINEAR_INPUT_DIRECTORY);
+    const directory = join(workspace, LINEAR_INPUT_DIRECTORY);
     await guardDirectory(directory);
     const turnDirectory = join(directory, digest(request.turnId));
     await guardDirectory(turnDirectory);
@@ -74,7 +73,7 @@ export function createLinearInputLoader(options: {
       request.signal.throwIfAborted();
 
       inputs.push({ path, mimeType: file.mimeType, bytes: new Uint8Array(bytes) });
-      const local = `./${INPUT_DIRECTORY}/${digest(request.turnId)}/${id}${extension}`;
+      const local = `./${LINEAR_INPUT_DIRECTORY}/${digest(request.turnId)}/${id}${extension}`;
       for (const original of originals) replacements.set(original, local);
     }
     const prompt = request.prompt.replace(
@@ -209,46 +208,6 @@ function validateCache(value: unknown): CachedInput {
     throw new Error("Linear input cache integrity check failed");
   }
   return file as CachedInput;
-}
-
-async function excludeInputs(workspace: string, name: string): Promise<void> {
-  let info;
-  try {
-    info = await lstat(join(workspace, ".git"));
-  } catch (error) {
-    if (isMissing(error)) {
-      journalCaught(error, "input-files.excludeInputs.lstat", null, "optional file may be absent");
-      return;
-    }
-    throw error;
-  }
-  if (!info.isFile() && !info.isDirectory())
-    throw new Error("Linear input workspace Git metadata is invalid");
-  const exclude = (
-    await git([
-      "-C",
-      workspace,
-      "rev-parse",
-      "--path-format=absolute",
-      "--git-path",
-      "info/exclude",
-    ])
-  ).trim();
-  await mkdir(dirname(exclude), { recursive: true });
-  const file = await open(
-    exclude,
-    constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW,
-    0o600,
-  );
-  try {
-    if (!(await file.stat()).isFile()) throw new Error("Linear input Git exclusion is invalid");
-    const current = await file.readFile("utf8");
-    const rule = `/${name}/`;
-    if (!current.split("\n").includes(rule))
-      await file.writeFile(`${current.endsWith("\n") ? "" : "\n"}${rule}\n`);
-  } finally {
-    await file.close();
-  }
 }
 
 async function guardDirectory(path: string): Promise<void> {

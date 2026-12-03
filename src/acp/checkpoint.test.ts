@@ -6,6 +6,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { commitCheckpoint, commitCheckpointSync } from "./checkpoint";
 import { git } from "./git";
 import * as gitCommands from "./git";
+import { linearInputRefusal } from "./input-exclude";
 import { createWorktree, ensureBareMirror } from "./worktree";
 
 const roots: string[] = [];
@@ -58,6 +59,38 @@ test("checkpoint excludes exact private paths despite ignore negation and force-
   );
   expect(await readFile(join(tree, privatePath), "utf8")).toBe("private bytes\n");
   expect(await git(["-C", tree, "ls-files", "--", `:(literal)${privatePath}`])).toBe("");
+});
+
+test("a fresh task worktree excludes the attachment folder and the save commit leaves it out", async () => {
+  const layout = await itemWorktree("ENG-21");
+  const tree = layout.worktree.path;
+  const exclude = (
+    await git(["-C", tree, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])
+  ).trim();
+  expect((await readFile(exclude, "utf8")).split("\n")).toContain("/.paws-linear-inputs/");
+  await mkdir(join(tree, ".paws-linear-inputs", "evidence"), { recursive: true });
+  await writeFile(join(tree, ".paws-linear-inputs", "evidence", "x.png"), "png\n");
+  await writeFile(join(tree, ".paws-linear-inputs", "forced.png"), "forced\n");
+  await git(["-C", tree, "add", "-f", ".paws-linear-inputs/forced.png"]);
+  await writeFile(join(tree, "code.ts"), "code\n");
+  const checkpoint = await commitCheckpoint(tree, "Save changes the agent left uncommitted");
+  expect(checkpoint.committed).toBe(true);
+  expect(await git(["-C", tree, "show", "--name-only", "--format=", checkpoint.sha!])).toBe(
+    "code.ts\n",
+  );
+  expect(await readFile(join(tree, ".paws-linear-inputs", "forced.png"), "utf8")).toBe("forced\n");
+  expect(await git(["-C", tree, "ls-files", "--", ".paws-linear-inputs"])).toBe("");
+  const before = await git(["-C", tree, "rev-parse", "HEAD"]);
+  await git(["-C", tree, "add", "-f", ".paws-linear-inputs/forced.png"]);
+  expect((await commitCheckpoint(tree)).committed).toBe(false);
+  expect(await git(["-C", tree, "rev-parse", "HEAD"])).toBe(before);
+});
+
+test("a candidate that commits the attachment folder is refused", () => {
+  expect(linearInputRefusal(["src/a.ts", ".paws-linear-inputs/x.png"])).toStartWith(
+    ".paws-linear-inputs/ is Paws' attachment folder and can't be committed",
+  );
+  expect(linearInputRefusal(["src/a.ts", "docs/.paws-linear-inputs.md"])).toBeNull();
 });
 
 test("only excluded private inputs do not create an empty checkpoint", async () => {

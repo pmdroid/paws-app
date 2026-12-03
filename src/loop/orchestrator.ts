@@ -186,6 +186,7 @@ import {
   createUpdateLimiter,
   REPLIES_PER_TURN,
   validateCandidateAttribution,
+  linearInputRefusal,
   commitPatchIds,
   git,
   removeWorktree,
@@ -4676,6 +4677,17 @@ export class Orchestrator {
       const head = range?.head ?? (await git(["-C", at.repo, "rev-parse", at.ref])).trim();
       const base =
         range?.base ?? (await git(["-C", at.repo, "merge-base", at.ref, "origin/main"])).trim();
+      const inputRefusal = linearInputRefusal(
+        (await this.riskPaths(at.repo, repository, base, head, range !== null)).changed,
+      );
+      if (inputRefusal !== null && finished.state === "running") {
+        await restart(this.store, finished, {
+          reason: "follow_up",
+          body: inputRefusal,
+          now: this.now(),
+        });
+        return;
+      }
       if (!this.options.remoteExecution && this.mirrorsOff()) {
         await this.assertPublicationReady(item, "publish", controller.signal, {
           sha: head,

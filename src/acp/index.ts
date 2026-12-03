@@ -161,6 +161,12 @@ export { appBotCommitIdentity, commitPolicyMessage } from "../core";
 
 export { commitPatchIds, validateCandidateAttribution } from "./commit-policy";
 export {
+  excludeInputs,
+  LINEAR_INPUT_DIRECTORY,
+  LINEAR_INPUT_REFUSAL,
+  linearInputRefusal,
+} from "./input-exclude";
+export {
   assertDescendsFromAny,
   candidateBases,
   checkpointStart,
