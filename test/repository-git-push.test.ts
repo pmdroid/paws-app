@@ -49,7 +49,7 @@ test.each(["sha1", "sha256"])(
         ["--", origin, "HEAD:refs/heads/pas-1-c++"],
         ["--", origin, `${head}:refs/heads/pas-1-c++`, `${head}:refs/heads/main`],
       ])
-        await expect(writer(push(args))).rejects.toThrow("without force");
+        await expect(writer(push(args))).rejects.toThrow(/^Repository pushes /);
       await writer(push(["--", origin, `${head}:refs/heads/pas-1-c++`]));
       expect(
         (await git(["--git-dir", origin, "rev-parse", "refs/heads/pas-1-c++"], { env })).trim(),
