@@ -384,6 +384,22 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     sample: "/api/settings/runner-prices",
     member: 403,
   }),
+  api("GET PUT", "/api/settings/cost-export", "canonical", "src/cost-export", {
+    sample: "/api/settings/cost-export",
+    member: 403,
+  }),
+  api("POST", "/api/settings/cost-export/check", "canonical", "src/cost-export", {
+    sample: "/api/settings/cost-export/check",
+    member: 403,
+  }),
+  api("POST", "/api/settings/cost-export/run", "canonical", "src/cost-export", {
+    sample: "/api/settings/cost-export/run",
+    member: 403,
+  }),
+  api("GET", "/api/settings/cost-export/runs", "canonical", "src/cost-export", {
+    sample: "/api/settings/cost-export/runs",
+    member: 403,
+  }),
   api("GET", "/api/settings/storage-cleanup", "preserved", "src/settings", {
     sample: "/api/settings/storage-cleanup",
   }),

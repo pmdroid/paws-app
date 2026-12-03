@@ -1,3 +1,4 @@
+import { COST_EXPORT_RUN_PATH, costExportPath, handleCostExportRequest } from "../cost-export";
 import { handleRunnerPricesRequest, RUNNER_PRICES_PATH } from "../infra-costs";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
@@ -387,6 +388,8 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
         : undefined;
       const ip = forwarded || peer;
       const request = options.proxy ? publicRequest(received) : received;
+      if (request.method === "POST" && new URL(request.url).pathname === COST_EXPORT_RUN_PATH)
+        current?.timeout(received, 0);
       const operation = (async () =>
         (await options.onboarding?.(request, { ip })) ??
         route(request, {
@@ -939,6 +942,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
+  if (costExportPath(path) && secrets.store)
+    return handleCostExportRequest(
+      request,
+      secrets.store,
+      loadRuntime(secrets.statusEnv ?? process.env).env.home,
+      principal,
+      csrfToken,
+      workspace?.origin,
+    );
   if (path === RUNNER_PRICES_PATH && secrets.store)
     return handleRunnerPricesRequest(
       request,
