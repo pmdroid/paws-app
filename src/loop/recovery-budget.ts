@@ -22,7 +22,6 @@ export function recoveryBudgetQuestion(
   budget: RecoveryBudgetExhausted,
   wipCommit: string | null,
   branch: string,
-  anotherAgent?: string,
 ): string {
   const why = budget.repeated
     ? "The same failure happened twice in a row on different runners or accounts, so Paws stopped early."
@@ -37,9 +36,6 @@ export function recoveryBudgetQuestion(
     `${identifier} stopped after ${budget.attempts} attempts. ${why}`,
     attempts.join("\n"),
     saved,
-    anotherAgent
-      ? `Choose Retry, Retry on another agent (${anotherAgent}), or Stop.`
-      : "Choose Retry to try again with a fresh recovery budget, or Stop.",
   ]
     .filter(Boolean)
     .join("\n\n");

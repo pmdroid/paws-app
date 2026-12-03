@@ -72,6 +72,10 @@ describePglite((open) => {
         );
       expect(await record("failed", "box")).toBe(true);
       expect(await record("usage_limit", "account")).toBe(true);
+      expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "policy"))).toMatchObject({
+        recoveries: 1,
+        pendingUsage: "account",
+      });
       expect(await record("failed", "box")).toBe(false);
       expect(await record("handed_over", "other")).toBe(true);
       expect(await record("failed", "box", "missing")).toBe(false);

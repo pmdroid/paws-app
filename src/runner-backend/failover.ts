@@ -52,7 +52,8 @@ export type UsageLimit = { runnerId: string; resetsAt: number | null; resumeAt: 
 export type FailoverAttempt = (
   input: RunAgentOptions,
   excluded: readonly string[],
-  limit?: UsageLimit,
+  limit: UsageLimit | undefined,
+  placed: (place: string) => void,
 ) => Promise<RunAgentResult>;
 
 /** Waits out a usage limit. It returns at the resume time or throws when the run stops. */
@@ -109,7 +110,8 @@ export async function runWithFailover(
   let deadline = performance.now() + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
   let limit: UsageLimit | undefined;
   let recoveries = 0;
-  let moving = false;
+  let pendingUsage: string | undefined;
+  let place: string | undefined;
   let previous: { category: string; where: string } | undefined;
   const stops: RecoveryStop[] = [];
   const spend = (cause: Error, repeated = false) => {
@@ -147,6 +149,7 @@ export async function runWithFailover(
       if (last?.category) previous = { where: last.where, category: last.category };
     }
     recoveries = Math.max(recoveries, history.recoveries);
+    pendingUsage ??= history.pendingUsage;
     const penultimate = history.stops?.at(-2);
     const latest = history.stops?.at(-1);
     const repeated =
@@ -177,12 +180,16 @@ export async function runWithFailover(
         },
         excluded,
         limit,
+        (selected) => {
+          if (pendingUsage !== undefined && pendingUsage !== selected)
+            spend(new Error("The previous account reached its usage limit"));
+          pendingUsage = undefined;
+          place = selected;
+        },
       );
       await ledger?.finish();
       return result;
     } catch (error) {
-      if (moving && !(error instanceof UsageLimitPause) && error instanceof Error) spend(error);
-      moving = false;
       if (
         error instanceof UsageLimitPause &&
         fallback &&
@@ -191,6 +198,7 @@ export async function runWithFailover(
       ) {
         stops.push({ where: error.runnerId ?? error.agent, reason: error.message });
         spend(error);
+        pendingUsage = undefined;
         await input.onEvent?.({
           type: "progress",
           text: `${error.agent} reached its usage limit on every runner. Reviewing with ${fallback.agent}${fallback.model ? ` ${fallback.model}` : ""} instead.`,
@@ -210,7 +218,7 @@ export async function runWithFailover(
         if (error.resumeAt <= usageLimits.now()) spend(error);
         const waitingAt = performance.now();
         await usageLimits.pause(error, profilesChanged);
-        if (usageLimits.now() < error.resumeAt) spend(error);
+        if (!pendingUsage && usageLimits.now() < error.resumeAt) spend(error);
         if (input.resolveProfiles) {
           const latest = await input.resolveProfiles();
           const latestKey = profileKey(latest);
@@ -271,8 +279,8 @@ export async function runWithFailover(
               ? (usageLimit.recheckAt ?? usageLimits!.now() + USAGE_LIMIT_RETRY_MS)
               : usageLimit.resetsAt + USAGE_LIMIT_RESUME_SLACK_MS,
         };
-        if (recoveries < MAX_RECOVERIES) moving = true;
-        else {
+        pendingUsage = place ?? error.runnerId;
+        if (recoveries >= MAX_RECOVERIES) {
           const waitingAt = performance.now();
           const pause = new UsageLimitPause(
             profile?.agent ?? "agent",
@@ -282,7 +290,6 @@ export async function runWithFailover(
           );
           await usageLimits!.pause(pause, profilesChanged);
           input.signal?.throwIfAborted();
-          if (usageLimits!.now() < limit.resumeAt) spend(error);
           deadline += performance.now() - waitingAt;
           limit = undefined;
         }

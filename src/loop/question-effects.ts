@@ -460,7 +460,7 @@ export function questionEffects(
     cause = "the runner ran out of memory",
   ): Steps<void> {
     if (!/^\s*stop\b/i.test(question.answer ?? "")) {
-      yield* resume(q, question);
+      yield* resume(q, question, [], "", question.reason === RECOVERY_BUDGET_REASON);
       return;
     }
     yield* consumeTurn(q, question);

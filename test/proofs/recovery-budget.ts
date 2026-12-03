@@ -64,6 +64,17 @@ export default {
           (launch) => launch.purpose === "implement" && launch.profile?.agent === "codex",
         ),
     );
+    const alternateRun = await proof.itemRunId();
+    await proof.answerInLinear("Retry");
+    proof.expect(
+      "Retry starts a fresh run",
+      await proof.waitFor(
+        "Retry runs again",
+        async () =>
+          (await proof.itemState()) === "awaiting_input" &&
+          (await proof.itemRunId()) !== alternateRun,
+      ),
+    );
     await proof.answerInLinear("Stop");
     const stopped = await proof.waitFor(
       "Stop ends the item",

@@ -1,5 +1,4 @@
 import {
-  closeFallbackAttemptsSteps,
   pendingRestartHandoffSteps,
   getCandidatePathsSteps,
   getTaskMergeSettingsSteps,
@@ -3049,16 +3048,7 @@ export class Orchestrator {
         return;
       }
       const budget = recoveryBudgetIn(error);
-      if (budget && (await this.askUnchangingError(item, budget, RECOVERY_BUDGET_REASON))) {
-        journalCaught(
-          error,
-          "orchestrator.executeRetried.recoveryBudget",
-          item.id,
-          "asked after the recovery budget was spent",
-          this.options.journal,
-        );
-        return;
-      }
+      if (budget && (await this.askUnchangingError(item, budget, RECOVERY_BUDGET_REASON))) return;
       const resetAt = usageResetAt(error);
       if (resetAt !== null) {
         const agent = (error as Error & { agent: string }).agent;
@@ -3506,13 +3496,11 @@ export class Orchestrator {
               fault,
               current.checkpoint?.wipCommit ?? null,
               current.branchName || worktreeBranch(current),
-              alternate,
             );
       if (current.currentRunId !== null) {
         const run = yield* getRunSteps(q, current.currentRunId);
         if (run && (run.status === "active" || run.status === "provisioning"))
           yield* markRunSteps(q, run.id, "lost", now);
-        yield* closeFallbackAttemptsSteps(q, current.currentRunId, null, now);
       }
       yield* askSteps(
         q,
@@ -9713,7 +9701,7 @@ export class Orchestrator {
       current && (current.status === "active" || current.status === "ended")
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
-    if (saved?.recoveryAgent || saved?.sources?.implementer === "repository")
+    if (saved?.sources?.implementer === "override" || saved?.sources?.implementer === "repository")
       return saved.profiles.implementer;
     const entry =
       item.state === "queued"
@@ -10044,11 +10032,16 @@ export class Orchestrator {
     // Implementer label that changes the agent is announced the same way.
     const recoveryAgent = readString(payload, "recoveryAgent");
     const switched = recoveryAgent !== null && isImplementer(recoveryAgent);
-    if (switched)
+    if (switched) {
       selection.profiles = {
         ...selection.profiles,
         implementer: { agent: recoveryAgent, model: null },
       };
+      selection.sources = {
+        reviewer: selection.sources?.reviewer ?? "workspace",
+        implementer: "override",
+      };
+    }
     const pending = previous?.settingsSwitch;
     const settingsSwitch =
       pending && pending.previousAgent !== selection.profiles.implementer.agent
@@ -10062,7 +10055,6 @@ export class Orchestrator {
     const now = this.now();
     const snapshot: ProfileSnapshot = {
       ...selection,
-      ...(switched ? { recoveryAgent } : {}),
       profileLabels,
       defaultRoles,
       settingsSwitch,
@@ -13040,7 +13032,7 @@ export class Orchestrator {
     const now = this.now();
     for (const run of await this.store.run((q) => listWaitingProfileRunsSteps(q, now))) {
       const saved = await this.readProfileSnapshot(run.id);
-      if (!saved || saved.recoveryAgent) continue;
+      if (!saved || saved.sources?.implementer === "override") continue;
       if (applies && !applies(saved)) continue;
       const selection =
         saved.repositoryConfig || this.options.readRepositoryConfig
@@ -14420,7 +14412,6 @@ function profileDescription(profile: AgentProfile): string {
 }
 
 type ProfileSnapshot = ProfileSelection & {
-  recoveryAgent?: string;
   sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override">;
   mainCommit?: string | null;
   profileThoughts?: string[];

@@ -8,6 +8,7 @@ const MAX_FALLBACK_ATTEMPTS = 256;
 export type FallbackHistory = {
   excluded: string[];
   recoveries: number;
+  pendingUsage?: string;
   stops?: { where: string; reason: string; category: string | null }[];
 };
 
@@ -125,8 +126,10 @@ export function* fallbackHistorySteps(
   for (const row of rows)
     if (row.policyKey === policyKey && row.excludedKey && !excluded.includes(row.excludedKey))
       excluded.push(row.excludedKey);
+  const last = rows.at(-1);
   return {
     excluded,
+    ...(last?.outcome === "usage_limit" ? { pendingUsage: last.place } : {}),
     ...(rows.length
       ? {
           stops: rows.map((row) => ({

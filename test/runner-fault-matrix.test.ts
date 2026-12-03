@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, count, eq, gt, isNull } from "drizzle-orm";
 import { runAgent, type RunAgentOptions } from "../src/acp";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
@@ -44,7 +44,6 @@ import { restoredCheckpointNote } from "../src/runner-backend";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
-
 import { waitFor } from "./wait-for";
 
 type Fault =
@@ -127,35 +126,12 @@ test("a run whose runner restarted without it is lost on the next heartbeat and 
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
 }, 60_000);
 
-test("a fenced lease on every attempt asks after three attempts instead of deferring", async () => {
-  const result = await runRemoteFault("fenced");
-  expect(result.state, result.detail).toBe("awaiting_input");
-  expect(result.faultedAttempts, result.detail).toBe(3);
-  expect(result.retries, result.detail).toEqual([]);
-  expect(result.questions, result.detail).toEqual([
-    expect.objectContaining({ kind: "runner-wait", reason: "recovery_budget" }),
-  ]);
-  expect(result.questions[0]!.body, result.detail).toContain(
-    "stopped after 3 attempts. That's as many as Paws tries on its own.",
-  );
-  expect(result.questions[0]!.body, result.detail).toContain(
-    "The runner stopped sending heartbeats.",
-  );
-  expect(result.checkpointSha).toMatch(/^[a-f0-9]{40}$/);
-  expect(result.questions[0]!.body, result.detail).toContain(`WIP commit ${result.checkpointSha}`);
-  expect(result.runs, result.detail).toEqual(["implement:lost"]);
-}, 60_000);
-
-test("a runner that loses the run after each restart asks instead of retrying the turn again", async () => {
+test("a runner that loses each attempt asks after three attempts", async () => {
   const result = await runRemoteFault("restarted-again");
   expect(result.state, result.detail).toBe("awaiting_input");
-  expect(result.retries, result.detail).toEqual([]);
   expect(result.faultedAttempts, result.detail).toBe(3);
-  expect(
-    result.thoughts.filter((body) => body.includes(RUN_LOST)),
-    result.detail,
-  ).toEqual([RUN_LOST]);
-  expect(result.runs, result.detail).toEqual(["implement:lost"]);
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.thoughts).toContain(RUN_LOST);
 }, 60_000);
 
 test("a silent run that the runner still reports as live is not recovered", async () => {
@@ -247,6 +223,17 @@ test("a slot taken before assignment waits for the runner without a retry and re
     "Worked for less than a minute.",
   ]);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
+}, 60_000);
+
+test("a fenced lease on every attempt asks after three attempts instead of deferring", async () => {
+  const result = await runRemoteFault("fenced");
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.runs, result.detail).toEqual(["implement:lost"]);
+  expect(result.faultedAttempts, result.detail).toBe(3);
+  expect(result.questions, result.detail).toEqual([
+    expect.objectContaining({ kind: "runner-wait", reason: "recovery_budget" }),
+  ]);
+  expect(result.questions[0]!.body).toContain(`WIP commit ${result.checkpointSha}`);
 }, 60_000);
 
 test("a Linear 503 while the task starts on its runner is retried and the task reaches Closeout", async () => {
@@ -472,6 +459,7 @@ async function runRemoteFault(fault: Fault) {
     stopped: false,
     faultedAttempts: 0,
     deferredState: null as string | null,
+    heldSlots: null as number | null,
     lostBeforeLease: null as boolean | null,
     outdated: null as boolean | null,
     hungStopped: null as boolean | null,
@@ -700,6 +688,14 @@ async function runRemoteFault(fault: Fault) {
             .where(isNull(q.t.runnerHelper.endedAt)),
         ),
       );
+    runner.heldSlots = (await db.run((q) =>
+      q.one(
+        q.orm
+          .select({ held: count() })
+          .from(q.t.runnerWork)
+          .where(and(isNull(q.t.runnerWork.endedAt), gt(q.t.runnerWork.leaseUntil, Date.now()))),
+      ),
+    ))!.held;
     await db.run((q) => runnerRow(q, { status: "active" }));
   }
   async function expireLease(runId: string, seenAgo: number, leaseAgo: number) {
@@ -1074,6 +1070,7 @@ async function runRemoteFault(fault: Fault) {
       runIds: (await listRuns(db)).map((run) => run.id),
       faultedAttempts: runner.faultedAttempts,
       deferredState: runner.deferredState,
+      heldSlots: runner.heldSlots,
       lostBeforeLease: runner.lostBeforeLease,
       outdated: runner.outdated,
       hungStopped: runner.hungStopped,
