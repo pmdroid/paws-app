@@ -31,7 +31,7 @@ import {
 } from "../runner-protocol";
 import { createRunnerHealth } from "../runner-health";
 import type { WorkspacePrincipal } from "../workspace";
-import { createRunnerWork, createRunnerWorkHttp } from "../runner-work";
+import { createRunnerWork, createRunnerWorkHttp, runnerFailureStatus } from "../runner-work";
 import type { GitHubApp } from "../github";
 import {
   createAgentReadAccess,
@@ -280,6 +280,7 @@ export async function openRunnerCoordinator(options: {
         return true;
       } catch (caughtError1) {
         journalCaught(caughtError1, "runner-coordinator.authorize.authenticate", null);
+        if (runnerFailureStatus(caughtError1) === 503) throw caughtError1;
         return false;
       }
     },

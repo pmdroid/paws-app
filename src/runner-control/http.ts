@@ -1,4 +1,4 @@
-import { MINIMUM_RUNNER_VERSION } from "../runner-protocol";
+import { runnerFailureStatus, MINIMUM_RUNNER_VERSION } from "../runner-protocol";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { journalCaught } from "../journal";
 import { z } from "zod";
@@ -188,7 +188,10 @@ export function createRunnerHttp(
         return jsonResponse(await control.renew(peer, input.csr));
       } catch (caughtError3) {
         journalCaught(caughtError3, "http.runner.parse", null);
-        return jsonResponse({ error: "Runner certificate renewal denied." }, 403);
+        return jsonResponse(
+          { error: "Runner certificate renewal denied." },
+          runnerFailureStatus(caughtError3),
+        );
       }
     },
   };

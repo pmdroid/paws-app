@@ -34,6 +34,7 @@ import { z } from "zod";
 import type { WorkspacePrincipal } from "../workspace";
 import type { RunnerWork } from "../runner-work";
 import {
+  runnerFailureStatus,
   RunnerCommandSchema,
   RUNNER_RESULT_BODY_LIMIT,
   RunnerHealthResultSchema,
@@ -461,7 +462,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         );
       } catch (caughtError2) {
         journalCaught(caughtError2, "runner-health.fetch.json", null);
-        return jsonResponse({ error: "Runner health result was rejected." }, 403);
+        return jsonResponse(
+          { error: "Runner health result was rejected." },
+          runnerFailureStatus(caughtError2),
+        );
       }
     },
   };
