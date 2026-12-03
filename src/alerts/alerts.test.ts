@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
-import { recordRunnerHostStatus } from "../db";
+import {
+  applyWorkItemEvent,
+  insertQueuedItem,
+  insertRun,
+  recordRunnerHostStatus,
+  setCurrentRun,
+} from "../db";
 import { describePglite, describeSharedPglite, seed } from "../../test/pglite-fixtures";
-import { workspaceWithRunners } from "../../test/runner-slot-fixture";
+import { NOW as RUNNER_NOW, workspaceWithRunners } from "../../test/runner-slot-fixture";
 import { readAlerts } from "./alerts";
 import { normalizeFailure } from "../core";
 import { agentQuotaExhausted, mergeStalled, sharedCheckFailures } from "./alerts";
@@ -221,5 +227,80 @@ describeSharedPglite((db) => {
           detail: "rules in paws/app: 5 fix rounds used 150 tokens.",
         });
     }
+  });
+});
+
+describeSharedPglite((store) => {
+  test.each([
+    [20_000, 30, "warning"],
+    [50_000, 30, "critical"],
+    [10_000, 30, undefined],
+    [10_000, 60, "warning"],
+    [10_000, 201, "critical"],
+    [15_000, 50, undefined],
+  ] as const)("load alerts for a %i ms tick and %i ms lag", async (tick, lag, severity) => {
+    const db = store();
+    const metric = (name: string, max: number, labels = {}, count = 1) => ({
+      name,
+      labels,
+      count,
+      sum: max * count,
+      max,
+      minute: NOW - MIN,
+    });
+    await seed(db, (q) =>
+      q.orm
+        .insert(q.t.metricMinute)
+        .values([
+          metric("job.run", tick - 1000, { queue: "scheduler.tick", outcome: "ok" }, 3),
+          metric("job.run", tick + 3000, { queue: "scheduler.tick", outcome: "failed" }),
+          metric("job.run", 20_000, { queue: "busy" }, 20),
+          metric("process.event_loop_lag", lag),
+          metric("job.wait", 400_000, { queue: "run.resume" }),
+          metric("job.wait", 900_000, { queue: "unrelated" }),
+          { ...metric("job.wait", 900_000, { queue: "run.reverify" }), minute: NOW - 16 * MIN },
+        ]),
+    );
+    const alerts = await readAlerts(db, NOW);
+    const overload = alerts.find(({ id }) => id === "paws_overloaded");
+    expect(overload?.severity).toBe(severity);
+    expect(alerts.find(({ id }) => id === "resume_waiting")).toMatchObject({
+      severity: "warning",
+      detail: "run.resume waited 400.0 s in the last 15 minutes.",
+    });
+    expect(await readAlerts(db, NOW + 15 * MIN)).toEqual([]);
+  });
+
+  test("running alerts use time in state, the current run's lease and active slot capacity", async () => {
+    const db = store();
+    const { pair, workspace } = await workspaceWithRunners(db);
+    const runnerId = await pair("agentbox", 10, null);
+    const now = RUNNER_NOW;
+    for (let i = 0; i < 11; i++) {
+      const id = `PAS-${i}`;
+      await insertQueuedItem(db, { id, now: now - 5 * MIN });
+      await applyWorkItemEvent(db, id, "dispatched", { now: now - (i < 2 ? 3 : 1) * MIN });
+    }
+    const run = await insertRun(db, { itemId: "PAS-1", now });
+    await setCurrentRun(db, "PAS-1", run.id);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.runnerWork).values({
+        runId: run.id,
+        runnerId,
+        workspaceId: workspace.id,
+        generation: 1,
+        runnerFence: 0,
+        commandId: "command-1",
+        leaseUntil: now + MIN,
+      }),
+    );
+    const running = async () =>
+      (await readAlerts(db, now)).filter(({ id }) => id.startsWith("running_"));
+    expect((await running()).map(({ id, severity, detail }) => [id, severity, detail])).toEqual([
+      ["running_over_capacity", "warning", "11 items are running across 10 active runner slots."],
+      ["running_without_runner", "warning", "PAS-0"],
+    ]);
+    await applyWorkItemEvent(db, "PAS-0", "turn_ended", { now });
+    expect(await running()).toEqual([]);
   });
 });

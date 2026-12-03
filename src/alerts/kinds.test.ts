@@ -40,6 +40,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       queuedNow: false,
       lastQueuedAt: null,
       freeSlots: 2,
+      capacity: 0,
     },
     { depth: 1, oldestAt: since },
     [{ blocker: "A", blocked: "B", state: "cancelled", endedAt: since, heldSince: since }],
@@ -73,6 +74,17 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     [{ agent: "codex", model: "test", message: "failed", since: recent, count: 3 }],
     [], // Later test passes
     [], // Merged paths
+    [
+      {
+        name: "job.run",
+        labels: { queue: "scheduler.tick" },
+        minute: recent,
+        sum: 20_000,
+        count: 1,
+      },
+      { name: "job.wait", labels: { queue: "run.resume" }, minute: recent, max: 400_000 },
+    ],
+    [{ identifier: "PAS-1", since, lease: null }],
     [{ version: "git:abcdef" }], // Revision availability
     [{ version: "git:abcdef" }], // Running refs
     [{ id: "r", name: "runner", version: "1.0.0" }],

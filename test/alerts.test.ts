@@ -382,7 +382,7 @@ async function blockedBy(db: Db, blockerState: string) {
 test("readAlerts raises orphaned_blocker only while the blocker's latest item is not open", async () => {
   for (const [state, expected] of [
     ["cancelled", ["orphaned_blocker:PAS-2609"]],
-    ["running", []],
+    ["verifying", []],
   ]) {
     const db = await store();
     await blockedBy(db, state as string);
@@ -464,7 +464,7 @@ async function closeoutRun(db: Db, id: string, base: string, ago: number, step: 
         linearIssueId: id,
         linearIdentifier: id.toUpperCase(),
         title: id,
-        state: "running",
+        state: "verifying",
         branchName: `paws/${id}`,
         position: 0,
         createdAt: at,

@@ -16,6 +16,7 @@ import {
   listStartupPausesSteps,
   pinnedRunnerBacklogsSteps,
   quotaExhaustionFactsSteps,
+  runningAlertFactsSteps,
   type AlertJobRow,
   type CloseoutTestFailureRow,
   type CloseoutTestPass,
@@ -30,7 +31,7 @@ import {
   type QuotaExhaustionFacts,
   type Steps,
 } from "../db";
-import { formatBytes, normalizeFailure } from "../core";
+import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 
@@ -586,6 +587,99 @@ function closeoutAlerts({
   return alerts;
 }
 
+const LOAD_WINDOW_MS = 15 * MINUTE_MS;
+const SLOT_WAIT_QUEUES = new Set<string>([JOB_KIND.resume, JOB_KIND.reverify, JOB_KIND.start]);
+
+function metricLoadAlerts(rows: readonly MetricMinuteRow[]): Alert[] {
+  const runs = new Map<string, number>();
+  let ticks = 0;
+  const lag = { count: 0, sum: 0 };
+  let since = Infinity;
+  let longestWait: MetricMinuteRow | undefined;
+  for (const row of rows) {
+    const queue = row.labels.queue;
+    if (row.name === "job.run" && queue) {
+      runs.set(queue, (runs.get(queue) ?? 0) + row.sum);
+      if (queue === JOB_KIND.schedulerTick) {
+        ticks += row.count;
+        since = Math.min(since, row.minute);
+      }
+    } else if (row.name === "process.event_loop_lag") {
+      lag.count += row.count;
+      lag.sum += row.sum;
+      since = Math.min(since, row.minute);
+    } else if (
+      row.name === "job.wait" &&
+      queue &&
+      SLOT_WAIT_QUEUES.has(queue) &&
+      row.max > (longestWait?.max ?? 300_000)
+    ) {
+      longestWait = row;
+    }
+  }
+  const alerts: Alert[] = [];
+  const tickMs = ticks ? (runs.get(JOB_KIND.schedulerTick) ?? 0) / ticks : 0;
+  const lagMs = lag.count ? lag.sum / lag.count : 0;
+  if (tickMs > 15_000 || lagMs > 50) {
+    const tick = ticks ? `${(tickMs / 1000).toFixed(1)} s` : "unavailable";
+    const lagAverage = lag.count ? `${lagMs.toFixed(1)} ms` : "unavailable";
+    const busiest = [...runs]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([queue, total]) => `${queue} at ${(total / 1000).toFixed(1)} s`)
+      .join(", ");
+    alerts.push({
+      id: "paws_overloaded",
+      severity: tickMs > 45_000 || lagMs > 200 ? "critical" : "warning",
+      title: "Paws is overloaded",
+      detail: `15-minute averages are ${tick} for scheduler ticks and ${lagAverage} for event-loop lag.${
+        busiest ? ` Busiest queues by total run time are ${busiest}.` : ""
+      }`,
+      since,
+    });
+  }
+  if (longestWait) {
+    alerts.push({
+      id: "resume_waiting",
+      severity: "warning",
+      title: "Work waited over five minutes for a runner slot",
+      detail: `${longestWait.labels.queue} waited ${(longestWait.max / 1000).toFixed(1)} s in the last 15 minutes.`,
+      since: longestWait.minute,
+    });
+  }
+  return alerts;
+}
+
+function runningAlerts(
+  rows: ReturnType<typeof runningAlertFactsSteps> extends Steps<infer T> ? T : never,
+  capacity: number,
+  now: number,
+): Alert[] {
+  const alerts: Alert[] = [];
+  const unleased = rows.filter((row) => row.lease === null && row.since < now - 2 * MINUTE_MS);
+  if (unleased.length) {
+    alerts.push({
+      id: "running_without_runner",
+      severity: "warning",
+      title: "Items are running without a runner lease",
+      detail: unleased.map(({ identifier }) => identifier).join(", "),
+      since: unleased.reduce((oldest, row) => Math.min(oldest, row.since), now),
+      count: unleased.length,
+    });
+  }
+  if (rows.length > capacity) {
+    alerts.push({
+      id: "running_over_capacity",
+      severity: "warning",
+      title: "Running items exceed runner capacity",
+      detail: `${rows.length} items are running across ${capacity} active runner slots.`,
+      since: rows.map(({ since }) => since).sort((a, b) => a - b)[capacity]!,
+      count: rows.length,
+    });
+  }
+  return alerts;
+}
+
 export async function readAlerts(
   db: Db,
   now = Date.now(),
@@ -643,7 +737,17 @@ export async function readAlerts(
   const fixes = files.size
     ? await db.run((q) => mergedPathsSinceSteps(q, now - SHARED_FAILURE_WINDOW_MS))
     : [];
+  const load = await db.run((q) =>
+    metricMinutesSteps(q, {
+      names: ["job.run", "job.wait", "process.event_loop_lag"],
+      from: now - LOAD_WINDOW_MS,
+      to: now + 1,
+    }),
+  );
+  const running = await db.run((q) => runningAlertFactsSteps(q, now));
   return [
+    ...metricLoadAlerts(load),
+    ...runningAlerts(running, facts.capacity, now),
     ...runnerHttp4xx(metrics),
     ...githubInstallationMissing(metrics, now),
     ...githubBudgetLow(github, now),
