@@ -69,7 +69,7 @@ export type PolicyFilesLoad =
       files: ReadonlyMap<string, Uint8Array>;
       published?: readonly PublishedEvidence[];
     }
-  | { ok: false; message: string };
+  | { ok: false; message: string; unavailable?: true };
 
 export async function loadPolicyFiles(input: LoadPolicyInput): Promise<PolicyFilesLoad> {
   const staged = await originMainFiles(input);

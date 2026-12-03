@@ -18,7 +18,7 @@ import {
   workspacePolicyFiles,
   type CloseoutSession,
 } from "../closeout-spec";
-import { finishAnswer, startAskTeamBridge } from "./ask-team";
+import { finishAnswer, getCloseoutReport, startAskTeamBridge } from "./ask-team";
 import {
   CLOSEOUT_FINISH_UNAVAILABLE,
   CLOSEOUT_STOP_TIMEOUT_SECONDS,
@@ -229,6 +229,56 @@ test("finish answers from recorded results while a new report would take a minut
   } finally {
     for (const timer of timers) clearTimeout(timer);
     await bridge.close();
+  }
+});
+
+test("get_closeout preserves completed probes at the 60-second deadline", async () => {
+  const root = temp();
+  initRepo(root);
+  mkdirSync(join(root, ".agents/probes"));
+  writeFileSync(join(root, ".agents/probes/fast.ts"), "process.exit(0);");
+  writeFileSync(join(root, ".agents/probes/slow.ts"), "setInterval(() => {}, 1000);");
+  const rules = ["fast", "slow"].map(
+    (id) => `  - { id: ${id}, summary: Test rule, probe: .agents/probes/${id}.ts, failOn: P1 }`,
+  );
+  writeFileSync(
+    join(root, ".agents/closeout.yaml"),
+    `specVersion: "0.1"\nitems: []\nrules:\n${rules.join("\n")}\n`,
+  );
+  writeFileSync(join(root, "README.md"), "changed\n");
+  const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
+  const signal = new AbortController().signal;
+  expect(await getCloseoutReport({ closeout: session, signal, allowCloseoutRun: false })).toBe(
+    await session.report(),
+  );
+  const advice = "Commit your work and end the turn";
+  expect(JSON.parse(await getCloseoutReport({ signal })).message).toContain(advice);
+  expect(JSON.parse(CLOSEOUT_FINISH_UNAVAILABLE).reason).toContain(advice);
+  const deadline = new AbortController();
+  const clock = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  const realTimeout = globalThis.setTimeout;
+  let probes = 0;
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+    Object.assign((...[callback, ms, ...args]: Parameters<typeof setTimeout>) => {
+      if (ms === 120_000 && ++probes === 2) setImmediate(() => deadline.abort());
+      return realTimeout(callback, ms, ...args);
+    }, realTimeout),
+  );
+  try {
+    const answer = JSON.parse(await getCloseoutReport({ closeout: session, signal }));
+    expect(clock).toHaveBeenCalledWith(60_000);
+    expect(answer).toMatchObject({
+      partial: true,
+      rules: [
+        { id: "fast", result: { exitCode: 0 } },
+        { id: "slow", status: "Not evaluated" },
+      ],
+    });
+    expect(answer.rules[1].result).toBeUndefined();
+  } finally {
+    timer.mockRestore();
+    clock.mockRestore();
+    await session.report();
   }
 });
 

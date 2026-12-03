@@ -96,7 +96,11 @@ export type CloseoutSession = {
    * policy digest and changed files). `get_closeout` in implement and fix turns and the turn-end
    * report ask for it. A result never changes `pending` or `blocked` unless `rulesFirst` is set.
    */
-  report(options?: { progress?: boolean; probes?: boolean }): Promise<string>;
+  report(options?: {
+    progress?: boolean;
+    probes?: boolean;
+    partial?: { signal: AbortSignal; snapshot?: () => string };
+  }): Promise<string>;
   run(id: string, model?: string, keepGoing?: boolean): Promise<string>;
   /**
    * The report from the policy and results this session already holds, without loading the
@@ -221,7 +225,7 @@ type Listed = {
 
 type Prepared =
   | { kind: "empty"; policyChanged: boolean }
-  | { kind: "blocked"; message: string }
+  | { kind: "blocked"; message: string; unavailable?: true }
   | {
       kind: "ready";
       policy: TreePolicy;
@@ -286,7 +290,7 @@ export function createCloseoutSession(
 
   const prepare = async (): Promise<Prepared> => {
     const source = await options.policy();
-    if (!source.ok) return { kind: "blocked", message: source.message };
+    if (!source.ok) return { kind: "blocked", ...source };
     if (source.absent) {
       const changes = await changedPaths(workspace, false);
       return {
@@ -352,7 +356,7 @@ export function createCloseoutSession(
     };
   };
 
-  const judgeRules = async (prepared: Prepared): Promise<void> => {
+  const judgeRules = async (prepared: Prepared, signal = options.signal): Promise<void> => {
     if (prepared.kind !== "ready") return;
     if (!options.rulesFirst && !commandsPassed(prepared, memory)) return;
     const probeKey = `${fingerprint}\n${pullRequestDraftKey(await options.pullRequest?.())}`;
@@ -361,14 +365,12 @@ export function createCloseoutSession(
       probedKey = probeKey;
     }
     const unprobed = prepared.rules.filter((rule) => !probed.has(rule.id));
-    if (unprobed.length > 0) {
-      await runProbes(workspace, { ...prepared, rules: unprobed }, options);
-      for (const rule of unprobed) if (rule.result) probed.set(rule.id, rule.result);
-    }
     for (const rule of prepared.rules) {
       const result = probed.get(rule.id);
       if (result) rule.result = result;
     }
+    await runProbes(workspace, { ...prepared, rules: unprobed }, { ...options, signal });
+    for (const rule of unprobed) if (rule.result) probed.set(rule.id, rule.result);
   };
 
   const ruleBreak = (prepared: Prepared): string | undefined => {
@@ -400,10 +402,25 @@ export function createCloseoutSession(
   return {
     report: (request) =>
       exclusive(async () => {
+        const partial = request?.partial;
+        const signal = partial?.signal;
+        signal?.throwIfAborted();
         const rulecheckResult = await rulecheck();
         const prepared = await prepare();
+        signal?.throwIfAborted();
         listed = prepared;
-        if (request?.probes || options.rulesFirst) await judgeRules(prepared);
+        if (partial)
+          partial.snapshot = () => {
+            const listing = reportOf(prepared, memory);
+            if (prepared.kind === "ready" && prepared.rules.length > 0) {
+              listing.rules = prepared.rules.map((rule) =>
+                rule.result ? rule : { ...rule, status: "Not evaluated" },
+              );
+            }
+            return boundedReport({ ...listing, partial: true });
+          };
+        if (request?.probes || options.rulesFirst) await judgeRules(prepared, signal);
+        signal?.throwIfAborted();
         const broken = ruleBreak(prepared);
         const listing = reportOf(prepared, memory);
         for (const entry of listing.required as { id: string; running?: boolean }[])
@@ -678,7 +695,8 @@ function reportOf(prepared: Prepared, memory: Map<string, ItemMemory>): Record<s
     };
   }
   if (prepared.kind === "blocked") {
-    return { required: [], pending: [], blocked: prepared.message, bypassed: false };
+    const { message: blocked, unavailable } = prepared;
+    return { required: [], pending: [], blocked, bypassed: false, unavailable };
   }
   const max = prepared.policy.retry?.maxFailedAttemptsPerItem ?? 3;
   const scope = prepared.policy.retry?.scope ?? null;
@@ -807,8 +825,10 @@ async function runProbes(
       checkout: workspace,
       timeoutSeconds: PROBE_TIMEOUT_SECONDS,
       env,
+      signal: options.signal,
       ...(draft ? { pullRequest: draft } : {}),
     });
+    if (options.signal?.aborted) break;
     listed.result = {
       argv: ran.argv,
       head,

@@ -417,6 +417,7 @@ export function remoteCloseoutPolicy(
       journalCaught(error, "runner-worker.remoteCloseoutPolicy.emit", null);
       return {
         ok: false,
+        unavailable: true,
         message: `Paws could not provide the Closeout policy: ${error instanceof Error ? error.message : String(error)}`,
       };
     }
