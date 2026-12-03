@@ -778,6 +778,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       githubGitReader,
     );
   };
+  const readRepositoryVm = async (name: string) => {
+    const { vm, error } = await readRepositoryAgentConfig(name);
+    return { ...vm, ...(error === undefined ? {} : { error }) };
+  };
   const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
@@ -1334,6 +1338,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           port: runnerConfig.port,
           tls: runnerTls!,
           repositoryAccess,
+          readRepositoryVm,
           transcripts: transcriptObjects && {
             objects: transcriptObjects,
             key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
@@ -1920,10 +1925,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             : (await memberVmInstaBox.listSizes()).map((spec) => [spec.vcpus, spec.memMiB / 1024]),
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryAgentConfig,
-        readRepositoryVm: async (name: string) => {
-          const { vm, error } = await readRepositoryAgentConfig(name);
-          return { ...vm, ...(error === undefined ? {} : { error }) };
-        },
+        readRepositoryVm,
         highRiskFile: async (name: string) => {
           const [owner, repo] = name.split("/");
           if (!owner || !repo) return null;

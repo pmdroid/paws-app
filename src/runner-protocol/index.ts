@@ -298,7 +298,11 @@ export {
   type ToolchainQuestion,
 } from "./toolchain-question";
 
-export { RunnerPackageRequestsSchema, RunnerPackageStatusSchema } from "./packages";
+export {
+  MAX_RUNNER_PACKAGES,
+  RunnerPackageRequestsSchema,
+  RunnerPackageStatusSchema,
+} from "./packages";
 
 export {
   RunnerWorkFencedError,

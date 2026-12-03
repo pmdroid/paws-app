@@ -1,4 +1,6 @@
 import {
+  RUNNER_PACKAGE_REQUEST_WINDOW_MS,
+  runnerPackageRequestSteps,
   runnerPackagesSteps,
   runnerRecentRepositoriesSteps,
   setRunnerPackageListSteps,
@@ -6,13 +8,11 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import type { RepositoryVm } from "../repository-config";
-import { RunnerPackageRequestsSchema } from "../runner-protocol";
+import { MAX_RUNNER_PACKAGES, RunnerPackageRequestsSchema } from "../runner-protocol";
 import { isWorkspaceAdmin } from "../workspace";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
 
 export const RUNNER_PACKAGES_SETTINGS_PATH = "/api/settings/runner-packages";
-
-const REQUEST_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type RunnerPackagesSettingsOptions = {
   store: Db;
@@ -95,31 +95,47 @@ async function change(
 }
 
 async function read(options: RunnerPackagesSettingsOptions, runnerId: string) {
-  const since = (options.now ?? Date.now)() - REQUEST_WINDOW_MS;
+  const at = (options.now ?? Date.now)();
   const found = await options.store.run(function* (q) {
     const saved = yield* runnerPackagesSteps(q, options.workspaceId, runnerId);
-    return (
-      saved && { ...saved, repositories: yield* runnerRecentRepositoriesSteps(q, runnerId, since) }
-    );
+    if (!saved) return null;
+    const request = yield* runnerPackageRequestSteps(q, runnerId, at);
+    const repositories =
+      request?.repositories ??
+      (yield* runnerRecentRepositoriesSteps(q, runnerId, at - RUNNER_PACKAGE_REQUEST_WINDOW_MS));
+    return { saved, repositories, eligible: request !== undefined };
   });
   if (!found) return null;
-  const { repositories, ...saved } = found;
+  const { saved, repositories, eligible } = found;
   const requests = await Promise.all(
-    repositories.map((repository) =>
-      options.readVm(repository).catch((error: unknown) => {
+    repositories.map(async (repository) => {
+      try {
+        return await options.readVm(repository);
+      } catch (error) {
         journalCaught(error, "runner-packages.readVm", null);
-        return { packages: [] };
-      }),
-    ),
+        return { packages: [], error: "Repository package configuration could not be read." };
+      }
+    }),
   );
   const asking = new Map<string, string[]>();
-  requests.forEach((vm, index) => {
+  const errors = requests.flatMap((vm, index) => {
+    const repository = repositories[index]!;
+    if (vm.error) return [{ repository, error: vm.error }];
     for (const name of new Set(vm.packages))
-      asking.set(name, [...(asking.get(name) ?? []), repositories[index]!]);
+      asking.set(name, [...(asking.get(name) ?? []), repository]);
+    return [];
   });
   const listed = new Set(saved.packages);
+  const selected = new Set(
+    [...new Set([...listed, ...asking.keys()])].slice(0, MAX_RUNNER_PACKAGES),
+  );
   const requested = [...asking]
     .toSorted(([a], [b]) => a.localeCompare(b))
-    .map(([name, from]) => ({ name, repositories: from, listed: listed.has(name) }));
-  return { runnerId, ...saved, requested };
+    .map(([name, from]) => ({
+      name,
+      repositories: from,
+      listed: listed.has(name),
+      automatic: eligible && selected.has(name),
+    }));
+  return { runnerId, ...saved, requested, errors };
 }

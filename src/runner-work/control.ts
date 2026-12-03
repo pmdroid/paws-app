@@ -94,6 +94,7 @@ import {
   signRunnerCommand,
   type RunnerCommand,
   RunnerAgentTargetSchema,
+  MAX_RUNNER_PACKAGES,
   type RunnerAgentTarget,
   type RunnerAccountCapability,
   type RunnerInstalledAgent,
@@ -147,6 +148,7 @@ export function createRunnerWork(options: {
   privateKey: KeyObject;
   eventKey: Buffer;
   secretsDir?: string;
+  readRepositoryVm?: (repository: string) => Promise<{ packages: string[]; error?: string }>;
   now?: () => number;
 }) {
   const { store } = options;
@@ -805,7 +807,7 @@ export function createRunnerWork(options: {
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
         if (packageStates) yield* recordRunnerPackageStatesSteps(q, runnerId, packageStates, at);
-        const packages = yield* runnerPackageRequestSteps(q, runnerId);
+        const packageRequest = yield* runnerPackageRequestSteps(q, runnerId, at);
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -896,12 +898,28 @@ export function createRunnerWork(options: {
           ...(concurrency === undefined ? {} : { concurrency }),
           ...(skills === undefined ? {} : { skills }),
           ...(targets === undefined ? {} : { agents: targets }),
-          ...(packages === undefined ? {} : { packages }),
+          packageRequest,
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
         };
       });
       if (woke) emitJobReady(store);
-      return reply;
+      const { packageRequest, ...heartbeat } = reply;
+      if (!packageRequest) return heartbeat;
+      const { packages: adminPackages, repositories: recentRepositories } = packageRequest;
+      const repositoryPackages = await Promise.all(
+        recentRepositories.map(async (repository) => {
+          if (!options.readRepositoryVm) return [];
+          try {
+            const vm = await options.readRepositoryVm(repository);
+            return vm.error ? [] : vm.packages;
+          } catch (error) {
+            journalCaught(error, "control.heartbeat.readRepositoryVm", null);
+            return [];
+          }
+        }),
+      );
+      const packages = [...new Set([...(adminPackages ?? []), ...repositoryPackages.flat()])];
+      return { ...heartbeat, packages: packages.slice(0, MAX_RUNNER_PACKAGES) };
     },
     /** The registered bundle a runner may download: only the current pin of a skill that is not removed. */
     skillBundle(runnerId: string, name: string, version: string): Promise<RunnerSkill> {

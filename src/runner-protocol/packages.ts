@@ -1,8 +1,10 @@
 import { z } from "zod";
 
+export const MAX_RUNNER_PACKAGES = 200;
+
 export const RunnerPackageRequestsSchema = z
   .array(z.string().regex(/^[a-z0-9][a-z0-9+.-]{0,99}$/))
-  .max(200);
+  .max(MAX_RUNNER_PACKAGES);
 
 export const RunnerPackageStatusSchema = z
   .array(

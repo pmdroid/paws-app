@@ -1366,6 +1366,43 @@ function runtimeCountLabel(runtimes: readonly RunnerRuntime[]): string {
   return [`${installed} installed`, failed ? `${failed} failed` : ""].filter(Boolean).join(", ");
 }
 
+type RunnerPackages = {
+  runnerId: string;
+  packages: string[];
+  requested: { name: string; repositories: string[]; automatic: boolean }[];
+  states: { name: string; state: "installed" | "failed"; error: string | null }[];
+  errors: { repository: string; error: string }[];
+};
+
+function runnerPackagesMarkup(list: RunnerPackages): string {
+  const requests = new Map(list.requested.map((request) => [request.name, request]));
+  const states = new Map(list.states.map((state) => [state.name, state]));
+  const rows = [...new Set([...list.packages, ...requests.keys(), ...states.keys()])].sort();
+  return (
+    rows
+      .map((name) => {
+        const request = requests.get(name);
+        const state = states.get(name);
+        const status =
+          state?.state === "installed"
+            ? "Installed"
+            : state?.state === "failed"
+              ? `Install failed${state.error ? `: ${state.error}` : ""}`
+              : list.packages.includes(name) || request?.automatic
+                ? "Awaiting runner"
+                : "Not scheduled";
+        const source = request
+          ? `${request.automatic ? "Automatic · " : ""}${request.repositories.join(", ")}`
+          : "";
+        return `<div class="border-b border-border py-2 break-words"><p><strong>${esc(name)}</strong> · ${esc(status)}</p>${source ? `<p class="muted">${esc(source)}</p>` : ""}</div>`;
+      })
+      .join("") +
+    list.errors
+      .map(({ repository, error }) => `<p class="muted">${esc(repository)} · ${esc(error)}</p>`)
+      .join("")
+  );
+}
+
 export function runnerDetailMarkup(
   runner: Runner,
   view: {
@@ -1381,6 +1418,7 @@ export function runnerDetailMarkup(
     repositoryDraft?: readonly string[] | null;
     workspaceRepositories?: readonly string[];
     catalog?: readonly AgentCatalogEntry[];
+    packages?: RunnerPackages | null;
   },
 ): string {
   const id = esc(runner.id);
@@ -1443,6 +1481,7 @@ export function runnerDetailMarkup(
             : "",
           runnerRuntimesMarkup(runner.runtimes),
         );
+  const packages = manages && !revoked && view.packages ? runnerPackagesMarkup(view.packages) : "";
   const card = `<section class="flex min-w-0 flex-col gap-4" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${activationMarkup(runner, accountOwner)}${
     revoked
       ? ""
@@ -1471,7 +1510,7 @@ export function runnerDetailMarkup(
     skills && runtimes
       ? `<div class="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-2">${skills}${runtimes}</div>`
       : skills + runtimes
-  }${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
+  }${packages ? block("packages", "System packages", "", packages) : ""}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
     metrics?.strayProcesses?.length
       ? block("strays", "Stray processes", "", runnerStrayMarkup(metrics.strayProcesses))
       : ""
@@ -1524,6 +1563,7 @@ export function createRunners() {
   let accounts: AccountSummary[] | undefined;
   let policies = new Map<string, HostPolicy>();
   let session: Session | null = null;
+  let packageListing: RunnerPackages | null = null;
   let setupRequired = false;
   let workspaceReady = false;
   let usage: Usage[] = [];
@@ -1570,6 +1610,7 @@ export function createRunners() {
   }
   function reset() {
     session = null;
+    packageListing = null;
     loaded = false;
     runners = [];
     policies = new Map();
@@ -1751,6 +1792,17 @@ export function createRunners() {
           },
         );
       if (current !== generation) return;
+      const packages =
+        identity.role === "admin" && target !== null
+          ? await api<RunnerPackages>(
+              `/api/settings/runner-packages?runner=${encodeURIComponent(target)}`,
+            ).catch((caught) => {
+              journalCaught(caught, "runners.load.packages", null);
+              return null;
+            })
+          : null;
+      if (current !== generation) return;
+      packageListing = packages;
       // A failed refresh keeps the last state.
       const vm: MemberVmState = await api<MemberVmState>("/api/runners/vm").catch(
         (caughtError2) => {
@@ -1913,6 +1965,7 @@ export function createRunners() {
         : {}),
       workspaceRepositories,
       catalog: agentCatalog,
+      packages: packageListing?.runnerId === id ? packageListing : null,
     })}${runnerVm ? runnerVmMarkup(runnerVm, { busy, pools, denied: adoptDenied }) : ""}<section class="${CARD}" aria-labelledby="runner-history-heading"><div class="runner-block-head border-b border-border px-4 py-2"><h3 id="runner-history-heading">Execution history</h3></div><div class="flex min-w-0 flex-col gap-3 p-4">${usageRunner === id ? runnerHistoryMarkup(usage) : '<p class="muted">Loading execution history…</p>'}</div></section>${deleteDialog()}`;
   }
   function markup(open: ReadonlySet<string>): string {

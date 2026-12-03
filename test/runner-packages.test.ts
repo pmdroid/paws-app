@@ -20,9 +20,12 @@ let audits: string[];
 const reader = createFakeRepositoryConfigReader({
   "acme/api": "version: 1\nvm:\n  packages: [libxml2, ffmpeg]\n",
   "acme/web": "version: 1\nvm:\n  packages: [ffmpeg]\n",
+  "acme/invalid": "version: 1\nvm:\n  packages: [Bad Name]\n",
   "acme/old": "version: 1\nvm:\n  packages: [imagemagick]\n",
 });
 
+const readVm = (repository: string) =>
+  reader.read(repository).then(({ vm, error }) => ({ ...vm, error }));
 beforeEach(async () => {
   ({ db, close } = await tempStore());
   audits = [];
@@ -62,7 +65,7 @@ function call(method: string, runner: string, body?: unknown, role = "admin") {
       store: db,
       csrfToken: "csrf",
       workspaceId: "acme",
-      readVm: async (repository) => (await reader.read(repository)).vm,
+      readVm,
       role,
       userId: "owner",
       audit: async (_action, subject) => {
@@ -79,6 +82,7 @@ function heartbeat(runnerId: string, packages?: unknown) {
     keyId: "fixture",
     privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
+    readRepositoryVm: readVm,
     now: () => NOW,
   });
   return createRunnerWorkHttp(work)(
@@ -92,7 +96,7 @@ function heartbeat(runnerId: string, packages?: unknown) {
 }
 
 test("a stored list goes out only in a direct runner's heartbeat reply", async () => {
-  expect((await heartbeat("box")).packages).toBeUndefined();
+  expect((await heartbeat("box")).packages).toEqual([]);
   for (const runner of ["box", "host", "vm"])
     expect((await call("PUT", runner, { packages: ["jq", "ffmpeg", "jq"] })).status).toBe(200);
   expect(audits[0]).toBe("Set the packages of runner box: jq, ffmpeg");
@@ -119,11 +123,12 @@ test("reported states replace the runner's rows and show in GET", async () => {
 });
 
 test("requested lists packages from repositories that ran on the runner in the last 30 days", async () => {
-  await call("PUT", "box", { packages: ["ffmpeg"] });
+  expect((await heartbeat("box")).packages).toEqual([]);
   const ran = [
-    ["PAS-2", "acme", "api", 2],
+    ["PAS-2", "acme", "api", 0],
     ["PAS-3", "acme", "web", 29],
     ["PAS-4", "acme", "old", 40],
+    ["PAS-5", "acme", "invalid", 1],
   ] as const;
   await db.run(function* (q) {
     for (const [itemId, owner, repo, daysAgo] of ran) {
@@ -146,10 +151,16 @@ test("requested lists packages from repositories that ran on the runner in the l
       );
     }
   });
-  const body = (await (await call("GET", "box")).json()) as { requested: unknown };
+  expect((await heartbeat("box")).packages).toEqual(["libxml2", "ffmpeg"]);
+  await call("PUT", "box", { packages: ["jq", "ffmpeg"] });
+  expect((await heartbeat("box")).packages).toEqual(["jq", "ffmpeg", "libxml2"]);
+  const body = (await (await call("GET", "box")).json()) as { errors: unknown; requested: unknown };
+  expect(body.errors).toEqual([
+    { repository: "acme/invalid", error: expect.stringContaining("/vm/packages/0") },
+  ]);
   expect(body.requested).toEqual([
-    { name: "ffmpeg", repositories: ["acme/api", "acme/web"], listed: true },
-    { name: "libxml2", repositories: ["acme/api"], listed: false },
+    { name: "ffmpeg", repositories: ["acme/api", "acme/web"], listed: true, automatic: true },
+    { name: "libxml2", repositories: ["acme/api"], listed: false, automatic: true },
   ]);
 });
 

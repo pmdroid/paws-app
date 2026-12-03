@@ -8,17 +8,19 @@ export type RunnerPackageReport = {
   error: string | null;
 };
 
-export function* runnerPackageRequestSteps(q: Q, runnerId: string) {
+export const RUNNER_PACKAGE_REQUEST_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function* runnerPackageRequestSteps(q: Q, runnerId: string, at: number) {
   const { runner, runnerPackageList: list, vmHost, issueVm } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ packages: list.packages })
-      .from(list)
-      .innerJoin(runner, eq(runner.id, list.runnerId))
+      .from(runner)
+      .leftJoin(list, eq(list.runnerId, runner.id))
       .leftJoin(vmHost, eq(vmHost.runnerId, runner.id))
       .where(
         and(
-          eq(list.runnerId, runnerId),
+          eq(runner.id, runnerId),
           eq(runner.status, "active"),
           eq(runner.isolation, "none"),
           isNull(vmHost.runnerId),
@@ -29,7 +31,15 @@ export function* runnerPackageRequestSteps(q: Q, runnerId: string) {
   const vm = yield* q.one(
     q.orm.select({ id: issueVm.id }).from(issueVm).where(eq(issueVm.runnerId, runnerId)).limit(1),
   );
-  return vm ? undefined : row.packages;
+  if (vm) return undefined;
+  return {
+    packages: row.packages,
+    repositories: yield* runnerRecentRepositoriesSteps(
+      q,
+      runnerId,
+      at - RUNNER_PACKAGE_REQUEST_WINDOW_MS,
+    ),
+  };
 }
 
 export function* recordRunnerPackageStatesSteps(

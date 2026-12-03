@@ -142,6 +142,7 @@ export async function openRunnerCoordinator(options: {
   hostWarnings?: (runnerId: string) => readonly string[];
   latestRunnerVersion?: () => Promise<string | null>;
   slackReplyAuthority?: SlackReplyAuthority;
+  readRepositoryVm?: Parameters<typeof createRunnerWork>[0]["readRepositoryVm"];
   repositorySummaryAuthority?: Parameters<typeof createRunnerHelpers>[0]["summary"];
   probeAuthority?: Parameters<typeof createRunnerHelpers>[0]["probes"];
 }) {
@@ -160,6 +161,7 @@ export async function openRunnerCoordinator(options: {
     keyId: signing.signingKeys[0].keyId,
     privateKey: signing.privateKey,
     eventKey: options.eventKey,
+    readRepositoryVm: options.readRepositoryVm,
     ...(options.secretsDir ? { secretsDir: options.secretsDir } : {}),
     now: options.now,
   });
