@@ -670,7 +670,7 @@ async function runWithFault(fault: {
   const listSessionActivities = tracker.listSessionActivities!;
   if (fault.tracker)
     tracker.listSessionActivities = async (...args) => {
-      if (fault.tracker && remaining > 0 && (await stateOfPg(db, "ENG-7")) === "running") {
+      if (remaining > 0 && ["queued", "running"].includes((await stateOfPg(db, "ENG-7")) ?? "")) {
         remaining -= 1;
         throw fault.error();
       }

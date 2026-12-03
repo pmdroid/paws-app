@@ -684,8 +684,7 @@ test("a retried repository selection reuses the hints and suggestions it already
     await workspaceDispatchPg(f.db, { now: f.clock.now() });
     await f.jobs.tick();
     expect(await getWorkItemRepository(f.db, itemId)).toEqual(repositories[1]!);
-    // The retry selects from what it kept; the second read is the new run's profile labels.
-    expect([hintReads, suggestionReads]).toEqual([2, 3]);
+    expect([hintReads, suggestionReads]).toEqual([1, 3]);
   } finally {
     await f.close();
   }

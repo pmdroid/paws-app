@@ -121,6 +121,7 @@ export {
   setAsideUnreadableReviews,
   trustedPolicyFiles,
   trustedMirrorMain,
+  readMainPolicy,
   useGitReader,
   trustedChangedPaths,
   trustedOriginMain,

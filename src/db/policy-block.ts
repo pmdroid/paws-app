@@ -6,7 +6,7 @@ export type PolicyBlock = {
   questionId: string;
   itemId: string;
   repository: string;
-  cause: "policy_unreadable";
+  cause: "policy_unreadable" | "policy_missing";
   error: string;
   policyPath: string;
   main: string;

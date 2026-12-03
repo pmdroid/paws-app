@@ -26,13 +26,14 @@ export type MainPolicyError = {
 export async function holdForPolicyOutage(
   store: Db,
   input: {
-    item: WorkItemRecord;
+    item?: WorkItemRecord;
     repository: string;
     unreadable: MainPolicyError;
     now: number;
-    publicUrl: string | null;
+    publicUrl?: string | null;
   },
 ): Promise<string> {
+  const item = input.item;
   const outage = await store.transaction(function* (q) {
     const before = yield* getPolicyOutageSteps(q, input.repository);
     const recorded = yield* recordPolicyOutageSteps(q, {
@@ -47,13 +48,15 @@ export async function holdForPolicyOutage(
       yield* cancelQuestionSteps(q, before.questionId, input.now);
     if (before === null)
       journal(`closeout policy on main of ${input.repository} does not load: ${recorded.error}`);
-    if (yield* askableSteps(q, recorded))
-      yield* askAboutPolicySteps(q, recorded, input.item, input.now);
+    if (!item || !(yield* askableSteps(q, recorded))) return recorded;
+    yield* askAboutPolicySteps(q, recorded, item, input.now);
     return (yield* getPolicyOutageSteps(q, input.repository))!;
   });
   return policyOutageWait(
     outage,
-    await store.run((q) => questionLinkSteps(q, outage, input.item.id, input.publicUrl)),
+    item
+      ? await store.run((q) => questionLinkSteps(q, outage, item.id, input.publicUrl ?? null))
+      : null,
   );
 }
 

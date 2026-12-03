@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 
 export type PolicyOutage = {
@@ -32,6 +32,21 @@ export function* getPolicyOutageSteps(q: Q, repository: string): Steps<PolicyOut
     (yield* q.one(
       q.orm.select(columns(q)).from(outage).where(eq(outage.repository, repository)),
     )) ?? null
+  );
+}
+
+export function* listPolicyOutagesSteps(q: Q): Steps<PolicyOutage[]> {
+  return yield* q.all(q.orm.select(columns(q)).from(q.t.closeoutPolicyOutage));
+}
+
+export function* policyOutageBindingSteps(q: Q, repository: string) {
+  const r = q.t.workItemRepository;
+  return yield* q.one(
+    q.orm
+      .select({ owner: r.owner, repo: r.repo, remoteUrl: r.remoteUrl })
+      .from(r)
+      .where(eq(sql`${r.owner} || '/' || ${r.repo}`, repository))
+      .limit(1),
   );
 }
 

@@ -1,4 +1,5 @@
 import { boundHeartbeat, boundResultSubmissions } from "./bound-runner-account";
+import { writeFixturePolicy } from "./helpers";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -97,6 +98,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   }
   await git(["init", "-b", "main", source]);
   writeFileSync(join(source, "README.md"), "Fixture\n");
+  writeFixturePolicy(source);
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture"]);
   await git(["clone", "--bare", source, origin]);

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { candidateRef, mirrorPath, type RunAgentOptions, type RunAgentResult } from "../src/acp";
@@ -9,6 +9,36 @@ import { writeStoredToken, type StoredLinearToken } from "../src/linear";
 
 export function tempHome(): string {
   return mkdtempSync(join(tmpdir(), "paws-"));
+}
+
+export const EMPTY_CLOSEOUT_POLICY = 'specVersion: "0.1"\nitems: []\n';
+
+export function writeFixturePolicy(repo: string) {
+  mkdirSync(join(repo, ".agents"), { recursive: true });
+  writeFileSync(join(repo, ".agents", "closeout.yaml"), EMPTY_CLOSEOUT_POLICY);
+}
+
+export function policyFixtureRepo(root: string) {
+  const repo = join(root, "origin");
+  mkdirSync(repo, { recursive: true });
+  writeFixturePolicy(repo);
+  for (const args of [
+    ["init", "-qb", "main"],
+    ["add", "."],
+    [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "-qm",
+      "Seed",
+    ],
+  ]) {
+    const result = Bun.spawnSync(["git", "-C", repo, ...args]);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  }
+  return repo;
 }
 
 /**

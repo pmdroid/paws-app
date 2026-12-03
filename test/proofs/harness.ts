@@ -510,6 +510,7 @@ export type ProofContext = {
   originMainLog(): Promise<string[]>;
   /** Someone else pushes a commit to origin main. */
   pushToMain(path: string, content: string, message: string): Promise<void>;
+  checkPolicyBlocks(): Promise<void>;
   storedReviewFindings(): Promise<number>;
   closeoutReports(): string[];
   hostTools(launch: LaunchInput): string[];
@@ -540,7 +541,7 @@ export type Proof = {
   mergeQueue?: boolean;
   noCommitsAhead?: boolean;
   /** `.agents/closeout.yaml` for this scenario, instead of the default. */
-  policy?: string;
+  policy?: string | null;
   /** Appended to the scenario's saved settings. */
   config?: string;
   publicUrl?: string;
@@ -595,7 +596,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   await git("init", "--bare", "-b", "main", bare);
   await git("clone", bare, seed);
   mkdirSync(join(seed, ".agents"), { recursive: true });
-  writeFileSync(join(seed, ".agents/closeout.yaml"), proof.policy ?? defaultPolicy);
+  if (proof.policy !== null)
+    writeFileSync(join(seed, ".agents/closeout.yaml"), proof.policy ?? defaultPolicy);
   for (const [file, content] of Object.entries(proof.files ?? {})) {
     mkdirSync(join(seed, file, ".."), { recursive: true });
     writeFileSync(join(seed, file), content);
@@ -809,6 +811,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         repository: { full_name: ACME.repository, default_branch: "main" },
       });
     },
+    checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>
       launches.flatMap((_, index) => {

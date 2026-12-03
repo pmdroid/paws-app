@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { writeFixturePolicy } from "./helpers";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,6 +35,7 @@ test("a runner-backed run gets mise.toml's runtimes from the mirror while origin
   await exec("git", ["-C", seed, "config", "user.name", "Paws Test"]);
   await exec("git", ["-C", seed, "config", "commit.gpgsign", "false"]);
   await writeFile(path.join(seed, "mise.toml"), '[tools]\nbun = "1.4.2"\n');
+  writeFixturePolicy(seed);
   await exec("git", ["-C", seed, "add", "."]);
   await exec("git", ["-C", seed, "commit", "-m", "init"]);
   await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);

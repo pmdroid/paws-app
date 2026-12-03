@@ -7,6 +7,7 @@ import {
   savePolicyBlockSteps,
   type CloseoutRecovery,
   type Db,
+  type PolicyBlock,
 } from "../db";
 import type { RuleApproval } from "../closeout";
 import { shortCommit } from "../questions";
@@ -76,7 +77,7 @@ export async function askCloseoutHelp(
     publicUrl?: string | null;
     checks?: readonly CloseoutHelpCheck[];
     rules?: readonly RuleApproval[];
-    policyBlock?: { repository: string; unreadable: MainPolicyError };
+    policyBlock?: { repository: string; unreadable: MainPolicyError; cause?: PolicyBlock["cause"] };
   },
 ): Promise<void> {
   const rules = input.rules ?? [];
@@ -144,7 +145,7 @@ export async function askCloseoutHelp(
         questionId: question.id,
         itemId: item.id,
         repository: block.repository,
-        cause: "policy_unreadable",
+        cause: block.cause ?? "policy_unreadable",
         error: block.unreadable.message,
         policyPath: block.unreadable.path,
         main: block.unreadable.main,

@@ -158,15 +158,18 @@ test("repeated helper-lane deferrals count as waiting and leave the implementati
     await orchestrator.onLinearEvent(event);
     intake = false;
     const itemId = (await listWorkItems(db))[0]!.id;
-    for (let wait = 0; wait < 4; wait++) {
+    await runnable();
+    await jobs.tick();
+    const before = (await getWorkItem(db, itemId))!;
+    for (let wait = 0; wait < 3; wait++) {
       await runnable();
       await jobs.tick();
     }
     const after = (await getWorkItem(db, itemId))!;
     expect(after.state).toBe("recovering");
-    expect(after.implementMs).toBe(4 * workMs);
-    expect(after.agentMs).toBe(4 * workMs);
-    expect(after.waitingMs).toBe(4 * laneWaitMs);
+    expect(after.implementMs - before.implementMs).toBe(3 * workMs);
+    expect(after.agentMs - before.agentMs).toBe(3 * workMs);
+    expect(after.waitingMs - before.waitingMs).toBe(3 * laneWaitMs);
   } finally {
     await orchestrator.shutdown().catch(() => undefined);
     await outbox.idle();

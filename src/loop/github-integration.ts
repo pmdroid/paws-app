@@ -240,18 +240,21 @@ export class GitHubInstallationCheck {
     result: "installation" | "unavailable",
     notifications: { ready: boolean },
   ): Steps<void> {
-    const latest = yield* this.unchangedSteps(q, itemId, held);
+    let latest = yield* this.unchangedSteps(q, itemId, held);
     if (!latest?.sessionKey) return;
+    const sessionId = latest.sessionKey;
     const latestPermission = yield* this.permissionSteps(q, latest);
     if (latestPermission !== true) {
       yield* this.denySteps(q, latest.id, latestPermission.reason, notifications);
       return;
     }
-    if ((yield* findOpenQuestionSteps(q, latest.sessionKey)) !== null) return;
+    if ((yield* findOpenQuestionSteps(q, sessionId)) !== null) return;
+    if (latest.state === "queued")
+      latest = yield* applyWorkItemEventSteps(q, latest.id, "dispatched");
     const body = waitingMessage(result);
     const { question } = yield* askSteps(
       q,
-      { itemId: latest.id, runId: null, sessionId: latest.sessionKey, version: latest.version },
+      { itemId: latest.id, runId: null, sessionId, version: latest.version },
       "github-auth",
       body,
       { now: this.now() },
@@ -270,13 +273,13 @@ export class GitHubInstallationCheck {
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",
-      orderingKey: latest.sessionKey,
+      orderingKey: sessionId,
       idempotencyKey: `github-integration:waiting:${question.id}`,
-      payload: { sessionId: latest.sessionKey, kind: "thought", body },
+      payload: { sessionId, kind: "thought", body },
       now: this.now(),
     });
     if (result === "installation")
-      yield* this.notifyAdministratorsSteps(q, latest, question.id, latest.sessionKey);
+      yield* this.notifyAdministratorsSteps(q, latest, question.id, sessionId);
   }
 
   async recover(signal: AbortSignal = new AbortController().signal): Promise<void> {
