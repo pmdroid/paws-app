@@ -73,7 +73,7 @@ import {
 } from "./credentials";
 import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
 import { repositoryProfileSteps } from "./runner-models";
-import { readMirrorRepositoryConfig, type RepositoryVm } from "./repository-config";
+import { createRepositoryVmReader, readMirrorRepositoryConfig } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -194,7 +194,6 @@ import {
   workspaceUserLinearIdSteps,
   type Db,
   clearUsagePausesSteps,
-  afterCommit,
   emitJobReady,
   heartbeatInstanceSteps,
   isLinearAppRevokedSteps,
@@ -762,25 +761,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     blobs: githubBlobCache(store),
   });
-  const issueVmFiles = new Map<string, { file?: RepositoryVm; expires: number }>();
-  const issueVmRepositoryFile = (q: Q, mirror: string, now: number): RepositoryVm | undefined => {
-    const cached = issueVmFiles.get(mirror);
-    if (cached && now < cached.expires) return cached.file;
-    afterCommit(q, () => {
-      if ((issueVmFiles.get(mirror)?.expires ?? 0) > Date.now()) return;
-      issueVmFiles.set(mirror, { expires: Infinity });
-      const save = (file: RepositoryVm) =>
-        issueVmFiles.set(mirror, { file, expires: Date.now() + 60_000 });
-      void readMirrorRepositoryConfig(mirror, githubGitReader).then(
-        ({ vm }) => save(vm),
-        (error: unknown) => {
-          journalCaught(error, "index.issueVmRepositoryFile", null);
-          save({ packages: [] });
-        },
-      );
-    });
-    return undefined;
-  };
+  const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
+    journalCaught(error, "index.issueVmRepositoryFile", null),
+  );
   useGitReader(!startupMirrors ? githubGitReader : null);
   // Before this instance's runs can move to another one, store the profiles only its home has.
   await backfillRunProfiles(store, paths.home);
@@ -2284,11 +2267,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ? {
                       name: `${binding.owner}/${binding.repo}`,
                       read: () =>
-                        issueVmRepositoryFile(
-                          q,
-                          mirrorPath(paths.home, binding.owner, binding.repo),
-                          now,
-                        ),
+                        issueVmRepositoryFile(mirrorPath(paths.home, binding.owner, binding.repo)),
                     }
                   : null;
                 return yield* issueVmPlacementSteps(q, {
