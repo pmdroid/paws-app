@@ -107,6 +107,27 @@ for (const failing of [undefined, "needs", "shard"] as const) {
   });
 }
 
+test("ci-result never writes a receipt without jobs", () => {
+  const write = result.steps.find((step) => step.name === "Write ci-result.json")!.run!;
+  expect(write).toContain("set -euo pipefail");
+  expect(write).toContain("jq -e '.jobs | length > 0' ci-result.json");
+  const dir = mkdtempSync(join(tmpdir(), "ci-result-"));
+  writeFileSync(join(dir, "gh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const run = Bun.spawnSync(["bash", "-e", "-c", write], {
+    cwd: dir,
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_SHA: "abc",
+      GITHUB_RUN_ID: "7",
+      GITHUB_RUN_ATTEMPT: "1",
+    },
+  });
+  rmSync(dir, { recursive: true, force: true });
+  expect(run.exitCode).not.toBe(0);
+});
+
 test("ci-result needs every other job", () => {
   expect(result.needs!.toSorted()).toEqual(
     Object.keys(workflow.jobs)
