@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { isTransient } from "../core";
 import {
   GitHubHttpError,
+  GitHubTokenError,
   fakeMergeReadiness,
   fakeRequiredChecks,
   readPullCi,
@@ -19,6 +21,7 @@ import {
   testFromCandidateCi,
   type CiMapping,
 } from "./ci-recheck";
+import { isGitHubWorkspaceFault } from "./github-workspace-fault";
 
 const HEAD = "a".repeat(40);
 const RUNS = "https://github.com/pmdroid/paws-app/actions/runs";
@@ -346,19 +349,17 @@ test("a transient read error waits for CI, and a deferring runner asks instead o
       sleep: async (ms) => void sleeps.push(ms),
       now: () => sleeps.reduce((sum, ms) => sum + ms, 0),
     });
-  const reset = Object.assign(new Error("The socket connection was closed unexpectedly"), {
-    code: "ECONNRESET",
-  });
+  const limited = new GitHubHttpError({ status: 429, body: { message: "Too many requests" } });
   for (const deferred of [false, true])
-    expect(await wait(deferred, reset, { state: "passed", run: 9 })).toMatchObject({
+    expect(await wait(deferred, limited, { state: "passed", run: 9 })).toMatchObject({
       kind: "ci",
       ci: { id: "test", run: `${RUNS}/9` },
     });
   expect(currentChecks).toBe(4);
   sleeps.length = 0;
-  expect(await wait(false, ...Array.from({ length: 91 }, () => reset))).toEqual({
+  expect(await wait(false, ...Array.from({ length: 91 }, () => limited))).toEqual({
     kind: "local",
-    reason: "CI could not be read: The socket connection was closed unexpectedly",
+    reason: `CI could not be read: ${limited.message}`,
     unread: true,
   });
   expect(await wait(false, new Error("Bad credentials"))).toEqual({
@@ -372,4 +373,27 @@ test("a transient read error waits for CI, and a deferring runner asks instead o
   sleeps.length = 0;
   expect(await wait(true)).toEqual(unreported);
   expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
+});
+
+test.each([
+  new GitHubTokenError("Installation missing", { status: 404, body: null }),
+  new GitHubTokenError("App credentials refused", { status: 401, body: null }),
+  Object.assign(new Error("Connection reset"), { code: "ECONNRESET" }),
+])("candidate CI hands %s to Closeout as a retryable workspace fault", async (cause) => {
+  const failure = await testFromCandidateCi({
+    id: "test",
+    head: HEAD,
+    read: async () => {
+      throw cause;
+    },
+    runUrl: (id) => `${RUNS}/${id}`,
+    sleep: async () => {
+      throw new Error("Candidate CI should leave the retry to the job");
+    },
+    now: () => 0,
+  }).catch((error: unknown) => error);
+
+  expect(failure).toMatchObject({ cause });
+  expect(isTransient(failure)).toBe(true);
+  expect(isGitHubWorkspaceFault(failure)).toBe(true);
 });
