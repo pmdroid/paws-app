@@ -103,9 +103,6 @@ test("the page loads the settings and channels", async () => {
 test("saving sends the PUT with the changed fields", async () => {
   const root = await mounted();
   change(root, "#alerts-channel", (input) => (input.value = "C2"));
-  expect(root.querySelector("[data-alerts-not-member]")?.textContent).toContain(
-    "Invite @Paws to #ops",
-  );
   change(root, "#alerts-severity", (input) => (input.value = "warning"));
   expect(save(root).disabled).toBe(false);
   submit(root);

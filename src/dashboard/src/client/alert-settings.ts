@@ -61,7 +61,6 @@ export function createAlertSettings(): { mount(root: HTMLElement, engine: string
     if (!slackConnected)
       return `<p class="sub">Connect Slack to post alerts to a channel.</p><div class="row"><a class="btn" href="${routeHref({ view: "workspace", page: "integrations" })}" data-alerts-connect>Connect Slack</a></div>`;
     const list = channels ?? [];
-    const chosen = list.find((channel) => channel.id === slack.channelId);
     const options = list
       .map(
         (channel) =>
@@ -70,7 +69,7 @@ export function createAlertSettings(): { mount(root: HTMLElement, engine: string
       .join("");
     const savedChannel = saved?.slack.channelId;
     return `${toggle("enabled", slack.enabled, "Post alerts to Slack")}
-      <div class="settings-controls"><div class="settings-field"><label for="alerts-channel">Channel</label><select id="alerts-channel" name="channelId"><option value="">Choose a channel</option>${options}</select>${chosen && !chosen.isMember ? `<small class="sub" data-alerts-not-member>Paws isn't in this channel. Invite @Paws to #${esc(chosen.name)}.</small>` : ""}</div>
+      <div class="settings-controls"><div class="settings-field"><label for="alerts-channel">Channel</label><select id="alerts-channel" name="channelId"><option value="">Choose a channel</option>${options}</select></div>
       <div class="settings-field"><label for="alerts-severity">Minimum severity</label><select id="alerts-severity" name="minSeverity">${Object.entries(
         SEVERITIES,
       )
@@ -97,7 +96,7 @@ export function createAlertSettings(): { mount(root: HTMLElement, engine: string
       root,
       `<form id="alert-settings-form" class="col" novalidate><fieldset class="col"${busy ? " disabled" : ""}>
       <section class="settings-section"><div class="settings-label"><h2>Slack</h2></div><div class="col">${slackSection(draft.slack)}</div></section>
-      <section class="settings-section"><div class="settings-label"><h2>Muted</h2><p class="sub">Paws doesn't send a muted alert anywhere.</p></div><div class="col" data-alerts-muted>${kinds.map((kind) => toggle(`mute:${kind.id}`, muted.includes(kind.id), kind.label)).join("")}</div></section>
+      <section class="settings-section"><div class="settings-label"><h2>Muted</h2><p class="sub">Paws doesn't post muted alerts to Slack or export them to OpenTelemetry.</p></div><div class="col" data-alerts-muted>${kinds.map((kind) => toggle(`mute:${kind.id}`, muted.includes(kind.id), kind.label)).join("")}</div></section>
       ${note(message, "")}
       <div class="row"><button class="btn primary" type="submit"${dirty() && !busy ? "" : " disabled"}>Save</button></div>
       </fieldset></form>`,
@@ -184,7 +183,7 @@ export function createAlertSettings(): { mount(root: HTMLElement, engine: string
       draft.slack.channelName =
         channels?.find((channel) => channel.id === input.value)?.name ?? null;
     }
-    message = null;
+    [message, test] = [null, null];
     paint();
   };
   const click = (event: Event) => {
