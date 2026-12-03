@@ -353,6 +353,7 @@ import {
 import { createExecutionControls } from "./execution-controls";
 import {
   createIssueVmDrivers,
+  enabledIssueVmProviders,
   issueVmProviderVmId,
   createIssueVmSweep,
   ISSUE_VM_SWEEP_EVERY_MS,
@@ -1389,24 +1390,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
   });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
+    exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
+    exeDevSize: () => vmSizeFor(memberVmSettings(), "exe-dev"),
     boat: memberVmBoat,
     instaBox: memberVmInstaBox,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
   });
-  const issueVmProviderOn = (provider: IssueVmProvider) => {
-    if (provider === "host" || options?.issueVmDrivers !== undefined) return true;
-    if (provider === "exe-dev" || memberVmSettings()?.offProviders?.includes(provider))
-      return false;
-    try {
-      return readVmProviderToken(paths.home, provider) !== null;
-    } catch (caughtError) {
-      journalCaught(caughtError, "index.issueVmProviderOn", null);
-      return false;
-    }
-  };
   const issueVmProviders = () =>
-    (Object.keys(issueVmDrivers) as IssueVmProvider[]).filter(issueVmProviderOn);
+    options?.issueVmDrivers
+      ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
+      : enabledIssueVmProviders(issueVmDrivers, paths.home, memberVmSettings());
   const MEMBER_VM_STOP_WAIT_MS = 15_000;
   const provisionMemberVm = createMemberVmProvisioning({
     readToken: exeDevToken,
@@ -2286,6 +2280,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   memberUserId: scope.ownerUserId,
                   itemId,
                   providers: issueVmProviders(),
+                  exeDevSize: vmSizeFor(memberVmSettings(), "exe-dev"),
                   now,
                 });
               },

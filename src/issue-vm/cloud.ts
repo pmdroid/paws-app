@@ -11,12 +11,16 @@ import {
 import type {
   BoatProvider,
   BootstrapClock,
+  ExeDev,
   ExeDevBootstrap,
+  ExeDevVmSize,
   InstaBox,
   ProviderVm,
 } from "../provisioning";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { createBoatIssueVmDriver, createBoatIssueVms } from "./boat";
+import { createExeDevIssueVms } from "./exe-dev";
+import { createProviderIssueVmDriver } from "./driver";
 import { createInstaBoxIssueVmDriver, createInstaBoxIssueVms } from "./instabox";
 import type { IssueVmDriver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
@@ -24,10 +28,12 @@ import { createStartQueue } from "./start-queue";
 
 const ENROLLMENT_MS = 10 * 60_000;
 const STARTS_PER_MINUTE = 10;
-const NAME = /^paws-([0-9a-z]{26})$/;
+const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 
 export type CloudIssueVmDriverOptions = {
   store: Db;
+  exeDev: ExeDev;
+  exeDevSize: () => ExeDevVmSize;
   boat: BoatProvider;
   instaBox: Omit<InstaBox, "listVms" | "listSizes">;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
@@ -72,6 +78,7 @@ export function createCloudIssueVmDrivers(
   }
 
   async function snapshot(provider: PricedIssueVmProvider, id: string) {
+    if (provider === "exe-dev") return null;
     return store.run(function* (q) {
       const vm = yield* issueVmByIdSteps(q, id);
       if (vm === null) return null;
@@ -130,6 +137,18 @@ export function createCloudIssueVmDrivers(
   });
 
   return {
+    "exe-dev": checked(
+      "exe-dev",
+      createProviderIssueVmDriver(
+        "exe-dev",
+        createExeDevIssueVms({
+          exeDev: options.exeDev,
+          size: options.exeDevSize,
+          ...vms("exe-dev"),
+        }),
+        shared("exe-dev", (name) => options.exeDev.getVm(name)),
+      ),
+    ),
     boat: checked(
       "boat",
       createBoatIssueVmDriver(

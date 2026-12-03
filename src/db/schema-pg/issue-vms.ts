@@ -119,6 +119,7 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
     .primaryKey()
     .references(() => workspace.id),
   monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
+  exeDevHourlyUsd: doublePrecision("exe_dev_hourly_usd"),
   boatHourlyUsd: doublePrecision("boat_hourly_usd"),
   instaboxHourlyUsd: doublePrecision("instabox_hourly_usd"),
   boatSnapshot: text("boat_snapshot"),

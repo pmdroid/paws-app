@@ -149,11 +149,12 @@ function parseSpend(body: unknown): SpendChanges | string {
   if (prices !== undefined) {
     if (typeof prices !== "object" || prices === null) return "prices must be an object";
     for (const [provider, value] of Object.entries(prices)) {
-      if (provider !== "boat" && provider !== "instabox")
-        return "prices takes only boat and instabox";
+      if (provider !== "exe-dev" && provider !== "boat" && provider !== "instabox")
+        return "prices takes only exe-dev, boat and instabox";
       const price = amount(value, `prices.${provider}`);
       if (typeof price === "string") return price;
-      changes[provider === "boat" ? "boatHourlyUsd" : "instaboxHourlyUsd"] = price;
+      if (provider === "exe-dev") changes.exeDevHourlyUsd = price;
+      else changes[provider === "boat" ? "boatHourlyUsd" : "instaboxHourlyUsd"] = price;
     }
   }
   if (snapshots !== undefined) {

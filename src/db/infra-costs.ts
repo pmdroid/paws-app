@@ -137,6 +137,7 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
         startedAt: awake.startedAt,
         endedAt: awake.endedAt,
         hourlyUsd: awake.hourlyUsd,
+        exeDevHourlyUsd: issueVmSpend.exeDevHourlyUsd,
         boatHourlyUsd: issueVmSpend.boatHourlyUsd,
         instaboxHourlyUsd: issueVmSpend.instaboxHourlyUsd,
       })

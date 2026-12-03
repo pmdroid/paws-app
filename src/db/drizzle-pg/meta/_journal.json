@@ -624,6 +624,13 @@
       "when": 1796281953954,
       "tag": "0088_drop_manual_runner_command_index",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1796282204553,
+      "tag": "0089_exe_dev_issue_vm_price",
+      "breakpoints": true
     }
   ]
 }

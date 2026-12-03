@@ -68,6 +68,7 @@ export type {
 } from "./replace";
 export {
   createIssueVmDrivers,
+  enabledIssueVmProviders,
   createIssueVmSweep,
   ISSUE_VM_SWEEP_EVERY_MS,
   ISSUE_VM_SWEEP_JOB,
