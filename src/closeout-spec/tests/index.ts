@@ -12,8 +12,8 @@ export {
 } from "./format";
 export { parseJunit } from "./junit";
 export {
-  broadTestSelection,
   missingDir,
+  planTestSelection,
   runTestCheck,
   type TestCheckResult,
   type TestExecuted,

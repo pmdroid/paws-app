@@ -130,18 +130,6 @@ export function missingDir(checkout: string, dir: string | undefined, head: stri
   return `dir ${dir} does not exist at ${head}`;
 }
 
-const BROAD_TEST_FILES = 120;
-
-export async function broadTestSelection(
-  input: Pick<TestContext, "item" | "cwd" | "base" | "head" | "env">,
-): Promise<{ broad: boolean; selection: string } | null> {
-  const selection = await planTestSelection(input);
-  if (!selection) return null;
-  if (selection.mode === "full") return { broad: true, selection: "full/0" };
-  const count = Math.max(selection.targets.length, selection.affected ?? 0);
-  return { broad: count > BROAD_TEST_FILES, selection: `selected/${count}` };
-}
-
 async function planOf(adapter: TestAdapter, context: TestContext): Promise<TestPlan> {
   try {
     return await adapter.plan(context);
