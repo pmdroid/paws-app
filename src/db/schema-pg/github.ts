@@ -120,6 +120,24 @@ export const repositoryVmSetting = pgTable(
   ],
 );
 
+export const repositoryRuleSetting = pgTable(
+  "repository_rule_setting",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    repository: text().notNull(),
+    mode: text().notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    updatedBy: text("updated_by"),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.repository],
+      name: "repository_rule_setting_workspace_id_repository_pk",
+    }),
+    check("repository_rule_setting_check_1", sql`mode IN ('shadow','enforce')`),
+  ],
+);
+
 export const pullRequestDraft = pgTable("pull_request_draft", {
   itemId: text("item_id").primaryKey(),
   title: text().notNull(),

@@ -101,3 +101,43 @@ export function* clearRepositoryVmSettingSteps(
       .where(and(eq(t.workspaceId, workspaceId), eq(t.repository, repository.toLowerCase()))),
   );
 }
+
+export type RepositoryRuleMode = "shadow" | "enforce";
+
+export function* repositoryRuleModesSteps(
+  q: Q,
+  workspaceId: string,
+): Steps<Map<string, RepositoryRuleMode>> {
+  const t = q.t.repositoryRuleSetting;
+  const rows = yield* q.all(
+    q.orm
+      .select({ repository: t.repository, mode: t.mode })
+      .from(t)
+      .where(eq(t.workspaceId, workspaceId)),
+  );
+  return new Map(rows.map((row) => [row.repository, row.mode as RepositoryRuleMode]));
+}
+
+export function* setRepositoryRuleModeSteps(
+  q: Q,
+  input: {
+    workspaceId: string;
+    repository: string;
+    mode: RepositoryRuleMode;
+    now: number;
+    updatedBy: string | null;
+  },
+): Steps<void> {
+  const t = q.t.repositoryRuleSetting;
+  const fields = { mode: input.mode, updatedAt: input.now, updatedBy: input.updatedBy };
+  yield* q.exec(
+    q.orm
+      .insert(t)
+      .values({
+        workspaceId: input.workspaceId,
+        repository: input.repository.toLowerCase(),
+        ...fields,
+      })
+      .onConflictDoUpdate({ target: [t.workspaceId, t.repository], set: fields }),
+  );
+}
