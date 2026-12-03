@@ -230,15 +230,20 @@ export function questionEffects(
       });
       return;
     }
-    if (question.reason === "reviewer_fault" && question.answer?.trim().toLowerCase() === "stop") {
+    const reviewerFault = question.reason === "reviewer_fault";
+    const canStop =
+      reviewerFault || (question.reason === "blocked_check" && question.options.includes("Stop"));
+    if (canStop && question.answer?.trim().toLowerCase() === "stop") {
       yield* consumeTurn(q, question);
       const item = yield* getWorkItemSteps(q, question.itemId);
       if (item?.state === "awaiting_input")
         yield* failWorkItemSteps(
           q,
           item,
-          "review",
-          "Stopped after repeated reviewer failures.",
+          reviewerFault ? "review" : "closeout",
+          reviewerFault
+            ? "Stopped after repeated reviewer failures."
+            : "Stopped while Closeout was blocked.",
           input.now,
           {
             stoppedByAnswer: true,

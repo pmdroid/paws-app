@@ -87,6 +87,9 @@ export async function askCloseoutHelp(
     const review = input.reason === "reviewer_fault";
     const retry = !review && retryCloseoutOffered(help, input);
     const block = retry ? input.policyBlock : undefined;
+    const unjudged = input.checks?.some(
+      (check) => check.kind === "rulecheck" && check.state === "missing",
+    );
     const body = recoveryQuestion(help, input.error);
     const retryNote = `Choose ${RETRY_CLOSEOUT}, or reply retry, to run Closeout again on this head without the agent.`;
     // Without a session model there is nothing for Closeout to retry: only a fresh implementation helps.
@@ -133,7 +136,7 @@ export async function askCloseoutHelp(
               : rewritten
                 ? { options: rewritten }
                 : retry
-                  ? { options: [RETRY_CLOSEOUT] }
+                  ? { options: unjudged ? [RETRY_CLOSEOUT, "Stop"] : [RETRY_CLOSEOUT] }
                   : fresh
                     ? { options: [RESTART_IMPLEMENTATION] }
                     : {}),

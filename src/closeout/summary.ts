@@ -23,6 +23,10 @@ export function formatEvidenceSummary(
     lines.push("Items:");
     if (result.decision.items.length === 0) lines.push("- (none)");
     for (const item of result.decision.items) {
+      if (item.kind === "rulecheck") {
+        lines.push(item.message);
+        continue;
+      }
       const attempt = item.attempt === undefined ? "" : ` attempt ${item.attempt}`;
       lines.push(`- ${item.id} (${item.kind}): ${item.state}${attempt} — ${item.message}`);
     }

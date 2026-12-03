@@ -476,6 +476,7 @@ import {
   getWorkItemRepositorySteps,
   itemOwnerScopeRowSteps,
   repositoryAgentSettingsSteps,
+  repositoryRuleModesSteps,
   type RepositoryAgentSettings,
   acceptLinearStopSteps,
   advanceLinearSessionGenerationSteps,
@@ -740,7 +741,7 @@ import {
 } from "./ci-recheck";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
-import { hasRulecheckResult, incompleteReport, listsNoChecks } from "./incomplete-report";
+import { readRulecheckResult, incompleteReport, listsNoChecks } from "./incomplete-report";
 import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./conflict-checks";
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
 import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
@@ -5819,7 +5820,8 @@ export class Orchestrator {
     };
     await this.pullCloseoutEvidence(item, true);
     try {
-      if (rulecheckScheduled) {
+      let rulecheck: GateResult["rulecheck"];
+      if (rulecheckScheduled && repository) {
         const summary = await runnerResults(head, undefined, true);
         if (summary) {
           const result: GateResult = {
@@ -5836,10 +5838,23 @@ export class Orchestrator {
           result.reportPath = await writeVerdictReport(reportDir, result);
           return { decision: "blocked", exhausted: false, summary, result };
         }
+        const saved = readSessionCloseout(sessionPath + ".rulecheck");
+        const result = saved?.head === head ? readRulecheckResult(saved.report) : undefined;
+        const mode = await this.store.run(function* (q) {
+          const scope = yield* itemOwnerScopeRowSteps(q, item.id);
+          if (!scope?.workspaceId) return "shadow";
+          const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
+          return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase()) ?? "shadow";
+        });
+        rulecheck = {
+          ...(result ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
+          mode,
+        };
       }
-      const verdict = await gate[decide ? "decide" : "run"](request);
+      const evaluated = { ...request, ...(rulecheck ? { rulecheck } : {}) };
+      const verdict = await gate[decide ? "decide" : "run"](evaluated);
       if (stoppedOnRule === undefined) return verdict;
-      const decided = await gate.decide(request);
+      const decided = await gate.decide(evaluated);
       const ruleFailed = decided.result?.decision?.items.some(
         (entry) => entry.kind === "rule" && entry.state === "failed",
       );
@@ -5853,7 +5868,7 @@ export class Orchestrator {
       rulesFirst = false;
       stoppedOnRule = undefined;
       runnerChecks.clear();
-      return await gate.run(request);
+      return await gate.run(evaluated);
     } finally {
       if (live) live.progress = null;
       await publishing?.settled();
@@ -6003,7 +6018,7 @@ export class Orchestrator {
         else if (result.stopReason !== "end_turn" || result.errorMessage)
           reason = result.errorMessage ?? `the run stopped (${result.stopReason})`;
         else if (!result.closeoutReport) reason = "the runner returned no Closeout report";
-        else if (input.rulecheckOnly && !hasRulecheckResult(result.closeoutReport)) {
+        else if (input.rulecheckOnly && !readRulecheckResult(result.closeoutReport)) {
           reason = "the runner returned no valid Rulecheck result";
           break;
         } else if (
@@ -6856,6 +6871,8 @@ export class Orchestrator {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (!current) return;
     const checks = result?.decision?.items ?? [];
+    const rulecheckUnjudged =
+      result?.rulecheck?.mode === "enforce" && result.rulecheck.outcome === "unjudged";
     // A failed rule set to `onFail: approve` is not the agent's to fix: it waits for a person.
     const held = result?.ruleApprovals ?? [];
     const free = checks.filter((check) => !held.some((rule) => rule.id === check.id));
@@ -7022,7 +7039,7 @@ export class Orchestrator {
         ? "reviewer_fault"
         : rules.length > 0
           ? "rule_approval"
-          : !missingPolicy && (exhausted || rounds >= limit)
+          : !rulecheckUnjudged && !missingPolicy && (exhausted || rounds >= limit)
             ? "budget_spent"
             : result?.outcome === "blocked"
               ? "blocked_check"
