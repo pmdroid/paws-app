@@ -610,6 +610,20 @@
       "when": 1796279152450,
       "tag": "0086_member_linear_session_detail",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1796281951704,
+      "tag": "0087_runner_command_run_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1796281953954,
+      "tag": "0088_drop_manual_runner_command_index",
+      "breakpoints": true
     }
   ]
 }
