@@ -2,9 +2,10 @@ import {
   fixtureProvider,
   fullStatusFixture,
   withRuleResults,
+  withRulecheckFindings,
 } from "../../src/dashboard/test/fixtures";
 // Captures the run page's Repository rules at desktop and 390 px in light and dark: a pass, a probe
-// failure, a rule waiting for approval, an approval and a bypass. Fails on horizontal scroll or
+// failure, rulecheck findings, a rule waiting for approval, an approval and a bypass. Fails on horizontal scroll or
 // page errors.
 // Usage: bun run build:dashboard && bun --no-env-file test/local/rule-results-browser.ts <evidence-directory>
 import { chromium } from "@playwright/test";
@@ -15,7 +16,7 @@ import { handleStatusRequest } from "../../src/dashboard";
 const directory = resolve(process.argv[2] ?? "rule-results-evidence");
 await mkdir(directory, { recursive: true });
 
-const snapshot = withRuleResults(fullStatusFixture());
+const snapshot = withRulecheckFindings(withRuleResults(fullStatusFixture()));
 snapshot.source = "live";
 
 const server = Bun.serve({
@@ -56,13 +57,16 @@ try {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-100`);
+      await page.getByRole("button", { name: /^Rules: / }).click();
       const section = page.locator(".rules-section");
       await section.getByText("Repository rules").waitFor();
       for (const text of ["Passed", "Failed", "Waiting for approval", "Approved", "Bypassed"])
         await section.getByText(text, { exact: true }).first().waitFor();
       await section.getByRole("button", { name: "Approve", exact: true }).waitFor();
       await section.getByRole("button", { name: "Send back", exact: true }).waitFor();
-      await section.getByText("applies blocking_question outside src/loop").waitFor();
+      for (const text of ["tests/no-fixed-sleep", "src/merge/lane.ts:12:15", "4 rules · 2 pass"])
+        await section.getByText(text).first().waitFor();
+      await section.getByText("· from main").waitFor();
       // A string expression, because this file type-checks without the DOM library.
       const overflow = Number(
         await page.evaluate(

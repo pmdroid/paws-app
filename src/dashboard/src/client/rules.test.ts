@@ -5,6 +5,7 @@ import {
   issueResource,
   pageData,
   withRuleResults,
+  withRulecheckFindings,
 } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
 import { parseIssueDetailResponse } from "../contract";
@@ -12,13 +13,13 @@ import { type CloseoutView } from "./closeout";
 import { render } from "./render";
 import { ruleResult } from "./rules";
 
-function page(closeout: CloseoutView = openedView()): string {
+function page(closeout: CloseoutView = openedView(), full = withRuleResults(fullStatusFixture())) {
   return render({
     phase: "ready",
     error: null,
     engineUrl: null,
     closeout,
-    ...pageData(withRuleResults(fullStatusFixture()), { view: "issues", id: "ENG-100" }),
+    ...pageData(full, { view: "issues", id: "ENG-100" }),
   }).content;
 }
 
@@ -118,5 +119,29 @@ describe("repository rules on the run page", () => {
     const closeout = openedView();
     closeout.attempt["ENG-100"] = 1;
     expect(page(closeout)).not.toContain("Repository rules");
+  });
+
+  test("a rulecheck result shows its counts, each finding and the policy it ran", () => {
+    const html = page(openedView(), withRulecheckFindings(withRuleResults(fullStatusFixture())));
+    const rules = row(html, "rules");
+    expect(rules).toContain("4 rules · 2 pass · 2 fail · exit 1 · 2.4s");
+    expect(rules).toContain('<span class="tag failed">Failed</span>');
+    for (const [id, path] of [
+      ["tests/no-fixed-sleep", "test/ci-recheck.test.ts:220:15"],
+      ["imports/module-index", "src/merge/lane.ts:12:15"],
+    ])
+      expect(rules).toContain(
+        `<span class="tag failed">FAIL</span><span class="mono">${id}</span><span class="mono muted">${path}</span>`,
+      );
+    expect(rules).toContain("Import another module only through its index.ts.");
+    expect(rules).toMatch(
+      /policy <span class="mono"[^>]*>sha256:4929…d247<\/span> · rulecheck 0\.2\.1 · from main/,
+    );
+  });
+
+  test("a rule without a rulecheck result keeps the plain row", () => {
+    const failed = row(page(), "restart-and-ask-from-loop");
+    expect(failed).not.toContain("rulecheck-findings");
+    expect(failed).not.toContain("from main");
   });
 });
