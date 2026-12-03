@@ -3756,6 +3756,8 @@ export class Orchestrator {
       const { issueVm } = this.options;
       const at = this.now();
       const prepareVm = await this.store.transaction(function* (q) {
+        // The scheduler placed it on a runner: no issue VM for this start.
+        if (readString(payload, "admissionRunnerId")) return null;
         if (!issueVm || (yield* getWorkItemRepositorySteps(q, itemId))) return null;
         return yield* issueVm(q, itemId, at);
       });
