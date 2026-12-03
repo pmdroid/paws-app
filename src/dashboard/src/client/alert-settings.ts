@@ -19,7 +19,7 @@ type Test = { text: string; failed: boolean };
 const SEVERITIES = { info: "Info", warning: "Warning", critical: "Critical" };
 
 const toggle = (name: string, on: boolean, label: string) =>
-  `<label class="ds-choice flex-nowrap"><input type="checkbox" role="switch" name="${name}"${on ? " checked" : ""}><span class="ds-choice-mark ds-choice-toggle" aria-hidden="true"></span><span class="min-w-0">${esc(label)}</span></label>`;
+  `<label class="ds-choice flex-nowrap!"><input type="checkbox" role="switch" name="${name}"${on ? " checked" : ""}><span class="ds-choice-mark ds-choice-toggle" aria-hidden="true"></span><span class="min-w-0">${esc(label)}</span></label>`;
 
 async function request<T>(engine: string, path: string, method = "GET", body?: unknown) {
   const response = await fetch(new URL(`/api/settings/alerts${path}`, engine), {
