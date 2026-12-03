@@ -30,3 +30,12 @@ test("observeDb times run and transaction without changing their results", async
   expect(db.orm).toBe(inner.orm);
   expect(recorded).toEqual([30, 70]);
 });
+
+test("db.run and db.transaction report the name of the Steps function they ran", async () => {
+  const inner = { orm: {}, run: async () => {}, transaction: async () => {} } as unknown as Db;
+  const sites: string[] = [];
+  const db = observeDb(inner, (_ms, site) => sites.push(site));
+  await db.run(function* runnerOccupancySteps() {});
+  await db.transaction((q) => q.exec(Promise.resolve()));
+  expect(sites).toEqual(["runnerOccupancySteps", "anonymous"]);
+});

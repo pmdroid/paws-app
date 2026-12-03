@@ -4,6 +4,7 @@ import {
   METRICS_RETENTION_MS,
   STAGE_WINDOW_MAX_MS,
   readMetricSeries,
+  readSlowestDbCalls,
   readStageTimes,
   type MetricStep,
 } from "../metrics";
@@ -62,6 +63,7 @@ export async function handleMetricsRequest(
       from,
       to,
       series: await readMetricSeries(options.store, { names, from, to, step }),
+      slowestDatabaseCalls: await readSlowestDbCalls(options.store, { now }),
     });
   } catch (error) {
     journalCaught(error, "settings.metrics.read", null);

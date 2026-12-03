@@ -109,21 +109,21 @@ export function postgresDb(pg: PgOrm): Db {
 
 export function observeDb<D extends Db>(
   db: D,
-  record: (ms: number) => void,
+  record: (ms: number, site: string) => void,
   now: () => number = () => performance.now(),
 ): D {
-  const timed = async <T>(work: () => Promise<T>): Promise<T> => {
+  const timed = async <T>(body: Body<T>, work: () => Promise<T>): Promise<T> => {
     const at = now();
     try {
       return await work();
     } finally {
-      record(now() - at);
+      record(now() - at, body.name || "anonymous");
     }
   };
   return {
     ...db,
-    run: (body) => timed(() => db.run(body)),
-    transaction: (body) => timed(() => db.transaction(body)),
+    run: (body) => timed(body, () => db.run(body)),
+    transaction: (body) => timed(body, () => db.transaction(body)),
   };
 }
 
