@@ -1,6 +1,8 @@
 import { GitError, git } from "../acp";
 import { isAbsolute } from "node:path";
 
+const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const LEASE = "--force-with-lease=";
 const LOW_SPEED_LIMIT_BYTES = 1_000;
 const LOW_SPEED_TIME_SECONDS = 60;
 
@@ -11,8 +13,8 @@ export function createRepositoryGit(input: {
   assert: () => Promise<void>;
   onCleanupFailure: () => void | Promise<void>;
   env?: NodeJS.ProcessEnv;
-  /** Allows a fast-forward push of one commit to a branch, for a token with write access. */
   pushBranch?: string;
+  onPushRefused?: (error: Error) => void;
 }) {
   const local = isAbsolute(input.remoteUrl);
   if (!local) {
@@ -25,25 +27,17 @@ export function createRepositoryGit(input: {
       (arg) =>
         arg === "clone" || arg === "fetch" || (input.pushBranch !== undefined && arg === "push"),
     );
-    if (operation < 0 || !args.slice(operation + 1).includes(input.remoteUrl))
-      throw new Error("Repository reads require the bound clone or fetch destination.");
     if (args[operation] === "push") {
-      const [separator, remote, refspec, ...rest] = args.slice(operation + 1);
-      if (
-        separator !== "--" ||
-        remote !== input.remoteUrl ||
-        rest.length ||
-        !refspec ||
-        !/^(?:[a-f0-9]{40}|[a-f0-9]{64}):/.test(refspec) ||
-        refspec?.split(":")[1] !== `refs/heads/${input.pushBranch}` ||
-        refspec?.split(":").length !== 2 ||
-        operation !== 2 ||
-        args[0] !== "-C"
-      )
-        throw new Error("Repository pushes take one commit to one branch without force.");
+      try {
+        await validatePush(args, operation, input);
+      } catch (error) {
+        input.signal.throwIfAborted();
+        if (error instanceof Error) input.onPushRefused?.(error);
+        throw error;
+      }
+    } else if (operation < 0 || !args.slice(operation + 1).includes(input.remoteUrl)) {
+      throw new Error("Repository reads require the bound clone or fetch destination.");
     }
-    if (args[operation] === "push")
-      await git(["check-ref-format", `refs/heads/${input.pushBranch}`], { signal: input.signal });
     input.signal.throwIfAborted();
     await input.assert();
     input.signal.throwIfAborted();
@@ -69,6 +63,48 @@ export function createRepositoryGit(input: {
       throw repositoryGitError(error, token, credential);
     }
   };
+}
+
+async function validatePush(
+  args: string[],
+  operation: number,
+  input: { pushBranch?: string; remoteUrl: string; signal: AbortSignal },
+): Promise<void> {
+  if (operation !== 2 || args[0] !== "-C")
+    throw new Error("Repository pushes must begin with -C <directory> push.");
+  const target = `refs/heads/${input.pushBranch}`;
+  const options = args.slice(operation + 1);
+  if (options[0] === "--force" || options[0] === "-f")
+    throw new Error("Repository pushes forbid plain force.");
+  const lease = options[0]?.startsWith(LEASE) ? options.shift()!.slice(LEASE.length) : undefined;
+  const [separator, remote, refspec, ...rest] = options;
+  if (separator !== "--") throw new Error("Repository pushes require -- before the remote.");
+  if (remote !== input.remoteUrl) throw new Error("Repository pushes require the bound remote.");
+  if (!refspec || rest.length) throw new Error("Repository pushes require exactly one refspec.");
+  if (refspec.startsWith("+")) throw new Error("Repository pushes forbid + refspecs.");
+  const [head = "", destination, ...extra] = refspec.split(":");
+  if (!SHA.test(head) || extra.length)
+    throw new Error("Repository pushes require a full commit SHA and one destination.");
+  if (destination !== target)
+    throw new Error("Repository pushes must target the item's own branch.");
+  const run = (command: string[]) =>
+    git(command, { signal: input.signal, env: repositoryGitEnv(input.remoteUrl, {}, null) });
+  await run(["check-ref-format", target]).catch(() => {
+    throw new Error("Repository pushes require a valid item branch ref.");
+  });
+  if (lease === undefined) return;
+  const [leasedRef, expected, ...extraLease] = lease.split(":");
+  if (leasedRef !== target) throw new Error("A push lease must target the item's own branch.");
+  if (!expected || !SHA.test(expected) || extraLease.length)
+    throw new Error("A push lease requires a full expected commit SHA.");
+  const ancestry = await run(["-C", args[1]!, "merge-base", "--is-ancestor", expected, head]).then(
+    () => "fast-forward",
+    (error: unknown) => (error instanceof GitError && error.code === 1 ? "rewrite" : "unknown"),
+  );
+  if (ancestry === "unknown")
+    throw new Error("Repository pushes require verified commit ancestry for a lease.");
+  if (ancestry === "fast-forward")
+    throw new Error("A push lease is only allowed for a non-fast-forward update.");
 }
 
 function repositoryGitError(error: unknown, token: string, credential: string): Error {

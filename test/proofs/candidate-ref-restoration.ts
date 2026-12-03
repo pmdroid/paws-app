@@ -19,6 +19,7 @@ export default {
         "--parallel=2",
         "test/candidate-head-replica.test.ts",
         "test/rewritten-branch.test.ts",
+        "src/loop/repository-git.test.ts",
       ],
       { stdout: "pipe", stderr: "pipe" },
     );

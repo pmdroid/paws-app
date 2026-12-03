@@ -7,7 +7,7 @@ import { candidateRef, mirrorPath, runAgent, type RunAgentOptions } from "../src
 import { SavedWorkRewritten, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, saveCheckpoint } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachOrchestrator, createRepositoryGit } from "../src/loop";
 import { restartCandidateFrom } from "../src/runner-backend";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -122,11 +122,19 @@ test("each answer restores the matching tree", async () => {
     git("clone", "-q", "--bare", work, mirror);
     git("--git-dir", mirror, "update-ref", "refs/paws/upstream-main", main);
     const ref = candidateRef("display-item");
-    const input = {
-      ...{ mirror, ref, branch: "paws/eng-7", remoteUrl: github },
-      networkGit: async (args: string[]) => git(...args),
-      signal: new AbortController().signal,
-    };
+    const signal = new AbortController().signal;
+    const branch = "paws/eng-7";
+    const networkGit = createRepositoryGit({
+      remoteUrl: github,
+      pushBranch: branch,
+      signal,
+      token: async () => {
+        throw new Error("Unexpected token request");
+      },
+      assert: async () => {},
+      onCleanupFailure: () => {},
+    });
+    const input = { mirror, ref, branch, remoteUrl: github, networkGit, signal };
     git("--git-dir", mirror, "update-ref", ref, main);
     const restart = (from: { tip: string } | "main") =>
       restartCandidateFrom({ ...input, from, base: main });
@@ -138,6 +146,13 @@ test("each answer restores the matching tree", async () => {
     expect(await restart("main")).toEqual({ start: main, base: main });
     expect(git("--git-dir", mirror, "ls-tree", "--name-only", ref)).toBe("a.txt");
     expect(git("--git-dir", github, "rev-parse", "refs/heads/paws/eng-7")).toBe(main);
+    git("--git-dir", mirror, "update-ref", "refs/paws/upstream-main", rewritten);
+    const target = `refs/heads/${branch}`;
+    const lease = `--force-with-lease=${target}:${main}`;
+    const push = networkGit(["-C", mirror, "push", lease, "--", github, `${rewritten}:${target}`]);
+    await expect(push).rejects.toThrow("only allowed for a non-fast-forward");
+    expect(await restart("main")).toEqual({ start: rewritten, base: rewritten });
+    expect(git("--git-dir", github, "rev-parse", "refs/heads/paws/eng-7")).toBe(rewritten);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

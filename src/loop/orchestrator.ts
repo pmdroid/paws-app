@@ -11532,6 +11532,7 @@ export class Orchestrator {
       remoteUrl: repository.remoteUrl,
       signal,
       ...(access === "write" ? { pushBranch: item.branchName } : {}),
+      onPushRefused: (error) => journalCaught(error, "repositoryGit.push", item.id),
       token: (ownedSignal) => this.options.repositoryToken!(item, repository, ownedSignal, access),
       onCleanupFailure: () => this.blockConversation(item.id),
       assert: async () => {
