@@ -9929,9 +9929,8 @@ export class Orchestrator {
     }
     for (const [id, entry] of this.repositoryAdmissions)
       if (entry.expires <= this.now()) this.repositoryAdmissions.delete(id);
-    const now = this.now();
     await dispatch(this.store, {
-      now,
+      now: this.now(),
       admission: this.admission,
       ...(this.options.journal ? { log: this.options.journal } : {}),
       handoffForItem: (q, itemId) => this.dependencyHandoffSteps(q, itemId),
@@ -9955,14 +9954,14 @@ export class Orchestrator {
       ...(itemRunners
         ? {
             itemRunners: (q: Q, itemId: string) =>
-              this.itemRunnersSteps(q, itemId, itemRunners, config, now),
+              this.itemRunnersSteps(q, itemId, itemRunners, config),
             waitingFor: queueWaitingFor,
           }
         : {}),
       ...(ownerHasRunner && config
         ? {
             ownerHasRunner: (q: Q, itemId: string) =>
-              this.ownerHasRunnerSteps(q, itemId, ownerHasRunner, config, now),
+              this.ownerHasRunnerSteps(q, itemId, ownerHasRunner, config),
             onRunnerSetup: async (itemIds: readonly string[]) => {
               const ready: string[] = [];
               for (const id of itemIds)
@@ -10099,7 +10098,6 @@ export class Orchestrator {
     itemId: string,
     itemRunners: NonNullable<OrchestratorOptions["itemRunners"]>,
     config: ReturnType<typeof loadSettings> | null,
-    now: number,
   ): Steps<ItemRunnerVerdicts | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || !config) return null;
@@ -10109,7 +10107,7 @@ export class Orchestrator {
           q,
           itemId,
           profile,
-          now,
+          this.now(),
           this.repositoryAdmissions.get(itemId)?.repository ?? undefined,
         )
       : null;
@@ -10120,12 +10118,11 @@ export class Orchestrator {
     itemId: string,
     ownerHasRunner: NonNullable<OrchestratorOptions["ownerHasRunner"]>,
     config: ReturnType<typeof loadSettings>,
-    now: number,
   ): Steps<boolean | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return null;
     const profile = yield* this.admissionProfileSteps(q, item, config);
-    return profile ? yield* ownerHasRunner(q, itemId, profile.agent, now) : null;
+    return profile ? yield* ownerHasRunner(q, itemId, profile.agent, this.now()) : null;
   }
 
   /** The labels read for this queue entry, or else the ones the last run used. */

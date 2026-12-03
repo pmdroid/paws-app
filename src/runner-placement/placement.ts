@@ -62,7 +62,6 @@ import {
   eligibleReasonText,
   eligibleRefusalCode,
   eligibleRunnersSteps,
-  admissionEligibleRunnersSteps,
   itemRepositoryRefusalsSteps,
   runnerSetupNeedSteps,
   RUNNER_ONLINE_MS,
@@ -126,7 +125,6 @@ export function createRunnerPlacement(options: {
   apiKeySteps?: (q: Q, accountId: string) => Steps<boolean>;
   sessionActorSteps?: (q: Q, sessionId: string) => Steps<string | undefined>;
   now?: () => number;
-  previewAccountSteps?: typeof resolveRunnerAccountSteps;
 }): RunnerPlacement {
   const { store } = options;
   const now = options.now ?? Date.now;
@@ -464,9 +462,8 @@ export function createRunnerPlacement(options: {
           ? { code: "other", detail: ISSUE_VM_TAKEN }
           : null;
     const rows: (EligibleRunner & { own: boolean })[] = [];
-    const eligible = preview ? admissionEligibleRunnersSteps : eligibleRunnersSteps;
     for (const owner of scopes)
-      for (const runner of yield* eligible(q, {
+      for (const runner of yield* eligibleRunnersSteps(q, {
         ...owner,
         agent,
         purpose: input.findingGroups ? "work" : input.purpose,
@@ -495,7 +492,6 @@ export function createRunnerPlacement(options: {
       rank: number;
       extra: boolean;
     }[] = [];
-    const resolveAccount = (preview && options.previewAccountSteps) || resolveRunnerAccountSteps;
     for (const runner of rows) {
       const reject = (detail: string, code: PlacementRefusalCode = "other") =>
         input.onRejected?.({ runnerId: runner.id, code, detail });
@@ -528,7 +524,7 @@ export function createRunnerPlacement(options: {
         reject("excluded after failed attempt");
         continue;
       }
-      const fit = yield* resolveAccount(
+      const fit = yield* resolveRunnerAccountSteps(
         q,
         runner,
         current.workspace.id,
