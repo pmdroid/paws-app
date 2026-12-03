@@ -76,13 +76,13 @@ function call(method: string, runner: string, body?: unknown, role = "admin") {
   ) as Promise<Response>;
 }
 
-function heartbeat(runnerId: string, packages?: unknown) {
+function heartbeat(runnerId: string, packages?: unknown, read = readVm) {
   const work = createRunnerWork({
     store: db,
     keyId: "fixture",
     privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
-    readRepositoryVm: readVm,
+    readRepositoryVm: read,
     now: () => NOW,
   });
   return createRunnerWorkHttp(work)(
@@ -153,7 +153,11 @@ test("requested lists packages from repositories that ran on the runner in the l
   });
   expect((await heartbeat("box")).packages).toEqual(["libxml2", "ffmpeg"]);
   await call("PUT", "box", { packages: ["jq", "ffmpeg"] });
-  expect((await heartbeat("box")).packages).toEqual(["jq", "ffmpeg", "libxml2"]);
+  const stalled: ReturnType<typeof readVm> = new Promise(() => {});
+  const reply = await heartbeat("box", undefined, (repo) =>
+    repo === "acme/web" ? stalled : readVm(repo),
+  );
+  expect(reply).toMatchObject({ packages: ["jq", "ffmpeg", "libxml2"], leases: [], fenced: [] });
   const body = (await (await call("GET", "box")).json()) as { errors: unknown; requested: unknown };
   expect(body.errors).toEqual([
     { repository: "acme/invalid", error: expect.stringContaining("/vm/packages/0") },

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { RunnerWorkFencedError } from "./failure";
 import {
   readAgentAuthSteps,
@@ -906,12 +907,16 @@ export function createRunnerWork(options: {
       const { packageRequest, ...heartbeat } = reply;
       if (!packageRequest) return heartbeat;
       const { packages: adminPackages, repositories: recentRepositories } = packageRequest;
+      const readVm = options.readRepositoryVm;
+      if (!readVm) return adminPackages ? { ...heartbeat, packages: adminPackages } : heartbeat;
+      const deadline = recentRepositories.length
+        ? delay(1_000, undefined, { ref: false })
+        : undefined;
       const repositoryPackages = await Promise.all(
         recentRepositories.map(async (repository) => {
-          if (!options.readRepositoryVm) return [];
           try {
-            const vm = await options.readRepositoryVm(repository);
-            return vm.error ? [] : vm.packages;
+            const vm = await Promise.race([readVm(repository), deadline!]);
+            return vm && !vm.error ? vm.packages : [];
           } catch (error) {
             journalCaught(error, "control.heartbeat.readRepositoryVm", null);
             return [];
