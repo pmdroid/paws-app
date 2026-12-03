@@ -45,6 +45,7 @@ import {
 import {
   CLOSEOUT_FINISH_ALLOW,
   CLOSEOUT_FINISH_UNAVAILABLE,
+  CLOSEOUT_UNAVAILABLE_MESSAGE,
   closeoutFinishLine,
 } from "./closeout-hook";
 import { git } from "./git";
@@ -475,20 +476,12 @@ async function handleConnection(
     id = parsed.id ?? 0;
     options.signal.throwIfAborted();
     if (parsed.tool === "get_closeout" || parsed.tool === "run_closeout") {
-      if (!options.closeout) throw new Error(`${parsed.tool} is unavailable`);
-      if (parsed.tool === "run_closeout" && options.allowCloseoutRun === false) {
-        throw new Error("run_closeout is unavailable");
-      }
       options.onHookStart?.();
       let answer: string;
       try {
         answer =
           parsed.tool === "get_closeout"
-            ? await options.closeout.report({
-                progress: true,
-                // Implement and fix turns see each rule's result; read-only turns only list rules.
-                probes: options.allowCloseoutRun !== false,
-              })
+            ? await getCloseoutReport(options)
             : await runCloseoutWithinWait(
                 options,
                 closeoutId(parsed.arguments ?? {}),
@@ -765,6 +758,28 @@ async function handleConnection(
   }
 }
 
+export async function getCloseoutReport({
+  closeout,
+  signal,
+  allowCloseoutRun,
+}: Pick<HostToolBridgeOptions, "closeout" | "signal" | "allowCloseoutRun">): Promise<string> {
+  const unavailable = { unavailable: true, message: CLOSEOUT_UNAVAILABLE_MESSAGE };
+  if (!closeout) return JSON.stringify(unavailable);
+  const budget = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+  const partial: { signal: AbortSignal; snapshot?: () => string } = { signal: budget };
+  try {
+    const work = closeout.report({ progress: true, probes: allowCloseoutRun !== false, partial });
+    const report = await abortable(work, budget);
+    return JSON.parse(report).unavailable ? JSON.stringify(unavailable) : report;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (budget.aborted)
+      return partial.snapshot?.() ?? JSON.stringify({ ...unavailable, partial: true });
+    journalCaught(error, "ask-team.getCloseoutReport", null);
+    return JSON.stringify(unavailable);
+  }
+}
+
 /** The stop hook waits 25 seconds; Paws answers within 10. */
 const FINISH_ANSWER_MS = 8_000;
 const FINISH_FALLBACK_MS = 2_000;
@@ -799,9 +814,10 @@ export async function finishAnswer(
   state: Pick<BridgeFinish, "unavailable">,
 ): Promise<string> {
   const report = await finishReport(closeout, itemId);
-  if (report !== undefined) {
+  const answer = report === undefined ? CLOSEOUT_FINISH_UNAVAILABLE : closeoutFinishLine(report);
+  if (answer !== CLOSEOUT_FINISH_UNAVAILABLE) {
     delete state.unavailable;
-    return closeoutFinishLine(report);
+    return answer;
   }
   if (!worktreePath) return CLOSEOUT_FINISH_UNAVAILABLE;
   const head = (await git(["rev-parse", "--verify", "HEAD"], { cwd: worktreePath, signal })).trim();
@@ -977,6 +993,8 @@ async function runCloseoutWithinWait(
   id: string,
   model: string | undefined,
 ): Promise<string> {
+  if (!options.closeout || options.allowCloseoutRun === false)
+    throw new Error("run_closeout is unavailable");
   const existing = options.runningChecks.get(id);
   if (existing) return JSON.stringify(existing);
   const running: RunningCheck = {

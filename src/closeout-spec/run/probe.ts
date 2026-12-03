@@ -58,6 +58,7 @@ export async function executeProbe(input: {
   env?: NodeJS.ProcessEnv;
   onOutput?: (stream: CloseoutOutputStream, text: string, truncated: boolean) => void;
   pullRequest?: PullRequestDraft;
+  signal?: AbortSignal;
 }): Promise<ProbeExecution> {
   const secrets = credentialSecrets(input.env);
   const gitEnv = scrubCommandEnv(input.env);
@@ -81,10 +82,10 @@ export async function executeProbe(input: {
     ];
     const before = await porcelain(input.checkout, gitEnv);
     const started = Date.now();
+    const tap = { secrets, ...(input.onOutput ? { onText: input.onOutput } : {}) };
     const spawned = await withPullRequestDraft(env, input.pullRequest, (childEnv) =>
-      spawnArgv(argv, scratch, childEnv, input.timeoutSeconds, {
-        secrets,
-        ...(input.onOutput ? { onText: input.onOutput } : {}),
+      spawnArgv(argv, scratch, childEnv, input.timeoutSeconds, tap, undefined, {
+        signal: input.signal,
       }),
     );
     const durationMs = Math.max(0, Date.now() - started);

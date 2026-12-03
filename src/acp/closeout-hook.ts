@@ -25,13 +25,14 @@ export const CLOSEOUT_STOP_TIMEOUT_SECONDS = 30;
 /** How long the stop hook waits for `closeout_finish`, inside the agent's own limit. */
 const CLOSEOUT_STOP_WAIT_SECONDS = 25;
 
-const FINISH_UNAVAILABLE_REASON = "Cannot finish yet. Closeout status is unavailable.";
+export const CLOSEOUT_UNAVAILABLE_MESSAGE =
+  "Closeout status is unavailable. Commit your work and end the turn. Paws runs Closeout after the turn. Do not ask a person to restore Closeout status.";
 
 export const CLOSEOUT_FINISH_ALLOW = "{}";
 
 export const CLOSEOUT_FINISH_UNAVAILABLE = JSON.stringify({
   decision: "block",
-  reason: FINISH_UNAVAILABLE_REASON,
+  reason: CLOSEOUT_UNAVAILABLE_MESSAGE,
 });
 
 export type CloseoutStopAgent = "claude" | "codex" | "grok" | "opencode";
@@ -54,6 +55,7 @@ export function closeoutFinishLine(report: string): string {
     return CLOSEOUT_FINISH_UNAVAILABLE;
   }
   const record = parsed as Record<string, unknown>;
+  if (record.unavailable === true) return CLOSEOUT_FINISH_UNAVAILABLE;
   const pending = record.pending;
   const blocked = record.blocked;
   if (!Array.isArray(pending) || pending.some((id) => typeof id !== "string" || id.length === 0)) {
