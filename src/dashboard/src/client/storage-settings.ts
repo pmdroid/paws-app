@@ -41,7 +41,7 @@ export function createStorageSettings() {
     const field = (key: string, label: string, secret = false) => {
       const saved = key === "secretAccessKey" ? data?.hasSecretAccessKey : data?.hasSessionToken;
       const variable = envVariable(data?.sources, key);
-      return `<div class="settings-field"><label for="storage-${key}">${label}</label><input id="storage-${key}" name="${key}" type="${secret ? "password" : "text"}" value="${esc(draft[key] ?? "")}" autocomplete="${secret ? "new-password" : "off"}"${variable ? " readonly" : `${secret && saved ? ' placeholder="Saved, enter a new one to replace it"' : ""}${!secret && key !== "sessionToken" ? " required" : ""}`}>${variable ? envNote(variable) : ""}</div>`;
+      return `<div class="settings-field"><label for="storage-${key}">${label}</label><input id="storage-${key}" name="${key}" type="${secret ? "password" : "text"}" value="${esc(draft[key] ?? "")}" autocomplete="${secret ? "new-password" : "off"}"${variable ? " readonly" : `${secret && saved ? ' placeholder="Saved, enter a new one to replace it"' : ""}${!secret && key !== "sessionToken" ? " required" : ""}`}>${variable ? envNote(variable) : ""}${key === "endpoint" ? `<p class="ds-hint">Paws uses path-style addressing: endpoint/bucket/object. Use https, or http on localhost or your tailnet.</p>` : ""}</div>`;
     };
     const days = data?.closeoutLogRetentionDays;
     const summary = data
