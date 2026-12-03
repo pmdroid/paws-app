@@ -351,6 +351,10 @@ export function* itemRunnerVerdictsSteps(
         },
       },
     )).map((r) => r.id);
+    // Like the runner backend: the run's runner first, then any other eligible one.
+    const prefer = placement.preferRunnerId;
+    if (prefer)
+      order = [...order.filter((id) => id === prefer), ...order.filter((id) => id !== prefer)];
   } catch (error) {
     if (error instanceof PlacementUnavailableError) return null;
     throw error;
