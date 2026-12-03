@@ -25,6 +25,7 @@ import { attachOrchestrator, LinearTaskAccess } from "../src/loop";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 async function delayed(release: Promise<void>, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
@@ -58,7 +59,7 @@ async function handled(db: Db): Promise<number[]> {
   return rows.map((row) => row.handled);
 }
 
-async function fixture() {
+async function fixture(early: "allow" | "deny" | false = false) {
   const { db, close } = await tempStore();
   const home = tempHome();
   const deadlines: AbortController[] = [];
@@ -101,7 +102,8 @@ async function fixture() {
           options?: TrackerRequestOptions,
         ) => Promise<boolean>
       )(event, args[0] as TrackerRequestOptions | undefined),
-    progressReporter: (event) => orchestrator.sessionProgressReporter(event),
+    beforeAcknowledgement: early ? (event) => gate.accept(event, undefined, true) : undefined,
+    progressReporter: (event) => orchestrator.sessionProgressReporter(event, Boolean(early)),
     followUp: async (event) => {
       if (event.signal === "stop") await orchestrator.onLinearEvent(event);
       else {
@@ -135,7 +137,7 @@ async function fixture() {
           await delayed(teamRelease.promise, signal!);
         }
         signal?.throwIfAborted();
-        return Response.json({ data: { team: { id: "team" } } });
+        return Response.json({ data: { team: early === "deny" ? null : { id: "team" } } });
       }
       if (query.includes("AgentActivityByCallerId"))
         return Response.json({
@@ -161,6 +163,22 @@ async function fixture() {
         return Response.json({
           data: {
             agentActivityCreate: { success: true, agentActivity: { id: variables.input.id } },
+          },
+        });
+      }
+      if (early && /IssueSnapshot|IssueRelations|IssueRepositoryHints/.test(query)) {
+        await teamRelease.promise;
+        const empty = { nodes: [], pageInfo: { hasNextPage: false } };
+        return Response.json({
+          data: {
+            issue: {
+              id: "issue",
+              identifier: "ENG-1",
+              title: "Early task",
+              children: empty,
+              relations: empty,
+              inverseRelations: empty,
+            },
           },
         });
       }
@@ -534,3 +552,28 @@ test("Stop aborts a critical first acknowledgement and prevents its later retry"
     await f.close();
   }
 });
+
+for (const outcome of ["allow", "deny"] as const) {
+  test(`created webhook acknowledges before parallel reads and handles ${outcome}`, async () => {
+    const f = await fixture(outcome);
+    try {
+      f.delayTeam();
+      expect((await f.deliver()).status).toBe(200);
+      await f.teamStarted.promise;
+      await waitFor(() =>
+        ["IssueSnapshot", "IssueRelations", "IssueRepositoryHints"].every((operation) =>
+          f.requests.some((query) => query.includes(operation)),
+        ),
+      );
+      expect(f.requests[0]).toContain("mutation AgentActivityCreate");
+      expect(f.sent.map(({ body }) => body)).toEqual(["Picked up this issue."]);
+      expect(f.followedUp).toBe(0);
+      f.teamRelease.resolve();
+      expect(await f.outcome()).toBeNull();
+      expect(f.followedUp).toBe(outcome === "allow" ? 1 : 0);
+    } finally {
+      f.teamRelease.resolve();
+      await f.close();
+    }
+  });
+}

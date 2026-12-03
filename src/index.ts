@@ -289,6 +289,7 @@ import {
   agentIssueId,
   checkAgentIssueWrite,
   type AcceptedLinearEvent,
+  type TrackerAdapter,
   type IntakeDecision,
   POLL_DUE_CURSOR,
   POLL_INTERVAL_FAILING_MS,
@@ -877,9 +878,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const webhooks = runtime.webhooks;
   const inbox = createInboxStore(store);
 
-  const followUp = async (event: AcceptedLinearEvent): Promise<void | boolean> => {
+  const followUp = async (
+    event: AcceptedLinearEvent,
+    tracker?: TrackerAdapter | null,
+  ): Promise<void | boolean> => {
     if (orchestrator === null) throw new Error("loop is not attached");
-    const accepted = await orchestrator.onLinearEvent(event, { awaitAdmission: false });
+    const accepted = await orchestrator.onLinearEvent(event, {
+      awaitAdmission: false,
+      intakeTracker:
+        event.source === "webhook" && event.action === "created"
+          ? (tracker ?? undefined)
+          : undefined,
+    });
     const known = event.sessionId ? orchestrator.takeIntakeReads(event.sessionId) : undefined;
     if (accepted !== false && reconciler && event.sessionId) {
       const sessionId = event.sessionId;
@@ -959,6 +969,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     client: linearClient,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    beforeAcknowledgement: async (event) =>
+      !linearReconnect &&
+      !(await linearRevoked()) &&
+      (await linearTaskAccess?.accept(event, undefined, true)) === true,
     beforeEvent: async (event, request) => {
       const membershipChange = members?.invalidate(event);
       if (membershipChange) await memberSync?.enqueue(membershipChange);
@@ -1084,7 +1098,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     followUp,
     progressReporter: (event) => {
       if (orchestrator === null) throw new Error("loop is not attached");
-      return orchestrator.sessionProgressReporter(event);
+      return orchestrator.sessionProgressReporter(
+        event,
+        event.source === "webhook" && event.issueId !== null,
+      );
     },
     submitCommand: submitAsync,
   });

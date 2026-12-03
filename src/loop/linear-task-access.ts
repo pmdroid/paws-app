@@ -101,7 +101,7 @@ export class LinearTaskAccess {
     return this.store.run((q) => getLinearSessionGenerationSteps(q, sessionId));
   }
 
-  private teamStatus(input: LinearSessionInstallation & { teamId: string }) {
+  private teamStatus(input: Parameters<typeof getLinearTeamAccessSteps>[1]) {
     return this.store.run((q) => getLinearTeamAccessSteps(q, input));
   }
 
@@ -122,7 +122,11 @@ export class LinearTaskAccess {
       throw new LinearIssueClosedError(issue.identifier ?? "This issue");
   }
 
-  async accept(event: AcceptedLinearEvent, options?: TrackerRequestOptions): Promise<boolean> {
+  async accept(
+    event: AcceptedLinearEvent,
+    options?: TrackerRequestOptions,
+    acknowledgementOnly = false,
+  ): Promise<boolean> {
     const { sessionId } = event;
     if (sessionId === null || !["created", "prompted"].includes(event.action)) return false;
     const generation = await this.sessionGeneration(sessionId);
@@ -141,6 +145,12 @@ export class LinearTaskAccess {
         recordLinearInstallationSteps(q, { ...installation, observedAtMs: event.updatedAtMs }),
       );
     }
+    if (acknowledgementOnly)
+      return (
+        installation !== null &&
+        (await this.sessionGeneration(sessionId)) === generation &&
+        (await this.canAcknowledge(sessionId))
+      );
     if (event.signal === "stop")
       return (
         (await this.store.run((q) => getLinearSessionInstallationSteps(q, sessionId))) !== null &&
@@ -272,6 +282,21 @@ export class LinearTaskAccess {
   ): Promise<void> {
     await outlastRateLimits(signal, () =>
       this.check(item, signal, false, options.allowTerminalIssue ?? false, options.fresh ?? false),
+    );
+  }
+
+  async canAcknowledge(sessionId: string): Promise<boolean> {
+    const installation = await this.store.run((q) =>
+      getLinearSessionInstallationSteps(q, sessionId),
+    );
+    return (
+      installation !== null &&
+      installation.oauthClientId === (await this.clientId()) &&
+      (this.options.appUserId === null || installation.appUserId === this.options.appUserId) &&
+      (await this.sessionAccess(sessionId)) !== "revoked" &&
+      (await this.session(sessionId))?.stoppedAt == null &&
+      (!installation.teamId ||
+        (await this.teamStatus({ ...installation, teamId: installation.teamId })) !== "removed")
     );
   }
 

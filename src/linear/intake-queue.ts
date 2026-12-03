@@ -307,6 +307,7 @@ export function createLinearIntake(options: {
     event: AcceptedLinearEvent,
     tracker: TrackerAdapter | null,
   ) => Promise<void | boolean>;
+  beforeAcknowledgement?: (event: AcceptedLinearEvent) => Promise<boolean>;
   beforeEvent?: (event: AcceptedLinearEvent, request?: TrackerRequestOptions) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
   /** The session already has an item in flight, so a failed follow-up retries quietly. */
@@ -323,7 +324,6 @@ export function createLinearIntake(options: {
   const { tracker, followUp, beforeEvent, progressReporter } = options;
   const inflight = new Map<string, Promise<void | boolean>>();
   const acknowledged = new Set<string>();
-  /** Events whose access check and first activity already ran on arrival. */
   const arrived = new Set<string>();
   let closed = false;
 
@@ -339,6 +339,12 @@ export function createLinearIntake(options: {
     const key = mode.phase === "arrive" ? `arrive:${event.dedupeKey}` : event.dedupeKey;
     const existing = inflight.get(key);
     if (existing !== undefined) return existing;
+    const early =
+      options.beforeAcknowledgement &&
+      event.source === "webhook" &&
+      event.action === "created" &&
+      event.signal !== "stop" &&
+      event.issueId !== null;
     const checked = mode.phase === "intake" && mode.attempts === 0 && arrived.has(event.dedupeKey);
     if (mode.phase === "intake") arrived.delete(event.dedupeKey);
     const request = checked ? undefined : initialActivityRequest(event);
@@ -350,7 +356,7 @@ export function createLinearIntake(options: {
         signal.throwIfAborted();
         if (mode.phase !== "arrive" && linearCommentOf(event) !== null)
           return followUp?.(event, tracker);
-        if (!checked && beforeEvent !== undefined && !(await beforeEvent(event, request)))
+        if (!early && !checked && beforeEvent !== undefined && !(await beforeEvent(event, request)))
           return false;
         signal.throwIfAborted();
         request?.signal?.throwIfAborted();
@@ -364,24 +370,61 @@ export function createLinearIntake(options: {
         const acknowledger = reportProgress
           ? { ...tracker, postProgress: reportProgress }
           : tracker;
-        if (mode.phase === "arrive") {
+        if (early && !checked && !(await options.beforeAcknowledgement!(event))) return false;
+        if (mode.phase === "arrive" || (early && !checked)) {
           await acknowledgeNewSession(acknowledger, event, undefined, request, {
             acknowledged,
             signal,
           });
-          arrived.add(event.dedupeKey);
-          return true;
+          if (mode.phase === "arrive") {
+            arrived.add(event.dedupeKey);
+            return true;
+          }
         }
         return acknowledgeNewSession(
           acknowledger,
           event,
           (accepted) =>
-            linearCaller("intake", () => followUp?.(accepted, tracker) ?? Promise.resolve()),
+            linearCaller("intake", async () => {
+              if (!early) return followUp?.(accepted, tracker);
+              const issueId = event.issueId!;
+              const accessSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+              const [allowed, reads] = await Promise.all([
+                beforeEvent?.(event, { signal: accessSignal }),
+                Promise.allSettled([
+                  tracker.loadEpic(issueId),
+                  tracker.listDeps(issueId),
+                  tracker.issueRepositoryHints &&
+                    linearCaller("repository-hints", () =>
+                      tracker.issueRepositoryHints!(issueId, { signal }),
+                    ).catch((error: unknown) => {
+                      journalCaught(error, "intake-queue.repositoryHints", null);
+                      return undefined;
+                    }),
+                ]),
+              ]);
+              signal.throwIfAborted();
+              if (allowed === false) return false;
+              const [snapshot, relations, hints] = reads;
+              if (snapshot.status === "rejected") throw snapshot.reason;
+              if (relations.status === "rejected") throw relations.reason;
+              return followUp?.(accepted, {
+                ...tracker,
+                loadEpic: (id) =>
+                  id === issueId ? Promise.resolve(snapshot.value) : tracker.loadEpic(id),
+                listDeps: (id) =>
+                  id === issueId ? Promise.resolve(relations.value) : tracker.listDeps(id),
+                issueRepositoryHints:
+                  hints.status === "fulfilled" && hints.value !== undefined
+                    ? async () => hints.value!
+                    : undefined,
+              });
+            }),
           request,
           {
             acknowledged,
             signal,
-            acknowledgedOnArrival: checked,
+            acknowledgedOnArrival: checked || Boolean(early),
             reportFailure: mode.attempts === 0,
             sessionBusy: options.sessionBusy,
           },
