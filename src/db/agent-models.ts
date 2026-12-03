@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, lte, max, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, lte, max, ne, or, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { workspaceMemberUsableWhere } from "./workspace";
@@ -16,6 +16,20 @@ export type AgentModelSource = {
 };
 
 type CatalogPrincipal = Pick<AgentModelSource, "workspaceId" | "userId">;
+
+export function* recentAgentModelsSteps(q: Q, workspaceId: string, since: number) {
+  const { runnerExecutionUsage: usage, runner } = q.t;
+  return yield* q.all(
+    q.orm
+      .selectDistinct({
+        agent: usage.agent,
+        model: sql<string | null>`coalesce(${usage.resolvedModel}, ${usage.model})`,
+      })
+      .from(usage)
+      .innerJoin(runner, eq(runner.id, usage.runnerId))
+      .where(and(eq(runner.workspaceId, workspaceId), gte(usage.startedAt, since))),
+  );
+}
 
 export function* agentModelSourcesSteps(q: Q, at: number, principal?: CatalogPrincipal) {
   const { runner: r, runnerAgentPolicy: p, workspaceMember: owner } = q.t;

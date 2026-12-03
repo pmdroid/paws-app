@@ -1326,6 +1326,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           hostWarnings: runnerHostRefusals.lines,
           latestRunnerVersion,
           discoverModels: false,
+          defaultProfiles: () => resolveAgentProfiles(loadSettings(paths.home)),
           checkSignIn: false,
           root: runnerConfig.root,
           hostname: runnerConfig.hostname,
