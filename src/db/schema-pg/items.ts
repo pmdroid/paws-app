@@ -505,6 +505,19 @@ export const startupPause = pgTable("startup_pause", {
   probeItemId: text("probe_item_id"),
 });
 
+export const closeoutCheckHold = pgTable(
+  "closeout_check_hold",
+  {
+    repository: text().notNull(),
+    checkId: text("check_id").notNull(),
+    failures: jsonb().default([]).notNull(),
+    line: text(),
+    context: text(),
+    probeAt: bigint("probe_at", { mode: "number" }).default(0).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.repository, table.checkId] })],
+);
+
 export const itemHoldInterval = pgTable(
   "item_hold_interval",
   {
