@@ -32,19 +32,21 @@ export type IssueVmDriverOptions = {
   mintToken: (id: string) => Promise<string>;
 };
 
-export const issueVmName = (id: string) => `paws-${id.toLowerCase()}`;
+export const issueVmName = (id: string, provider?: string) =>
+  `paws-${provider === "exe-dev" ? "iv-" : ""}${id.toLowerCase()}`;
 
 export function createProviderIssueVmDriver(
-  provider: "boat" | "instabox",
+  provider: "exe-dev" | "boat" | "instabox",
   vms: ProviderIssueVms,
   options: IssueVmDriverOptions,
 ): IssueVmDriver {
+  const nameFor = (id: string) => issueVmName(id, provider);
   return {
     async create(id, call) {
       const spec =
         (await options.store.run((q) => issueVmByIdSteps(q, id)))?.spec ?? DEFAULT_ISSUE_VM;
       const runner = await vms.create({
-        name: issueVmName(id),
+        name: nameFor(id),
         key: `paws-issue-vm-${id}`,
         snapshot: await options.snapshot(id),
         size:
@@ -61,13 +63,13 @@ export function createProviderIssueVmDriver(
       call.signal.throwIfAborted();
       await options.store.run((q) => setIssueVmRunnerSteps(q, { id, runnerId: runner.runnerId }));
     },
-    wake: (id) => vms.wake(issueVmName(id)),
-    sleep: (id) => vms.sleep(issueVmName(id)),
+    wake: (id) => vms.wake(nameFor(id)),
+    sleep: (id) => vms.sleep(nameFor(id)),
     async delete(id) {
-      await vms.remove(issueVmName(id));
+      await vms.remove(nameFor(id));
     },
     async present(id) {
-      return options.getVm(issueVmName(id)).then(
+      return options.getVm(nameFor(id)).then(
         () => true,
         (error: unknown) => {
           if (isProvisioningError(error) && error.code === "missing") return false;
@@ -76,14 +78,14 @@ export function createProviderIssueVmDriver(
       );
     },
     async reconcile(id): Promise<IssueVmFound> {
-      const name = issueVmName(id);
+      const name = nameFor(id);
       const vm = await options.getVm(name).catch((error: unknown) => {
         if (isProvisioningError(error) && error.code === "missing") return null;
         throw error;
       });
       if (vm === null || vm.state === "error") return "missing";
       if (vm.state === "running") return "awake";
-      if (vm.state === "stopped") return "asleep";
+      if (vm.state === "stopped" || vm.state === "paused") return "asleep";
       throw new Error(`${provider} reports ${name} as ${vm.status}, which has not settled`);
     },
   };

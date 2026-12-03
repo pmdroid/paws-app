@@ -525,6 +525,7 @@ export function* issueVmAwakeIntervalsSteps(
 
 export type IssueVmSpendSettings = {
   monthlyLimitUsd: number;
+  exeDevHourlyUsd: number | null;
   boatHourlyUsd: number | null;
   instaboxHourlyUsd: number | null;
   boatSnapshot: string | null;

@@ -27,6 +27,7 @@ import { setJournalSink } from "../src/journal";
 import {
   createFakeBoat,
   createFakeBootstrap,
+  createFakeExeDev,
   createFakeInstaBox,
   ProvisioningError,
 } from "../src/provisioning";
@@ -108,6 +109,8 @@ const setState = (db: Db, state: string) =>
   seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "PAS-1")));
 
 const cloud = (bootstrap = createFakeBootstrap()) => ({
+  exeDev: createFakeExeDev(),
+  exeDevSize: () => ({ cpu: 4, memoryGb: 16, diskGb: 256, pool: "schnell" }),
   boat: createFakeBoat(),
   instaBox: createFakeInstaBox(),
   readToken: () => "fake-key",
@@ -115,10 +118,11 @@ const cloud = (bootstrap = createFakeBootstrap()) => ({
   clock: { now: Date.now, sleep: async () => undefined },
 });
 
-test("production startup builds the VM-host, boat and InstaBox drivers", async () => {
+test("production startup builds the VM-host and all cloud drivers", async () => {
   const db = await world();
   expect(Object.keys(createIssueVmDrivers(db, undefined, cloud()))).toEqual([
     "host",
+    "exe-dev",
     "boat",
     "instabox",
   ]);
