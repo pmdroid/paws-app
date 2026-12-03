@@ -144,19 +144,41 @@ export class RunnerTeardownPending extends Error {
 
 const UNSEALABLE_JOURNAL_EVERY_MS = 60 * 60_000;
 
+type RepositoryPackages = { packages: string[]; error?: string };
+type ReadRepositoryVm = (repository: string) => Promise<RepositoryPackages>;
+
+const REPOSITORY_VM_TTL_MS = 10 * 60_000;
+const REPOSITORY_VM_FAILED_TTL_MS = 60_000;
+
 export function createRunnerWork(options: {
   store: Db;
   keyId: string;
   privateKey: KeyObject;
   eventKey: Buffer;
   secretsDir?: string;
-  readRepositoryVm?: (repository: string) => Promise<{ packages: string[]; error?: string }>;
+  readRepositoryVm?: ReadRepositoryVm;
   now?: () => number;
 }) {
   const { store } = options;
   const { eventKey } = options;
   const now = options.now ?? Date.now;
   const unsealableJournaledAt = new Map<string, number>();
+  const repositoryVms = new Map<string, { until: number; vm: Promise<RepositoryPackages> }>();
+  function repositoryVm(read: ReadRepositoryVm, repository: string): Promise<RepositoryPackages> {
+    const cached = repositoryVms.get(repository);
+    if (cached && now() < cached.until) return cached.vm;
+    const vm = read(repository).catch((error: unknown) => {
+      journalCaught(error, "control.heartbeat.readRepositoryVm", null);
+      return { packages: [], error: "unreadable" };
+    });
+    const entry = { until: now() + REPOSITORY_VM_TTL_MS, vm };
+    repositoryVms.set(repository, entry);
+    void vm.then((read) => {
+      if (read.error && repositoryVms.get(repository) === entry)
+        entry.until = Math.min(entry.until, now() + REPOSITORY_VM_FAILED_TTL_MS);
+    });
+    return vm;
+  }
   /** Registered skills a runner should have installed. Removed ones are left out, so runners delete them. */
   function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
     return (yield* listSkillsSteps(q))
@@ -939,7 +961,7 @@ export function createRunnerWork(options: {
       const repositoryPackages = await Promise.all(
         recentRepositories.map(async (repository) => {
           try {
-            const vm = await Promise.race([readVm(repository), deadline!]);
+            const vm = await Promise.race([repositoryVm(readVm, repository), deadline!]);
             return vm && !vm.error ? vm.packages : [];
           } catch (error) {
             journalCaught(error, "control.heartbeat.readRepositoryVm", null);
