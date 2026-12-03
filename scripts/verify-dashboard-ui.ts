@@ -18,6 +18,7 @@ import {
 } from "../src/db";
 
 const args = process.argv.slice(2);
+const repositoryRulesOnly = args.includes("--repository-rules");
 const repositoriesOnly = args.includes("--repository-vm");
 const screenshotsOnly = args.includes("--screenshots");
 const agentUpdatesOnly = args.includes("--agent-updates");
@@ -483,8 +484,73 @@ async function verifyAgentUpdates() {
   console.log(`Agent update settings verified at 1440px and 390px. Screenshots: ${out}`);
 }
 
+async function verifyRepositoryRules() {
+  await replaceWorkspaceRepositories(f.db, {
+    workspaceId: "workspace",
+    actorId: "admin",
+    repositories: [
+      { repository: "acme/app", teamId: "team" },
+      { repository: "acme/docs", teamId: "team" },
+    ],
+    now: Date.now(),
+  });
+  for (const width of [1440, 390]) {
+    const page = await open(width, f.adminCookie);
+    await page.route("**/api/settings/github-access", (route) =>
+      route.fulfill({ json: { agentRead: true, mirrors: false } }),
+    );
+    await page.route("**/api/settings/repository-descriptions", (route) =>
+      route.fulfill({
+        json: {
+          repositories: ["acme/app", "acme/docs"].map((repository) => ({
+            repository,
+            text: null,
+            source: null,
+          })),
+        },
+      }),
+    );
+    await page.route("**/api/settings/repository-vm", (route) =>
+      route.fulfill({ json: { repositories: [], sizes: [] } }),
+    );
+    let mode = "shadow";
+    await page.route("**/api/settings/repository-rules", async (route) => {
+      if (route.request().method() === "PUT") {
+        expect(route.request().postDataJSON()).toEqual({ repository: "acme/app", mode: "enforce" });
+        mode = "enforce";
+      }
+      await route.fulfill({
+        json: {
+          repositories: [
+            { repository: "acme/app", mode, hasRules: true },
+            { repository: "acme/docs", mode: "shadow", hasRules: false },
+          ],
+        },
+      });
+    });
+    await page.goto(`${f.origin}${f.fill("/dashboard/workspace/repositories")}`);
+    await expect(page.locator('#repositories-settings [role="alert"]')).toHaveCount(0);
+    const app = page.locator(".repository-description").filter({ hasText: "acme/app" });
+    await app.getByRole("button", { name: "Rules", exact: true }).click();
+    await expect(app.getByRole("radio", { name: "Monitor" })).toBeChecked();
+    await app.getByRole("radio", { name: "Fail" }).check();
+    await app.getByRole("button", { name: "Save rule settings" }).click();
+    await expect(app.getByRole("status")).toHaveText("Rule settings saved.");
+    await expect(app.getByRole("radio", { name: "Fail" })).toBeChecked();
+    await page.screenshot({ path: join(out, `repository-rules-${width}.png`) });
+    const docs = page.locator(".repository-description").filter({ hasText: "acme/docs" });
+    await docs.getByRole("button", { name: "Rules", exact: true }).click();
+    await expect(docs.getByText("No rules on main yet.")).toBeVisible();
+    await expect(docs.getByRole("radio", { name: "Fail" })).toBeDisabled();
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
+  console.log(`Repository Rules verified at 1440px and 390px. Screenshots in ${out}`);
+}
+
 try {
   if (agentUpdatesOnly) await verifyAgentUpdates();
+  else if (repositoryRulesOnly) await verifyRepositoryRules();
   else if (repositoriesOnly) await verifyRepositoryVm();
   else {
     await prepareDashboard();

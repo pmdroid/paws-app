@@ -21,6 +21,13 @@ type Description = {
   source: "paws" | "admin" | "github" | null;
 };
 const SOURCES = { paws: "Written by Paws", admin: "Written by an admin", github: "From GitHub" };
+type RuleMode = "shadow" | "enforce";
+type RuleSettings = { repository: string; mode: RuleMode; hasRules: boolean };
+const RULES_PATH = "/api/settings/repository-rules";
+const RULE_MODES = [
+  ["shadow", "Monitor", "Findings are shown but don't stop the work."],
+  ["enforce", "Fail", "A finding sends the work back to the agent."],
+] as const;
 const DESCRIPTIONS_PATH = "/api/settings/repository-descriptions";
 const counter = (text: string) => (text.length >= 250 ? `${text.length}/300` : "");
 
@@ -62,6 +69,13 @@ export function mountRepositorySettings(engine: string | null): void {
   const vmDrafts = new Map<string, VmDraft>();
   const savingVm = new Set<string>();
   const vmFeedback = new Map<string, { error: boolean; text: string }>();
+  let openRules: string | undefined;
+  let ruleSettings: RuleSettings[] | undefined;
+  let rulesLoading = false;
+  let savingRules = false;
+  let rulesError = "";
+  let rulesMessage = "";
+  const ruleDrafts = new Map<string, RuleMode>();
   const drafts = new Map<string, string>();
   const rowErrors = new Map<string, string>();
   const editing = new Set<string>();
@@ -81,6 +95,35 @@ export function mountRepositorySettings(engine: string | null): void {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
     return data;
+  };
+  const rulesMarkup = (repository: string, index: number) => {
+    if (!settingsAreEditable()) return "";
+    const open = openRules === repository;
+    const id = `repository-rules-${index}`;
+    const tab = `<button id="${id}-tab" class="ds-tab justify-self-start" type="button" aria-pressed="${open}" data-rules-tab="${index}" aria-expanded="${open}" aria-controls="${id}">Rules</button>`;
+    const entry = ruleSettings?.find((row) => row.repository === repository);
+    const mode = ruleDrafts.get(repository) ?? entry?.mode;
+    const disabled = entry?.hasRules && !savingRules ? "" : "disabled";
+    const controls = rulesLoading
+      ? '<p role="status">Loading rule settings…</p>'
+      : entry
+        ? `<form class="col" data-repository-rules="${index}">
+            <fieldset class="col" ${disabled}>
+              <legend>Rulecheck mode</legend>
+              ${RULE_MODES.map(
+                ([value, name, hint]) => `<label class="ds-choice">
+                <input id="${id}-${value}" type="radio" name="mode" value="${value}" aria-label="${name}" aria-describedby="${id}-${value}-hint" ${mode === value ? "checked" : ""} ${disabled}>
+                <span class="ds-choice-mark ds-choice-radio" aria-hidden="true"></span>
+                <span>${name}<span class="sub block text-xs font-normal text-muted-foreground" id="${id}-${value}-hint">${hint}</span></span>
+              </label>`,
+              ).join("")}
+            </fieldset>
+            ${entry.hasRules ? `<button class="btn primary" type="submit" ${savingRules ? "disabled" : ""}>${savingRules ? "Saving…" : "Save rule settings"}</button>` : '<p class="sub">No rules on main yet.</p>'}
+          </form>`
+        : ruleSettings
+          ? '<p class="sub">Rule settings are unavailable for this repository.</p>'
+          : "";
+    return `${tab}<div id="${id}" class="col" ${open ? "" : "hidden"}>${open ? `${controls}${rulesError ? `<p class="err" role="alert">${esc(rulesError)}</p>` : rulesMessage ? `<p class="settings-message" role="status">${rulesMessage}</p>` : ""}` : ""}</div>`;
   };
   const describe = (entry: Description, i: number) => {
     const editable = settingsAreEditable();
@@ -102,14 +145,15 @@ export function mountRepositorySettings(engine: string | null): void {
             savingVm.has(entry.repository),
             vmFeedback.get(entry.repository),
           );
+    const rules = rulesMarkup(entry.repository, i);
     const disabled = describing ? "disabled" : "";
     if (!editable || !descriptions)
-      return `<li class="repository-description">${name}${current}${label}${vm}</li>`;
+      return `<li class="repository-description">${name}${current}${label}${vm}${rules}</li>`;
     if (!editing.has(entry.repository))
-      return `<li class="repository-description">${name}<button class="btn" type="button" data-description-edit="${i}" ${disabled}>${entry.text ? "Edit" : "Add description"}</button>${current}${label}${vm}</li>`;
+      return `<li class="repository-description">${name}<button class="btn" type="button" data-description-edit="${i}" ${disabled}>${entry.text ? "Edit" : "Add description"}</button>${current}${label}${vm}${rules}</li>`;
     const text = drafts.get(entry.repository) ?? entry.text ?? "";
     const failure = rowErrors.get(entry.repository);
-    return `<li class="repository-description">${name}<form class="settings-project" data-description="${i}">${label}<div class="settings-field"><label for="description-${i}">Description</label><input id="description-${i}" name="description" data-description-input="${i}" value="${esc(text)}" maxlength="300" ${failure ? `aria-invalid="true" aria-describedby="description-${i}-error"` : ""} ${disabled}><small class="sub" data-description-counter="${i}">${counter(text)}</small>${failure ? `<p class="err" role="alert" id="description-${i}-error">${esc(failure)}</p>` : ""}</div><div class="row"><button class="btn primary" type="submit" ${disabled}>Save description</button><button class="btn" type="button" data-description-cancel="${i}" ${disabled}>Cancel</button>${entry.source && entry.source !== "paws" ? `<button class="btn" type="button" data-description-clear="${i}" ${disabled}>Let Paws write it</button>` : ""}</div></form>${vm}</li>`;
+    return `<li class="repository-description">${name}<form class="settings-project" data-description="${i}">${label}<div class="settings-field"><label for="description-${i}">Description</label><input id="description-${i}" name="description" data-description-input="${i}" value="${esc(text)}" maxlength="300" ${failure ? `aria-invalid="true" aria-describedby="description-${i}-error"` : ""} ${disabled}><small class="sub" data-description-counter="${i}">${counter(text)}</small>${failure ? `<p class="err" role="alert" id="description-${i}-error">${esc(failure)}</p>` : ""}</div><div class="row"><button class="btn primary" type="submit" ${disabled}>Save description</button><button class="btn" type="button" data-description-cancel="${i}" ${disabled}>Cancel</button>${entry.source && entry.source !== "paws" ? `<button class="btn" type="button" data-description-clear="${i}" ${disabled}>Let Paws write it</button>` : ""}</div></form>${vm}${rules}</li>`;
   };
   const paint = () => {
     const editable = settingsAreEditable();
@@ -148,6 +192,55 @@ export function mountRepositorySettings(engine: string | null): void {
       `${github}<section class="settings-section"><div class="settings-label"><h2>${editable ? "Repository descriptions" : "VM settings"}</h2>${editable ? '<p class="sub">Agents see this when they choose which repository to read.</p>' : ""}</div><div class="col">${vmError ? `<p class="err" role="alert">${esc(vmError)}</p>` : !vmSettings ? '<p role="status">Loading VM settings…</p>' : ""}${descriptionsError ? `<p class="err" role="alert">${esc(descriptionsError)}</p>` : ""}${list}</div></section>`,
     );
   };
+  const repositoryAt = (index: number) =>
+    descriptions?.[index]?.repository ?? vmSettings?.repositories[index]?.repository;
+  const toggleRules = async (index: number) => {
+    const repository = repositoryAt(index);
+    if (!repository || !settingsAreEditable() || savingRules) return;
+    openRules = openRules === repository ? undefined : repository;
+    rulesError = rulesMessage = "";
+    if (!openRules || ruleSettings || rulesLoading) {
+      paint();
+      return;
+    }
+    rulesLoading = true;
+    paint();
+    try {
+      ruleSettings = (await request<{ repositories: RuleSettings[] }>(RULES_PATH)).repositories;
+    } catch (e) {
+      rulesError = e instanceof Error ? e.message : "Could not load rule settings.";
+    }
+    rulesLoading = false;
+    paint();
+  };
+  const saveRules = async (form: HTMLFormElement) => {
+    const repository = repositoryAt(Number(form.dataset.repositoryRules));
+    const entry = ruleSettings?.find((row) => row.repository === repository);
+    const mode = new FormData(form).get("mode");
+    if (
+      !repository ||
+      repository !== openRules ||
+      !entry?.hasRules ||
+      savingRules ||
+      (mode !== "shadow" && mode !== "enforce")
+    )
+      return;
+    savingRules = true;
+    rulesError = rulesMessage = "";
+    ruleDrafts.set(repository, mode);
+    paint();
+    try {
+      ruleSettings = (
+        await request<{ repositories: RuleSettings[] }>(RULES_PATH, { repository, mode })
+      ).repositories;
+      ruleDrafts.delete(repository);
+      rulesMessage = "Rule settings saved.";
+    } catch (e) {
+      rulesError = e instanceof Error ? e.message : "Could not save rule settings.";
+    }
+    savingRules = false;
+    paint();
+  };
   const draft = () => {
     const form = root.querySelector("form")!;
     const data = new FormData(form);
@@ -162,6 +255,12 @@ export function mountRepositorySettings(engine: string | null): void {
   listen("change", (event) => {
     const form = (event.target as HTMLInputElement).form;
     if (!form) return;
+    if (form.dataset.repositoryRules !== undefined) {
+      const repository = repositoryAt(Number(form.dataset.repositoryRules));
+      const mode = (event.target as HTMLInputElement).value;
+      if (repository && (mode === "shadow" || mode === "enforce")) ruleDrafts.set(repository, mode);
+      return;
+    }
     if (form === root.querySelector("form") && loaded && !busy) draft();
     const entry = vmSettings?.repositories[Number(form.dataset.repositoryVm)];
     if (entry) vmDrafts.set(entry.repository, vmForm(form));
@@ -255,6 +354,11 @@ export function mountRepositorySettings(engine: string | null): void {
       ?.focus();
   };
   listen("click", (event) => {
+    const rulesTab = (event.target as Element).closest<HTMLElement>("[data-rules-tab]");
+    if (rulesTab) {
+      void toggleRules(Number(rulesTab.dataset.rulesTab));
+      return;
+    }
     const target = (event.target as Element).closest<HTMLElement>(
       "[data-description-clear], [data-description-edit], [data-description-cancel]",
     );
@@ -266,6 +370,11 @@ export function mountRepositorySettings(engine: string | null): void {
   listen("submit", (event) => {
     event.preventDefault();
     if (!settingsAreEditable()) return;
+    const rules = (event.target as Element).closest<HTMLFormElement>("[data-repository-rules]");
+    if (rules) {
+      void saveRules(rules);
+      return;
+    }
     const vm = (event.target as Element).closest<HTMLFormElement>("[data-repository-vm]");
     if (vm) {
       void saveVm(vm);
