@@ -1,4 +1,11 @@
-import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gte, lte, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  costConditions,
+  costGrouping,
+  costSum,
+  noCostDimension,
+  type CostQuery,
+} from "./cost-query";
 import type { Q } from "./db";
 import type { infraCost } from "./schema-pg";
 
@@ -173,4 +180,51 @@ export function* replaceInfraCostsSteps(
   for (let offset = 0; offset < rows.length; offset += 1000) {
     yield* q.exec(q.orm.insert(infraCost).values(rows.slice(offset, offset + 1000)));
   }
+}
+
+export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
+  const { infraCost: cost, runner, issueVm: vm } = q.t;
+  const unused = sql`(${cost.kind} = 'runner' and ${cost.itemId} is null)`;
+  const runnerId = sql`coalesce(${runner.id}, ${vm.runnerId}, ${vm.hostRunnerId})`;
+  const unusedKey = (key: typeof runnerId | typeof cost.itemId) =>
+    sql`case when ${unused} then 'unused runner time' else ${key} end`;
+  const dimensions = {
+    day: sql`${cost.day}::text`,
+    member: cost.ownerUserId,
+    project: cost.linearProjectId,
+    repository: cost.repository,
+    account: noCostDimension,
+    agent: noCostDimension,
+    model: noCostDimension,
+    runner: runnerId,
+    item: cost.itemId,
+    kind: sql`case when ${unused} then 'unused runner time'
+      when ${cost.kind} = 'runner' then 'runner' else 'vm' end`,
+  };
+  const key =
+    query.group === "runner" || query.group === "item"
+      ? unusedKey(dimensions[query.group])
+      : dimensions[query.group];
+  const grouping = costGrouping(key, cost.kind);
+  return yield* q.all(
+    q.orm
+      .select({
+        ...grouping.selection,
+        kind: cost.kind,
+        micros: costSum(cost.amountMicros),
+        seconds: costSum(cost.seconds),
+      })
+      .from(cost)
+      .leftJoin(runner, and(sql`${cost.kind} = 'runner'`, eq(runner.id, cost.sourceId)))
+      .leftJoin(vm, and(sql`${cost.kind} = 'issue_vm'`, eq(vm.id, cost.sourceId)))
+      .where(
+        and(
+          or(eq(runner.workspaceId, query.workspaceId), eq(vm.workspaceId, query.workspaceId)),
+          gte(cost.day, query.from),
+          lte(cost.day, query.to),
+          ...costConditions(query, dimensions),
+        ),
+      )
+      .groupBy(grouping.sets),
+  );
 }

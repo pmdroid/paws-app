@@ -53,7 +53,11 @@ export async function handleAgentUpdateSettingsRequest(
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
     return json({ error: "Only workspace admins can access agent update settings." }, 403);
   if (request.method === "GET")
-    return json({ ...(await readAgentUpdateSettings(options.store)), agentNames });
+    return json({
+      ...(await readAgentUpdateSettings(options.store)),
+      agentNames,
+      lastDaily: await readSetting(options.store, "agent-updates.last-daily"),
+    });
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);

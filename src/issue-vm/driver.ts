@@ -1,7 +1,9 @@
 import { issueVmByIdSteps, setIssueVmRunnerSteps, type Db } from "../db";
+import { journalCaught } from "../journal";
 import {
   isProvisioningError,
   type EnrolledRunner,
+  type ExeDevBootstrap,
   type ExeDevVmSize,
   type ProviderVm,
 } from "../provisioning";
@@ -34,6 +36,18 @@ export type IssueVmDriverOptions = {
 
 export const issueVmName = (id: string, provider?: string) =>
   `paws-${provider === "exe-dev" ? "iv-" : ""}${id.toLowerCase()}`;
+
+export async function installFailureMessage(
+  bootstrap: ExeDevBootstrap,
+  vm: string,
+  token: string,
+): Promise<string> {
+  const tail = await bootstrap.installFailure(vm, token).catch((error: unknown) => {
+    journalCaught(error, "issue-vm.installFailure", null);
+    return null;
+  });
+  return `The runner install on ${vm} failed${tail ? `: ${tail}` : "."}`;
+}
 
 export function createProviderIssueVmDriver(
   provider: "exe-dev" | "boat" | "instabox",

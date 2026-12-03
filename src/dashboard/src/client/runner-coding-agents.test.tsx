@@ -91,8 +91,8 @@ describe("coding agent versions", () => {
     expect(installing).toContain("Installing 2.1.0. Sessions use 2.0.0 until it is in place.");
 
     const waiting = card([pending("waiting", { sessions: 2 })]);
-    expect(waiting).toContain('<span class="tag running">Waiting for 2 sessions to finish</span>');
-    expect(waiting).toContain("Switches to 2.1.0 when they end. They keep 2.0.0.");
+    expect(waiting).toContain('<span class="tag running">Waiting</span>');
+    expect(waiting).toContain("Update to 2.1.0 waiting for 2 sessions to end");
 
     const error =
       "Coding agent claude 2.1.0 was not installed: npm's integrity is not the one Paws sent";

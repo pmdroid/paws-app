@@ -6,6 +6,7 @@ export {
   type RepositoryVmResources,
 } from "./parse";
 export {
+  createRepositoryVmReader,
   readMirrorRepositoryConfig,
   readRepositoryConfig,
   type RepositoryConfigReader,

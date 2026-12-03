@@ -191,6 +191,40 @@ test("when a third-party app is the only CI and nothing is required, its checks 
   expect(failed.outcome).toBe("ci_failed");
 });
 
+test("a failed Actions check that required checks leave out doesn't fail CI", async () => {
+  const result = await readOnce(
+    () => withChecks([actions("build", "SUCCESS"), actions("safe_outputs", "FAILURE")]),
+    { protection: ["build"] },
+  );
+  expect(result).toMatchObject({
+    outcome: "ready",
+    message:
+      "CI passed and all review threads are resolved. safe_outputs failed and isn't required.",
+  });
+  const build = await readOnce(
+    () => withChecks([actions("build", "FAILURE"), actions("safe_outputs", "FAILURE")]),
+    { rulesets: ["build"] },
+  );
+  expect(build.outcome).toBe("ci_failed");
+  expect(build.failedChecks?.map((check) => check.name)).toEqual(["build"]);
+  const waiting = await readOnce(
+    () => withChecks([actions("lint", "SUCCESS"), actions("safe_outputs", "FAILURE")]),
+    { protection: ["build"] },
+  );
+  expect(waiting).toEqual({
+    outcome: "pending",
+    message: "Waiting for checks: build. safe_outputs failed and isn't required.",
+  });
+});
+
+test("with no required checks configured, a failed Actions check still fails CI", async () => {
+  const result = await readOnce(() =>
+    withChecks([actions("build", "SUCCESS"), actions("safe_outputs", "FAILURE")]),
+  );
+  expect(result.outcome).toBe("ci_failed");
+  expect(result.failedChecks?.map((check) => check.name)).toEqual(["safe_outputs"]);
+});
+
 test("a required check that registers after the others went green holds the merge until it reports", async () => {
   const base = [run("build", "SUCCESS"), run("Cloudflare Pages", "SUCCESS")];
   const f = fixture(
@@ -608,7 +642,9 @@ test("failsOnBase reads the latest run of each check on the base head", async ()
 });
 
 test("unreadable required checks block instead of merging", async () => {
-  const f = fixture(() => withChecks([run("build", "SUCCESS")]));
+  const f = fixture(() =>
+    withChecks([actions("build", "SUCCESS"), actions("safe_outputs", "FAILURE")]),
+  );
   const result = await waitForMergeReadiness({
     ...f.input,
     client: {
@@ -872,7 +908,7 @@ test("a failing Actions check carries the tail of its job log; another falls bac
         },
         run("CodeQL", null),
       ]),
-    { protection: ["external"] },
+    { protection: ["external", "check / test"] },
   );
   const client = f.input.client;
   const result = await waitForMergeReadiness({

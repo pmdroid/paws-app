@@ -695,6 +695,7 @@ async function admit(
       Number(a.mergeAt === null) - Number(b.mergeAt === null) ||
       (a.mergePosition ?? Number.MAX_SAFE_INTEGER) - (b.mergePosition ?? Number.MAX_SAFE_INTEGER) ||
       (a.mergeAt ?? 0) - (b.mergeAt ?? 0) ||
+      Number(!a.currentRunId) - Number(!b.currentRunId) ||
       (depth.get(b.id) ?? 0) - (depth.get(a.id) ?? 0) ||
       (a.priority || 5) - (b.priority || 5) ||
       a.createdAt - b.createdAt ||

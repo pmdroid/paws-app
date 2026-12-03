@@ -775,3 +775,70 @@ test("a reviewer call keeps its fallback identity across a restart that renumber
     "implementer:prepare:run-1",
   );
 });
+
+describe("the transcript replayed after a failure stays small", () => {
+  async function bigTranscript(): Promise<string> {
+    const { mkdtemp, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = await mkdtemp(join(tmpdir(), "paws-failover-replay-"));
+    const lines = Array.from({ length: 300 }, (_, index) =>
+      JSON.stringify({
+        event: {
+          type: "session_update",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: `tool-${index}`,
+            status: "completed",
+            _meta: { terminal_output: { data: `out-${index} ${"x".repeat(64 * 1024)}` } },
+          },
+        },
+      }),
+    );
+    const path = join(root, "acp.jsonl");
+    await writeFile(path, `${lines.join("\n")}\n`);
+    return path;
+  }
+
+  test("a failure after a long turn sends a bounded replay that doesn't grow with each retry", async () => {
+    const transcript = await bigTranscript();
+    const runners = fleet(() => "agentbox");
+    runners.outcomes.push(
+      new RetryableRunnerError("agentbox", "The runner stopped.", transcript),
+      new RetryableRunnerError("agentbox", "The runner stopped again.", transcript),
+    );
+    await runWithFailover(input(), runners.attempt, async () => undefined);
+    const [, second, third] = runners.calls.map((call) => call.prompt.length);
+    expect({
+      calls: runners.calls.length,
+      secondBounded: second! < 220_000,
+      thirdBounded: third! < 220_000,
+      notGrowing: third! < second! * 1.05,
+      keepsTask: runners.calls[2]!.prompt.startsWith("Implement the task."),
+    }).toEqual({
+      calls: 3,
+      secondBounded: true,
+      thirdBounded: true,
+      notGrowing: true,
+      keepsTask: true,
+    });
+  });
+
+  test("a usage limit after a long turn sends a bounded replay", async () => {
+    const transcript = await bigTranscript();
+    const runners = fleet(() => "agentbox");
+    runners.outcomes.push(
+      new RetryableRunnerError(
+        "agentbox",
+        "The runner agent exhausted its observed quota.",
+        transcript,
+        false,
+        {
+          resetsAt: RESET,
+        },
+      ),
+    );
+    await runWithFailover(input(), runners.attempt, async () => undefined);
+    expect(runners.calls[1]!.prompt.length).toBeLessThan(220_000);
+  });
+});

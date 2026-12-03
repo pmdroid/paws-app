@@ -13,8 +13,12 @@ import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { createCloseoutSession, workspacePolicyFiles } from "../closeout-spec";
-import { startAskTeamBridge } from "./ask-team";
+import {
+  createCloseoutSession,
+  workspacePolicyFiles,
+  type CloseoutSession,
+} from "../closeout-spec";
+import { finishAnswer, startAskTeamBridge } from "./ask-team";
 import {
   CLOSEOUT_FINISH_UNAVAILABLE,
   CLOSEOUT_STOP_TIMEOUT_SECONDS,
@@ -263,6 +267,58 @@ test("finish with nothing recorded and a slow policy is refused as unavailable i
     await bridge.close();
   }
 }, 20_000);
+
+test("finish allows a third unavailable answer at one head and resets on a report or new head", async () => {
+  const repo = join(temp(), "repo");
+  initRepo(repo);
+  const pending = new Promise<never>(() => {});
+  let recorded: string | undefined;
+  const closeout: CloseoutSession = {
+    recorded: () => (recorded === undefined ? pending : Promise.resolve(recorded)),
+    report: () => pending,
+    lastRecorded: () => pending,
+    run: () => pending,
+    settled: () => Promise.resolve(),
+  };
+  const state = {};
+  const signal = new AbortController().signal;
+  const finish = () =>
+    finishAnswer(closeout, { itemId: "ENG-1", worktreePath: repo }, signal, state);
+  const unavailable = CLOSEOUT_FINISH_UNAVAILABLE;
+  const realTimeout = globalThis.setTimeout;
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+    Object.assign(
+      (...[callback, ms, ...args]: Parameters<typeof setTimeout>) =>
+        realTimeout(callback, ms === 8_000 || ms === 2_000 ? 0 : ms, ...args),
+      realTimeout,
+    ),
+  );
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    expect(await finish()).toBe(unavailable);
+    expect(await finish()).toBe(unavailable);
+    recorded = '{"pending":[],"blocked":"Lint failed."}';
+    for (let attempt = 0; attempt < 4; attempt++) {
+      expect(await finish()).toBe(closeoutFinishLine(recorded));
+    }
+    recorded = undefined;
+    expect(await finish()).toBe(unavailable);
+    expect(await finish()).toBe(unavailable);
+    expect(
+      spawnSync("git", ["commit", "--allow-empty", "-m", "new head"], { cwd: repo }).status,
+    ).toBe(0);
+    expect(await finish()).toBe(unavailable);
+    expect(await finish()).toBe(unavailable);
+    expect(await finish()).toBe("{}");
+    expect(lines.filter((line) => line.includes("letting the turn end"))).toEqual([
+      expect.stringMatching(/item ENG-1 closeout_finish unavailable 3 times at [a-f0-9]+:/),
+    ]);
+  } finally {
+    restore();
+    timer.mockRestore();
+  }
+});
 
 test("the last recorded report answers only for the head it was recorded at", async () => {
   const root = temp();

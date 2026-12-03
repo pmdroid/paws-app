@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { recordRunnerHostStatus } from "../db";
+import { describePglite, seed } from "../../test/pglite-fixtures";
+import { workspaceWithRunners } from "../../test/runner-slot-fixture";
+import { readAlerts } from "./alerts";
 import { normalizeFailure } from "../core";
 import { agentQuotaExhausted, mergeStalled, sharedCheckFailures } from "./alerts";
 import { githubBudgetLow } from "./alerts";
@@ -153,4 +157,32 @@ test("github_budget_low names the top three callers of the last hour", () => {
   expect(githubBudgetLow(budget(0), minute)[0]?.severity).toBe("critical");
   expect(githubBudgetLow(budget(500), minute)).toEqual([]);
   expect(githubBudgetLow(budget(312, minute), minute)).toEqual([]);
+});
+
+describePglite((open) => {
+  test("runner disk alerts follow the latest active runner filesystem report", async () => {
+    const { db } = await open();
+    const { pair } = await workspaceWithRunners(db);
+    const runner = await pair("agentbox", 1, null);
+    const gb = 1024 ** 3;
+    const sizes = { totalBytes: 100 * gb, totalInodes: 100, freeInodes: 90 };
+    const fs = { ...sizes, mount: "/tmp", freeBytes: 24 * gb };
+    const work = { ...fs, mount: "/work", freeBytes: 9 * gb, freeInodes: 24 };
+    const small = { ...fs, mount: "/small", totalBytes: 4 * gb, freeBytes: gb };
+    await recordRunnerHostStatus(db, runner, { filesystems: [fs, work, small] }, 1);
+    const alerts = () =>
+      readAlerts(db, 3).then((rows) => rows.filter(({ id }) => id.startsWith("runner_disk_low:")));
+    expect((await alerts()).map(({ id, severity, since }) => [id, severity, since])).toEqual([
+      ["runner_disk_low:agentbox:/tmp", "warning", 1],
+      ["runner_disk_low:agentbox:/work", "critical", 1],
+      ["runner_disk_low:agentbox:/work:inodes", "warning", 1],
+      ["runner_disk_low:agentbox:/small", "critical", 1],
+    ]);
+    const recovered = { ...fs, freeBytes: 30 * gb };
+    await recordRunnerHostStatus(db, runner, { filesystems: [recovered] }, 2);
+    expect(await alerts()).toEqual([]);
+    await recordRunnerHostStatus(db, runner, { filesystems: [fs] }, 3);
+    await seed(db, (q) => q.orm.update(q.t.runner).set({ status: "revoked", revokedAt: 3 }));
+    expect(await alerts()).toEqual([]);
+  });
 });

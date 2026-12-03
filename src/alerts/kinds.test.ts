@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Db } from "../db";
-import { ALERT_KINDS, alertKind, createDeployLagCheck, readAlerts } from "./index";
+import { ALERT_KINDS, alertKind, createDeployLagCheck, readAlerts, type Alert } from "./index";
 
-test("the alert catalog covers every kind raised by readAlerts", async () => {
+test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (count) => {
   const minute = 60_000;
   const now = Date.UTC(2026, 11, 2);
   const recent = now - minute;
@@ -23,6 +23,10 @@ test("the alert catalog covers every kind raised by readAlerts", async () => {
     text: "same error",
   }));
   const front = { since, identifier: "C" };
+  const oversize = [
+    { repository: "paws/app", vcpus: 64, memoryGb: 128, diskGb: 256, largest: "size-32", since },
+    { repository: "paws/tool", vcpus: 96, memoryGb: 192, diskGb: null, largest: "size-32", since },
+  ].slice(0, count);
   const facts = [
     [{ minute: recent, labels: { route: "/v1/heartbeat", status_class: "4xx" }, count: 30 }],
     [
@@ -46,7 +50,23 @@ test("the alert catalog covers every kind raised by readAlerts", async () => {
     },
     { waiting: [{ ...front, hold: null }], lastMergeAt: null, mainFailedChecks: null },
     [{ behind: 5, runnerId: "r", runnerName: "runner", pinned: 1, front }],
+    [
+      {
+        name: "runner",
+        reportedAt: recent,
+        filesystems: [
+          {
+            mount: "/tmp",
+            totalBytes: 100 * 1024 ** 3,
+            freeBytes: 24 * 1024 ** 3,
+            totalInodes: 100,
+            freeInodes: 90,
+          },
+        ],
+      },
+    ],
     [{ repository: "paws/app", since }],
+    oversize,
     failures,
     causes,
     [{ agent: "codex", model: "test", message: "failed", since: recent, count: 3 }],
@@ -67,5 +87,29 @@ test("the alert catalog covers every kind raised by readAlerts", async () => {
   const deployLag = createDeployLagCheck(db, source, () => now);
   const alerts = await readAlerts(db, now, deployLag);
   expect(facts).toEqual([]);
-  expect(alerts.map(({ id }) => alertKind(id)).sort()).toEqual(ALERT_KINDS.map(({ id }) => id));
+  expect(alerts.filter(({ id }) => alertKind(id) === "issue_vm_oversize")).toEqual(
+    (
+      [
+        {
+          id: "issue_vm_oversize:paws/app",
+          severity: "critical",
+          title: "paws/app asks for a larger issue VM than any available",
+          detail:
+            "Requested 64 vCPU / 128 GB / 256 GB disk; the largest available is size-32. Its items wait until .agents/paws.yaml asks for less or a larger provider is added.",
+          since,
+        },
+        {
+          id: "issue_vm_oversize:paws/tool",
+          severity: "critical",
+          title: "paws/tool asks for a larger issue VM than any available",
+          detail:
+            "Requested 96 vCPU / 192 GB / 0 GB disk; the largest available is size-32. Its items wait until .agents/paws.yaml asks for less or a larger provider is added.",
+          since,
+        },
+      ] satisfies Alert[]
+    ).slice(0, count),
+  );
+  expect([...new Set(alerts.map(({ id }) => alertKind(id)))].sort()).toEqual(
+    ALERT_KINDS.map(({ id }) => id).filter((id) => count > 0 || id !== "issue_vm_oversize"),
+  );
 });
