@@ -11,6 +11,7 @@ export const ALERT_KINDS = [
   { id: "repeated_failure", label: "An item repeatedly failed with the same error" },
   { id: "reviewer_failure", label: "Reviews are repeatedly failing" },
   { id: "runner_behind", label: "Runner is behind the latest release" },
+  { id: "runner_disk_low", label: "Runner filesystem is low on space or inodes" },
   { id: "runner_http_4xx", label: "Runner route is returning client errors" },
   { id: "runner_pinned_backlog", label: "Queued items are waiting for a pinned runner" },
   { id: "shared_check_failure", label: "The same test failed on multiple items" },

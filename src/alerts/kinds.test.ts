@@ -50,6 +50,21 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     },
     { waiting: [{ ...front, hold: null }], lastMergeAt: null, mainFailedChecks: null },
     [{ behind: 5, runnerId: "r", runnerName: "runner", pinned: 1, front }],
+    [
+      {
+        name: "runner",
+        reportedAt: recent,
+        filesystems: [
+          {
+            mount: "/tmp",
+            totalBytes: 100 * 1024 ** 3,
+            freeBytes: 24 * 1024 ** 3,
+            totalInodes: 100,
+            freeInodes: 90,
+          },
+        ],
+      },
+    ],
     [{ repository: "paws/app", since }],
     oversize,
     failures,
