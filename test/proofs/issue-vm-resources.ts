@@ -1,7 +1,9 @@
+import { createFakeGitReader } from "../../src/closeout-spec/policy";
 import {
   changeRepositoryVmSettingSteps,
   insertIssueVmGrantSteps,
   listItemHolds,
+  type Q,
   listIssueVmOversizeSteps,
   recordRunnerHostStatusSteps,
   saveVmHostSteps,
@@ -11,11 +13,16 @@ import {
   createIssueVmSweep,
   issueVmPlacementSteps,
 } from "../../src/issue-vm";
-import { createFakeRepositoryConfigReader } from "../../src/repository-config";
+import {
+  createFakeRepositoryConfigReader,
+  createRepositoryVmReader,
+  type RepositoryVm,
+} from "../../src/repository-config";
 import { dispatch } from "../../src/scheduler";
 import { handleVmHostRunnerRequest, type VmHostRunnerView } from "../../src/vm-hosts";
 import { workspaceAdmission } from "../fake-workspace";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
+import { waitFor } from "../wait-for";
 import type { Proof } from "./harness";
 
 export default {
@@ -68,21 +75,22 @@ export default {
     );
     const repo = createFakeRepositoryConfigReader({ [REPOSITORY]: "version: 2\n" });
     const driver = createFakeIssueVmDriver();
-    const pass = async () => {
+    const pass = async (read?: () => RepositoryVm | undefined, readOnly?: string) => {
       const { vm: file } = await repo.read(REPOSITORY);
-      return dispatch(db, {
+      const options = {
         now: NOW,
         admission: workspaceAdmission(db),
-        issueVm: (q, itemId) =>
+        issueVm: (q: Q, itemId: string) =>
           issueVmPlacementSteps(q, {
             workspaceId: workspace.id,
             memberUserId: userId,
             itemId,
             providers: ["host"],
             now: NOW,
-            repository: { name: REPOSITORY, read: () => file },
+            repository: { name: REPOSITORY, read: read ?? (() => file) },
           }),
-      });
+      };
+      return readOnly ? db.run((q) => options.issueVm(q, readOnly)) : dispatch(db, options);
     };
     const spec = async (id: string) =>
       (await db.run((q) => q.all(q.orm.select().from(q.t.issueVm)))).find((vm) => vm.itemId === id)
@@ -109,13 +117,24 @@ export default {
         hold?.blockers[0]?.includes("larger than any available issue VM") === true,
       { oversize, hold },
     );
-    repo.files.set(REPOSITORY, "version: 2\n");
-    await pass();
+    const git = createFakeGitReader();
+    const fetch = git.fetchOriginMain;
+    const errors: unknown[] = [];
+    git.fetchOriginMain = () => new Promise<never>(() => {});
+    const reader = createRepositoryVmReader(git, (error) => errors.push(error), 250);
+    const readDefault = () => reader(REPOSITORY);
+    await pass(readDefault, "default");
+    await waitFor(readDefault);
+    git.fetchOriginMain = () => Promise.reject(new Error("fake git failure"));
+    const rejected = await waitFor(() => reader("throwing-mirror"));
+    proof.expect("both read failures log once", errors.length === 2, errors.map(String));
+    proof.expect("a rejected read supplies defaults", Bun.deepEquals(rejected, { packages: [] }));
+    await pass(readDefault);
     const remaining = await db.run((q) => listIssueVmOversizeSteps(q, workspace.id));
     proof.expect("a fitting request clears the record", remaining.length === 0, remaining);
     const defaultSize = await spec("default");
     proof.expect(
-      "an invalid config gives 4 vCPU and 8 GB",
+      "a timed-out config gives 4 vCPU and 8 GB",
       defaultSize?.vcpus === 4 && defaultSize.memoryGb === 8,
       defaultSize,
     );
@@ -124,7 +143,27 @@ export default {
       "version: 1\nvm:\n  resources: {cpus: 3, memory_gb: 14, disk_gb: 45}\n  packages: [binutils]",
     );
     await queue("large");
-    await pass();
+    git.put(".agents/paws.yaml", repo.files.get(REPOSITORY)!);
+    const gate = Promise.withResolvers<void>();
+    git.fetchOriginMain = (mirror) => gate.promise.then(() => fetch(mirror));
+    const readLarge = createRepositoryVmReader(git, (error) => errors.push(error));
+    const read = () => readLarge(REPOSITORY);
+    for (const attempt of [1, 2]) {
+      const result = await pass(read, "large");
+      proof.expect(
+        `read-only placement ${attempt} waits`,
+        Bun.deepEquals(result, {
+          wait: "Reading the repository VM requirements",
+        }),
+      );
+    }
+    setTimeout(() => gate.resolve(), 100);
+    await waitFor(read);
+    proof.expect(
+      "both placements share one git read",
+      git.calls[0] === `fetch ${REPOSITORY}` && git.calls.lastIndexOf(git.calls[0]) === 0,
+    );
+    await pass(read);
     const large = await spec("large");
     proof.expect(
       "the request keeps all its resources and packages",
