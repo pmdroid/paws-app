@@ -1253,7 +1253,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     periodic.push(
       {
         queue: "runner.models.refresh",
-        everyMs: 15_000,
+        everyMs: 60_000,
         atStartup: true,
         run: async () => (await runnerReady)?.models.refresh(),
       },
