@@ -6,7 +6,7 @@ Direction: dense, quiet, keyboard-first control plane (Linear-like). One accent.
 
 * Fonts: Inter (UI), Geist Mono (IDs, SHAs, PR numbers, kbd only). No display fonts.
 * Type scale (only these four): 12 meta/column heads/chips · 13 body/rows/controls · 15 section titles · 20 page/issue title. Weights 400/500/600. Letter-spacing -0.006em body, -0.01 to -0.02em headings.
-* Spacing: 4 / 8 / 12 / 16 / 24 / 32. List row 32px, control 28px, top bar 44px, sidebar 216px, detail rail 280px.
+* Spacing: 4 / 8 / 12 / 16 / 24 / 32. List row 32px, control 28px, top bar 44px, sidebar 216px, detail rail 240px.
 * Grays (light): g0 #fff, g1 #fafafb, g2 #f4f4f6, g3 #ececef, g4 #e1e1e6, g5 #cdcdd5, g6 #9696a2 (icons only), g7 #6b6b77 (tertiary text), g8 #4a4a55 (secondary), g9 #17171c (primary). Dark ramp is in `html.dark`.
 * Accent (single): #5b5bd6, hover #4f4fc4, tint #eeeefb, text on tint #3d3da6. Used for primary buttons, links, selection bar, focus, "in progress" glyphs.
 * Signal colours, glyphs and one blocking callout only: wait #b86e00, ok #2b9a5f, bad #d23f3f. Never fill rows or pills.
@@ -160,8 +160,8 @@ kbd { font: 500 var(--t-meta)/18px var(--font-mono); letter-spacing: 0; color: v
 .g { width: 14px; height: 14px; flex: none; display: block; }
 
 /* detail */
-.detail { display: grid; grid-template-columns: minmax(0, 1fr) 280px; min-height: 100%; }
-.doc { padding: var(--s-5) var(--s-6) var(--s-6); max-width: 880px; width: 100%; }
+.detail { display: grid; grid-template-columns: minmax(0, 1fr) 240px; min-height: 100%; }
+.doc { padding: var(--s-5) var(--s-6) var(--s-6); width: 100%; }
 .rail { border-left: 1px solid var(--g3); padding: var(--s-5) var(--s-4); background: var(--g1); }
 .doc .idrow { display: flex; align-items: center; gap: var(--s-3); color: var(--g7); font-size: var(--t-meta); margin-bottom: var(--s-2); }
 .doc h1 { font-size: var(--t-title); line-height: 28px; font-weight: 600; letter-spacing: -0.02em; }
