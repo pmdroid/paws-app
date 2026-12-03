@@ -17,6 +17,7 @@ export type SchedulerItem = {
   state: WorkItemState;
   version: number;
   createdAt: number;
+  pullOpenedAt: number | null;
   cancelRequested: number;
   currentRunId: string | null;
   liveRun: number;
@@ -203,6 +204,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
         state: i.state,
         version: i.version,
         createdAt: i.createdAt,
+        pullOpenedAt: q.t.itemPullRequest.openedAt,
         cancelRequested: i.cancelRequested,
         currentRunId: i.currentRunId,
         liveRun: num(
@@ -239,6 +241,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
               AND p.to_state='verifying' AND p.from_state<>'verifying' ORDER BY p.id DESC LIMIT 1)='merge_queue'))) END)`),
       })
       .from(i)
+      .leftJoin(q.t.itemPullRequest, eq(q.t.itemPullRequest.itemId, i.id))
       .leftJoin(e, and(eq(e.itemId, i.id), inArray(i.state, ["merge_queue", "verifying"])))
       .leftJoin(s, eq(s.sessionId, i.sessionKey))
       .leftJoin(w, eq(w.linearOrganizationId, s.organizationId))

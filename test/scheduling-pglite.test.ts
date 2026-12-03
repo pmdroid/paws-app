@@ -189,6 +189,7 @@ describePglite((connect) => {
       state: "merge_queue",
       version: 0,
       createdAt: 1,
+      pullOpenedAt: null,
       cancelRequested: 0,
       currentRunId: null,
       liveRun: 0,

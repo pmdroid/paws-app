@@ -1,4 +1,17 @@
-import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
 import { ulid } from "../core";
@@ -23,13 +36,14 @@ export type ItemHold = {
   blockers: string[];
   files?: string[];
   start?: true;
+  overlapBlockerId?: string;
   pinnedRunnerId?: string;
 };
 
 const FINISHED = new Set(["completed", "merged", "cancelled"]);
 export type ItemHoldChange = { itemId: string; held: ItemHold | null };
 
-export function* listItemHoldsSteps(q: Q) {
+export function* listItemHoldsSteps(q: Q, includeBlockerId = false) {
   const { itemHold } = q.t;
   const rows = yield* q.all(
     q.orm
@@ -45,10 +59,13 @@ export function* listItemHoldsSteps(q: Q) {
   );
   return rows.map(({ files, ...row }): ItemHold => {
     const paths = JSON.parse(files) as string[];
+    const blockers = JSON.parse(row.blockers) as string[];
+    const blockerId = row.reason === "overlap" ? blockers.splice(1)[0] : undefined;
     return {
       itemId: row.itemId,
       reason: row.reason as ItemHoldReason,
-      blockers: JSON.parse(row.blockers) as string[],
+      blockers,
+      ...(includeBlockerId && blockerId ? { overlapBlockerId: blockerId } : {}),
       ...(paths.length ? { files: paths } : {}),
     };
   });
@@ -71,6 +88,32 @@ export function* listOverlapHoldAgesSteps(q: Q) {
 
 export async function listOverlapHoldAges(store: Db): Promise<Map<string, number>> {
   return store.run((q) => listOverlapHoldAgesSteps(q));
+}
+
+export function* stuckOverlapHoldersSteps(q: Q, before: number) {
+  const { itemHoldInterval: i, workItem: w, run: r, closeoutProgress: c, workItemEvent: e } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        id: w.id,
+        name: w.linearIdentifier,
+        since: sql<number>`min(greatest(${i.startedAt}, ${r.updatedAt},
+        (select max(${e.at}) from ${e} where ${e.itemId} = ${w.id}),
+        (select max(${c.updatedAt}) from ${c} where ${c.itemId} = ${w.id})))`.mapWith(Number),
+      })
+      .from(i)
+      .innerJoin(w, eq(w.id, sql`${i.blockers}->>1`))
+      .leftJoin(r, eq(r.id, w.currentRunId))
+      .where(
+        and(
+          eq(i.reason, "overlap"),
+          isNull(i.endedAt),
+          lt(i.startedAt, before),
+          notInArray(w.state, [...FINISHED]),
+        ),
+      )
+      .groupBy(w.id),
+  );
 }
 
 function* lockItemHoldsSteps(q: Q): Steps<void> {
@@ -99,7 +142,7 @@ export function* pinnedHoldsSteps(q: Q) {
 export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date.now()) {
   const { itemHold, workItem } = q.t;
   yield* lockItemHoldsSteps(q);
-  const before = new Map((yield* listItemHoldsSteps(q)).map((hold) => [hold.itemId, hold]));
+  const before = new Map((yield* listItemHoldsSteps(q, true)).map((hold) => [hold.itemId, hold]));
   const ages = yield* listOverlapHoldAgesSteps(q);
   const pins = yield* pinnedHoldsSteps(q);
   const kept = new Set(holds.map((hold) => hold.itemId));
@@ -142,7 +185,9 @@ export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date
     const old = before.get(hold.itemId);
     const since = hold.reason === "overlap" ? (ages.get(hold.itemId) ?? now) : null;
     const moved =
-      old?.reason !== hold.reason || JSON.stringify(old.blockers) !== JSON.stringify(hold.blockers);
+      old?.reason !== hold.reason ||
+      old.overlapBlockerId !== hold.overlapBlockerId ||
+      JSON.stringify(old.blockers) !== JSON.stringify(hold.blockers);
     const same = !moved && JSON.stringify(old!.files ?? []) === JSON.stringify(files);
     if (moved) yield* openHoldIntervalSteps(q, hold, now);
     const pin = hold.pinnedRunnerId ?? null;
@@ -151,7 +196,7 @@ export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date
     if (same && !repinned && (since === null || ages.has(hold.itemId))) continue;
     const values = {
       reason: hold.reason,
-      blockers: hold.blockers,
+      blockers: storedBlockers(hold),
       files: files,
       pinnedRunnerId: pin,
       pinnedSince: pin === null ? null : repinned ? now : pinned!.since,
@@ -242,6 +287,10 @@ function* closeHoldIntervalSteps(q: Q, itemId: string, now: number): Steps<void>
   );
 }
 
+function storedBlockers(hold: ItemHold): string[] {
+  return hold.overlapBlockerId ? [...hold.blockers, hold.overlapBlockerId] : hold.blockers;
+}
+
 function* openHoldIntervalSteps(q: Q, hold: ItemHold, now: number): Steps<void> {
   yield* closeHoldIntervalSteps(q, hold.itemId, now);
   yield* q.exec(
@@ -249,7 +298,7 @@ function* openHoldIntervalSteps(q: Q, hold: ItemHold, now: number): Steps<void> 
       id: ulid(),
       itemId: hold.itemId,
       reason: hold.reason,
-      blockers: hold.blockers.slice(0, MAX_BLOCKERS),
+      blockers: storedBlockers(hold).slice(0, MAX_BLOCKERS),
       files: (hold.files ?? []).slice(0, MAX_FILES),
       startedAt: now,
     }),
@@ -294,7 +343,7 @@ export function* holdIntervalsSteps(
     ...row,
     open: row.endedAt === null,
     reason: row.reason as ItemHoldReason,
-    blockers: row.blockers as string[],
+    blockers: (row.blockers as string[]).slice(0, row.reason === "overlap" ? 1 : undefined),
     files: row.files as string[],
     startedAt: Math.max(row.startedAt, window.from),
     endedAt: Math.min(row.endedAt ?? window.to, window.to),
