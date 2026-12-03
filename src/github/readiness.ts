@@ -382,7 +382,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
       if (missing.length > 0)
         return {
           ...ci,
-          message: `CI didn't report: GitHub started no pull_request run of ${missing.join(", ")} for ${input.head.slice(0, 7)} within 10 min. Push again or re-run CI.`,
+          message: `${PULL_RUN_MISSING}: GitHub started no pull_request run of ${missing.join(", ")} for ${input.head.slice(0, 7)} within 10 min. Push again or re-run CI.`,
           pullRunMissing: true,
         };
     }
@@ -502,6 +502,7 @@ function startedLater(
 
 const PULL_EVENTS = new Set(["pull_request", "pull_request_target"]);
 const PULL_RUN_WAIT_MS = 10 * 60_000;
+export const PULL_RUN_MISSING = "CI didn't report";
 
 function fromPush(check: Check, required: Set<string>): check is Check & { workflow: object } {
   return required.has(check.name) && !!check.workflow && !PULL_EVENTS.has(check.workflow.event);

@@ -943,7 +943,10 @@ describe("slow CI question", () => {
     await enqueueJob(db, { queue: JOB_KIND.merge, payload: { itemId: "eng-1" }, now: clock.now() });
     const job = (await claimNextJob(db, { now: clock.now(), queues: [JOB_KIND.merge] }))!;
     expect(await parkMerge(db, job, clock.now(), { reason: "ci", ask: true })).toBe("ask");
-    const input = { checks: "CI didn't report", now: clock.now(), unreported: true };
+    const input = {
+      checks: "CI didn't report: GitHub started no pull_request run",
+      now: clock.now(),
+    };
     expect(await askAboutSlowCi(db, "eng-1", input)).toBe(true);
     expect(await askAboutSlowCi(db, "eng-1", input)).toBe(false);
     const asked = await db.run((q) => q.all(q.orm.select().from(q.t.question)));

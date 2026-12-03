@@ -33,7 +33,7 @@ import {
   mainMovedSteps,
   type QueueConflictSweep,
 } from "../merge";
-import { SquashServerError } from "../github";
+import { PULL_RUN_MISSING, SquashServerError } from "../github";
 import { askSteps } from "./operations";
 import { prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
 import { recordReviewDeliverySteps } from "./pull-reviews";
@@ -402,7 +402,7 @@ export const SLOW_CI_REASON = "ci_slow";
 export async function askAboutSlowCi(
   store: Db,
   itemId: string,
-  input: { checks: string; now: number; unreported?: boolean },
+  input: { checks: string; now: number },
 ): Promise<boolean> {
   // The read and the ask stay in one synchronous pass on SQLite, as before.
   return await store.transaction(function* (q) {
@@ -414,7 +414,7 @@ export async function askAboutSlowCi(
       { itemId, runId: item.currentRunId, sessionId: item.sessionKey, version: item.version },
       "time-limit",
       [
-        input.unreported
+        input.checks.startsWith(PULL_RUN_MISSING)
           ? "GitHub started no pull_request CI run on the accepted head within 10 minutes, so Paws hasn't merged it; merge or stop?"
           : `GitHub CI is still pending ${hours} hours after it started on the accepted head; merge or stop?`,
         input.checks,
