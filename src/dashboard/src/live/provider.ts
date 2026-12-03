@@ -96,6 +96,7 @@ import {
   listCloseoutBypassChecksSteps,
   listCloseoutProgressSteps,
   listCloseoutRoundsSteps,
+  listDashboardOutboxSteps,
   listDeadDeliveriesForItemsSteps,
   listIntakeQueueSteps,
   listItemHoldsSteps,
@@ -427,7 +428,7 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
   const generatedAt = now.toISOString();
   const { visible, facts } = await visibleRecordsWithFacts(store, options);
   const records = await listedRecords(store, visible, facts, now.getTime());
-  const rows = records.length ? await readerOutbox(store, options) : [];
+  const rows = records.length ? await listedOutbox(store, options, records, []) : [];
   const ids = records.map((record) => record.id);
   const pulls = ids.length
     ? await store.run(function* (q) {
@@ -978,6 +979,24 @@ export async function readerOutbox(store: Db, options: LiveStatusOptions): Promi
   return store.run((q) => listOutboxSteps(q));
 }
 
+async function listedOutbox(
+  store: Db,
+  options: LiveStatusOptions,
+  records: readonly WorkItemRecord[],
+  runIds: readonly string[],
+): Promise<OutboxRow[]> {
+  return store.run((q) =>
+    listDashboardOutboxSteps(q, {
+      itemIds: records.map((record) => record.id),
+      runIds,
+      sessionKeys: records.flatMap((record) =>
+        record.sessionKey === null ? [] : [record.sessionKey],
+      ),
+      ...(options.sessionIds === undefined ? {} : { orderingKeys: options.sessionIds }),
+    }),
+  );
+}
+
 export async function outboxForRecords(
   store: Db,
   records: readonly WorkItemRecord[],
@@ -1062,15 +1081,21 @@ async function readIssueScope(
     };
   const ids = records.map((record) => record.id);
   const changed = listChanged ?? (await store.run((q) => listLastWorkItemEventTimesSteps(q, ids)));
+  const listedRuns = await store.run((q) => listRunsForItemsSteps(q, ids));
   const rows = issuesOnly
-    ? await readerOutbox(store, options)
+    ? await listedOutbox(
+        store,
+        options,
+        records,
+        listedRuns.map((run) => run.id),
+      )
     : await outboxForRecords(store, records);
   const jobs = await store.run((q) => listJobsForItemsSteps(q, ids));
   const itemsByIssue = latestByLinearIssue(visible, facts);
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const env = options.env ?? process.env;
   const storedRuns = new Map<string, StoredRun[]>();
-  for (const run of await store.run((q) => listRunsForItemsSteps(q, ids)))
+  for (const run of listedRuns)
     storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
   const pawsHome = issuesOnly ? undefined : (options.pawsHome ?? env.PAWS_HOME);
   const runs = await runsFor(records, storedRuns, rows, generatedAt, store, pawsHome);

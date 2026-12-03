@@ -225,6 +225,43 @@ export function* listOutboxForKeysSteps(q: Q, orderingKeys: readonly string[]) {
   return rows.map((row) => mapOutbox(row));
 }
 
+export type DashboardOutboxScope = {
+  itemIds: readonly string[];
+  runIds: readonly string[];
+  sessionKeys: readonly string[];
+  orderingKeys?: readonly string[];
+};
+
+export function* listDashboardOutboxSteps(q: Q, scope: DashboardOutboxScope) {
+  const { outbox } = q.t;
+  if (scope.orderingKeys?.length === 0) return [];
+  const owners = [...new Set([...scope.itemIds, ...scope.runIds])];
+  const sessions = [...new Set(scope.sessionKeys)];
+  if (owners.length === 0 && sessions.length === 0) return [];
+  const first = sql`split_part(${outbox.idempotencyKey}, ':', 1)`;
+  const second = sql`split_part(${outbox.idempotencyKey}, ':', 2)`;
+  const owner = sql`(CASE WHEN ${first} IN ('cap', 'fail') THEN ${second} ELSE ${first} END)`;
+  const activity = inArray(outbox.op, ["activity", "elicitation"]);
+  const items = [...new Set(scope.itemIds)];
+  const matches = or(
+    owners.length === 0 ? undefined : and(activity, inArray(owner, owners)),
+    sessions.length === 0 ? undefined : and(activity, inArray(outbox.orderingKey, sessions)),
+    items.length === 0 ? undefined : and(inArray(first, items), eq(second, "pr")),
+  );
+  const rows = yield* q.all(
+    q.orm
+      .select()
+      .from(outbox)
+      .where(
+        scope.orderingKeys === undefined
+          ? matches
+          : and(inArray(outbox.orderingKey, [...scope.orderingKeys]), matches),
+      )
+      .orderBy(asc(outbox.id)),
+  );
+  return rows.map((row) => mapOutbox(row));
+}
+
 /**
  * Claim the ready head of each ordering key. A dead or in-flight head blocks
  * only that key. Rows with a null ordering key are independent.
