@@ -130,7 +130,8 @@ export type ExeDevBootstrap = {
   /** Stage the installer, mise, config and token, then run the install as a transient unit. */
   startInstall(vm: string, token: string): Promise<StartInstallResult>;
   /** Read the unit's state and confirm the installed runner, config and mise are the pinned ones. */
-  installStatus(vm: string): Promise<InstallStatus>;
+  installStatus(vm: string, mode?: "status-only"): Promise<InstallStatus>;
+  installFailure(vm: string, token: string): Promise<string | null>;
   /**
    * Stage a fresh enrollment token without touching the install, for a retry after `enroll`
    * failed and removed the previous one. `startInstall` stages the first token itself.
@@ -267,13 +268,13 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
     }
   }
 
-  async function probe(step: BootstrapStep, vm: string): Promise<InstallStatus> {
+  async function probe(step: BootstrapStep, vm: string, report = step === "status") {
     const result = await exec(step, vm, PROBE_COMMAND);
     if (result.exitCode !== 0) throw failure(step, vm, "could not read the install state", result);
     const state = parseProbe(result.stdout);
     const status = classify(state, pinned);
     // Only a status read reports the reason; a new install retries over it.
-    if (step === "status" && status === "failed" && state.Error)
+    if (report && status === "failed" && state.Error)
       throw new BootstrapError(step, `${vm}: the runner install failed: ${logTail(state.Error)}`);
     return status;
   }
@@ -355,9 +356,21 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
       return "started";
     },
 
-    async installStatus(vm) {
+    async installStatus(vm, mode) {
       checkVm("status", vm);
-      return probe("status", vm);
+      return probe("status", vm, mode !== "status-only");
+    },
+
+    async installFailure(vm, token) {
+      checkVm("status", vm);
+      const result = await exec("status", vm, INSTALL_LOG_COMMAND);
+      if (result.exitCode !== 0)
+        throw failure("status", vm, "could not read the install log", result, token);
+      const output = result.stdout.replace(
+        /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
+        "[redacted]",
+      );
+      return logTail(output, token) || null;
     },
 
     async stageToken(vm, token) {
@@ -680,6 +693,8 @@ function stopCommand(name: DetachedStep): string {
 function logTail(output: string, secret?: string): string {
   return (secret ? output.replaceAll(secret, "[redacted]") : output).trim().slice(-300);
 }
+
+const INSTALL_LOG_COMMAND = `sudo journalctl --unit=${BOOTSTRAP_UNIT} --output=cat --lines=30 --no-pager`;
 
 const PROBE_COMMAND = `sudo sh -c ${shellQuote(
   [
