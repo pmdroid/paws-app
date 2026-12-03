@@ -179,3 +179,55 @@ test("an invalid list gets 400, a member 403 and an unknown runner 404", async (
   expect((await call("PUT", "nope", { packages: [] })).status).toBe(404);
   expect(audits).toHaveLength(1);
 });
+
+test("heartbeats read a repository's packages once per 10 minutes", async () => {
+  await db.run(function* (q) {
+    yield* insertWorkItemSteps(q, "PAS-2");
+    yield* q.exec(
+      q.orm.insert(q.t.workItemRepository).values({
+        itemId: "PAS-2",
+        owner: "acme",
+        repo: "api",
+        remoteUrl: "https://github.com/acme/api.git",
+      }),
+    );
+    yield* q.exec(
+      q.orm.insert(q.t.runnerExecutionUsage).values({
+        commandId: "command-PAS-2",
+        runnerId: "box",
+        ownerUserId: "owner",
+        itemId: "PAS-2",
+        role: "implementer",
+        purpose: "work",
+        startedAt: NOW,
+      }),
+    );
+  });
+  let clock = NOW;
+  const reads: string[] = [];
+  const work = createRunnerWork({
+    store: db,
+    keyId: "fixture",
+    privateKey: generateKeyPairSync("ed25519").privateKey,
+    eventKey: Buffer.alloc(32, 7),
+    readRepositoryVm: (repository) => {
+      reads.push(repository);
+      return readVm(repository);
+    },
+    now: () => clock,
+  });
+  const beat = () =>
+    createRunnerWorkHttp(work)(
+      new Request("https://runner.invalid/v1/heartbeat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+      "box",
+    ).then(async (response) => ((await response!.json()) as { packages?: string[] }).packages);
+  for (let beats = 0; beats < 3; beats++) expect(await beat()).toEqual(["libxml2", "ffmpeg"]);
+  expect(reads).toEqual(["acme/api"]);
+  clock += 10 * 60_000;
+  expect(await beat()).toEqual(["libxml2", "ffmpeg"]);
+  expect(reads).toEqual(["acme/api", "acme/api"]);
+});
