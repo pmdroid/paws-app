@@ -23,6 +23,7 @@ export const ALERT_KINDS = [
   { id: "runner_disk_low", label: "Runner filesystem is low on space or inodes" },
   { id: "runner_http_4xx", label: "Runner route is returning client errors" },
   { id: "runner_pinned_backlog", label: "Queued items are waiting for a pinned runner" },
+  { id: "running_no_progress", label: "Running items received no runner events for 20 minutes" },
   { id: "running_over_capacity", label: "Running items exceed runner capacity" },
   { id: "running_without_runner", label: "Running items lack a runner lease or progress" },
   { id: "shared_check_failure", label: "The same test failed on multiple items" },
