@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
@@ -44,8 +44,22 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 
 type Refusal = PlacementRefusalCode | "empty" | null;
 
-async function verified() {
+async function verified(rulecheck = false) {
   const layout = await h.repoLayout("paws-reviewer-park-");
+  if (rulecheck) {
+    const seed = path.join(layout.root, "seed");
+    const rules = path.join(seed, ".rulecheck", "rules");
+    mkdirSync(rules, { recursive: true });
+    writeFileSync(path.join(rules, "rule"), "base rule");
+    const policy = path.join(seed, ".agents", "closeout.yaml");
+    writeFileSync(
+      policy,
+      h.CLOSEOUT_POLICY.replace(/  - id: test\n[\s\S]+?(?=  - id: adversarial-review)/, ""),
+    );
+    await Bun.$`git -C ${seed} add .`.quiet();
+    await Bun.$`git -C ${seed} commit -m "Seed rule and review-only policy"`.quiet();
+    await Bun.$`git -C ${seed} push origin HEAD:main`.quiet();
+  }
   const reviewWith = (model: string) =>
     useMemorySettings(
       layout.pawsRoot,
@@ -58,10 +72,23 @@ async function verified() {
   const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const reviewed: (string | null | undefined)[] = [];
+  const verification: string[] = [];
   const runner = h.cloneRunnerPg(
     repository,
     async (input) => {
-      if (input.role === "reviewer" && !input.prepareOnly) reviewed.push(input.profile?.model);
+      if (input.prepareOnly) return runAgent(input);
+      if (input.role === "reviewer") {
+        reviewed.push(input.profile?.model);
+        verification.push("review");
+      }
+      if (input.runId.startsWith("checks-rulecheck-")) {
+        expect(await input.closeoutPolicy?.()).toEqual({ ok: true, absent: true });
+        verification.push("rulecheck");
+        return {
+          ...(await checksRun(input)),
+          closeoutReport: '{"required":[],"rulecheck":{"outcome":"clean"}}',
+        };
+      }
       const checks = input.role === "implementer" && input.checkpoint === false;
       return checks && !input.prepareOnly ? checksRun(input) : runAgent(input);
     },
@@ -101,6 +128,7 @@ async function verified() {
   const fixture = {
     db,
     reviewed,
+    verification,
     offered,
     state,
     rechecks: async () =>
@@ -200,4 +228,9 @@ test("a newer reverify job for another head does not supersede an older one", as
   await f.enqueueReverify({ reverifyTarget: { head: "0".repeat(40), policy: "other" } });
   expect((await f.tickReverify())?.id).toBe(older);
   expect(await f.rechecks()).toBe(before + 1);
+});
+
+test("Closeout schedules runner Rulecheck before review with no policy commands", async () => {
+  await using f = await verified(true);
+  expect(f.verification).toEqual(["rulecheck", "review"]);
 });

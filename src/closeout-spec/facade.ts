@@ -260,6 +260,14 @@ export function useGitReader(reader: GitReader | null): void {
   gitReader = reader ?? mirrorReader;
 }
 
+export async function hasRulecheckRules(repo: string, commit: string): Promise<boolean> {
+  const path = ".rulecheck/rules";
+  const listed = await filled({ repo, git: gitReader }, () =>
+    gitReader.listBlobs(repo, commit, path),
+  );
+  return !listed.ok || listed.blobs.some((entry) => entry.path.startsWith(path + "/"));
+}
+
 export async function trustedChangedPaths(
   repo: string,
   base: string,

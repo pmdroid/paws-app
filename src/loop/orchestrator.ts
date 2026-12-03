@@ -272,6 +272,7 @@ import {
   trustedRootFilesAt,
   trustedKnownMain,
   trustedChangedPaths,
+  hasRulecheckRules,
   visualReviewRequirements,
   pullRequestDraftKey,
   usesPullRequestDraft,
@@ -5601,10 +5602,11 @@ export class Orchestrator {
     }
     let rulesFirst = !recovery.bypasses.some((bypass) => bypass.head === head);
     let stoppedOnRule: string | undefined;
+    const rulecheckScheduled = mirror && (await hasRulecheckRules(mirror.path, base));
     const runnerChecks = new Map<string, Promise<void>>();
-    const runnerResults = (commit: string, stepId: string | undefined) => {
+    const runnerResults = (commit: string, stepId?: string, rulecheckOnly = false) => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
-      const key = later ? `${commit}:${stepId}` : commit;
+      const key = rulecheckOnly ? `rulecheck:${commit}` : later ? `${commit}:${stepId}` : commit;
       let checks = runnerChecks.get(key);
       if (!checks) {
         checks = this.runRunnerCloseout(item, deps, {
@@ -5613,11 +5615,13 @@ export class Orchestrator {
           head: commit,
           verified: head,
           stepId,
-          sessionPath,
+          sessionPath: rulecheckOnly ? sessionPath + ".rulecheck" : sessionPath,
           policy,
           assertCurrent,
           report: (body) => report(body),
-          rulesFirst,
+          rulesFirst: rulesFirst && !rulecheckOnly,
+          rulecheckScheduled,
+          rulecheckOnly,
           ...(heldCheck === undefined || reverifyJobId === undefined
             ? {}
             : { probeJobId: reverifyJobId }),
@@ -5750,6 +5754,7 @@ export class Orchestrator {
     };
     await this.pullCloseoutEvidence(item, true);
     try {
+      if (rulecheckScheduled) await runnerResults(head, undefined, true);
       const verdict = await gate[decide ? "decide" : "run"](request);
       if (stoppedOnRule === undefined) return verdict;
       const decided = await gate.decide(request);
@@ -5795,6 +5800,8 @@ export class Orchestrator {
       since?: CiSince;
       rulesFirst: boolean;
       probeJobId?: number;
+      rulecheckOnly?: boolean;
+      rulecheckScheduled?: boolean;
     },
   ): Promise<void> {
     const { worktree, head, assertCurrent } = input;
@@ -5824,7 +5831,12 @@ export class Orchestrator {
         );
       const lane = this.testLane(item, input, skipped, deps.signal);
       const draft = await this.savedDraft(item.id);
-      const checksRunId = `checks-${itemPathId(item)}-${short}-${attempt}${probe}`;
+      const prefix = input.rulecheckOnly
+        ? "checks-rulecheck"
+        : input.rulecheckScheduled
+          ? "checks-policy"
+          : "checks";
+      const checksRunId = `${prefix}-${itemPathId(item)}-${short}-${attempt}${probe}`;
       try {
         const options: RunAgentOptions = {
           repository: deps.repository,
@@ -5832,12 +5844,14 @@ export class Orchestrator {
           profile: (await deps.profiles?.())?.implementer,
           itemId: itemPathId(item),
           runId: checksRunId,
-          prompt: [
-            closeoutChecksPrompt(head, input.fromCi, input.carried),
-            ...(input.probeJobId === undefined
-              ? []
-              : [`Run the checks again for scheduled recheck ${input.probeJobId}.`]),
-          ].join("\n"),
+          prompt: input.rulecheckOnly
+            ? "Call get_closeout to collect the built-in Rulecheck result, then finish. Do not edit any files."
+            : [
+                closeoutChecksPrompt(head, input.fromCi, input.carried),
+                ...(input.probeJobId === undefined
+                  ? []
+                  : [`Run the checks again for scheduled recheck ${input.probeJobId}.`]),
+              ].join("\n"),
           worktreePath: this.runnerWorkspace(checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,
@@ -5869,7 +5883,13 @@ export class Orchestrator {
         this.checksActivity.set(item.id, { since: this.now(), commands: new Set<string>() });
         let result: RunAgentResult;
         try {
-          result = await runner!({ ...options, ...trusted });
+          result = await runner!({
+            ...options,
+            ...trusted,
+            ...(input.rulecheckOnly
+              ? { closeoutPolicy: async () => ({ ok: true, absent: true }) }
+              : {}),
+          });
         } finally {
           this.checksActivity.delete(item.id);
           await lane.release();
@@ -5901,6 +5921,7 @@ export class Orchestrator {
           reason = result.errorMessage ?? `the run stopped (${result.stopReason})`;
         else if (!result.closeoutReport) reason = "the runner returned no Closeout report";
         else if (
+          !input.rulecheckOnly &&
           !(input.rulesFirst && brokenRuleOf(result.closeoutReport)) &&
           incompleteReport(result.closeoutReport, skipped)
         ) {

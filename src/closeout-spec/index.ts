@@ -124,6 +124,7 @@ export {
   readMainPolicy,
   useGitReader,
   trustedChangedPaths,
+  hasRulecheckRules,
   trustedOriginMain,
   trustedRootFilesAt,
   upstreamMainFile,

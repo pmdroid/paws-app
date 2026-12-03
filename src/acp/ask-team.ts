@@ -315,7 +315,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     ? createCloseoutSession(worktreePath, {
         policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
         signal: closeoutSignal,
-        builtinRulecheck: checksTurn,
+        builtinRulecheck: checksTurn && !options.context.runId.startsWith("checks-policy-"),
         ...(options.runtimeBinPaths?.length ? { runtimeBinPaths: options.runtimeBinPaths } : {}),
         ...(options.closeoutBasePath !== undefined ? { basePath: options.closeoutBasePath } : {}),
         ...(options.closeoutRulesFirst ? { rulesFirst: true } : {}),
