@@ -6,7 +6,7 @@ import { RunnerPreviewEventSchema } from "./preview";
 import { GITHUB_READ_FAILURES } from "./github-read";
 import { HostToolArgumentsSchema, HostToolNameSchema } from "./host-tools";
 
-export const RunnerPlanStepSchema = z.strictObject({
+export const RunnerPlanStepSchema = z.object({
   content: z
     .string()
     .min(1)
@@ -25,7 +25,7 @@ export const RunnerPlanStepSchema = z.strictObject({
 export const REMEMBER_LIMITS = { operations: 5, content: 400 } as const;
 
 export const RunnerRememberOperationSchema = z
-  .strictObject({
+  .object({
     action: z.enum(["add", "patch", "remove"]),
     kind: z.enum(["fact", "open_question"]),
     content: z.string().min(1).max(REMEMBER_LIMITS.content).optional(),
@@ -105,11 +105,11 @@ const closeoutAttempt = {
 
 const closeoutTestText = z.string().max(1_000);
 
-const closeoutFailedTests = z.strictObject({
+const closeoutFailedTests = z.object({
   total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   shown: z
     .array(
-      z.strictObject({
+      z.object({
         file: closeoutTestText.optional(),
         name: closeoutTestText.optional(),
         message: z.string().max(4_000),
@@ -119,7 +119,7 @@ const closeoutFailedTests = z.strictObject({
     .max(200),
 });
 
-const closeoutTestSelection = z.strictObject({
+const closeoutTestSelection = z.object({
   mode: z.enum(["full", "selected"]),
   reasons: z.array(closeoutTestText).max(200),
   selected: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -130,13 +130,13 @@ const closeoutTestSelection = z.strictObject({
 });
 
 export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
-  z.strictObject({
+  z.object({
     type: z.literal("report"),
     head: closeoutHead,
     maxAttempts: z.number().int().min(0).max(1000).nullable(),
     checks: z
       .array(
-        z.strictObject({
+        z.object({
           id: closeoutText.min(1),
           kind: closeoutText,
           command: z.string().max(4096),
@@ -147,8 +147,8 @@ export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
       .max(64),
     blocked: z.string().max(16384).nullable(),
   }),
-  z.strictObject({ type: z.literal("started"), ...closeoutAttempt }),
-  z.strictObject({
+  z.object({ type: z.literal("started"), ...closeoutAttempt }),
+  z.object({
     type: z.literal("finished"),
     ...closeoutAttempt,
     state: z.enum(["passed", "failed", "exhausted", "cancelled"]),
@@ -179,22 +179,22 @@ export function withoutJournalTime<T>(value: T): T {
 }
 
 export const RunnerEventSchema = z.discriminatedUnion("type", [
-  z.strictObject({
+  z.object({
     type: z.literal("artifact"),
     artifact: RunnerArtifactSchema,
     /** Set by the runner when Paws refused the upload; the bytes were not sent. */
     dropped: z.string().min(1).max(1024).optional(),
   }),
-  z.strictObject({
+  z.object({
     type: z.literal("progress"),
     text: z.string().min(1).max(500),
     /** Set by the runner itself, so Paws posts it even inside the update interval. */
     notice: z.literal(true).optional(),
   }),
-  z.strictObject({ type: z.literal("reply"), text: z.string().min(1).max(4000) }),
-  z.strictObject({ type: z.literal("activity"), update: RunnerActivitySchema }),
+  z.object({ type: z.literal("reply"), text: z.string().min(1).max(4000) }),
+  z.object({ type: z.literal("activity"), update: RunnerActivitySchema }),
   /** Whether the runner continued a moved run's saved session, and why not. */
-  z.strictObject({
+  z.object({
     type: z.literal("session_restore"),
     restored: z.boolean(),
     reason: z.enum(["download", "integrity", "unpack", "load"]).optional(),
@@ -204,15 +204,15 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
    * published and the result follows), found no safe point in time (`timeout`, the session keeps
    * running), or failed after it stopped the agent (the run stays on this runner).
    */
-  z.strictObject({
+  z.object({
     type: z.literal("handover"),
     handedOver: z.boolean(),
     reason: z.enum(["timeout", ...RUNNER_HANDOVER_FAILURES]).optional(),
   }),
   /** The runner stopped the agent at a safe point and is making the WIP commit and snapshot. */
-  z.strictObject({ type: z.literal("handover_interrupted") }),
-  z.strictObject({ type: z.literal("agent_wait_started"), ...agentWaitToolCall }),
-  z.strictObject({
+  z.object({ type: z.literal("handover_interrupted") }),
+  z.object({ type: z.literal("agent_wait_started"), ...agentWaitToolCall }),
+  z.object({
     type: z.literal("agent_wait_ended"),
     ...agentWaitToolCall,
     waitedMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -222,7 +222,7 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
    * asked for (`stop`), or on the runner's own interval (`interval`). A stop with no `sha` found
    * nothing new to save. `dropped` is set by the runner when it could not save or publish the commit.
    */
-  z.strictObject({
+  z.object({
     type: z.literal("checkpoint"),
     reason: z.enum(["stop", "interval"]),
     sha: z
@@ -231,7 +231,7 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
       .optional(),
     dropped: z.string().min(1).max(1024).optional(),
   }),
-  z.strictObject({
+  z.object({
     type: z.literal("hook_failed"),
     hookId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/),
     hookEvent: z.enum(["after_edit", "before_shell", "before_tool", "stop", "session_start"]),
@@ -239,13 +239,13 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
     reason: z.string().min(1).max(1024),
   }),
   /** The turn's read-only GitHub token did not reach the agent; sent once per run and reason. */
-  z.strictObject({ type: z.literal("github_read_failed"), reason: z.enum(GITHUB_READ_FAILURES) }),
-  z.strictObject({ type: z.literal("permission"), permission: RunnerPermissionSchema }),
-  z.strictObject({
+  z.object({ type: z.literal("github_read_failed"), reason: z.enum(GITHUB_READ_FAILURES) }),
+  z.object({ type: z.literal("permission"), permission: RunnerPermissionSchema }),
+  z.object({
     type: z.literal("plan"),
     steps: z.array(RunnerPlanStepSchema).min(1).max(16),
   }),
-  z.strictObject({
+  z.object({
     type: z.literal("question"),
     text: z.string().min(1).max(16384),
     context: z.string().min(1).max(16384).optional(),
@@ -253,7 +253,7 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
       .array(
         z.union([
           z.string().max(256),
-          z.strictObject({
+          z.object({
             label: z.string().min(1).max(256).optional(),
             value: z.string().min(1).max(256),
           }),
@@ -261,21 +261,19 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
       )
       .max(16),
   }),
-  z.strictObject({
+  z.object({
     type: z.literal("pull_request"),
     title: z.string().min(1).max(256),
     body: z.string().min(1).max(12000),
     remaining: z
-      .array(
-        z.strictObject({ title: z.string().min(1).max(120), scope: z.string().min(1).max(4000) }),
-      )
+      .array(z.object({ title: z.string().min(1).max(120), scope: z.string().min(1).max(4000) }))
       .min(1)
       .max(3)
       .optional(),
   }),
-  z.strictObject({ type: z.literal("closeout"), progress: RunnerCloseoutProgressSchema }),
-  z.strictObject({ type: z.literal("candidate"), sha: z.string().regex(/^[a-f0-9]{40}$/) }),
-  z.strictObject({
+  z.object({ type: z.literal("closeout"), progress: RunnerCloseoutProgressSchema }),
+  z.object({ type: z.literal("candidate"), sha: z.string().regex(/^[a-f0-9]{40}$/) }),
+  z.object({
     type: z.literal("closeout_policy"),
     offset: z
       .number()
@@ -288,18 +286,18 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
   }),
-  z.strictObject({ type: z.literal("ci_rerun"), reason: z.string().min(1).max(2000) }),
-  z.strictObject({ type: z.literal("remember"), operations: RunnerRememberOperationsSchema }),
-  z.strictObject({ type: z.literal("recall"), ...recallFields }).refine(...oneRecallTarget),
-  z.strictObject({
+  z.object({ type: z.literal("ci_rerun"), reason: z.string().min(1).max(2000) }),
+  z.object({ type: z.literal("remember"), operations: RunnerRememberOperationsSchema }),
+  z.object({ type: z.literal("recall"), ...recallFields }).refine(...oneRecallTarget),
+  z.object({
     type: z.literal("tool"),
     name: HostToolNameSchema,
     arguments: HostToolArgumentsSchema,
   }),
-  z.strictObject({ type: z.literal("repository"), repository: RunnerRepositoryNameSchema }),
+  z.object({ type: z.literal("repository"), repository: RunnerRepositoryNameSchema }),
   RunnerPreviewEventSchema,
-  z.strictObject({ type: z.literal("completed") }),
-  z.strictObject({ type: z.literal("failed"), message: z.string().max(16384) }),
+  z.object({ type: z.literal("completed") }),
+  z.object({ type: z.literal("failed"), message: z.string().max(16384) }),
 ]);
 
 export type RunnerEvent = z.infer<typeof RunnerEventSchema>;
