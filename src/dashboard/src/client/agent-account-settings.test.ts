@@ -30,7 +30,6 @@ let deviceState: string;
 let polls: number;
 let keyed: boolean;
 let accountLabel: string;
-let mismatch: boolean;
 
 beforeEach(() => {
   window = new Window({ url: `${ENGINE}/settings/agent-accounts` });
@@ -53,7 +52,6 @@ beforeEach(() => {
   polls = 0;
   keyed = false;
   accountLabel = "Work";
-  mismatch = false;
   window.HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
@@ -69,14 +67,13 @@ beforeEach(() => {
       expect(new Headers(init.headers).get("x-paws-csrf")).toBe("token-1");
     }
     if (failure && method !== "GET") return Response.json({ error: failure }, { status });
-    if (pathname === "/api/auth/session")
-      return Response.json({ userId: "U1", role: mismatch ? "admin" : "member" });
+    if (pathname === "/api/auth/session") return Response.json({ userId: "U1", role: "admin" });
     if (pathname === "/api/alerts")
       return Response.json([
         {
           id: "account_subscription_mismatch:A1:R1",
           severity: "warning",
-          title: "Mismatch",
+          title: "Different subscription",
           detail: "",
           since: 0,
         },
@@ -161,7 +158,6 @@ test("an admin adds, reorders, toggles extra usage, signs out and signs in", asy
   ]);
   expect(root.querySelector("[data-account-status]")).toBeNull();
   await click(root, "A1", "open");
-  expect(root.querySelector("[data-account-status]")?.textContent).toContain("by agentbox");
   const form = root.querySelector("[data-account-add]")!;
   (form.querySelector("select") as unknown as HTMLSelectElement).value = "codex";
   (form.querySelector("input") as unknown as HTMLInputElement).value = " Team ";
@@ -238,16 +234,26 @@ test("the add form omits an agent with an account and disappears when all agents
   expect(renderAgentAccountSettings({ ...view, accounts })).not.toContain("data-account-add");
 });
 
-test("a runner mismatch opens Claude's existing setup token form", async () => {
-  mismatch = true;
+test("accounts hide runner sign-in reports and subscription mismatches", async () => {
   const root = await mount();
-  const runner = root.querySelector('[data-account-id="A1"] [aria-label="Runners"]')!;
-  expect(runner.textContent).toContain("agentbox");
-  expect(runner.textContent).not.toContain("otherbox");
-  expect(runner.textContent).toContain("Different subscription: sign in again with the same login");
-  expect(runner.querySelector("button")?.textContent).toBe("Sign in");
-  await click(root, "A1", "replace-token");
-  expect(root.querySelector("details.acct-token")?.hasAttribute("open")).toBe(true);
+  expect(root.querySelector("[data-account-id]")).not.toBeNull();
+  expect(root.querySelector('[data-account-id] [aria-label="Runners"]')).toBeNull();
+  expect(root.textContent).not.toContain("Sign-in not reported");
+  expect(root.textContent).not.toContain("Different subscription");
+});
+
+test("credential refresh status appears in the manager panel and the read-only row", async () => {
+  const root = await mount();
+  expect(root.querySelector("[data-account-status]")).toBeNull();
+  await click(root, "A1", "open");
+  expect(root.querySelector(".acct-panel [data-account-status]")?.textContent).toMatch(
+    /^Refreshed .+ by agentbox$/,
+  );
+  canManage = false;
+  const readOnly = await mount();
+  expect(readOnly.querySelector(".acct-title [data-account-status]")?.textContent).toMatch(
+    /^Refreshed .+ by agentbox$/,
+  );
 });
 
 test("a disabled account says runs skip it and offers Enable", () => {
