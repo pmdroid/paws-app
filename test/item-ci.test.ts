@@ -141,7 +141,14 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       { kind: "candidate", attempt: 1, failedJobs: [{ name: "test (2/6)", tests }] },
     ]);
     expect(logReads).toBe(1);
-    Object.assign(candidate, { run_attempt: 2, status: "in_progress", conclusion: null });
+    const started = "2026-12-04T00:18:00Z";
+    Object.assign(candidate, {
+      run_attempt: 2,
+      status: "in_progress",
+      conclusion: null,
+      run_started_at: started,
+      updated_at: "2026-12-04T00:18:30Z",
+    });
     await deliver("rerun", 17);
     const pull = {
       ...candidate,
@@ -150,13 +157,14 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       head_branch: "paws/eng-1",
       event: "pull_request",
       run_attempt: 1,
+      run_started_at: "2026-12-04T00:19:00Z",
       updated_at: "2026-12-04T00:19:00Z",
     };
     fake.runs.push(pull);
     await deliver("pull", 18, "check_suite");
     expect(await read()).toMatchObject([
       { kind: "pull_request", runId: 8, attempt: 1 },
-      { kind: "candidate", runId: 7, attempt: 2, failedJobs: [] },
+      { kind: "candidate", runId: 7, attempt: 2, updatedAt: started, failedJobs: [] },
     ]);
   } finally {
     await close();

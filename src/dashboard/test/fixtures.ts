@@ -412,6 +412,51 @@ export function fullStatusFixture(): FullStatus {
 }
 
 /** What `GET /api/issues/<id>` carries of `full` for the issue `id`. */
+export function issueCiFixture() {
+  const head = "b7e21aa".padEnd(40, "0");
+  const at = "2026-10-09T20:40:00.000Z";
+  const ciRuns: NonNullable<IssueDetailResponse["ciRuns"]> = [
+    {
+      head,
+      kind: "candidate",
+      runId: 81,
+      attempt: 2,
+      status: "completed",
+      conclusion: "failure",
+      updatedAt: at,
+      completedAt: at,
+      url: "https://github.com/acme/platform/actions/runs/81/attempts/2",
+      failedJobs: [
+        {
+          name: "test (2/6)",
+          tests: [
+            { name: "retries a failed upload", location: "test/export-worker.test.ts:124" },
+            { name: "cleans up a partial upload", location: "test/export-worker.test.ts:219" },
+          ],
+        },
+      ],
+    },
+    {
+      head,
+      kind: "pull_request",
+      runId: 82,
+      attempt: 1,
+      status: "in_progress",
+      conclusion: null,
+      updatedAt: at,
+      completedAt: null,
+      url: "https://github.com/acme/platform/actions/runs/82/attempts/1",
+      failedJobs: [],
+    },
+  ];
+  const verdict = fullStatusFixture().verdicts.find((entry) => entry.itemId === "ENG-101")!;
+  verdict.headSha = head;
+  verdict.checks = [check("test", "command", "pending", "bun test", null)];
+  verdict.decision = "running";
+  verdict.sealed = false;
+  return { ciRuns, verdict };
+}
+
 export function issueResource(full: FullStatus, id: string): IssueDetailResponse {
   const mine = <T extends { itemId: string }>(entries: readonly T[] | undefined): T[] =>
     structuredClone(entries ?? []).filter((entry) => entry.itemId === id);

@@ -1,6 +1,7 @@
 import {
   openedView,
   fullStatusFixture,
+  issueCiFixture,
   issueResource,
   pageData,
   type FullStatus,
@@ -61,6 +62,63 @@ function page(snapshot: FullStatus, id = "ENG-101"): string {
 }
 
 describe("issue page", () => {
+  function ciPage(ciRuns: IssueDetailResponse["ciRuns"], verdict = issueCiFixture().verdict) {
+    const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-101" });
+    return render({
+      ...data,
+      phase: "ready",
+      error: null,
+      engineUrl: null,
+      issue: { ...data.issue!, ciRuns, verdicts: [verdict] },
+    }).content;
+  }
+
+  test("CI shows failed candidate jobs and the first five tests per job", () => {
+    const { ciRuns } = issueCiFixture();
+    ciRuns[0]!.failedJobs[0]!.tests.push(
+      ...[3, 4, 5, 6].map((number) => ({ name: `Failure #${number}`, location: null })),
+    );
+    const html = ciPage(ciRuns);
+    for (const value of [
+      'id="issue-ci-heading">CI',
+      "Failed",
+      "Candidate",
+      "b7e21aa</code>",
+      "Attempt 2",
+      "Completed <time",
+      "/actions/runs/81/attempts/2",
+      "test (2/6)",
+      "retries a failed upload",
+      "test/export-worker.test.ts:124",
+      "Failure #5",
+    ])
+      expect(html).toContain(value);
+    expect(html).not.toContain("Failure #6");
+  });
+
+  test("CI shows running pull requests with their start time and hides when empty", () => {
+    const running = issueCiFixture().ciRuns[1]!;
+    const html = ciPage([running]);
+    expect(html).toContain(">Running</span>");
+    expect(html).toContain("Pull request</span>");
+    expect(html).toContain(`Started <time datetime="${running.updatedAt}"`);
+    for (const runs of [[], undefined]) expect(ciPage(runs)).not.toContain("issue-ci-heading");
+  });
+
+  test("Closeout hints only for a pending test check and a failed run on its head", () => {
+    const { ciRuns, verdict } = issueCiFixture();
+    const hint = "CI already failed on this head, see CI below.";
+    expect(ciPage(ciRuns, verdict)).toContain(hint);
+    expect(ciPage(ciRuns.slice(1), verdict)).not.toContain(hint);
+    expect(ciPage(ciRuns, { ...verdict, headSha: "a".repeat(40) })).not.toContain(hint);
+    expect(
+      ciPage(ciRuns, { ...verdict, checks: [{ ...verdict.checks[0]!, id: "lint" }] }),
+    ).not.toContain(hint);
+    expect(
+      ciPage(ciRuns, { ...verdict, checks: [{ ...verdict.checks[0]!, state: "running" }] }),
+    ).not.toContain(hint);
+  });
+
   test("desktop: state, project, runner and agent, then the timeline and the pull request", () => {
     const html = page(redelegated());
     const rail = html.slice(html.indexOf('<aside class="issue-rail '));

@@ -36,6 +36,7 @@ const runSchema = z.object({
   status: z.string(),
   conclusion: z.string().nullable(),
   updated_at: z.iso.datetime(),
+  run_started_at: z.iso.datetime().nullish(),
   head_repository: z.object({ full_name: z.string() }).nullable(),
 });
 const activeJobReads = new Set<string>();
@@ -119,7 +120,8 @@ export async function recordItemCiDelivery(
     attempt: run.run_attempt,
     status: run.status,
     conclusion: run.conclusion,
-    updatedAt: run.updated_at,
+    updatedAt:
+      run.status === "in_progress" ? (run.run_started_at ?? run.updated_at) : run.updated_at,
     completedAt: run.status === "completed" ? run.updated_at : null,
     url: `https://github.com/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}`,
     failedJobs: null,
