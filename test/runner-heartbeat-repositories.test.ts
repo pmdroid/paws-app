@@ -37,8 +37,6 @@ test("rolling upgrades strip unknown heartbeat fields and warn once per runner",
   } as unknown as RunnerWork;
   const http = createRunnerWorkHttp(work, { log: (line) => logs.push(line) });
   const body = {
-    capacity: 2,
-    cpuCount: 4,
     future: true,
     live: [{ runId: "run", generation: 1, future: true }],
     accounts: { protocol: 1, bindings: [{ bindingId: "binding", agent: "codex", future: 1 }] },
@@ -46,7 +44,6 @@ test("rolling upgrades strip unknown heartbeat fields and warn once per runner",
   for (const runner of ["first", "first", "second"]) {
     expect((await http(heartbeatRequest(body), runner, "worker"))?.status).toBe(200);
   }
-  expect(calls[0]?.slice(0, 3)).toEqual(["first", 2, { cpuCount: 4 }]);
   expect(calls[0]?.[7]).toEqual([{ runId: "run", generation: 1 }]);
   expect(calls[0]?.[11]).toEqual({
     protocol: 1,

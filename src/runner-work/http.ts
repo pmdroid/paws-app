@@ -73,11 +73,7 @@ export function createRunnerWorkHttp(
 ) {
   const warned = new Set<string>();
   const log = options.log ?? console.warn;
-  return async (
-    request: Request,
-    runnerId: string,
-    runnerName = runnerId,
-  ): Promise<Response | null> => {
+  return async (request: Request, runnerId: string, runnerName = runnerId) => {
     const path = new URL(request.url).pathname;
     try {
       if (path === "/v1/commands" && request.method === "GET")
