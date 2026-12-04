@@ -9,6 +9,7 @@ import {
 } from "../live-preview";
 import {
   redactAgentText,
+  RunnerResultSchema,
   redactGitHubTokens,
   redactedJson,
   runnerCommandAccount,
@@ -1271,7 +1272,25 @@ export async function executeRunnerCommand(
       githubRead?.tokens(),
     );
     const cause = describeRunnerFailure(new Error(message), githubRead?.tokens() ?? [], true);
-    const said = redactAgentText(message, [...(githubRead?.tokens() ?? []), ...secrets])
+    const exact = [...(githubRead?.tokens() ?? []), ...secrets];
+    const redacted = redactAgentText(message, exact).trim();
+    if (cause === "Error." && ended === undefined && redacted) {
+      const nameFromError =
+        error instanceof Error
+          ? error.name === "Error"
+            ? error.constructor.name
+            : error.name
+          : "";
+      const errorClass =
+        redactAgentText(nameFromError, exact).replace(/\s+/g, " ").trim() || "Error";
+      const detail = `${errorClass}: ${redacted}`;
+      writeJournal(`runner failure unclassified ${detail.replace(/\s+/g, " ")}`);
+      return `Run failed during ${name}: ${detail}`.slice(
+        0,
+        RunnerResultSchema.shape.errorMessage.unwrap().maxLength ?? undefined,
+      );
+    }
+    const said = redacted
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, /attribution rejected/.test(message) ? 2000 : 500)
@@ -2651,7 +2670,12 @@ export async function executeRunnerCommand(
           git: invokeGit,
         });
       } catch (error) {
-        run.errorMessage = workerFailure("verify", error);
+        run.errorMessage = workerFailure(
+          "verify",
+          error,
+          undefined,
+          agentKeys(agentEnv.HOME ?? home),
+        );
       }
     if (sentReplies.length) result.replies = sentReplies;
     if (startWorkPlan) result.startWork = startWorkPlan;

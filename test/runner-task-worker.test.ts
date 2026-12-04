@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withoutJournalTime, type RunnerCommand } from "../src/runner-protocol";
+import { AgentServiceError, isAgentServiceError, isTransient } from "../src/core";
 import { setJournalSink } from "../src/journal";
 import { openExecutionJournal } from "../src/runner-journal";
 import { executeRunnerCommand } from "../src/runner-worker";
@@ -515,6 +516,48 @@ async function thrownTurn(fail: (outputDirectory: string) => Error) {
   );
   return { root, key, outputDirectory, outcome: await outcome };
 }
+
+test.each([
+  ["x is not a function", "x is not a function"],
+  [
+    "request failed with sk-abcdefghijklmnopqrstuvwxyz and account-key-0123456789",
+    "request failed with [redacted] and [redacted]",
+  ],
+  ["", ""],
+])("a thrown TypeError preserves its redacted message (%s)", async (message, redacted) => {
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const thrown = await thrownTurn(() => new TypeError(message));
+    try {
+      const result = JSON.parse(readFileSync(join(thrown.outputDirectory, "result.json"), "utf8"));
+      expect(result.run.errorMessage).toBe(
+        `Run failed during agent: ${redacted ? `TypeError: ${redacted}` : "Error."}`,
+      );
+      expect(lines.filter((line) => line.startsWith("runner failure unclassified "))).toEqual(
+        redacted ? [`runner failure unclassified TypeError: ${redacted}`] : [],
+      );
+    } finally {
+      rmSync(thrown.root, { recursive: true, force: true });
+    }
+  } finally {
+    restore();
+  }
+});
+
+test("a thrown provider error still qualifies for a retry", async () => {
+  const thrown = await thrownTurn(() => new Error("API Error: 529 overloaded"));
+  try {
+    expect(thrown.outcome).toHaveProperty("result");
+    const result = JSON.parse(readFileSync(join(thrown.outputDirectory, "result.json"), "utf8"));
+    const message = result.run.errorMessage;
+    expect(message).toBe("Run failed during agent: api_error: temporary provider failure.");
+    expect(isAgentServiceError(message)).toBe(true);
+    expect(isTransient(new AgentServiceError(message))).toBe(true);
+  } finally {
+    rmSync(thrown.root, { recursive: true, force: true });
+  }
+});
 
 test("a thrown worker failure keeps provider credentials out of result.json", async () => {
   const thrown = await thrownTurn(
