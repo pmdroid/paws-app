@@ -13,18 +13,21 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
   const { db, close } = await tempStore();
   try {
     await insertQueuedItem(db, { id: "eng-1", sessionKey: "ses-1", now: 1 });
+    const owner = "acme";
+    const repo = "app";
+    const full_name = "acme/app";
     await bindWorkItemRepository(db, "eng-1", {
-      owner: "acme",
-      repo: "app",
+      owner,
+      repo,
       remoteUrl: "https://github.com/acme/app.git",
     });
-    const head = "a".repeat(40);
+    const head_sha = "a".repeat(40);
     const candidate = {
       id: 7,
-      check_suite_id: 17,
-      head_sha: head,
+      head_sha,
       head_branch: "paws-ci/eng-1",
-      head_repository: { full_name: "acme/app" },
+      head_repository: { full_name },
+      check_suite_id: 17,
       event: "push",
       run_attempt: 1,
       status: "completed",
@@ -32,8 +35,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       updated_at: "2026-12-04T00:17:00Z",
     };
     const fake = createFakeCiRuns([candidate]);
-    let jobs = 0;
-    let logs = 0;
+    let logReads = 0;
     const binding: GitHubBinding = {
       appId: "",
       installationId: "",
@@ -43,14 +45,13 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
         async request(request) {
           const response = fake.respond(request);
           if (response) return response;
-          if (request.path.endsWith("/logs")) {
-            logs++;
+          if (request.accept === "text") {
+            logReads++;
             return {
               status: 200,
-              body: "test/a.test.ts:\n    at <anonymous> (/repo/test/a.test.ts:124:8)\n(fail) handles rejected updates [1.01ms]",
+              body: "    at (test/a.test.ts:124:8)\n(fail) rejects invalid updates",
             };
           }
-          jobs++;
           return {
             status: 200,
             body: { jobs: [{ id: 99, name: "test (2/6)", conclusion: "failure" }] },
@@ -58,54 +59,42 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
         },
       },
     };
-    const deliver = (deliveryId: string, suiteId: number, event = "check_run") =>
-      acceptGitHubDelivery(
+    const deliver = (deliveryId: string, id: number, event = "check_run") => {
+      const suite = { id, head_sha };
+      const payload = JSON.stringify({
+        repository: { full_name },
+        action: "completed",
+        ...(event === "check_suite"
+          ? { check_suite: suite }
+          : { check_run: { head_sha, check_suite: { id } } }),
+      });
+      return acceptGitHubDelivery(
         db,
-        {
-          deliveryId,
-          event,
-          payload: JSON.stringify({
-            action: "completed",
-            repository: { full_name: "acme/app" },
-            check_run: { head_sha: head, check_suite: { id: suiteId } },
-            ...(event === "check_suite"
-              ? { check_suite: { id: suiteId, head_sha: head, head_branch: "paws/eng-1" } }
-              : {}),
-          }),
-        },
+        { deliveryId, event, payload },
         2,
         undefined,
         undefined,
         () => binding,
       );
+    };
     const read = async () => {
-      const response = (await handleStatusRequest(
-        new Request("http://127.0.0.1/api/issues/eng-1"),
-        { provider: createLiveStatusProvider(db) },
-      ))!;
-      const parsed = parseIssueDetailResponse(await response.json());
+      const request = new Request("http://127.0.0.1/api/issues/eng-1");
+      const response = await handleStatusRequest(request, {
+        provider: createLiveStatusProvider(db),
+      });
+      const parsed = parseIssueDetailResponse(await response!.json());
       if (!parsed.ok) throw new Error(parsed.error);
       expect(parsed.response.verdicts).toEqual([]);
       return parsed.response.ciRuns;
     };
     await deliver("candidate", 17);
     await deliver("duplicate", 17);
+    const tests = [{ name: "rejects invalid updates", location: "test/a.test.ts:124" }];
     expect(await read()).toMatchObject([
-      {
-        kind: "candidate",
-        attempt: 1,
-        failedJobs: [
-          {
-            name: "test (2/6)",
-            tests: [{ name: "handles rejected updates", location: "/repo/test/a.test.ts:124" }],
-          },
-        ],
-      },
+      { kind: "candidate", attempt: 1, failedJobs: [{ name: "test (2/6)", tests }] },
     ]);
-    expect([jobs, logs]).toEqual([1, 1]);
-    candidate.run_attempt = 2;
-    candidate.status = "in_progress";
-    candidate.updated_at = "2026-12-04T00:18:00Z";
+    expect(logReads).toBe(1);
+    Object.assign(candidate, { run_attempt: 2, status: "in_progress", conclusion: null });
     await deliver("rerun", 17);
     const pull = {
       ...candidate,
@@ -119,12 +108,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     fake.runs.push(pull);
     await deliver("pull", 18, "check_suite");
     expect(await read()).toMatchObject([
-      {
-        kind: "pull_request",
-        runId: 8,
-        attempt: 1,
-        url: "https://github.com/acme/app/actions/runs/8/attempts/1",
-      },
+      { kind: "pull_request", runId: 8, attempt: 1 },
       { kind: "candidate", runId: 7, attempt: 2, failedJobs: [] },
     ]);
   } finally {

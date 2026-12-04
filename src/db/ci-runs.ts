@@ -7,25 +7,25 @@ export type CiRun = typeof itemCiRun.$inferSelect;
 export type CiFailedJob = { name: string; tests: { name: string; location: string | null }[] };
 
 export function* ciRunItemsSteps(q: Q, owner: string, repo: string) {
-  const { workItem, workItemRepository, itemContinuation } = q.t;
+  const { workItem: item, workItemRepository: binding, itemContinuation } = q.t;
   return yield* q.all(
     q.orm
       .select({
-        id: workItem.id,
-        linearIssueId: workItem.linearIssueId,
-        linearIdentifier: workItem.linearIdentifier,
-        taskKey: workItem.taskKey,
+        id: item.id,
+        linearIssueId: item.linearIssueId,
+        linearIdentifier: item.linearIdentifier,
+        taskKey: item.taskKey,
         continuesBranch: itemContinuation.branch,
       })
-      .from(workItem)
-      .innerJoin(workItemRepository, eq(workItem.id, workItemRepository.itemId))
-      .leftJoin(itemContinuation, eq(workItem.id, itemContinuation.itemId))
-      .orderBy(workItem.id)
+      .from(item)
+      .innerJoin(binding, eq(item.id, binding.itemId))
+      .leftJoin(itemContinuation, eq(item.id, itemContinuation.itemId))
+      .orderBy(item.id)
       .where(
         and(
-          sql`lower(${workItemRepository.owner}) = lower(${owner})`,
-          sql`lower(${workItemRepository.repo}) = lower(${repo})`,
-          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES, "failed"]),
+          sql`lower(${binding.owner}) = lower(${owner})`,
+          sql`lower(${binding.repo}) = lower(${repo})`,
+          notInArray(item.state, [...TERMINAL_WORK_ITEM_STATES, "failed"]),
         ),
       ),
   );
@@ -42,37 +42,22 @@ export function* recordCiRunSteps(q: Q, run: Omit<CiRun, "itemId">, itemIds: str
         set: run,
         setWhere: sql`(${t.runId}, ${t.attempt}) < (excluded.run_id, excluded.attempt)
         OR (${t.runId} = excluded.run_id AND ${t.attempt} = excluded.attempt
-          AND ${t.completedAt} IS NULL AND excluded.completed_at IS NOT NULL)
-        OR (${t.runId} = excluded.run_id AND ${t.attempt} = excluded.attempt
-          AND ${t.completedAt} IS NULL AND ${t.updatedAt} < excluded.updated_at)`,
+          AND ${t.completedAt} IS NULL
+          AND (excluded.completed_at IS NOT NULL OR ${t.updatedAt} < excluded.updated_at))`,
       })
       .returning({ itemId: t.itemId }),
   );
 }
 
-export function* finishCiRunSteps(
-  q: Q,
-  run: Pick<CiRun, "head" | "kind" | "runId" | "attempt">,
-  items: { itemId: string }[],
-  failedJobs: CiFailedJob[],
-) {
+export function* finishCiRunSteps(q: Q, run: Omit<CiRun, "itemId">, ids: string[]) {
   const t = q.t.itemCiRun;
+  const sameAttempt = and(eq(t.runId, run.runId), eq(t.attempt, run.attempt));
+  const sameHead = and(eq(t.head, run.head), eq(t.kind, run.kind));
   yield* q.exec(
     q.orm
       .update(t)
-      .set({ failedJobs })
-      .where(
-        and(
-          inArray(
-            t.itemId,
-            items.map(({ itemId }) => itemId),
-          ),
-          eq(t.head, run.head),
-          eq(t.kind, run.kind),
-          eq(t.runId, run.runId),
-          eq(t.attempt, run.attempt),
-        ),
-      ),
+      .set({ failedJobs: run.failedJobs })
+      .where(and(inArray(t.itemId, ids), sameAttempt, sameHead)),
   );
 }
 

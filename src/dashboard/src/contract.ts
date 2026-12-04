@@ -829,18 +829,7 @@ export interface IssueListResponse {
   issues: IssueListItem[];
 }
 
-export interface StatusCiRun {
-  head: string;
-  kind: "candidate" | "pull_request";
-  runId: number;
-  attempt: number;
-  status: string;
-  conclusion: string | null;
-  updatedAt: string;
-  completedAt: string | null;
-  url: string;
-  failedJobs: { name: string; tests: { name: string; location: string | null }[] }[];
-}
+type StatusCiRun = ReturnType<typeof readCiRun>;
 
 export interface IssueDetailResponse {
   source: StatusSource;
@@ -957,7 +946,7 @@ export function parseIssueListResponse(input: unknown): IssueListParseResult {
   );
 }
 
-function readCiRun(input: unknown, path: string): StatusCiRun {
+function readCiRun(input: unknown, path: string) {
   const body = object(input, path);
   return {
     head: string(body, "head", path),
