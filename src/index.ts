@@ -1657,6 +1657,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             store,
             ...coordinator,
             fetchCandidate: fetchRunnerCandidate,
+            failoverContext: () =>
+              loadSettings(paths.home).agentSettings?.failoverContext ?? "note",
             checkpointBot: repositoryAccess?.checkpointBot,
             ...(!githubMirrorsOn(loadSettings(paths.home))
               ? { storedCandidates: githubCommits }

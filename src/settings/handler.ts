@@ -60,6 +60,7 @@ export async function handleAgentSettingsRequest(
     try {
       const config = loadSettings(options.home);
       return json({
+        failoverContext: "note",
         ...readAgentSettings(config),
         merge: { ciFixAttempts: readMergeSettings(config).ciFixAttempts },
         queue: readQueueSettings(config),
@@ -174,12 +175,14 @@ export async function handleAgentSettingsRequest(
       );
     fleetWarnings = check.warnings;
   }
+  let savedContext;
   let saved: number;
   let savedQueue: QueueSettings;
   let waitingRuns = 0;
   try {
     await writeAgentSettings(options.home, settings, merge, queue);
     const config = loadSettings(options.home);
+    savedContext = config.agentSettings?.failoverContext ?? "note";
     saved = readMergeSettings(config).ciFixAttempts;
     savedQueue = queue ?? readQueueSettings(config);
     if (applyToWaiting) waitingRuns = (await options.applyToWaiting?.()) ?? 0;
@@ -214,6 +217,7 @@ export async function handleAgentSettingsRequest(
   }
   return json({
     ...settings,
+    failoverContext: savedContext,
     merge: { ciFixAttempts: saved },
     queue: savedQueue,
     revision: settingsRevision(options.home),

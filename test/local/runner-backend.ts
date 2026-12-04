@@ -2824,8 +2824,8 @@ export async function probeRunnerBackend(
     const secondAttempt = await next(hostIds[1]!);
     if (secondAttempt.type !== "run") throw new Error("Expected second failover work");
     assert.equal(secondAttempt.generation, firstAttempt.generation + 1);
-    assert.match(secondAttempt.prompt, /fresh agent session/);
-    assert.match(secondAttempt.prompt, /Retained work before heartbeat loss/);
+    assert.match(secondAttempt.prompt, /Recovery note/);
+    assert.doesNotMatch(secondAttempt.prompt, /Retained work before heartbeat loss/);
     await assert.rejects(
       results.submit({
         runnerId: hostIds[0]!,
@@ -2884,7 +2884,7 @@ export async function probeRunnerBackend(
       commandId: thirdAttempt.id,
       generation: thirdAttempt.generation,
     });
-    assert.match(thirdAttempt.prompt, /Retained work before heartbeat loss/);
+    assert.doesNotMatch(thirdAttempt.prompt, /Retained work before heartbeat loss/);
     for (let eventSequence = 1; eventSequence <= 130; eventSequence++)
       await work.event({
         runnerId: hostIds[1]!,
@@ -3160,7 +3160,7 @@ export async function probeRunnerBackend(
       assert.equal(independent.runnerId, conflicting.runnerId);
       assert.equal(independent.generation, conflicting.generation + 1);
       assert.equal(await slotsTaken(db, hostIds, now, true), 1);
-      assert.match(independent.prompt, /fresh agent session/);
+      assert.match(independent.prompt, /Recovery note/);
       const independentGrant = await work.issueGrant({
         runnerId: independentHost,
         runId: independent.runId,

@@ -568,14 +568,16 @@ export async function getCloseoutProgress(
   return store.run((q) => getCloseoutProgressSteps(q, itemId, head));
 }
 
-export function* getCloseoutProgressSteps(q: Q, itemId: string, head: string) {
+export function* getCloseoutProgressSteps(q: Q, itemId: string, head?: string) {
   const { closeoutProgress, closeoutStep } = q.t;
   const latest = latestOf(q, itemId, head);
   const run = yield* q.one(
     q.orm
       .select()
       .from(closeoutProgress)
-      .where(latest.where)
+      .where(
+        head === undefined ? and(latest.where, isNotNull(closeoutProgress.decision)) : latest.where,
+      )
       .orderBy(...latest.order)
       .limit(1),
   );

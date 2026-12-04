@@ -1,3 +1,5 @@
+import { tempStore } from "../../test/pglite";
+import { recoveryPrompt } from "./recovery-note";
 import { describe, expect, test } from "bun:test";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import { quotaSignal, RecoveryBudgetExhausted, usageLimitCause } from "../core";
@@ -841,29 +843,46 @@ describe("the transcript replayed after a failure stays small", () => {
     return path;
   }
 
-  test("a failure after a long turn sends a bounded replay that doesn't grow with each retry", async () => {
-    const transcript = await bigTranscript();
-    const runners = fleet(() => "agentbox");
-    runners.outcomes.push(
-      new RetryableRunnerError("agentbox", "The runner stopped.", transcript),
-      new RetryableRunnerError("agentbox", "The runner stopped again.", transcript),
-    );
-    await runWithFailover(input(), runners.attempt, async () => undefined);
-    const [, second, third] = runners.calls.map((call) => call.prompt.length);
-    expect({
-      calls: runners.calls.length,
-      secondBounded: second! < 220_000,
-      thirdBounded: third! < 220_000,
-      notGrowing: third! < second! * 1.05,
-      keepsTask: runners.calls[2]!.prompt.startsWith("Implement the task."),
-    }).toEqual({
-      calls: 3,
-      secondBounded: true,
-      thirdBounded: true,
-      notGrowing: true,
-      keepsTask: true,
-    });
-  });
+  test.each(["note", "recent", "full"] as const)(
+    "bounds recovery context in %s mode",
+    async (context) => {
+      const { db: store, close } = await tempStore();
+      const transcript = await bigTranscript();
+      const runners = fleet(() => "agentbox");
+      const error = new RetryableRunnerError("agentbox", "The runner stopped.", transcript);
+      runners.outcomes.push(error, error);
+      try {
+        await runWithFailover(
+          input(),
+          async (options, excluded, limit, placed, recovery) => {
+            if (recovery)
+              options.prompt = await recoveryPrompt({
+                store,
+                itemId: options.itemId,
+                runId: options.runId,
+                base: "base",
+                wip: "saved",
+                continued: false,
+                context,
+                prompt: options.prompt,
+                recovery,
+              });
+            return runners.attempt(options, excluded, limit, placed);
+          },
+          async () => {},
+        );
+        const [, second, third] = runners.calls.map((call) => call.prompt);
+        expect(second).toContain("Workspace WIP commit: saved");
+        expect(third).toBe(second);
+        expect(second!.length).toBeLessThan(
+          { note: 10_000, recent: 30_000, full: 210_000 }[context],
+        );
+        expect(second!.includes("tool-299")).toBe(context !== "note");
+      } finally {
+        await close();
+      }
+    },
+  );
 
   test("a usage limit after a long turn sends a bounded replay", async () => {
     const transcript = await bigTranscript();

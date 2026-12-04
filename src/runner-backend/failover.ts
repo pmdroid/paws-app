@@ -2,14 +2,8 @@ import { createHash } from "node:crypto";
 import type { FallbackHistory, FallbackOutcome } from "../db";
 import { RecoveryBudgetExhausted, USAGE_LIMIT_RETRY_MS, type RecoveryStop } from "../core";
 import { redactAgentText } from "../runner-protocol";
-import { journal, journalCaught } from "../journal";
-import {
-  DEFAULT_RUN_TIMEOUT_MS,
-  recoverAcpConversation,
-  replayHistory,
-  type RunAgentOptions,
-  type RunAgentResult,
-} from "../acp";
+import { journalCaught } from "../journal";
+import { DEFAULT_RUN_TIMEOUT_MS, type RunAgentOptions, type RunAgentResult } from "../acp";
 
 export class RetryableRunnerError extends Error {
   override readonly name = "RetryableRunnerError";
@@ -54,6 +48,7 @@ export type FailoverAttempt = (
   excluded: readonly string[],
   limit: UsageLimit | undefined,
   placed: (place: string) => void,
+  recovery?: { error: RetryableRunnerError; basePrompt: string },
 ) => Promise<RunAgentResult>;
 
 /** Waits out a usage limit. It returns at the resume time or throws when the run stops. */
@@ -107,6 +102,7 @@ export async function runWithFailover(
   const excluded: string[] = [];
   let prompt = input.prompt;
   let basePrompt = prompt;
+  let recovery: Parameters<FailoverAttempt>[4];
   let deadline = performance.now() + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
   let limit: UsageLimit | undefined;
   let recoveries = 0;
@@ -181,6 +177,7 @@ export async function runWithFailover(
           pendingUsage = undefined;
           place = selected;
         },
+        recovery,
       );
       await ledger?.finish();
       return result;
@@ -316,22 +313,6 @@ export async function runWithFailover(
         deadline += performance.now() - waitingAt;
         approved = answer.answer;
       }
-      const history = error.transcriptPath
-        ? await recoverAcpConversation(error.transcriptPath).catch(
-            (failure: NodeJS.ErrnoException) => {
-              if (failure.code === "ENOENT") {
-                journalCaught(
-                  failure,
-                  "failover.runWithFailover.recoverAcpConversation",
-                  input.itemId,
-                  "optional file may be absent",
-                );
-                return [];
-              }
-              throw failure;
-            },
-          )
-        : [];
       journalCaught(
         error,
         "failover.runWithFailover.floor",
@@ -339,19 +320,11 @@ export async function runWithFailover(
         "retrying runner failure",
       );
       if (approved) basePrompt = `${basePrompt}\n\nContinuation instructions:\n${approved}`;
-      const replay = history.length
-        ? `Observed prior conversation:\n${replayHistory(history)}`
-        : "";
-      if (history.length)
-        journal(
-          `failover replay item=${input.itemId} entries=${history.length} chars=${replay.length}`,
-        );
+      recovery = { error, basePrompt };
       if (usageLimit) {
-        // The run's transcript holds every earlier attempt, so each limit rebuilds from the base.
         prompt = [
           basePrompt,
           "The agent stopped at its usage limit. Continue the same task from where it stopped.",
-          replay,
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -362,7 +335,6 @@ export async function runWithFailover(
         // A handed-over session may be restored on the new runner, so it is not always fresh.
         error.handedOver ? "" : "Continue in a fresh agent session.",
         error.message,
-        replay,
       ]
         .filter(Boolean)
         .join("\n\n");
