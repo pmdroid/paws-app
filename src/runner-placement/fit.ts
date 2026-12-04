@@ -1,9 +1,14 @@
 import { itemWorkPlacementSteps } from "./session";
-import { createRunnerPlacement, PlacementUnavailableError } from "./placement";
+import {
+  previewRunnerPlacementSteps,
+  PlacementUnavailableError,
+  type PlacementPrecomputed,
+} from "./placement";
 import {
   bindingAccountHealthSteps,
   getAgentAccountSteps,
   getRunnerSteps,
+  getWorkItemSteps,
   runnerHostVersionSteps,
   getWorkItemRepositorySteps,
   latestModelCatalogRowSteps,
@@ -46,7 +51,7 @@ export type AccountRefusal = {
   resetsAt?: number | null;
   refusals?: AccountRefusal[];
 };
-type AccountFit = { account: PlacementAccount; low: boolean };
+export type AccountFit = { account: PlacementAccount; low: boolean };
 
 const ACCOUNT_REFUSAL_CODES: Partial<
   Record<NonNullable<AccountRefusal["code"]>, PlacementRefusalCode>
@@ -241,15 +246,21 @@ type ItemRunnerProfile = {
 function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChecks = {}) {
   const scope = yield* itemOwnerScopeSteps(q, input.itemId);
   if (!scope) return null;
+  const item = yield* getWorkItemSteps(q, input.itemId);
+  const catalog = item?.state !== "verifying" && item?.state !== "merge_queue";
   const binding = (yield* getWorkItemRepositorySteps(q, input.itemId)) ?? input.repository;
   const repository = binding ? `${binding.owner}/${binding.repo}` : null;
-  const runners: ItemRunnerVerdict[] = [];
-  for (const runner of yield* eligibleRunnersSteps(q, {
+  const eligible = yield* eligibleRunnersSteps(q, {
     ...scope,
     agent: input.agent,
     purpose: "work",
     now: input.now,
-  })) {
+    includeRevoked: true,
+  });
+  const repositoryRefusals = new Map<string, string | null>();
+  const accountFits = new Map<string, AccountFit | AccountRefusal>();
+  const runners: ItemRunnerVerdict[] = [];
+  for (const runner of eligible) {
     if (!isInRunnerScope(runner.reason)) continue;
     const name = (yield* getRunnerSteps(q, runner.id))?.name ?? runner.id;
     const verdict = (
@@ -275,7 +286,8 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
       );
       continue;
     }
-    const refused = repository && (yield* repositoryRejectionSteps(q, runner.id, repository));
+    const refused = repository ? yield* repositoryRejectionSteps(q, runner.id, repository) : null;
+    if (repository) repositoryRefusals.set(runner.id, refused);
     if (refused) {
       runners.push(
         verdict(
@@ -295,10 +307,13 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         agent: input.agent as RunnerCodingAgent,
         model: input.model,
         purpose: "work",
+        role: "implementer",
+        catalog,
         at: input.now,
       },
       checks,
     );
+    accountFits.set(runner.id, fit);
     if (!("reason" in fit)) {
       runners.push(verdict(null, null));
       continue;
@@ -318,7 +333,8 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         : {}),
     });
   }
-  return { repository, runners };
+  const precomputed: PlacementPrecomputed = { eligible, repositoryRefusals, accountFits, catalog };
+  return { repository, runners, precomputed };
 }
 
 export function* itemRunnerVerdictsSteps(
@@ -329,15 +345,16 @@ export function* itemRunnerVerdictsSteps(
 ): Steps<ItemRunnerVerdicts | null> {
   const found = yield* runnerVerdictsSteps(q, input, checks);
   if (!found) return null;
-  const { repository, runners } = found;
+  const { repository, runners, precomputed } = found;
   let order: string[];
   const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
   const pinned = new Set<string>();
   const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
     // A new instance is safe here: session grace is kept per database, so this does not restart it.
-    order = (yield* createRunnerPlacement({ store, now: () => input.now, ...checks }).previewSteps!(
+    order = (yield* previewRunnerPlacementSteps(
       q,
+      { store, now: () => input.now, ...checks },
       {
         itemId: input.itemId,
         repository: input.repository,
@@ -350,6 +367,7 @@ export function* itemRunnerVerdictsSteps(
           else if (!reasons.has(runnerId)) reasons.set(runnerId, { detail, code });
         },
       },
+      precomputed,
     )).map((r) => r.id);
     // Like the runner backend: the run's runner first, then any other eligible one.
     const prefer = placement.preferRunnerId;
