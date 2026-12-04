@@ -558,7 +558,6 @@ test.each(["revoked", "offline", "disabled", "signed out"] as const)(
       await seed(f.db, (q) =>
         q.orm.delete(q.t.secret).where(eq(q.t.secret.name, `agent-account-${f.accountId}`)),
       );
-
     expect(await f.deliver("acme-1")).toBe("wait");
     expect(await f.conversations()).toEqual([]);
     f.clock.advance(SESSION_GRACE_MS);
