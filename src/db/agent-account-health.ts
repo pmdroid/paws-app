@@ -276,7 +276,7 @@ export function* bindingAccountHealthSteps(q: Q, bindingId: string, model?: stri
       observedAt: failure.updatedAt,
       updatedAt: failure.updatedAt,
       resetsAt: null,
-      nextCheckAt: failure.retryAt,
+      nextCheckAt: binding.agent === "claude" ? null : (failure.retryAt ?? null),
       failures: failure.failures,
     });
   for (const kind of ["provider", "auth", "subscription", "model", "quota"] as const) {

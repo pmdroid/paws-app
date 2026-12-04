@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  accountSlotsInUseSteps,
   activeRunnerIdsSteps,
   pinnedSlotsReservedSteps,
   recordRunnerCapacitySteps,
@@ -455,6 +456,42 @@ describeSharedPglite((store) => {
     await seedHelper(db, "grouping");
     expect(await availability()).toEqual({ available: false, preempts: true, held: true });
   });
+
+  test.each([false, true])(
+    "yielding releases an account slot with usage row = %s",
+    async (hasUsage) => {
+      const db = store();
+      await seedRunner(db, "box");
+      await seedHelper(db, "grouping");
+      await seed(db, (q) =>
+        q.orm.insert(q.t.runnerCommandAccount).values({
+          commandId: "grouping",
+          accountId: "account",
+          bindingId: "binding",
+          runnerId: "box",
+          workspaceId: "acme",
+          agent: "claude",
+          named: 1,
+          recordedAt: NOW,
+        }),
+      );
+      if (hasUsage)
+        await seed(db, (q) =>
+          q.orm.insert(q.t.runnerExecutionUsage).values({
+            commandId: "grouping",
+            runnerId: "box",
+            ownerUserId: "owner",
+            role: "implementer",
+            purpose: "helper",
+            startedAt: NOW,
+          }),
+        );
+      const slots = () => db.run((q) => accountSlotsInUseSteps(q, "account", NOW));
+      expect(await slots()).toBe(1);
+      await db.transaction((q) => yieldFindingGroupHelpersSteps(q, "box", NOW));
+      expect(await slots()).toBe(0);
+    },
+  );
 
   test("yielding fences only unfinished grouping helpers and closes their usage", async () => {
     const db = store();

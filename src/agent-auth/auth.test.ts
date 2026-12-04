@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tempStore } from "../../test/pglite";
+import { FakeClock } from "../core";
+import { bindingReadinessSteps } from "../runner-placement";
 import { seed } from "../../test/pglite-fixtures";
 import {
   readAgentAuthSteps,
@@ -34,7 +36,7 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
-async function setup(signedIn = false, agent: "codex" | "grok" = "codex") {
+async function setup(signedIn = false, agent: "codex" | "grok" | "claude" = "codex") {
   let time = 1_800_000_000_000;
   const now = () => time;
   const { db, close } = await tempStore();
@@ -372,6 +374,78 @@ test("poll latency does not skip the next five-minute read and overlapping run c
       .usedPercent,
   ).toBe(4);
 });
+test.each(["claude", "codex"] as const)(
+  "%s placement after an expired usage credential",
+  async (agent) => {
+    const s = await setup(agent === "codex", agent);
+    const clock = new FakeClock(s.now());
+    const saveToken = (version: number) =>
+      s.db.transaction((q) =>
+        writeAgentCredentialSteps(q, s.dir, {
+          accountId: s.id,
+          runnerId: null,
+          version,
+          now: clock.now(),
+          replaced: true,
+          blob: JSON.stringify([{ path: ".claude/paws-oauth.json", data: "e30=" }]),
+        }),
+      );
+    if (agent === "claude") await saveToken(1);
+    const start = s.now();
+    await seed(s.db, (q) =>
+      q.orm.insert(q.t.runner).values({
+        id: "runner",
+        workspaceId: "workspace",
+        ownerUserId: "user",
+        name: "Runner",
+        status: "active",
+        createdAt: start,
+        lastSeenAt: start + 600_000,
+      }),
+    );
+    const binding = await s.db.transaction((q) =>
+      bindAgentAccountSteps(q, {
+        userId: "user",
+        workspaceId: "workspace",
+        accountId: s.id,
+        runnerId: "runner",
+        now: start,
+      }),
+    );
+    const ready = () =>
+      s.db.run((q) =>
+        bindingReadinessSteps(q, {
+          bindingId: binding.id,
+          now: clock.now(),
+          runnerCapacity: false,
+        }),
+      );
+    expect(await ready()).toMatchObject({ ready: true });
+    await createAccountUsage({
+      store: s.db,
+      secretsDir: s.dir,
+      now: () => clock.now(),
+      readUsage: async () => {
+        throw new UsageAuthExpired();
+      },
+    }).tick(s.id);
+    const retryAt = agent === "codex" ? start + 300_000 : undefined;
+    expect(JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!).retryAt).toBe(retryAt);
+    expect(await ready()).toEqual({
+      ready: false,
+      reason: "auth-required",
+      until: retryAt ?? null,
+    });
+    clock.advance(600_000);
+    if (agent === "codex") {
+      expect(await ready()).toMatchObject({ ready: true });
+    } else {
+      expect(await ready()).toEqual({ ready: false, reason: "auth-required", until: null });
+      await saveToken(2);
+      expect(await ready()).toMatchObject({ ready: true });
+    }
+  },
+);
 for (const error of [new UsageAuthExpired(), new Error("provider unavailable")])
   test(`replaced credential ignores in-flight ${error.constructor.name}`, async () => {
     const s = await setup(true);
