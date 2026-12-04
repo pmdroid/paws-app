@@ -139,7 +139,7 @@ describePglite((connect) => {
         status: 400,
         body: {
           error:
-            "Claude accounts can't sign in with a browser sign-in. Use a runner sign-in, a setup token, or an API key.",
+            "Claude accounts can't sign in with a browser sign-in. Use a setup token or an API key.",
         },
       });
       expect((await send("PUT", `/${claude.id}/token`, { token: "not-a-token" })).status).toBe(400);
