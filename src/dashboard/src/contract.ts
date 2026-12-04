@@ -829,6 +829,8 @@ export interface IssueListResponse {
   issues: IssueListItem[];
 }
 
+type StatusCiRun = ReturnType<typeof readCiRun>;
+
 export interface IssueDetailResponse {
   source: StatusSource;
   generatedAt: string;
@@ -842,6 +844,7 @@ export interface IssueDetailResponse {
   verdicts: StatusVerdict[];
   evidence: StatusEvidence[];
   ciRounds: StatusCiRound[];
+  ciRuns?: StatusCiRun[];
   mergeQueue: StatusMergeEntry[];
   mergeHistory: StatusMergeOutcome[];
   dead: StatusDeadDelivery[];
@@ -943,6 +946,34 @@ export function parseIssueListResponse(input: unknown): IssueListParseResult {
   );
 }
 
+function readCiRun(input: unknown, path: string) {
+  const body = object(input, path);
+  return {
+    head: string(body, "head", path),
+    kind: oneOf(string(body, "kind", path), ["candidate", "pull_request"], path),
+    runId: count(body, "runId", path),
+    attempt: count(body, "attempt", path),
+    status: string(body, "status", path),
+    conclusion: nullableText(body, "conclusion", path),
+    updatedAt: string(body, "updatedAt", path),
+    completedAt: nullableDate(body, "completedAt", path),
+    url: string(body, "url", path),
+    failedJobs: array(body, "failedJobs", path).map((entry) => {
+      const job = object(entry, path);
+      return {
+        name: string(job, "name", path),
+        tests: array(job, "tests", path).map((value) => {
+          const test = object(value, path);
+          return {
+            name: string(test, "name", path),
+            location: nullableText(test, "location", path),
+          };
+        }),
+      };
+    }),
+  };
+}
+
 export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult {
   return parsed(
     () => {
@@ -964,6 +995,7 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         verdicts: array(body, "verdicts", path).map((entry, index) => readVerdict(entry, index)),
         evidence: list("evidence", readEvidence),
         ciRounds: list("ciRounds", readCiRound),
+        ciRuns: body.ciRuns === undefined ? [] : list("ciRuns", readCiRun),
         mergeQueue: array(body, "mergeQueue", path).map((entry, index) =>
           readMerge(entry, index, head.project.repo),
         ),

@@ -1,4 +1,4 @@
-import { createGitHubApp, mintInstallationToken } from "../token";
+import { createGitHubApp, mintInstallationToken, type TokenAccess } from "../token";
 import { GitHubTokenError, type GitHubClient } from "../types";
 import type { GitHubTokenProvider, TokenPurpose } from "./types";
 
@@ -13,6 +13,12 @@ export type AppTokenProviderOptions = {
   now?: () => Date;
 };
 
+function actionsAccess(purpose: TokenPurpose): TokenAccess | undefined {
+  if (purpose === "ci_rerun") return "actions_write";
+  if (purpose === "ci_read") return "actions_read";
+  return undefined;
+}
+
 /** Installation token via the existing GitHub App mint path. One token per call. */
 export function createAppTokenProvider(options: AppTokenProviderOptions): GitHubTokenProvider {
   const app = createGitHubApp({
@@ -25,7 +31,7 @@ export function createAppTokenProvider(options: AppTokenProviderOptions): GitHub
   return {
     mode: "app",
     async tokenFor(purpose): Promise<string> {
-      const access = purpose === "ci_rerun" ? "actions_write" : options.access;
+      const access = actionsAccess(purpose) ?? options.access;
       const minted = await app.mintInstallationToken({
         installationId: options.installationId,
         repository,
@@ -65,7 +71,7 @@ export async function acquireOperationToken(
     privateKeyPem: input.privateKeyPem,
     owner: input.owner,
     repo: input.repo,
-    ...(purpose === "ci_rerun" ? { access: "actions_write" as const } : {}),
+    access: actionsAccess(purpose),
     ...(input.now ? { now: input.now } : {}),
   });
   return minted.token;

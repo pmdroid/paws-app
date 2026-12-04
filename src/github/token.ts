@@ -38,7 +38,9 @@ const OPTIONAL_PERMISSIONS: Record<string, string>[] = [
 const GRANTED_OPTIONAL_TTL_MS = 60 * 60 * 1000;
 const grantedOptional = new Map<string, { optional: Record<string, string>; at: number }>();
 
-export type TokenAccess = "read" | "write" | "agent_read" | "actions_write";
+export type TokenAccess = "read" | "write" | "agent_read" | "actions_write" | "actions_read";
+
+const ACTIONS_READ_PERMISSIONS = { actions: "read", metadata: "read" };
 
 export type MintedToken = {
   token: string;
@@ -77,6 +79,7 @@ export async function mintInstallationToken(input: {
   let response!: GitHubResponse;
   if (input.access === "read") response = await request({ contents: "read", metadata: "read" });
   else if (input.access === "agent_read") response = await request(AGENT_READ_PERMISSIONS);
+  else if (input.access === "actions_read") response = await request(ACTIONS_READ_PERMISSIONS);
   else if (input.access === "actions_write") response = await request(ACTIONS_RERUN_PERMISSIONS);
   else {
     const cached = grantedOptional.get(input.installationId);
@@ -151,9 +154,13 @@ export function assertScopedToken(
   }
   if (!isRecord(body.permissions))
     throw new GitHubTokenError("installation token permissions are missing");
-  if (access === "agent_read" || access === "actions_write") {
+  if (access === "agent_read" || access === "actions_write" || access === "actions_read") {
     const expected: Record<string, string> =
-      access === "agent_read" ? AGENT_READ_PERMISSIONS : ACTIONS_RERUN_PERMISSIONS;
+      access === "agent_read"
+        ? AGENT_READ_PERMISSIONS
+        : access === "actions_read"
+          ? ACTIONS_READ_PERMISSIONS
+          : ACTIONS_RERUN_PERMISSIONS;
     const granted = Object.entries(body.permissions);
     if (
       body.permissions.actions !== expected.actions ||
