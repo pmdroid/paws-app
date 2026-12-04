@@ -42,7 +42,7 @@ export function* saveRepositoryAgentSettingsSteps(
   q: Q,
   workspaceId: string,
   repository: string,
-  settings: RepositoryAgentSettings,
+  settings: Partial<RepositoryAgentSettings>,
 ): Steps<void> {
   const t = q.t.repositoryAgentSetting;
   yield* q.exec(

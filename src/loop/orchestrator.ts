@@ -10786,16 +10786,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<ProfileSnapshot> {
     const bound = binding ?? (yield* getWorkItemRepositorySteps(q, itemId));
     const scope = bound && (yield* itemOwnerScopeRowSteps(q, itemId));
-    const limits =
+    const savedLimits =
       bound && scope?.workspaceId
         ? yield* repositoryAgentSettingsSteps(q, scope.workspaceId, `${bound.owner}/${bound.repo}`)
         : null;
+    const { agents: limits, agentSources } = resolveRepositorySettings(repository, {
+      agents: savedLimits,
+    });
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
     const preset = !problems && Boolean(labels?.implementer || labels?.reviewer);
     const source = preset ? "label" : "workspace";
     const thoughts: string[] = [];
-    const override = limits?.reviewer;
+    const override = agentSources.reviewer === "dashboard" ? limits.reviewer : null;
     if (override) {
       resolved.reviewer = override;
       const fallback = readAgentSettings(config).defaults.reviewerFallback;
@@ -10810,23 +10813,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
-    if (!preset && !problems) {
+    if (!problems) {
+      const requests = {
+        implementer: preset ? undefined : repository?.agents?.implementer,
+        reviewer: agentSources.reviewer === "paws.yaml" ? limits.reviewer : undefined,
+      };
       for (const role of ["implementer", "reviewer"] as const) {
-        const profile = repository?.agents?.[role];
-        if (!profile || (role === "reviewer" && override)) continue;
+        const profile = requests[role];
+        if (!profile) continue;
         const result = keepRepository
           ? previous?.sources?.[role] === "repository"
             ? previous.profiles[role]
             : undefined
           : this.options.repositoryProfile
-            ? yield* this.options.repositoryProfile(
-                q,
-                itemId,
-                role,
-                profile,
-                binding,
-                limits ?? undefined,
-              )
+            ? yield* this.options.repositoryProfile(q, itemId, role, profile, binding, limits)
             : "no usable agent account";
         checked[role] = result;
         if (typeof result !== "string") accepted[role] = result;
@@ -10844,8 +10844,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         }
       }
       for (const role of ["implementer", "reviewer"] as const) {
-        const profile = repository?.agents?.[role];
-        if (role === "reviewer" && override) continue;
+        const profile = requests[role];
         const chosen = accepted[role];
         if (chosen) {
           if (!keepRepository && profile?.effort && chosen.effort !== profile.effort)

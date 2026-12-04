@@ -62,6 +62,31 @@ describe("parseRepositoryConfig", () => {
     expect(parseRepositoryConfig(`version: 1\nagents:\n  ${entry}\n`).error).toBeDefined();
   });
 
+  test("reads agent limits and accepts models by family", () => {
+    const file = parseRepositoryConfig(`version: 1
+agents:
+  allowed: [claude, codex]
+  models: [opus, gpt-6-astra]
+  max_effort: high
+  implementer: { agent: codex, model: astra }
+  reviewer: { agent: claude, model: claude-opus-5-5 }
+`);
+    expect(file.agents).toMatchObject({
+      allowed: ["claude", "codex"],
+      models: ["opus", "gpt-6-astra"],
+      max_effort: "high",
+    });
+  });
+
+  test.each([
+    ["allowed: [codex]", "implementer: { agent: claude }", "implementer/agent"],
+    ["models: [opus]", "reviewer: { agent: claude, model: sonnet }", "reviewer/model"],
+  ])("rejects a profile outside %s", (limit, request, path) => {
+    expect(
+      parseRepositoryConfig(`version: 1\nagents:\n  ${limit}\n  ${request}\n`).error,
+    ).toContain(`/agents/${path} is outside /agents/`);
+  });
+
   test.each([
     ["bad-package.yaml", '/vm/packages/1 must match pattern "^[a-z0-9][a-z0-9+.-]{0,99}$"'],
     ["too-many-cpus.yaml", "/vm/resources/cpus must be <= 64"],
