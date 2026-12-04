@@ -1,3 +1,5 @@
+import { accountLimitClearedSteps } from "../runner-placement";
+import type { RunnerAccountLimit } from "../core";
 import { journal, journalCaught } from "../journal";
 import { createHash } from "node:crypto";
 import {
@@ -101,6 +103,7 @@ function hasLiveIssueVm(latest: { state: string; deletedAt: number | null } | nu
 
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 export type SchedulerOptions = {
+  accountChecks?: Parameters<typeof accountLimitClearedSteps>[3];
   now?: number;
   issueVm?: (
     q: Q,
@@ -403,6 +406,7 @@ type PinnedWait = {
   /** The pinned runner, or for unpinned merge-queue work every busy runner it may use. */
   runnerIds: readonly string[];
   closeoutSince?: number;
+  accountLimits?: readonly RunnerAccountLimit[] | undefined;
 };
 
 /**
@@ -417,18 +421,19 @@ function* pinnedWaits(q: Q, now: number): Steps<PinnedWait[]> {
     ({ payload, runnerId, online, merging, verifying, ...wait }): PinnedWait[] => {
       const capacity = runnerCapacityWait(JSON.parse(payload));
       if (!capacity || now - capacity.since >= (capacity.holdMs ?? Infinity)) return [];
+      const entry = { ...wait, accountLimits: capacity.accountLimits };
       if (
         verifying &&
         !merging &&
         capacity.runnerIds.length &&
         now - capacity.since < CLOSEOUT_SLOT_WAIT_MS
       )
-        return [{ ...wait, runnerIds: capacity.runnerIds, closeoutSince: capacity.since }];
+        return [{ ...entry, runnerIds: capacity.runnerIds, closeoutSince: capacity.since }];
       const pinned = online && runnerId !== null && capacity.runnerIds.includes(runnerId);
       if (pinned && (!merging || capacity.runnerIds.length === 1))
-        return [{ ...wait, runnerIds: [runnerId] }];
+        return [{ ...entry, runnerIds: [runnerId] }];
       return merging && capacity.runnerIds.length
-        ? [{ ...wait, runnerIds: capacity.runnerIds }]
+        ? [{ ...entry, runnerIds: capacity.runnerIds }]
         : [];
     },
   );
@@ -876,10 +881,19 @@ async function admit(
         const pin = pins[pinned]!;
         if (before && pin.closeoutSince === undefined && rank(byId.get(pin.itemId)!, before) > 0)
           return;
-        const runnerId =
-          pin.runnerIds.length === 1
-            ? pin.runnerIds[0]!
-            : pin.runnerIds.find((id) => (slots!.open.get(id) ?? 0) > 0);
+        let runnerId: string | undefined;
+        for (const id of pin.runnerIds) {
+          const open = (slots!.open.get(id) ?? 0) > 0;
+          const limit = pin.accountLimits?.find((entry) => entry.runnerId === id);
+          if (
+            limit
+              ? !open || !(yield* accountLimitClearedSteps(q, limit, now, options.accountChecks))
+              : !open && pin.runnerIds.length > 1
+          )
+            continue;
+          runnerId = id;
+          break;
+        }
         if (runnerId === undefined) continue;
         const open = slots!.open.get(runnerId) ?? 0;
         slots!.open.set(runnerId, open - 1);

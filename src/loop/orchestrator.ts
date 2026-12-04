@@ -1,3 +1,4 @@
+import { capacityWaitReadySteps } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
   getCandidatePathsSteps,
@@ -421,12 +422,10 @@ import {
   replaceLeasedJobPayloadSteps,
   resolveTaskClassificationSteps,
   restartHoldSteps,
-  runnerSlotFreeSteps,
   savePlanProposalSteps,
   saveRunResultSteps,
   saveTaskModeSteps,
   setItemBranchNameSteps,
-  slotWaitRunnersSteps,
   taskRequiresRepositorySteps,
   commandInstance,
   emitJobReady,
@@ -924,6 +923,7 @@ import {
 export type { RepositoryBinding } from "../core";
 
 export type OrchestratorOptions = {
+  accountChecks?: SchedulerOptions["accountChecks"];
   store: Db;
   instanceId?: string;
   jobs: JobLoop;
@@ -3831,6 +3831,7 @@ export class Orchestrator {
       since: waited?.since ?? this.now(),
       attempt: waited ? waited.attempt + 1 : 0,
       runnerIds: error.runnerIds,
+      ...(error.accountLimits.length ? { accountLimits: error.accountLimits } : {}),
       online: waited?.online ?? (await this.store.run((q) => activeRunnerIdsSteps(q, this.now()))),
       ...(error.holdMs === undefined ? {} : { holdMs: error.holdMs }),
     };
@@ -3868,8 +3869,12 @@ export class Orchestrator {
     )
       return false;
     const runId = item.currentRunId ?? "";
-    const runners = await this.store.run((q) => slotWaitRunnersSteps(q, runId, waited, this.now()));
-    if (await this.store.run((q) => runnerSlotFreeSteps(q, runners, this.now(), runId)))
+    const now = this.now();
+    if (
+      await this.store.run((q) =>
+        capacityWaitReadySteps(q, runId, waited, now, this.options.accountChecks),
+      )
+    )
       return false;
     const next = { ...waited, attempt: waited.attempt + 1 };
     job = (await beforePark?.()) ?? job;
@@ -10177,6 +10182,7 @@ export class Orchestrator {
     for (const [id, entry] of this.repositoryAdmissions)
       if (entry.expires <= this.now()) this.repositoryAdmissions.delete(id);
     await dispatch(this.store, {
+      ...(this.options.accountChecks ? { accountChecks: this.options.accountChecks } : {}),
       now: this.now(),
       admission: this.admission,
       ...(this.options.journal ? { log: this.options.journal } : {}),

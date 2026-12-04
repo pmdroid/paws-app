@@ -147,6 +147,15 @@ export function resumeRetrySpreadMs(delayMs: number, random: () => number = Math
   return Math.floor(random() * Math.min(delayMs / 5, 5_000));
 }
 
+export type RunnerAccountLimit = {
+  runnerId: string;
+  agent: string;
+  model: string | null;
+  role: "implementer" | "reviewer";
+  purpose: "prepare" | "work" | "helper";
+  catalog: boolean;
+};
+
 export class RunnerCapacityWait extends Error {
   override readonly name = "RunnerCapacityWait";
   constructor(
@@ -154,6 +163,7 @@ export class RunnerCapacityWait extends Error {
     readonly holdMs?: number,
     rejections: readonly string[] = [],
     readonly modelWait = false,
+    readonly accountLimits: readonly RunnerAccountLimit[] = [],
   ) {
     super(
       runnerIds.length

@@ -2,6 +2,9 @@ import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import {
   applyWorkItemEvent,
+  listAgentBindings,
+  pinnedSlotsReserved,
+  bindAgentAccount,
   enqueueJob,
   getJob,
   insertRun,
@@ -10,23 +13,29 @@ import {
   runnerSlotFree,
   type RunnerCapacityWaitState,
 } from "../../src/db";
-import { createRunnerPlacement } from "../../src/runner-placement";
-import { JOB_KIND } from "../../src/core";
+import { capacityWaitReadySteps, createRunnerPlacement } from "../../src/runner-placement";
+import { JOB_KIND, type RunnerAccountLimit } from "../../src/core";
 import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/db/runner-capacity.ts", "src/db/runner-repositories.ts"],
+  covers: [
+    "src/db/runner-capacity.ts",
+    "src/db/runner-repositories.ts",
+    "src/runner-placement/fit.ts",
+    "src/scheduler/scheduler.ts",
+  ],
   summary:
-    "Previously placed work can retry on a runner that newly allows its repository while its old runner is offline and its alternative is full.",
+    "Placed work can retry when a runner newly allows its repository or when its account wait clears.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
-    const { pair, queue, workspace } = await workspaceWithRunners(db);
+    const { pair, queue, workspace, pass, userId } = await workspaceWithRunners(db);
     const previous = await pair("previous", 1, [REPOSITORY]);
     const full = await pair("full", 1, [REPOSITORY]);
     const newly = await pair("newly", 1, ["other/repo"]);
     await queue("busy");
+    await applyWorkItemEvent(db, "busy", "dispatched");
     const busy = await insertRun(db, { itemId: "busy", now: NOW, status: "active" });
     await queue("parked");
     await applyWorkItemEvent(db, "parked", "dispatched");
@@ -106,6 +115,91 @@ export default {
     proof.expect(
       "placement offers the newly eligible runner",
       offered.some((r) => r.id === newly),
+    );
+
+    await applyWorkItemEvent(db, "parked", "lease_expired");
+    await seed(db, (q) =>
+      q.orm.update(q.t.run).set({ status: "lost" }).where(eq(q.t.run.id, run.id)),
+    );
+    const bindings = await listAgentBindings(db, workspace.id);
+    const binding = bindings.find((row) => row.runnerId === previous)!;
+    const account = (enabled: number) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ concurrency: 1, enabled })
+          .where(eq(q.t.agentAccount.id, binding.accountId)),
+      );
+    await account(1);
+    const limit: RunnerAccountLimit = {
+      runnerId: previous,
+      agent: "claude",
+      model: null,
+      role: "implementer",
+      purpose: "work",
+      catalog: true,
+    };
+    const capacityWait = { ...(await wait()), runnerIds: [previous], accountLimits: [limit] };
+    const backoff = NOW + 60_000;
+    await seed(
+      db,
+      (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, previous)),
+      (q) =>
+        q.orm
+          .update(q.t.job)
+          .set({ runAt: backoff, payload: { itemId: "parked", capacityWait } })
+          .where(eq(q.t.job.id, jobId)),
+      (q) =>
+        q.orm.insert(q.t.runnerCommandAccount).values({
+          commandId: "occupant",
+          workspaceId: workspace.id,
+          runnerId: full,
+          agent: "claude",
+          accountId: binding.accountId,
+          bindingId: binding.id,
+          named: 1,
+          recordedAt: NOW,
+        }),
+      (q) =>
+        q.orm.insert(q.t.runnerHelper).values({
+          id: "occupant",
+          workspaceId: workspace.id,
+          runnerId: full,
+          runnerFence: 0,
+          sessionGeneration: 0,
+          purpose: "repository_summary",
+          envelope: {},
+          expiresAt: backoff,
+        }),
+    );
+    const ready = (runnerIds = capacityWait.runnerIds) =>
+      db.run((q) => capacityWaitReadySteps(q, run.id, { ...capacityWait, runnerIds }, NOW));
+    proof.expect("a free runner slot does not clear a busy account wait", !(await ready()));
+    await pass();
+    proof.expect(
+      "the scheduler leaves the resume on backoff",
+      (await getJob(db, jobId))!.runAt === backoff,
+    );
+    proof.expect(
+      "the scheduler leaves the slot unreserved",
+      (await pinnedSlotsReserved(db, previous, "", NOW)) === 0,
+    );
+    proof.expect("a free runner in a mixed wait clears the wait", await ready([previous, newly]));
+    await account(0);
+    proof.expect("disabling a busy account clears the wait", await ready());
+    await account(1);
+    await bindAgentAccount(db, {
+      userId,
+      workspaceId: workspace.id,
+      runnerId: previous,
+      accountId: bindings.find((row) => row.runnerId === newly)!.accountId,
+      now: NOW,
+    });
+    proof.expect("another ready binding clears the wait", await ready());
+    await pass();
+    proof.expect(
+      "the scheduler wakes the resume when another binding is ready",
+      (await getJob(db, jobId))!.runAt === NOW,
     );
   },
 } satisfies Proof;

@@ -571,6 +571,18 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
             runnerId: runner.id,
             code: accountRefusalCode(refusal),
             detail: refusal.reason,
+            ...(refusal.code === "busy"
+              ? {
+                  accountLimit: {
+                    runnerId: runner.id,
+                    agent,
+                    model: input.profile.model ?? null,
+                    role: input.role,
+                    purpose: input.purpose,
+                    catalog,
+                  },
+                }
+              : {}),
             ...(refusal.until === undefined ? {} : { until: refusal.until }),
           });
         continue;

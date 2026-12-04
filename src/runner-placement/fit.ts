@@ -1,3 +1,4 @@
+import type { RunnerAccountLimit } from "../core";
 import { itemWorkPlacementSteps } from "./session";
 import {
   previewRunnerPlacementSteps,
@@ -16,6 +17,9 @@ import {
   modelUnofferedReason,
   runnerAccountUnsupportedSteps,
   runnerRepositoryRefusalSteps,
+  runnerSlotFreeSteps,
+  slotWaitRunnersSteps,
+  type RunnerCapacityWaitState,
   type ItemRunnerVerdict,
   type ItemRunnerVerdicts,
   type PlacementRefusalCode,
@@ -235,6 +239,49 @@ export function* resolveRunnerAccountSteps(
 }
 
 type SignInChecks = Parameters<typeof resolveRunnerAccountSteps>[4];
+
+export function* accountLimitClearedSteps(
+  q: Q,
+  limit: RunnerAccountLimit,
+  now: number,
+  checks: SignInChecks = {},
+): Steps<boolean> {
+  const runner = yield* getRunnerSteps(q, limit.runnerId);
+  if (!runner) return true;
+  const fit = yield* resolveRunnerAccountSteps(
+    q,
+    runner,
+    runner.workspaceId,
+    { ...limit, agent: limit.agent as RunnerCodingAgent, at: now },
+    checks,
+  );
+  return !("reason" in fit) || fit.code !== "busy";
+}
+export function* capacityWaitReadySteps(
+  q: Q,
+  runId: string,
+  waited: RunnerCapacityWaitState,
+  now: number,
+  accountChecks?: SignInChecks,
+): Steps<boolean> {
+  const runners = yield* slotWaitRunnersSteps(q, runId, waited, now);
+  const slotWaits = runners.filter(
+    (id) => !waited.accountLimits?.some((limit) => limit.runnerId === id),
+  );
+  if (
+    (!runners.length || slotWaits.length) &&
+    (yield* runnerSlotFreeSteps(q, slotWaits, now, runId))
+  )
+    return true;
+  for (const limit of waited.accountLimits ?? [])
+    if (
+      runners.includes(limit.runnerId) &&
+      (yield* runnerSlotFreeSteps(q, [limit.runnerId], now, runId)) &&
+      (yield* accountLimitClearedSteps(q, limit, now, accountChecks))
+    )
+      return true;
+  return false;
+}
 type ItemRunnerProfile = {
   itemId: string;
   agent: string;
