@@ -26,7 +26,7 @@ test("CI gives each test shard 20 minutes", () => {
   );
   expect(postgres).toContain("name: test (postgres ${{ matrix.shard }}/6)");
   expect(postgres).toContain("shard: [1, 2, 3, 4, 5, 6]");
-  expect(postgres).toContain("--shard=${{ matrix.shard }}/6");
+  expect(postgres).toContain("--balance-shard=${{ matrix.shard }}/6");
   expect(postgres).not.toContain("./src/db/ $(cat");
   expect(postgres).toContain("timeout-minutes: 20");
 });

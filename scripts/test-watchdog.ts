@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { shardArgs } from "./test-shards";
 
 export const STALL_MS = Number(process.env.PAWS_TEST_STALL_MS ?? 180_000);
 
@@ -57,8 +58,10 @@ export function stallReport(files: RunningFile[], quietMs: number, now = Date.no
 }
 
 async function main(args: string[]): Promise<number> {
+  const selected = await shardArgs(args);
+  if (selected === null) return 0;
   const directory = mkdtempSync(join(tmpdir(), "paws-test-progress-"));
-  const child = Bun.spawn(["bun", "test", ...args], {
+  const child = Bun.spawn(["bun", "test", ...selected], {
     env: { ...process.env, PAWS_TEST_PROGRESS_DIR: directory },
     stdout: "pipe",
     stderr: "pipe",

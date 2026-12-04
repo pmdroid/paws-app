@@ -119,6 +119,7 @@ for (const failing of [undefined, "needs", "shard"] as const) {
     const gateNeeds: Record<string, { result: string }> = {
       ...needs,
       "changed-tests": { result: "skipped" },
+      "test-timing-snapshot": { result: "failure" },
     };
     if (failing === "needs") gateNeeds["test-postgres"] = { result: "failure" };
     const run = Bun.spawnSync(["bash", "-e", "-c", result.steps.at(-1)!.run!], {

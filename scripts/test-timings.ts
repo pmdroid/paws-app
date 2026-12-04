@@ -4,11 +4,20 @@ import { join } from "node:path";
 
 type Timings = { version: 1; files: Record<string, number> };
 
+export function median(values: Iterable<number>): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? sorted[middle - 1]! / 2 + sorted[middle]! / 2 : sorted[middle]!;
+}
+
 export async function mergeTimings(paths: string[]): Promise<Timings> {
   const samples = new Map<string, number[]>();
   for (const path of paths) {
     const timing: Timings = await Bun.file(path).json();
     if (timing.version !== 1) throw new Error(`Unsupported timings version in ${path}`);
+    if (!timing.files || typeof timing.files !== "object" || Array.isArray(timing.files)) {
+      throw new Error(`Invalid files in ${path}`);
+    }
     for (const [file, duration] of Object.entries(timing.files)) {
       if (!Number.isFinite(duration) || duration < 0) {
         throw new Error(`Invalid duration for ${file} in ${path}`);
@@ -19,16 +28,7 @@ export async function mergeTimings(paths: string[]): Promise<Timings> {
     }
   }
   const files = Object.fromEntries(
-    [...samples.keys()].sort().map((file) => {
-      const durations = samples.get(file)!.sort((a, b) => a - b);
-      const middle = Math.floor(durations.length / 2);
-      return [
-        file,
-        durations.length % 2 === 0
-          ? (durations[middle - 1]! + durations[middle]!) / 2
-          : durations[middle]!,
-      ];
-    }),
+    [...samples.keys()].sort().map((file) => [file, median(samples.get(file)!)]),
   );
   return { version: 1, files };
 }
