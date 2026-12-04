@@ -1,4 +1,16 @@
-import { and, eq, gt, inArray, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { JOB_KIND, delegationHasOpenWork, type WorkItemState } from "../core";
 import { type Q, type Db } from "./db";
@@ -251,7 +263,8 @@ export function* schedulerItemsSteps(q: Q, now: number) {
       .where(
         sql`${sql.raw(delegationHasOpenWork("i.delegation_id"))} OR i.state IN ('running','verifying','recovering','awaiting_input','paused','merge_queue')
         OR EXISTS(SELECT 1 FROM run live WHERE live.item_id=i.id AND live.status IN ('active','provisioning'))`,
-      ),
+      )
+      .orderBy(asc(i.id)),
   );
   return rows as SchedulerItem[];
 }
