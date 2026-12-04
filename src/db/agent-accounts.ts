@@ -1,3 +1,4 @@
+import { agentCredentialSecretJoin } from "./agent-account-credentials";
 import { readAgentAuthSteps } from "./agent-auth";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { ensureRunnerAgentPolicySteps } from "./runners";
@@ -556,7 +557,7 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
 }
 
 export function* bindSignedInAccountsToRunnerSteps(q: Q, runnerId: string, now: number) {
-  const { agentAccount: a, agentAccountCredential: c, runner: r } = q.t;
+  const { agentAccount: a, agentAccountCredential: c, runner: r, secret: s } = q.t;
   const owner = yield* q.one(
     q.orm
       .select({ workspaceId: r.workspaceId, ownerUserId: r.ownerUserId })
@@ -576,12 +577,14 @@ export function* bindSignedInAccountsToRunnerSteps(q: Q, runnerId: string, now: 
       .select({ id: a.id })
       .from(a)
       .innerJoin(c, eq(c.accountId, a.id))
+      .leftJoin(s, agentCredentialSecretJoin(q))
       .where(
         and(
           eq(a.workspaceId, owner.workspaceId),
           eq(a.ownerUserId, owner.ownerUserId),
           eq(a.enabled, 1),
           isNull(a.removedAt),
+          or(and(isNotNull(s.ciphertext), ne(s.ciphertext, "")), ne(c.ciphertext, "")),
         ),
       )
       .orderBy(asc(a.id)),

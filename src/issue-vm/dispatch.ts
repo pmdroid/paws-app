@@ -6,6 +6,7 @@ import {
   latestItemIssueVmSteps,
   liveHostIssueVmsSteps,
   liveIssueVmItemsSteps,
+  runnerStandingSteps,
   workspaceVmHostsSteps,
   type Db,
   type IssueVm,
@@ -50,6 +51,7 @@ export const ISSUE_VM_SWEEP_EVERY_MS = 15_000;
 const AWAKE_ITEM_STATES = ["running", "verifying", "recovering"];
 const KEEP_ITEM_STATES = [...AWAKE_ITEM_STATES, "queued"];
 const LIVE = ["creating", "awake", "asleep", "unknown"];
+const RUNNER_ONLINE_MS = 60_000;
 
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
@@ -222,6 +224,15 @@ export function* issueVmPlacementSteps(
             ? "Waiting for its old issue VM to be deleted"
             : "Waiting for its issue VM to wake",
     };
+  const standing = yield* runnerStandingSteps(q, vm.runnerId);
+  if (standing !== null) {
+    if (standing.revokedAt !== null || standing.status === "revoked")
+      return { wait: "Waiting for its issue VM to be replaced" };
+    if (standing.status !== "active")
+      return { wait: "Waiting for its issue VM runner to activate" };
+    if (standing.lastSeenAt === null || standing.lastSeenAt <= input.now - RUNNER_ONLINE_MS)
+      return { wait: "Waiting for its issue VM runner to come online" };
+  }
   return { runnerId: vm.runnerId };
 }
 
