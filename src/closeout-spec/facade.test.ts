@@ -11,15 +11,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setJournalSink } from "../journal";
 import { waitFor } from "../../test/wait-for";
 import {
   candidatePolicyDigests,
   createGitReader,
+  decision,
   diskMirrorMain,
   mainFixBudget,
   mainNarrowAfterLines,
   mainTestChecks,
   mergeResultPolicyError,
+  run,
 } from "./facade";
 
 const temps: string[] = [];
@@ -304,4 +307,79 @@ test("mainTestChecks leaves out a test check that the changed paths do not trigg
   expect(await mainTestChecks(policy)).toEqual([check]);
   expect(await mainTestChecks(policy, ["src/a.ts", "README.md"])).toEqual([check]);
   expect(await mainTestChecks(policy, ["README.md"])).toEqual([]);
+});
+
+test.each([
+  ["head", "another head", { head: "0".repeat(40), base: "0".repeat(40) }],
+  ["base", "another base", { base: "0".repeat(40) }],
+  ["policy", "another policy", { policyDigest: "old-policy" }],
+  ["command", "command differed", { command: "old-command" }],
+  ["dirty", "worktree was dirty", { rejected: "dirty" }],
+  ["setup_missing", "setup evidence was missing", {}],
+  ["other", "result was ineligible", { rejected: "other" }],
+  [null, "", {}],
+] as const)("Closeout reports turn reuse rejection %s", async (reason, detail, change) => {
+  const root = mkdtempSync(join(tmpdir(), "paws-reuse-rejection-"));
+  temps.push(root);
+  const setup =
+    reason === "setup_missing"
+      ? 'setup: [{ id: install, exec: ["install"], timeoutSeconds: 30 }]\n'
+      : "";
+  const { repo, head } = originWithPolicy(
+    root,
+    `specVersion: "0.1"\n${setup}items: [{ id: lint, kind: command, gate: beforePR, exec: ["lint"], timeoutSeconds: 30 }]\n`,
+  );
+  const input = {
+    repo,
+    head,
+    base: head,
+    gate: "beforePR" as const,
+    pawsHome: root,
+    candidate: { session: "impl", model: "model", provider: "provider" },
+  };
+  const pass = {
+    id: "lint",
+    head,
+    base: head,
+    policyDigest: (await decision(input)).policy.digest!,
+    command: "lint",
+    at: 1_700_000_000_000,
+    durationMs: 1,
+    stdout: "",
+    stderr: "",
+    truncated: false,
+  };
+  const journal: string[] = [];
+  const rejected: string[] = [];
+  const restore = setJournalSink((line) => {
+    if (line.startsWith("closeout reuse rejected ")) journal.push(line);
+  });
+  try {
+    const result = await run({
+      ...input,
+      fromTurn: reason ? [{ ...pass, ...change }] : [{ ...pass, command: "old-command" }, pass],
+      onReuseRejected: (check, code) => rejected.push(`${check} ${code}`),
+      commandRunner: {
+        async runLogged({ argv }) {
+          return {
+            argv,
+            exitCode: 0,
+            timedOut: false,
+            dirty: false,
+            headMoved: false,
+            durationMs: 1,
+            truncated: false,
+            artifacts: [],
+          };
+        },
+      },
+    });
+    expect(result.decision).toBe("accepted");
+    const lint = result.items.find((item) => item.id === "lint");
+    expect(lint?.message).toContain(reason ? detail : "passed in the agent's turn");
+    expect(rejected).toEqual(reason ? [`lint ${reason}`] : []);
+    expect(journal).toEqual(reason ? [`closeout reuse rejected lint ${reason}`] : []);
+  } finally {
+    restore();
+  }
 });

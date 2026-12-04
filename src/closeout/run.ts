@@ -1,3 +1,4 @@
+import { incrementCounter } from "../metrics";
 import { journalCaught } from "../journal";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -237,6 +238,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   );
   const progress =
     early && input.progress ? withoutReviewPlan(input.progress, early.gaps) : input.progress;
+  const reuseRejections = new Map<string, string>();
   let ran: DecisionDocument;
   try {
     ran = await run({
@@ -255,6 +257,10 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       ...(input.commandRunner ? { commandRunner: input.commandRunner } : {}),
       ...(input.fromCi ? { fromCi: input.fromCi } : {}),
       ...(input.fromTurn ? { fromTurn: input.fromTurn } : {}),
+      onReuseRejected(check, reason, detail) {
+        incrementCounter("closeout.reuse_rejected", { check, reason });
+        reuseRejections.set(check, detail);
+      },
       ...(input.carried ? { carried: input.carried } : {}),
       ...(input.since ? { since: input.since } : {}),
       ...(await pullRequestOf(input)),
@@ -342,6 +348,10 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   if (movedAfter) return failure("blocked", exitOf(judged.decision), movedAfter, input.head);
   if (judged.gate !== CLOSEOUT_GATE) {
     return failure("invalid", exitOf(judged.decision), "decision gate is not beforePR", input.head);
+  }
+  for (const item of judged.items) {
+    const detail = reuseRejections.get(item.id);
+    if (detail) item.message += ` ${detail}`;
   }
   const judgedDecision = withoutEmptyChangeReviews(judged);
   await publishReviews(input, judgedDecision, reviewFindings, reviewAttempts, metrics);
