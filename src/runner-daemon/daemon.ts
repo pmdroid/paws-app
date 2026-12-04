@@ -1455,7 +1455,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           and(
             eq(field("$.runId"), runId),
             eq(field("$.generation"), generation),
-            inArray(field("$.type"), ["run", "review", "task"]),
+            inArray(field("$.type"), ["run", "review", "task", "checks"]),
           ),
         )
         .orderBy(desc(sql`rowid`))
@@ -1464,7 +1464,10 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (!stored) throw new Error("Runner work command is unknown.");
       const command = RunnerCommandSchema.parse(JSON.parse(stored.payload));
       if (
-        (command.type !== "run" && command.type !== "review" && command.type !== "task") ||
+        (command.type !== "run" &&
+          command.type !== "review" &&
+          command.type !== "task" &&
+          command.type !== "checks") ||
         !command.repository
       )
         throw new Error("Runner work command is invalid.");

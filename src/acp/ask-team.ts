@@ -417,8 +417,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     async closeoutReport() {
       if (!closeout) return undefined;
       await closeout.settled();
-      if (checksTurn) await closeout.runRemaining();
-      return closeout.report({ probes: true });
+      return checksTurn ? closeout.runRemaining() : closeout.report({ probes: true });
     },
     async close() {
       options.signal.removeEventListener("abort", onAbort);

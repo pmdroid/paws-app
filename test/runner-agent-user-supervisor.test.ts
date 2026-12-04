@@ -93,7 +93,7 @@ function fakeSystemctl(fail?: string, exitsAtOnce = false, showFails = false) {
 
 function prepared(
   root: string,
-  account?: RunnerJob["command"]["account"],
+  account?: Extract<RunnerJob["command"], { type: "probe" }>["account"],
   type: "probe" | "login_check" = "probe",
 ) {
   const spoolRoot = join(root, "spool");

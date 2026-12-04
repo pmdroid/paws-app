@@ -113,7 +113,7 @@ test("stop kills a worker that has not become its process group", async () => {
   expect(alive(pid)).toBe(false);
 });
 
-const probe: RunnerJob = {
+const probe = {
   executionId: id,
   command: {
     id: "cmd",
@@ -124,7 +124,7 @@ const probe: RunnerJob = {
     type: "probe",
     profile: { agent: "codex", model: null },
   },
-};
+} satisfies RunnerJob;
 
 function prepared(root: string) {
   const spoolRoot = join(root, "spool");

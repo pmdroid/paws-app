@@ -221,12 +221,34 @@ const work = {
   itemId: id,
   generation,
   repository: RunnerRepositorySchema,
+  runtimes: RunnerRuntimesSchema.optional(),
+};
+
+const agentWork = {
+  ...work,
   profile: RunnerProfileSchema,
   prompt: z.string().min(1).max(65_536),
   inputFiles: RunnerInputFilesSchema.optional(),
   promptContext: RunnerPromptContextSchema.optional(),
-  runtimes: RunnerRuntimesSchema.optional(),
   account: RunnerAccountSchema.optional(),
+};
+
+const closeoutFields = {
+  closeoutRulesFirst: z.literal(true).optional(),
+  fromCi: z.array(z.string().min(1).max(200)).max(200).optional(),
+  carried: z.array(z.string().min(1).max(200)).max(200).optional(),
+  closeoutFocus: z
+    .strictObject({
+      scope: z.enum(["failed", "changed"]),
+      head: z.string().regex(/^[0-9a-f]{40,64}$/),
+      policyDigest: z.string().min(1).max(200),
+      passed: z.array(z.string().min(1).max(200)).max(200),
+      since: z.array(z.string().min(1).max(200)).max(200).optional(),
+    })
+    .optional(),
+  pullRequestDraft: z
+    .strictObject({ title: oneLine(256), body: z.string().min(1).max(12_000) })
+    .optional(),
 };
 
 export const RunnerCommandSchema = z
@@ -234,7 +256,7 @@ export const RunnerCommandSchema = z
     z.strictObject({
       ...common,
       type: z.literal("run"),
-      ...work,
+      ...agentWork,
       skillsInputId: z.number().int().min(0).max(20).optional(),
       hooks: z.array(RunnerHookSchema).max(20).optional(),
       checkpointBot: RunnerCheckpointBotSchema.optional(),
@@ -250,21 +272,7 @@ export const RunnerCommandSchema = z
         })
         .optional(),
       closeoutChecks: z.enum(["full", "policy", "rulecheck"]).optional(),
-      closeoutRulesFirst: z.literal(true).optional(),
-      fromCi: z.array(z.string().min(1).max(200)).max(200).optional(),
-      carried: z.array(z.string().min(1).max(200)).max(200).optional(),
-      closeoutFocus: z
-        .strictObject({
-          scope: z.enum(["failed", "changed"]),
-          head: z.string().regex(/^[0-9a-f]{40,64}$/),
-          policyDigest: z.string().min(1).max(200),
-          passed: z.array(z.string().min(1).max(200)).max(200),
-          since: z.array(z.string().min(1).max(200)).max(200).optional(),
-        })
-        .optional(),
-      pullRequestDraft: z
-        .strictObject({ title: oneLine(256), body: z.string().min(1).max(12_000) })
-        .optional(),
+      ...closeoutFields,
       suggestedFindings: z
         .array(
           z.strictObject({
@@ -309,8 +317,16 @@ export const RunnerCommandSchema = z
     }),
     z.strictObject({
       ...common,
-      type: z.literal("review"),
+      type: z.literal("checks"),
       ...work,
+      ...closeoutFields,
+      closeoutRulesFirst: z.literal(true),
+      rulecheckMode: z.enum(["shadow", "enforce"]),
+    }),
+    z.strictObject({
+      ...common,
+      type: z.literal("review"),
+      ...agentWork,
       /**
        * Run the agent's own review command of `base..HEAD` in the checkout instead of an ACP
        * turn: `codex exec review --base` or Claude `/code-review`. HEAD is `repository.baseSha`.
@@ -346,11 +362,11 @@ export const RunnerCommandSchema = z
       purpose: z.enum(["answer", "artifact", "plan"]),
       repository: RunnerRepositorySchema.optional(),
       profile: RunnerProfileSchema,
-      prompt: work.prompt,
-      inputFiles: work.inputFiles,
-      promptContext: work.promptContext,
+      prompt: agentWork.prompt,
+      inputFiles: agentWork.inputFiles,
+      promptContext: agentWork.promptContext,
       runtimes: work.runtimes,
-      account: work.account,
+      account: agentWork.account,
     }),
     z.strictObject({
       ...common,
@@ -369,7 +385,7 @@ export const RunnerCommandSchema = z
       ]),
       profile: RunnerProfileSchema,
       prompt: z.string().min(1).max(393_216),
-      account: work.account,
+      account: agentWork.account,
       tools: HostToolDefinitionsSchema.optional(),
       conversation: z.strictObject({ itemId: id, runId: id, resumeSessionId: id }).optional(),
       slack: RunnerSlackReplyScopeSchema.optional(),
@@ -387,9 +403,14 @@ export const RunnerCommandSchema = z
       ...common,
       type: z.literal("probe"),
       profile: RunnerProfileSchema,
-      account: work.account,
+      account: agentWork.account,
     }),
-    z.strictObject({ ...common, type: z.literal("login_check"), agent, account: work.account }),
+    z.strictObject({
+      ...common,
+      type: z.literal("login_check"),
+      agent,
+      account: agentWork.account,
+    }),
     z.strictObject({ ...common, type: z.literal("cancel"), runId: id, generation }),
     z.strictObject({ ...common, type: z.literal("storage.report") }),
     z.strictObject({

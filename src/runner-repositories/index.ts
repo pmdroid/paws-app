@@ -29,7 +29,7 @@ import {
   type RunnerRepositoryCommandResult,
 } from "../runner-protocol";
 
-type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" }>;
+type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "checks" }>;
 type NetworkOperation = {
   operation: "clone" | "fetch" | "push";
   remoteUrl: string;
@@ -98,7 +98,7 @@ export function createRunnerRepositories(options: {
   }
   function parse(input: WorkCommand): WorkCommand {
     const command = RunnerCommandSchema.parse(input);
-    if (command.type !== "run" && command.type !== "review")
+    if (command.type !== "run" && command.type !== "review" && command.type !== "checks")
       throw new Error("Repository work command is required");
     return command;
   }

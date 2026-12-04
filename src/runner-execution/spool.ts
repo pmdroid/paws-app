@@ -440,6 +440,7 @@ export function readRunnerJobInputs(spool: RunnerSpool, executionId: string): Ru
 const carriesBundle = (command: RunnerJob["command"]) =>
   command.type === "run" ||
   command.type === "review" ||
+  command.type === "checks" ||
   (command.type === "helper" && command.purpose === "probe_write");
 
 function validateBundle(file: number, spool: RunnerSpool): void {

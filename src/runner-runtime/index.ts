@@ -857,7 +857,13 @@ export async function openRunnerRuntime(options: {
   ) {
     const { command } = execution;
     if (journal.hasResult(execution.id)) return deliverResult(execution);
-    if (command.type !== "run" && command.type !== "review" && command.type !== "task") return;
+    if (
+      command.type !== "run" &&
+      command.type !== "review" &&
+      command.type !== "task" &&
+      command.type !== "checks"
+    )
+      return;
     const tail = (broker.log?.(execution.id) ?? "")
       .replace(/gh[opsu]_[A-Za-z0-9]{10,}/g, "[redacted]")
       .replace(/:\/\/[^\s/@]+@/g, "://[redacted]@");
@@ -1075,7 +1081,9 @@ export async function openRunnerRuntime(options: {
         options.daemon.postResult(
           command.runId,
           command.generation,
-          command.account ? { ...publishedResult, account: command.account } : publishedResult,
+          "account" in command && command.account
+            ? { ...publishedResult, account: command.account }
+            : publishedResult,
           sent,
         ),
       );
@@ -1647,7 +1655,8 @@ export async function openRunnerRuntime(options: {
       check(entry);
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
-      const needsInputs = Boolean(command.inputFiles?.length || command.promptContext);
+      const needsInputs =
+        command.type !== "checks" && Boolean(command.inputFiles?.length || command.promptContext);
       if (needsInputs && !options.daemon.readInputs)
         throw new Error("Runner input transport is unavailable");
       const inputs = needsInputs
@@ -2293,7 +2302,12 @@ export async function openRunnerRuntime(options: {
     }
     if (admit && !unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
       for (const command of commands) {
-        if (command.type !== "run" && command.type !== "review" && command.type !== "task")
+        if (
+          command.type !== "run" &&
+          command.type !== "review" &&
+          command.type !== "task" &&
+          command.type !== "checks"
+        )
           continue;
         if (active.has(key(command))) continue;
         if (command.expiresAt <= now()) {

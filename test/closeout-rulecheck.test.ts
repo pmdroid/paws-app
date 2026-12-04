@@ -1,10 +1,20 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { startAskTeamBridge } from "../src/acp/ask-team";
+import { encodePolicyFiles, workspacePolicyFiles } from "../src/closeout-spec";
 import * as probes from "../src/closeout-spec/run/probe";
 import { ulid } from "../src/core";
 import { RunnerJobSchema } from "../src/runner-execution";
@@ -33,6 +43,7 @@ function setup(rules: string | undefined) {
   const git = (...args: string[]) => {
     const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
     if (result.status !== 0) throw new Error(result.stderr);
+    return result.stdout.trim();
   };
   git("init", "-b", "main");
   git("config", "user.email", "test@example.com");
@@ -318,4 +329,146 @@ if [ "$1" = where ]; then printf '%s' '${runtime}'; fi
   });
   expect(order()).toHaveLength(1);
   expect(order()[0]).toStartWith("rulecheck base-rule ");
+});
+
+test.each([
+  { mode: "enforce", exit: 1, output: FINDINGS, outcome: "findings", run: false },
+  { mode: "enforce", exit: 2, output: "invalid json", outcome: "unjudged", run: false },
+  { mode: "shadow", exit: 1, output: FINDINGS, outcome: "findings", run: true },
+  { mode: "enforce", exit: 0, output: '{"findings":[]}', outcome: "clean", run: true },
+] as const)("accountless checks in $mode mode with $outcome", async (scenario) => {
+  const { root, repo, git, bin, order } = setup("base-rule");
+  const log = join(root, "order.log");
+  const item = (id: string, exec: string[], extra = "") => `
+  - id: ${id}
+    kind: command
+    gate: beforePR
+    exec: ${JSON.stringify(exec)}
+    timeoutSeconds: 30
+    ${extra}`;
+  writeFileSync(
+    join(repo, ".agents", "closeout.yaml"),
+    'specVersion: "0.1"\nitems:' +
+      item("lint", ["sh", "-c", `echo lint >> ${log}`]) +
+      item("ci", ["sh", "-c", `echo ci >> ${log}`]) +
+      item("failure", ["sh", "-c", `echo failure >> ${log}; exit 1`]) +
+      item("test", ["bun", "test"], "select: { runner: bun }") +
+      item("unmatched", ["false"], 'paths: ["docs/**"]') +
+      "\n",
+  );
+  git("add", "-A");
+  git("commit", "-m", "trusted policy");
+  const mainSha = git("rev-parse", "HEAD");
+  const policy = workspacePolicyFiles(repo);
+  if (!policy.ok || policy.absent) throw new Error("Missing test policy");
+  writeFileSync(join(repo, ".agents", "closeout.yaml"), 'specVersion: "0.1"\nitems: []\n');
+  const fixture = 'import { test } from "bun:test"; test("fixture", () => {});\n';
+  writeFileSync(join(repo, "earlier.test.ts"), fixture);
+  git("add", ".");
+  git("commit", "-m", "earlier change and candidate policy");
+  const since = git("rev-parse", "HEAD");
+  writeFileSync(join(repo, "latest.test.ts"), fixture);
+  git("add", ".");
+  git("commit", "-m", "latest change");
+  const baseSha = git("rev-parse", "HEAD");
+  const repositoryBundle = join(root, "repo.bundle");
+  git("bundle", "create", repositoryBundle, "--all");
+  const home = join(root, "home");
+  const outputDirectory = join(root, "output");
+  const workRoot = join(root, "work");
+  for (const dir of [home, outputDirectory, workRoot]) mkdirSync(dir);
+  const runtime = join(root, "runtime");
+  mkdirSync(runtime);
+  const toolBin = bin("runtime/bin", "0.2.1", scenario.exit, scenario.output);
+  writeFileSync(
+    join(toolBin, "bun"),
+    `#!/bin/sh\nfor arg do case "$arg" in *.test.ts) echo "$arg" >> ${log};; esac; done\nexec "${process.execPath}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const mise = join(root, "mise");
+  writeFileSync(mise, `#!/bin/sh\nif [ "$1" = where ]; then printf '%s' '${runtime}'; fi\n`, {
+    mode: 0o755,
+  });
+
+  const issuedAt = Date.now();
+  const result = await executeRunnerCommand({
+    job: {
+      executionId: ulid(),
+      command: {
+        type: "checks",
+        id: "cmd",
+        runnerId: "runner",
+        workspaceId: "workspace",
+        runId: "run",
+        itemId: "item",
+        generation: 1,
+        issuedAt,
+        expiresAt: issuedAt + 60_000,
+        repository: {
+          owner: "acme",
+          repo: "repo",
+          remoteUrl: "https://github.com/acme/repo.git",
+          baseSha,
+          mainSha,
+        },
+        runtimes: [{ tool: "rulecheck", version: "0.2.1" }],
+        closeoutRulesFirst: true,
+        rulecheckMode: scenario.mode,
+        fromCi: ["ci"],
+        carried: ["lint"],
+        closeoutFocus: {
+          scope: "changed",
+          head: since,
+          policyDigest: policy.digest,
+          passed: [],
+          since: ["test"],
+        },
+      },
+    },
+    repositoryBundle,
+    outputDirectory,
+    workRoot,
+    home,
+    resultsGid: process.getgid!(),
+    mise: { path: mise },
+    async answer() {
+      return { answer: encodePolicyFiles(policy) };
+    },
+    async runAgent() {
+      throw new Error("Checks started an agent");
+    },
+  });
+  expect(result.run).toMatchObject({
+    stopReason: "end_turn",
+    cancelled: false,
+    timedOut: false,
+    authRequired: false,
+    agentExited: true,
+  });
+  expect(result.run.sessionId).toBeUndefined();
+  expect(readdirSync(home)).not.toContain(".paws-accounts");
+  expect(existsSync(join(outputDirectory, "agent-state.txt"))).toBe(false);
+  expect(JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8"))).toEqual(result);
+  expect(Buffer.byteLength(result.run.closeoutReport!)).toBeLessThanOrEqual(60_000);
+  expect(JSON.parse(result.run.closeoutReport!)).toMatchObject({
+    rulecheck: { outcome: scenario.outcome },
+    required: [
+      { id: "lint", status: "carried" },
+      { id: "ci", status: "from_ci" },
+      { id: "failure", status: scenario.run ? "failed" : "missing" },
+      { id: "test", status: scenario.run ? "passed" : "missing" },
+    ],
+  });
+  expect(order()[0]).toStartWith("rulecheck base-rule ");
+  expect(order().slice(1)).toEqual(scenario.run ? ["failure", "./latest.test.ts"] : []);
+  const events = readFileSync(join(outputDirectory, "events.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(events.filter((event) => event.type === "closeout_policy")).toHaveLength(1);
+  expect(
+    events
+      .filter((event) => event.type === "closeout" && event.progress.type === "started")
+      .map((event) => event.progress.id),
+  ).toEqual(scenario.run ? ["failure", "test"] : []);
 });
