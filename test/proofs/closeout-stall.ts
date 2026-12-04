@@ -37,11 +37,12 @@ export default {
         "bun",
         "test",
         "test/closeout-rules-first.test.ts",
+        "src/loop/closeout-stall.test.ts",
         "test/runner-closeout-restart.test.ts",
         "test/loop.closeout-stall.test.ts",
         "test/candidate-head-replica.test.ts",
         "--test-name-pattern",
-        "idle checks|a Closeout check run keeps running|a recorded Closeout CI wait|CI is unreported [(]cancelled[)]",
+        "runner events and a live lease|idle checks|a Closeout check run keeps running|a recorded Closeout CI wait|CI is unreported [(]cancelled[)]",
       ],
       { stdout: "pipe", stderr: "pipe" },
     );
@@ -51,7 +52,7 @@ export default {
       child.exited,
     ]);
     proof.expect(
-      "CI cancellation asks with a retry, an active CI wait survives the quiet window, and idle checks recover",
+      "Runner progress, live leases and CI waits protect checks, and idle checks recover",
       status === 0,
       { stdout, stderr },
     );
