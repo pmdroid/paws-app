@@ -401,7 +401,7 @@ export function createCloseoutSession(
     report: (request) =>
       exclusive(async () => {
         const partial = request?.partial;
-        const signal = partial?.signal ?? options.signal;
+        const signal = partial?.signal;
         signal?.throwIfAborted();
         const rulecheckResult = await rulecheck();
         const prepared = await prepare();
