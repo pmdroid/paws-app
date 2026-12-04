@@ -122,6 +122,12 @@ export type {
   RebaseResult,
   SerialMergeInput,
 } from "./merge";
+export {
+  GITHUB_WORKSPACE_RETRY_MS,
+  GitHubWorkspaceFault,
+  gitHubReadFault,
+  isGitHubWorkspaceFault,
+} from "./workspace-fault";
 export { cleanLogLines, PULL_RUN_MISSING, readHeadCheckRuns, readPullCi } from "./readiness";
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
 export type { CiRerunInput, CiRerunRequest, CiRerunTarget } from "./ci-rerun";

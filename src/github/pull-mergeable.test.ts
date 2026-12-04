@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { PULL_MERGEABLE_RETRY_MS, readPullMergeable } from "./pull-mergeable";
 import type { GitHubClient } from "./types";
 
-function read(mergeable: (boolean | null)[]) {
+function read(mergeable: (boolean | null)[], status = 200) {
   const sleeps: number[] = [];
   let reads = 0;
   const client: GitHubClient = {
     async request() {
       const value = mergeable[Math.min(reads++, mergeable.length - 1)];
-      return { status: 200, body: { state: "open", mergeable: value, head: { sha: "h" } } };
+      return { status, body: { state: "open", mergeable: value, head: { sha: "h" } } };
     },
   };
   const result = readPullMergeable({
@@ -38,4 +38,8 @@ test("a mergeable state GitHub still computes is retried every 2 s, at most 3 ti
     PULL_MERGEABLE_RETRY_MS,
     PULL_MERGEABLE_RETRY_MS,
   ]);
+});
+
+test("a missing pull request returns null", async () => {
+  expect(await read([null], 404).result).toBeNull();
 });

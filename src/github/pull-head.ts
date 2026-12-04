@@ -1,7 +1,7 @@
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";
-import type { GitHubClient } from "./types";
+import { GitHubHttpError, type GitHubClient } from "./types";
 
 type HeadRead = {
   client: GitHubClient;
@@ -184,7 +184,7 @@ export async function readRef(input: HeadRead & { ref: string }): Promise<string
   if (read.status === 404) return null;
   const object = (read.body as { object?: { sha?: unknown; type?: unknown } } | null)?.object;
   if (read.status !== 200 || object?.type !== "commit" || typeof object.sha !== "string")
-    throw new Error(`Could not read ${input.ref}`);
+    throw new GitHubHttpError(read, `Could not read ${input.ref}`);
   return object.sha.toLowerCase();
 }
 

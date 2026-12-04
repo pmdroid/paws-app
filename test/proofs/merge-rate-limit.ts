@@ -6,7 +6,7 @@ import { createFetchGitHubClient } from "../../src/github";
 import { type Proof } from "./harness";
 
 export default {
-  covers: ["src/github/client.ts", "src/loop/merge-jobs.ts"],
+  covers: ["src/github/client.ts", "src/github/pull-mergeable.ts", "src/loop/merge-jobs.ts"],
   summary:
     "GitHub answers the merge step with a spent rate limit; the merge waits for the reset without spending an attempt, then merges.",
   noCi: true,
@@ -79,6 +79,35 @@ export default {
       "age the Paws publication record",
       await proof.waitFor("publication is recorded", () => proof.ageCandidate()),
     );
+    let calls = 0;
+    proof.github.client.request = (request) => {
+      calls++;
+      return request.method === "GET" && /\/pulls\/\d+$/.test(request.path)
+        ? limited.request(request)
+        : fake(request);
+    };
+    const held = async () =>
+      (await listJobs(proof.store)).find(
+        (job) =>
+          job.queue === JOB_KIND.merge &&
+          job.status === "pending" &&
+          (job.payload as { githubWorkspaceFaultLogged?: boolean }).githubWorkspaceFaultLogged,
+      );
+    await proof.waitFor("the mergeable read parks the merge", async () => !!(await held()), 5_000);
+    const hold = await held();
+    let ticks = 0;
+    const before = calls;
+    await proof.waitFor("three scheduler ticks during the hold", async () => ++ticks === 4);
+    proof.expect(
+      "the workspace hold stops GitHub calls without spending an attempt",
+      hold?.attempts === 0 && calls === before && proof.github.merged.size === 0,
+      hold,
+    );
+    proof.github.client.request = fake;
+    if (hold)
+      await proof.store.run((q) =>
+        q.exec(q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, hold.id))),
+      );
     const merged = await proof.waitFor(
       "the item is merged",
       async () => ["merged", "failed", "manual"].includes((await proof.itemState()) ?? ""),

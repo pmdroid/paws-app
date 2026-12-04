@@ -1,8 +1,9 @@
-import { GitHubWorkspaceFault, isGitHubWorkspaceFault } from "./github-workspace-fault";
 import type { CiResult } from "../closeout-spec";
 import { isTransient } from "../core";
 import {
   CI_TEST_SHARDS,
+  GitHubWorkspaceFault,
+  isGitHubWorkspaceFault,
   githubRateLimitResetAt,
   type CandidateCiResult,
   type PassedCheck,

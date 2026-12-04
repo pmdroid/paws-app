@@ -1,4 +1,5 @@
 import { isTransient } from "../core";
+import { GITHUB_WORKSPACE_RETRY_MS } from "./workspace-fault";
 import {
   GitHubHttpError,
   GitHubNetworkError,
@@ -89,15 +90,15 @@ function retryAfterHeaderMs(headers: Headers): number | undefined {
 }
 
 function limitsOf(response: Response): Pick<GitHubResponse, "retryAfterMs" | "rateLimitResetAt"> {
-  const retryAfterMs = retryAfterHeaderMs(response.headers);
   const reset = response.headers.get("x-ratelimit-reset")?.trim() ?? "";
   const spent =
     (response.status === 403 || response.status === 429) &&
-    response.headers.get("x-ratelimit-remaining")?.trim() === "0" &&
-    /^\d+$/.test(reset);
+    response.headers.get("x-ratelimit-remaining")?.trim() === "0";
+  const retryAfterMs =
+    retryAfterHeaderMs(response.headers) ?? (spent ? GITHUB_WORKSPACE_RETRY_MS : undefined);
   return {
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
-    ...(spent ? { rateLimitResetAt: Number(reset) * 1000 } : {}),
+    ...(spent && /^\d+$/.test(reset) ? { rateLimitResetAt: Number(reset) * 1000 } : {}),
   };
 }
 
