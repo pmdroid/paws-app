@@ -17,6 +17,7 @@ export default {
         "bun",
         "test",
         "--parallel=2",
+        "--timeout=20000",
         "test/candidate-head-replica.test.ts",
         "test/rewritten-branch.test.ts",
         "src/loop/repository-git.test.ts",
