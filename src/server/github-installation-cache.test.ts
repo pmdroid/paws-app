@@ -67,7 +67,7 @@ test("an uninstalled installation leaves the cache instead of being polled every
   await expect(cache.list(app)).rejects.toThrow("status 404");
 });
 
-test("a load GitHub may recover from keeps the cached list and tries again on the next sweep", async () => {
+test("a GitHub outage keeps the cached list and defers refresh until the hold clears", async () => {
   const { state, cache } = installation();
   await cache.list(app);
   state.mintStatus = 502;
@@ -75,10 +75,15 @@ test("a load GitHub may recover from keeps the cached list and tries again on th
   await cache.sweep();
   const polled = state.calls.length;
   await cache.sweep();
-  expect(state.calls.length).toBeGreaterThan(polled);
+  await cache.refresh(app.installationId);
+  expect(state.calls.length).toBe(polled);
   expect((await cache.list(app)).repositories).toEqual([
     { repository: "acme/widgets", private: false },
   ]);
+  state.now += 5 * 60_000;
+  state.mintStatus = 201;
+  await cache.sweep();
+  expect(state.calls.length).toBeGreaterThan(polled);
 });
 
 test("a load that fails after a newer refresh succeeded leaves the refreshed entry cached", async () => {

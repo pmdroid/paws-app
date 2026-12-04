@@ -59,8 +59,11 @@ async function pages(
       Array.isArray(response.body.repositories)
         ? response.body.repositories
         : null;
-    if (response.status === 404)
-      throw new GitHubTokenError("GitHub repositories could not be read (status 404)", response);
+    if (response.status === 401 || response.status === 404)
+      throw new GitHubTokenError(
+        `GitHub repositories could not be read (status ${response.status})`,
+        response,
+      );
     if (entries === null)
       throw new Error(`GitHub repositories could not be read (status ${response.status})`);
     for (const entry of entries) {

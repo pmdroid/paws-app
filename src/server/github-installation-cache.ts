@@ -2,6 +2,9 @@ import type { ActiveGitHubApp } from "../auth";
 import {
   createFetchGitHubClient,
   GitHubTokenError,
+  GITHUB_WORKSPACE_RETRY_MS,
+  gitHubReadFault,
+  type GitHubWorkspaceFault,
   listAppRepositories,
   type GitHubWebhook,
 } from "../github";
@@ -9,9 +12,12 @@ import { journalCaught } from "../journal";
 
 type App = ActiveGitHubApp & { installationId: string };
 type Listing = { repositories: { repository: string; private: boolean }[]; refreshedAt: number };
-type Entry = { app: App; listing?: Listing; loading?: Promise<Listing> };
-
-const GONE_STATUSES = new Set([401, 403, 404]);
+type Entry = {
+  app: App;
+  listing?: Listing;
+  loading?: Promise<Listing>;
+  hold?: { until: number; fault: GitHubWorkspaceFault };
+};
 
 export type InstallationRepositoryCache = ReturnType<typeof createInstallationRepositoryCache>;
 
@@ -22,7 +28,10 @@ export function createInstallationRepositoryCache(
   const entries = new Map<string, Entry>();
   const keyOf = (app: App) => `${app.appId}:${app.installationId}`;
   const stale = (entry: Entry) => !entry.listing || now() - entry.listing.refreshedAt >= 600_000;
+  const held = (entry: Entry) => (entry.hold && now() < entry.hold.until ? entry.hold : null);
   function load(entry: Entry, force = false): Promise<Listing> {
+    const hold = held(entry);
+    if (hold) return Promise.reject(hold.fault);
     if (entry.loading && !force) return entry.loading;
     const http = options.fetch ?? fetch;
     const signal = AbortSignal.timeout(10_000);
@@ -47,21 +56,31 @@ export function createInstallationRepositoryCache(
       })
       .catch((caught: unknown) => {
         const key = keyOf(entry.app);
-        const gone = caught instanceof GitHubTokenError && GONE_STATUSES.has(caught.status ?? 0);
-        if (gone && entry.loading === loading && entries.get(key) === entry) entries.delete(key);
-        throw caught;
+        const fault =
+          caught instanceof GitHubTokenError && caught.status === 404
+            ? null
+            : gitHubReadFault(caught);
+        if (entry.loading === loading && entries.get(key) === entry) {
+          if (fault) entry.hold = { until: now() + GITHUB_WORKSPACE_RETRY_MS, fault };
+          else if (
+            caught instanceof GitHubTokenError &&
+            (caught.status === 403 || caught.status === 404)
+          )
+            entries.delete(key);
+        }
+        throw fault ?? caught;
       });
     entry.loading = loading;
     return loading.finally(() => {
       if (entry.loading === loading) entry.loading = undefined;
     });
   }
-  const background = (entry: Entry, force = false) =>
-    load(entry, force).then(
-      () => undefined,
-      (caught: unknown) =>
-        journalCaught(caught, "github-installation-cache.load", null, "the cached list stays"),
+  async function background(entry: Entry, force = false) {
+    if (held(entry)) return;
+    await load(entry, force).catch((caught: unknown) =>
+      journalCaught(caught, "github-installation-cache.load", null, "the cached list stays"),
     );
+  }
   return {
     list(app: App): Promise<Listing> {
       const key = keyOf(app);

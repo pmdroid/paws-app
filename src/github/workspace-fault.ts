@@ -1,5 +1,5 @@
 import { isTransient, isTransientGitError } from "../core";
-import { GitHubHttpError, GitHubNetworkError, GitHubTokenError } from "../github";
+import { GitHubHttpError, GitHubNetworkError, GitHubTokenError } from "./types";
 
 export const GITHUB_WORKSPACE_RETRY_MS = 5 * 60_000;
 
@@ -31,4 +31,15 @@ export function isGitHubWorkspaceFault(error: unknown, githubRequest = false): b
     current = cause;
   }
   return false;
+}
+
+export function gitHubReadFault(error: unknown): GitHubWorkspaceFault | null {
+  if (error instanceof GitHubWorkspaceFault) return error;
+  if (
+    isGitHubWorkspaceFault(error, true) ||
+    ((error instanceof GitHubHttpError || error instanceof GitHubTokenError) &&
+      (error.status === 401 || isTransient(error)))
+  )
+    return new GitHubWorkspaceFault(error);
+  return null;
 }

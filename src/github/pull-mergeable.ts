@@ -3,7 +3,8 @@ import { z } from "zod";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
 import { repoApiPath } from "./client";
-import type { GitHubClient } from "./types";
+import { GitHubHttpError, type GitHubClient } from "./types";
+import { gitHubReadFault } from "./workspace-fault";
 
 /** Reads of a pull request while GitHub still computes `mergeable`. */
 export const PULL_MERGEABLE_READS = 4;
@@ -66,6 +67,8 @@ async function readOnce(
       token,
       ...(input.signal ? { signal: input.signal } : {}),
     });
+    const fault = response.status === 200 ? null : gitHubReadFault(new GitHubHttpError(response));
+    if (fault) throw fault;
     const parsed = pullSchema.safeParse(response.body);
     if (response.status !== 200 || !parsed.success) return null;
     const pull = parsed.data;
@@ -82,6 +85,8 @@ async function readOnce(
     };
   } catch (error) {
     if (input.signal?.aborted) throw error;
+    const fault = gitHubReadFault(error);
+    if (fault) throw fault;
     journalCaught(error, "pull-mergeable.readOnce", null);
     return null;
   }

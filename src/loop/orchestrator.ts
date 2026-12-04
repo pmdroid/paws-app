@@ -538,6 +538,9 @@ import {
   fetchUpstreamMain,
   leaveGitHubMergeQueue,
   readPullMergeable,
+  GITHUB_WORKSPACE_RETRY_MS,
+  gitHubReadFault,
+  isGitHubWorkspaceFault,
   readHeadCheckRuns,
   readReviewThreads,
   readPullCi,
@@ -918,7 +921,6 @@ import {
   recoveryBudgetQuestion,
 } from "./recovery-budget";
 import { GitHubInstallationCheck, type GitHubIntegration } from "./github-integration";
-import { GITHUB_WORKSPACE_RETRY_MS, isGitHubWorkspaceFault } from "./github-workspace-fault";
 import {
   interpretRepositoryAnswer,
   chooseRepository,
@@ -3005,9 +3007,7 @@ export class Orchestrator {
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
     const pull = item ? await this.store.run((q) => getItemPullRequestSteps(q, item.id)) : null;
     if (!item || item.state !== "merge_queue" || pull === null) return false;
-    const read = await this.readItemPull(item, pull.pullNumber, context.signal, 1).catch(
-      () => null,
-    );
+    const read = await this.readItemPull(item, pull.pullNumber, context.signal, 1);
     if (read === null || !read.open || read.merges !== "conflict") return false;
     const found = `merge attempt got ${error.message}; pull request #${pull.pullNumber} at ${read.head.slice(0, 7)}`;
     if (await this.sendBackForConflict(item, read.head, found)) return true;
@@ -14290,6 +14290,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!start) return "";
     this.runStartHeads.set(item.id, start);
     const moved = await this.branchRead(item, signal).catch((caught: unknown) => {
+      const fault = gitHubReadFault(caught);
+      if (fault) throw fault;
       journalCaught(caught, "orchestrator.adoptBranchArrivals", item.id, "keeping the candidate");
       return null;
     });
