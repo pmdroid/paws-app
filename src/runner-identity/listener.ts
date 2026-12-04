@@ -1,4 +1,4 @@
-import { journalCaught } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { createSecureServer, type Http2ServerRequest, type Http2ServerResponse } from "node:http2";
@@ -52,10 +52,23 @@ export async function startRunnerListener<Runner>(options: {
   const log = options.log ?? console.warn;
   const parseCertificate = options.parseCertificate ?? ((raw: Buffer) => new X509Certificate(raw));
   const connections = new Map<TLSSocket, RunnerPeer | null>();
+  const missingCertificateUntil = new Map<string, number>();
   const revoked = new Set<string>();
   const pending = new Set<Promise<void>>();
   let stopped = false;
   let lifecycle = Promise.resolve();
+  function logMissingCertificate(socket: TLSSocket) {
+    const address = socket.remoteAddress ?? "unknown";
+    const time = now();
+    for (const [remote, until] of missingCertificateUntil) {
+      if (until > time) break;
+      missingCertificateUntil.delete(remote);
+    }
+    if ((missingCertificateUntil.get(address) ?? -Infinity) > time) return;
+    missingCertificateUntil.delete(address);
+    missingCertificateUntil.set(address, time + 10 * 60_000);
+    journal(`Runner TLS connection refused from ${address}: client certificate is missing`);
+  }
   function createServer(tls: RunnerTls) {
     createSecureContext(tls);
     const server = createSecureServer({
@@ -74,7 +87,13 @@ export async function startRunnerListener<Runner>(options: {
     });
     server.on("secureConnection", (socket: TLSSocket) => {
       try {
-        const peer = readPeer(socket, now(), parseCertificate);
+        const raw = socket.getPeerCertificate()?.raw;
+        if (!raw) {
+          logMissingCertificate(socket);
+          socket.destroy();
+          return;
+        }
+        const peer = readPeer(socket, raw, now(), parseCertificate);
         connections.set(socket, peer);
         socket.once("close", () => connections.delete(socket));
         if (revoked.has(peer.fingerprint))
@@ -86,7 +105,10 @@ export async function startRunnerListener<Runner>(options: {
         socket.destroy();
       }
     });
-    server.on("tlsClientError", () => {});
+    server.on("tlsClientError", (error, socket) => {
+      if ("code" in error && error.code === "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE")
+        logMissingCertificate(socket);
+    });
     server.on("request", (request, response) => {
       const operation = handle(request, response).finally(() => pending.delete(operation));
       pending.add(operation);
@@ -261,12 +283,11 @@ function bodyLimit(method: string | undefined, path: string): number {
 
 function readPeer(
   socket: TLSSocket,
+  raw: Buffer,
   now: number,
   parseCertificate: (raw: Buffer) => X509Certificate,
 ): RunnerPeer {
   if (!socket.authorized) throw new Error("Runner TLS peer is not verified");
-  const raw = socket.getPeerCertificate().raw;
-  if (!raw) throw new Error("Runner TLS certificate is missing");
   const certificate = parseCertificate(raw);
   const notAfter = Date.parse(certificate.validTo);
   if (
