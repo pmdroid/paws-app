@@ -9,7 +9,7 @@ import {
 } from "../live-preview";
 import {
   redactAgentText,
-  RUNNER_ERROR_MESSAGE_LIMIT,
+  RunnerResultSchema,
   redactGitHubTokens,
   redactedJson,
   runnerCommandAccount,
@@ -1285,7 +1285,10 @@ export async function executeRunnerCommand(
         redactAgentText(nameFromError, exact).replace(/\s+/g, " ").trim() || "Error";
       const detail = `${errorClass}: ${redacted}`;
       writeJournal(`runner failure unclassified ${detail.replace(/\s+/g, " ")}`);
-      return `Run failed during ${name}: ${detail}`.slice(0, RUNNER_ERROR_MESSAGE_LIMIT);
+      return `Run failed during ${name}: ${detail}`.slice(
+        0,
+        RunnerResultSchema.shape.errorMessage.unwrap().maxLength ?? undefined,
+      );
     }
     const said = redacted
       .replace(/\s+/g, " ")
