@@ -28,6 +28,7 @@ import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 
 type Setup = Awaited<ReturnType<typeof setup>>;
@@ -146,6 +147,7 @@ async function setup() {
   run(["clone", "-q", "--bare", source, mirror]);
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId: await runnerFixtureInstance(db, now),
     work,
     results,
     health,

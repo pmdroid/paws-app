@@ -1,3 +1,4 @@
+import { runnerFixtureInstance } from "../runner-instance-fixture";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -260,6 +261,7 @@ async function remoteFixture(
     );
     const backend = createRemoteAgentRunner({
       store: db,
+      instanceId: await runnerFixtureInstance(db),
       work: coordinator.work,
       results: coordinator.results,
       health: coordinator.health,

@@ -92,11 +92,11 @@ export function createRemoteCheckpoint(options: {
   now?: () => number;
   pollIntervalMs?: number;
 }) {
-  const { store, work } = options;
+  const { store: defaultStore, work } = options;
   const now = options.now ?? Date.now;
   const pending = new Map<string, Promise<string | null>>();
   /** Sends the checkpoint command, or returns null when the run cannot answer one. */
-  function ask(runId: string) {
+  function ask(runId: string, store: Db) {
     return store.transaction(function* (q) {
       const row = yield* openRunnerWorkCommandSteps(q, runId);
       if (!row) return null;
@@ -131,6 +131,7 @@ export function createRemoteCheckpoint(options: {
     });
   }
   async function wait(
+    store: Db,
     runId: string,
     request: NonNullable<Awaited<ReturnType<typeof ask>>>,
   ): Promise<string | null> {
@@ -169,19 +170,22 @@ export function createRemoteCheckpoint(options: {
     return null;
   }
   /** Null as soon as nothing was asked of the runner; the stop need not wait then. */
-  return function checkpointBeforeStop(runId: string): Promise<string | null> {
+  return function checkpointBeforeStop(
+    runId: string,
+    owned = defaultStore,
+  ): Promise<string | null> {
     const running = pending.get(runId);
     if (running) return running;
     const waiting = (async () => {
       let request: Awaited<ReturnType<typeof ask>>;
       try {
-        request = await ask(runId);
+        request = await ask(runId, owned);
       } catch (error) {
         journalCaught(error, "runner-backend.checkpointBeforeStop", null);
         return null;
       }
       if (!request) return null;
-      return wait(runId, request).catch((error: unknown) => {
+      return wait(owned, runId, request).catch((error: unknown) => {
         journalCaught(error, "runner-backend.checkpointBeforeStop", null);
         return null;
       });

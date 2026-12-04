@@ -1,3 +1,4 @@
+import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "../runner-instance-fixture";
 import {
   bindFixtureAccounts,
   CURRENT_RUNNER_RELEASE,
@@ -68,11 +69,11 @@ import {
   createFakeRunnerTranscriptObjects,
   RUNNER_TRANSCRIPT_CHUNK_BYTES,
 } from "../../src/runner-transcripts";
-import { openQuestionSteps } from "../../src/questions";
+import { answerQuestionSteps, openQuestionSteps } from "../../src/questions";
 import { answerQuestionPg as answerQuestion, askPg as askQuestion } from "../questions";
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
-import { applyWorkItemEvent, applyWorkItemEventSteps } from "../../src/db";
+import { applyWorkItemEventSteps } from "../../src/db";
 import {
   PawsShutdown,
   RecoveryBudgetExhausted,
@@ -268,6 +269,11 @@ export async function probeRunnerBackend(
   const artifacts = createRunnerArtifactStore({ root: join(root, "artifact-store"), work });
   let published = false;
   const bot = { appId: "99", login: "paws-test[bot]", id: 88 };
+  const instanceId = await runnerFixtureInstance(db, now);
+  const advance = async (at: number) => {
+    await advanceRunnerFixtureInstance(db, instanceId, at);
+    now = at;
+  };
   const backendOptions: Parameters<typeof createRemoteAgentRunner>[0] = {
     async checkpointBot(repository) {
       assert.equal(repository, "fixture/repository");
@@ -275,6 +281,7 @@ export async function probeRunnerBackend(
     },
     artifacts,
     store: db,
+    instanceId,
     work,
     results,
     health,
@@ -1284,7 +1291,7 @@ export async function probeRunnerBackend(
       ).token,
       result: { ...result(acceptedCommand), candidateSha: head },
     });
-    now += 60_001;
+    await advance(now + 60_001);
     const fetchedBeforeExpiry = fetched;
     const recovered = await backend
       .forItem(accepted.id)(input(accepted))
@@ -2203,8 +2210,14 @@ export async function probeRunnerBackend(
             });
             opened = true;
             await delay(10, undefined, { signal: context.signal });
-            await answerQuestion(db, question.id, { answer: "yes", answeredBy: "owner", now });
-            await applyWorkItemEvent(db, asked.id, "answer_received");
+            await db.transaction(function* (q) {
+              yield* answerQuestionSteps(q, question.id, {
+                answer: "yes",
+                answeredBy: "owner",
+                now,
+              });
+              yield* applyWorkItemEventSteps(q, asked.id, "answer_received");
+            });
             return { answer: "yes" };
           },
         },
@@ -2453,7 +2466,7 @@ export async function probeRunnerBackend(
     const expiring = backend.forItem(expired.id)(input(expired));
     const expiry = assert.rejects(expiring, /lease expired/);
     await next();
-    now += 60_000 + RUNNER_LEASE_GRACE_MS;
+    await advance(now + 60_000 + RUNNER_LEASE_GRACE_MS);
     await expiry;
     observe(
       "expired remote lease rejects the waiting result and cannot silently run locally",
@@ -2614,7 +2627,7 @@ export async function probeRunnerBackend(
         };
         const implemented = await step(firstHost, "implementer");
         // An idle runner and more than the old grace period cannot draw this run away.
-        now += 180_001;
+        await advance(now + 180_001);
         for (const id of hostIds) await work.heartbeat(id);
         await step(firstHost, "reviewer");
         const sameRunnerFix = await step(firstHost, "implementer");
@@ -2754,7 +2767,7 @@ export async function probeRunnerBackend(
         prepareInputFiles: async ({ prompt }) => {
           if (!delayedPreparation) {
             delayedPreparation = true;
-            now += 16_000;
+            await advance(now + 16_000);
             for (const hostId of hostIds) await work.heartbeat(hostId);
             await memberChecked();
           }
@@ -2872,7 +2885,7 @@ export async function probeRunnerBackend(
     const pinnedPause = await usagePause(db, failoverItem.run.id);
     assert(pinnedPause);
     assert.equal((await work.commands(hostIds[2]!)).length, 0);
-    now = pinnedPause.resumeAt;
+    await advance(pinnedPause.resumeAt);
     for (const hostId of hostIds) await work.heartbeat(hostId);
     await memberChecked();
     const thirdAttempt = await next(hostIds[1]!);
@@ -2979,13 +2992,12 @@ export async function probeRunnerBackend(
             continuationState.questionId = question.id;
             while (continuationState.answer === null)
               await delay(1, undefined, { signal: context.signal });
-            await answerQuestion(db, question.id, {
-              answer: continuationState.answer,
-              answeredBy: "owner",
-              now,
+            const answer = continuationState.answer;
+            await db.transaction(function* (q) {
+              yield* answerQuestionSteps(q, question.id, { answer, answeredBy: "owner", now });
+              yield* applyWorkItemEventSteps(q, artifactItem.id, "answer_received");
             });
-            await applyWorkItemEvent(db, artifactItem.id, "answer_received");
-            return { answer: continuationState.answer };
+            return { answer };
           },
         },
       }),
@@ -3096,7 +3108,7 @@ export async function probeRunnerBackend(
       },
     );
     {
-      now += 120_001;
+      await advance(now + 120_001);
       for (const id of hostIds) await work.heartbeat(id);
       const reviewEvents: string[] = [];
       const independentReview = placedBackend.forItem(artifactItem.id)(
@@ -3323,7 +3335,7 @@ export async function probeRunnerBackend(
       assert.deepEqual(lines, [
         usageLimitNotice("codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
       ]);
-      now += 240_000;
+      await advance(now + 240_000);
       for (const hostId of hostIds) await work.heartbeat(hostId);
       await memberChecked();
       const placedOn = await dispatched();

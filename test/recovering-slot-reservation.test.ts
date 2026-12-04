@@ -18,6 +18,8 @@ import {
   getWorkItem,
   insertRun,
   listJobs,
+  heartbeatInstance,
+  INSTANCE_HEARTBEAT_MS,
   listWorkItems,
   putWorkspaceUser,
   recordLinearInstallation,
@@ -37,6 +39,7 @@ import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -272,8 +275,10 @@ async function runRecovering(input: {
     },
   };
   const placement = input.wrap?.(trackedPlacement, db) ?? trackedPlacement;
+  const instanceId = await runnerFixtureInstance(db);
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId,
     work,
     results,
     health,
@@ -341,7 +346,12 @@ async function runRecovering(input: {
   const handled = new Set<string>();
   const runnerIds = [runnerId];
   const runner = (async () => {
+    let lastHeartbeat = 0;
     while (!sim.stopped) {
+      if (Date.now() - lastHeartbeat >= INSTANCE_HEARTBEAT_MS) {
+        lastHeartbeat = Date.now();
+        await heartbeatInstance(db, instanceId, lastHeartbeat);
+      }
       for (const simulatedRunnerId of runnerIds) {
         await seed(db, (q) =>
           q.orm

@@ -14,6 +14,7 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { JOB_KIND, delegationHasOpenWork, type WorkItemState } from "../core";
 import { type Q, type Db } from "./db";
+import { clearAbandonedRunnerReservationsSteps } from "./runner-reservations";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
 import { ciWaitingSql, laneHelperSql } from "./runner-capacity";
@@ -203,6 +204,7 @@ export async function saveSchedulerAdmission(store: Db, row: SchedulerAdmission)
 }
 
 export function* schedulerItemsSteps(q: Q, now: number) {
+  yield* clearAbandonedRunnerReservationsSteps(q, now);
   const i = alias(q.t.workItem, "i");
   const e = alias(q.t.mergeQueueEntry, "e");
   const s = alias(q.t.linearSession, "s");
@@ -278,6 +280,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
 }
 
 export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
+  yield* clearAbandonedRunnerReservationsSteps(q, now);
   const r = alias(q.t.runner, "r");
   const { vmHost } = q.t;
   const least = sql.raw("LEAST");
@@ -353,6 +356,7 @@ export function* pendingRunnerWaitsSteps(q: Q, seenAfter: number) {
 }
 
 export function* schedulerRunnerSlotsSteps(q: Q, now: number) {
+  yield* clearAbandonedRunnerReservationsSteps(q, now);
   const { job, schedulerAdmission: admission, workItem: item } = q.t;
   const runnerId = jsonField(job.payload, "admissionRunnerId");
   return yield* q.all(

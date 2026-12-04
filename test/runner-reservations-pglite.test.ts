@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   RUNNER_RESERVATION_MS,
   pgSchema,
+  heartbeatInstance,
   releaseRunnerReservation,
   reserveRunnerSlot,
   runnerReservationHolder,
@@ -11,6 +12,7 @@ import {
   unassignedRunnerReservationsSteps,
   type Db,
 } from "../src/db";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { describePglite, type PgliteTestDb } from "./pglite-fixtures";
 
 const open: PgliteTestDb[] = [];
@@ -36,18 +38,20 @@ async function assign(db: Db, runId: string, runnerId: string): Promise<void> {
 }
 
 describePglite((connect) => {
-  test("one instance holds a run's reservation until it expires, and counts show other instances' unassigned ones", async () => {
+  test("one instance holds a run's reservation until its owner goes stale, and counts show other instances' unassigned ones", async () => {
     const handle = await connect();
     open.push(handle);
     const { db } = handle;
     await withoutForeignKeys(db);
     const now = 1_800_000_000_000;
+    const first = await runnerFixtureInstance(db, now);
+    const second = await runnerFixtureInstance(db, now);
 
     expect(
       await reserveRunnerSlot(db, {
         runId: "run-1",
         runnerId: "acme-box",
-        instanceId: "acme-a",
+        instanceId: first,
         now,
       }),
     ).toBe(true);
@@ -55,43 +59,34 @@ describePglite((connect) => {
       await reserveRunnerSlot(db, {
         runId: "run-1",
         runnerId: "acme-box",
-        instanceId: "acme-b",
+        instanceId: second,
         now,
       }),
     ).toBe(false);
-    expect(
-      await reserveRunnerSlot(db, {
-        runId: "run-1",
-        runnerId: "acme-box",
-        instanceId: "acme-a",
-        now,
-      }),
-    ).toBe(true);
-    expect(await runnerReservationHolder(db, "run-1", now)).toBe("acme-a");
-    expect(await unassignedRunnerReservations(db, now, "acme-b")).toEqual(
-      new Map([["acme-box", 1]]),
-    );
-    expect(await unassignedRunnerReservations(db, now, "acme-a")).toEqual(new Map());
-    expect(await unassignedRunnerReservations(db, now, "acme-b", "run-1")).toEqual(new Map());
+    expect(await runnerReservationHolder(db, "run-1", now)).toBe(first);
+    expect(await unassignedRunnerReservations(db, now, second)).toEqual(new Map([["acme-box", 1]]));
+    expect(await unassignedRunnerReservations(db, now, first)).toEqual(new Map());
+    expect(await unassignedRunnerReservations(db, now, second, "run-1")).toEqual(new Map());
 
     await assign(db, "run-1", "acme-box");
-    expect(await unassignedRunnerReservations(db, now, "acme-b")).toEqual(new Map());
+    expect(await unassignedRunnerReservations(db, now, second)).toEqual(new Map());
 
-    const later = now + RUNNER_RESERVATION_MS;
+    const later = now + RUNNER_RESERVATION_MS / 2;
+    await heartbeatInstance(db, second, later);
     expect(await runnerReservationHolder(db, "run-1", later)).toBeNull();
     expect(
       await reserveRunnerSlot(db, {
         runId: "run-1",
         runnerId: "acme-box",
-        instanceId: "acme-b",
+        instanceId: second,
         now: later,
       }),
     ).toBe(true);
-    expect(await runnerReservationHolder(db, "run-1", later)).toBe("acme-b");
+    expect(await runnerReservationHolder(db, "run-1", later)).toBe(second);
 
-    await releaseRunnerReservation(db, "run-1", "acme-a");
-    expect(await runnerReservationHolder(db, "run-1", later)).toBe("acme-b");
-    await releaseRunnerReservation(db, "run-1", "acme-b");
+    await releaseRunnerReservation(db, "run-1", first);
+    expect(await runnerReservationHolder(db, "run-1", later)).toBe(second);
+    await releaseRunnerReservation(db, "run-1", second);
     expect(await runnerReservationHolder(db, "run-1", later)).toBeNull();
   });
 
@@ -101,18 +96,20 @@ describePglite((connect) => {
     const { db } = handle;
     await withoutForeignKeys(db);
     const now = 1_800_000_000_000;
+    const first = await runnerFixtureInstance(db, now);
+    const second = await runnerFixtureInstance(db, now);
     for (const runId of ["run-1", "run-2", "run-3"])
       await db.run((q) =>
         reserveRunnerSlotSteps(q, {
           runId,
           runnerId: "acme-box",
-          instanceId: "acme-a",
+          instanceId: first,
           now,
         }),
       );
     await assign(db, "run-1", "acme-box");
     await assign(db, "run-2", "acme-other");
-    expect(await db.run((q) => unassignedRunnerReservationsSteps(q, now, "acme-b"))).toEqual(
+    expect(await db.run((q) => unassignedRunnerReservationsSteps(q, now, second))).toEqual(
       new Map([["acme-box", 2]]),
     );
   });

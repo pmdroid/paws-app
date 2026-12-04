@@ -16,14 +16,18 @@ export function createRemoteCancellation(options: {
   now?: () => number;
   pollIntervalMs?: number;
   /** Publishes a running run's work as a WIP commit before the cancel stops it. */
-  checkpoint?: (runId: string) => Promise<unknown> | null;
+  checkpoint?: (runId: string, store?: Db) => Promise<unknown> | null;
 }) {
-  const { store, work } = options;
+  const { store: defaultStore, work } = options;
   const now = options.now ?? Date.now;
-  return async function cancelItem(itemId: string, signal?: AbortSignal): Promise<void> {
+  return async function cancelItem(
+    itemId: string,
+    signal?: AbortSignal,
+    store = defaultStore,
+  ): Promise<void> {
     if (options.checkpoint) {
       const running = await store.run((q) => itemOpenRunnerWorkRunsSteps(q, itemId));
-      const waiting = running.map((row) => options.checkpoint!(row.runId)).filter(Boolean);
+      const waiting = running.map((row) => options.checkpoint!(row.runId, store)).filter(Boolean);
       if (waiting.length) await Promise.all(waiting);
     }
     const requests = await store.transaction(function* (q) {

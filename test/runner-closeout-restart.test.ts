@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
@@ -44,6 +45,7 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seedCandidate } from "./helpers";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
 import { copyMigratedPglite } from "./pglite";
 
@@ -155,7 +157,7 @@ async function fixture(agentRead?: AgentRead) {
 
   const keys = generateKeyPairSync("ed25519");
   await boundPlacementAccounts(db);
-  function open() {
+  async function open() {
     const work = createRunnerWork({
       store: db,
       keyId: "fixture",
@@ -168,6 +170,7 @@ async function fixture(agentRead?: AgentRead) {
     boundResultSubmissions(db, results, health);
     const backend = createRemoteAgentRunner({
       store: db,
+      instanceId: await runnerFixtureInstance(db),
       work,
       results,
       health,
@@ -179,7 +182,7 @@ async function fixture(agentRead?: AgentRead) {
     });
     return { work, results, backend };
   }
-  let services = open();
+  let services = await open();
 
   // The runner keeps heartbeating and acknowledging while Paws restarts.
   const placed: CloseoutCommand[] = [];
@@ -374,6 +377,19 @@ async function fixture(agentRead?: AgentRead) {
         },
       });
     },
+    async expireRunnerLease() {
+      sim.paused = true;
+      await waitFor(() => !sim.busy);
+      const lease = await db.run((q) =>
+        q.one(
+          q.orm
+            .select({ until: q.t.runnerWork.leaseUntil })
+            .from(q.t.runnerWork)
+            .where(eq(q.t.runnerWork.runId, run.id)),
+        ),
+      );
+      return lease!.until + RUNNER_LEASE_GRACE_MS + 1_000;
+    },
     async restart(probe?: (dir: string) => Promise<void>) {
       sim.paused = true;
       while (sim.busy) await Bun.sleep(1);
@@ -381,7 +397,7 @@ async function fixture(agentRead?: AgentRead) {
       await probe?.(dir);
       store = await openPawsStore({ url: null, pgliteDir: dir });
       db = store.store;
-      services = open();
+      services = await open();
       sim.paused = false;
     },
     async close() {
@@ -623,7 +639,7 @@ test("a verifying item whose runner lease ran past its grace re-verifies as befo
   try {
     await shutDownMidCommand(f, f.review);
     expect(await f.commandCount("cancel")).toBe(0);
-    const later = Date.now() + 60_001 + RUNNER_LEASE_GRACE_MS;
+    const later = await f.expireRunnerLease();
     await prepareShutdown(f.db, later);
     expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
       state: "verifying",

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { count, eq, sql } from "drizzle-orm";
 import type { AcpEvent } from "../src/acp";
-import { PawsShutdown } from "../src/core";
+import { PawsShutdown, RunnerCapacityWait } from "../src/core";
 import {
   beginImplementRun,
   bindLinearSessionTask,
@@ -23,6 +23,7 @@ import {
   recordLinearInstallation,
   recoverOnStartup,
   saveTaskMode,
+  stopInstance,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
@@ -37,6 +38,7 @@ import {
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { seed } from "./pglite-fixtures";
 import { copyMigratedPglite } from "./pglite";
 
@@ -117,7 +119,8 @@ async function fixture(pollIntervalMs: number | null = 5) {
   let downloads = 0;
   let reads = 0;
   await boundPlacementAccounts(db);
-  function open() {
+  async function open() {
+    const instanceId = await runnerFixtureInstance(db);
     const work = createRunnerWork({
       store: db,
       keyId: "fixture",
@@ -132,6 +135,7 @@ async function fixture(pollIntervalMs: number | null = 5) {
     boundResultSubmissions(db, results, health);
     const backend = createRemoteAgentRunner({
       store: db,
+      instanceId,
       work,
       results,
       health,
@@ -147,9 +151,9 @@ async function fixture(pollIntervalMs: number | null = 5) {
         },
       },
     });
-    return { work, results, backend };
+    return { work, results, backend, instanceId };
   }
-  let services = open();
+  let services = await open();
 
   // The runner keeps heartbeating and acknowledging while Paws restarts.
   const tasks: Extract<RunnerCommand, { type: "task" }>[] = [];
@@ -228,6 +232,7 @@ async function fixture(pollIntervalMs: number | null = 5) {
     until,
     commandCount,
     runnerWork,
+    open,
     consumed,
     downloads: () => downloads,
     reads: () => reads,
@@ -295,7 +300,7 @@ async function fixture(pollIntervalMs: number | null = 5) {
       await store.close();
       store = await openPawsStore({ url: null, pgliteDir: path });
       db = store.store;
-      services = open();
+      services = await open();
       sim.paused = false;
     },
     async close() {
@@ -408,7 +413,8 @@ test("an answer task whose runner lease ran past its grace resumes from the star
     expect(await first).not.toBeNull();
     expect(await f.commandCount("cancel")).toBe(0);
 
-    const later = Date.now() + 60_001 + RUNNER_LEASE_GRACE_MS;
+    f.sim.paused = true;
+    const later = (await f.runnerWork())!.leaseUntil + RUNNER_LEASE_GRACE_MS + 1_000;
     await prepareShutdown(f.db, later);
     expect((await getWorkItem(f.db, f.item.id))?.state).toBe("recovering");
     await f.restart();
@@ -417,6 +423,64 @@ test("an answer task whose runner lease ran past its grace resumes from the star
     ]);
     expect(await getWorkItem(f.db, f.item.id)).toMatchObject({ recoveryAttempts: 1 });
   } finally {
+    await f.close();
+  }
+}, 60_000);
+
+test("a stopped reader cannot cancel, finish or publish after a successor attaches", async () => {
+  const f = await fixture();
+  const gate = Promise.withResolvers<void>();
+  const reading = Promise.withResolvers<void>();
+  const attached = Promise.withResolvers<void>();
+  const publish = Promise.withResolvers<void>();
+  const abort = new AbortController();
+  const stop = new AbortController();
+  const { backend, results, instanceId } = f.services;
+  const read = results.read;
+  results.read = async (...args) => {
+    reading.resolve();
+    await gate.promise;
+    return read(...args);
+  };
+  const old = backend
+    .forItem(f.item.id)(f.options(abort.signal))
+    .catch((error: unknown) => error);
+  let successor: ReturnType<ReturnType<typeof backend.forItem>> | undefined;
+  try {
+    await reading.promise;
+    await f.until(() => f.tasks.length === 1);
+    const candidate = await f.open();
+    const run = candidate.backend.forItem(f.item.id);
+    await expect(run(f.options(abort.signal))).rejects.toBeInstanceOf(RunnerCapacityWait);
+    await stopInstance(f.db, instanceId, Date.now());
+    successor = run({
+      ...f.options(stop.signal),
+      async testLane(lane) {
+        expect(lane.attached).toBe(true);
+        attached.resolve();
+        await publish.promise;
+      },
+    });
+    await attached.promise;
+    await f.say(f.tasks[0]!, 1, "After takeover.");
+    await f.finish(f.tasks[0]!);
+    abort.abort();
+    gate.resolve();
+    expect(await old).toBeInstanceOf(RunnerCapacityWait);
+    expect(await f.commandCount("cancel")).toBe(0);
+    expect(await f.commandCount("checkpoint")).toBe(0);
+    expect((await f.runnerWork())?.endedAt).toBeNull();
+    expect(messages(f.events)).toEqual([]);
+    publish.resolve();
+    expect((await successor).stopReason).toBe("end_turn");
+    expect(messages(f.events)).toEqual(["After takeover."]);
+    expect(f.tasks).toHaveLength(1);
+  } finally {
+    abort.abort();
+    gate.resolve();
+    stop.abort();
+    publish.resolve();
+    await Promise.allSettled([old, successor]);
     await f.close();
   }
 }, 60_000);
