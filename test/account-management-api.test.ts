@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { createAccountManagement } from "../src/account-management";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,11 +8,14 @@ import { createAccountUsage, fakeApiKeyProvider } from "../src/agent-auth";
 import { readAgentCredentialSteps } from "../src/credentials";
 import {
   agentCredentialCiphertextSteps,
+  bindAgentAccountSteps,
   centralAgentAccountsSteps,
   createAgentAccountSteps,
   duplicateAgentAccountsSteps,
   listAgentBindingsSteps,
+  recordAccountObservationSteps,
   saveProviderUsageSteps,
+  updateRunnerStatusSteps,
   writeAgentCredentialCiphertextSteps,
 } from "../src/db";
 import type { WorkspacePrincipal } from "../src/workspace";
@@ -313,7 +317,7 @@ describePglite((connect) => {
       expect(second).toEqual({
         status: 409,
         body: {
-          error: "This member already has a Claude account. Sign in to it on each runner instead.",
+          error: "This member already has a Claude account. Update its sign-in here instead.",
         } as unknown as Answer,
       });
       const home = await db.transaction((q) =>
@@ -429,6 +433,12 @@ describePglite((connect) => {
       expect((await send("GET", "", undefined, member)).body.accounts.map((a) => a.id)).toEqual([
         mine.body.id,
       ]);
+      expect(
+        (await send("PUT", "/order", { agent: "claude", ids: [work.id, home.id] })).status,
+      ).toBe(200);
+      expect(
+        (await send("PUT", "/order", { agent: "claude", ids: [mine.body.id] }, member)).status,
+      ).toBe(200);
       for (const [method, path, body] of [
         ["PUT", "/order", { agent: "claude", ids: [work.id, home.id] }],
         ["PUT", `/${work.id}/extra-usage`, { extraUsage: false }],
@@ -442,6 +452,197 @@ describePglite((connect) => {
       expect((await send("DELETE", `/${work.id}`)).status).toBe(200);
       expect((await send("GET", "")).body.accounts.map((a) => a.id)).toEqual([home.id]);
       expect(await candidates()).toEqual([home.id]);
+    } finally {
+      await handle.close();
+    }
+  });
+
+  test("re-enabling a signed-in account binds active owner runners activated while disabled", async () => {
+    const handle = await connect();
+    const { db } = handle;
+    try {
+      await withoutForeignKeys(db);
+      await seed(db, (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "acme", linearOrganizationId: "org", name: "acme", createdAt: NOW }),
+      );
+      await seedRunner(db, "R1", { ownerUserId: "ada", status: "paused", lastSeenAt: NOW });
+      const signedIn = await db.transaction((q) =>
+        createAgentAccountSteps(q, {
+          workspaceId: "acme",
+          ownerUserId: "ada",
+          agent: "claude",
+          label: "SignedIn",
+          now: NOW,
+        }),
+      );
+      const unsigned = await db.transaction((q) =>
+        createAgentAccountSteps(q, {
+          workspaceId: "acme",
+          ownerUserId: "ada",
+          agent: "codex",
+          label: "Unsigned",
+          now: NOW,
+        }),
+      );
+      await seed(
+        db,
+        (q) =>
+          q.orm.insert(q.t.agentAccountCredential).values({
+            accountId: signedIn.id,
+            agent: "claude",
+            ciphertext: "",
+            version: 1,
+            updatedAt: NOW,
+            runnerId: null,
+          }),
+        sealedCredentialSecret(signedIn.id, NOW),
+      );
+      const api = createAccountManagement({ store: db, now: () => NOW });
+      const putEnabled = (id: string, enabled: boolean) =>
+        api(
+          new Request(`http://127.0.0.1:8787/api/runners/agent-accounts/${id}/enabled`, {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ enabled }),
+          }),
+          principal,
+        );
+      expect((await putEnabled(signedIn.id, false))!.status).toBe(200);
+      expect((await putEnabled(unsigned.id, false))!.status).toBe(200);
+      await db.transaction((q) =>
+        updateRunnerStatusSteps(q, {
+          workspaceId: "acme",
+          userId: "ada",
+          runnerId: "R1",
+          status: "active",
+          now: NOW,
+        }),
+      );
+      expect(await db.run((q) => listAgentBindingsSteps(q, "acme", signedIn.id))).toEqual([]);
+      expect((await putEnabled(signedIn.id, true))!.status).toBe(200);
+      expect((await putEnabled(unsigned.id, true))!.status).toBe(200);
+      expect(
+        (await db.run((q) => listAgentBindingsSteps(q, "acme", signedIn.id))).map(
+          (b) => b.runnerId,
+        ),
+      ).toEqual(["R1"]);
+      expect(await db.run((q) => listAgentBindingsSteps(q, "acme", unsigned.id))).toEqual([]);
+    } finally {
+      await handle.close();
+    }
+  });
+
+  test("enabling extra usage resets non-mismatched binding quota while preserving mismatched bindings", async () => {
+    const handle = await connect();
+    const { db } = handle;
+    try {
+      await withoutForeignKeys(db);
+      await seed(db, (q) =>
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: "acme", linearOrganizationId: "org", name: "acme", createdAt: NOW }),
+      );
+      await seedRunner(db, "R1", { ownerUserId: "ada", status: "active", lastSeenAt: NOW });
+      await seedRunner(db, "R2", { ownerUserId: "ada", status: "active", lastSeenAt: NOW });
+      const account = await db.transaction((q) =>
+        createAgentAccountSteps(q, {
+          workspaceId: "acme",
+          ownerUserId: "ada",
+          agent: "claude",
+          label: "Work",
+          now: NOW,
+        }),
+      );
+      const unknownScope = await db.transaction((q) =>
+        bindAgentAccountSteps(q, {
+          workspaceId: "acme",
+          userId: "ada",
+          accountId: account.id,
+          runnerId: "R1",
+          now: NOW,
+        }),
+      );
+      const mismatched = await db.transaction((q) =>
+        bindAgentAccountSteps(q, {
+          workspaceId: "acme",
+          userId: "ada",
+          accountId: account.id,
+          runnerId: "R2",
+          now: NOW,
+        }),
+      );
+      await db.transaction(function* (q) {
+        yield* q.exec(
+          q.orm
+            .update(q.t.agentAccountBinding)
+            .set({ quotaScope: "unknown" })
+            .where(eq(q.t.agentAccountBinding.id, unknownScope.id)),
+        );
+        yield* recordAccountObservationSteps(q, {
+          bindingId: unknownScope.id,
+          source: "result",
+          sourceId: "cmd-1",
+          observedAt: NOW - 60_000,
+          now: NOW - 60_000,
+          state: "exhausted",
+          resetsAt: NOW + 3_600_000,
+        });
+        yield* q.exec(
+          q.orm.insert(q.t.agentAccountHealth).values({
+            kind: "subscription",
+            scope: "binding",
+            scopeId: mismatched.id,
+            model: "",
+            workspaceId: "acme",
+            agent: "claude",
+            state: "mismatched",
+            source: "login_check",
+            sourceId: "subscription",
+            bindingId: mismatched.id,
+            runnerId: "R2",
+            observedAt: NOW - 60_000,
+            resetsAt: null,
+            nextCheckAt: null,
+            failures: 1,
+            updatedAt: NOW - 60_000,
+          }),
+        );
+        yield* recordAccountObservationSteps(q, {
+          bindingId: mismatched.id,
+          source: "result",
+          sourceId: "cmd-2",
+          observedAt: NOW - 60_000,
+          now: NOW - 60_000,
+          state: "exhausted",
+          resetsAt: NOW + 3_600_000,
+        });
+      });
+      const api = createAccountManagement({ store: db, now: () => NOW });
+      const response = await api(
+        new Request(`http://127.0.0.1:8787/api/runners/agent-accounts/${account.id}/extra-usage`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ extraUsage: true }),
+        }),
+        principal,
+      );
+      expect(response!.status).toBe(200);
+      const quotaRows = await db.run((q) =>
+        q.all(
+          q.orm
+            .select({
+              scopeId: q.t.agentAccountHealth.scopeId,
+              nextCheckAt: q.t.agentAccountHealth.nextCheckAt,
+            })
+            .from(q.t.agentAccountHealth)
+            .where(eq(q.t.agentAccountHealth.kind, "quota")),
+        ),
+      );
+      const byScope = new Map(quotaRows.map((row) => [row.scopeId, row.nextCheckAt]));
+      expect(byScope.get(unknownScope.id)).toBe(NOW);
+      expect(byScope.get(mismatched.id)).toBeGreaterThan(NOW);
     } finally {
       await handle.close();
     }

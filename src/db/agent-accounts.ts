@@ -394,7 +394,7 @@ export function* setAgentAccountEnabledSteps(
   q: Q,
   input: { workspaceId: string; accountId: string; enabled: boolean; now: number },
 ) {
-  const { agentAccount } = q.t;
+  const { agentAccount, agentAccountCredential: c, secret: s } = q.t;
   const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
   yield* q.exec(
     q.orm
@@ -402,10 +402,24 @@ export function* setAgentAccountEnabledSteps(
       .set({ enabled: input.enabled ? 1 : 0, updatedAt: input.now })
       .where(eq(agentAccount.id, row.id)),
   );
-  if (input.enabled && !row.enabled)
+  if (input.enabled && !row.enabled) {
+    const signedIn = yield* q.one(
+      q.orm
+        .select({ accountId: c.accountId })
+        .from(c)
+        .leftJoin(s, eq(s.name, sql`'agent-account-' || ${c.accountId}`))
+        .where(
+          and(
+            eq(c.accountId, row.id),
+            or(and(isNotNull(s.ciphertext), ne(s.ciphertext, "")), ne(c.ciphertext, "")),
+          ),
+        ),
+    );
+    if (signedIn) yield* bindToOwnerRunnersSteps(q, row.id, input.now);
     for (const accountBinding of yield* listAgentBindingsSteps(q, input.workspaceId, row.id))
       if (accountBinding.removedAt === null)
         yield* enqueueRunnerSetupChecksSteps(q, input.now, { runnerId: accountBinding.runnerId });
+  }
   return (yield* accountRowSteps(q, row.id))!;
 }
 

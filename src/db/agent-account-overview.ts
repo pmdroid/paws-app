@@ -127,7 +127,13 @@ function* liveCentralAccountSteps(q: Q, workspaceId: string, accountId: string) 
 
 export function* orderAgentAccountsSteps(
   q: Q,
-  input: { workspaceId: string; agent: RunnerCodingAgent; ids: string[]; now: number },
+  input: {
+    workspaceId: string;
+    agent: RunnerCodingAgent;
+    ids: string[];
+    now: number;
+    ownerUserId?: string;
+  },
 ): Steps<void> {
   const { agentAccount: a } = q.t;
   const current = yield* q.all(
@@ -135,7 +141,12 @@ export function* orderAgentAccountsSteps(
       .select({ id: a.id })
       .from(a)
       .where(
-        and(eq(a.workspaceId, input.workspaceId), eq(a.agent, input.agent), isNull(a.removedAt)),
+        and(
+          eq(a.workspaceId, input.workspaceId),
+          eq(a.agent, input.agent),
+          isNull(a.removedAt),
+          input.ownerUserId === undefined ? undefined : eq(a.ownerUserId, input.ownerUserId),
+        ),
       ),
   );
   const known = new Set(current.map((row) => row.id));
@@ -167,11 +178,27 @@ export function* setAgentAccountExtraUsageSteps(
       .where(eq(a.id, row.id)),
   );
   if (!input.extraUsage) return false;
+  const bindings = (yield* listAgentBindingsSteps(q, input.workspaceId, row.id)).filter(
+    (binding) => binding.removedAt === null,
+  );
+  const bindingIds = bindings.map((binding) => binding.id);
+  const mismatched =
+    bindingIds.length === 0
+      ? new Set<string>()
+      : new Set(
+          (yield* q.all(
+            q.orm
+              .select({ scopeId: h.scopeId })
+              .from(h)
+              .where(and(eq(h.kind, "subscription"), inArray(h.scopeId, bindingIds))),
+          )).map((entry) => entry.scopeId),
+        );
+  const scopeIds = [row.id, ...bindingIds.filter((id) => !mismatched.has(id))];
   const cleared = yield* q.all(
     q.orm
       .update(h)
       .set({ nextCheckAt: input.now, updatedAt: input.now })
-      .where(and(eq(h.kind, "quota"), eq(h.scopeId, row.id), eq(h.state, "exhausted")))
+      .where(and(eq(h.kind, "quota"), inArray(h.scopeId, scopeIds), eq(h.state, "exhausted")))
       .returning({ scopeId: h.scopeId }),
   );
   if (cleared.length === 0) return false;
@@ -180,8 +207,9 @@ export function* setAgentAccountExtraUsageSteps(
     payload: { accountId: row.id },
     now: input.now,
   });
-  for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId, row.id))
-    if (binding.removedAt === null) yield* wakeRunnerSlotWaitsSteps(q, binding.runnerId, input.now);
+  for (const binding of bindings)
+    if (!mismatched.has(binding.id))
+      yield* wakeRunnerSlotWaitsSteps(q, binding.runnerId, input.now);
   return true;
 }
 
