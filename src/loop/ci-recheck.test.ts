@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { isTransient } from "../core";
 import {
+  CI_TEST_SHARDS,
   GitHubHttpError,
   GitHubTokenError,
   fakeMergeReadiness,
@@ -314,7 +315,7 @@ test("candidate CI passes or fails test, or leaves it to run locally when unusab
     });
   const passed = await wait({ state: "pending" }, { state: "passed", run: 9 });
   expect(passed).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9` } });
-  expect(passed.kind === "ci" && passed.ci.checks.length).toBe(9);
+  expect(passed.kind === "ci" && passed.ci.checks.length).toBe(CI_TEST_SHARDS.length);
   expect(await wait({ state: "failed", run: 9, jobs: ["test (1/6)"] })).toEqual({
     kind: "ci",
     ci: {

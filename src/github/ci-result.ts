@@ -9,7 +9,7 @@ import { GitHubHttpError } from "./types";
 
 export const CI_TEST_SHARDS: readonly string[] = [
   ...Array.from({ length: 6 }, (_, i) => `test (${i + 1}/6)`),
-  ...Array.from({ length: 3 }, (_, i) => `test (postgres ${i + 1}/3)`),
+  ...Array.from({ length: 6 }, (_, i) => `test (postgres ${i + 1}/6)`),
 ];
 
 export type CandidateCiResult =
