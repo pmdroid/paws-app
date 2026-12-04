@@ -9,34 +9,33 @@ import {
   syncSteps,
 } from "../../src/db";
 import { repositoryProfileSteps } from "../../src/runner-models";
+import { parseRepositoryConfig } from "../../src/repository-config";
 import { offerFixtureModels, seed } from "../pglite-fixtures";
 import { workspaceWithRunners } from "../runner-slot-fixture";
 import { ACME, ACME_B, type Proof } from "./harness";
 
 let runnerId: string;
 let workspaceId: string;
+let file: ReturnType<typeof parseRepositoryConfig>;
 const implementer: AgentProfile = { agent: "codex", model: "gpt-6.1-sol", effort: "high" };
 const reviewer: AgentProfile = { agent: "claude", model: "opus" };
 const presetImplementer: AgentProfile = { agent: "opencode", model: null };
 const override: AgentProfile = { agent: "grok", model: null };
 const limits = {
-  allowedAgents: ["codex"],
+  allowedAgents: ["claude"],
   allowedModels: { codex: ["gpt-6.1-sol"] },
-  maxEffort: { codex: "medium" },
+  maxEffort: { codex: "high" },
   reviewer: null,
 };
 
 export default {
-  covers: ["src/loop/orchestrator.ts"],
+  covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary:
-    "Repository limits clamp a file request and reject its reviewer. The admin override wins over the preset on the next issue.",
+    "File agent limits override saved limits and clamp the implementer. The saved model limit rejects the reviewer. A file reviewer replaces the saved override on the next issue.",
   secondIssue: true,
   delegatePayload: { organizationId: "org" },
   ownerHasRunner: () => syncSteps(() => true),
-  readRepositoryConfig: async () => ({
-    vm: { packages: [] },
-    agents: { implementer, reviewer: { agent: "codex", model: "gpt-6.2-sol" } },
-  }),
+  readRepositoryConfig: async () => file,
   modelCatalogs: () => syncSteps(() => []),
   repositoryProfile: (q, itemId, role, profile, repository, settings) =>
     profile.agent === "grok"
@@ -84,6 +83,13 @@ export default {
       presets: { preset: { implementer: presetImplementer, reviewer } },
     });
     await save(limits);
+    file = parseRepositoryConfig(`version: 1
+agents:
+  allowed: [codex]
+  max_effort: medium
+  implementer: { agent: codex, model: sol, effort: high }
+  reviewer: { agent: codex, model: gpt-6.2-sol }
+`);
     await proof.delegate();
     const snapshot = async (issueId: string) => {
       const item = (await listWorkItems(proof.store)).find((row) => row.linearIssueId === issueId);
@@ -107,7 +113,13 @@ export default {
       }) && proof.launches.some(({ profile }) => profile?.effort === "medium"),
       first,
     );
-    await save({ ...limits, allowedAgents: ["claude"], reviewer: override });
+    await save({ ...limits, maxEffort: null, reviewer: override });
+    file = parseRepositoryConfig(`version: 1
+agents:
+  allowed: [codex]
+  models: [sol]
+  reviewer: { agent: codex, model: gpt-6.2-sol }
+`);
     proof.linear.repositoryHints.set(ACME_B.issueId, {
       mentions: [],
       issueLabels: [],
@@ -119,16 +131,12 @@ export default {
     await proof.waitFor("preset issue starts", async () => !!(await snapshot(ACME_B.issueId)));
     const second = await snapshot(ACME_B.issueId);
     proof.expect(
-      "the preset implementer bypasses the limits and the admin reviewer replaces the preset and file reviewer",
+      "the file reviewer replaces the saved override and the preset reviewer",
       Bun.deepEquals((second as { profiles: unknown }).profiles, {
         implementer: presetImplementer,
-        reviewer: override,
+        reviewer: { agent: "codex", model: "gpt-6.2-sol" },
       }),
       second,
-    );
-    await proof.waitFor(
-      "matching override stops the first issue on retry",
-      async () => (await proof.itemState()) === "failed",
     );
   },
 } satisfies Proof;

@@ -10,7 +10,13 @@
     "agents": {
       "type": "object",
       "additionalProperties": false,
-      "properties": { "implementer": true, "reviewer": true }
+      "properties": {
+        "implementer": true,
+        "reviewer": true,
+        "allowed": { "type": "array", "items": { "type": "string" } },
+        "models": { "type": "array", "items": { "type": "string" } },
+        "max_effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
+      }
     },
     "rules": {
       "type": "object",

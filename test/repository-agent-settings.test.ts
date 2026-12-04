@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import {
   REPOSITORY_AGENT_SETTINGS_PATH,
   handleRepositoryAgentSettingsRequest,
@@ -13,6 +14,7 @@ test("repository agent settings require admin access and expose trusted requests
     const reviewer = { agent: "claude", model: "opus" } as const;
     const mainCommit = "a".repeat(40);
     const implementer = { agent: "codex", model: "gpt-6.2-sol", effort: "high" } as const;
+    const config = createFakeRepositoryConfigReader();
     const url = `http://localhost${REPOSITORY_AGENT_SETTINGS_PATH}?repository=${REPOSITORY.toUpperCase()}`;
     const call = (role: string, method: string, body?: unknown, csrfToken = "csrf") =>
       handleRepositoryAgentSettingsRequest(
@@ -27,11 +29,7 @@ test("repository agent settings require admin access and expose trusted requests
           role,
           csrfToken: "csrf",
           audit: async () => {},
-          readConfig: async () => ({
-            vm: { packages: [] },
-            mainCommit,
-            agents: { implementer, reviewer },
-          }),
+          readConfig: async (repository) => ({ ...(await config.read(repository)), mainCommit }),
         },
       );
     expect((await call("member", "GET")).status).toBe(403);
@@ -47,11 +45,33 @@ test("repository agent settings require admin access and expose trusted requests
       reviewer,
     };
     expect((await call("admin", "PUT", settings)).status).toBe(200);
+    config.files.set(
+      REPOSITORY,
+      "version: 1\nagents:\n  allowed: [codex]\n  implementer: { agent: codex, model: gpt-6.2-sol, effort: high }\n  reviewer: { agent: codex }\n",
+    );
     expect(await (await call("admin", "GET")).json()).toEqual({
       repository: REPOSITORY,
       ...settings,
+      allowedAgents: ["codex"],
+      reviewer: { agent: "codex", model: null },
+      source: {
+        allowedAgents: "paws.yaml",
+        allowedModels: "dashboard",
+        maxEffort: "dashboard",
+        reviewer: "paws.yaml",
+      },
       mainCommit,
-      requested: { implementer, reviewer },
+      requested: { implementer, reviewer: { agent: "codex", model: null } },
+    });
+    expect((await call("admin", "PUT", { allowedAgents: null })).status).toBe(409);
+    expect((await call("admin", "PUT", { reviewer })).status).toBe(409);
+    expect((await call("admin", "PUT", { maxEffort: { codex: "high" } })).status).toBe(200);
+    config.files.clear();
+    expect(await (await call("admin", "GET")).json()).toMatchObject({
+      allowedAgents: settings.allowedAgents,
+      reviewer,
+      maxEffort: { codex: "high" },
+      source: { allowedAgents: "dashboard", allowedModels: "default", reviewer: "dashboard" },
     });
   } finally {
     await close();

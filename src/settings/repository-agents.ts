@@ -5,9 +5,10 @@ import {
   repositoryAgentSettingsSteps,
   saveRepositoryAgentSettingsSteps,
   type Db,
+  type RepositoryAgentSettings,
 } from "../db";
 import { journalCaught } from "../journal";
-import type { RepositoryConfigReader } from "../repository-config";
+import { resolveRepositorySettings, type RepositoryConfigReader } from "../repository-config";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
@@ -56,14 +57,16 @@ export async function handleRepositoryAgentSettingsRequest(
     const names = await store.run((q) => listWorkspaceRepositoryNamesSteps(q, workspaceId));
     const repository = names.find((candidate) => candidate.toLowerCase() === name.toLowerCase());
     if (!repository) return json({ error: "Repository is not in this workspace." }, 404);
+    const [saved, file] = await Promise.all([
+      store.run((q) => repositoryAgentSettingsSteps(q, workspaceId, repository)),
+      options.readConfig(repository),
+    ]);
+    const { agents, agentSources: source } = resolveRepositorySettings(file, { agents: saved });
     if (request.method === "GET") {
-      const [saved, file] = await Promise.all([
-        store.run((q) => repositoryAgentSettingsSteps(q, workspaceId, repository)),
-        options.readConfig(repository),
-      ]);
       return json({
         repository,
-        ...(saved ?? settingsSchema.parse({})),
+        ...agents,
+        source,
         requested: {
           implementer: file.agents?.implementer ?? null,
           reviewer: file.agents?.reviewer ?? null,
@@ -81,11 +84,19 @@ export async function handleRepositoryAgentSettingsRequest(
     }
     const settings = settingsSchema.safeParse(body);
     if (!settings.success) return json({ error: "Invalid repository agent settings" }, 400);
-    await store.run((q) =>
-      saveRepositoryAgentSettingsSteps(q, workspaceId, repository, settings.data),
-    );
-    await options.audit("settings.repository-agents", repository);
-    return json({ repository, ...settings.data });
+    const patch: Partial<RepositoryAgentSettings> = { ...settings.data };
+    for (const key of Object.keys(source) as (keyof RepositoryAgentSettings)[]) {
+      if (source[key] !== "paws.yaml") continue;
+      if (Object.hasOwn(body as object, key))
+        return json({ error: `${key} comes from .agents/paws.yaml on main` }, 409);
+      delete patch[key];
+    }
+    if (Object.keys(patch).length) {
+      await store.run((q) => saveRepositoryAgentSettingsSteps(q, workspaceId, repository, patch));
+      await options.audit("settings.repository-agents", repository);
+    }
+    const updated = resolveRepositorySettings(file, { agents: { ...agents, ...patch } });
+    return json({ repository, ...updated.agents, source: updated.agentSources });
   } catch (error) {
     journalCaught(error, "repository-agents.handleRequest", null);
     return json({ error: "Repository agent settings could not be read or saved" }, 503);

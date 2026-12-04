@@ -31,7 +31,7 @@ import {
   resolveRunnerAccountSteps,
   type RunnerPlacement,
 } from "../runner-placement";
-import type { AgentProfile, AgentProfiles } from "../config";
+import { modelMatches, versionedModel, type AgentProfile, type AgentProfiles } from "../config";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
 import type { z } from "zod";
 import {
@@ -87,9 +87,9 @@ export function resolveModelFamily(value: string, catalogIds: readonly string[])
   let selected = value;
   let newest: bigint[] | undefined;
   for (const id of catalogIds) {
-    const match = /^[a-z]+-(\d+(?:\.\d+)*)-(.+)$/.exec(id);
-    if (!match || match[2]!.toLowerCase() !== family) continue;
-    const version = match[1]!.split(".").map(BigInt);
+    const match = versionedModel(id);
+    if (!match || match.family !== family) continue;
+    const { version } = match;
     if (newest && compareVersions(version, newest) <= 0) continue;
     selected = id;
     newest = version;
@@ -108,6 +108,8 @@ export function* repositoryProfileSteps(
 ): Steps<AgentProfile | string> {
   const { agent, model, effort } = profile;
   const allowedModels = limits?.allowedModels?.[agent];
+  const modelAllowed = (id: string) =>
+    !allowedModels || allowedModels.some((selection) => modelMatches(id, selection));
   const maxEffort = limits?.maxEffort?.[agent];
   if (limits?.allowedAgents && !limits.allowedAgents.includes(agent))
     return "not allowed for this repository";
@@ -125,7 +127,7 @@ export function* repositoryProfileSteps(
       effort === undefined &&
       maxEffort === undefined
     ) {
-      if (allowedModels && !allowedModels.includes(model)) return "not allowed for this repository";
+      if (!modelAllowed(model)) return "not allowed for this repository";
       return (yield* preview(q, { ...request, profile: { agent, model } })).length
         ? profile
         : "no usable agent account for the model";
@@ -165,16 +167,12 @@ export function* repositoryProfileSteps(
     if (model === null && !allowedModels && maxEffort === undefined)
       return supported.size ? profile : "the default model has no matching probed effort";
     const listedModel = model === null ? null : resolveModelFamily(model, [...listed]);
-    const selected =
-      model === null
-        ? [...supported.keys()].find((id) => !allowedModels || allowedModels.includes(id))
-        : resolveModelFamily(model, [...supported.keys()]);
+    const eligible = [...supported.keys()].filter(modelAllowed);
+    const selected = model === null ? eligible[0] : resolveModelFamily(model, eligible);
     const concreteModel = selected && supported.has(selected) ? selected : listedModel;
     if (
       allowedModels &&
-      (concreteModel !== null
-        ? !allowedModels.includes(concreteModel)
-        : ![...listed].some((id) => allowedModels.includes(id)))
+      (concreteModel !== null ? !modelAllowed(concreteModel) : ![...listed].some(modelAllowed))
     )
       return "not allowed for this repository";
     const runners = concreteModel === null ? undefined : supported.get(concreteModel);

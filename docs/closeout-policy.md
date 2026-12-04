@@ -104,6 +104,9 @@ version: 1
 agents:
   implementer: { agent: codex, model: gpt-6.2-sol, effort: high, fast: false }
   reviewer: { agent: claude, model: opus }
+  allowed: [claude, codex]
+  models: [opus, gpt-6.2-sol]
+  max_effort: high
 vm:
   resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
   packages: [libc6-dev, binutils, libstdc++-15-dev]
@@ -122,4 +125,8 @@ Set `rules.mode` to `shadow` to report findings or `enforce` to let Rulecheck ga
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
 
-Issue preset labels take precedence. Paws uses a repository profile when an eligible runner has a usable account and offers the requested model and effort. Otherwise Paws explains the fallback in the Linear session and uses the workspace profile. Paws saves the effective profiles and the trusted `main` commit with the run.
+Set `agents.allowed` to the agent names repository profiles may request and `agents.models` to their allowed model IDs or families, such as `opus`. The file is invalid if either profile requests an agent or model outside its allowlist. Set `agents.max_effort` to `low`, `medium`, `high`, `xhigh` or `max` to cap the effort of repository profiles.
+
+Each of these limits and the reviewer in the file takes precedence over its saved repository setting. The settings API reports the source of each value and returns HTTP 409 when a PUT includes a field set in the file.
+
+Issue preset labels take precedence over the repository implementer. Paws uses a repository profile when an eligible runner has a usable account and offers the model and effort. Otherwise Paws explains the fallback in the Linear session and uses the preset or workspace profile. Paws saves the effective profiles and the trusted `main` commit with the run.
