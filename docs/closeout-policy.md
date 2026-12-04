@@ -95,7 +95,7 @@ Runners need version 0.1.102 or newer for these keys; Paws places work only on s
 
 ## Configure a repository in `.agents/paws.yaml`
 
-The optional `.agents/paws.yaml` file lets a repository request CPU, memory, disk and system packages through its `vm` section. Paws reads the file from trusted `main`. Changes to the file in a pull request take effect after they merge.
+The optional `.agents/paws.yaml` file lets a repository configure agent profiles, VM requirements and Rulecheck mode. Paws reads the file from trusted `main`. Changes to the file in a pull request take effect after they merge.
 
 ```yaml
 version: 1
@@ -105,6 +105,8 @@ agents:
 vm:
   resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
   packages: [libc6-dev, binutils, libstdc++-15-dev]
+rules:
+  mode: enforce
 ```
 
 - `version` is required and must be the number `1`.
@@ -112,7 +114,9 @@ vm:
 - `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000.
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs and requests them automatically on runners assigned the repository's work in the last 30 days. Work can start before the packages finish installing. A runner can receive up to 200 distinct packages, with its admin list taking priority.
 
-Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and uses the same defaults as when the file is missing.
+Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and falls back as if the file were missing.
+
+Set `rules.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. The value on `main` takes precedence over the saved repository mode and is read-only through the settings API. If the file omits the mode or is invalid, Paws uses the saved mode, or `shadow` if none is saved.
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
 

@@ -12,6 +12,11 @@
       "additionalProperties": false,
       "properties": { "implementer": true, "reviewer": true }
     },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "mode": { "enum": ["shadow", "enforce"] } }
+    },
     "vm": {
       "type": "object",
       "additionalProperties": false,

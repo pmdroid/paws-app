@@ -554,6 +554,7 @@ export type Proof = {
   runnerSignIn?: { runner: string; signedIn: boolean };
   secondIssue?: boolean;
   modelCatalogs?: OrchestratorOptions["modelCatalogs"];
+  remoteExecution?: (db: Db) => OrchestratorOptions["remoteExecution"];
   readRepositoryConfig?: OrchestratorOptions["readRepositoryConfig"];
   repositoryProfile?: OrchestratorOptions["repositoryProfile"];
   itemRunners?: OrchestratorOptions["itemRunners"];
@@ -683,6 +684,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         : {}),
       store: db,
       modelCatalogs: proof.modelCatalogs,
+      remoteExecution: proof.remoteExecution?.(db),
       readRepositoryConfig: proof.readRepositoryConfig,
       repositoryProfile: proof.repositoryProfile,
       itemRunners: proof.itemRunners,

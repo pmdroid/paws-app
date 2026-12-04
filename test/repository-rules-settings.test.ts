@@ -63,6 +63,7 @@ function mirrorMain(repository: string, files: Record<string, string>) {
   const mirror = join(home, "repos", `${repository}.git`);
   mkdirSync(mirror, { recursive: true });
   git(mirror, "init", "-q", "--bare");
+  git(mirror, "remote", "add", "origin", work);
   git(work, "push", "-q", "-f", mirror, "main:refs/remotes/origin/main");
 }
 
@@ -94,14 +95,14 @@ async function listed() {
 
 test("a repository without a saved mode is shadow, and hasRules follows the mirror at main", async () => {
   expect(await listed()).toEqual([
-    { repository: "acme/api", mode: "shadow", hasRules: false },
-    { repository: "acme/web", mode: "shadow", hasRules: false },
+    { repository: "acme/api", mode: "shadow", source: "default", hasRules: false },
+    { repository: "acme/web", mode: "shadow", source: "default", hasRules: false },
   ]);
   mirrorMain("acme/api", { ".rulecheck/rules/a.rule.ts": "export {};\n" });
   mirrorMain("acme/web", { "README.md": "hi\n" });
   expect(await listed()).toEqual([
-    { repository: "acme/api", mode: "shadow", hasRules: true },
-    { repository: "acme/web", mode: "shadow", hasRules: false },
+    { repository: "acme/api", mode: "shadow", source: "default", hasRules: true },
+    { repository: "acme/web", mode: "shadow", source: "default", hasRules: false },
   ]);
 });
 
@@ -111,6 +112,7 @@ test("an admin saves enforce; a member gets 403", async () => {
   expect(await listed()).toContainEqual({
     repository: "acme/api",
     mode: "enforce",
+    source: "dashboard",
     hasRules: false,
   });
   expect(await db.run((q) => repositoryRuleModesSteps(q, "ws"))).toEqual(
@@ -126,6 +128,7 @@ test("an admin saves enforce; a member gets 403", async () => {
   expect(await listed()).toContainEqual({
     repository: "acme/api",
     mode: "shadow",
+    source: "dashboard",
     hasRules: false,
   });
 });
@@ -134,4 +137,25 @@ test("an unknown repository gets 404 and an unknown mode 400", async () => {
   expect((await call("PUT", { repository: "acme/other", mode: "enforce" })).status).toBe(404);
   expect((await call("PUT", { repository: "acme/api", mode: "off" })).status).toBe(400);
   expect(audits).toEqual([]);
+});
+
+test("main owns the effective mode and rejects changes without replacing the stored mode", async () => {
+  expect((await call("PUT", { repository: "acme/api", mode: "shadow" })).status).toBe(200);
+  mirrorMain("acme/api", { ".agents/paws.yaml": "version: 1\nrules: { mode: enforce }\n" });
+
+  expect(await listed()).toContainEqual({
+    repository: "acme/api",
+    mode: "enforce",
+    source: "paws.yaml",
+    hasRules: false,
+  });
+  const denied = await call("PUT", { repository: "Acme/API", mode: "enforce" });
+  expect(denied.status).toBe(409);
+  expect(await denied.json()).toEqual({
+    error: "This setting comes from .agents/paws.yaml on main",
+  });
+  expect(await db.run((q) => repositoryRuleModesSteps(q, "ws"))).toEqual(
+    new Map([["acme/api", "shadow"]]),
+  );
+  expect(audits).toHaveLength(1);
 });

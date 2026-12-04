@@ -7,12 +7,34 @@ import {
   parseRepositoryConfig,
   readMirrorRepositoryConfig,
   readRepositoryConfig,
+  resolveRepositorySettings,
 } from "../src/repository-config";
 import { useGitReader } from "../src/closeout-spec";
 import { createFakeGitReader } from "../src/closeout-spec/policy";
 
 const FIXTURES = new URL("./fixtures/repository-vm/", import.meta.url).pathname;
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
+
+test("Rulecheck mode resolves from the file, the dashboard, then the default", () => {
+  const enforce = parseRepositoryConfig("version: 1\nrules: { mode: enforce }\n");
+  const shadow = parseRepositoryConfig("version: 1\nrules: { mode: shadow }\n");
+  const invalid = parseRepositoryConfig("version: 1\nrules: { mode: off }\n");
+  expect(enforce.rules).toEqual({ mode: "enforce" });
+  expect(shadow.rules).toEqual({ mode: "shadow" });
+  expect(invalid.error).toContain("/rules/mode");
+  expect(resolveRepositorySettings(enforce, { ruleMode: "shadow" }).ruleMode).toEqual({
+    value: "enforce",
+    source: "paws.yaml",
+  });
+  expect(resolveRepositorySettings(invalid, { ruleMode: "enforce" }).ruleMode).toEqual({
+    value: "enforce",
+    source: "dashboard",
+  });
+  expect(resolveRepositorySettings(undefined, {}).ruleMode).toEqual({
+    value: "shadow",
+    source: "default",
+  });
+});
 
 describe("parseRepositoryConfig", () => {
   test("a valid file gives its resources and packages", () => {

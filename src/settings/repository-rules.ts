@@ -8,6 +8,11 @@ import {
   type RepositoryRuleMode,
 } from "../db";
 import { journalCaught } from "../journal";
+import {
+  readMirrorRepositoryConfig,
+  resolveRepositorySettings,
+  type RepositoryConfig,
+} from "../repository-config";
 import { isWorkspaceAdmin } from "../workspace";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
 
@@ -20,6 +25,7 @@ export type RepositoryRulesSettingsOptions = {
   csrfToken: string;
   workspaceId: string;
   pawsHome: string;
+  readConfig?: (repository: string) => Promise<RepositoryConfig>;
   trustedOrigin?: string;
   role?: string;
   userId?: string;
@@ -56,13 +62,24 @@ async function listing(options: RepositoryRulesSettingsOptions) {
   const repositories = await Promise.all(
     [...names]
       .sort((a, b) => a.localeCompare(b))
-      .map(async (repository) => ({
-        repository,
-        mode: modes.get(repository.toLowerCase()) ?? "shadow",
-        hasRules: await hasRules(options.pawsHome, repository),
-      })),
+      .map(async (repository) => {
+        const [file, rules] = await Promise.all([
+          readConfig(options, repository),
+          hasRules(options.pawsHome, repository),
+        ]);
+        const { ruleMode } = resolveRepositorySettings(file, {
+          ruleMode: modes.get(repository.toLowerCase()),
+        });
+        return { repository, mode: ruleMode.value, source: ruleMode.source, hasRules: rules };
+      }),
   );
   return { repositories };
+}
+
+function readConfig(options: RepositoryRulesSettingsOptions, repository: string) {
+  if (options.readConfig) return options.readConfig(repository);
+  const [owner = "", repo = ""] = repository.split("/");
+  return readMirrorRepositoryConfig(mirrorPath(options.pawsHome, owner, repo));
 }
 
 async function hasRules(pawsHome: string, repository: string): Promise<boolean> {
@@ -106,6 +123,9 @@ async function change(
   const repository = names.find((name) => name.toLowerCase() === wanted);
   if (repository === undefined)
     return json({ error: `${body.repository} is not in this workspace's repositories.` }, 404);
+  const file = await readConfig(options, repository);
+  if (resolveRepositorySettings(file, {}).ruleMode.source === "paws.yaml")
+    return json({ error: "This setting comes from .agents/paws.yaml on main" }, 409);
   await options.store.transaction((q) =>
     setRepositoryRuleModeSteps(q, {
       workspaceId: options.workspaceId,
