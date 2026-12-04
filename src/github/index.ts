@@ -149,6 +149,7 @@ export {
   GitCommandError,
   GitHubTokenError,
   GitHubHttpError,
+  GitHubNetworkError,
   NothingToPublishError,
   ClosedPullAtHeadError,
   SquashServerError,

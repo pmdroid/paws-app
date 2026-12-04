@@ -11,7 +11,7 @@ const installationId = "3161";
 export default {
   covers: ["src/loop/orchestrator.ts"],
   summary:
-    "Three installation-token 404s hold the merge for five minutes each. Restoring the installation lets it merge.",
+    "An installation-token 404 holds startup and three merge attempts. Restoring the installation lets the item proceed.",
   noCi: true,
   githubApp: {
     appId: "1",
@@ -25,14 +25,16 @@ export default {
     const lines: string[] = [];
     const restore = setJournalSink((line) => lines.push(line));
     const request = proof.github.client.request.bind(proof.github.client);
+    let missingAtStart = true;
     let missing = true;
     let refusedAt = 0;
     let recovered = false;
     proof.github.client.request = async (input) => {
       if (input.path !== `/app/installations/${installationId}/access_tokens`)
         return request(input);
-      const merging = (await proof.itemState()) === "merge_queue";
-      if (missing && merging) {
+      const state = await proof.itemState();
+      const merging = state === "merge_queue";
+      if ((missingAtStart && state === "queued") || (missing && merging)) {
         refusedAt = Date.now();
         return { status: 404, body: { message: "Not Found" } };
       }
@@ -55,6 +57,32 @@ export default {
 
     try {
       await proof.delegate();
+      const heldStart = async () =>
+        (await listJobs(proof.store)).find(
+          (job) =>
+            job.queue === JOB_KIND.start &&
+            job.status === "pending" &&
+            refusedAt > 0 &&
+            job.runAt >= refusedAt + 300_000,
+        );
+      await proof.waitFor("installation 404 parks startup", async () => !!(await heldStart()));
+      const start = await heldStart();
+      proof.expect(
+        "the item stays queued and no agent or question starts during the fault",
+        start !== undefined &&
+          start.attempts === 0 &&
+          (await proof.itemState()) === "queued" &&
+          proof.launches.length === 0 &&
+          proof.linear.questions.length === 0,
+        start,
+      );
+      if (!start) return;
+      missingAtStart = false;
+      refusedAt = 0;
+      await proof.store.run((q) =>
+        q.exec(q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, start.id))),
+      );
+
       let jobId: number | undefined;
       for (let attempt = 1; attempt <= 3; attempt++) {
         const parked = async () =>
@@ -95,7 +123,10 @@ export default {
         "the item merges",
         async () => (await proof.itemState()) === "merged",
       );
-      proof.expect("the item merges after the token request returns 201", recovered && merged);
+      proof.expect(
+        "the item starts and merges after token requests return 201",
+        recovered && merged,
+      );
       proof.expect("nobody was asked", proof.linear.questions.length === 0, proof.linear.questions);
       const holds = lines.filter((line) =>
         line.includes("orchestrator.holdForMissingInstallation"),
