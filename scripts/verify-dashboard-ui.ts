@@ -966,19 +966,6 @@ async function captureDesignScreens() {
     await page.route("**/api/runners", (route) =>
       route.fulfill({ json: { runners: [{ id: "R1", name: "agentbox", ownerUserId: "admin" }] } }),
     );
-    await page.route("**/api/alerts", (route) =>
-      route.fulfill({
-        json: [
-          {
-            id: "account_subscription_mismatch:A3:R1",
-            severity: "warning",
-            title: "Different subscription",
-            detail: "",
-            since: now,
-          },
-        ],
-      }),
-    );
     await page.route("**/api/runners/agent-accounts", (route) =>
       route.fulfill({ json: { canManage: true, accounts } }),
     );
@@ -997,9 +984,6 @@ async function captureDesignScreens() {
       if (name === "settings-agent-accounts") {
         await expect(page.locator('[data-account-id] [aria-label="Runners"]')).toHaveCount(0);
         await expect(page.getByText("Sign-in not reported")).toHaveCount(0);
-        await expect(
-          page.locator("[data-account-id]").filter({ hasText: "Different subscription" }),
-        ).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
         await expect(page.locator('#agent-account-add option[value="claude"]')).toHaveCount(0);
         await expect(page.getByRole("progressbar")).toHaveCount(3);

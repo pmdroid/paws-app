@@ -1,7 +1,6 @@
-import { recordRunnerAgentUsageSteps, type RunnerAgentUsageReport } from "./runners";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthFailureSteps } from "./agent-auth";
-import { and, asc, count, eq, gt, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { emitJobReady } from "./jobs";
 import { jsonField } from "./json-text";
@@ -9,15 +8,14 @@ import type { RunnerCodingAgent } from "../runner-protocol";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
 import { type Q, type Db } from "./db";
 
-export type AccountHealthKind = "quota" | "auth" | "provider" | "model" | "subscription";
+export type AccountHealthKind = "quota" | "auth" | "provider" | "model";
 export type AccountHealthState =
   | "ok"
   | "low"
   | "exhausted"
   | "auth_required"
   | "restricted"
-  | "unsupported_model"
-  | "mismatched";
+  | "unsupported_model";
 export type AccountHealthSource = "result" | "login_check" | "sign_in" | "resume";
 
 export type AccountHealth = {
@@ -79,7 +77,6 @@ type Binding = {
   agent: RunnerCodingAgent;
   runnerId: string;
   quotaScope: "account" | "unknown";
-  mismatched: number;
   live: number;
 };
 
@@ -94,9 +91,6 @@ function* bindingForSteps(q: Q, bindingId: string) {
         agent: b.agent,
         runnerId: b.runnerId,
         quotaScope: b.quotaScope,
-        mismatched: sql<number>`CASE WHEN EXISTS (SELECT 1 FROM ${q.t.agentAccountHealth}
-          WHERE ${q.t.agentAccountHealth.kind}='subscription'
-          AND ${q.t.agentAccountHealth.scopeId}=${b.id}) THEN 1 ELSE 0 END`.mapWith(Number),
         live: sql<number>`CASE WHEN ${b.removedAt} IS NULL AND ${agentAccount.removedAt} IS NULL
           AND ${agentAccount.enabled}=1 AND ${runner.revokedAt} IS NULL
           AND ${runner.status}<>'revoked' THEN 1 ELSE 0 END`.mapWith(Number),
@@ -112,9 +106,8 @@ function* bindingForSteps(q: Q, bindingId: string) {
 function scopeOf(binding: Binding, kind: AccountHealthKind) {
   if (kind === "provider")
     return { scope: "provider" as const, scopeId: `${binding.workspaceId}:${binding.agent}` };
-  if (kind === "auth" || kind === "subscription")
-    return { scope: "binding" as const, scopeId: binding.id };
-  return binding.quotaScope === "account" && !binding.mismatched
+  if (kind === "auth") return { scope: "binding" as const, scopeId: binding.id };
+  return binding.quotaScope === "account"
     ? { scope: "account" as const, scopeId: binding.accountId }
     : { scope: "binding" as const, scopeId: binding.id };
 }
@@ -136,7 +129,6 @@ const KIND: Record<Exclude<AccountHealthState, "ok">, AccountHealthKind> = {
   auth_required: "auth",
   restricted: "provider",
   unsupported_model: "model",
-  mismatched: "subscription",
 };
 
 export function* recordAccountObservationSteps(q: Q, observation: AccountObservation) {
@@ -279,7 +271,7 @@ export function* bindingAccountHealthSteps(q: Q, bindingId: string, model?: stri
       nextCheckAt: binding.agent === "claude" ? null : (failure.retryAt ?? null),
       failures: failure.failures,
     });
-  for (const kind of ["provider", "auth", "subscription", "model", "quota"] as const) {
+  for (const kind of ["provider", "auth", "model", "quota"] as const) {
     if (kind === "model" && !model) continue;
     const health = yield* rowSteps(
       q,
@@ -429,130 +421,4 @@ export function* unsupportedModelsSteps(q: Q, workspaceId: string) {
       .from(h)
       .where(and(eq(h.workspaceId, workspaceId), eq(h.state, "unsupported_model"))),
   );
-}
-
-const SUBSCRIPTION_RESET_TOLERANCE_MS = 60 * 60_000;
-
-function weeklyReset(limitsJson: string | null, now: number) {
-  const limits = limitsJson
-    ? (JSON.parse(limitsJson) as { window: string; resetsAt: unknown }[])
-    : [];
-  const weekly = limits.find((limit) => limit.window === "Weekly")?.resetsAt;
-  return typeof weekly === "number" && weekly > now ? weekly : null;
-}
-
-export function* recordAccountSubscriptionUsageSteps(q: Q, usage: RunnerAgentUsageReport) {
-  const {
-    agentAccount,
-    agentAccountBinding: b,
-    agentAccountHealth: health,
-    runnerAgentUsage: u,
-    runner,
-  } = q.t;
-  const accounts = q.orm
-    .select({ id: b.accountId })
-    .from(b)
-    .where(and(eq(b.runnerId, usage.runnerId), eq(b.agent, usage.agent), isNull(b.removedAt)));
-  const locked = yield* q.all(
-    q.orm
-      .select({ id: agentAccount.id })
-      .from(agentAccount)
-      .where(inArray(agentAccount.id, accounts))
-      .orderBy(asc(agentAccount.id))
-      .for("no key update"),
-  );
-  yield* recordRunnerAgentUsageSteps(q, usage);
-  if (!locked.length) return;
-  const rows = yield* q.all(
-    q.orm
-      .select({
-        id: b.id,
-        accountId: b.accountId,
-        workspaceId: b.workspaceId,
-        runnerId: b.runnerId,
-        limitsJson: u.limitsJson,
-      })
-      .from(b)
-      .innerJoin(runner, eq(runner.id, b.runnerId))
-      .leftJoin(u, and(eq(u.runnerId, b.runnerId), eq(u.agent, b.agent)))
-      .where(
-        and(
-          inArray(
-            b.accountId,
-            locked.map(({ id }) => id),
-          ),
-          isNull(b.removedAt),
-          isNull(runner.revokedAt),
-          ne(runner.status, "revoked"),
-        ),
-      )
-      .orderBy(asc(b.createdAt), asc(b.id)),
-  );
-  const byAccount = Map.groupBy(rows, (row) => row.accountId);
-  for (const bindings of byAccount.values()) {
-    const groups: { reset: number; ids: Set<string> }[] = [];
-    for (const binding of bindings) {
-      const reset = weeklyReset(binding.limitsJson, usage.observedAt);
-      if (reset === null) continue;
-      const group = groups.find(
-        (found) => Math.abs(found.reset - reset) <= SUBSCRIPTION_RESET_TOLERANCE_MS,
-      );
-      if (group) group.ids.add(binding.id);
-      else groups.push({ reset, ids: new Set([binding.id]) });
-    }
-    const majority = groups.reduce<(typeof groups)[number] | undefined>(
-      (best, group) => (!best || group.ids.size > best.ids.size ? group : best),
-      undefined,
-    );
-    for (const binding of bindings) {
-      const reset = weeklyReset(binding.limitsJson, usage.observedAt);
-      if (reset === null) continue;
-      if (majority?.ids.has(binding.id)) {
-        if (majority.ids.size === 1 && groups.length === 1 && bindings.length > 1) continue;
-        yield* q.exec(
-          q.orm
-            .delete(health)
-            .where(and(eq(health.kind, "subscription"), eq(health.scopeId, binding.id))),
-        );
-        continue;
-      }
-      const marked = yield* q.all(
-        q.orm
-          .insert(health)
-          .values({
-            kind: "subscription",
-            scope: "binding",
-            scopeId: binding.id,
-            workspaceId: binding.workspaceId,
-            agent: usage.agent,
-            state: "mismatched",
-            source: "result",
-            sourceId: "subscription",
-            bindingId: binding.id,
-            runnerId: binding.runnerId,
-            observedAt: usage.observedAt,
-            resetsAt: reset,
-            updatedAt: usage.observedAt,
-          })
-          .onConflictDoNothing()
-          .returning({ id: health.scopeId }),
-      );
-      if (marked.length === 0) continue;
-      yield* q.exec(
-        q.orm.delete(health).where(and(eq(health.kind, "quota"), eq(health.scopeId, binding.id))),
-      );
-      yield* q.exec(
-        q.orm
-          .update(health)
-          .set({ scope: "binding", scopeId: binding.id })
-          .where(
-            and(
-              eq(health.kind, "quota"),
-              eq(health.scopeId, binding.accountId),
-              eq(health.bindingId, binding.id),
-            ),
-          ),
-      );
-    }
-  }
 }
