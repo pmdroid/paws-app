@@ -859,7 +859,7 @@ export function createRunnerWork(options: {
         const concurrency = capacityRecorded.concurrency;
         woke = capacityRecorded.woke;
         yield* noteRunnerSeenSteps(q, runnerId, at);
-        const versionChanged =
+        const placementChanged =
           Object.values(host).some((value) => value !== undefined) &&
           (yield* recordRunnerHostStatusSteps(q, runnerId, host, at));
         const skills: RunnerSkill[] | undefined = installed && (yield* skillManifestSteps(q));
@@ -876,9 +876,9 @@ export function createRunnerWork(options: {
         )
           woke = true;
         yield* recordRunnerAccountCapabilitySteps(q, runnerId, accounts, at);
-        if ((reconnected || versionChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
+        if ((reconnected || placementChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
           woke = true;
-        if (versionChanged) woke = true;
+        if (placementChanged) woke = true;
         let targets: RunnerAgentTarget[] | undefined;
         if (agents) {
           targets = [];

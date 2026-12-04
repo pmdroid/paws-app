@@ -121,6 +121,7 @@ const ELIGIBLE_REFUSAL_CODES: Partial<Record<EligibleRunnerReason, PlacementRefu
   "auth-expired": "auth_expired",
   offline: "offline",
   paused: "paused",
+  upgrading: "upgrading",
 };
 
 export function eligibleRefusalCode(reason: EligibleRunnerReason): PlacementRefusalCode {

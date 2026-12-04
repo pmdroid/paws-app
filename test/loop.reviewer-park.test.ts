@@ -4,7 +4,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { useMemorySettings } from "../src/config";
-import { JOB_KIND, systemClock } from "../src/core";
+import { FakeClock, JOB_KIND } from "../src/core";
 import {
   enqueueJob,
   JobLoop,
@@ -86,7 +86,8 @@ async function verified(
   const { db, close } = await tempStore();
   await withoutForeignKeys(db);
   const tracker = createFakeTracker([{ ...issue, description: null }]);
-  const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
+  const clock = new FakeClock(Date.now());
+  const [jobs, outbox] = [new JobLoop(db, clock), new OutboxDispatcher(db, clock)];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const reviewed: (string | null | undefined)[] = [];
   const verification: string[] = [];
@@ -142,7 +143,7 @@ async function verified(
   const attach = (itemRunners: boolean) =>
     attachOrchestrator({
       ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, tracker, retryBaseMs: 10 },
-      ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1 },
+      ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
       ...(itemRunners
@@ -182,13 +183,14 @@ async function verified(
       return Bun.file(path.join(layout.pawsRoot, "runs", task, "closeout-verdict.json")).json();
     },
     offered,
+    clock,
     state,
     rechecks: async () =>
       (await listRuns(db, (await state()).id)).filter((run) => run.kind === "recheck").length,
     reverifyJobs: async () => (await listJobs(db)).filter((j) => j.queue === JOB_KIND.reverify),
     async enqueueReverify(extra = {}) {
       const payload = { itemId: (await state()).id, ...extra };
-      return enqueueJob(db, { queue: JOB_KIND.reverify, payload, now: Date.now() });
+      return enqueueJob(db, { queue: JOB_KIND.reverify, payload, now: clock.now() });
     },
     async holdRunnerWork() {
       const work = { runId: (await state()).currentRunId!, runnerId: "box", workspaceId: "w" };
@@ -257,11 +259,27 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     expect(await listOpenQuestions(f.db)).toEqual([]);
     if (variant === "setting") f.reviewWith("gpt-alt");
     else f.offered.refusal = null;
-    await wakeRunnerSlotWaits(f.db, "box", Date.now());
+    await wakeRunnerSlotWaits(f.db, "box", f.clock.now());
     await f.drainReverify();
     expect(await f.rechecks()).toBe(before + 1);
     expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
   });
+
+test("a reviewer asks when its runner has been upgrading for 30 minutes", async () => {
+  await using f = await verified();
+  f.offered.refusal = "upgrading";
+  await f.reattach();
+  await f.enqueueReverify();
+  await f.drainReverify();
+  f.clock.advance(29 * 60_000);
+  await f.drainReverify();
+  expect(await listOpenQuestions(f.db)).toEqual([]);
+  f.clock.advance(5 * 60_000);
+  await f.drainReverify();
+  const questions = await listOpenQuestions(f.db);
+  expect(questions).toHaveLength(1);
+  expect(JSON.stringify(questions)).toContain("box: no: upgrading");
+});
 
 test("a reverify job parked for an old head or policy ends without a recheck", async () => {
   await using f = await verified();

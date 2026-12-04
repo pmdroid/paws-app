@@ -35,6 +35,8 @@ export function modelMissWait(
   detail: string,
 ): RunnerCapacityWait {
   const waitFor = [...new Set([...busyRunners(rejected), ...offered])];
+  if (!waitFor.length && rejected.some(({ code }) => code === "upgrading"))
+    return new RunnerCapacityWait([], undefined, [detail]);
   return waitFor.length
     ? new RunnerCapacityWait(waitFor, undefined, [], false, accountLimits(rejected, offered))
     : new RunnerCapacityWait([], undefined, [detail], true);
