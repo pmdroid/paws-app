@@ -328,7 +328,7 @@ type TaskSlots = {
   open: Map<string, number>;
   capacity: Map<string, number>;
   fix: Map<string, number>;
-  holdsSlot: (runnerId: string, runId: string) => boolean;
+  openExcluding: (runId: string) => Map<string, number>;
 };
 
 function* taskSlots(q: Q, now: number): Steps<TaskSlots | null> {
@@ -340,31 +340,27 @@ function* taskSlots(q: Q, now: number): Steps<TaskSlots | null> {
     runners.map((runner) => runner.id),
     now,
   );
-  const open = new Map(
-    runners.map(({ id }) => {
-      const runner = fleet.get(id)!;
-      return [
-        id,
-        runner.capacity -
+  const openExcluding = (runId: string) =>
+    new Map(
+      runners.map(({ id }) => {
+        const runner = fleet.get(id)!;
+        const used =
           runner.occupied -
-          runner.holderRunIds.length -
-          (reservations.get(id) ?? 0),
-      ];
-    }),
-  );
+          runner.leasedRunIds.filter((leased) => leased === runId).length +
+          (runner.holderRunIds.includes(runId) ? 0 : runner.holderRunIds.length) +
+          (reservations.get(id) ?? 0);
+        return [id, runner.capacity - Math.min(used, runner.capacity)];
+      }),
+    );
+  const open = openExcluding("");
   const total = runners.reduce((sum, { id }) => sum + fleet.get(id)!.capacity, 0);
   return {
     total,
-    busy: total - [...open.values()].reduce((sum, free) => sum + Math.max(free, 0), 0),
+    busy: total - [...open.values()].reduce((sum, free) => sum + free, 0),
     open,
     capacity: new Map(runners.map(({ id }) => [id, fleet.get(id)!.capacity])),
     fix: new Map(runners.map((runner) => [runner.id, runner.fixSlots])),
-    holdsSlot: (id, runId) => {
-      const runner = fleet.get(id);
-      return (
-        !!runner && (runner.leasedRunIds.includes(runId) || runner.holderRunIds.includes(runId))
-      );
-    },
+    openExcluding,
   };
 }
 
@@ -749,8 +745,21 @@ async function admit(
       .filter((item) => ready.has(item.id) && !skipped.has(item.id))
       .sort(rank);
     const slots = yield* taskSlots(q, now);
-    const credit = (itemId: string, runnerId: string) =>
-      Number(slots?.holdsSlot(runnerId, byId.get(itemId)?.currentRunId ?? "") ?? false);
+    const initialOpen = new Map(slots?.open);
+    const credits = new Map<string, Map<string, number>>();
+    const credit = (itemId: string, runnerId: string) => {
+      const runId = byId.get(itemId)?.currentRunId;
+      if (!slots || !runId) return 0;
+      let excluding = credits.get(runId);
+      if (!excluding) {
+        excluding = slots.openExcluding(runId);
+        credits.set(runId, excluding);
+      }
+      return Math.min(
+        1,
+        Math.max(0, (excluding.get(runnerId) ?? 0) - (initialOpen.get(runnerId) ?? 0)),
+      );
+    };
     const answers = new Map<string, ItemRunnerVerdicts | null>();
     function* verdictsFor(itemId: string): Steps<ItemRunnerVerdicts | null> {
       if (!options.itemRunners) return null;

@@ -181,7 +181,7 @@ export function* runnerSlotsHeldBetweenCommandsSteps(
   excludeRunId = "",
 ) {
   const holders = (yield* betweenCommandHoldersSteps(q, [runnerId], now)).map((row) => row.runId);
-  return holders.filter((id) => id !== excludeRunId).length;
+  return holders.includes(excludeRunId) ? 0 : holders.length;
 }
 
 function* betweenCommandHoldersSteps(q: Q, runnerIds: string[], now: number) {
