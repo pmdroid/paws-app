@@ -6,6 +6,7 @@ export const ALERT_KINDS = [
   { id: "agent_quota_exhausted", label: "Agent usage limit reached" },
   { id: "agent_quota_stops", label: "Agent executions stopped at usage limits" },
   { id: "closeout_check_hold", label: "Closeout check failures are holding fix rounds" },
+  { id: "closeout_policy_missing", label: "A repository has no usable Closeout policy on main" },
   { id: "dead_outbox", label: "Outbox delivery failed permanently" },
   { id: "deploy_lag", label: "Paws deployment is behind" },
   { id: "fix_rounds_spent", label: "Repeated Closeout fix rounds" },
