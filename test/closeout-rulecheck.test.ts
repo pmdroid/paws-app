@@ -238,9 +238,15 @@ test("cancelling an active Rulecheck request settles it and removes the worktree
   expect(order()).toHaveLength(1);
 });
 
-test("the runner worker reports Rulecheck from an opaque execution ID", async () => {
+test.each(["rulecheck", "full"] as const)("worker reports %s", async (closeoutChecks) => {
   const { root, repo, git, bin, order } = setup("base-rule");
   const baseSha = (await Bun.$`git -C ${repo} rev-parse HEAD`.text()).trim();
+  if (closeoutChecks === "full") {
+    writeFileSync(join(repo, "change.txt"), "candidate");
+    git("add", "change.txt");
+    git("commit", "-m", "candidate");
+  }
+  const head = (await Bun.$`git -C ${repo} rev-parse HEAD`.text()).trim();
   const repositoryBundle = join(root, "repo.bundle");
   git("bundle", "create", repositoryBundle, "--all");
   chmodSync(repositoryBundle, 0o600);
@@ -281,11 +287,12 @@ if [ "$1" = where ]; then printf '%s' '${runtime}'; fi
         owner: "acme",
         repo: "repo",
         remoteUrl: "https://github.com/acme/repo.git",
-        baseSha,
+        baseSha: head,
         mainSha: baseSha,
       },
       checkpoint: false,
-      closeoutChecks: "rulecheck",
+      closeoutChecks,
+      ...(closeoutChecks === "full" ? { fromCi: ["test"], carried: ["lint"] } : {}),
       prompt: "Collect Rulecheck",
       runtimes: [{ tool: "rulecheck", version: "0.2.1" }],
     },
@@ -306,7 +313,7 @@ if [ "$1" = where ]; then printf '%s' '${runtime}'; fi
   expect(result.run.stopReason).toBe("end_turn");
   const delivered = JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8"));
   expect(JSON.parse(delivered.run.closeoutReport)).toMatchObject({
-    required: [],
+    required: closeoutChecks === "full" ? [{ id: "test", status: "from_ci" }] : [],
     rulecheck: { outcome: "clean", findings: [], version: "0.2.1" },
   });
   expect(order()).toHaveLength(1);

@@ -72,6 +72,8 @@ export function closeoutFinishLine(report: string): string {
         item?.status === "exhausted" ||
         item?.status === "passed" ||
         item?.status === "deferred" ||
+        item?.status === "from_ci" ||
+        item?.status === "carried" ||
         item?.kind === "review",
     );
   if (onlyExhausted) return CLOSEOUT_FINISH_ALLOW;

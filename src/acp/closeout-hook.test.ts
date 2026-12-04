@@ -620,6 +620,67 @@ test("a run still loading its policy keeps the session unsettled", async () => {
   expect(await run).toBe("test passed.");
 });
 
+test.each([0, 1])("the first finish honours skipped checks with exit %i", async (exitCode) => {
+  const root = temp();
+  const repo = join(root, "repo");
+  const marker = join(root, "skipped-ran");
+  initRepo(repo);
+  mkdirSync(join(repo, ".agents/probes"));
+  writeFileSync(join(repo, ".agents/probes/fast.ts"), "process.exit(0);");
+  writeFileSync(
+    join(repo, ".agents/closeout.yaml"),
+    `specVersion: "0.1"
+retry: { maxFailedAttemptsPerItem: 1 }
+items:
+  - { id: test, kind: command, gate: beforePR, exec: ["touch", "${marker}"], timeoutSeconds: 1 }
+  - { id: lint, kind: command, gate: beforePR, exec: ["touch", "${marker}"], timeoutSeconds: 1 }
+  - { id: other, kind: command, gate: beforePR, exec: ["sh", "-c", "exit ${exitCode}"], timeoutSeconds: 30 }
+rules:
+  - { id: fast, summary: Test rule, probe: .agents/probes/fast.ts, failOn: P1 }
+`,
+  );
+  spawnSync("git", ["add", "."], { cwd: repo });
+  spawnSync("git", ["commit", "-m", "policy"], { cwd: repo });
+  spawnSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
+  writeFileSync(join(repo, "src.txt"), "change");
+  const socketPath = join(root, "ask-team.sock");
+  const bridge = await startAskTeamBridge({
+    socketPath,
+    fromCi: ["test"],
+    carried: ["lint"],
+    closeoutChecks: "policy",
+    closeoutWaitMs: 5000,
+    context: { itemId: "ENG-1", runId: "checks", role: "implementer", worktreePath: repo },
+    commandGuard: { hostAccess: true, worktree: repo, home: root, pawsRoot: root },
+    signal: new AbortController().signal,
+  });
+  const call = async (tool: string, args = {}) =>
+    JSON.parse(await callTool(socketPath, tool, args)).answer as string;
+  try {
+    expect(await call("run_closeout", { id: "test" })).toContain("taken from CI");
+    expect(await call("run_closeout", { id: "lint" })).toContain("carried");
+    await call("run_closeout", { id: "other" });
+    const listing = JSON.parse(await call("get_closeout")) as {
+      pending: string[];
+      required: { id: string; status: string }[];
+      rules?: unknown[];
+    };
+    expect(listing.pending).toEqual([]);
+    expect(Object.fromEntries(listing.required.map(({ id, status }) => [id, status]))).toEqual({
+      test: "from_ci",
+      lint: "carried",
+      other: exitCode === 0 ? "passed" : "exhausted",
+    });
+    if (exitCode === 0)
+      expect(listing.rules).toMatchObject([{ id: "fast", result: { exitCode: 0 } }]);
+    expect(await call("closeout_finish")).toBe("{}");
+    expect(JSON.parse((await bridge.closeoutReport()) ?? "").pending).toEqual([]);
+    expect(await Bun.file(marker).exists()).toBe(false);
+  } finally {
+    await bridge.close();
+  }
+});
+
 test("the fourth stop refusal for the same pending checks hands them to turn-end Closeout, even with status calls between", async () => {
   const root = temp();
   const repo = join(root, "repo");

@@ -650,3 +650,11 @@ test("run commands parse a Closeout focus with and without since", () => {
       .success,
   ).toBe(false);
 });
+
+test("run commands accept optional Closeout skip lists", () => {
+  expect(RunnerCommandSchema.parse(run)).toEqual(run);
+  const withSkips = { ...run, fromCi: ["test"], carried: ["lint"] };
+  expect(RunnerCommandSchema.parse(withSkips)).toEqual(withSkips);
+  expect(RunnerCommandSchema.safeParse({ ...run, fromCi: [""] }).success).toBe(false);
+  expect(RunnerCommandSchema.safeParse({ ...run, carried: "lint" }).success).toBe(false);
+});

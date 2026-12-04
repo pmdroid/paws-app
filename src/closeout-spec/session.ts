@@ -129,6 +129,8 @@ export type CloseoutSessionOptions = {
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
   rulesFirst?: boolean;
+  fromCi?: readonly string[];
+  carried?: readonly string[];
   builtinRulecheck?: boolean;
   focus?: CloseoutFocus;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
@@ -230,6 +232,7 @@ type Prepared =
       rules: ListedRule[];
       published: PublishedEvidence[];
       deferred: Deferred;
+      skipped: ReadonlyMap<string, "from_ci" | "carried">;
       policyChanged: boolean;
     };
 
@@ -249,6 +252,9 @@ export function createCloseoutSession(
   options: CloseoutSessionOptions,
 ): CloseoutSession {
   const memory = new Map<string, ItemMemory>();
+  const skipped = new Map<string, "from_ci" | "carried">();
+  for (const id of options.carried ?? []) skipped.set(id, "carried");
+  for (const id of options.fromCi ?? []) skipped.set(id, "from_ci");
   let fingerprint: string | undefined;
   let draftKey: string | undefined;
   let checkedHead: string | undefined;
@@ -341,6 +347,7 @@ export function createCloseoutSession(
       rules: selectRules(policy.rules, paths),
       published,
       deferred: await deferredOf(workspace, policy, required, options.focus),
+      skipped,
       policyChanged: changesPolicyInput(policy, paths),
     };
   };
@@ -433,6 +440,12 @@ export function createCloseoutSession(
           listed = prepared;
           if (prepared.kind === "blocked") return prepared.message;
           if (prepared.kind === "empty") return `No closeout check ${id}. Call get_closeout.`;
+          const skip = prepared.skipped.get(id);
+          if (skip && prepared.required.some((item) => item.id === id)) {
+            return skip === "from_ci"
+              ? `Check ${id} was taken from CI.`
+              : `Check ${id} was carried from an earlier pass.`;
+          }
           if (options.rulesFirst) await judgeRules(prepared);
           return ruleBreak(prepared) ?? { prepared, fingerprint: fingerprint! };
         });
@@ -695,13 +708,14 @@ function reportOf(prepared: Prepared, memory: Map<string, ItemMemory>): Record<s
     return now === "missing" || now === "stale";
   };
   const status = (item: Listed) =>
-    item.kind === "preview"
+    prepared.skipped.get(item.id) ??
+    (item.kind === "preview"
       ? "pending"
       : item.evidence
         ? evidenceStatus(item.evidence, prepared.published)
         : deferredNow(item)
           ? "deferred"
-          : statusOf(memory.get(item.id), item.kind === "setup" ? 2 : max);
+          : statusOf(memory.get(item.id), item.kind === "setup" ? 2 : max));
   const order = runOrder(prepared, memory);
   const blocker = failingCheck(prepared, memory);
   const blockerExhausted =
@@ -754,6 +768,7 @@ function reportOf(prepared: Prepared, memory: Map<string, ItemMemory>): Record<s
       (item) =>
         item.kind !== "review" &&
         item.kind !== "preview" &&
+        !prepared.skipped.has(item.id) &&
         !deferredNow(item) &&
         !(blockerExhausted && waiting(item)) &&
         (item.evidence
@@ -912,7 +927,12 @@ function commandsPassed(
 ): boolean {
   return prepared.required
     .filter((item) => item.kind === "setup" || item.kind === "command")
-    .every((item) => memory.get(item.id)?.passed === true || isDeferred(prepared, memory, item));
+    .every(
+      (item) =>
+        prepared.skipped.has(item.id) ||
+        memory.get(item.id)?.passed === true ||
+        isDeferred(prepared, memory, item),
+    );
 }
 
 function commandPhases(
@@ -921,7 +941,11 @@ function commandPhases(
 ): Listed[][] {
   const max = maxAttempts(prepared.policy);
   const commands = prepared.required.filter(
-    (item) => item.kind === "command" && item.exec && !isDeferred(prepared, memory, item),
+    (item) =>
+      item.kind === "command" &&
+      item.exec &&
+      !prepared.skipped.has(item.id) &&
+      !isDeferred(prepared, memory, item),
   );
   const timeout = (item: Listed) => item.timeoutSeconds ?? 30;
   const longest = Math.max(...commands.map(timeout));
@@ -1041,7 +1065,7 @@ async function runId(
   if (item.kind === "command" || item.kind === "setup") {
     const before = item.kind === "setup" ? required.indexOf(item) : required.length;
     for (const step of required.slice(0, before)) {
-      if (step.kind !== "setup") continue;
+      if (step.kind !== "setup" || prepared.skipped.has(step.id)) continue;
       if (memory.get(step.id)?.passed) continue;
       if (statusOf(memory.get(step.id), 2) === "exhausted") {
         return `Check ${step.id} is exhausted. Stop retrying and report the blocker.`;

@@ -224,6 +224,8 @@ interface HostToolBridgeOptions {
   allowCloseoutRun?: boolean;
   closeoutChecks?: RunAgentOptions["closeoutChecks"];
   closeoutRulesFirst?: boolean;
+  fromCi?: readonly string[];
+  carried?: readonly string[];
   closeoutFocus?: CloseoutFocus;
   pullRequestDraft?: PullRequestDraft;
   suggestedFindings?: readonly SuggestedFindingLine[];
@@ -330,6 +332,8 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
         ...(options.runtimeBinPaths?.length ? { runtimeBinPaths: options.runtimeBinPaths } : {}),
         ...(options.closeoutBasePath !== undefined ? { basePath: options.closeoutBasePath } : {}),
         ...(options.closeoutRulesFirst ? { rulesFirst: true } : {}),
+        fromCi: options.fromCi,
+        carried: options.carried,
         ...(options.closeoutFocus ? { focus: options.closeoutFocus } : {}),
         pullRequest: async () => finish.draft,
         allowCommand(argv) {
@@ -418,7 +422,12 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
         const report = JSON.parse(await closeout.report());
         if (report.blocked === null) {
           for (const check of report.required) {
-            if (check.kind === "command" && !check.result) {
+            if (
+              check.kind === "command" &&
+              !check.result &&
+              check.status !== "from_ci" &&
+              check.status !== "carried"
+            ) {
               closeoutSignal.throwIfAborted();
               await closeout.run(check.id, undefined, true);
             }
