@@ -12,6 +12,20 @@ import { readCsrfToken } from "./csrf";
 import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
+const OPTIONAL_DEFAULTS = {
+  reviewerFallback: {
+    label: "Reviewer fallback",
+    empty: "None",
+    help: "Reviews use this agent when the reviewer is unavailable, for example at its usage limit.",
+  },
+  helper: {
+    label: "Helper",
+    empty: "Same as implementer",
+    help: "Short tasks before work starts: understanding the request and choosing the repository.",
+  },
+};
+type OptionalDefault = keyof typeof OPTIONAL_DEFAULTS;
+const OPTIONAL_ROLES = Object.keys(OPTIONAL_DEFAULTS) as OptionalDefault[];
 const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
 const FAILOVER_CONTEXT_OPTIONS = [
   [
@@ -164,7 +178,7 @@ export function renderAgentSettings(view: SettingsView): string {
       <section class="settings-section"><div class="settings-label"><h2>Global defaults</h2><p class="sub">Used by every issue without a preset label.</p></div><div class="settings-roles">${ROLES.map(
         (role) =>
           `<div class="row"><h3>${LABELS[role]}</h3><p class="sub">${esc(profileSummary(view.data!.defaults[role], view.catalogs))}</p><details id="defaults-${role}-editor" ${defaultsError(role) ? "open" : ""}><summary>Edit ${role}</summary>${profileFields(`defaults-${role}`, view.data!.defaults[role], view.catalogs)}</details></div>`,
-      ).join("")}
+      ).join("")}${OPTIONAL_ROLES.map((role) => optionalDefaultRow(view, role)).join("")}
       <div id="settings-problems" class="settings-message err" role="alert" ${problems.length ? "" : "hidden"}>${problems.map(esc).join("<br>")}</div></div></section>
       ${failoverContextRow(view.data.failoverContext)}
       <section class="settings-section"><div class="settings-label"><h2>Label presets</h2><p class="sub">Add a Linear label with a preset's name to run that issue with the preset from its next run.</p></div><div class="col">
@@ -186,6 +200,14 @@ export function renderAgentSettings(view: SettingsView): string {
 
 const LABELS: Record<AgentRole, string> = { implementer: "Implementer", reviewer: "Reviewer" };
 
+function optionalDefaultRow(view: SettingsView, role: OptionalDefault): string {
+  const key = `defaults-${role}`;
+  const { label, empty, help } = OPTIONAL_DEFAULTS[role];
+  const profile = view.data!.defaults[role];
+  const error = optionalDefaultError(view.error, role);
+  return `<div class="row"><h3>${label}</h3><p class="sub">${esc(profile ? profileSummary(profile, view.catalogs) : empty)}</p><p class="sub">${help}</p><details id="${key}-editor" ${error ? "open" : ""}><summary>Edit ${label.toLowerCase()}</summary>${profileFields(key, profile, view.catalogs, { empty, error })}</details></div>`;
+}
+
 function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = []): string {
   const catalog = catalogs.find((value) => value.agent === profile.agent);
   const selected = catalog?.models.find((model) => model.id === profile.model);
@@ -201,16 +223,17 @@ function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = [
 
 function profileFields(
   key: string,
-  profile: AgentProfile,
+  profile: AgentProfile | undefined,
   catalogs: AgentModelCatalog[] = [],
+  optional?: { empty: string; error: string | null },
 ): string {
-  const catalog = catalogs.find((value) => value.agent === profile.agent);
-  const selected = catalog?.models.find((model) => model.id === profile.model);
+  const catalog = catalogs.find((value) => value.agent === profile?.agent);
+  const selected = catalog?.models.find((model) => model.id === profile?.model);
   const longContext =
-    profile.agent === "claude" &&
+    profile?.agent === "claude" &&
     profile.model !== null &&
     (selected?.longContext ?? /\[1m\]$/i.test(profile.model));
-  const efforts = profile.model === null ? catalog?.efforts : selected?.efforts;
+  const efforts = profile?.model === null ? catalog?.efforts : selected?.efforts;
   const choices = (
     field: "model" | "effort",
     value: string | null | undefined,
@@ -224,16 +247,38 @@ function profileFields(
     const hint = field === "model" && longContext ? ` aria-describedby="${key}-model-hint"` : "";
     return `<select id="${key}-${field}" name="${key}-${field}"${hint} ${options == null ? "disabled" : ""}><option value="" ${value ? "" : "selected"}>Agent default</option>${available.map((option) => `<option value="${esc(option.id)}" ${option.id === value ? "selected" : ""}>${esc(option.name)}</option>`).join("")}</select>`;
   };
-  return `<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent">${Object.entries(
+  const error = optional?.error;
+  return `<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent"${error ? ` aria-invalid="true" aria-describedby="${key}-error"` : ""}>${optional ? `<option value="" ${profile ? "" : "selected"}>${optional.empty}</option>` : ""}${Object.entries(
     AGENTS,
   )
     .map(
       ([id, name]) =>
-        `<option value="${id}" ${id === profile.agent ? "selected" : ""}>${name}</option>`,
+        `<option value="${id}" ${id === profile?.agent ? "selected" : ""}>${name}</option>`,
     )
-    .join("")}</select></div>
+    .join(
+      "",
+    )}</select>${error ? `<p id="${key}-error" class="settings-message err" role="alert">${esc(error)}</p>` : ""}</div>${
+    profile
+      ? `
     <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}${catalog ? "" : '<small class="sub">Sign in on a runner to load model choices.</small>'}</div>
-    <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div>${selected?.fast ? `<div class="settings-field"><label class="settings-inherit"><input type="checkbox" id="${key}-fast" name="${key}-fast" aria-describedby="${key}-fast-hint" ${profile.fast ? "checked" : ""}>Fast mode</label><small class="sub" id="${key}-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it.</small></div>` : profile.fast ? `<small class="sub">Fast mode isn't available for this model</small>` : ""}</div>`;
+    <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div>${selected?.fast ? `<div class="settings-field"><label class="settings-inherit"><input type="checkbox" id="${key}-fast" name="${key}-fast" aria-describedby="${key}-fast-hint" ${profile.fast ? "checked" : ""}>Fast mode</label><small class="sub" id="${key}-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it.</small></div>` : profile.fast ? `<small class="sub">Fast mode isn't available for this model</small>` : ""}`
+      : ""
+  }</div>`;
+}
+
+function optionalDefaultError(error: string | null, role: OptionalDefault): string | null {
+  if (!error) return null;
+  if (errorAt(error, "defaults", role)) return error;
+  if (role === "reviewerFallback" && error.includes("reviewer fallback must use ")) return error;
+  const label = OPTIONAL_DEFAULTS[role].label.toLowerCase();
+  return (
+    error
+      .split(/ (?=No runner offers )/)
+      .find(
+        (message) =>
+          message.startsWith("No runner offers ") && message.endsWith(`for the ${label}.`),
+      ) ?? null
+  );
 }
 
 function errorAt(error: string | null, scope: string, name: string): boolean {
@@ -319,6 +364,16 @@ export function createAgentSettings(
     };
     for (const role of ROLES)
       view.data.defaults[role] = read(`defaults-${role}`, view.data.defaults[role]);
+    for (const role of OPTIONAL_ROLES) {
+      const key = `defaults-${role}`;
+      const agent = form.querySelector<HTMLSelectElement>(`[name="${key}-agent"]`)?.value as
+        | AgentProfile["agent"]
+        | ""
+        | undefined;
+      if (agent)
+        view.data.defaults[role] = read(key, view.data.defaults[role] ?? { agent, model: null });
+      else if (agent === "") delete view.data.defaults[role];
+    }
     const context = form.querySelector<HTMLInputElement>('[name="failoverContext"]:checked')?.value;
     const choice = FAILOVER_CONTEXT_OPTIONS.find(([value]) => value === context);
     if (choice) view.data.failoverContext = choice[0];
@@ -517,11 +572,11 @@ export function createAgentSettings(
     root?.querySelector("#settings-feedback")?.replaceChildren();
     if (name.endsWith("-agent") || name.endsWith("-model")) {
       const key = name.replace(/-(agent|model)$/, "");
-      const [scope, first, second] = key.split("-") as [string, AgentRole, AgentRole];
-      const role = scope === "preset" ? second : first;
+      const [scope, first, second] = key.split("-") as [string, string, AgentRole];
+      const role = first as AgentRole | OptionalDefault;
       const profile =
         scope === "preset"
-          ? view.presetRows?.[Number(first)]?.preset[role]
+          ? view.presetRows?.[Number(first)]?.preset[second]
           : view.data?.defaults[role];
       if (profile) {
         delete profile.effort;
