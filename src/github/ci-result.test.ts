@@ -88,6 +88,27 @@ test("no run, a run on another branch or an unfinished run is pending", async ()
   expect(await read({ status: "in_progress" })).toEqual({ state: "pending" });
 });
 
+test("a queued run returns pending without fetching its jobs", async () => {
+  const paths: string[] = [];
+  const fake = createFakeCiRuns([
+    { id: 7, head_sha: sha, head_branch: "paws-ci/PAS-1", status: "queued" },
+  ]);
+  const result = await candidateCiResult({
+    client: {
+      request: async (request) => {
+        paths.push(request.path);
+        return fake.respond(request) ?? { status: 404, body: {} };
+      },
+    },
+    owner: "owner",
+    repo: "repo",
+    sha,
+    tokenProvider: { mode: "app", tokenFor: async () => "token" },
+  });
+  expect(result).toEqual({ state: "pending" });
+  expect(paths.some((path) => path.includes("/jobs"))).toBe(false);
+});
+
 test("a failed shard fails with its name", async () => {
   const body = receipt({ "test (postgres 2/3)": "failure", check: "failure" });
   expect(await read({ conclusion: "failure", receipt: body })).toEqual({
