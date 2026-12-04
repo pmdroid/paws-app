@@ -267,6 +267,7 @@ export function* applyWorkItemEventSteps(
       .set({
         state: result.to,
         version: sql`${workItem.version} + 1`,
+        ...(event === "turn_ended" ? { turnCount: sql`${workItem.turnCount} + 1` } : {}),
         ...(untracked ? { lastMonoMs: null } : {}),
       })
       .where(and(eq(workItem.id, id), eq(workItem.state, current.state)))
