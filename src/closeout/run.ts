@@ -704,7 +704,7 @@ async function repairFeedback(
           record.attempt === item.attempt,
       );
       if (stored?.recordType === "command" && stored.ci) {
-        if (stored.ci.run) parts.push(`See the CI run: ${scrub(stored.ci.run)}`);
+        if (stored.ci.run) parts.push(`See the CI run: ${stored.ci.run}`);
         const details = await input.ciFailureDetails?.(stored.ci).catch((error: unknown) => {
           journalCaught(error, "run.repairFeedback.ciFailureDetails", input.taskId);
           return [];
