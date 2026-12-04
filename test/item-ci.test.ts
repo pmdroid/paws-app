@@ -36,6 +36,8 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       updated_at: "2026-12-04T00:17:00Z",
     };
     const fake = createFakeCiRuns([candidate]);
+    const listingStarted = Promise.withResolvers<void>();
+    const finishListing = Promise.withResolvers<void>();
     let jobReads = 0;
     let logReads = 0;
     const client: GitHubClient = {
@@ -67,6 +69,10 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
           };
         }
         if (++jobReads === 1) return { status: 503, body: {} };
+        if (jobReads === 2) {
+          listingStarted.resolve();
+          await finishListing.promise;
+        }
         return {
           status: 200,
           body: { jobs: [{ id: 99, name: "test (2/6)", conclusion: "failure" }] },
@@ -119,7 +125,15 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     expect(await read()).toMatchObject([
       { kind: "candidate", status: "completed", failedJobs: [] },
     ]);
-    expect(await deliver("candidate", 17)).toBe(false);
+    const retry = deliver("candidate", 17);
+    await listingStarted.promise;
+    try {
+      await deliver("concurrent", 17);
+      expect(jobReads).toBe(2);
+    } finally {
+      finishListing.resolve();
+      expect(await retry).toBe(false);
+    }
     await deliver("duplicate", 17);
     expect(jobReads).toBe(2);
     const tests = [{ name: "rejects invalid updates", location: "test/a.test.ts:124" }];

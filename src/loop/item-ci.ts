@@ -6,6 +6,7 @@ import {
   saveCiRunJobsSteps,
   recordCiRunSteps,
   updateCiJobLogSteps,
+  type CiFailedJob,
   type CiRun,
   type Db,
 } from "../db";
@@ -37,6 +38,7 @@ const runSchema = z.object({
   updated_at: z.iso.datetime(),
   head_repository: z.object({ full_name: z.string() }).nullable(),
 });
+const activeJobReads = new Set<string>();
 const jobs = z.object({
   jobs: z.array(z.object({ id: z.number(), name: z.string(), conclusion: z.string().nullable() })),
 });
@@ -125,27 +127,36 @@ export async function recordItemCiDelivery(
   const itemIds = items.map((item) => item.id);
   await store.run((q) => recordCiRunSteps(q, row, itemIds));
   if (!row.completedAt) return;
-  let failedJobs = await store.run((q) => ciRunJobsSteps(q, row, itemIds));
-  if (failedJobs === undefined) return;
-  if (failedJobs === null) {
-    const listed = jobs.safeParse(
-      await get(`runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`),
-    );
-    if (!listed.success) return;
-    failedJobs = listed.data.jobs
-      .filter((job) =>
-        ["failure", "timed_out", "startup_failure", "action_required"].includes(
-          job.conclusion ?? "",
-        ),
-      )
-      .map(({ id: jobId, name }) => ({
-        id: jobId,
-        name,
-        tests: /^test(?:\s|$)/i.test(name) ? null : [],
-      }));
+  const attempt = `${repository.toLowerCase()}:${row.runId}:${row.attempt}`;
+  if (activeJobReads.has(attempt)) return;
+  activeJobReads.add(attempt);
+  let failed: CiFailedJob[];
+  try {
+    let failedJobs = await store.run((q) => ciRunJobsSteps(q, row, itemIds));
+    if (failedJobs === undefined) return;
+    if (failedJobs === null) {
+      const listed = jobs.safeParse(
+        await get(`runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`),
+      );
+      if (!listed.success) return;
+      failedJobs = listed.data.jobs
+        .filter((job) =>
+          ["failure", "timed_out", "startup_failure", "action_required"].includes(
+            job.conclusion ?? "",
+          ),
+        )
+        .map(({ id: jobId, name }) => ({
+          id: jobId,
+          name,
+          tests: /^test(?:\s|$)/i.test(name) ? null : [],
+        }));
+    }
+    const found = failedJobs;
+    await store.run((q) => saveCiRunJobsSteps(q, row, itemIds, found));
+    failed = found;
+  } finally {
+    activeJobReads.delete(attempt);
   }
-  const failed = failedJobs;
-  await store.run((q) => saveCiRunJobsSteps(q, row, itemIds, failed));
   for (const job of failed) {
     if (
       job.tests !== null ||
