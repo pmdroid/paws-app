@@ -104,6 +104,14 @@ export function* itemPathHintsSteps(q: Q, itemId: string) {
   return row ?? null;
 }
 
+export function* lockSchedulerAdmissionSteps(q: Q) {
+  yield* q.exec(
+    q.orm
+      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended(${"scheduler-admission"}, 0))` })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
 export function* listSchedulerAdmissionsSteps(q: Q) {
   const { job, schedulerAdmission } = q.t;
   return yield* q.all(

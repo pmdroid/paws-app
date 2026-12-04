@@ -25,6 +25,7 @@ import {
   latestItemJobIdSteps,
   listBlocksOfSteps,
   listSchedulerAdmissionsSteps,
+  lockSchedulerAdmissionSteps,
   listTaskBlocksSteps,
   mergeQueueReadyTimesSteps,
   pendingRunnerWaitsSteps,
@@ -651,6 +652,7 @@ async function admit(
   const races = placementRaces.get(store);
   const skipped = new Set<string>();
   const result = await store.transaction(function* (q) {
+    yield* lockSchedulerAdmissionSteps(q);
     let armed = (yield* closeExpiredRunnerLeasesSteps(q, now)).armed;
     armed = (yield* requeueOrphanedWorkSteps(q, now)).armed || armed;
     armed = (yield* requeueUnplacedRunsSteps(q, now)).armed || armed;
