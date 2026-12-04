@@ -144,7 +144,7 @@ export function createRunnerPlacement(options: {
   sessionWaitsByDatabase.set(store, sessionWaits);
   function admissionKey(
     runnerId: string,
-    input: Pick<PlacementRequest, "itemId" | "sessionId" | "purpose" | "role" | "profile">,
+    input: Pick<PlacementRequest, "itemId" | "sessionId" | "purpose" | "role">,
     bindingId: string | null,
   ) {
     return JSON.stringify([
@@ -154,7 +154,6 @@ export function createRunnerPlacement(options: {
       input.sessionId ?? null,
       input.purpose,
       input.role,
-      input.profile,
     ]);
   }
   function* catalogSteps(q: Q, itemId: string | null | undefined, role?: string) {
@@ -710,17 +709,21 @@ export function createRunnerPlacement(options: {
   function* startedSteps(q: Q, input: Parameters<RunnerPlacement["startedSteps"]>[1]) {
     const key = admissionKey(input.runnerId, input, input.account?.bindingId ?? null);
     const admission = admissions.get(key);
-    if (
-      !admission ||
-      (input.account && input.account.accountId !== admission.account.accountId) ||
-      admission.expiresAt <= now() ||
-      admission.request.itemId !== input.itemId ||
-      admission.request.role !== input.role ||
-      JSON.stringify(admission.request.profile) !== JSON.stringify(input.profile) ||
-      admission.scope !== (yield* authoritySteps(q, yield* scopeSteps(q, admission.request))) ||
-      admission.policy !== (yield* policySteps(q, input.runnerId, input.profile?.agent))
-    )
-      throw new PlacementRaceError("Runner selection authority changed before assignment");
+    const changed = (reason: string) =>
+      new PlacementRaceError(`Runner selection authority changed before assignment (${reason})`);
+    if (!admission) throw changed("admission missing");
+    if (input.account?.accountId !== admission.account.accountId) throw changed("account");
+    if (admission.expiresAt <= now()) throw changed("expired");
+    if (!Bun.deepEquals(admission.request.profile, input.profile)) throw changed("request");
+    try {
+      if (admission.scope !== (yield* authoritySteps(q, yield* scopeSteps(q, admission.request))))
+        throw changed("scope");
+    } catch (error) {
+      if (error instanceof PlacementUnavailableError) throw changed("scope");
+      throw error;
+    }
+    if (admission.policy !== (yield* policySteps(q, input.runnerId, input.profile?.agent)))
+      throw changed("policy");
     const runner = yield* runnerIdentitySteps(q, input.runnerId);
     if (!runner || runner.status !== "active" || runner.revokedAt !== null)
       throw new PlacementRaceError("Runner identity changed before assignment");

@@ -1,5 +1,7 @@
 export {
+  clearPlacementRace,
   dispatch,
+  recordPlacementRace,
   hintedPaths,
   projectLeadId,
   registerScheduler,

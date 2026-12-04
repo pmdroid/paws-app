@@ -10,6 +10,7 @@ import {
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../../src/runner-placement";
 import { JOB_KIND } from "../../src/core";
 import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
+import { recordPlacementRace } from "../../src/scheduler";
 import type { Proof } from "./harness";
 
 export default {
@@ -108,6 +109,13 @@ export default {
     proof.expect(
       "failover replaces the unusable admission choice",
       (await schedulerRunnerSlots(db, NOW)).find((slot) => slot.itemId === "c")?.runnerId === spare,
+    );
+    await queue("retrying");
+    for (let race = 0; race < 3; race++) recordPlacementRace(db, "retrying", goldbox, "scope");
+    proof.expect("the racing item skips one admission pass", !(await pass()).includes("retrying"));
+    proof.expect(
+      "the racing item can take a slot on the next pass",
+      (await pass()).includes("retrying"),
     );
   },
 } satisfies Proof;
