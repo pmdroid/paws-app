@@ -161,7 +161,7 @@ import {
   type FailoverLedger,
   type UsageLimit,
 } from "./failover";
-import { busyRunners, modelMissWait } from "./model-wait";
+import { accountLimits, busyRunners, modelMissWait } from "./model-wait";
 import {
   AgentHungError,
   RemoteRunTimedOut,
@@ -404,6 +404,9 @@ export function createRemoteAgentRunner(options: {
     });
     // No runner the delegator may use, as opposed to usable runners that are busy: a first start
     // holds the task until the delegator sets a runner up. Later runs wait as before.
+    const busy = busyRunners(rejected);
+    if (!offered.length && !busy.length && rejected.some(({ code }) => code === "upgrading"))
+      throw new RunnerCapacityWait([], undefined, details);
     const refused =
       offered.length === 0 && placement.role === "implementer" && placement.purpose !== "helper"
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
@@ -427,7 +430,6 @@ export function createRemoteAgentRunner(options: {
       placement.session !== undefined &&
       offered.length === 1 &&
       offered[0] === placement.session.runnerId;
-    const busy = busyRunners(rejected);
     const model = placement.profile?.model;
     const modelWait = Boolean(
       busy.length === 0 &&
@@ -449,6 +451,7 @@ export function createRemoteAgentRunner(options: {
           : Math.min(heldForSession ? SESSION_GRACE_MS : Infinity, Math.max(0, resetsAt - now())),
         details,
         modelWait,
+        accountLimits(rejected),
       );
     const readyRunners = options.placement
       ? async () => {

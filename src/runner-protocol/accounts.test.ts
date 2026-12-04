@@ -99,12 +99,6 @@ test("heartbeat capability needs a protocol and unique bindings", () => {
   expect(RunnerAccountCapabilitySchema.safeParse({ protocol: 0, bindings: [] }).success).toBe(
     false,
   );
-  expect(
-    RunnerAccountCapabilitySchema.safeParse({
-      protocol: 1,
-      bindings: [{ ...binding, token: "secret" }],
-    }).success,
-  ).toBe(false);
 });
 
 test("results echo the command's account exactly", () => {

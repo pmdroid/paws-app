@@ -111,7 +111,7 @@ test("workflow bounds stress and feeds the matrix to the required aggregate", ()
   expect(stress.needs).toEqual(["select-changed-tests"]);
   expect(stress.strategy).toEqual({
     "fail-fast": false,
-    "max-parallel": 2,
+    "max-parallel": 4,
     matrix: "${{ fromJSON(needs.select-changed-tests.outputs.matrix) }}",
   });
   expect(stress["timeout-minutes"]).toBe(30);
@@ -217,6 +217,7 @@ test("server-only failure propagates through the stress process to the required 
           EVENT_NAME: "pull_request",
           TEST_RESULT: "success",
           POSTGRES_RESULT: "success",
+          CHECKS_RESULT: "success",
           SELECTION_RESULT: "success",
           STRESS_RESULT: result.status === 0 ? "success" : "failure",
         },

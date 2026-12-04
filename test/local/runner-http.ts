@@ -124,10 +124,6 @@ export async function probeRunnerHttp(
       exchange(browser.port!, path, tls.cert, { body, headers });
     const enrollment = await control.createEnrollment(principal, { name: "Linux VM" });
     const enrollmentInput = { token: enrollment.token, name: enrollment.name, csr: client.csr };
-    const malformed = await send("/api/runner-enrollments", {
-      ...enrollmentInput,
-      command: "ignored",
-    });
     const oversized = await send("/api/runner-enrollments", {
       ...enrollmentInput,
       name: "X".repeat(25_000),
@@ -139,9 +135,9 @@ export async function probeRunnerHttp(
         body: JSON.stringify(enrollmentInput),
       }),
     );
-    assert.deepEqual([malformed.status, oversized.status, plaintext.status], [400, 400, 400]);
-    observe("enrollment rejects unknown fields, oversized input and plaintext transport", true, {});
-    const enrolled = await send("/api/runner-enrollments", enrollmentInput);
+    assert.deepEqual([oversized.status, plaintext.status], [400, 400]);
+    observe("enrollment rejects oversized input and plaintext transport", true, {});
+    const enrolled = await send("/api/runner-enrollments", { ...enrollmentInput, future: true });
     assert.equal(enrolled.status, 200);
     assert.equal(enrolled.headers["cache-control"], "no-store");
     const identity = JSON.parse(enrolled.body) as {

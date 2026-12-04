@@ -86,6 +86,7 @@ test("admins and members see the Settings submenu on a Settings page, marking th
     }));
     const member = (
       [
+        ["Agents", "agents"],
         ["Repositories", "repositories"],
         ["Issue splits", "splits"],
         ["Issue VMs", "issue-vms"],

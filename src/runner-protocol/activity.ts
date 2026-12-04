@@ -55,7 +55,7 @@ const activity = z.discriminatedUnion("sessionUpdate", [
   }),
 ]);
 
-export const RunnerPermissionSchema = z.strictObject({
+export const RunnerPermissionSchema = z.object({
   toolCallId: z.string().min(1).max(1024),
   decision: z.enum(["allow", "deny", "cancelled"]),
   reason: publicString(1024),

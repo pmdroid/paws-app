@@ -618,6 +618,7 @@ export type CiSource = CiResult | { id: string; later: () => Promise<CiResult | 
 export type CarriedPass = { id: string; head: string };
 
 export type TurnPass = {
+  rejected?: "dirty" | "other";
   id: string;
   command: string;
   head: string;

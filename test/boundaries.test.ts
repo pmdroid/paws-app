@@ -143,7 +143,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   linear: ["journal", "core", "credentials", "db", "webhook-body", "metrics"],
   intake: ["journal", "core", "db", "linear", "dashboard-links", "runner-placement"],
   "execution-controls": ["journal", "core", "db", "workspace"],
-  scheduler: ["journal", "core", "db", "intake"],
+  scheduler: ["journal", "core", "db", "intake", "runner-placement"],
   "finding-groups": ["db", "linear"],
   improvements: ["db", "journal", "workspace"],
   acp: [
@@ -156,7 +156,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "closeout-spec",
     "runner-protocol",
   ],
-  closeout: ["journal", "core", "closeout-spec"],
+  closeout: ["journal", "core", "closeout-spec", "metrics"],
   "closeout-spec": ["journal", "core", "worktree-checkout"],
   github: ["journal", "core", "process", "webhook-body", "host-operation", "metrics"],
   merge: ["journal", "core", "db", "github", "questions"],
@@ -254,6 +254,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "agent-updates": ["agent-catalog", "core", "db", "settings"],
   host: ["journal", "core", "db", "host-operation"],
   loop: [
+    "runner-placement",
     "repository-config",
     "runner-models",
     "journal",

@@ -289,11 +289,11 @@ export async function openRunnerCoordinator(options: {
       }
     },
     revoked: (peer) => control.revoked(peer),
-    async fetch(request, peer, { id: runnerId }) {
+    async fetch(request, peer, { id: runnerId, name }) {
       const renewal = await http.runner(request, peer);
       if (renewal) return withSigningKeys(renewal, signing.signingKeys);
       return (
-        (await workHttp(request, runnerId)) ??
+        (await workHttp(request, runnerId, name)) ??
         (await results.fetch(request, runnerId)) ??
         (await helpers.fetch(request, runnerId)) ??
         (await health.fetch(request, runnerId)) ??

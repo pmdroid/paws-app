@@ -435,10 +435,11 @@ test("work skips a runner that reports a pending upgrade, and returns once it st
     const rejected: string[] = [];
     expect(
       await placed.ids({
-        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+        onRejected: ({ runnerId, code, detail }) =>
+          rejected.push(`${runnerId}: ${code}: ${detail}`),
       }),
     ).toEqual(["second"]);
-    expect(rejected).toContain("own: upgrading to 99.0.0");
+    expect(rejected).toContain("own: upgrading: upgrading to 99.0.0");
     await report();
     expect(await placed.ids()).toEqual(["own", "second"]);
   } finally {

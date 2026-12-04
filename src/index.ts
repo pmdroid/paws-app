@@ -2287,6 +2287,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       const attached = attachOrchestrator({
+        accountChecks: signInChecks,
         store,
         instanceId: instance.id,
         jobs: created.jobs,

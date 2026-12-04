@@ -1,3 +1,4 @@
+import { capacityWaitReadySteps } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
   getCandidatePathsSteps,
@@ -421,12 +422,10 @@ import {
   replaceLeasedJobPayloadSteps,
   resolveTaskClassificationSteps,
   restartHoldSteps,
-  runnerSlotFreeSteps,
   savePlanProposalSteps,
   saveRunResultSteps,
   saveTaskModeSteps,
   setItemBranchNameSteps,
-  slotWaitRunnersSteps,
   taskRequiresRepositorySteps,
   commandInstance,
   emitJobReady,
@@ -924,6 +923,7 @@ import {
 export type { RepositoryBinding } from "../core";
 
 export type OrchestratorOptions = {
+  accountChecks?: SchedulerOptions["accountChecks"];
   store: Db;
   instanceId?: string;
   jobs: JobLoop;
@@ -2444,7 +2444,7 @@ export class Orchestrator {
           await this.waitForVerification(job, context, item);
           return;
         }
-        const blocked = await this.reviewerBlocked(item);
+        const blocked = await this.reviewerBlocked(item, job);
         if (blocked !== null && blocked !== "asked")
           await this.waitForVerification(job, context, item, blocked);
         if (blocked !== null) return;
@@ -3831,6 +3831,7 @@ export class Orchestrator {
       since: waited?.since ?? this.now(),
       attempt: waited ? waited.attempt + 1 : 0,
       runnerIds: error.runnerIds,
+      ...(error.accountLimits.length ? { accountLimits: error.accountLimits } : {}),
       online: waited?.online ?? (await this.store.run((q) => activeRunnerIdsSteps(q, this.now()))),
       ...(error.holdMs === undefined ? {} : { holdMs: error.holdMs }),
     };
@@ -3868,8 +3869,12 @@ export class Orchestrator {
     )
       return false;
     const runId = item.currentRunId ?? "";
-    const runners = await this.store.run((q) => slotWaitRunnersSteps(q, runId, waited, this.now()));
-    if (await this.store.run((q) => runnerSlotFreeSteps(q, runners, this.now(), runId)))
+    const now = this.now();
+    if (
+      await this.store.run((q) =>
+        capacityWaitReadySteps(q, runId, waited, now, this.options.accountChecks),
+      )
+    )
       return false;
     const next = { ...waited, attempt: waited.attempt + 1 };
     job = (await beforePark?.()) ?? job;
@@ -5217,6 +5222,7 @@ export class Orchestrator {
         turnPasses(
           await this.agentCloseoutWithOutput(run.id),
           await this.store.run((q) => pullRequestDraftSavedAtSteps(q, item.id)),
+          true,
         ),
         conflict,
         ci,
@@ -5467,15 +5473,19 @@ export class Orchestrator {
     const ciCandidate =
       options.ciCandidate ||
       (ci === null && options.pushCi && (await this.pushCiCandidate(item, worktree, base, head)));
+    const reusableTurn = options.fromTurn?.filter((pass) => pass.rejected === undefined) ?? [];
     const test =
       ci === null && ciCandidate
-        ? await this.candidateTest(item, worktree, head, options.fromTurn ?? [])
+        ? await this.candidateTest(item, worktree, head, reusableTurn)
         : null;
     const fromCiFix = options.ci
-      ? await this.ciFixCarried(item, worktree, head, options.ci, options.fromTurn ?? [])
+      ? await this.ciFixCarried(item, worktree, head, options.ci, reusableTurn)
       : undefined;
     const carried = options.conflict
-      ? await this.conflictCarried(item, worktree, base, head, fromCi, options)
+      ? await this.conflictCarried(item, worktree, base, head, fromCi, {
+          ...options,
+          fromTurn: reusableTurn,
+        })
       : fromCiFix?.carried;
     let decide = options.decide ?? false;
     for (let pass = 0; ; pass++) {
@@ -6027,12 +6037,8 @@ export class Orchestrator {
           ...(heldCheck === undefined || reverifyJobId === undefined
             ? {}
             : { probeJobId: reverifyJobId }),
-          // CI's results are for the head it ran on; a fixed head runs every check.
-          fromCi:
-            commit === head
-              ? fromCi.filter((entry) => !later || !("later" in entry)).map((entry) => entry.id)
-              : [],
-          carried: commit === head ? carried.map((entry) => entry.id) : [],
+          fromCi: [],
+          carried: [],
           ...(commit === head && since ? { since } : {}),
         });
         runnerChecks.set(key, checks);
@@ -6707,6 +6713,7 @@ export class Orchestrator {
 
   private async reviewerBlocked(
     item: WorkItemRecord,
+    job: Job,
   ): Promise<PlacementRefusalCode | "asked" | null> {
     const runId = item.currentRunId;
     const { itemRunners } = this.options;
@@ -6729,6 +6736,22 @@ export class Orchestrator {
     }
     const wait = REVIEWER_WAITS.find((code) => codes.includes(code));
     if (wait) return wait;
+    if (codes.includes("upgrading")) {
+      const payload = job.payload as Record<string, unknown>;
+      if (
+        payload.verificationWaitReason !== "upgrading" ||
+        typeof payload.verificationWaitSince !== "number" ||
+        this.now() - payload.verificationWaitSince < RUNNER_UPGRADE_WAIT_MS
+      )
+        return "upgrading";
+      await this.askCloseoutHelp(
+        item,
+        undefined,
+        `Closeout: blocked
+The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${reasons.join("; ")}). Check the runner and retry once it is ready.`,
+      );
+      return "asked";
+    }
     const body = `${item.linearIdentifier} can't start its ${reviewer.agent} reviewer: no runner can take it (${reasons.join("; ")}). Waiting won't change this. Fix it and choose Retry, or stop.`;
     return (await this.askUnchangingError(item, body))
       ? "asked"
@@ -7548,10 +7571,12 @@ export class Orchestrator {
       return;
     const { verificationWaitReason: _reason, ...payload } = job.payload as Record<string, unknown>;
     const since =
+      (reason !== "upgrading" || _reason === reason) &&
       typeof payload.verificationWaitSince === "number"
         ? payload.verificationWaitSince
         : this.now();
     if (
+      reason !== "upgrading" &&
       this.now() - since >= VERIFICATION_OWNER_WAIT_MS &&
       !backendBusy &&
       (await this.verificationHolder(current)) === "runner"
@@ -10177,6 +10202,7 @@ export class Orchestrator {
     for (const [id, entry] of this.repositoryAdmissions)
       if (entry.expires <= this.now()) this.repositoryAdmissions.delete(id);
     await dispatch(this.store, {
+      ...(this.options.accountChecks ? { accountChecks: this.options.accountChecks } : {}),
       now: this.now(),
       admission: this.admission,
       ...(this.options.journal ? { log: this.options.journal } : {}),
@@ -15131,9 +15157,10 @@ class VerificationHeld extends Error {
 
 const VERIFICATION_OWNER_WAIT_MS = 20 * 60_000;
 const VERIFICATION_OWNER_POLL_MS = 5_000;
+const RUNNER_UPGRADE_WAIT_MS = 30 * 60_000;
 const REVIEWER_WAIT_POLL_MS = 5 * 60_000;
 const REVIEWER_WAITS =
-  "no_free_capacity account_concurrency_limit offline paused upgrading quota_cooldown model_not_offered".split(
+  "no_free_capacity account_concurrency_limit offline paused quota_cooldown model_not_offered".split(
     " ",
   ) as PlacementRefusalCode[];
 

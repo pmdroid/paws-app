@@ -147,6 +147,15 @@ export function resumeRetrySpreadMs(delayMs: number, random: () => number = Math
   return Math.floor(random() * Math.min(delayMs / 5, 5_000));
 }
 
+export type RunnerAccountLimit = {
+  runnerId: string;
+  agent: string;
+  model: string | null;
+  role: "implementer" | "reviewer";
+  purpose: "prepare" | "work" | "helper";
+  catalog: boolean;
+};
+
 export class RunnerCapacityWait extends Error {
   override readonly name = "RunnerCapacityWait";
   constructor(
@@ -154,6 +163,7 @@ export class RunnerCapacityWait extends Error {
     readonly holdMs?: number,
     rejections: readonly string[] = [],
     readonly modelWait = false,
+    readonly accountLimits: readonly RunnerAccountLimit[] = [],
   ) {
     super(
       runnerIds.length
@@ -265,7 +275,7 @@ export class AgentServiceError extends Error {
 }
 
 const AGENT_SERVICE_ERROR =
-  /^Internal error\b|\bAPI Error: (5\d\d|529)\b|\boverloaded_error\b|\bOverloaded\b|\bapi_error\b/;
+  /^Internal error\b|\bAPI Error: (5\d\d|529)\b|\boverloaded_error\b|\bOverloaded\b|\bapi_error\b|\bmodel is at capacity\b/;
 
 /** Whether an agent's error message names a temporary provider failure rather than the task. */
 export function isAgentServiceError(message: string | undefined): boolean {

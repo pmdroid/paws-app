@@ -462,22 +462,22 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
       await wait(...args);
       if (waited) return;
       waited = true;
-      elapsed += 16 * 60_000;
+      elapsed += 14 * 60_000;
       await orchestrator.recoverStalledCloseout();
       expect(checksTurns).toBe(0);
       expect(await findOpenQuestion(db, "ses_1")).toBeNull();
-      elapsed -= 16 * 60_000;
+      elapsed -= 14 * 60_000;
     },
   });
   const pause = Reflect.get(orchestrator, "waitWithoutAwake").bind(orchestrator);
   Object.defineProperty(orchestrator, "waitWithoutAwake", {
     value: async (...args: unknown[]) => {
       if (args[1] !== "backoff") return pause(...args);
-      elapsed += 16 * 60_000;
+      elapsed += 14 * 60_000;
       await orchestrator.recoverStalledCloseout();
       expect(ended).toBe(0);
       expect(await findOpenQuestion(db, "ses_1")).toBeNull();
-      elapsed -= 16 * 60_000;
+      elapsed -= 14 * 60_000;
     },
   });
   const flush = async () => {

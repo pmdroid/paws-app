@@ -3,6 +3,11 @@ import { candidateCiResult, CI_TEST_SHARDS, type CandidateCiResult } from "./ci-
 import { createFakeCiRuns, type FakeCiRun } from "./fake";
 
 const sha = "a".repeat(40);
+const greenJobs = CI_TEST_SHARDS.map((name) => ({
+  name,
+  status: "completed",
+  conclusion: "success",
+}));
 
 function receipt(conclusions: Record<string, string> = {}, omit = "") {
   return {
@@ -30,6 +35,51 @@ function read(...runs: Partial<FakeCiRun>[]): Promise<CandidateCiResult> {
 
 test("a full green artifact for the SHA passes", async () => {
   expect(await read({ receipt: receipt() })).toEqual({ state: "passed", run: 7 });
+});
+
+test("all nine tests pass while packaging is still running", async () => {
+  const jobs = [...greenJobs, { name: "rpm", status: "in_progress", conclusion: null }];
+  expect(await read({ status: "in_progress", run_attempt: 2, jobs })).toEqual({
+    state: "passed",
+    run: 7,
+  });
+});
+
+test.each([
+  ["one missing shard", { jobs: greenJobs.slice(1) }],
+  ["an incomplete job listing", { jobs: greenJobs, jobCount: 101 }],
+  ["a repeated shard name", { jobs: [...greenJobs, greenJobs[0]!] }],
+  [
+    "jobs from the previous attempt",
+    {
+      run_attempt: 2,
+      jobs: greenJobs.map((job) => ({ ...job, run_attempt: 1 })),
+    },
+  ],
+  [
+    "an unfinished shard",
+    {
+      jobs: [{ ...greenJobs[0]!, status: "in_progress" }, ...greenJobs.slice(1)],
+    },
+  ],
+  ...["cancelled", "failure", "skipped"].map(
+    (conclusion) =>
+      [
+        `a ${conclusion} shard`,
+        { jobs: [{ ...greenJobs[0]!, conclusion }, ...greenJobs.slice(1)] },
+      ] as const,
+  ),
+] as const)("with %s, wait for the workflow and read its artifact", async (_, run) => {
+  expect(await read({ ...run, status: "in_progress" })).toEqual({ state: "pending" });
+  expect(
+    await read({
+      ...run,
+      receipt: {
+        ...receipt({ [greenJobs[0]!.name]: "failure" }),
+        run_attempt: "run_attempt" in run ? run.run_attempt : 1,
+      },
+    }),
+  ).toEqual({ state: "failed", run: 7, jobs: [greenJobs[0]!.name] });
 });
 
 test("no run, a run on another branch or an unfinished run is pending", async () => {

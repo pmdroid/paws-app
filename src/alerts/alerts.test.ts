@@ -16,7 +16,11 @@ import { normalizeFailure } from "../core";
 import { agentQuotaExhausted, mergeStalled, sharedCheckFailures } from "./alerts";
 import { githubBudgetLow } from "./alerts";
 
-test.each([0, 1, 3])("quota alert with %i waiting issues", (count) => {
+test.each([
+  { count: 0, pausedCount: 0 },
+  { count: 1, pausedCount: 1 },
+  { count: 3, pausedCount: 2 },
+])("quota alert with $count waiting issues", ({ count, pausedCount }) => {
   const identifiers = Array.from({ length: count }, (_, i) => `PAS-${i + 1}`);
   const [alert] = agentQuotaExhausted(
     {
@@ -29,8 +33,23 @@ test.each([0, 1, 3])("quota alert with %i waiting issues", (count) => {
           since: 0,
         },
       ],
-      paused: identifiers.map((identifier) => ({ agent: "claude", identifier })),
-      queued: [],
+      paused: identifiers
+        .slice(0, pausedCount)
+        .map((identifier) => ({ agent: "claude", identifier })),
+      queued: [
+        ...identifiers.slice(pausedCount).map((identifier) => ({
+          identifier,
+          waitingFor: {
+            kind: "quota" as const,
+            agent: "claude",
+            text: "Claude usage limit reached",
+          },
+        })),
+        {
+          identifier: "PAS-4",
+          waitingFor: { kind: "quota", agent: "codex", text: "Codex usage limit reached" },
+        },
+      ],
     },
     0,
   );
@@ -107,7 +126,7 @@ test.each([
 
 const NOW = Date.UTC(2026, 10, 29, 12);
 const HOUR = 60 * 60_000;
-const FILE = "test/loop.e2e.test.ts";
+const FILE = "test/loop.e2e.reviewers.test.ts";
 const failed = (identifier: string, hoursAgo: number) => ({
   identifier,
   base: "base",

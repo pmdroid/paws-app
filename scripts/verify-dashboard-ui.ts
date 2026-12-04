@@ -37,7 +37,7 @@ const f = await startDashboardFixture(
               }
             : { packages: [] },
       }
-    : {},
+    : { agentSettings: args.includes("--failover-context") },
 );
 
 const browser = await chromium.launch({
@@ -576,7 +576,8 @@ try {
       now: Date.now(),
     });
     await verifyAlerts();
-  } else if (agentUpdatesOnly) await verifyAgentUpdates();
+  } else if (args.includes("--failover-context")) await verifyFailoverContext();
+  else if (agentUpdatesOnly) await verifyAgentUpdates();
   else if (repositoryRulesOnly) await verifyRepositoryRules();
   else if (repositoriesOnly) await verifyRepositoryVm();
   else {
@@ -590,6 +591,32 @@ try {
 } finally {
   await browser.close();
   await f.close();
+}
+
+async function verifyFailoverContext() {
+  await replaceWorkspaceRepositories(f.db, {
+    workspaceId: "workspace",
+    actorId: "admin",
+    repositories: [{ repository: "acme/app", teamId: "team" }],
+    now: Date.now(),
+  });
+  for (const width of [1440, 390]) {
+    const page = await open(width, f.adminCookie);
+    await page.route("**/api/runners/models", (route) => route.fulfill({ json: { catalogs: [] } }));
+    await page.goto(`${f.origin}/dashboard/workspace/agents`);
+    const group = page.getByRole("radiogroup", { name: "When work moves to another agent" });
+    await group.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(out, `settings-agents-failover-${width}.png`) });
+    await group.getByText("Full conversation", { exact: true }).click();
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText(/Agent settings saved/)).toBeVisible();
+    const member = await open(width);
+    await member.goto(`${f.origin}/dashboard/workspace/agents`);
+    await expect(member.getByText("Full conversation", { exact: true })).toBeVisible();
+    await expect(member.locator("#agent-settings-form")).toHaveCount(0);
+    await member.screenshot({ path: join(out, `settings-agents-member-${width}.png`) });
+  }
+  expect(errors).toEqual([]);
 }
 
 async function verifyIssueLayout() {
@@ -873,6 +900,7 @@ async function captureDesignScreens() {
       {
         ...AGENT_ACCOUNTS[0],
         label: "Pascal · Max",
+        credential: { refreshedAt: now - 120_000, runner: "agentbox" },
         usage: {
           observedAt: now - 120_000,
           limits: [
@@ -933,10 +961,12 @@ async function captureDesignScreens() {
       await page.goto(f.origin + f.fill(path));
       await expect(page.locator("#content h1").first()).toHaveText(heading);
       if (name === "settings-agent-accounts") {
+        await expect(page.locator('[data-account-id] [aria-label="Runners"]')).toHaveCount(0);
+        await expect(page.getByText("Sign-in not reported")).toHaveCount(0);
         await expect(
-          page.getByText("Different subscription: sign in again with the same login"),
-        ).toBeVisible();
-        await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+          page.locator("[data-account-id]").filter({ hasText: "Different subscription" }),
+        ).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
         await expect(page.locator('#agent-account-add option[value="claude"]')).toHaveCount(0);
         await expect(page.getByRole("progressbar")).toHaveCount(3);
         await expect(page.getByRole("button", { name: "Manage Pascal · Max" })).toBeVisible();
@@ -967,6 +997,9 @@ async function captureDesignScreens() {
         await expect(page.locator("#account-row-A1")).toBeFocused();
         await page.keyboard.press("Enter");
         await expect(page.getByRole("button", { name: "Close Pascal · Max" })).toBeVisible();
+        await expect(
+          page.locator('[data-account-id="A1"] .acct-panel [data-account-status]'),
+        ).toHaveText(/^Refreshed .+ by agentbox$/);
         await page.keyboard.press("n");
         await expect(page.locator("#agent-account-add select[name=agent]")).toBeFocused();
         await page.locator("[data-account-add-cancel]").click();
@@ -2417,7 +2450,7 @@ async function verifyDashboard() {
         .getByRole("link");
       const own = ["Your account", "Agent accounts"];
       await expect(settingsMenu).toHaveText(
-        viewer === admin ? own : [...own, "Repositories", "Issue splits", "Issue VMs"],
+        viewer === admin ? own : [...own, "Agents", "Repositories", "Issue splits", "Issue VMs"],
       );
       await expect(settingsMenu.and(viewer.locator('[aria-current="page"]'))).toHaveText(
         "Your account",
