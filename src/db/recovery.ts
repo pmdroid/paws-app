@@ -37,7 +37,7 @@ import {
   releaseRunCapacitySteps,
   runOwnerSteps,
 } from "./runs";
-import { pendingRestartHandoffSteps } from "./restart";
+import { pendingRestartHandoffSteps, restartSteps } from "./restart";
 import { jsonField } from "./json-text";
 import type { Db, Q, Steps } from "./db";
 
@@ -455,6 +455,48 @@ export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResu
   }
   return { ids: requeued, armed };
 }
+
+const UNPLACED_RUN_MS = 2 * 60_000;
+
+export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResult> {
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: sql<string>`i.id` })
+      .from(sql`work_item i`)
+      .where(
+        sql`i.state = 'running' AND i.cancel_requested = 0
+       AND (SELECT MAX(e.at) FROM work_item_event e WHERE e.item_id = i.id) < ${now - UNPLACED_RUN_MS}
+       AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = i.current_run_id)
+       AND NOT EXISTS (SELECT 1 FROM runner_command c WHERE c.run_id = i.current_run_id)
+       AND NOT EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
+         AND j.status = 'running' AND (j.locked_until IS NULL OR j.locked_until > ${now}))
+       AND EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
+         AND j.status = 'pending' AND j.queue IN (${JOB_KIND.start}, ${JOB_KIND.resume}))`,
+      ),
+  );
+  const ids: string[] = [];
+  let armed = false;
+  for (const { id } of rows) {
+    const found = yield* getWorkItemSteps(q, id);
+    if (!found) continue;
+    const pending = yield* pendingRestartHandoffSteps(q, id);
+    yield* applyWorkItemEventSteps(q, id, "lease_expired", { now });
+    const item = yield* getWorkItemSteps(q, id);
+    const restarted = yield* restartSteps(q, item!, {
+      reason: "follow_up",
+      body: pending.handoff ?? UNPLACED_HANDOFF,
+      now,
+      ...(pending.limit === undefined ? {} : { limit: pending.limit }),
+    });
+    if (!restarted) continue;
+    journal(`item ${found.linearIdentifier} was running without a runner; queued it again`);
+    armed ||= restarted.armed;
+    ids.push(id);
+  }
+  return { ids, armed };
+}
+
+const UNPLACED_HANDOFF = "Start the task once a runner is available.";
 
 const RUNLESS_BREACH_MS = 10 * 60_000;
 const RUNLESS_RESTART_WINDOW_MS = 60 * 60_000;

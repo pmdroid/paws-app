@@ -702,8 +702,9 @@ export function createRemoteAgentRunner(options: {
               item.currentRunId!,
               runner.workspaceId,
               (yield* work.identitySteps(q, runner.id)).userId,
+              true,
             );
-          else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId);
+          else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId, true);
           yield* releasePinnedSlotSteps(q, itemId);
           yield* clearCiWaitSteps(q, itemId, mono(), now());
           return null;
@@ -1013,6 +1014,7 @@ export function createRemoteAgentRunner(options: {
                 selected.runId,
                 selected.workspaceId,
                 (await work.identity(selected.id)).userId,
+                true,
               )
             : undefined;
           mkdirSync(runDir(input.pawsRoot, input.runId), { recursive: true, mode: 0o700 });
@@ -1075,8 +1077,9 @@ export function createRemoteAgentRunner(options: {
                   selected.runId,
                   selected.workspaceId,
                   (await work.identity(selected.id)).userId,
+                  true,
                 );
-              else await work.scope(selected.runId, selected.workspaceId);
+              else await work.scope(selected.runId, selected.workspaceId, true);
               const result = await health.read(selected.id, id);
               if (result) {
                 const disposition = await store.transaction(function* (q) {
@@ -1168,7 +1171,7 @@ export function createRemoteAgentRunner(options: {
           const importCheckpoint = async (
             networkGit: (args: string[]) => Promise<string>,
           ): Promise<{ sha: string; branch: string } | undefined> => {
-            const scoped = await work.scope(selected.runId, selected.workspaceId);
+            const scoped = await work.scope(selected.runId, selected.workspaceId, true);
             if (!scoped.repository) return;
             if (storedCandidates)
               return importStoredCheckpoint(
@@ -1369,7 +1372,8 @@ export function createRemoteAgentRunner(options: {
             attached ??
             (await (async () => {
               await lane(false);
-              const scoped = taskScope ?? (await work.scope(selected.runId, selected.workspaceId));
+              const scoped =
+                taskScope ?? (await work.scope(selected.runId, selected.workspaceId, true));
               // A runner's saved WIP comes first; then the head it gives must be on GitHub.
               let restoreCheckpoint =
                 !taskScope && input.role === "implementer" && input.networkGit
@@ -1608,31 +1612,6 @@ export function createRemoteAgentRunner(options: {
                   input.commitPolicy.bot.login !== checkpointBot.login)
               )
                 throw new Error("Run attribution App bot authority changed");
-              if (options.placement) {
-                const admitted = (
-                  await options.placement.candidates({
-                    ...placementRequest,
-                    // Session grace chooses the initial runner. Recheck the selected runner's
-                    // authority without starting a new grace wait during preparation.
-                    session: undefined,
-                    reserved: await unassigned(selected.runId),
-                  })
-                ).some(
-                  (runner) =>
-                    runner.id === selected.id &&
-                    runner.workspaceId === selected.workspaceId &&
-                    runner.account?.bindingId === selected.account?.bindingId,
-                );
-                if (!admitted)
-                  throw await placementRace(
-                    itemId,
-                    selected.id,
-                    new PlacementRaceError(
-                      "Selected runner is no longer available after preparation",
-                    ),
-                  );
-              }
-              signal.throwIfAborted();
               const boundRepository = taskScope?.repository ?? scoped.repository;
               // The command schema refuses a trailing slash, so a folder entry goes as its path.
               const checkoutExclusions = input.checkoutExclusions?.map((entry) =>
@@ -1666,9 +1645,36 @@ export function createRemoteAgentRunner(options: {
                       };
                     })
                   : undefined;
+              const hooks =
+                taskScope || input.role === "reviewer" ? undefined : await runHooks(profile.agent);
               signal.throwIfAborted();
               const runtimes = runtimeList?.runtimes.length ? runtimeList.runtimes : undefined;
               const runtimeNotices = runtimeList?.notices ?? [];
+              if (options.placement) {
+                const admitted = (
+                  await options.placement.candidates({
+                    ...placementRequest,
+                    // Session grace chooses the initial runner. Recheck the selected runner's
+                    // authority without starting a new grace wait during preparation.
+                    session: undefined,
+                    reserved: await unassigned(selected.runId),
+                  })
+                ).some(
+                  (runner) =>
+                    runner.id === selected.id &&
+                    runner.workspaceId === selected.workspaceId &&
+                    runner.account?.bindingId === selected.account?.bindingId,
+                );
+                if (!admitted)
+                  throw await placementRace(
+                    itemId,
+                    selected.id,
+                    new PlacementRaceError(
+                      "Selected runner is no longer available after preparation",
+                    ),
+                  );
+              }
+              signal.throwIfAborted();
               const assigned: WorkCommand = {
                 id: commandId,
                 runnerId: selected.id,
@@ -1711,7 +1717,7 @@ export function createRemoteAgentRunner(options: {
                           }
                         : {}),
                       ...(skillsInputId !== undefined ? { skillsInputId } : {}),
-                      ...(input.role === "reviewer" ? {} : await runHooks(profile.agent)),
+                      ...(hooks ?? {}),
                       repository: {
                         ...scoped.repository!,
                         baseSha: baseSha!,
@@ -1798,6 +1804,8 @@ export function createRemoteAgentRunner(options: {
               };
               try {
                 await store.transaction(function* (q) {
+                  yield* work.identitySteps(q, selected.id, true);
+                  signal.throwIfAborted();
                   const others =
                     (yield* unassignedRunnerReservationsSteps(
                       q,
@@ -1816,20 +1824,26 @@ export function createRemoteAgentRunner(options: {
                       undefined,
                       true,
                     );
-                  yield* work.assignSteps(q, assigned);
-                  yield* releaseRunnerReservationSteps(q, selected.runId, instanceId);
-                  if (options.placement)
-                    yield* options.placement.startedSteps(q, {
-                      commandId: assigned.id,
-                      runnerId: selected.id,
-                      itemId,
-                      runId: selected.runId,
-                      profile,
-                      ...(selected.account ? { account: selected.account } : {}),
-                      role: input.role,
-                      purpose: "work",
-                      startedAt: issuedAt,
-                    });
+                  yield* work.assignSteps(
+                    q,
+                    assigned,
+                    input.role === "implementer",
+                    function* (tx) {
+                      yield* releaseRunnerReservationSteps(tx, selected.runId, instanceId);
+                      if (options.placement)
+                        yield* options.placement.startedSteps(tx, {
+                          commandId: assigned.id,
+                          runnerId: selected.id,
+                          itemId,
+                          runId: selected.runId,
+                          profile,
+                          ...(selected.account ? { account: selected.account } : {}),
+                          role: input.role,
+                          purpose: "work",
+                          startedAt: issuedAt,
+                        });
+                    },
+                  );
                 });
               } catch (error) {
                 if (error instanceof PlacementRaceError)
