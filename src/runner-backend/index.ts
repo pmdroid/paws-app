@@ -41,7 +41,6 @@ import {
   runnerNameSteps,
   runnerOnlineSteps,
   runnerWorkGenerationSteps,
-  runnerWorkHostsSteps,
   runnerWorkLivenessSteps,
   runnerWorkUnreachableSteps,
   runWaitsOnQuestionSteps,
@@ -74,8 +73,10 @@ import {
   getItemCandidateSteps,
   releaseRunnerReservation,
   releaseRunnerReservationSteps,
-  reserveRunnerSlot,
   reserveRunnerSlotSteps,
+  renewRunnerReservationSteps,
+  lockRunnerReservationSteps,
+  RUNNER_RESERVATION_MS,
   runnerReservationHolder,
   unassignedRunnerReservationsSteps,
   type Db,
@@ -209,7 +210,7 @@ export class RemotePreparationTimeout extends Error {
 
 const FENCED = Symbol("fenced");
 const ALREADY_PLACING: Omit<PlacementRefusal, "runnerId"> = {
-  code: "other",
+  code: "no_free_capacity",
   detail: "the run is already being placed",
 };
 
@@ -342,7 +343,7 @@ export function createRemoteAgentRunner(options: {
   /** How long a run may go without a runner event before Paws stops it, confirmed or not. */
   hungRunMs?: number;
   placement?: RunnerPlacement;
-  instanceId?: string;
+  instanceId: string;
   agentRead?: {
     open(input: {
       commandId: string;
@@ -362,10 +363,9 @@ export function createRemoteAgentRunner(options: {
   const runCheckMs = options.pollIntervalMs ?? waker.backstopMs;
   const silentRunMs = options.silentRunMs ?? DEFAULT_SILENT_RUN_MS;
   const hungRunMs = Math.max(silentRunMs, options.hungRunMs ?? DEFAULT_HUNG_RUN_MS);
-  const instanceId = options.instanceId ?? randomUUID();
-  const reservations = new Map<string, string>();
+  const { instanceId } = options;
   const reserved = async (runId: string) =>
-    reservations.has(runId) || (await runnerReservationHolder(store, runId, now())) !== null;
+    (await runnerReservationHolder(store, runId, now(), instanceId)) !== null;
   const readers = new Set<string>();
   /** Items told that their runner lost a run, so a run lost again on a retry says it once. */
   const toldLost = new Set<string>();
@@ -516,13 +516,7 @@ export function createRemoteAgentRunner(options: {
     for (;;) {
       const rejected: PlacementRefusal[] = [];
       try {
-        const selected = await select(itemId, placement, limit, rejected);
-        // It lands: the session leaves the old runner's card and shows on the new one.
-        if (move.from) {
-          const from = move.from;
-          await store.run((q) => clearRunnerSessionMoveSteps(q, runId, from));
-        }
-        return selected;
+        return await select(itemId, placement, limit, rejected);
       } catch (error) {
         if (error instanceof UsageLimitPause || placement.signal?.aborted) throw error;
         journalCaught(
@@ -593,18 +587,8 @@ export function createRemoteAgentRunner(options: {
   function unassigned(excludeRunId = "") {
     return store.run((q) => unassignedSteps(q, excludeRunId));
   }
-  function* unassignedSteps(q: Q, excludeRunId = "") {
-    const counts = yield* unassignedRunnerReservationsSteps(q, now(), instanceId, excludeRunId);
-    const assigned = new Map(
-      (yield* runnerWorkHostsSteps(q, [...reservations.keys()])).map((row) => [
-        row.runId,
-        row.runnerId,
-      ]),
-    );
-    for (const [runId, hostId] of reservations)
-      if (runId !== excludeRunId && assigned.get(runId) !== hostId)
-        counts.set(hostId, (counts.get(hostId) ?? 0) + 1);
-    return counts;
+  function unassignedSteps(q: Q, excludeRunId = "") {
+    return unassignedRunnerReservationsSteps(q, now(), null, excludeRunId);
   }
   async function place(
     itemId: string,
@@ -687,6 +671,7 @@ export function createRemoteAgentRunner(options: {
       }
       try {
         const taken = await store.transaction(function* (q) {
+          yield* work.identitySteps(q, runner.id, true);
           const filledNow = yield* full(q);
           if (filledNow) return filledNow;
           if (
@@ -718,7 +703,6 @@ export function createRemoteAgentRunner(options: {
           refuse(taken);
           continue;
         }
-        reservations.set(item.currentRunId, runner.id);
         return { ...runner, runId: item.currentRunId };
       } catch (error) {
         journalCaught(error, "runner-backend.place.getTaskMode", itemId);
@@ -758,36 +742,36 @@ export function createRemoteAgentRunner(options: {
         command.githubRead === true &&
         readPrompt !== undefined &&
         command.prompt === `${closeoutPrompt}\n\n${readPrompt}`);
-    if (closeoutPrompt !== undefined && (command.type !== type || !sameCloseout)) {
-      // The run holds one command at a time, so the stale one would block the new assignment.
-      if (!(await reserved(runId))) {
-        try {
-          const issuedAt = now();
-          await store.transaction((q) =>
-            work.enqueueSteps(q, {
-              id: randomUUID(),
-              runnerId: row.runnerId,
-              workspaceId: row.workspaceId,
-              issuedAt,
-              expiresAt: issuedAt + 60_000,
-              type: "cancel",
-              runId,
-              generation: row.generation,
-            }),
-          );
-        } catch (error) {
-          journalCaught(error, "runner-backend.attachedWork.cancelStale", itemId);
-        }
-      }
-      return undefined;
-    }
-    if (command.type !== type) return undefined;
-    if (
-      reservations.has(runId) ||
-      !(await reserveRunnerSlot(store, { runId, runnerId: row.runnerId, instanceId, now: now() }))
-    )
-      throw new RunnerCapacityWait([row.runnerId]);
-    reservations.set(runId, row.runnerId);
+    const stale = closeoutPrompt !== undefined && (command.type !== type || !sameCloseout);
+    if (!stale && command.type !== type) return undefined;
+    const acquired = await store.transaction(function* (q) {
+      const issuedAt = now();
+      if (
+        !(yield* reserveRunnerSlotSteps(q, {
+          runId,
+          runnerId: row.runnerId,
+          instanceId,
+          now: issuedAt,
+        }))
+      )
+        throw new RunnerCapacityWait([row.runnerId]);
+      const current = yield* leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now()));
+      if (current?.generation === row.generation && !stale) return true;
+      if (current?.generation === row.generation)
+        yield* work.enqueueSteps(q, {
+          id: randomUUID(),
+          runnerId: row.runnerId,
+          workspaceId: row.workspaceId,
+          issuedAt,
+          expiresAt: issuedAt + 60_000,
+          type: "cancel",
+          runId,
+          generation: row.generation,
+        });
+      yield* releaseRunnerReservationSteps(q, runId, instanceId);
+      return false;
+    });
+    if (!acquired) return undefined;
     return {
       selected: {
         id: row.runnerId,
@@ -837,8 +821,6 @@ export function createRemoteAgentRunner(options: {
           ref: candidateRef(input.itemId),
         });
         const storedCandidates = options.storedCandidates;
-        const recordCandidate = (sha: string, branch: string) =>
-          store.run((q) => recordItemCandidateSteps(q, { itemId, sha, branch, recordedAt: now() }));
         const candidateHead = async (repository: { owner: string; repo: string }) => {
           if (storedCandidates) {
             const recorded = await store.run((q) => getItemCandidateSteps(q, itemId));
@@ -965,18 +947,12 @@ export function createRemoteAgentRunner(options: {
         const selected = attached?.selected ?? chosen!;
         const phase = attached || input.prepareOnly ? () => {} : clock;
         phase("placement");
-        const sessionBusy =
-          session !== undefined &&
-          chosen?.offered.includes(session.runnerId) === true &&
-          !(await store.run((q) =>
-            runnerHasCapacitySteps(q, session.runnerId, now(), selected.runId),
-          ));
         const controller = new AbortController();
         const abort = () => controller.abort(input.signal?.reason);
         input.signal?.addEventListener("abort", abort, { once: true });
         if (input.signal?.aborted) abort();
         const signal = controller.signal;
-        let command: WorkCommand | undefined;
+        let command: WorkCommand | undefined = attached?.assigned;
         let question: Promise<void> | undefined;
         let questionText: string | undefined;
         let questionAnswer: string | undefined;
@@ -994,16 +970,64 @@ export function createRemoteAgentRunner(options: {
             ? (JSON.parse(redactedJson(value, options.agentRead.tokens(readCommand))) as T)
             : value;
         const reattached = attached?.assigned;
-        if (reattached?.type === "run" && reattached.githubRead && options.agentRead) {
-          readCommand = reattached.id;
-          await options.agentRead.open({
-            commandId: reattached.id,
-            itemId,
-            runId: reattached.runId,
-            repository: `${reattached.repository.owner}/${reattached.repository.repo}`,
-          });
+        const ownershipLost = new RunnerCapacityWait([selected.id]);
+        let claimLost = false;
+        let retrying = false;
+        const lose = () => {
+          claimLost = true;
+          controller.abort(ownershipLost);
+          return ownershipLost;
+        };
+        function* assertOwner(q: Q) {
+          if (
+            claimLost ||
+            !(yield* lockRunnerReservationSteps(q, selected.runId, instanceId, now()))
+          )
+            throw lose();
         }
+        const owned = <T>(body: (q: Q) => Steps<T>) =>
+          store.transaction(function* (q) {
+            yield* assertOwner(q);
+            return yield* body(q);
+          });
+        const ownedStore = { ...store, run: owned, transaction: owned };
+        const check = () => store.transaction(assertOwner);
+        const renew = async () => {
+          try {
+            if (
+              !(await store.run((q) =>
+                renewRunnerReservationSteps(q, selected.runId, instanceId, now()),
+              ))
+            )
+              lose();
+          } catch (error) {
+            journalCaught(error, "runner-backend.renew", itemId);
+            lose();
+          }
+        };
+        let renewing: Promise<void> | undefined;
+        const timer = setInterval(() => {
+          if (claimLost) return;
+          renewing ??= renew().finally(() => {
+            renewing = undefined;
+          });
+        }, RUNNER_RESERVATION_MS / 4).unref();
+        const releaseClaim = async () => {
+          try {
+            if (readCommand) await options.agentRead?.close(readCommand);
+          } finally {
+            clearInterval(timer);
+            await renewing;
+            await releaseRunnerReservation(store, selected.runId, instanceId);
+          }
+          if (claimLost) throw ownershipLost;
+        };
+        const recordCandidate = (sha: string, branch: string) =>
+          owned((q) => recordItemCandidateSteps(q, { itemId, sha, branch, recordedAt: now() }));
+        const answerOwned = (value: Parameters<typeof results.answer>[0]) =>
+          results.answer(value, ownedStore);
         const emit = async (raw: AcpEvent, origin?: AcpEventOrigin) => {
+          await check();
           const event = scrub(raw);
           const line = `${JSON.stringify({ t: new Date(now()).toISOString(), event })}\n`;
           transcriptBytes += Buffer.byteLength(line);
@@ -1014,6 +1038,26 @@ export function createRemoteAgentRunner(options: {
           await input.onEvent?.(event, origin);
         };
         try {
+          await check();
+          if (chosen && move.from) {
+            const from = move.from;
+            await owned((q) => clearRunnerSessionMoveSteps(q, input.runId, from));
+          }
+          const sessionBusy =
+            session !== undefined &&
+            chosen?.offered.includes(session.runnerId) === true &&
+            !(await store.run((q) =>
+              runnerHasCapacitySteps(q, session.runnerId, now(), selected.runId),
+            ));
+          if (reattached?.type === "run" && reattached.githubRead && options.agentRead) {
+            readCommand = reattached.id;
+            await options.agentRead.open({
+              commandId: reattached.id,
+              itemId,
+              runId: reattached.runId,
+              repository: `${reattached.repository.owner}/${reattached.repository.repo}`,
+            });
+          }
           chargePlacement(selected.account?.accountId ?? selected.id);
           const taskScope = responseTask
             ? await work.scopeTask(
@@ -1031,7 +1075,7 @@ export function createRemoteAgentRunner(options: {
             const id = Bun.randomUUIDv7();
             const issuedAt = now();
             try {
-              await store.transaction(function* (q) {
+              await owned(function* (q) {
                 yield* work.enqueueSteps(q, {
                   id,
                   runnerId: selected.id,
@@ -1088,7 +1132,7 @@ export function createRemoteAgentRunner(options: {
               else await work.scope(selected.runId, selected.workspaceId, true);
               const result = await health.read(selected.id, id);
               if (result) {
-                const disposition = await store.transaction(function* (q) {
+                const disposition = await owned(function* (q) {
                   return (
                     options.placement &&
                     (yield* options.placement.finishedSteps(q, {
@@ -1201,10 +1245,10 @@ export function createRemoteAgentRunner(options: {
                 signal,
               }).catch(async (error: unknown) => {
                 if (!(error instanceof CandidateMismatch)) throw error;
-                await saveCheckpoint(store, itemId, rest);
+                await saveCheckpoint(ownedStore, itemId, rest);
                 throw new SavedWorkRewritten(branch, saved.wipCommit ?? error.tip, error.tip);
               });
-              await saveCheckpoint(store, itemId, {
+              await saveCheckpoint(ownedStore, itemId, {
                 ...rest,
                 phase: "running",
                 baseSha: base,
@@ -1260,6 +1304,7 @@ export function createRemoteAgentRunner(options: {
             if (local) return;
             // The turn must start from the saved work; a checkout without it would lose it.
             try {
+              await check();
               await options.fetchCandidate({
                 itemId,
                 mirror,
@@ -1309,7 +1354,7 @@ export function createRemoteAgentRunner(options: {
               // A stop after this save but before the reset repeats the same fallback.
               repeated = pending?.includes(note) === true;
               lostCommits = repeated ? pending : pending ? `${pending}\n${note}` : note;
-              await saveCheckpoint(store, itemId, {
+              await saveCheckpoint(ownedStore, itemId, {
                 ...checkpoint,
                 wipCommit: fallback.start,
                 lostCommits,
@@ -1364,14 +1409,7 @@ export function createRemoteAgentRunner(options: {
               runnerId: selected.id,
               runner: await runnerName(selected.id),
               ...(rejoined ? { attached: true } : {}),
-              hold: async () => {
-                await reserveRunnerSlot(store, {
-                  runId: selected.runId,
-                  runnerId: selected.id,
-                  instanceId,
-                  now: now(),
-                });
-              },
+              hold: check,
             });
           if (attached) await lane(true);
           const placed =
@@ -1396,7 +1434,7 @@ export function createRemoteAgentRunner(options: {
                   branch: scoped.item.branchName,
                   recordedAt: now(),
                 };
-                await store.run((q) => recordItemCandidateSteps(q, candidate));
+                await owned((q) => recordItemCandidateSteps(q, candidate));
               }
               phase("start_commit");
               // A run that leaves its pinned runner may continue its saved agent session there.
@@ -1438,7 +1476,7 @@ export function createRemoteAgentRunner(options: {
                   : undefined
                 : head;
               if (!taskScope && !scoped.item.checkpoint && input.role === "implementer")
-                await store.run((q) =>
+                await owned((q) =>
                   saveCheckpointSteps(q, itemId, { phase: "running", baseSha, wipCommit: baseSha }),
                 );
               const checkpointBase = (await store.run((q) => getWorkItemSteps(q, itemId)))
@@ -1825,14 +1863,9 @@ export function createRemoteAgentRunner(options: {
               try {
                 await store.transaction(function* (q) {
                   yield* work.identitySteps(q, selected.id, true);
+                  yield* assertOwner(q);
                   signal.throwIfAborted();
-                  const others =
-                    (yield* unassignedRunnerReservationsSteps(
-                      q,
-                      now(),
-                      instanceId,
-                      selected.runId,
-                    )).get(selected.id) ?? 0;
+                  const others = (yield* unassignedSteps(q, selected.runId)).get(selected.id) ?? 0;
                   if (
                     !(yield* runnerHasCapacitySteps(q, selected.id, now(), selected.runId, others))
                   )
@@ -1849,7 +1882,6 @@ export function createRemoteAgentRunner(options: {
                     assigned,
                     input.role === "implementer",
                     function* (tx) {
-                      yield* releaseRunnerReservationSteps(tx, selected.runId, instanceId);
                       if (options.placement)
                         yield* options.placement.startedSteps(tx, {
                           commandId: assigned.id,
@@ -1873,6 +1905,7 @@ export function createRemoteAgentRunner(options: {
                 if (error instanceof ZodError) throw commandRejected(assigned.type, error);
                 throw error;
               }
+              command = assigned;
               clearPlacementRace(store, itemId);
               phase("issue");
               for (const notice of runtimeNotices)
@@ -1944,7 +1977,6 @@ export function createRemoteAgentRunner(options: {
           const { assigned, baseSha, mainSha, deadline } = placed;
           let restore = "restore" in placed ? placed.restore : undefined;
           const scoped = taskScope ?? (await work.scope(selected.runId, selected.workspaceId));
-          command = assigned;
           let cursor = attached?.cursor ?? 0;
           if (input.closeoutProgress && cursor > 0) {
             let replayed = 0;
@@ -1953,8 +1985,10 @@ export function createRemoteAgentRunner(options: {
               const consumed = events.filter((event) => event.sequence <= cursor);
               if (consumed.length === 0) break;
               for (const row of consumed) {
-                if (row.event.type === "closeout")
+                if (row.event.type === "closeout") {
+                  await check();
                   await input.closeoutProgress.record(scrub(row.event.progress));
+                }
                 replayed = row.sequence;
               }
             }
@@ -1984,7 +2018,7 @@ export function createRemoteAgentRunner(options: {
             );
             if (assigned.type === "run") {
               const refunded = await refundLostTurnAsync(
-                store,
+                ownedStore,
                 itemId,
                 mono(),
                 now(),
@@ -2017,7 +2051,7 @@ export function createRemoteAgentRunner(options: {
             )
               return null;
             const at = now();
-            const released = await store.transaction(function* (q) {
+            const released = await owned(function* (q) {
               yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
               return (
                 options.placement &&
@@ -2049,6 +2083,7 @@ export function createRemoteAgentRunner(options: {
           };
           using watch = waker.watch(assigned.runId);
           while (now() < deadline) {
+            await check();
             signal.throwIfAborted();
             try {
               await work.currentAsync(assigned.runId, assigned.generation);
@@ -2059,7 +2094,7 @@ export function createRemoteAgentRunner(options: {
               if (released) throw released;
               // The runner's heartbeat no longer names this work, so it is gone, not just quiet.
               if ((await liveness())?.lostAt != null) {
-                const recovered = await store.transaction(function* (q) {
+                const recovered = await owned(function* (q) {
                   return (
                     options.placement &&
                     (yield* options.placement.finishedSteps(q, {
@@ -2074,7 +2109,7 @@ export function createRemoteAgentRunner(options: {
                 if (!recovered?.retryable) throw error;
                 throw await lostRun("the runner no longer reports the command");
               }
-              const interrupted = await store.transaction(function* (q) {
+              const interrupted = await owned(function* (q) {
                 return (
                   options.placement &&
                   (yield* options.placement.finishedSteps(q, {
@@ -2110,7 +2145,7 @@ export function createRemoteAgentRunner(options: {
             if (read === FENCED) continue;
             complete = read && input.role === "reviewer" ? withSignedOutAuth(read) : read;
             if (complete && !disposition)
-              disposition = await store.transaction(function* (q) {
+              disposition = await owned(function* (q) {
                 return (
                   options.placement &&
                   (yield* options.placement.finishedSteps(q, {
@@ -2123,7 +2158,7 @@ export function createRemoteAgentRunner(options: {
                 );
               });
             if (complete && disposition?.modelMissing) {
-              await cancelItem(itemId, signal);
+              await cancelItem(itemId, signal, ownedStore);
               throw await modelMissing(
                 itemId,
                 selected.id,
@@ -2149,6 +2184,7 @@ export function createRemoteAgentRunner(options: {
             );
             if (pendingEvents === FENCED) continue;
             for (const row of pendingEvents) {
+              await check();
               const event = scrub(row.event);
               const origin = {
                 runId: assigned.runId,
@@ -2228,13 +2264,13 @@ export function createRemoteAgentRunner(options: {
               }
               const waitRun = { itemId, runId: assigned.runId, generation: assigned.generation };
               if (event.type === "agent_wait_started")
-                await startAgentWait(store, waitRun, mono(), now());
+                await startAgentWait(ownedStore, waitRun, mono(), now());
               if (event.type === "agent_wait_ended")
-                await endAgentWait(store, waitRun, mono(), now(), event.waitedMs);
+                await endAgentWait(ownedStore, waitRun, mono(), now(), event.waitedMs);
               if (event.type === "checkpoint" && event.sha && event.dropped === undefined)
                 savedAt = now();
               if (event.type === "checkpoint" && assigned.type === "run")
-                await recordRunnerCheckpoint(store, {
+                await recordRunnerCheckpoint(ownedStore, {
                   itemId,
                   runId: assigned.runId,
                   baseSha: baseSha!,
@@ -2298,7 +2334,7 @@ export function createRemoteAgentRunner(options: {
                       message: "Paws has no trusted Closeout policy for this run",
                     };
                 signal.throwIfAborted();
-                await results.answer({
+                await answerOwned({
                   runId: assigned.runId,
                   generation: assigned.generation,
                   sequence: row.sequence,
@@ -2306,6 +2342,7 @@ export function createRemoteAgentRunner(options: {
                 });
               }
               if (event.type === "ci_rerun" && !answered) {
+                await check();
                 const rerun = input.ciRerun
                   ? await input.ciRerun(event.reason).then(
                       (answer) => ({ answer }),
@@ -2316,7 +2353,7 @@ export function createRemoteAgentRunner(options: {
                     )
                   : { error: "rerun_ci is unavailable for this run" };
                 signal.throwIfAborted();
-                await results.answer({
+                await answerOwned({
                   runId: assigned.runId,
                   generation: assigned.generation,
                   sequence: row.sequence,
@@ -2335,7 +2372,7 @@ export function createRemoteAgentRunner(options: {
                       )
                   : { error: "recall is unavailable for this run" };
                 signal.throwIfAborted();
-                await results.answer({
+                await answerOwned({
                   runId: assigned.runId,
                   generation: assigned.generation,
                   sequence: row.sequence,
@@ -2343,6 +2380,7 @@ export function createRemoteAgentRunner(options: {
                 });
               }
               if (event.type === "tool" && !answered) {
+                await check();
                 const unavailable = { text: "That tool is not available.", isError: true };
                 const hostTools = input.hostTools;
                 const result = hostTools
@@ -2354,7 +2392,7 @@ export function createRemoteAgentRunner(options: {
                       })
                   : unavailable;
                 signal.throwIfAborted();
-                await results.answer({
+                await answerOwned({
                   runId: assigned.runId,
                   generation: assigned.generation,
                   sequence: row.sequence,
@@ -2365,6 +2403,7 @@ export function createRemoteAgentRunner(options: {
                 });
               }
               if (event.type === "remember" && !answered) {
+                await check();
                 const remembered = input.remember
                   ? await input.remember(event.operations).then(
                       (answer) => ({ answer }),
@@ -2374,7 +2413,7 @@ export function createRemoteAgentRunner(options: {
                     )
                   : { error: "remember is unavailable for this run" };
                 signal.throwIfAborted();
-                await results.answer({
+                await answerOwned({
                   runId: assigned.runId,
                   generation: assigned.generation,
                   sequence: row.sequence,
@@ -2386,7 +2425,7 @@ export function createRemoteAgentRunner(options: {
                   `item ${itemId} runner dropped artifact ${JSON.stringify(event.artifact.path)}: ${event.dropped}`,
                 );
                 signal.throwIfAborted();
-                await results.answer({
+                await answerOwned({
                   runId: assigned.runId,
                   generation: assigned.generation,
                   sequence: row.sequence,
@@ -2403,6 +2442,7 @@ export function createRemoteAgentRunner(options: {
                   event.artifact,
                 );
                 const evidence = event.artifact.evidence;
+                await check();
                 const publication = await input.publishArtifact
                   .publish(snapshot, {
                     request: {
@@ -2428,7 +2468,7 @@ export function createRemoteAgentRunner(options: {
                   });
                 publishedEffects = true;
                 // Store the outcome before a shutdown stops the read, so a replay does not publish again.
-                await results.answer({
+                await answerOwned({
                   runId: assigned.runId,
                   generation: assigned.generation,
                   sequence: row.sequence,
@@ -2470,7 +2510,7 @@ export function createRemoteAgentRunner(options: {
                   if (questionText !== event.text)
                     throw new Error("Remote runner sent overlapping questions");
                   if (questionAnswer !== undefined)
-                    await results.answer({
+                    await answerOwned({
                       runId: assigned.runId,
                       generation: assigned.generation,
                       sequence: row.sequence,
@@ -2478,7 +2518,7 @@ export function createRemoteAgentRunner(options: {
                     });
                   cursor = row.sequence;
                   const { runId: consumedRun, generation } = assigned;
-                  await store.run((q) =>
+                  await owned((q) =>
                     setRunnerWorkConsumedSequenceSteps(q, consumedRun, generation, row.sequence),
                   );
                   continue;
@@ -2496,6 +2536,7 @@ export function createRemoteAgentRunner(options: {
                 questionText = event.text;
                 questionAnswer = undefined;
                 question = (async () => {
+                  await check();
                   const answer = stored
                     ? await (async () => {
                         for (;;) {
@@ -2537,7 +2578,7 @@ export function createRemoteAgentRunner(options: {
                   for (const pending of unanswered) {
                     const replay = scrub(await work.openEvent(pending));
                     if (replay.type !== "question" || replay.text !== event.text) continue;
-                    await results.answer({
+                    await answerOwned({
                       runId: currentCommand.runId,
                       generation: currentCommand.generation,
                       sequence: pending.sequence,
@@ -2562,7 +2603,7 @@ export function createRemoteAgentRunner(options: {
               }
               cursor = row.sequence;
               const consumed = cursor;
-              await store.run((q) =>
+              await owned((q) =>
                 setRunnerWorkCursorSteps(q, assigned.runId, assigned.generation, consumed),
               );
             }
@@ -2591,7 +2632,7 @@ export function createRemoteAgentRunner(options: {
               if (unconfirmed || now() - heardAt >= hungRunMs) {
                 const at = now();
                 const minutes = Math.round((at - heardAt) / 60_000);
-                const { recovered, hangs } = await store.transaction(function* (q) {
+                const { recovered, hangs } = await owned(function* (q) {
                   yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
                   return {
                     hangs:
@@ -2613,7 +2654,7 @@ export function createRemoteAgentRunner(options: {
                   journal(
                     `item ${itemId} run ${assigned.runId} generation ${assigned.generation} hung on runner ${selected.id} after ${minutes} minutes: ${hangs.count} consecutive hangs, asking the team`,
                   );
-                  await cancelItem(itemId, signal);
+                  await cancelItem(itemId, signal, ownedStore);
                   throw new AgentHungError(selected.id, hangs.runIds, hangs.count, minutes);
                 }
                 if (!recovered?.retryable) throw new Error(RUN_LOST_MESSAGE);
@@ -2630,7 +2671,7 @@ export function createRemoteAgentRunner(options: {
               (await heartbeatLost()) &&
               !(await unreachableWithAuthority())
             ) {
-              const lost = await store.transaction(function* (q) {
+              const lost = await owned(function* (q) {
                 return (
                   options.placement &&
                   (yield* options.placement.finishedSteps(q, {
@@ -2661,6 +2702,7 @@ export function createRemoteAgentRunner(options: {
           // A handover can stop the agent while Paws still posts its question, whether the
           // handover then succeeds or fails after the interrupt; the question stays either way.
           if (complete.failureReason !== "worker_stalled") {
+            await check();
             if (question && (complete.handedOver || complete.handoverFailure)) await question;
             if (questionError) throw questionError;
             if (question) throw new Error("Remote run completed with an unanswered question");
@@ -2689,6 +2731,7 @@ export function createRemoteAgentRunner(options: {
               rmSync(pending, { force: true });
             }
           }
+          await check();
           if (complete.pushFailure && assigned.type === "run" && input.askTeam)
             await input.askTeam.ask(
               {
@@ -2764,6 +2807,7 @@ export function createRemoteAgentRunner(options: {
               signal.throwIfAborted();
             } else {
               const imported = itemCandidate(assigned.repository);
+              await check();
               await options.fetchCandidate({
                 itemId,
                 ...imported,
@@ -2792,10 +2836,10 @@ export function createRemoteAgentRunner(options: {
               branch: scoped.item.branchName,
               recordedAt: now(),
             };
-            await store.run((q) => recordItemCandidateSteps(q, candidate));
+            await owned((q) => recordItemCandidateSteps(q, candidate));
             if (complete.stopReason !== "end_turn" || complete.errorMessage) {
               const wipCommit = complete.candidateSha;
-              await store.run(function* (q) {
+              await owned(function* (q) {
                 const saved = (yield* getWorkItemSteps(q, itemId))?.checkpoint;
                 const base = (yield* getWorkItemSteps(q, itemId))?.checkpoint?.baseSha;
                 yield* saveCheckpointSteps(q, itemId, {
@@ -2822,7 +2866,7 @@ export function createRemoteAgentRunner(options: {
               );
           }
           if (complete.failureReason === "worker_stalled") {
-            await store.transaction(function* (q) {
+            await owned(function* (q) {
               if (!(yield* finishRunnerWorkSteps(q, assigned.runId, assigned.generation, now())))
                 return;
               yield* deleteRunnerWorkGrantsSteps(q, assigned.runId);
@@ -2841,7 +2885,7 @@ export function createRemoteAgentRunner(options: {
             assigned.type === "run" &&
             !(asked && (await waitsOnQuestion(store, selected.runId)))
           ) {
-            await work.finish(assigned.runId, assigned.generation);
+            await work.finish(assigned.runId, assigned.generation, ownedStore);
             command = undefined;
             move.from = selected.id;
             move.repository = `${assigned.repository.owner}/${assigned.repository.repo}`;
@@ -2900,7 +2944,7 @@ export function createRemoteAgentRunner(options: {
             journal(
               `item ${itemId} run ${assigned.runId} interrupt source=unsolicited_agent; restarting once from stop checkpoint`,
             );
-            await work.finish(assigned.runId, assigned.generation);
+            await work.finish(assigned.runId, assigned.generation, ownedStore);
             command = undefined;
             throw new RetryableRunnerError(
               selected.id,
@@ -2919,7 +2963,7 @@ export function createRemoteAgentRunner(options: {
               reason: "The session waits on its question, so it stays here until the team answers.",
               now: now(),
             };
-            await store.run((q) => noteRunnerSessionMoveSteps(q, note));
+            await owned((q) => noteRunnerSessionMoveSteps(q, note));
           }
           if (assigned.type === "task") {
             const history = await recoverAcpConversation(transcript, previousTranscript.length);
@@ -2929,6 +2973,7 @@ export function createRemoteAgentRunner(options: {
               .filter((entry) => entry.kind === "response")
               .map((entry) => entry.body)
               .join("\n\n");
+            await check();
             if (text)
               await input.onEvent?.({
                 type: "session_update",
@@ -2954,13 +2999,15 @@ export function createRemoteAgentRunner(options: {
             !complete.errorMessage
           ) {
             const { lostCommits: _sent, ...rest } = delivered;
-            await store.run((q) => saveCheckpointSteps(q, itemId, rest));
+            await owned((q) => saveCheckpointSteps(q, itemId, rest));
           }
-          await work.finish(assigned.runId, assigned.generation);
+          await work.finish(assigned.runId, assigned.generation, ownedStore);
           command = undefined;
           await emit({ type: "prompt_complete", stopReason: complete.stopReason });
           return { ...scrub(complete), transcriptPath: transcript };
         } catch (error) {
+          if (claimLost) throw ownershipLost;
+          retrying = error instanceof RetryableRunnerError;
           if (!(error instanceof Error) || error.message !== "cancelled" || !signal.aborted) {
             throw error;
           }
@@ -2986,18 +3033,19 @@ export function createRemoteAgentRunner(options: {
             // reattaches to them.
             const state = (await store.run((q) => getWorkItemSteps(q, itemId)))?.state;
             const detached =
-              signal.reason instanceof PawsShutdown &&
-              command !== undefined &&
-              (closeoutWork
-                ? state === "verifying"
-                : ((command.type === "run" && command.checkpoint !== false) ||
-                    command.type === "task") &&
-                  state === "running");
+              claimLost ||
+              (signal.reason instanceof PawsShutdown &&
+                command !== undefined &&
+                (closeoutWork
+                  ? state === "verifying"
+                  : ((command.type === "run" && command.checkpoint !== false) ||
+                      command.type === "task") &&
+                    state === "running"));
             if (!detached)
               try {
                 if (command)
                   await endAgentWait(
-                    store,
+                    ownedStore,
                     { itemId, runId: command.runId, generation: command.generation },
                     mono(),
                     now(),
@@ -3012,21 +3060,22 @@ export function createRemoteAgentRunner(options: {
                 command?.type === "run" &&
                 command.checkpoint !== false &&
                 !detached &&
+                !claimLost &&
                 (questionError !== undefined ||
                   timedOut ||
                   (signal.aborted &&
                     (!(signal.reason instanceof PawsShutdown) ||
                       (asked && (await waitsOnQuestion(store, command.runId))))))
               )
-                await checkpointBeforeStop(command.runId);
+                await checkpointBeforeStop(command.runId, ownedStore);
             } catch (error) {
               journalCaught(error, "runner-backend.cleanup.checkpoint", itemId);
             }
-            if (command && !detached) {
+            if (command && !detached && !claimLost) {
               try {
                 const issuedAt = now();
                 const cancelled = command;
-                await store.transaction((q) =>
+                await owned((q) =>
                   work.enqueueSteps(q, {
                     id: randomUUID(),
                     runnerId: selected.id,
@@ -3049,11 +3098,10 @@ export function createRemoteAgentRunner(options: {
               journalCaught(error, "runner-backend.cleanup.question", itemId);
             }
             input.signal?.removeEventListener("abort", abort);
+            if (retrying && !detached && !claimLost && !input.signal?.aborted)
+              await cancelItem(itemId, input.signal, ownedStore);
           } finally {
-            if (readCommand) await options.agentRead?.close(readCommand);
-            // Keep attachment fenced through cleanup, then free the slot before returning.
-            reservations.delete(selected.runId);
-            await releaseRunnerReservation(store, selected.runId, instanceId);
+            await releaseClaim();
           }
         }
       };
@@ -3082,7 +3130,7 @@ export function createRemoteAgentRunner(options: {
           return await runWithFailover(
             input,
             moving,
-            async () => cancelItem(itemId, input.signal),
+            async () => {},
             usageLimitWait(
               { store, now, mono, interval },
               async () => {

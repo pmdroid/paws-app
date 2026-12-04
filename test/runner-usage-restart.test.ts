@@ -1,3 +1,4 @@
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import {
   boundPlacementAccounts,
   boundHeartbeat,
@@ -308,7 +309,7 @@ async function usageLimitScenario(
   let recoveredBeforePause = false;
   let limitedPlacementReads = 0;
   await boundPlacementAccounts(db);
-  function open() {
+  async function open() {
     const work = createRunnerWork({
       store: db,
       keyId: "fixture",
@@ -322,6 +323,7 @@ async function usageLimitScenario(
     const placement = createRunnerPlacement({ store: db });
     const backend = createRemoteAgentRunner({
       store: db,
+      instanceId: await runnerFixtureInstance(db),
       work,
       results,
       health,
@@ -357,7 +359,7 @@ async function usageLimitScenario(
     });
     return { work, results, backend };
   }
-  let services = open();
+  let services = await open();
 
   const receipt = async (commandId: string): Promise<Record<string, unknown> | null> =>
     (await db.run((q) =>
@@ -508,7 +510,7 @@ async function usageLimitScenario(
         sql`SELECT count(*) AS count FROM runner_command WHERE kind='cancel'`,
       );
       // The restarted process opens the same database: new services over the same store.
-      services = open();
+      services = await open();
       sim.paused = false;
     }
     finished = await services.backend.forItem(item.id)(options(new AbortController().signal));

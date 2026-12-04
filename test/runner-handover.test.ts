@@ -29,6 +29,7 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner, createRemoteHandover } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -171,6 +172,7 @@ async function setup() {
   const head = (id: string) => `${candidateRef(`display-${id}`)}`;
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId: await runnerFixtureInstance(db),
     work,
     results,
     health,

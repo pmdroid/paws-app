@@ -1,3 +1,4 @@
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
@@ -196,6 +197,7 @@ async function capacity(mixed: boolean) {
   const placement = createRunnerPlacement({ store: db });
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId: await runnerFixtureInstance(db, clock.now()),
     now: () => clock.now(),
     work,
     results,

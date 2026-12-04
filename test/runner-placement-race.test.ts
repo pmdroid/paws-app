@@ -34,6 +34,7 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -155,6 +156,7 @@ async function runItem(wrap: (fixture: Fixture) => RunnerPlacement) {
   boundResultSubmissions(db, results, health);
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId: await runnerFixtureInstance(db),
     work,
     results,
     health,

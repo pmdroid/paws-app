@@ -38,6 +38,7 @@ import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerResults } from "../../src/runner-results";
 import { answerQuestionSteps } from "../../src/questions";
 import { openQuestionPg } from "../questions";
+import { runnerFixtureInstance } from "../runner-instance-fixture";
 import { seed } from "../pglite-fixtures";
 import { pgliteServer } from "../pglite";
 import {
@@ -821,6 +822,7 @@ export async function probeRunnerWork(
       await work.assign({ ...review, id: workspaceId(), generation: 5 });
       const backend = createRemoteAgentRunner({
         store: db,
+        instanceId: await runnerFixtureInstance(db, now),
         work,
         health: createRunnerHealth({ store: db, work, now: () => now }),
         results: createRunnerResults({ store: db, work, now: () => now }),

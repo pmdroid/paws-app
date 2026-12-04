@@ -35,16 +35,6 @@ export function* itemStartedRunnerWorkSteps(q: Q, itemId: string): Steps<boolean
   return row !== undefined;
 }
 
-export function* runnerWorkHostsSteps(q: Q, runIds: readonly string[]) {
-  const { runnerWork: work } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ runId: work.runId, runnerId: work.runnerId })
-      .from(work)
-      .where(inArray(work.runId, [...runIds])),
-  );
-}
-
 export function* onlineMemberRunnersSteps(q: Q, seenAfter: number) {
   const { runner, workspaceMember: member } = q.t;
   return yield* q.all(

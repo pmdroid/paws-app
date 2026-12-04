@@ -26,6 +26,7 @@ import { createRunnerPlacement } from "../src/runner-placement";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
 import { jsonValue, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -100,8 +101,10 @@ async function fixture(names = ["agentbox"]) {
   const health = createRunnerHealth({ store, work, now: () => clock });
   const results = createRunnerResults({ store, work });
   boundResultSubmissions(store, results, health);
+  const instanceId = await runnerFixtureInstance(store, clock);
   const backend = createRemoteAgentRunner({
     store,
+    instanceId,
     work,
     results,
     health,
@@ -181,6 +184,7 @@ async function fixture(names = ["agentbox"]) {
     );
   const pass = async (ms: number) => {
     for (let spent = 0; spent < ms; spent += 10_000) {
+      await advanceRunnerFixtureInstance(store, instanceId, clock + 10_000);
       clock += 10_000;
       await Bun.sleep(20);
     }

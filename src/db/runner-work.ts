@@ -613,6 +613,13 @@ export function* assignRunnerWorkSteps(q: Q, work: NewAssignment): Steps<void> {
         },
       }),
   );
+  const { runnerReservation } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(runnerReservation)
+      .set({ runnerId: work.runnerId })
+      .where(eq(runnerReservation.runId, work.runId)),
+  );
 }
 
 /** Moves the lease forward and never back. */

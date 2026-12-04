@@ -13,6 +13,7 @@ import * as loop from "../../src/loop";
 import { startPaws } from "../../src/index";
 import {
   CONFIG_SETTINGS_KEY,
+  commandInstance,
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
@@ -152,6 +153,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   services = { work, results, health };
   const backend = createRemoteAgentRunner({
     store: store,
+    instanceId: commandInstance(store)!,
     work,
     results,
     health,

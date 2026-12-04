@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import { and, desc, eq, gt, isNull, max } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import { ulid } from "../core";
@@ -116,7 +117,7 @@ export async function liveInstances(store: Db, now: number): Promise<Instance[]>
   return store.run((q) => liveInstancesSteps(q, now));
 }
 
-export function* ownerGoneSteps(q: Q, self: string, now: number) {
+export function* ownerGoneSteps(q: Q, self: string | undefined, now: number) {
   const instances = q.t.instance;
   const rows = yield* q.all(
     q.orm
@@ -129,11 +130,17 @@ export function* ownerGoneSteps(q: Q, self: string, now: number) {
       })
       .from(instances),
   );
-  const host = rows.find((row) => row.id === self)?.host;
+  const host = self === undefined ? hostname() : rows.find((row) => row.id === self)?.host;
   const live = new Set(
     rows
       .filter((row) => row.stoppedAt === null && row.heartbeatAt > now - INSTANCE_DEAD_MS)
-      .filter((row) => row.host !== host || row.pid === null || processRuns(row.pid))
+      .filter(
+        (row) =>
+          row.host !== host ||
+          row.pid === null ||
+          (self === undefined && row.pid === process.pid) ||
+          processRuns(row.pid),
+      )
       .map((row) => row.id),
   );
   return (owner: string) => owner !== self && !live.has(owner);

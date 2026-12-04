@@ -1,3 +1,4 @@
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { EMPTY_CLOSEOUT_POLICY, writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
@@ -203,6 +204,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const placement = createRunnerPlacement({ store: db });
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId: await runnerFixtureInstance(db),
     work,
     results,
     health,

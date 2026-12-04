@@ -3,6 +3,7 @@ import {
   boundHeartbeat,
   boundResultSubmissions,
 } from "./bound-runner-account";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -632,6 +633,7 @@ async function startScenario(input: {
   boundResultSubmissions(db, results, health);
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId: await runnerFixtureInstance(db),
     work,
     results,
     health,

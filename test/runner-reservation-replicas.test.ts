@@ -9,7 +9,15 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { RunnerCapacityWait } from "../src/core";
 import {
+  INSTANCE_DEAD_MS,
   RUNNER_RESERVATION_MS,
+  heartbeatInstance,
+  openPawsStore,
+  releaseRunnerReservation,
+  renewRunnerReservationSteps,
+  reserveRunnerSlot,
+  runnerReservationHolderSteps,
+  stopInstance,
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
@@ -28,8 +36,10 @@ import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { seed } from "./pglite-fixtures";
-import { tempStore } from "./pglite";
+import { pgliteServer, tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -48,8 +58,10 @@ async function holders(db: Db): Promise<string[]> {
 async function replicas() {
   const root = mkdtempSync(join(tmpdir(), "paws-reservation-replicas-"));
   roots.push(root);
-  const { db, close } = await tempStore();
-  let clock = Date.now();
+  const server = process.env.PAWS_TEST_DATABASE_URL ? await pgliteServer() : undefined;
+  const { db, close } = server ? { db: server.store, close: server.close } : await tempStore();
+  const replica = server && (await openPawsStore({ url: server.url, pgliteDir: "" }));
+  const clock = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "acme-owner",
@@ -96,35 +108,36 @@ async function replicas() {
 
   const privateKey = generateKeyPairSync("ed25519").privateKey;
   await boundPlacementAccounts(db);
-  const instance = (instanceId: string) => {
+  const instance = async (store: Db) => {
+    const instanceId = await runnerFixtureInstance(store, clock);
     const work = createRunnerWork({
-      store: db,
+      store,
       keyId: "acme",
       privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => clock,
     });
-    boundHeartbeat(db, work);
-    const health = createRunnerHealth({ store: db, work });
-    const results = createRunnerResults({ store: db, work });
-    boundResultSubmissions(db, results, health);
+    boundHeartbeat(store, work);
+    const health = createRunnerHealth({ store, work });
+    const results = createRunnerResults({ store, work });
+    boundResultSubmissions(store, results, health);
     const backend = createRemoteAgentRunner({
-      store: db,
+      store,
       work,
       results,
       health,
       now: () => clock,
       pollIntervalMs: 5,
       instanceId,
-      placement: createRunnerPlacement({ store: db, now: () => clock }),
+      placement: createRunnerPlacement({ store, now: () => clock }),
       async fetchCandidate() {
         throw new Error("This fixture does not return a candidate");
       },
     });
-    return { work, backend };
+    return { work, backend, instanceId };
   };
-  const first = instance("acme-a");
-  const second = instance("acme-b");
+  const first = await instance(db);
+  const second = await instance(replica?.store ?? db);
   await first.work.heartbeat(runnerId, 1);
 
   let sequence = 0;
@@ -155,7 +168,7 @@ async function replicas() {
     return { id, runId: run.id };
   };
   const prepare = (
-    on: ReturnType<typeof instance>,
+    on: Awaited<ReturnType<typeof instance>>,
     target: Awaited<ReturnType<typeof item>>,
     signal: AbortSignal,
   ) => {
@@ -186,17 +199,17 @@ async function replicas() {
   return {
     db,
     runnerId,
+    other: replica?.store ?? db,
     first,
     second,
     item,
     prepare,
     probes,
     now: () => clock,
-    async tick(ms: number) {
-      clock += ms;
-      await first.work.heartbeat(runnerId, 1);
+    async close() {
+      await replica?.close();
+      await close();
     },
-    close,
   };
 }
 
@@ -206,64 +219,90 @@ test("two instances placing on a one-slot runner at once: only one wins", async 
   try {
     const first = await fixture.item();
     const second = await fixture.item();
-    const outcomes = await Promise.allSettled([
-      Promise.race([
-        fixture.prepare(fixture.first, first, stop.signal),
-        Bun.sleep(500).then(() => "placed"),
-      ]),
-      Promise.race([
-        fixture.prepare(fixture.second, second, stop.signal),
-        Bun.sleep(500).then(() => "placed"),
-      ]),
-    ]);
-    const placed = outcomes.filter((outcome) => outcome.status === "fulfilled");
-    const waiting = outcomes.filter(
-      (outcome) => outcome.status === "rejected" && outcome.reason instanceof RunnerCapacityWait,
-    );
-    expect(placed).toHaveLength(1);
-    expect(waiting).toHaveLength(1);
-    expect(String((waiting[0] as PromiseRejectedResult).reason)).toContain(
-      "Waiting for a free slot",
-    );
-    expect(await fixture.probes()).toHaveLength(1);
-    expect(await holders(fixture.db)).toHaveLength(1);
+    const attempts = [
+      fixture.prepare(fixture.first, first, stop.signal),
+      fixture.prepare(fixture.second, second, stop.signal),
+    ];
+    try {
+      await expect(Promise.race(attempts)).rejects.toBeInstanceOf(RunnerCapacityWait);
+      await waitFor(async () => (await fixture.probes()).length === 1);
+      expect(await holders(fixture.db)).toHaveLength(1);
+    } finally {
+      stop.abort();
+      await Promise.allSettled(attempts);
+    }
+    expect(await holders(fixture.db)).toEqual([]);
   } finally {
-    stop.abort();
-    await Bun.sleep(20);
     await fixture.close();
   }
 });
 
-test("a crashed instance's reservation expires after two minutes and frees the slot", async () => {
-  const fixture = await replicas();
-  const stop = new AbortController();
+test("renewal keeps a live reservation exclusive and concurrent takeover fences the old owner", async () => {
+  const { db, other, runnerId, first, second, item, close, now } = await replicas();
   try {
-    const crashed = await fixture.item();
-    await seed(fixture.db, (q) =>
-      q.orm.insert(q.t.runnerReservation).values({
-        runId: crashed.runId,
-        runnerId: fixture.runnerId,
-        instanceId: "acme-crashed",
-        expiresAt: fixture.now() + RUNNER_RESERVATION_MS,
-      }),
-    );
-    const waiting = await fixture.item();
-    await expect(fixture.prepare(fixture.second, waiting, stop.signal)).rejects.toBeInstanceOf(
-      RunnerCapacityWait,
-    );
-    await Bun.sleep(50);
-    expect(await fixture.probes()).toHaveLength(0);
-
-    await fixture.tick(RUNNER_RESERVATION_MS + 1);
-    const placed = fixture.prepare(fixture.second, waiting, stop.signal);
-    void placed.catch(() => undefined);
-    const until = performance.now() + 5_000;
-    while (!(await fixture.probes()).length && performance.now() < until) await Bun.sleep(5);
-    expect(await fixture.probes()).toHaveLength(1);
-    expect(await holders(fixture.db)).toEqual(["acme-b"]);
+    const { runId } = await item();
+    const third = await runnerFixtureInstance(other, now());
+    let at = now();
+    const claim = (store: Db, instanceId: string) =>
+      reserveRunnerSlot(store, { runId, runnerId, instanceId, now: at });
+    const renew = () => db.run((q) => renewRunnerReservationSteps(q, runId, first.instanceId, at));
+    expect(await claim(db, first.instanceId)).toBe(true);
+    for (let elapsed = 0; elapsed <= RUNNER_RESERVATION_MS; elapsed += 30_000) {
+      at += 30_000;
+      await heartbeatInstance(db, first.instanceId, at);
+      await heartbeatInstance(other, second.instanceId, at);
+      expect(await renew()).toBe(true);
+      expect(await claim(other, second.instanceId)).toBe(false);
+    }
+    await heartbeatInstance(other, third, at);
+    await stopInstance(db, first.instanceId, at);
+    const winners = await Promise.all([claim(other, second.instanceId), claim(db, third)]);
+    expect(winners.filter(Boolean)).toHaveLength(1);
+    expect(await renew()).toBe(false);
+    await releaseRunnerReservation(db, runId, first.instanceId);
+    expect(await holders(db)).toEqual([winners[0] ? second.instanceId : third]);
   } finally {
-    stop.abort();
-    await Bun.sleep(20);
-    await fixture.close();
+    await close();
+  }
+});
+
+test("abandoned-claim cleanup preserves an owner that heartbeats and renews after the liveness read", async () => {
+  const { db, other, runnerId, first, second, item, close, now } = await replicas();
+  try {
+    const { runId } = await item();
+    const at = now() + INSTANCE_DEAD_MS;
+    expect(
+      await reserveRunnerSlot(db, { runId, runnerId, instanceId: first.instanceId, now: now() }),
+    ).toBe(true);
+    const holder = await other.run(function* (q) {
+      let reads = 0;
+      return yield* runnerReservationHolderSteps(
+        {
+          ...q,
+          *all(query) {
+            const rows = yield* q.all(query);
+            if (++reads === 2) {
+              yield* q.exec(
+                (async () => {
+                  await heartbeatInstance(db, first.instanceId, at);
+                  expect(
+                    await db.run((owner) =>
+                      renewRunnerReservationSteps(owner, runId, first.instanceId, at),
+                    ),
+                  ).toBe(true);
+                })(),
+              );
+            }
+            return rows;
+          },
+        },
+        runId,
+        at,
+        second.instanceId,
+      );
+    });
+    expect(holder).toBe(first.instanceId);
+  } finally {
+    await close();
   }
 });
