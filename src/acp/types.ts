@@ -116,6 +116,7 @@ export interface RunAgentOptions {
   readOnly?: boolean;
   /** Run the agent in a sandboxed unit; `writable` is the one worktree folder it may write. */
   sandbox?: { writable?: string };
+  checksCommand?: { rulecheckMode: "shadow" | "enforce" };
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];

@@ -143,7 +143,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     string,
     {
       request: PlacementRequest;
-      account: PlacementAccount;
+      account?: PlacementAccount;
       scope: string;
       policy: string;
       reason: PlacementReason | null;
@@ -375,7 +375,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     precomputed?: PlacementPrecomputed,
   ) {
     input.signal?.throwIfAborted();
-    if (!input.profile) throw new Error("Runner agent profile is required");
     const current = yield* scopeSteps(q, input);
     const catalog = yield* catalogSteps(q, input.itemId, input.role);
     let admissionRunner: string | null | undefined = null;
@@ -429,9 +428,9 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
             ownerUserId: admin.userId,
           });
     } else scopes.push(yield* eligibilitySteps(q, current));
-    const agent = input.profile.agent as RunnerCodingAgent;
+    const agent = input.profile?.agent as RunnerCodingAgent | undefined;
     const pinnedFit =
-      pinnedReachable && input.role === "reviewer"
+      agent !== undefined && pinnedReachable && input.role === "reviewer"
         ? yield* resolveRunnerAccountSteps(
             q,
             { id: pinnedRunnerId! },
@@ -450,14 +449,15 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const pinnedOnline =
       pinnedReachable &&
       (!catalog ||
-        !input.profile.model ||
-        (yield* runnerOffersModelSteps(
-          q,
-          pinnedRunnerId!,
-          agent,
-          input.profile.model,
-          !!options.apiKeySteps,
-        ))) &&
+        !input.profile?.model ||
+        (agent !== undefined &&
+          (yield* runnerOffersModelSteps(
+            q,
+            pinnedRunnerId!,
+            agent,
+            input.profile.model,
+            !!options.apiKeySteps,
+          )))) &&
       !(
         pinnedFit &&
         "reason" in pinnedFit &&
@@ -505,7 +505,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       : null;
     const ranked: {
       runner: (typeof rows)[number];
-      account: PlacementAccount;
+      account?: PlacementAccount;
       low: boolean;
       rank: number;
       extra: boolean;
@@ -544,48 +544,52 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         reject("excluded after failed attempt");
         continue;
       }
-      const fit =
-        usePrecomputed &&
-        precomputed.catalog === catalog &&
-        !input.excludeRunnerIds?.length &&
-        precomputed.accountFits.has(runner.id)
-          ? precomputed.accountFits.get(runner.id)!
-          : yield* resolveRunnerAccountSteps(
-              q,
-              runner,
-              current.workspace.id,
-              {
-                agent,
-                model: input.profile?.model,
-                purpose: input.purpose,
-                excludeBindingIds: input.excludeRunnerIds,
-                role: input.role,
-                catalog,
-                at,
-              },
-              options,
-            );
-      if ("reason" in fit) {
-        for (const refusal of fit.refusals?.length ? fit.refusals : [fit])
-          input.onRejected?.({
-            runnerId: runner.id,
-            code: accountRefusalCode(refusal),
-            detail: refusal.reason,
-            ...(refusal.code === "busy"
-              ? {
-                  accountLimit: {
-                    runnerId: runner.id,
-                    agent,
-                    model: input.profile.model ?? null,
-                    role: input.role,
-                    purpose: input.purpose,
-                    catalog,
-                  },
-                }
-              : {}),
-            ...(refusal.until === undefined ? {} : { until: refusal.until }),
-          });
-        continue;
+      let fit: { account?: PlacementAccount; low: boolean } = { low: false };
+      if (agent !== undefined) {
+        const resolved =
+          usePrecomputed &&
+          precomputed.catalog === catalog &&
+          !input.excludeRunnerIds?.length &&
+          precomputed.accountFits.has(runner.id)
+            ? precomputed.accountFits.get(runner.id)!
+            : yield* resolveRunnerAccountSteps(
+                q,
+                runner,
+                current.workspace.id,
+                {
+                  agent,
+                  model: input.profile?.model,
+                  purpose: input.purpose,
+                  excludeBindingIds: input.excludeRunnerIds,
+                  role: input.role,
+                  catalog,
+                  at,
+                },
+                options,
+              );
+        if ("reason" in resolved) {
+          for (const refusal of resolved.refusals?.length ? resolved.refusals : [resolved])
+            input.onRejected?.({
+              runnerId: runner.id,
+              code: accountRefusalCode(refusal),
+              detail: refusal.reason,
+              ...(refusal.code === "busy"
+                ? {
+                    accountLimit: {
+                      runnerId: runner.id,
+                      agent,
+                      model: input.profile?.model ?? null,
+                      role: input.role,
+                      purpose: input.purpose,
+                      catalog,
+                    },
+                  }
+                : {}),
+              ...(refusal.until === undefined ? {} : { until: refusal.until }),
+            });
+          continue;
+        }
+        fit = resolved;
       }
       // Preparation must probe fresh identities; preflight compares them against each other.
       // A fresh session may correct a reported model mismatch. The work receipt still rejects
@@ -629,7 +633,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
               (yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, runId)),
           ));
         entry.rank += !free ? 200 : target.sameVersion ? 0 : 100;
-        if (free) restorers.add(`${id}:${entry.account.bindingId}`);
+        if (free) restorers.add(`${id}:${entry.account?.bindingId ?? ""}`);
       }
     }
     const session =
@@ -638,7 +642,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       ? ranked.find(
           ({ runner, account }) =>
             runner.id === session.runnerId &&
-            (session.bindingId === undefined || account.bindingId === session.bindingId),
+            (session.bindingId === undefined || account?.bindingId === session.bindingId),
         )
       : undefined;
     let heldForSession = false;
@@ -728,12 +732,12 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       for (const [key, admission] of admissions)
         if (admission.expiresAt <= at) admissions.delete(key);
       for (const { runner, account, extra } of ranked)
-        admissions.set(admissionKey(runner.id, input, account.bindingId), {
+        admissions.set(admissionKey(runner.id, input, account?.bindingId ?? null), {
           request: input,
-          account,
+          ...(account ? { account } : {}),
           scope: binding,
           policy: yield* policySteps(q, runner.id, input.profile?.agent),
-          reason: restorers.has(`${runner.id}:${account.bindingId}`)
+          reason: restorers.has(`${runner.id}:${account?.bindingId ?? ""}`)
             ? "session_restore"
             : extra
               ? "extra_usage"
@@ -744,7 +748,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     return ranked.map(({ runner, account }) => ({
       id: runner.id,
       workspaceId: runner.workspaceId,
-      account,
+      ...(account ? { account } : {}),
     }));
   }
   function* startedSteps(q: Q, input: Parameters<RunnerPlacement["startedSteps"]>[1]) {
@@ -753,7 +757,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const changed = (reason: string) =>
       new PlacementRaceError(`Runner selection authority changed before assignment (${reason})`);
     if (!admission) throw changed("admission missing");
-    if (input.account?.accountId !== admission.account.accountId) throw changed("account");
+    if (input.account?.accountId !== admission.account?.accountId) throw changed("account");
     if (admission.expiresAt <= now()) throw changed("expired");
     if (!Bun.deepEquals(admission.request.profile, input.profile)) throw changed("request");
     try {
@@ -768,7 +772,8 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const runner = yield* runnerIdentitySteps(q, input.runnerId);
     if (!runner || runner.status !== "active" || runner.revokedAt !== null)
       throw new PlacementRaceError("Runner identity changed before assignment");
-    if (input.profile) yield* admitSteps(q, input, admission.account, runner.workspaceId);
+    if (input.profile && admission.account)
+      yield* admitSteps(q, input, admission.account, runner.workspaceId);
     if (input.profile)
       yield* chargeRunnerAgentSteps(q, {
         runnerId: input.runnerId,

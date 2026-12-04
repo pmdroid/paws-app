@@ -44,7 +44,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   const rows = yield* eligibleRunnerRowsSteps(
     q,
     input.workspaceId,
-    input.agent,
+    input.agent ?? "",
     input.includeRevoked === true,
   );
   const runners: EligibleRunner[] = [];
@@ -80,22 +80,24 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
           diskFull ??= filesystemAlmostFull(filesystem) ?? undefined;
         if (diskFull) return "disk-full";
-        let expired = false;
-        let healthy = false;
-        for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId)) {
-          if (binding.runnerId !== runner.id || binding.agent !== input.agent) continue;
-          const readiness = yield* bindingReadinessSteps(q, { bindingId: binding.id, now: at });
-          if (
-            readiness.ready ||
-            (readiness.reason === "auth-required" && readiness.until !== null) ||
-            ["busy", "exhausted", "provider-restricted", "unsupported-model"].includes(
-              readiness.reason,
+        if (input.agent !== undefined) {
+          let expired = false;
+          let healthy = false;
+          for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId)) {
+            if (binding.runnerId !== runner.id || binding.agent !== input.agent) continue;
+            const readiness = yield* bindingReadinessSteps(q, { bindingId: binding.id, now: at });
+            if (
+              readiness.ready ||
+              (readiness.reason === "auth-required" && readiness.until !== null) ||
+              ["busy", "exhausted", "provider-restricted", "unsupported-model"].includes(
+                readiness.reason,
+              )
             )
-          )
-            healthy = true;
-          else if (readiness.reason === "auth-required") expired = true;
+              healthy = true;
+            else if (readiness.reason === "auth-required") expired = true;
+          }
+          if (!healthy) return expired ? "auth-expired" : "agent-not-signed-in";
         }
-        if (!healthy) return expired ? "auth-expired" : "agent-not-signed-in";
       }
       return own ? "own" : "issue-vm";
     }

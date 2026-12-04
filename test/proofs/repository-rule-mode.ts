@@ -8,7 +8,7 @@ import type { Proof } from "./harness";
 const shadow = "version: 1\nrules: { mode: shadow }\n";
 
 async function runner(input: RunAgentOptions): Promise<RunAgentResult> {
-  if (input.closeoutChecks !== "rulecheck") return runAgent(input);
+  if (!input.checksCommand) return runAgent(input);
   const config = await Bun.$`git -C ${input.worktreePath} show HEAD:.agents/paws.yaml`.text();
   if (config !== shadow) throw new Error("The candidate must commit shadow mode");
   return {

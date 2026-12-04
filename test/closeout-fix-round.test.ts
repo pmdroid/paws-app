@@ -13,7 +13,7 @@ import {
   type CloseoutSessionEvent,
 } from "../src/closeout-spec";
 import { getCloseoutProgress, insertQueuedItem, type AgentCloseoutEvent } from "../src/db";
-import { closeoutPrompt, closeoutChecksPrompt, closeoutFocusPrompt } from "../src/loop/agents";
+import { closeoutPrompt, closeoutFocusPrompt } from "../src/loop/agents";
 import { incompleteReport } from "../src/loop/incomplete-report";
 import { closeoutFocus } from "../src/loop/closeout-focus";
 import { createDbCloseoutProgress } from "../src/loop/closeout-progress";
@@ -276,15 +276,7 @@ test("a CI fix brief names the failed CI checks and asks for the failing tests",
   expect(prompt).toContain(`Closeout runs test only for what changed after ${head.slice(0, 12)}`);
 });
 
-test("the checks turn skips the carried ids and their missing results are not incomplete", () => {
-  const prompt = closeoutChecksPrompt("a".repeat(40), ["test"], ["proof", "knip"]);
-  expect(prompt).toContain(
-    "Skip these pending ids: test. Paws took their results from green CI on this commit.",
-  );
-  expect(prompt).toContain(
-    "Skip these pending ids too: proof, knip. They passed before this fix and Paws does not run them again.",
-  );
-  expect(closeoutChecksPrompt("a".repeat(40))).not.toContain("Skip these");
+test("carried and from-CI ids are not treated as incomplete", () => {
   const report = JSON.stringify({
     required: [
       { id: "lint", kind: "command", result: { exitCode: 0 } },
@@ -297,12 +289,9 @@ test("the checks turn skips the carried ids and their missing results are not in
   expect(incompleteReport(report, ["proof"])).toBe("no result for test (it never started)");
 });
 
-test("the turn prompts run only the pending checks and leave the rest to Closeout", () => {
+test("the turn prompt runs only the pending checks and leaves the rest to Closeout", () => {
   expect(closeoutPrompt()).toContain(
     "Run only the pending ids listed, in order, with run_closeout, then call get_closeout again. Closeout reruns every check after the turn.",
-  );
-  expect(closeoutChecksPrompt("a".repeat(40))).toContain(
-    "run only the pending ids listed, in order, with run_closeout",
   );
 });
 
