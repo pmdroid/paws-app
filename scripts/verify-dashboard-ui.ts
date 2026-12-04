@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { IssueListItem } from "../src/dashboard/src/contract";
-import { fullStatusFixture, issueList } from "../src/dashboard/test/fixtures";
+import { fullStatusFixture, issueCiFixture, issueList } from "../src/dashboard/test/fixtures";
 import { startDashboardFixture } from "../test/dashboard-fixture";
 import {
   applyWorkItemEvent,
@@ -21,6 +21,7 @@ const args = process.argv.slice(2);
 const repositoryRulesOnly = args.includes("--repository-rules");
 const repositoriesOnly = args.includes("--repository-vm");
 const screenshotsOnly = args.includes("--screenshots");
+const issueCiOnly = args.includes("--issue-ci");
 const agentUpdatesOnly = args.includes("--agent-updates");
 const out =
   args.find((arg) => !arg.startsWith("--")) ??
@@ -276,7 +277,7 @@ async function verifyRepositoryVm() {
 
 const REFUSAL = "Your GitHub account can't read acme/widgets.";
 async function prepareDashboard() {
-  if (!screenshotsOnly)
+  if (!screenshotsOnly && !issueCiOnly)
     for (const [name, cookie, text, width] of (
       [
         ["setup-admin", f.adminCookie, "Choose repositories"],
@@ -576,6 +577,9 @@ try {
       now: Date.now(),
     });
     await verifyAlerts();
+  } else if (issueCiOnly) {
+    await prepareDashboard();
+    await verifyIssueCi();
   } else if (args.includes("--failover-context")) await verifyFailoverContext();
   else if (agentUpdatesOnly) await verifyAgentUpdates();
   else if (repositoryRulesOnly) await verifyRepositoryRules();
@@ -584,6 +588,7 @@ try {
     await prepareDashboard();
     await verifyAlerts();
     await verifyIssueLayout();
+    await verifyIssueCi();
     await verifyIssuesList();
     if (screenshotsOnly) await captureDesignScreens();
     else await verifyDashboard();
@@ -591,6 +596,35 @@ try {
 } finally {
   await browser.close();
   await f.close();
+}
+
+async function verifyIssueCi() {
+  const { ciRuns, verdict } = issueCiFixture();
+  for (const width of [1440, 390]) {
+    const page = await open(width);
+    await page.route("**/api/issues/PAS-1", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), ciRuns, verdicts: [{ ...verdict, itemId: "PAS-1" }] },
+      });
+    });
+    await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
+    const ci = page.getByRole("region", { name: "CI", exact: true });
+    await expect(ci.getByText("test/export-worker.test.ts:124")).toBeVisible();
+    await expect(ci.getByText("Running", { exact: true })).toBeVisible();
+    await expect(ci.getByRole("link", { name: "View on GitHub" }).first()).toHaveAttribute(
+      "href",
+      ciRuns[0]!.url,
+    );
+    const closeout = page.getByRole("region", { name: "Closeout" });
+    await expect(closeout).toContainText("CI already failed on this head, see CI below.");
+    await closeout.evaluate((section) => section.scrollIntoView({ block: "start" }));
+    expect(await ci.evaluate((section) => section.scrollWidth <= section.clientWidth)).toBe(true);
+    await page.screenshot({ path: join(out, `issue-ci-${width}x900.png`) });
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
 }
 
 async function verifyFailoverContext() {

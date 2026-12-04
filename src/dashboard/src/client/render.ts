@@ -70,6 +70,7 @@ import { renderRuleResults } from "./rules";
 import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
 import { issueCi, resultsSection } from "./results";
+import { ciRunsSection, ciFailedWhilePending } from "./issue-ci";
 import { reviewFindingsSection } from "./review-findings";
 import { evidenceSlot, renderEvidenceGallery, renderEvidencePage } from "./evidence";
 import { PAGES } from "./navigation";
@@ -383,7 +384,7 @@ function issuePage(
       : openQuestion || waitingReview
         ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>Waiting for your input</strong><p>${esc(plainTask(openQuestion?.title ?? now.reason))}</p><a href="${action}">Review request</a></div></aside>`
         : "";
-  const verification = closeoutSection(
+  const closeoutHtml = closeoutSection(
     snapshot,
     item,
     verdict,
@@ -392,6 +393,7 @@ function issuePage(
     engineUrl,
     closeoutBlocked ? decisionHref : "",
   );
+  const verification = closeoutHtml + ciRunsSection(snapshot.ciRuns);
   return `${pageHeading("issues")}<article class="issue-page">
     <div class="issue-document">
     <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
@@ -492,6 +494,7 @@ function closeoutSection(
     <div class="issue-section-heading"><h2>Closeout</h2><span class="issue-meta" data-closeout-summary>${summary}</span>${pr ? `<a class="issue-text-action" href="${esc(pr)}">PR #${item.pr!.number}</a>` : ""}</div>
     ${decisionHref ? `<a class="issue-text-action closeout-decision-link" href="${esc(decisionHref)}">Review decision</a>` : ""}
     ${verdict ? renderCloseoutChecks(verdict, view, engineUrl) : ""}
+    ${ciFailedWhilePending(snapshot.ciRuns, attempt) ? '<p class="issue-meta">CI already failed on this head, see CI below.</p>' : ""}
     <p class="issue-meta closeout-footer">${disclosures.map(({ label }) => label).join(" · ")}</p>
     ${verdict && run ? evidenceSlot(snapshot, run.id) : ""}
     ${verdict ? reviewFindingsSection(verdict, view) : ""}

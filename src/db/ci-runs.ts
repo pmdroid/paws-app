@@ -45,7 +45,9 @@ export function* recordCiRunSteps(q: Q, run: Attempt, itemIds: string[]) {
         setWhere: sql`(${t.runId}, ${t.attempt}) < (excluded.run_id, excluded.attempt)
         OR (${t.runId} = excluded.run_id AND ${t.attempt} = excluded.attempt
           AND ${t.completedAt} IS NULL
-          AND (excluded.completed_at IS NOT NULL OR ${t.updatedAt} < excluded.updated_at))`,
+          AND (excluded.completed_at IS NOT NULL
+            OR (${t.status} <> 'in_progress'
+              AND (excluded.status = 'in_progress' OR ${t.updatedAt} < excluded.updated_at))))`,
       }),
   );
 }
