@@ -158,7 +158,7 @@ export function createAccountManagement(
           if (yield* ownerHasAgentAccountSteps(q, { workspaceId, ownerUserId: userId, ...input }))
             throw new AgentAccountError(
               "duplicate",
-              `This member already has a ${AGENT_ACCOUNT_NAMES[input.agent]} account. Sign in to it on each runner instead.`,
+              `This member already has a ${AGENT_ACCOUNT_NAMES[input.agent]} account. Update its sign-in here instead.`,
             );
           return yield* createAgentAccountSteps(q, {
             workspaceId,
@@ -173,7 +173,7 @@ export function createAccountManagement(
         const input = Order.parse(await request.json());
         for (const id of input.ids) await requireOwner(id);
         await store.transaction((q) =>
-          orderAgentAccountsSteps(q, { workspaceId, ...input, now: now() }),
+          orderAgentAccountsSteps(q, { workspaceId, ownerUserId: userId, ...input, now: now() }),
         );
         return json({ ok: true });
       }
