@@ -3,6 +3,7 @@ import { journalCaught } from "../journal";
 import {
   METRICS_RETENTION_MS,
   STAGE_WINDOW_MAX_MS,
+  readCloseoutLatency,
   readMetricSeries,
   readSlowestDbCalls,
   readStageTimes,
@@ -87,13 +88,17 @@ async function stagesResponse(
   if (named && (!owner || !repo || extra !== undefined))
     return json({ error: "repository must be owner/repo." }, 400);
   try {
-    const report = await readStageTimes(options.store, {
+    const window = {
       from,
       to,
       now,
       ...(owner && repo ? { repository: { owner, repo } } : {}),
-    });
-    return json({ from, to, ...report });
+    };
+    const [report, closeoutLatency] = await Promise.all([
+      readStageTimes(options.store, window),
+      params.get("closeoutLatency") === "1" ? readCloseoutLatency(options.store, window) : null,
+    ]);
+    return json({ from, to, ...report, ...(closeoutLatency ? { closeoutLatency } : {}) });
   } catch (error) {
     journalCaught(error, "settings.metrics.stages", null);
     return json({ error: "Stage times could not be read" }, 503);
