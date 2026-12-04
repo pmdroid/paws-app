@@ -50,6 +50,7 @@ import {
   closeFallbackAttemptsSteps,
   fallbackHistorySteps,
   getWorkItemSteps,
+  reachTimeLimit,
   refundLostTurnAsync,
   listHooks,
   startAgentWait,
@@ -154,6 +155,7 @@ import {
 } from "./session-restore";
 import {
   RetryableRunnerError,
+  RunnerTurnTimedOut,
   failoverCallId,
   runWithFailover,
   USAGE_LIMIT_RESUME_SLACK_MS,
@@ -2697,6 +2699,8 @@ export function createRemoteAgentRunner(options: {
             const released = await releasedBelowMinimum();
             if (released) throw released;
             timedOut = true;
+            if (assigned.type === "run" && assigned.checkpoint !== false)
+              throw new RunnerTurnTimedOut(selected.id, transcript, publishedEffects);
             throw new RemoteRunTimedOut();
           }
           // A handover can stop the agent while Paws still posts its question, whether the
@@ -3112,8 +3116,17 @@ export function createRemoteAgentRunner(options: {
         try {
           const move: HandoverMove = {};
           const interruption = { retried: false, unidentified: [] as string[] };
-          const moving: FailoverAttempt = (next, excluded, limit, placed, recovery) =>
-            attempt(next, excluded, limit, placed, move, interruption, recovery);
+          const moving: FailoverAttempt = async (next, excluded, limit, placed, recovery) => {
+            try {
+              return await attempt(next, excluded, limit, placed, move, interruption, recovery);
+            } catch (error) {
+              if (error instanceof RunnerTurnTimedOut && !next.signal?.aborted) {
+                const outcome = await reachTimeLimit(store, itemId, mono(), now());
+                if (outcome.capped || outcome.stopAgent) throw new RemoteRunTimedOut();
+              }
+              throw error;
+            }
+          };
           const callId = failoverCallId(input);
           const ledger: FailoverLedger | undefined = runId
             ? {

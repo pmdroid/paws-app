@@ -380,7 +380,6 @@ import {
   completeAnswerTaskSteps,
   completeArtifactTaskSteps,
   accrueAwake,
-  reachTimeLimit,
   getQueuePosition,
   clearQueueWait,
   queueWaitSince,
@@ -5247,6 +5246,7 @@ export class Orchestrator {
         this.preparationFailures.add(error as object);
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (
+        !(error instanceof RemoteRunTimedOut) &&
         !this.askedRuns.has(run.id) &&
         !controller.signal.aborted &&
         current &&
@@ -5266,9 +5266,6 @@ export class Orchestrator {
           );
         else if (error instanceof AgentHungError) {
           if (current.state === "running") await this.askAgentHung(current, run.id, error);
-        } else if (error instanceof RemoteRunTimedOut && current.state === "running") {
-          const clock = this.options.clock ?? systemClock;
-          await reachTimeLimit(this.store, current.id, clock.mono(), clock.now());
         } else if (
           githubFault ||
           error instanceof RunnerSetupRequired ||

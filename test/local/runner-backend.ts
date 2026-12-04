@@ -35,6 +35,7 @@ import {
   runnerOccupancy,
   enqueueOutbox,
   listOutbox,
+  listJobs,
   storedRunnerAnswerSteps,
   type Db,
   type Q,
@@ -73,9 +74,10 @@ import { answerQuestionSteps, openQuestionSteps } from "../../src/questions";
 import { answerQuestionPg as answerQuestion, askPg as askQuestion } from "../questions";
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
-import { applyWorkItemEventSteps } from "../../src/db";
+import { applyWorkItemEvent, applyWorkItemEventSteps } from "../../src/db";
 import {
   PawsShutdown,
+  RemoteRunTimedOut,
   RecoveryBudgetExhausted,
   RunnerCapacityWait,
   usageLimitNotice,
@@ -99,7 +101,10 @@ async function slotsTaken(
 export async function probeRunnerBackend(
   root: string,
   observe: (name: string, passed: boolean, value: unknown) => void,
-  { interruptionOnly = false }: { interruptionOnly?: boolean } = {},
+  {
+    interruptionOnly = false,
+    timeoutOnly = false,
+  }: { interruptionOnly?: boolean; timeoutOnly?: boolean } = {},
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { db, close } = await tempStore();
@@ -504,6 +509,61 @@ export async function probeRunnerBackend(
     observe("remote selection denies unmapped Linear repositories before dispatch", true, {
       commands: 0,
     });
+    if (timeoutOnly) {
+      const minute = 60_000;
+      for (const [limit, counted, attempts] of [
+        [0, 185 * minute, 3],
+        [180 * minute, 163 * minute, 3],
+        [180 * minute, 180 * minute, 1],
+      ] as const) {
+        const task = await item();
+        await applyWorkItemEvent(db, task.id, "turn_ended");
+        await applyWorkItemEvent(db, task.id, "restart", { kind: "restart", reason: "ci" });
+        await applyWorkItemEvent(db, task.id, "dispatched");
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.workItem)
+            .set({ maxFixMs: limit, fixMs: counted, agentMs: counted })
+            .where(eq(q.t.workItem.id, task.id)),
+        );
+        const expiresAfter = 10_000;
+        const running = backend.forItem(task.id)(
+          input(task, { timeoutMs: expiresAfter, networkGit: undefined }),
+        );
+        const stopped = assert.rejects(
+          running,
+          attempts === 1 ? RemoteRunTimedOut : RecoveryBudgetExhausted,
+        );
+        for (let attempt = 0; attempt < attempts; attempt++) {
+          const command = await next();
+          if (command.type !== "run") throw new Error("Expected a runner turn");
+          await advance(now + expiresAfter);
+          await setRunner(runnerId, { lastSeenAt: now });
+          await answerStopCheckpoint(command);
+          assert.equal((await next()).type, "cancel");
+        }
+        await stopped;
+        const questions = (await listJobs(db))
+          .filter((job) => job.queue === "item.ask")
+          .map((job) => job.payload as { itemId: string; kind: string; body: string })
+          .filter((request) => request.itemId === task.id);
+        observe(
+          limit === 0
+            ? "unlimited fixes use the recovery budget"
+            : attempts === 1
+              ? "fixes at the limit ask with the counted time"
+              : "fixes below the limit use the recovery budget",
+          attempts === 1
+            ? questions.length === 1 &&
+                questions[0]!.kind === "time-limit" &&
+                questions[0]!.body.includes("The fixes stage reached its 3 h limit") &&
+                questions[0]!.body.includes("fixes 3 h.")
+            : questions.length === 0,
+          { attempts, counted, limit, questions },
+        );
+      }
+      return;
+    }
     const unsupported = await item();
     await assert.rejects(
       backend.forItem(unsupported.id)(

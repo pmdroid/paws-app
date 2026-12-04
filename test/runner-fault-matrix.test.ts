@@ -317,15 +317,15 @@ test("a run on a runner below the minimum version is released after its limit an
   expect(result.runs, result.detail).toEqual(["implement:lost", "implement:ended"]);
 }, 60_000);
 
-test("a run that passes its deadline asks the time-limit question instead of failing", async () => {
+test("a run that passes its deadline below the counted limit recovers", async () => {
   const result = await runRemoteFault("deadline");
-  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.state, result.detail).toBe("merge_queue");
   expect(result.errors, result.detail).toEqual([]);
   expect(result.faultedAttempts, result.detail).toBe(1);
   expect(
     result.questions.map(({ kind, reason }) => ({ kind, reason })),
     result.detail,
-  ).toEqual([{ kind: "time-limit", reason: "time_limit" }]);
+  ).toEqual([]);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
   expect(result.stopCheckpoint, result.detail).toBe(true);
 }, 60_000);
