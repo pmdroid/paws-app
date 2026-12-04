@@ -124,7 +124,7 @@ export type {
 } from "./merge";
 export { cleanLogLines, PULL_RUN_MISSING, readHeadCheckRuns, readPullCi } from "./readiness";
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
-export type { CiRerunInput } from "./ci-rerun";
+export type { CiRerunInput, CiRerunRequest, CiRerunTarget } from "./ci-rerun";
 export { candidateCiResult, CI_TEST_SHARDS } from "./ci-result";
 export type { CandidateCiInput, CandidateCiResult } from "./ci-result";
 export { cancelSupersededCiRuns } from "./ci-cancel";

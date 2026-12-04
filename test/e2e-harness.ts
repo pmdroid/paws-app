@@ -279,7 +279,10 @@ export function githubClient(
             expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
             repository_selection: "selected",
             repositories: [{ name: repository.repo, full_name: fullName }],
-            permissions: { ...INSTALLATION_PERMISSIONS, metadata: "read" },
+            permissions: (req.body as { permissions?: object })?.permissions ?? {
+              ...INSTALLATION_PERMISSIONS,
+              metadata: "read",
+            },
           },
         };
       }

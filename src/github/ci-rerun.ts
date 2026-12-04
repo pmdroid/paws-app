@@ -28,18 +28,20 @@ const checkRunsSchema = z.object({
   ),
 });
 
-export type CiRerunInput = {
+export type CiRerunTarget = { prNumber: number } | { candidate: { head: string; run: number } };
+
+export type CiRerunRequest = {
   client: GitHubClient;
   owner: string;
   repo: string;
-  prNumber: number;
-  alreadyRerun: (head: string) => Promise<boolean>;
   tokenProvider?: GitHubTokenProvider;
   appId?: string;
   installationId?: string;
   privateKeyPem?: string;
   signal?: AbortSignal;
-};
+} & CiRerunTarget;
+
+export type CiRerunInput = CiRerunRequest & { alreadyRerun: (head: string) => Promise<boolean> };
 
 export type CiRerunResult = { answer: string; rerun?: { head: string; runIds: number[] } };
 
@@ -66,12 +68,17 @@ function permissionRefusal(what: string, status: number, body: unknown): string 
 }
 
 async function rerunOnce(input: CiRerunInput): Promise<CiRerunResult> {
+  if ("candidate" in input) {
+    const { head, run } = input.candidate;
+    if (await input.alreadyRerun(head)) return { answer: CI_ALREADY_RERUN };
+    return rerunJobs(input, head, [run]);
+  }
   const token = await acquireOperationToken(input, "merge");
-  const request = (method: "GET" | "POST", path: string, as = token) =>
+  const request = (method: "GET", path: string) =>
     input.client.request({
       method,
       path: repoApiPath(input.owner, input.repo, path),
-      token: as,
+      token,
       signal: input.signal ?? AbortSignal.timeout(30_000),
     });
   const pullResponse = await request("GET", `/pulls/${input.prNumber}`);
@@ -111,6 +118,10 @@ async function rerunOnce(input: CiRerunInput): Promise<CiRerunResult> {
     return {
       answer: `No GitHub Actions job failed on ${head.slice(0, 7)}, so there is nothing to re-run.`,
     };
+  return rerunJobs(input, head, runIds);
+}
+
+async function rerunJobs(input: CiRerunRequest, head: string, runIds: number[]) {
   let refused: string | null = null;
   const rerunToken = await acquireOperationToken(input, "ci_rerun").catch((error: unknown) => {
     if (error instanceof GitHubTokenError && (error.status === 403 || error.status === 422)) {
@@ -122,7 +133,12 @@ async function rerunOnce(input: CiRerunInput): Promise<CiRerunResult> {
   if (rerunToken === null) return { answer: refused ?? CI_RERUN_PERMISSION_MISSING };
   const accepted: number[] = [];
   for (const runId of runIds) {
-    const response = await request("POST", `/actions/runs/${runId}/rerun-failed-jobs`, rerunToken);
+    const response = await input.client.request({
+      method: "POST",
+      path: repoApiPath(input.owner, input.repo, `/actions/runs/${runId}/rerun-failed-jobs`),
+      token: rerunToken,
+      signal: input.signal ?? AbortSignal.timeout(30_000),
+    });
     if (response.status === 403 && accepted.length === 0)
       return {
         answer: permissionRefusal(`the re-run of workflow run ${runId}`, 403, response.body),
