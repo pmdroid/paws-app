@@ -12,6 +12,32 @@ import { readCsrfToken } from "./csrf";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
 const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
+const FAILOVER_CONTEXT_OPTIONS = [
+  [
+    "note",
+    "Recovery note only",
+    "The new agent starts fresh with a short note: why the last attempt stopped, the work-in-progress commit and the latest checks. About 2k tokens.",
+  ],
+  [
+    "recent",
+    "Note and the latest work",
+    "Adds the newest part of the earlier conversation. About 5k tokens.",
+  ],
+  ["full", "Full conversation", "Adds the earlier conversation, up to about 50k tokens."],
+] as const;
+
+function failoverContextRow(context: AgentSettings["failoverContext"] = "note"): string {
+  return `<section class="ds-setting">
+    <div><span id="failover-context-label">When work moves to another agent</span></div>
+    <div class="col" role="radiogroup" aria-labelledby="failover-context-label">${FAILOVER_CONTEXT_OPTIONS.map(
+      ([value, label, hint]) => `<label class="ds-choice">
+        <input id="failover-context-${value}" type="radio" name="failoverContext" value="${value}" aria-label="${label}" aria-describedby="failover-context-${value}-hint" ${value === context ? "checked" : ""}>
+        <span class="ds-choice-mark ds-choice-radio" aria-hidden="true"></span>
+        <span class="min-w-0 flex-1"><span class="text-[length:var(--t-body)] font-medium">${label}</span><span id="failover-context-${value}-hint" class="ds-hint">${hint}</span></span>
+      </label>`,
+    ).join("")}</div>
+  </section>`;
+}
 
 const sameProfiles = ({ implementer, reviewer }: AgentPreset) =>
   implementer.agent === reviewer.agent && implementer.model === reviewer.model;
@@ -128,6 +154,7 @@ export function renderAgentSettings(view: SettingsView): string {
           `<div class="row"><h3>${LABELS[role]}</h3><p class="sub">${esc(profileSummary(view.data!.defaults[role], view.catalogs))}</p><details id="defaults-${role}-editor" ${defaultsError(role) ? "open" : ""}><summary>Edit ${role}</summary>${profileFields(`defaults-${role}`, view.data!.defaults[role], view.catalogs)}</details></div>`,
       ).join("")}
       <div id="settings-problems" class="settings-message err" role="alert" ${problems.length ? "" : "hidden"}>${problems.map(esc).join("<br>")}</div></div></section>
+      ${failoverContextRow(view.data.failoverContext)}
       <section class="settings-section"><div class="settings-label"><h2>Label presets</h2><p class="sub">Add a Linear label with a preset's name to run that issue with the preset from its next run.</p></div><div class="col">
       ${rows
         .map((row, index) => {
@@ -217,12 +244,13 @@ function presetError(error: string | null, name: string): string | null {
   return errorAt(error, "presets", name) ? error : null;
 }
 
-function profilesOnly({
+function editableSettings({
   defaults,
   presets,
   revision,
-}: AgentSettings): Pick<AgentSettings, "defaults" | "presets" | "revision"> {
-  return { defaults, presets, revision };
+  failoverContext,
+}: AgentSettings): Pick<AgentSettings, "defaults" | "presets" | "revision" | "failoverContext"> {
+  return { defaults, presets, revision, failoverContext };
 }
 
 export function createAgentSettings(
@@ -278,6 +306,9 @@ export function createAgentSettings(
     };
     for (const role of ROLES)
       view.data.defaults[role] = read(`defaults-${role}`, view.data.defaults[role]);
+    const context = form.querySelector<HTMLInputElement>('[name="failoverContext"]:checked')?.value;
+    const choice = FAILOVER_CONTEXT_OPTIONS.find(([value]) => value === context);
+    if (choice) view.data.failoverContext = choice[0];
     view.presetRows?.forEach((row, index) => {
       row.name =
         form.querySelector<HTMLInputElement>(`[name="preset-${index}-name"]`)?.value ?? row.name;
@@ -438,7 +469,7 @@ export function createAgentSettings(
       >(
         engine!,
         "PUT",
-        { ...profilesOnly(view.data!), applyToWaiting: view.applyToWaiting === true },
+        { ...editableSettings(view.data!), applyToWaiting: view.applyToWaiting === true },
         readCsrfToken(document),
       );
       if (started !== generation) return;

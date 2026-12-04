@@ -293,6 +293,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
   const originalFetch = globalThis.fetch;
   const data = {
     ...settings(),
+    failoverContext: "recent",
     grok: { path: "/opt/grok", allowApiKey: true },
     opencode: { path: null },
     retiredSections: ["project_memory"],
@@ -322,6 +323,13 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     createAgentSettings(() => {}).mount(root, "http://localhost:8787");
     await settle();
     root.remove();
+    const choices = [...root.querySelectorAll<HTMLInputElement>('[name="failoverContext"]')];
+    expect(choices.map((choice) => [choice.value, choice.checked])).toEqual([
+      ["note", false],
+      ["recent", true],
+      ["full", false],
+    ]);
+    choices[2]!.click();
     expect(root.querySelector<HTMLInputElement>("#preset-0-name")?.value).toBe("Opus");
     expect(root.querySelector('[data-preset-row="0"] strong')?.textContent).toBe("Opus");
     expect(root.querySelector('[data-preset-row="0"]')?.textContent).toContain(
@@ -353,6 +361,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
         .dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as never);
     submit();
     await settle();
+    expect(body?.failoverContext).toBe("full");
     expect(body?.presets).toEqual({
       Opus: { ...data.presets.Opus, implementer: { ...data.presets.Opus.implementer, fast: true } },
       Codex: { implementer: data.defaults.implementer, reviewer: data.defaults.reviewer },

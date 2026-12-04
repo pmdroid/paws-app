@@ -576,7 +576,8 @@ try {
       now: Date.now(),
     });
     await verifyAlerts();
-  } else if (agentUpdatesOnly) await verifyAgentUpdates();
+  } else if (args.includes("--failover-context")) await verifyFailoverContext();
+  else if (agentUpdatesOnly) await verifyAgentUpdates();
   else if (repositoryRulesOnly) await verifyRepositoryRules();
   else if (repositoriesOnly) await verifyRepositoryVm();
   else {
@@ -590,6 +591,48 @@ try {
 } finally {
   await browser.close();
   await f.close();
+}
+
+async function verifyFailoverContext() {
+  await replaceWorkspaceRepositories(f.db, {
+    workspaceId: "workspace",
+    actorId: "admin",
+    repositories: [{ repository: "acme/app", teamId: "team" }],
+    now: Date.now(),
+  });
+  for (const width of [1440, 390]) {
+    current = `failover-context@${width}`;
+    const page = await open(width, f.adminCookie);
+    await page.emulateMedia({ colorScheme: "light" });
+    const settings = {
+      defaults: {
+        implementer: { agent: "claude", model: "opus" },
+        reviewer: { agent: "codex", model: "gpt-5.4" },
+      },
+      failoverContext: "recent",
+    };
+    await page.route("**/api/runners/models", (route) => route.fulfill({ json: { catalogs: [] } }));
+    await page.route("**/api/settings/agents", async (route) => {
+      if (route.request().method() === "PUT") {
+        expect(route.request().postDataJSON().failoverContext).toBe("full");
+        settings.failoverContext = "full";
+      }
+      await route.fulfill({ json: settings });
+    });
+    await page.goto(`${f.origin}/dashboard/workspace/agents`);
+    const group = page.getByRole("radiogroup", { name: "When work moves to another agent" });
+    await expect(group.getByRole("radio")).toHaveCount(3);
+    await expect(group.getByRole("radio", { name: "Note and the latest work" })).toBeChecked();
+    await group.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(out, `settings-agents-failover-${width}.png`) });
+    await group.getByText("Full conversation", { exact: true }).click();
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText(/Agent settings saved/)).toBeVisible();
+    await page.reload();
+    await expect(group.getByRole("radio", { name: "Full conversation" })).toBeChecked();
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
 }
 
 async function verifyIssueLayout() {
