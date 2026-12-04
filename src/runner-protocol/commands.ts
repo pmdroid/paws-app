@@ -251,6 +251,8 @@ export const RunnerCommandSchema = z
         .optional(),
       closeoutChecks: z.enum(["full", "policy", "rulecheck"]).optional(),
       closeoutRulesFirst: z.literal(true).optional(),
+      fromCi: z.array(z.string().min(1).max(200)).max(200).optional(),
+      carried: z.array(z.string().min(1).max(200)).max(200).optional(),
       closeoutFocus: z
         .strictObject({
           scope: z.enum(["failed", "changed"]),

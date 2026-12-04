@@ -1772,6 +1772,7 @@ export async function executeRunnerCommand(
       checkpoint: command.type === "run" && command.checkpoint !== false,
       closeoutChecks: command.type === "run" ? command.closeoutChecks : undefined,
       ...(command.type === "run" && command.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
+      ...(command.type === "run" ? { fromCi: command.fromCi, carried: command.carried } : {}),
       ...(command.type === "run" && command.closeoutFocus
         ? { closeoutFocus: command.closeoutFocus }
         : {}),
