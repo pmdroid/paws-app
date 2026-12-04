@@ -36,6 +36,7 @@ import {
   enqueueOutbox,
   listOutbox,
   listJobs,
+  applyWorkItemEvent,
   storedRunnerAnswerSteps,
   type Db,
   type Q,
@@ -74,7 +75,7 @@ import { answerQuestionSteps, openQuestionSteps } from "../../src/questions";
 import { answerQuestionPg as answerQuestion, askPg as askQuestion } from "../questions";
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
-import { applyWorkItemEvent, applyWorkItemEventSteps } from "../../src/db";
+import { applyWorkItemEventSteps } from "../../src/db";
 import {
   PawsShutdown,
   RemoteRunTimedOut,
@@ -530,10 +531,8 @@ export async function probeRunnerBackend(
         const running = backend.forItem(task.id)(
           input(task, { timeoutMs: expiresAfter, networkGit: undefined }),
         );
-        const stopped = assert.rejects(
-          running,
-          attempts === 1 ? RemoteRunTimedOut : RecoveryBudgetExhausted,
-        );
+        const expected = attempts === 1 ? RemoteRunTimedOut : RecoveryBudgetExhausted;
+        const stopped = assert.rejects(running, expected);
         for (let attempt = 0; attempt < attempts; attempt++) {
           const command = await next();
           if (command.type !== "run") throw new Error("Expected a runner turn");
