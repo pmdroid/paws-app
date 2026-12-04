@@ -132,6 +132,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       })),
       { identifier: "PAS-11", reason: "out_of_memory", body: "Out of memory", createdAt: recent },
     ],
+    [{ repository: "paws/app", since, error: "Missing policy", waiting: 2 }],
     [{ version: "git:abcdef" }], // Revision availability
     [{ version: "git:abcdef" }], // Running refs
     [{ id: "r", name: "runner", version: "1.0.0" }],

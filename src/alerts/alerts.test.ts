@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import {
   applyWorkItemEvent,
+  bindWorkItemRepository,
+  endPolicyOutageSteps,
   insertQueuedItem,
   insertRun,
   recordRunnerHostStatus,
+  recordPolicyOutageSteps,
   setCurrentRun,
 } from "../db";
 import { describePglite, describeSharedPglite, seed } from "../../test/pglite-fixtures";
@@ -194,6 +197,44 @@ describePglite((open) => {
 });
 
 describeSharedPglite((db) => {
+  test.each([0, 1, 2])("critical alerts for %i Closeout policy outages", async (count) => {
+    const store = db();
+    const repos = ["app", "tool"].slice(0, count);
+    for (const id of ["one", "two", "other"]) {
+      await insertQueuedItem(store, { id, sessionKey: id, now: NOW });
+      const repo = id === "other" ? "healthy" : "app";
+      await bindWorkItemRepository(store, id, {
+        owner: "Paws",
+        repo,
+        remoteUrl: `https://github.com/Paws/${repo}`,
+      });
+    }
+    for (const repo of repos)
+      await store.run((q) =>
+        recordPolicyOutageSteps(q, {
+          repository: `paws/${repo}`,
+          error: "Missing policy",
+          policyPath: ".agents/closeout.yaml",
+          main: "abc",
+          changedBy: null,
+          now: NOW,
+        }),
+      );
+    const alerts = async () =>
+      (await readAlerts(store, NOW)).filter(({ id }) => id.startsWith("closeout_policy_missing:"));
+    expect((await alerts()).sort((a, b) => a.id.localeCompare(b.id))).toEqual(
+      repos.map((repo) => ({
+        id: `closeout_policy_missing:paws/${repo}`,
+        severity: "critical",
+        title: `paws/${repo} has no usable Closeout policy on main`,
+        detail: `Missing policy. ${repo === "app" ? 2 : 0} items wait and start once main has a valid .agents/closeout.yaml.`,
+        since: NOW,
+      })),
+    );
+    for (const repo of repos) await store.run((q) => endPolicyOutageSteps(q, `paws/${repo}`));
+    expect(await alerts()).toEqual([]);
+  });
+
   test("five recent rounds for a check in one repository warn with their turn tokens", async () => {
     for (let i = 0; i < 6; i++) {
       const itemId = `item-${i}`;

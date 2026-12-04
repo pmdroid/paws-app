@@ -24,6 +24,7 @@ import {
   quotaExhaustionFactsSteps,
   subscriptionMismatchFactsSteps,
   questionAlertFactsSteps,
+  policyOutageAlertFactsSteps,
   runningAlertFactsSteps,
   type AlertJobRow,
   type CloseoutTestFailureRow,
@@ -938,8 +939,16 @@ export async function readAlerts(
   const questions = await db.run((q) =>
     questionAlertFactsSteps(q, now - QUESTION_BURST_WINDOW_MS, now, QUESTION_INFRA_REASONS),
   );
+  const outages = await db.run(policyOutageAlertFactsSteps);
   return [
     ...setup,
+    ...outages.map(({ repository, since, error, waiting }): Alert => ({
+      id: `closeout_policy_missing:${repository}`,
+      severity: "critical",
+      title: `${repository} has no usable Closeout policy on main`,
+      detail: `${error}. ${waiting} items wait and start once main has a valid .agents/closeout.yaml.`,
+      since,
+    })),
     ...questionAlerts(questions),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),

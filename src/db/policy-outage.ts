@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 
 export type PolicyOutage = {
@@ -37,6 +37,31 @@ export function* getPolicyOutageSteps(q: Q, repository: string): Steps<PolicyOut
 
 export function* listPolicyOutagesSteps(q: Q): Steps<PolicyOutage[]> {
   return yield* q.all(q.orm.select(columns(q)).from(q.t.closeoutPolicyOutage));
+}
+
+export function* policyOutageAlertFactsSteps(q: Q) {
+  const outage = q.t.closeoutPolicyOutage;
+  const repo = q.t.workItemRepository;
+  const item = q.t.workItem;
+  return yield* q.all(
+    q.orm
+      .select({
+        repository: outage.repository,
+        since: outage.startedAt,
+        error: outage.error,
+        waiting: count(item.id),
+      })
+      .from(outage)
+      .leftJoin(
+        repo,
+        eq(sql`lower(${repo.owner} || '/' || ${repo.repo})`, sql`lower(${outage.repository})`),
+      )
+      .leftJoin(
+        item,
+        and(eq(item.id, repo.itemId), eq(item.state, "queued"), eq(item.cancelRequested, 0)),
+      )
+      .groupBy(outage.repository, outage.startedAt, outage.error),
+  );
 }
 
 export function* policyOutageBindingSteps(q: Q, repository: string) {
