@@ -8,6 +8,7 @@ import { writeAgentCredentialSteps } from "../src/credentials";
 import {
   bindAgentAccountSteps,
   createAgentAccountSteps,
+  orderAgentAccountsSteps,
   recordRunnerAccountCapabilitySteps,
   writeAgentAuthSteps,
 } from "../src/db";
@@ -343,6 +344,15 @@ describePglite((connect) => {
           });
       }
     await report(cells.map(({ bindingId, agent }) => ({ bindingId, agent })));
+
+    const claudeAccounts = cells.filter((cell) => cell.agent === "claude");
+    const ids = claudeAccounts.map(({ accountId }) => accountId);
+    for (const order of [ids, ids.toReversed()]) {
+      await db.transaction((q) =>
+        orderAgentAccountsSteps(q, { workspaceId: "acme", agent: "claude", ids: order, now: NOW }),
+      );
+      expect(await resolve("run", "claude")).toMatchObject({ account: { accountId: order[0] } });
+    }
 
     const trustedKeys = new Map([["coordinator", signing.publicKey]]);
     const verify = (path: string, envelope: SignedRunnerCommand) => {

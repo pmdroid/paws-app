@@ -71,7 +71,7 @@ export function createAccountUsage(options: {
             health: "auth-expired",
             version: credential.version,
             failures: 1,
-            retryAt: now() + 300_000,
+            retryAt: account.agent === "claude" ? undefined : now() + 300_000,
           }),
         );
       });

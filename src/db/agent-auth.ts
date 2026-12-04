@@ -77,7 +77,7 @@ export function* agentAuthFailureSteps(q: Q, id: string) {
   const state = JSON.parse(raw) as {
     health?: string;
     version?: number;
-    retryAt: number;
+    retryAt?: number;
     failures: number;
   };
   const credential = yield* agentCredentialCiphertextSteps(q, id);

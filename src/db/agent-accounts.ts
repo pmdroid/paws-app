@@ -191,21 +191,22 @@ export function* listAgentAccountsSteps(q: Q, workspaceId: string) {
 }
 
 export function* listAgentBindingsSteps(q: Q, workspaceId: string, accountId?: string) {
-  const { agentAccountBinding: b } = q.t;
+  const { agentAccountBinding: b, agentAccount: a } = q.t;
   if (accountId !== undefined) yield* getAgentAccountSteps(q, workspaceId, accountId);
   const rows = yield* q.all(
     q.orm
-      .select()
+      .select({ binding: b })
       .from(b)
+      .innerJoin(a, eq(a.id, b.accountId))
       .where(
         and(
           eq(b.workspaceId, workspaceId),
           accountId === undefined ? undefined : eq(b.accountId, accountId),
         ),
       )
-      .orderBy(asc(b.accountId), asc(b.createdAt), added(q, b.id)),
+      .orderBy(asc(a.position), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
   );
-  return rows.map(binding);
+  return rows.map((row) => binding(row.binding));
 }
 
 export async function listAgentBindings(
@@ -887,7 +888,7 @@ export function* accountSlotsInUseSteps(
           exceptCommandId === null ? undefined : ne(u.commandId, exceptCommandId),
           onRunner(u.runnerId),
           or(
-            and(isNotNull(h.id), gt(h.expiresAt, at), or(isNull(h.endedAt), isNull(h.result))),
+            and(isNotNull(h.id), gt(h.expiresAt, at), isNull(h.endedAt)),
             and(
               isNotNull(w.runId),
               or(
@@ -920,7 +921,7 @@ export function* accountSlotsInUseSteps(
           exceptCommandId === null ? undefined : ne(h.id, exceptCommandId),
           onRunner(h.runnerId),
           gt(h.expiresAt, at),
-          or(isNull(h.endedAt), isNull(h.result)),
+          isNull(h.endedAt),
         ),
       ),
   );
