@@ -174,6 +174,25 @@ async function follow(page: Page, from: string, expected: string, text?: string)
   });
 }
 
+async function verifyAlerts() {
+  for (const width of [1440, 390]) {
+    const admin = await open(width, f.adminCookie);
+    await admin.route("**/api/settings/alerts/slack-channels", (route) =>
+      route.fulfill({ json: { channels: [{ id: "C1", name: "ops", isMember: false }] } }),
+    );
+    await admin.route("**/api/workspaces/github-connect", (route) =>
+      route.fulfill({ json: { status: "connected", canManage: true, repositoryCount: 1 } }),
+    );
+    await admin.goto(`${f.origin}/dashboard/workspace/alerts`);
+    await expect(admin.locator('#alerts-channel option[value="C1"]')).toHaveText(
+      "#ops · Paws isn't in this channel",
+    );
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await admin.screenshot({ path: join(out, `settings-alerts-${width}.png`) });
+    await admin.context().close();
+  }
+}
+
 async function verifyRepositoryVm() {
   await replaceWorkspaceRepositories(f.db, {
     workspaceId: "workspace",
@@ -549,11 +568,20 @@ async function verifyRepositoryRules() {
 }
 
 try {
-  if (agentUpdatesOnly) await verifyAgentUpdates();
+  if (args.includes("--alerts")) {
+    await replaceWorkspaceRepositories(f.db, {
+      workspaceId: "workspace",
+      actorId: "admin",
+      repositories: [{ repository: "acme/app", teamId: "team" }],
+      now: Date.now(),
+    });
+    await verifyAlerts();
+  } else if (agentUpdatesOnly) await verifyAgentUpdates();
   else if (repositoryRulesOnly) await verifyRepositoryRules();
   else if (repositoriesOnly) await verifyRepositoryVm();
   else {
     await prepareDashboard();
+    await verifyAlerts();
     await verifyIssueLayout();
     await verifyIssuesList();
     if (screenshotsOnly) await captureDesignScreens();
@@ -1958,7 +1986,7 @@ async function verifyDashboard() {
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("list", { name: "Workspace pages" })
       .getByRole("link");
-    await expect(submenu).toHaveCount(15);
+    await expect(submenu).toHaveCount(16);
     await expect(submenu.and(admin.locator('[aria-current="page"]'))).toHaveText("Agents");
     await admin.screenshot({
       path: join(out, `workspace-submenu-${width}.png`),

@@ -19,6 +19,7 @@ import { createSplitSettings } from "./split-settings";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { settleReactWork } from "./settle-react";
+import { createAlertSettings } from "./alert-settings";
 import { createTelemetrySettings } from "./telemetry-settings";
 import { createTimeLimitSettings } from "./time-limit-settings";
 import { initializeWorkspaceAccess, showWorkspaceSettingsPage } from "./workspace";
@@ -65,6 +66,8 @@ const RESPONSES: Record<string, unknown> = {
     hasSessionToken: false,
     closeoutLogRetentionDays: 30,
   },
+  "/api/settings/alerts": { slack: { enabled: false }, muted: [], kinds: [] },
+  "/api/settings/alerts/slack-channels": { channels: [] },
   "/api/settings/telemetry": {
     enabled: true,
     endpoint: "https://otel.example.test",
@@ -94,6 +97,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "queue-settings": () => createQueueSettings(),
   "split-settings": createSplitSettings,
   "storage-settings": createStorageSettings,
+  "alert-settings": createAlertSettings,
   "telemetry-settings": createTelemetrySettings,
   "storage-disk-settings": createStorageDisk,
   "performance-settings": createPerformance,
