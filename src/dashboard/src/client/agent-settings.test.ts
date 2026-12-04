@@ -277,9 +277,8 @@ test("Fast mode shows only for a model with fast support and keeps a hidden save
   expect(renderAgentSettings(view(data))).toMatch(/id="defaults-implementer-fast"[^>]*checked/);
 });
 
-test("preset rows render both roles, add, remove, save and show errors on the row", async () => {
+async function withSettingsDom(run: (win: import("happy-dom").Window) => Promise<void>) {
   const { Window } = await import("happy-dom");
-  const { createAgentSettings } = await import("./agent-settings");
   const win = new Window();
   const globals = [
     "window",
@@ -298,33 +297,45 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     host[key] = key === "window" ? win : (win as unknown as Record<string, unknown>)[key];
   }
   const originalFetch = globalThis.fetch;
-  const data = {
-    ...settings(),
-    failoverContext: "recent",
-    grok: { path: "/opt/grok", allowApiKey: true },
-    opencode: { path: null },
-    retiredSections: ["project_memory"],
-    presets: {
-      Opus: {
-        implementer: { agent: "claude" as const, model: "sonnet", effort: "high" },
-        reviewer: { agent: "codex" as const, model: "gpt-5.4" },
-      },
-    },
-  };
-  let body: AgentSettings | undefined;
-  let error: string | undefined;
-  const methods: string[] = [];
-  globalThis.fetch = (async (url, init) => {
-    methods.push(init?.method ?? "GET");
-    if (String(url).includes("/models")) return Response.json({ catalogs: view().catalogs });
-    if (init?.method === "PUT") {
-      body = JSON.parse(String(init.body));
-      return error ? Response.json({ error }, { status: 400 }) : Response.json(body);
-    }
-    return Response.json(data);
-  }) as typeof fetch;
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
   try {
+    await run(win);
+  } finally {
+    await unmountReactRoots();
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of previous) host[key] = value;
+    await win.happyDOM.close();
+  }
+}
+
+test("preset rows render both roles, add, remove, save and show errors on the row", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const data = {
+      ...settings(),
+      failoverContext: "recent",
+      grok: { path: "/opt/grok", allowApiKey: true },
+      opencode: { path: null },
+      retiredSections: ["project_memory"],
+      presets: {
+        Opus: {
+          implementer: { agent: "claude" as const, model: "sonnet", effort: "high" },
+          reviewer: { agent: "codex" as const, model: "gpt-5.4" },
+        },
+      },
+    };
+    let body: AgentSettings | undefined;
+    let error: string | undefined;
+    const methods: string[] = [];
+    globalThis.fetch = (async (url, init) => {
+      methods.push(init?.method ?? "GET");
+      if (String(url).includes("/models")) return Response.json({ catalogs: view().catalogs });
+      if (init?.method === "PUT") {
+        body = JSON.parse(String(init.body));
+        return error ? Response.json({ error }, { status: 400 }) : Response.json(body);
+      }
+      return Response.json(data);
+    }) as typeof fetch;
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     const root = win.document.createElement("div") as unknown as HTMLElement;
     win.document.body.appendChild(root as never);
     createAgentSettings(() => {}).mount(root, "http://localhost:8787");
@@ -406,10 +417,83 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     await settle();
     expect(root.querySelector('[data-preset-row="0"] [role="alert"]')?.textContent).toBe(error);
     expect(methods).not.toContain("DELETE");
-  } finally {
-    await unmountReactRoots();
-    globalThis.fetch = originalFetch;
-    for (const [key, value] of previous) host[key] = value;
-    await win.happyDOM.close();
-  }
+  });
+});
+
+test("optional defaults load, save, report field errors and clear", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const data = settings();
+    data.defaults.reviewerFallback = { agent: "claude", model: "sonnet", effort: "high" };
+    data.defaults.helper = { agent: "codex", model: "gpt-5.4" };
+    const refusal = "The reviewer fallback must use a different agent than the reviewer";
+    const helperError = "No runner offers codex another-model for the helper.";
+    let submitted: AgentSettings | undefined;
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
+      if (init?.method !== "PUT") return Response.json(data);
+      submitted = JSON.parse(String(init.body)) as AgentSettings;
+      if (submitted.defaults.reviewerFallback?.agent === "codex")
+        return Response.json({ error: refusal }, { status: 400 });
+      if (submitted.defaults.helper?.model === "another-model")
+        return Response.json({ error: helperError }, { status: 400 });
+      return Response.json(submitted);
+    }) as typeof fetch;
+    const root = win.document.createElement("div") as unknown as HTMLElement;
+    win.document.body.appendChild(root as never);
+    let completed = Promise.withResolvers<void>();
+    const controller = createAgentSettings(() => completed.resolve());
+    try {
+      controller.mount(root, "http://localhost:8787");
+      await completed.promise;
+      const field = (id: string) => root.querySelector<HTMLSelectElement>(`#defaults-${id}`)!;
+      const change = (id: string, value: string) => {
+        const select = field(id);
+        select.value = value;
+        select.dispatchEvent(new win.Event("change", { bubbles: true }) as never);
+      };
+      const save = async () => {
+        completed = Promise.withResolvers<void>();
+        root
+          .querySelector("form")!
+          .dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as never);
+        await completed.promise;
+      };
+
+      expect(field("reviewerFallback-agent").value).toBe("claude");
+      expect(field("reviewerFallback-model").value).toBe("sonnet");
+      expect(field("reviewerFallback-effort").value).toBe("high");
+      expect(field("helper-agent").value).toBe("codex");
+      expect(field("helper-model").value).toBe("gpt-5.4");
+      await save();
+      expect(submitted?.defaults).toEqual(data.defaults);
+
+      change("reviewerFallback-agent", "codex");
+      await save();
+      expect(root.querySelector("#defaults-reviewerFallback-editor[open]")).not.toBeNull();
+      expect(root.querySelector("#defaults-reviewerFallback-error")?.textContent).toBe(refusal);
+      expect(field("reviewerFallback-agent").getAttribute("aria-invalid")).toBe("true");
+      change("reviewerFallback-agent", "claude");
+      change("helper-model", "another-model");
+      await save();
+      expect(root.querySelector("#defaults-helper-editor[open]")).not.toBeNull();
+      expect(root.querySelector("#defaults-helper-error")?.textContent).toBe(helperError);
+
+      expect(field("reviewerFallback-agent").options[0]?.textContent).toBe("None");
+      expect(field("helper-agent").options[0]?.textContent).toBe("Same as implementer");
+      change("reviewerFallback-agent", "");
+      change("helper-agent", "");
+      await save();
+      expect(submitted?.defaults).toEqual(settings().defaults);
+      expect(field("reviewerFallback-agent").value).toBe("");
+      expect(field("helper-agent").value).toBe("");
+
+      change("helper-agent", "claude");
+      change("helper-model", "sonnet");
+      await save();
+      expect(submitted?.defaults.helper).toEqual({ agent: "claude", model: "sonnet" });
+    } finally {
+      controller.mount(root, null);
+    }
+  });
 });

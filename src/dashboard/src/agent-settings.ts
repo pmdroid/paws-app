@@ -14,6 +14,7 @@ export type AccountLists = {
 export type AgentSettings = {
   defaults: Record<AgentRole, AgentProfile> & {
     reviewerFallback?: AgentProfile;
+    helper?: AgentProfile;
     accounts?: AccountLists;
   };
   presets?: Record<string, AgentPreset>;
