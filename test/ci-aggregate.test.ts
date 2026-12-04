@@ -17,16 +17,37 @@ test("the existing required aggregate waits for stress even when dependencies fa
     "test-postgres",
     "select-changed-tests",
     "changed-tests",
+    "checks",
   ]);
   expect(aggregate.if).toBe("always()");
   expect(gate.env).toEqual({
     EVENT_NAME: "${{ github.event_name }}",
     TEST_RESULT: "${{ needs.test.result }}",
     POSTGRES_RESULT: "${{ needs.test-postgres.result }}",
+    CHECKS_RESULT: "${{ needs.checks.result }}",
     SELECTION_RESULT: "${{ needs.select-changed-tests.result }}",
     STRESS_RESULT: "${{ needs.changed-tests.result }}",
   });
   expect(aggregate.steps.indexOf(gate)).toBe(0);
+});
+
+test("the tooling checks run in a parallel job instead of after every test shard", () => {
+  const checks = workflow.jobs.checks!;
+  expect(checks.needs).toBeUndefined();
+  expect(checks.steps.map((step) => step.run).filter(Boolean)).toEqual([
+    "bun install --frozen-lockfile",
+    "bun run lint",
+    "bun run fmt:check",
+    "bun run typecheck",
+    "bun run build:dashboard",
+    "bun run links",
+    "bun run raw-sql",
+    "bun run graphql",
+    "bun run knip",
+    "bun run knip:production",
+    "bun scripts/check-runner-versions.ts --since-latest-release",
+  ]);
+  expect(aggregate.steps.map((step) => step.run)).toEqual([gate.run!]);
 });
 
 for (const event of ["pull_request", "push"]) {
@@ -38,6 +59,7 @@ for (const event of ["pull_request", "push"]) {
           EVENT_NAME: event,
           TEST_RESULT: "success",
           POSTGRES_RESULT: "success",
+          CHECKS_RESULT: "success",
           SELECTION_RESULT: event === "push" ? "skipped" : "success",
           STRESS_RESULT: stress,
         },
@@ -47,7 +69,7 @@ for (const event of ["pull_request", "push"]) {
   }
 }
 
-for (const job of ["TEST_RESULT", "POSTGRES_RESULT"]) {
+for (const job of ["TEST_RESULT", "POSTGRES_RESULT", "CHECKS_RESULT"]) {
   for (const status of ["failure", "cancelled", "skipped"]) {
     test(`push still rejects ${job} ${status}`, () => {
       const result = Bun.spawnSync(["bash", "-e", "-c", gate.run!], {
@@ -56,6 +78,7 @@ for (const job of ["TEST_RESULT", "POSTGRES_RESULT"]) {
           EVENT_NAME: "push",
           TEST_RESULT: "success",
           POSTGRES_RESULT: "success",
+          CHECKS_RESULT: "success",
           SELECTION_RESULT: "skipped",
           STRESS_RESULT: "skipped",
           [job]: status,
