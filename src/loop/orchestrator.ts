@@ -1042,7 +1042,12 @@ export type OrchestratorOptions = {
     repository?: RepositoryBinding,
   ) => Steps<ItemRunnerVerdicts | null>;
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
-  issueVm?: (q: Q, itemId: string, now: number) => Steps<IssueVmPlacement | null>;
+  issueVm?: (
+    q: Q,
+    itemId: string,
+    now: number,
+    options?: { create?: boolean },
+  ) => Steps<IssueVmPlacement | null>;
   /**
    * Why the item's owner has no runner they may use for this agent, for the runner-setup hold
    * and its thought. Null when a runner is usable or only offline. SQLite only.
@@ -10051,7 +10056,10 @@ export class Orchestrator {
           }
         : {}),
       ...(this.options.issueVm
-        ? { issueVm: (q: Q, itemId: string) => this.options.issueVm!(q, itemId, this.now()) }
+        ? {
+            issueVm: (q: Q, itemId: string, opts?: { create?: boolean }) =>
+              this.options.issueVm!(q, itemId, this.now(), opts),
+          }
         : {}),
       onWaiting: (itemIds) => this.noteQueued(itemIds),
       onWaits: async (waits) => {

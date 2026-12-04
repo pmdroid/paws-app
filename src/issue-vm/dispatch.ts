@@ -31,7 +31,7 @@ import {
   fits,
   resolveIssueVm,
 } from "./resources";
-import type { IssueVmAdmission } from "./admission";
+import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
 import { issueVmSpendLimitSteps, priced } from "./spend";
 import {
   createIssueVmLifecycle,
@@ -61,6 +61,8 @@ type IssueVmDispatchInput = {
   exeDevSize?: ExeDevVmSize;
   now: number;
   repository?: { name: string; read: () => RepositoryVm | undefined } | null;
+  /** When false, probes whether an issue VM is available without creating or waking one. */
+  create?: boolean;
 };
 
 function* freeVmHostSteps(
@@ -119,7 +121,8 @@ function* chosenProviderSteps(
   const instabox = input.providers.includes("instabox") && prices?.instabox != null;
   const boatFits = boat && boatIssueVmFits(spec);
   const { workspaceId, now } = input;
-  if (repository !== undefined && (exeDevFits || boatFits || fittingHosts.length > 0))
+  const write = input.create !== false;
+  if (write && repository !== undefined && (exeDevFits || boatFits || fittingHosts.length > 0))
     yield* deleteIssueVmOversizeSteps(q, workspaceId, repository);
   if (
     repository !== undefined &&
@@ -141,7 +144,7 @@ function* chosenProviderSteps(
       ...(boat ? [largestBoatSize] : []),
     ]);
     const row = { ...spec, workspaceId, repository, largest, since: now };
-    yield* upsertIssueVmOversizeSteps(q, row);
+    if (write) yield* upsertIssueVmOversizeSteps(q, row);
     return { wait: new IssueVmTooLargeError(spec, largest).message };
   }
   let hostWait: string | null = null;
@@ -203,6 +206,28 @@ export function* issueVmPlacementSteps(
   if (chosen === null || "wait" in chosen) return chosen;
   const { provider, hostRunnerId } = chosen;
   const { workspaceId, itemId, memberUserId, now } = input;
+  if (input.create === false) {
+    if (latest?.state === "failed" && latest.deletedAt === null)
+      return { wait: "Waiting for its issue VM to be replaced" };
+    if (latest?.state === "deleting") return { wait: "Waiting for its old issue VM to be deleted" };
+    if (latest !== null && LIVE.includes(latest.state)) {
+      if (latest.state === "awake" && latest.operation === null && latest.runnerId !== null)
+        return { runnerId: latest.runnerId };
+      return {
+        wait:
+          latest.state === "creating"
+            ? "Waiting for its issue VM to be created"
+            : "Waiting for its issue VM to wake",
+      };
+    }
+    const admission = yield* issueVmAdmissionSteps(q, {
+      workspaceId,
+      memberUserId,
+      provider,
+      at: now,
+    });
+    return admission.ok ? { prepare: true } : { wait: refusalLine(admission) };
+  }
   const request = { workspaceId, itemId, memberUserId, provider, now };
   const readiness = yield* requestIssueVmAwakeSteps(q, { ...request, hostRunnerId, spec });
   if (!readiness.ok)

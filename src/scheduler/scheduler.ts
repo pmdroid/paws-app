@@ -89,12 +89,22 @@ type Admission = {
   repositoryKey: string;
   sessionId: string | null;
 };
-const LIVE_VM = ["awake", "asleep", "creating"];
+function hasLiveIssueVm(latest: { state: string; deletedAt: number | null } | null): boolean {
+  return (
+    latest !== null &&
+    latest.state !== "deleted" &&
+    !(latest.state === "failed" && latest.deletedAt !== null)
+  );
+}
 
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 export type SchedulerOptions = {
   now?: number;
-  issueVm?: (q: Q, itemId: string) => Steps<IssueVmPlacement | null>;
+  issueVm?: (
+    q: Q,
+    itemId: string,
+    options?: { create?: boolean },
+  ) => Steps<IssueVmPlacement | null>;
   admission?: ItemAdmission;
   defaultRepository?: RepositoryBinding | null;
   handoffForItem?: (q: Q, itemId: string) => Steps<string | undefined>;
@@ -766,22 +776,43 @@ async function admit(
       if (!answers.has(itemId)) answers.set(itemId, yield* options.itemRunners(q, itemId));
       return answers.get(itemId)!;
     }
-    function* openRunner(itemId: string): Steps<string | null | undefined> {
+    type RunnerAvailability =
+      | { kind: "unconstrained" }
+      | { kind: "runner"; runnerId: string }
+      | { kind: "pinned_busy"; runnerId: string }
+      | { kind: "full" }
+      | { kind: "no_runner" }
+      | { kind: "blocked" };
+    function* runnerAvailability(itemId: string): Steps<RunnerAvailability> {
+      if (!options.itemRunners) return { kind: "unconstrained" };
       const verdicts = yield* verdictsFor(itemId);
-      if (!options.itemRunners) return undefined;
-      if (!verdicts) return null;
+      if (!verdicts) return { kind: "no_runner" };
       const open = (id: string) =>
         (slots?.open.get(id) ?? 0) +
         credit(itemId, id) -
         (verdicts.pinnedRunnerId ? 0 : (pinnedQueue.get(id) ?? 0));
-      const free = [];
-      for (const runner of verdicts.runners)
-        if (
-          runner.rejection === null &&
-          open(runner.id) - (yield* fixSlotsKept(itemId, runner.id)) > 0
-        )
-          free.push(runner);
-      return free[0]?.id ?? null;
+      let anyEligible = false;
+      for (const runner of verdicts.runners) {
+        if (runner.rejection !== null) continue;
+        anyEligible = true;
+        if (open(runner.id) - (yield* fixSlotsKept(itemId, runner.id)) > 0)
+          return { kind: "runner", runnerId: runner.id };
+      }
+      if (verdicts.pinnedRunnerId) {
+        const pinnedEligible = verdicts.runners.some(
+          (runner) => runner.id === verdicts.pinnedRunnerId && runner.rejection === null,
+        );
+        return pinnedEligible
+          ? { kind: "pinned_busy", runnerId: verdicts.pinnedRunnerId }
+          : { kind: "blocked" };
+      }
+      if (anyEligible) return { kind: "full" };
+      return verdicts.runners.length === 0 ? { kind: "no_runner" } : { kind: "blocked" };
+    }
+    function* openRunner(itemId: string): Steps<string | null | undefined> {
+      const available = yield* runnerAvailability(itemId);
+      if (available.kind === "unconstrained") return undefined;
+      return available.kind === "runner" ? available.runnerId : null;
     }
     function* fixSlotsKept(itemId: string, runnerId: string): Steps<number> {
       const kept = slots?.fix.get(runnerId) ?? 0;
@@ -938,8 +969,14 @@ async function admit(
     function* liveVmFor(itemId: string): Steps<IssueVmPlacement | null> {
       if (!options.issueVm || vms.has(itemId)) return vms.get(itemId) ?? null;
       const latest = yield* latestItemIssueVmSteps(q, itemId);
-      const live = latest?.deletedAt === null && LIVE_VM.includes(latest.state);
-      return live ? yield* vmFor(itemId) : null;
+      return hasLiveIssueVm(latest) ? yield* vmFor(itemId) : null;
+    }
+    function* canUseVm(itemId: string): Steps<boolean> {
+      if (!options.issueVm) return false;
+      if (vms.has(itemId)) return vms.get(itemId) !== null;
+      const probe = yield* options.issueVm(q, itemId, { create: false });
+      if (probe === null) vms.set(itemId, null);
+      return probe !== null;
     }
     const admitted: string[] = [];
     const outcomes = new Map<string, string>();
@@ -1002,7 +1039,7 @@ async function admit(
       for (const { item, capped } of order)
         if (
           (yield* ownerHasRunner(q, item.id)) === false &&
-          (capped || (yield* vmFor(item.id)) === null)
+          (capped || !(yield* canUseVm(item.id)))
         )
           setup.add(item.id);
     const vmWaits = new Map<string, string>();
@@ -1027,10 +1064,41 @@ async function admit(
       const { item, capped } = attempt;
       if (capped || setup.has(item.id)) continue;
       yield* claimPinned(item);
-      // The owner's runners come first; a new issue VM is only for overflow or no runner at all.
+      // The owner's runners come first; a new issue VM is only for overflow or no runner at all,
+      // never when the item is pinned to a busy runner or blocked by account/policy refusals.
       let vm = yield* liveVmFor(item.id);
-      const ownerRunner = vm ? null : yield* openRunner(item.id);
-      if (!vm && (ownerRunner == null || free + credit(item.id, ownerRunner) <= 0)) {
+      if (vm && "wait" in vm) {
+        vmWaits.set(item.id, vm.wait);
+        outcomes.set(item.id, "slot");
+        continue;
+      }
+      const availability = vm ? null : yield* runnerAvailability(item.id);
+      const ownerRunner = availability?.kind === "runner" ? availability.runnerId : null;
+      const canOverflowToVm =
+        !vm &&
+        availability !== null &&
+        (availability.kind === "unconstrained" ||
+          availability.kind === "no_runner" ||
+          availability.kind === "full" ||
+          (availability.kind === "runner" && free + credit(item.id, availability.runnerId) <= 0));
+      if (!vm && !canOverflowToVm && ownerRunner === null) {
+        outcomes.set(item.id, "slot");
+        continue;
+      }
+      const next = footprint(item, options);
+      if (held.some((entry) => byId.get(entry.itemId)?.issueId === item.issueId)) {
+        outcomes.set(item.id, "issue");
+        continue;
+      }
+      // Work admitted earlier in this tick runs too; check overlap before creating a new VM.
+      const overlap = yield* overlapping(item, occupants);
+      if (overlap) {
+        if (overlap.start || !overlaps.get(item.id)?.start) overlaps.set(item.id, overlap);
+        if (overlap.start && !retried.has(item.id)) attempts.push(attempt);
+        retried.add(item.id);
+        continue;
+      }
+      if (canOverflowToVm) {
         vm = yield* vmFor(item.id);
         countVmSlot(item.id, vm);
       }
@@ -1044,19 +1112,6 @@ async function admit(
       const reused = runnerId && !vm ? credit(item.id, runnerId) : 0;
       if (!vm && free + reused <= 0) {
         outcomes.set(item.id, "slot");
-        continue;
-      }
-      const next = footprint(item, options);
-      if (held.some((entry) => byId.get(entry.itemId)?.issueId === item.issueId)) {
-        outcomes.set(item.id, "issue");
-        continue;
-      }
-      // Work admitted earlier in this tick runs too.
-      const overlap = yield* overlapping(item, occupants);
-      if (overlap) {
-        if (overlap.start || !overlaps.get(item.id)?.start) overlaps.set(item.id, overlap);
-        if (overlap.start && !retried.has(item.id)) attempts.push(attempt);
-        retried.add(item.id);
         continue;
       }
       overlaps.delete(item.id);

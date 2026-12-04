@@ -2351,7 +2351,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   signInChecks,
                 ),
               onRunnerHostRefusals: runnerHostRefusals.report,
-              issueVm: function* (q: Q, itemId: string, now: number) {
+              issueVm: function* (q: Q, itemId: string, now: number, opts?: { create?: boolean }) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
                 const binding = yield* getWorkItemRepositorySteps(q, itemId);
@@ -2370,6 +2370,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   providers: issueVmProviders(),
                   exeDevSize: vmSizeFor(memberVmSettings(), "exe-dev"),
                   now,
+                  ...(opts?.create === undefined ? {} : { create: opts.create }),
                 });
               },
               runnerSetupNeed: (itemId: string, agent: string, now: number) =>

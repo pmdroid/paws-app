@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { JOB_KIND, delegationHasOpenWork, type WorkItemState } from "../core";
 import { type Q, type Db } from "./db";
@@ -257,6 +257,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
 
 export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
   const r = alias(q.t.runner, "r");
+  const { vmHost } = q.t;
   const least = sql.raw("LEAST");
   return yield* q.all(
     q.orm
@@ -273,7 +274,16 @@ export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
             AND NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=v.run_id AND w.runner_id=v.runner_id))`),
       })
       .from(r)
-      .where(and(eq(r.status, "active"), isNull(r.revokedAt), gt(r.lastSeenAt, seenAfter))),
+      .where(
+        and(
+          eq(r.status, "active"),
+          isNull(r.revokedAt),
+          gt(r.lastSeenAt, seenAfter),
+          notExists(
+            q.orm.select({ id: vmHost.runnerId }).from(vmHost).where(eq(vmHost.runnerId, r.id)),
+          ),
+        ),
+      ),
   );
 }
 
