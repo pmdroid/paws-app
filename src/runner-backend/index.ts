@@ -1,3 +1,4 @@
+import { recoveryPrompt, type FailoverContext } from "./recovery-note";
 import { clearPlacementRace, recordPlacementRace } from "../scheduler";
 import { journal, journalCaught, startPhaseClock } from "../journal";
 import { randomUUID } from "node:crypto";
@@ -311,6 +312,7 @@ function snapshotCommit(workspace: string, repository: { owner: string; repo: st
 
 export function createRemoteAgentRunner(options: {
   store: Db;
+  failoverContext?: () => FailoverContext;
   work: RunnerWork;
   results: RunnerResults;
   health: RunnerHealth;
@@ -814,6 +816,7 @@ export function createRemoteAgentRunner(options: {
         chargePlacement: Parameters<FailoverAttempt>[3],
         move: HandoverMove,
         interruption: { retried: boolean; unidentified: string[] },
+        recovery: Parameters<FailoverAttempt>[4],
       ): Promise<RunAgentResult> => {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
@@ -1521,7 +1524,37 @@ export function createRemoteAgentRunner(options: {
                 }
               }
               // A runner command does not carry the caller's session, so a resume replays.
-              const replayed = input.resume?.replayPrompt ?? input.prompt;
+              const localSessionId =
+                !excluded.includes(selected.id) &&
+                (!pinnedRunnerId || pinnedRunnerId === selected.id) &&
+                !taskScope &&
+                input.role === "implementer" &&
+                input.checkpoint !== false
+                  ? await earlierSession(
+                      store,
+                      itemId,
+                      selected.id,
+                      profile.agent,
+                      selected.account?.bindingId,
+                    )
+                  : undefined;
+              const resumeSessionId =
+                localSessionId ??
+                (restorePlan?.eligible ? restorePlan.restoreSession.sessionId : undefined);
+              const originalPrompt = input.resume?.replayPrompt ?? input.prompt;
+              const replayed = recovery
+                ? await recoveryPrompt({
+                    store,
+                    itemId,
+                    runId: selected.runId,
+                    base: checkpointBase ?? baseSha,
+                    wip: restoreCheckpoint?.sha ?? baseSha,
+                    continued: !!localSessionId,
+                    context: options.failoverContext?.() ?? "note",
+                    prompt: originalPrompt,
+                    recovery,
+                  })
+                : originalPrompt;
               const commandId = Bun.randomUUIDv7();
               const githubRead =
                 !taskScope &&
@@ -1617,22 +1650,6 @@ export function createRemoteAgentRunner(options: {
               const checkoutExclusions = input.checkoutExclusions?.map((entry) =>
                 entry.replace(/\/$/, ""),
               );
-              const resumeSessionId =
-                !excluded.includes(selected.id) &&
-                (!pinnedRunnerId || pinnedRunnerId === selected.id) &&
-                !taskScope &&
-                input.role === "implementer" &&
-                input.checkpoint !== false
-                  ? await earlierSession(
-                      store,
-                      itemId,
-                      selected.id,
-                      profile.agent,
-                      selected.account?.bindingId,
-                    )
-                  : restorePlan?.eligible
-                    ? restorePlan.restoreSession.sessionId
-                    : undefined;
               const runtimeList =
                 input.runtimes && (!taskScope || taskScope.repository)
                   ? await input.runtimes().catch((error: unknown) => {
@@ -3044,8 +3061,8 @@ export function createRemoteAgentRunner(options: {
         try {
           const move: HandoverMove = {};
           const interruption = { retried: false, unidentified: [] as string[] };
-          const moving: FailoverAttempt = (next, excluded, limit, placed) =>
-            attempt(next, excluded, limit, placed, move, interruption);
+          const moving: FailoverAttempt = (next, excluded, limit, placed, recovery) =>
+            attempt(next, excluded, limit, placed, move, interruption, recovery);
           const callId = failoverCallId(input);
           const ledger: FailoverLedger | undefined = runId
             ? {

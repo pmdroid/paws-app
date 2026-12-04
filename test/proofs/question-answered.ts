@@ -70,7 +70,7 @@ export default {
         "test/question-lifecycle.test.ts",
         "--timeout=20000",
         "--test-name-pattern",
-        "^replayed questions attach to the open answer without asking or cancelling again$|^cancellation cleans link asks",
+        "^a (handed-over session continues|session whose question was answered still moves)|^replayed questions attach to the open answer without asking or cancelling again$|^cancellation cleans link asks",
       ],
       { stdout: "pipe", stderr: "pipe" },
     );
@@ -267,7 +267,7 @@ export default {
     );
     const [exit, stdout, stderr] = await replayed;
     proof.expect(
-      "runner question replay asks once and answers every journal sequence in order",
+      "runner question replay and WIP recovery preserve answered questions",
       exit === 0,
       { stdout, stderr },
     );
