@@ -188,9 +188,10 @@ type BridgeFinish = {
   draft?: PullRequestDraft;
   unavailable?: { head: string; count: number };
   refusals?: number;
+  refusedPending?: string;
 };
 
-const MAX_FINISH_REFUSALS = 5;
+const MAX_FINISH_REFUSALS = 3;
 
 type RunningCheck = { status: "running"; check: string; started_at: string };
 
@@ -482,7 +483,7 @@ async function handleConnection(
     };
     id = parsed.id ?? 0;
     options.signal.throwIfAborted();
-    if (parsed.tool !== "closeout_finish") delete finish.refusals;
+    if (parsed.tool === "run_closeout") delete finish.refusals;
     if (parsed.tool === "get_closeout" || parsed.tool === "run_closeout") {
       options.onHookStart?.();
       let answer: string;
@@ -821,13 +822,16 @@ export async function finishAnswer(
   closeout: CloseoutSession,
   { itemId, worktreePath }: { itemId: string; worktreePath?: string },
   signal: AbortSignal,
-  state: Pick<BridgeFinish, "unavailable" | "refusals">,
+  state: Pick<BridgeFinish, "unavailable" | "refusals" | "refusedPending">,
 ): Promise<string> {
   const report = await finishReport(closeout, itemId);
   const answer = report === undefined ? CLOSEOUT_FINISH_UNAVAILABLE : closeoutFinishLine(report);
   if (report !== undefined && answer !== CLOSEOUT_FINISH_UNAVAILABLE) {
     delete state.unavailable;
     const { pending } = JSON.parse(report) as { pending: string[] };
+    const pendingKey = pending.toSorted().join(",");
+    if (state.refusedPending !== pendingKey) delete state.refusals;
+    state.refusedPending = pendingKey;
     if (answer === CLOSEOUT_FINISH_ALLOW || pending.length === 0) {
       delete state.refusals;
     } else {

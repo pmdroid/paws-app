@@ -620,7 +620,7 @@ test("a run still loading its policy keeps the session unsettled", async () => {
   expect(await run).toBe("test passed.");
 });
 
-test("the sixth consecutive stop refusal hands pending checks to turn-end Closeout", async () => {
+test("the fourth stop refusal for the same pending checks hands them to turn-end Closeout, even with status calls between", async () => {
   const root = temp();
   const repo = join(root, "repo");
   initRepo(repo);
@@ -646,25 +646,27 @@ test("the sixth consecutive stop refusal hands pending checks to turn-end Closeo
   const call = async (tool: string, args = {}) =>
     JSON.parse(await callTool(socketPath, tool, args)).answer as string;
   const finish = async () => JSON.parse(await call("closeout_finish"));
-  const refuseFive = async (check: string) => {
-    for (let attempt = 0; attempt < 5; attempt++)
+  const refuseThree = async (check: string) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
       expect(await finish()).toMatchObject({
         decision: "block",
         reason: expect.stringContaining(check),
       });
+      await call("get_closeout");
+    }
   };
   try {
     spawnSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
     expect(await finish()).toEqual({});
     writeFileSync(join(repo, "src.txt"), "change\n");
-    await refuseFive("test");
+    await refuseThree("test");
     expect(await call("run_closeout", { id: "test" })).toBe("test passed.");
-    await refuseFive("other");
+    await refuseThree("other");
     bridge.resetFinishRefusals();
-    await refuseFive("other");
+    await refuseThree("other");
     expect(await finish()).toEqual({});
     expect(lines.filter((line) => line.includes("stop hook loop ended"))).toEqual([
-      "item ENG-1 stop hook loop ended after 5 refusals (pending checks: other)",
+      "item ENG-1 stop hook loop ended after 3 refusals (pending checks: other)",
     ]);
     const report = JSON.parse((await bridge.closeoutReport()) ?? "") as {
       pending: string[];
