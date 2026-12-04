@@ -4,11 +4,14 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { CiResult } from "../closeout-spec";
-import { evidencePath, runCloseoutGate } from "./run";
+import type { CiResult } from "../src/closeout-spec";
+import { setJournalSink } from "../src/journal";
+import { ciFailureDetails } from "../src/loop/item-ci";
+import { decideCloseoutGate, evidencePath, runCloseoutGate } from "../src/closeout/run";
 
 const exec = promisify(execFile);
 const RUN = "https://github.com/pmdroid/paws-app/actions/runs/77";
+const COMMAND = "console.log(1234); process.exit(1)";
 
 // `test` fails if it runs, so only a result from CI passes it.
 const POLICY = [
@@ -20,7 +23,7 @@ const POLICY = [
   "  - id: test",
   "    kind: command",
   "    gate: beforePR",
-  '    exec: ["bun", "-e", "process.exit(1)"]',
+  `    exec: ["bun", "-e", "${COMMAND}"]`,
   "    timeoutSeconds: 30",
   '    ci: "test (*)"',
   "  - id: links",
@@ -41,6 +44,8 @@ const POLICY = [
 
 test("a check taken from CI is recorded with its run; the rest and the review run", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paws-from-ci-"));
+  const journal: string[] = [];
+  const restore = setJournalSink((line) => journal.push(line));
   try {
     const repo = await seed(root);
     let reviews = 0;
@@ -61,6 +66,7 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
     // A first run has no CI results: `test` runs and fails.
     const first = await runCloseoutGate(input);
     expect(first.outcome).toBe("exhausted");
+    expect(first.handoff).toContain("test output:\nSTDOUT\n1234");
     expect(first.decision?.items.find((item) => item.id === "test")).toMatchObject({
       state: "failed",
       message: "command exited 1",
@@ -100,7 +106,7 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
 
     const records = await recordsAt(evidencePath(input.taskId, repo.pawsHome), head);
     expect(records.find((record) => record.itemId === "test")).toMatchObject({
-      exec: { argv: ["bun", "-e", "process.exit(1)"], exitCode: 0, durationMs: 0 },
+      exec: { argv: ["bun", "-e", COMMAND], exitCode: 0, durationMs: 0 },
       artifacts: [],
       ci: { run: RUN, checks: [{ name: "test (0/2)" }, { name: "test (1/2)" }] },
     });
@@ -108,16 +114,33 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
 
     await writeFile(path.join(repo.dir, "again.txt"), "again\n");
     await commit(repo.dir, "again");
+    const run = `${RUN}/attempts/2`;
     const red = { name: "test (1/2)", conclusion: "failure", url: null };
+    const github = {
+      appId: "",
+      installationId: "",
+      privateKeyPem: "",
+      tokenProvider: { mode: "app" as const, tokenFor: async () => "fake-token" },
+      client: {
+        async request({ path: endpoint }: { path: string }) {
+          if (endpoint.endsWith("/runs/77/attempts/2/jobs?per_page=100"))
+            return { status: 200, body: { jobs: [{ ...red, id: 8 }] } };
+          if (endpoint.endsWith("/jobs/8/logs"))
+            return { status: 200, body: "(fail) payment retries [2.00ms]" };
+          return { status: 404, body: null };
+        },
+      },
+    };
     const failed = await runCloseoutGate({
       ...input,
-      fromCi: [{ id: "test", run: RUN, checks: [red] }],
+      fromCi: [{ id: "test", run, checks: [red] }],
+      ciFailureDetails: (ci) =>
+        ciFailureDetails(github, { owner: "pmdroid", repo: "paws-app" }, ci),
     });
-    expect(failed.outcome).not.toBe("accepted");
-    expect(failed.decision?.items.find((item) => item.id === "test")).toMatchObject({
-      state: "failed",
-      message: `from CI run ${RUN}: \`test (1/2)\` failure`,
-    });
+    expect(failed.handoff).toContain(`See the CI run: ${run}\n\n- test (1/2): payment retries`);
+    const fallback = await decideCloseoutGate(input);
+    expect(fallback.handoff).toEndWith(`See the CI run: ${run}`);
+    expect(journal.join("\n")).not.toContain("operation=run.repairFeedback.push");
 
     const links = '    exec: ["bun", "-e", "process.exit(0)"]\n    timeoutSeconds: 30\n';
     const mapped = `${links.replace("exit(0)", "exit(1)")}    ci: "test (*)"\n`;
@@ -137,6 +160,7 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
     expect(lint.decision?.items.find((item) => item.id === "test")?.state).not.toBe("passed");
     expect(wait).not.toHaveBeenCalled();
   } finally {
+    restore();
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);

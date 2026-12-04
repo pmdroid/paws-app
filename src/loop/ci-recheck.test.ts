@@ -316,12 +316,12 @@ test("candidate CI passes or fails test, or leaves it to run locally when unusab
   const passed = await wait({ state: "pending" }, { state: "passed", run: 9 });
   expect(passed).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9` } });
   expect(passed.kind === "ci" && passed.ci.checks.length).toBe(CI_TEST_SHARDS.length);
-  expect(await wait({ state: "failed", run: 9, jobs: ["test (1/6)"] })).toEqual({
+  expect(await wait({ state: "failed", run: 9, attempt: 2, jobs: ["test (1/6)"] })).toEqual({
     kind: "ci",
     ci: {
       id: "test",
-      run: `${RUNS}/9`,
-      checks: [{ name: "test (1/6)", conclusion: "failure", url: `${RUNS}/9` }],
+      run: `${RUNS}/9/attempts/2`,
+      checks: [{ name: "test (1/6)", conclusion: "failure", url: `${RUNS}/9/attempts/2` }],
     },
   });
   const unusable = { state: "unusable" as const, reason: "CI run 9 was cancelled" };

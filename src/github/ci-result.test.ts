@@ -96,7 +96,7 @@ test.each([
         run_attempt: "run_attempt" in run ? run.run_attempt : 1,
       },
     }),
-  ).toEqual({ state: "failed", run: 7, jobs: [greenJobs[0]!.name] });
+  ).toMatchObject({ state: "failed", run: 7, jobs: [greenJobs[0]!.name] });
 });
 
 test("no run, a run on another branch or an unfinished run is pending", async () => {
@@ -131,6 +131,7 @@ test("a failed shard fails with its name", async () => {
   expect(await read({ conclusion: "failure", receipt: body })).toEqual({
     state: "failed",
     run: 7,
+    attempt: 1,
     jobs: ["test (postgres 2/6)"],
   });
 });

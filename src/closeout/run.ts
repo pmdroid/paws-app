@@ -27,6 +27,7 @@ import {
 import { isSha, readHead, readRef } from "./worktree";
 import {
   addReview,
+  createEvidenceStore,
   credentialSecrets,
   fixesLeft as readFixesLeft,
   preExistingFindings,
@@ -48,6 +49,8 @@ import {
   type EvidenceApproval,
   type PublishedEvidence,
   type CiSource,
+  type CiProvenance,
+  type EvidenceRecord,
   type TurnPass,
   type CarriedPass,
   type SinceRun,
@@ -97,6 +100,7 @@ export type Evaluation = {
 };
 
 export type GateInput = {
+  ciFailureDetails?: (ci: CiProvenance) => Promise<string[]>;
   rulecheck?: RulecheckEvaluation;
   signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
@@ -677,6 +681,8 @@ async function repairFeedback(
       evaluation.reviewFindings.filter((review) => select(review.itemId)),
     ),
   ];
+  const root = evidencePath(input.taskId, input.pawsHome);
+  let records: EvidenceRecord[] | undefined;
   for (const item of decision.items) {
     if (
       waived.has(item.id) ||
@@ -686,8 +692,29 @@ async function repairFeedback(
       item.attempt === undefined
     )
       continue;
+    if (item.kind === "command") {
+      records ??= (await createEvidenceStore({ root }).load()).records;
+      const stored = records.find(
+        (record) =>
+          record.recordType === "command" &&
+          record.itemId === item.id &&
+          record.policyDigest === decision.policy.digest &&
+          record.head === decision.head &&
+          record.base === decision.base &&
+          record.attempt === item.attempt,
+      );
+      if (stored?.recordType === "command" && stored.ci) {
+        if (stored.ci.run) parts.push(`See the CI run: ${scrub(stored.ci.run)}`);
+        const details = await input.ciFailureDetails?.(stored.ci).catch((error: unknown) => {
+          journalCaught(error, "run.repairFeedback.ciFailureDetails", input.taskId);
+          return [];
+        });
+        if (details?.length) parts.push(scrub(details.join("\n")));
+        continue;
+      }
+    }
     const file = path.join(
-      evidencePath(input.taskId, input.pawsHome),
+      root,
       "logs",
       decision.policy.digest?.replace(/^sha256:/, "") ?? "",
       decision.head,
