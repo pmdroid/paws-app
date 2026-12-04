@@ -16,7 +16,6 @@ import {
 import type { RunnerHelpers } from "../runner-helpers";
 import {
   RunnerHelperResultSchema,
-  type RunnerCodingAgent,
   type RunnerHelperResult,
   type RunnerProfile,
 } from "../runner-protocol";
@@ -26,7 +25,6 @@ type Holder = {
   agent: string;
   sessionId: string;
   runId: string;
-  bindingId: string | null;
   model: string | null;
   account?: { accountId: string; bindingId: string };
 };
@@ -47,7 +45,7 @@ export function conversationTurns(options: {
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
-  const unavailable = new Map<string, { holder: string; since: number }>();
+  const unavailable = new Map<string, { holder: string; since: number; expiry: Timer }>();
 
   function* readinessSteps(q: Q, itemId: string, holder: Holder, at: number) {
     const scope = yield* itemOwnerScopeSteps(q, itemId);
@@ -62,14 +60,8 @@ export function conversationTurns(options: {
       return "unavailable";
     if (!holder.account) return "ready";
     const { accountId, bindingId } = holder.account;
-    if (
-      yield* runnerAccountUnsupportedSteps(
-        q,
-        holder.runnerId,
-        bindingId,
-        holder.agent as RunnerCodingAgent,
-      )
-    )
+    const agent = holder.agent as RunnerProfile["agent"];
+    if (yield* runnerAccountUnsupportedSteps(q, holder.runnerId, bindingId, agent))
       return "unavailable";
     const readiness = yield* bindingReadinessSteps(q, {
       bindingId,
@@ -108,22 +100,20 @@ export function conversationTurns(options: {
       return store.run(function* (q) {
         const holder = yield* options.holder(q, itemId);
         const at = now();
-        if (!holder) {
+        const readiness = holder && (yield* readinessSteps(q, itemId, holder, at));
+        const waiting = unavailable.get(itemId);
+        clearTimeout(waiting?.expiry);
+        if (!holder || readiness !== "unavailable") {
           unavailable.delete(itemId);
-          return "closed";
-        }
-        const readiness = yield* readinessSteps(q, itemId, holder, at);
-        if (readiness !== "unavailable") {
-          unavailable.delete(itemId);
+          if (!holder) return "closed";
           return readiness === "busy"
             ? "full"
             : yield* runnerConversationLaneSteps(q, holder.runnerId, at);
         }
-        const { runnerId, runId, sessionId, bindingId } = holder;
-        const key = JSON.stringify([runnerId, runId, sessionId, bindingId]);
-        const waiting = unavailable.get(itemId);
+        const key = JSON.stringify(holder);
         const since = waiting?.holder === key ? waiting.since : at;
-        unavailable.set(itemId, { holder: key, since });
+        const expiry = setTimeout(() => unavailable.delete(itemId), 2 * SESSION_GRACE_MS).unref();
+        unavailable.set(itemId, { holder: key, since, expiry });
         return at - since < SESSION_GRACE_MS ? "full" : "closed";
       });
     },

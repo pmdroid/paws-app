@@ -4,7 +4,6 @@ import mainMoved from "./main-moved";
 
 let lane: "full" | "closed" = "full";
 const reply = "Also count the widgets per shelf.";
-
 export default {
   ...mainMoved,
   covers: ["src/loop/linear-comments.ts", "src/runner-backend/conversation.ts"],
@@ -18,26 +17,25 @@ export default {
     finishSteps: function* () {},
   }),
   async run(proof) {
+    lane = "full";
     await proof.delegate();
     await proof.waitFor(
       "the original turn reaches merge queue",
       async () => (await proof.itemState()) === "merge_queue",
     );
     const [item] = await listWorkItemsByStates(proof.store, ["merge_queue"]);
-    const sessionId = item!.sessionKey!;
     await proof.answerInLinear(reply);
-    proof.expect(
-      "the item stays in merge queue during grace",
-      (await proof.itemState()) === "merge_queue",
-    );
+    proof.expect("no restart during grace", (await proof.itemState()) === "merge_queue");
     lane = "closed";
     const delivered = await proof.waitFor(
       "the reply reaches a normal turn",
-      async () => (await listPendingLinearTurns(proof.store, sessionId)).length === 0,
+      async () => !(await listPendingLinearTurns(proof.store, item!.sessionKey!)).length,
     );
-    proof.expect(
-      "one work turn receives the reply",
-      delivered && proof.launches.filter((launch) => launch.prompt.includes(reply)).length === 1,
-    );
+    const occurrences =
+      proof.launches
+        .map(({ prompt }) => prompt)
+        .join("\n")
+        .split(reply).length - 1;
+    proof.expect("one work turn receives one copy of the reply", delivered && occurrences === 1);
   },
 } satisfies Proof;
