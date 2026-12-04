@@ -24,33 +24,68 @@ async function storeDatabase(db: Db): Promise<{ name: string; version: string }>
   return row!;
 }
 
-test("without PAWS_TEST_DATABASE_URL tempStore is in-memory PGlite", async () => {
-  const { db, close } = await tempStore({});
+async function seedItem(db: Db): Promise<void> {
+  await db.run((q) =>
+    q.exec(
+      q.orm.insert(q.t.workItem).values({
+        id: "pool-marker",
+        delegationId: "delegation-pool",
+        linearIssueId: "issue-pool",
+        linearIdentifier: "pool",
+        title: "pool",
+        state: "queued",
+        branchName: "paws/pool",
+        position: 0,
+        createdAt: 0,
+      }),
+    ),
+  );
+}
+
+const items = (db: Db) => db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+
+test("without PAWS_TEST_DATABASE_URL tempStore is in-memory PGlite, emptied on reuse", async () => {
+  const first = await tempStore({});
   try {
-    expect((await storeDatabase(db)).version).toContain("emscripten");
+    expect((await storeDatabase(first.db)).version).toContain("emscripten");
+    await seedItem(first.db);
   } finally {
-    await close();
+    await first.close();
+  }
+  const second = await tempStore({});
+  try {
+    expect(await items(second.db)).toEqual([]);
+  } finally {
+    await second.close();
   }
 });
 
 test.skipIf(!SERVER)(
-  "with PAWS_TEST_DATABASE_URL tempStore is a fresh, migrated database there, dropped on close",
+  "with PAWS_TEST_DATABASE_URL tempStore is a migrated database, emptied on reuse",
   async () => {
     const first = await tempStore({ PAWS_TEST_DATABASE_URL: SERVER });
     const second = await tempStore({ PAWS_TEST_DATABASE_URL: SERVER });
     const { name, version: serverVersion } = await storeDatabase(first.db);
+    const firstName = name;
     try {
       expect(serverVersion).not.toContain("emscripten");
       expect(name).toStartWith("paws_test_");
       expect((await storeDatabase(second.db)).name).not.toBe(name);
-      expect(await first.db.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toEqual([]);
+      expect(await items(first.db)).toEqual([]);
+      await seedItem(first.db);
     } finally {
       await first.close();
       await second.close();
     }
+    const later = await tempStore({ PAWS_TEST_DATABASE_URL: SERVER });
+    try {
+      expect(await items(later.db)).toEqual([]);
+    } finally {
+      await later.close();
+    }
     const admin = new SQL({ url: SERVER!, max: 1 });
     try {
-      expect(await admin`SELECT 1 FROM pg_database WHERE datname = ${name}`).toHaveLength(0);
+      expect(await admin`SELECT 1 FROM pg_database WHERE datname = ${firstName}`).toHaveLength(1);
     } finally {
       await admin.close();
     }
@@ -67,7 +102,7 @@ test("without PAWS_TEST_DATABASE_URL the test server is PGlite", async () => {
 });
 
 test.skipIf(!SERVER)(
-  "with PAWS_TEST_DATABASE_URL each test server is a fresh, migrated database there, dropped on close",
+  "with PAWS_TEST_DATABASE_URL each open test server is a separate, emptied database",
   async () => {
     const base = new URL(SERVER!);
     const first = await pgliteServer();
@@ -77,14 +112,21 @@ test.skipIf(!SERVER)(
       expect(new URL(first.url).host).toBe(base.host);
       expect(name).not.toBe(new URL(second.url).pathname.slice(1));
       expect(await version(first.url)).not.toContain("emscripten");
-      expect(await first.store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toEqual([]);
+      expect(await items(first.store)).toEqual([]);
+      await seedItem(first.store);
     } finally {
       await first.close();
       await second.close();
     }
+    const later = await pgliteServer();
+    try {
+      expect(await items(later.store)).toEqual([]);
+    } finally {
+      await later.close();
+    }
     const admin = new SQL({ url: SERVER!, max: 1 });
     try {
-      expect(await admin`SELECT 1 FROM pg_database WHERE datname = ${name}`).toHaveLength(0);
+      expect(await admin`SELECT 1 FROM pg_database WHERE datname = ${name}`).toHaveLength(1);
     } finally {
       await admin.close();
     }
