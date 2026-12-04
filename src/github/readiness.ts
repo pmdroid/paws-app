@@ -505,6 +505,17 @@ function startedLater(
 }
 
 const PULL_EVENTS = new Set(["pull_request", "pull_request_target"]);
+/**
+ * Events whose workflow runs GitHub counts toward a pull request's required checks. A check run
+ * from any other event (such as `workflow_dispatch`) does not appear in the pull request's checks.
+ */
+const CHECK_EVENTS = new Set([
+  ...PULL_EVENTS,
+  "push",
+  "pull_request_review",
+  "deployment",
+  "deployment_status",
+]);
 const PULL_RUN_WAIT_MS = 10 * 60_000;
 export const PULL_RUN_MISSING = "CI didn't report";
 
@@ -527,7 +538,7 @@ async function pullRequestChecks(
     if (on) triggered.add(path);
   }
   if (triggered.size === 0) return { checks: all, missing: [] };
-  const runs = await pullRequestRuns(input, token);
+  const runs = await workflowRuns(input, token);
   if (!runs) return null;
   const gatedNames = new Set(
     all
@@ -540,21 +551,28 @@ async function pullRequestChecks(
     if (!gatedNames.has(check.name)) return [check];
     const workflow = check.workflow;
     if (!workflow || !triggered.has(workflow.path)) return [];
-    const run = runs.get(workflow.path);
-    if (run?.status !== "completed") return [];
-    const result = run.conclusion?.toUpperCase() ?? "";
+    // A workflow that runs on pull requests must have a pull_request run for the head; a push
+    // run alone does not prove the pull request's own CI ran.
+    if (!runs.pull.has(workflow.path)) return [];
+    // Required checks evaluate the latest check suite for the workflow. A newer push run decides
+    // the check even when an older pull_request run passed, so a check from an older run is not
+    // the one branch protection sees.
+    const latest = runs.all.get(workflow.path);
+    if (latest?.status !== "completed") return [];
+    if (String(latest.id) !== workflowRun(workflow.url)) return [];
+    const result = latest.conclusion?.toUpperCase() ?? "";
     if (!GREEN.has(result))
       return [
         {
           ...check,
           result: FAILED.has(result) ? result : "FAILURE",
-          url: run.html_url,
+          url: latest.html_url,
           actionsJob: null,
         },
       ];
-    return String(run.id) === workflowRun(workflow.url) ? [check] : [];
+    return [check];
   });
-  return { checks, missing: [...triggered].filter((path) => !runs.has(path)) };
+  return { checks, missing: [...triggered].filter((path) => !runs.pull.has(path)) };
 }
 
 async function pullRequestTrigger(
@@ -607,42 +625,52 @@ function matchesBase(
   return included;
 }
 
-async function pullRequestRuns(input: ReadinessInput, token: string) {
+const workflowRunSchema = z.object({
+  id: z.number(),
+  path: z.string(),
+  event: z.string(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+  html_url: z.string(),
+  head_sha: z.string(),
+  pull_requests: z.array(z.object({ number: z.number() })).optional(),
+});
+
+type WorkflowRun = z.infer<typeof workflowRunSchema>;
+
+/**
+ * The head's workflow runs by workflow path: `all` is the latest run whose event counts toward a
+ * pull request's checks, `pull` the latest pull_request run. Required checks evaluate the latest
+ * check suite for each workflow, so `all` is the run branch protection reads.
+ */
+async function workflowRuns(
+  input: ReadinessInput,
+  token: string,
+): Promise<{ all: Map<string, WorkflowRun>; pull: Map<string, WorkflowRun> } | null> {
   const response = await input.client.request({
     method: "GET",
     path: repoApiPath(input.owner, input.repo, `/actions/runs?head_sha=${input.head}&per_page=100`),
     token,
   });
-  const parsed = z
-    .object({
-      workflow_runs: z.array(
-        z.object({
-          id: z.number(),
-          path: z.string(),
-          event: z.string(),
-          status: z.string(),
-          conclusion: z.string().nullable(),
-          html_url: z.string(),
-          head_sha: z.string(),
-          pull_requests: z.array(z.object({ number: z.number() })).optional(),
-        }),
-      ),
-    })
-    .safeParse(response.body);
+  const parsed = z.object({ workflow_runs: z.array(workflowRunSchema) }).safeParse(response.body);
   if (response.status !== 200 || !parsed.success) return null;
-  const runs = new Map<string, (typeof parsed.data.workflow_runs)[number]>();
+  const all = new Map<string, WorkflowRun>();
+  const pull = new Map<string, WorkflowRun>();
   for (const run of parsed.data.workflow_runs) {
-    if (
-      run.head_sha !== input.head ||
-      !PULL_EVENTS.has(run.event) ||
-      (run.pull_requests?.length &&
-        !run.pull_requests.some(({ number }) => number === input.prNumber))
-    )
-      continue;
+    if (run.head_sha !== input.head) continue;
     const path = run.path.split("@")[0]!;
-    if (run.id > (runs.get(path)?.id ?? 0)) runs.set(path, run);
+    if (CHECK_EVENTS.has(run.event) && run.id > (all.get(path)?.id ?? 0)) all.set(path, run);
+    if (
+      PULL_EVENTS.has(run.event) &&
+      !(
+        run.pull_requests?.length &&
+        !run.pull_requests.some(({ number }) => number === input.prNumber)
+      ) &&
+      run.id > (pull.get(path)?.id ?? 0)
+    )
+      pull.set(path, run);
   }
-  return runs;
+  return { all, pull };
 }
 
 function judgeChecks(

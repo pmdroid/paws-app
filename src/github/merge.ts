@@ -503,6 +503,25 @@ export async function squashPull(
     const reason = denialReason(merged.body);
     if (merged.status === 405 && /merge conflict/i.test(reason ?? ""))
       return conflict(`GitHub refused the merge: ${reason}`);
+    // A required check can fail after the readiness read and before GitHub's merge call. Re-read
+    // it so the lane takes the CI-failed path instead of asking a person to retry the merge.
+    if (merged.status === 405 && REQUIRED_CHECK_FAILING.test(reason ?? "")) {
+      const recheck = await waitForMergeReadiness({
+        ...input,
+        head: expectedHead,
+        token: async () => token,
+        releaseWhilePending: true,
+      });
+      if (recheck.outcome === "ci_failed" || recheck.outcome === "pending")
+        return {
+          merged: false,
+          outcome: "blocked",
+          branch,
+          head: expectedHead,
+          message: recheck.message,
+          readiness: recheck,
+        };
+    }
     if (merged.status !== 401 && merged.status !== 403 && pull?.behind === true) {
       const base = await behindMain(input, token, gitExec, url);
       if (base !== null)
@@ -536,6 +555,8 @@ export async function squashPull(
     summary,
   };
 }
+
+const REQUIRED_CHECK_FAILING = /required status check "[^"]*" is failing/i;
 
 const BASE_MODIFIED_RETRIES = 3;
 const BASE_MODIFIED_RETRY_MS = 30_000;
