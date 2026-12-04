@@ -23,3 +23,4 @@ export type { MetricPoint, MetricSeries, MetricStep, SlowDbCallSite } from "./st
 export { observeDbCalls } from "./db-calls";
 export { QUEUE_DEPTH_EVERY_MS, QUEUE_DEPTH_JOB, recordQueueDepths } from "./queues";
 export { STAGE_WINDOW_MAX_MS, readStageTimes } from "./stages";
+export { readCloseoutLatency } from "./closeout-latency";

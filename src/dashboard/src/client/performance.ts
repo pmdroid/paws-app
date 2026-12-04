@@ -34,6 +34,13 @@ type Repository = {
   checkFailures: number;
   slowestCheck: { checkId: string; medianMs: number } | null;
 };
+type CloseoutLatency = {
+  count: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  open: { ageMs: number }[];
+};
+
 type Data = {
   from: number;
   to: number;
@@ -41,6 +48,7 @@ type Data = {
   items: StageItem[];
   checks: Check[];
   repositories?: Repository[];
+  closeoutLatency?: CloseoutLatency;
 };
 type Level = "ok" | "warn" | "bad";
 
@@ -264,6 +272,26 @@ function section(id: string, title: string, body: string, note = false): string 
 const maybeMs = (ms: number | null | undefined) =>
   `<span class="mono">${ms == null ? "—" : formatMs(ms)}</span>`;
 
+function hasCloseoutEpisodes(latency: CloseoutLatency | undefined): latency is CloseoutLatency {
+  return latency !== undefined && (latency.count > 0 || latency.open.length > 0);
+}
+
+function closeoutLatencyTable(latency: CloseoutLatency): string {
+  const oldest = latency.open.reduce((age, episode) => Math.max(age, episode.ageMs), 0);
+  return `<h3>Turn end to Closeout acceptance</h3>${table(
+    ["Accepted", "p50", "p95", "Open", "Oldest open"],
+    [
+      [
+        String(latency.count),
+        latency.p50Ms === null ? "—" : formatMs(latency.p50Ms),
+        latency.p95Ms === null ? "—" : formatMs(latency.p95Ms),
+        String(latency.open.length),
+        latency.open.length === 0 ? "—" : formatMs(oldest),
+      ],
+    ],
+  )}`;
+}
+
 function repositoryTable(repositories: Repository[]): string {
   const rows = repositories.map((row) => [
     `<button class="btn sm min-h-11 mono" type="button" data-perf-pick="${esc(row.repository)}">${esc(row.repository)}</button>`,
@@ -375,7 +403,8 @@ export function renderPerformance(view: {
   if (
     data.series.every((entry) => entry.points.length === 0) &&
     data.items.length === 0 &&
-    data.checks.length === 0
+    data.checks.length === 0 &&
+    !hasCloseoutEpisodes(data.closeoutLatency)
   )
     return `${head}<p class="sub" role="status" data-perf-empty>No data in this range</p>${budgetOnly}`;
   const stepMs = PERFORMANCE_RANGES[view.range].step === "minute" ? 60_000 : 3_600_000;
@@ -433,6 +462,7 @@ export function renderPerformance(view: {
       `<span class="mono">${formatMs(ms)}</span>`,
     ]);
   const workBody = [
+    hasCloseoutEpisodes(data.closeoutLatency) ? closeoutLatencyTable(data.closeoutLatency) : "",
     when(
       merged.length > 0,
       "merged issues",
@@ -644,8 +674,8 @@ export function createPerformance() {
         get<{ from: number; to: number; series: Series[] }>(
           `/api/metrics?names=${NAMES.join(",")}&step=${step}&${window}`,
         ),
-        get<{ items: StageItem[]; checks: Check[]; repositories?: Repository[] }>(
-          `/api/metrics/stages?${window}${repository ? `&repository=${encodeURIComponent(repository)}` : ""}`,
+        get<Pick<Data, "items" | "checks" | "repositories" | "closeoutLatency">>(
+          `/api/metrics/stages?${window}&closeoutLatency=1${repository ? `&repository=${encodeURIComponent(repository)}` : ""}`,
         ),
       ]);
       if (started !== generation) return;
@@ -655,6 +685,7 @@ export function createPerformance() {
         series: metrics.series,
         items: stages.items,
         checks: stages.checks,
+        closeoutLatency: stages.closeoutLatency,
         repositories: stages.repositories ?? [],
       };
       for (const row of data.repositories ?? []) known.add(row.repository);
