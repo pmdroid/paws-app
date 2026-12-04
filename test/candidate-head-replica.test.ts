@@ -168,6 +168,7 @@ function instance(input: {
   const github = createFakeGitHub();
   const client = githubClient(input.bare, github, [], repository);
   const ciRuns = createFakeCiRuns(input.ciRuns);
+  const githubPaths: string[] = [];
   let rerunPosts = 0;
   let readsAfterPost = 0;
   const orchestrator = attachOrchestrator({
@@ -187,6 +188,7 @@ function instance(input: {
       privateKeyPem: privateKey as string,
       client: {
         async request(request) {
+          githubPaths.push(request.path);
           const head = /head_sha=(\w+)/.exec(request.path)?.[1];
           if (request.path.endsWith("/actions/runs/7/rerun-failed-jobs")) {
             rerunPosts++;
@@ -226,7 +228,17 @@ function instance(input: {
       if (claimed.length === 0) return;
     }
   };
-  return { pawsRoot, db, jobs, tracker, github, orchestrator, flush, rerunPosts: () => rerunPosts };
+  return {
+    pawsRoot,
+    db,
+    jobs,
+    tracker,
+    github,
+    orchestrator,
+    flush,
+    githubPaths,
+    rerunPosts: () => rerunPosts,
+  };
 }
 
 test.each(["missing", "stale"])(
@@ -371,6 +383,56 @@ test("verification keeps the runner checkpoint's main", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 120_000);
+
+test.each(["missing", "invalid"])(
+  "a runner-backed candidate runs test on the runner when the setting is %s",
+  async (setting) => {
+    const root = await mkdtemp(path.join(tmpdir(), "paws-runner-test-"));
+    const marker = path.join(root, "check-ran");
+    const bare = await originWithPolicy(root, marker, true, setting === "invalid" ? "local" : null);
+    const shared = await pgliteDb();
+    const checksRuns: string[] = [];
+    const journal: string[] = [];
+    const a = instance({
+      root,
+      name: "a",
+      bare,
+      shared,
+      checksRuns,
+      journal: (line) => journal.push(line),
+    });
+    try {
+      await a.orchestrator.onLinearEvent(created());
+      await seedRows(a.db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
+      const turn = a.jobs.tick();
+      await attachRunnerLease(a.db);
+      await turn;
+      await a.flush();
+
+      const item = (await listWorkItems(a.db))[0]!;
+      const { sha, branch } = (await getItemCandidate(a.db, item.id))!;
+      expect(checksRuns).toEqual([`a:${sha}`]);
+      expect(existsSync(marker)).toBe(true);
+      expect(await git("--git-dir", bare, "rev-parse", `refs/heads/${branch}`)).toBe(sha);
+      expect(await git("--git-dir", bare, "for-each-ref", "refs/heads/paws-ci/")).toBe("");
+      expect(
+        a.githubPaths.filter((route) => /paws-ci|actions\/workflows\/ci\.yml\/runs/.test(route)),
+      ).toEqual([]);
+      expect(journal.filter((line) => line.includes("test runs on the runner"))).toEqual([
+        "item ACME-7 test runs on the runner for acme/app",
+      ]);
+      expect(journal.some((line) => line.includes("is invalid: /closeout/test"))).toBe(
+        setting === "invalid",
+      );
+      expect(a.tracker.questions).toHaveLength(0);
+    } finally {
+      await a.orchestrator.shutdown();
+      await shared.$client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
 
 test.each(["imported", "refused", "cancelled", "spent"])(
   "a runner-backed candidate asks when CI is unreported (%s)",
@@ -593,7 +655,12 @@ test("a rolled-back candidate restores the recorded SHA over the cached descenda
   }
 });
 
-async function originWithPolicy(root: string, checkMark: string, ci = false): Promise<string> {
+async function originWithPolicy(
+  root: string,
+  checkMark: string,
+  ci = false,
+  testMode: string | null = ci ? "ci" : null,
+): Promise<string> {
   const bare = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
   await exec("git", ["init", "--bare", "-b", "main", bare]);
@@ -630,10 +697,15 @@ async function originWithPolicy(root: string, checkMark: string, ci = false): Pr
     ].join("\n"),
   );
   await writeFile(path.join(seed, "README.md"), "paws demo\n");
+  if (testMode !== null)
+    await writeFile(
+      path.join(seed, ".agents", "paws.yaml"),
+      `version: 1\ncloseout: { test: ${testMode} }\n`,
+    );
   if (ci)
     await writeFile(
       path.join(seed, "ci.test.ts"),
-      'import { test } from "bun:test"; test("passes", () => {});',
+      `import { test } from "bun:test"; test("passes", () => Bun.write(${JSON.stringify(checkMark)}, "ran"));`,
     );
   await exec("git", ["-C", seed, "add", "."]);
   await exec("git", ["-C", seed, "commit", "-m", "init"]);

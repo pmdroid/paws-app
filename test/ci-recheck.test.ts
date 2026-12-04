@@ -606,6 +606,7 @@ async function commitPolicy(
     await exec("git", ["clone", bare, tmp]);
     await gitIdentity(tmp);
     await writeFile(path.join(tmp, ".agents", "closeout.yaml"), policy);
+    await writeFile(path.join(tmp, ".agents", "paws.yaml"), "version: 1\ncloseout: { test: ci }\n");
     for (const [name, text] of Object.entries(files)) await writeFile(path.join(tmp, name), text);
     await exec("git", ["-C", tmp, "add", "."]);
     await exec("git", ["-C", tmp, "commit", "-m", "map test to CI"]);

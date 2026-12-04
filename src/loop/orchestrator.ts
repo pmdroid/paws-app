@@ -1203,6 +1203,7 @@ export class Orchestrator {
     }
   >();
   private readonly repositoryReads = new Set<string>();
+  private readonly notedRunnerTests = new Set<string>();
   private readonly admissionLabelReads = new Set<string>();
   private readonly activitySeqs = new Map<string, Map<string, number>>();
   private readonly posts: (() => Promise<void>)[] = [];
@@ -8623,7 +8624,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   }
 
-  private async ciRepository(item: WorkItemRecord, worktree?: string) {
+  private async candidateCiRepository(item: WorkItemRecord, worktree?: string) {
     const itemHead = (q: Q) => this.itemHeadSteps(q, item);
     const { repository, repo } = await this.store.run(function* (q) {
       return {
@@ -8631,8 +8632,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         repo: worktree ?? (yield* itemHead(q)).repo,
       };
     });
-    const github = repository && this.githubForRepository(repository);
-    if (!repository || !github) return null;
+    if (!repository) return null;
+    const file = await this.readRepositoryFile(item.id, repository);
+    const { closeoutTest } = resolveRepositorySettings(file, {});
+    if (closeoutTest.value === "runner") {
+      if (worktree !== undefined && !this.notedRunnerTests.has(item.id)) {
+        this.notedRunnerTests.add(item.id);
+        const prefix = `item ${item.linearIdentifier}`;
+        const log = this.options.journal ?? journal;
+        if (file.error) log(`${prefix} ${file.error}`);
+        log(`${prefix} test runs on the runner for ${repository.owner}/${repository.repo}`);
+      }
+      return null;
+    }
+    const github = this.githubForRepository(repository);
+    if (!github) return null;
     if (!this.storedCandidates() && !existsSync(repo)) return null;
     if ((await ciMappings(repo)).length === 0) return null;
     return { repository, github };
@@ -8647,7 +8661,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const deferred = Boolean(this.options.remoteExecution);
     let broad = false;
     try {
-      const ci = await this.ciRepository(item, worktree);
+      const ci = await this.candidateCiRepository(item, worktree);
       if (!ci) return false;
       const covers = (pattern: string) =>
         CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
@@ -8701,7 +8715,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     fromTurn: readonly TurnPass[],
     retryCi?: boolean,
   ): Promise<CiSource | null> {
-    const ci = await this.ciRepository(item, worktree);
+    const ci = await this.candidateCiRepository(item, worktree);
     if (!ci || fromTurn.some((pass) => pass.id === TEST_CHECK && pass.head === head)) return null;
     const { owner, repo } = ci.repository;
     const short = head.slice(0, 7);
@@ -8803,7 +8817,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async deleteCiBranch(itemId: string): Promise<void> {
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (!item || !["merged", "completed", "cancelled", "failed"].includes(item.state)) return;
-    const ci = await this.ciRepository(item).catch(() => null);
+    const ci = await this.candidateCiRepository(item).catch(() => null);
     if (!ci) return;
     await deleteRemoteBranch({
       client: ci.github.client,
@@ -10061,6 +10075,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const remembered = new Set([
       ...this.linearFiled.keys(),
       ...this.pullRequestReads,
+      ...this.notedRunnerTests,
       ...this.runStartHeads.keys(),
       ...this.authRetries.keys(),
       ...this.activitySeqs.keys(),
@@ -10074,6 +10089,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
       this.linearFiled.delete(itemId);
       this.pullRequestReads.delete(itemId);
+      this.notedRunnerTests.delete(itemId);
       this.runStartHeads.delete(itemId);
       this.authRetries.delete(itemId);
       this.activitySeqs.delete(itemId);

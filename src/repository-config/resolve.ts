@@ -65,6 +65,7 @@ export function resolveRepositorySettings(
   const reviewer = resolve(agents?.reviewer, saved?.reviewer, null);
   return {
     ruleMode: resolve<RuleMode>(config?.rules?.mode, stored.ruleMode, "shadow"),
+    closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, undefined, "runner"),
     agents: {
       allowedAgents: allowedAgents.value,
       allowedModels: allowedModels.value,

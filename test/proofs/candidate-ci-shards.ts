@@ -31,7 +31,13 @@ async function runner(options: RunAgentOptions): Promise<RunAgentResult> {
 }
 
 export default {
-  covers: ["src/github/ci-result.ts", "src/loop/orchestrator.ts", "src/runner-backend/index.ts"],
+  covers: [
+    "src/github/ci-result.ts",
+    "src/loop/orchestrator.ts",
+    "src/repository-config/**",
+    "src/runner-backend/index.ts",
+  ],
+  files: { ".agents/paws.yaml": "version: 1\ncloseout: { test: ci }\n" },
   summary: "Closeout takes the successful candidate test shards while packaging is still running.",
   policy: `specVersion: "0.1"
 items:
@@ -121,6 +127,9 @@ items:
       settled &&
         (await proof.itemState()) === "merged" &&
         proof.github.opened.length === 1 &&
+        proof.github.git.calls.some((args) =>
+          args.some((arg) => arg.includes("refs/heads/paws-ci/")),
+        ) &&
         runs[0]?.status === "in_progress" &&
         jobReads > 0 &&
         artifactReads === 0 &&

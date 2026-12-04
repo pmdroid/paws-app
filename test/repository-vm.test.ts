@@ -37,6 +37,18 @@ test("Rulecheck mode resolves from the file, the dashboard, then the default", (
 });
 
 describe("parseRepositoryConfig", () => {
+  test.each(["runner", "ci"] as const)("accepts closeout.test %s", (mode) => {
+    const config = parseRepositoryConfig(`version: 1\ncloseout: { test: ${mode} }\n`);
+    expect(config.error).toBeUndefined();
+    expect(resolveRepositorySettings(config, {}).closeoutTest.value).toBe(mode);
+  });
+
+  test("invalid closeout.test reports the schema error and falls back to the runner", () => {
+    const config = parseRepositoryConfig("version: 1\ncloseout: { test: local }\n");
+    expect(config.error).toContain("`.agents/paws.yaml` is invalid: /closeout/test");
+    expect(resolveRepositorySettings(config, {}).closeoutTest.value).toBe("runner");
+  });
+
   test("reads VM caps and pins including fractional values", () => {
     expect(
       parseRepositoryConfig(
