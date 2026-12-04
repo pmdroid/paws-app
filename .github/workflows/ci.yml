@@ -27,7 +27,14 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --shard=${{ matrix.shard }}/6 --timings=test-timings.json
+      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --timings=test-timings.json --update-timings
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: test-timings-default-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-timings.json
+          retention-days: 14
+          overwrite: true
 
   test-postgres:
     name: test (postgres ${{ matrix.shard }}/3)
@@ -64,7 +71,14 @@ jobs:
           sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' test/postgres-known-failures.txt > "$RUNNER_TEMP/known-failures"
           grep -rlE "$DATABASE_TESTS" test src/db --include='*.test.ts' | grep -vxFf "$RUNNER_TEMP/known-failures" | sed 's|^|./|' > "$RUNNER_TEMP/database-tests"
           wc -l < "$RUNNER_TEMP/database-tests"
-      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --shard=${{ matrix.shard }}/3 ./src/db/ $(cat "$RUNNER_TEMP/database-tests")
+      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --shard=${{ matrix.shard }}/3 --timings="$RUNNER_TEMP/test-timings.json" --update-timings ./src/db/ $(cat "$RUNNER_TEMP/database-tests")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: test-timings-postgres-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-timings.json
+          retention-days: 14
+          overwrite: true
 
   select-changed-tests:
     if: github.event_name == 'pull_request'
