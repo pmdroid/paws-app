@@ -47,6 +47,16 @@ test("a failed pull_request run takes the CI-failed path", async () => {
   expect(h.github.merged).toEqual([]);
 });
 
+test("a newer failed push run blocks the merge even when the pull_request run passed", async () => {
+  const h = await start(undefined, [
+    { path, status: "completed", conclusion: "success", event: "pull_request", id: 2 },
+    { path, status: "completed", conclusion: "failure", event: "push", id: 3 },
+  ]);
+  h.state.ci = () => [pull("SUCCESS"), fakeWorkflowCheck(name, "push", "FAILURE", 3)];
+  expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
+  expect(h.github.merged).toEqual([]);
+});
+
 test("no pull_request run after ten minutes asks instead of merging", async () => {
   const h = await start(undefined, []);
   h.state.ci = () => [push];

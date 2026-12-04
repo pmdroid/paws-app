@@ -226,13 +226,26 @@ export function fakeRequiredChecks(
 
 export type FakeWorkflows = {
   files?: Record<string, string>;
-  runs?: { path: string; status: string; conclusion: string | null }[];
+  runs?: {
+    path: string;
+    status: string;
+    conclusion: string | null;
+    event?: string;
+    id?: number;
+    html_url?: string;
+    pull_requests?: { number: number }[];
+  }[];
 };
 
-export function fakeWorkflowCheck(name: string, event: string, conclusion: string | null) {
+export function fakeWorkflowCheck(
+  name: string,
+  event: string,
+  conclusion: string | null,
+  runId = event === "push" ? 1 : 2,
+) {
   const workflowRun = {
     event,
-    url: `https://ci.example/actions/runs/${event === "push" ? 1 : 2}`,
+    url: `https://ci.example/actions/runs/${runId}`,
     file: { path: ".github/workflows/ci.yml" },
   };
   const startedAt = event === "push" ? "2026-12-03T03:27:00Z" : "2026-12-03T07:46:00Z";
@@ -252,11 +265,11 @@ export function fakeWorkflowReads(
       body: {
         workflow_runs:
           workflows.runs?.map((run) => ({
-            ...run,
             event: "pull_request",
             id: 2,
-            head_sha: head,
             html_url: "https://ci.example/pull_request",
+            ...run,
+            head_sha: head,
           })) ?? [],
       },
     };

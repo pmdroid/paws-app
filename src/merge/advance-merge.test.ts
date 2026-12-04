@@ -609,3 +609,17 @@ describe("advanceMerge on a conflicting pull request waiting for CI", () => {
     expect((await listRebaseReturns(h.db, "ENG-1", 0)).map((row) => row.base)).toHaveLength(2);
   });
 });
+
+test("a 405 for a failing required check goes back to the agent instead of asking", async () => {
+  const h = await start();
+  await h.addItem("ENG-1");
+  const check = (conclusion: string) => [{ name: "test", conclusion, detailsUrl: null }];
+  h.state.ci = () => check("SUCCESS");
+  h.state.mergeDenial = async () => {
+    h.state.ci = () => check("FAILURE");
+    return { status: 405, body: { message: 'Required status check "test" is failing.' } };
+  };
+  expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
+  expect(h.github.merged).toEqual([]);
+  expect(await findOpenQuestion(h.db, "ses-ENG-1")).toBeNull();
+});
