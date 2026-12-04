@@ -922,7 +922,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
   const result = await finish(input, loaded.policy, candidate, base, head, evidenceDir);
   for (const item of result.items) {
     const detail = rejections.get(item.id);
-    if (detail) item.message += ` ${detail}`;
+    if (detail && item.state !== "skipped") item.message += ` ${detail}`;
   }
   return result;
 }

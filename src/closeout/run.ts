@@ -351,7 +351,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   }
   for (const item of judged.items) {
     const detail = reuseRejections.get(item.id);
-    if (detail) item.message += ` ${detail}`;
+    if (detail && item.state !== "skipped") item.message += ` ${detail}`;
   }
   const judgedDecision = withoutEmptyChangeReviews(judged);
   await publishReviews(input, judgedDecision, reviewFindings, reviewAttempts, metrics);
