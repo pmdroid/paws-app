@@ -4,6 +4,7 @@ import { RUNNER_HANDOVER_FAILURES } from "./commands";
 import { RunnerProbeResultSchema } from "./probes";
 
 export const RUNNER_RESULT_BODY_LIMIT = 1_048_576;
+export const RUNNER_ERROR_MESSAGE_LIMIT = 16_384;
 const resultMetadataBudget = 131_072;
 const usageCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
@@ -27,7 +28,7 @@ export const RunnerResultSchema = z.strictObject({
   agentExited: z.boolean(),
   sessionId: z.string().max(512).optional(),
   account: RunnerAccountSchema.optional(),
-  errorMessage: z.string().max(16384).optional(),
+  errorMessage: z.string().max(RUNNER_ERROR_MESSAGE_LIMIT).optional(),
   failureReason: z.enum(["out_of_memory", "worker_stalled"]).optional(),
   identity: z
     .strictObject({
