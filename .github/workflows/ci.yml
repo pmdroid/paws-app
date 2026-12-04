@@ -37,13 +37,13 @@ jobs:
           overwrite: true
 
   test-postgres:
-    name: test (postgres ${{ matrix.shard }}/3)
+    name: test (postgres ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     services: &postgres-service
       postgres:
         image: postgres:17
@@ -71,7 +71,7 @@ jobs:
           sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' test/postgres-known-failures.txt > "$RUNNER_TEMP/known-failures"
           grep -rlE "$DATABASE_TESTS" test src/db --include='*.test.ts' | grep -vxFf "$RUNNER_TEMP/known-failures" | sed 's|^|./|' > "$RUNNER_TEMP/database-tests"
           wc -l < "$RUNNER_TEMP/database-tests"
-      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --shard=${{ matrix.shard }}/3 --timings="$RUNNER_TEMP/test-timings.json" --update-timings ./src/db/ $(cat "$RUNNER_TEMP/database-tests")
+      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --update-timings $(cat "$RUNNER_TEMP/database-tests")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -107,7 +107,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix: ${{ fromJSON(needs.select-changed-tests.outputs.matrix) }}
     services: *postgres-service
     steps:
@@ -123,29 +123,10 @@ jobs:
           STRESS_FILES: ${{ toJSON(matrix.files) }}
         run: bun scripts/stress-tests.ts --run
 
-  check:
-    name: lint, format, types, test, dashboard build
+  checks:
+    name: checks
     runs-on: ubuntu-latest
-    needs: [test, test-postgres, select-changed-tests, changed-tests]
-    if: always()
     steps:
-      - name: Require successful test results
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          TEST_RESULT: ${{ needs.test.result }}
-          POSTGRES_RESULT: ${{ needs.test-postgres.result }}
-          SELECTION_RESULT: ${{ needs.select-changed-tests.result }}
-          STRESS_RESULT: ${{ needs.changed-tests.result }}
-        run: |
-          test "$TEST_RESULT" = success
-          test "$POSTGRES_RESULT" = success
-          if [ "$EVENT_NAME" = push ]; then
-            test "$SELECTION_RESULT" = skipped
-            test "$STRESS_RESULT" = skipped
-          else
-            test "$SELECTION_RESULT" = success
-            test "$STRESS_RESULT" = success
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -161,6 +142,32 @@ jobs:
       - run: bun run knip
       - run: bun run knip:production
       - run: bun scripts/check-runner-versions.ts --since-latest-release
+
+  check:
+    name: lint, format, types, test, dashboard build
+    runs-on: ubuntu-latest
+    needs: [test, test-postgres, select-changed-tests, changed-tests, checks]
+    if: always()
+    steps:
+      - name: Require successful test results
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TEST_RESULT: ${{ needs.test.result }}
+          POSTGRES_RESULT: ${{ needs.test-postgres.result }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          SELECTION_RESULT: ${{ needs.select-changed-tests.result }}
+          STRESS_RESULT: ${{ needs.changed-tests.result }}
+        run: |
+          test "$TEST_RESULT" = success
+          test "$POSTGRES_RESULT" = success
+          test "$CHECKS_RESULT" = success
+          if [ "$EVENT_NAME" = push ]; then
+            test "$SELECTION_RESULT" = skipped
+            test "$STRESS_RESULT" = skipped
+          else
+            test "$SELECTION_RESULT" = success
+            test "$STRESS_RESULT" = success
+          fi
 
   runner-compatibility:
     runs-on: ubuntu-latest
@@ -263,6 +270,7 @@ jobs:
       - test-postgres
       - select-changed-tests
       - changed-tests
+      - checks
       - check
       - runner-compatibility
       - replay-test-selection
