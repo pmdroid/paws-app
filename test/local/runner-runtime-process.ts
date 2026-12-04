@@ -209,7 +209,7 @@ if (mode === "prepare") {
         baseSha: base,
       };
       await bindWorkItemRepository(db, item.id, repository);
-      const command: WorkCommand = {
+      const command: Extract<WorkCommand, { type: "run" | "review" }> = {
         type: type as "run" | "review",
         id: workspaceId(),
         runnerId: paired.runnerId,

@@ -19,7 +19,9 @@ import {
 } from "../runner-protocol";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import {
+  createCloseoutSession,
   createReviewCommandRunner,
+  type CloseoutSessionEvent,
   type EarlierFinding,
   reviewInstructions,
   runReviewCommand,
@@ -1067,7 +1069,7 @@ async function partialSnapshotClone(
 function refuseSignIn(
   options: Pick<RunnerWorkerOptions, "outputDirectory" | "resultsGid" | "resume">,
   executionId: string,
-  command: Exclude<RunnerJob["command"], { type: "retro" }>,
+  command: Exclude<RunnerJob["command"], { type: "retro" | "checks" }>,
   errorMessage?: string,
 ): RunnerWorkerResult {
   const agent = command.type === "login_check" ? command.agent : command.profile.agent;
@@ -1098,7 +1100,17 @@ export async function executeRunnerCommand(
   const command = job.command;
   if (command.type === "retro") throw new Error("Retro jobs run through executeRetroCommand");
   if (process.getuid?.() === 0) throw new Error("Runner agents must run as a non-root user");
-  const repository = command.type === "run" || command.type === "review";
+  const checks = command.type === "checks";
+  if (checks) {
+    const expiry = AbortSignal.timeout(
+      Math.max(0, Math.min(2_147_483_647, command.expiresAt - Date.now())),
+    );
+    options = {
+      ...options,
+      signal: options.signal ? AbortSignal.any([options.signal, expiry]) : expiry,
+    };
+  }
+  const repository = command.type === "run" || command.type === "review" || checks;
   const task = command.type === "task";
   const talk = command.type === "helper" ? command.conversation : undefined;
   const probeWrite = command.type === "helper" ? command.probe : undefined;
@@ -1132,15 +1144,17 @@ export async function executeRunnerCommand(
   )
     throw new Error("Invalid runner worker configuration");
   const binding = runnerCommandAccount(command);
-  if (!binding) return refuseSignIn(options, job.executionId, command);
-  const home = openRunnerAccountHome(options.home, binding.account, binding.agent, {
-    ...(options.owners ? { owners: options.owners } : {}),
-  });
+  if (!binding && !checks) return refuseSignIn(options, job.executionId, command);
+  const home = binding
+    ? openRunnerAccountHome(options.home, binding.account, binding.agent, {
+        ...(options.owners ? { owners: options.owners } : {}),
+      })
+    : options.workRoot;
   let credentialsReturned = false;
   let placedOpenCode: string | null = null;
   const returnCredentials = () => {
     const recipient = job.credentials?.certificate;
-    if (credentialsReturned || !recipient) return;
+    if (credentialsReturned || !recipient || !binding) return;
     credentialsReturned = true;
     try {
       if (placedOpenCode !== null) collectOpenCodeCredential(home, placedOpenCode);
@@ -1164,8 +1178,7 @@ export async function executeRunnerCommand(
       );
     }
   };
-  const homeEnv = accountHomeEnv(home, runnerAccountCache(options.home, home));
-  for (const provider of [".codex", ".claude", ".grok"]) {
+  for (const provider of checks ? [] : [".codex", ".claude", ".grok"]) {
     const folder = join(home, provider);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const info = lstatSync(folder);
@@ -1186,8 +1199,10 @@ export async function executeRunnerCommand(
   }
   // A run's Codex home links each entry of `.codex`; a missing `sessions` folder would leave
   // the rollout in that run's own folder, where the turn-end snapshot can't find it.
-  mkdirSync(join(home, ".codex", "sessions"), { recursive: true, mode: 0o700 });
-  options.signal?.throwIfAborted();
+  if (!checks) {
+    mkdirSync(join(home, ".codex", "sessions"), { recursive: true, mode: 0o700 });
+    options.signal?.throwIfAborted();
+  }
   for (const [name, kind] of [
     ...(options.resume ? [] : [["events.jsonl", "journal"] as const]),
     ["result.json", "result"] as const,
@@ -1206,7 +1221,7 @@ export async function executeRunnerCommand(
     }
   }
   const resumed = options.resume === true;
-  const resumedId = resumed ? resumedSession(options.outputDirectory) : undefined;
+  const resumedId = resumed && !checks ? resumedSession(options.outputDirectory) : undefined;
   if (!resumed) {
     const claim = outputFile(options.outputDirectory, ".worker-claim", options.resultsGid);
     try {
@@ -1215,7 +1230,7 @@ export async function executeRunnerCommand(
       closeSync(claim);
     }
   }
-  replaceOutputFile(options, "agent-state.txt", "starting");
+  if (!checks) replaceOutputFile(options, "agent-state.txt", "starting");
   const eventJournal = resumed ? appendJournal(options.outputDirectory) : createJournal(options);
   let journalSize = fstatSync(eventJournal).size;
   let activityOmitted = false;
@@ -1249,6 +1264,23 @@ export async function executeRunnerCommand(
     writeFileSync(eventJournal, line);
     fsyncSync(eventJournal);
     journalSize += length;
+  }
+  function recordCloseout(progress: CloseoutSessionEvent): void {
+    if (journalSize > 8_388_608) return;
+    const parsed = RunnerEventSchema.safeParse({ type: "closeout", progress });
+    if (parsed.success && parsed.data.type === "closeout") emit(parsed.data);
+  }
+  function finishResult(contents: string): void {
+    replaceOutputFile(options, "result.json", contents);
+    const directory = openSync(
+      options.outputDirectory,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    try {
+      fsyncSync(directory);
+    } finally {
+      closeSync(directory);
+    }
   }
   const workerFailure = (
     name: string,
@@ -1305,9 +1337,10 @@ export async function executeRunnerCommand(
   const previewStart = new AbortController();
   try {
     enterPhase("checkout");
+    options.signal?.throwIfAborted();
     if (!task) {
       shareRunnerWorkRoot(options.workRoot, options.owners);
-      if (options.owners && process.env.HOME)
+      if (!checks && options.owners && process.env.HOME)
         shareAgentConfigFolders(process.env.HOME, options.owners, { report: false });
     }
     // A run checks out at one path on every runner so cwd-keyed agent sessions keep their key.
@@ -1315,7 +1348,7 @@ export async function executeRunnerCommand(
       options.workRoot,
       command.type === "run" ? command.runId : (talk?.runId ?? job.executionId),
     );
-    if (command.type === "run" && !resumed) removeLeftoverCheckout(worktree);
+    if (checks || (command.type === "run" && !resumed)) removeLeftoverCheckout(worktree);
     if (!task) checkout = worktree;
     if (task) {
       const directory = openSync(
@@ -1360,7 +1393,7 @@ export async function executeRunnerCommand(
     };
     const invokeGit = (args: string[]) => git(args, { env, signal: options.signal });
     let restoredCheckpoint = false;
-    if (resumed) {
+    if (resumed && !checks) {
       if (!lstatSync(worktree).isDirectory()) throw new Error("Runner workspace is missing");
     } else if (repository) {
       for (const path of [options.repositoryBundle!, options.repositoryBlobs]) {
@@ -1533,7 +1566,12 @@ export async function executeRunnerCommand(
     }
     // Runtime declarations come from trusted main. Carry its configuration into an older
     // candidate on retry too, but preserve configuration edited by the agent or checkpoint.
-    if (command.type === "run" && command.repository.mainSha && !resumed) {
+    if (
+      repository &&
+      command.type !== "review" &&
+      command.repository.mainSha &&
+      (checks || !resumed)
+    ) {
       const main = command.repository.mainSha;
       const ancestor = (await invokeGit(["-C", worktree, "merge-base", "HEAD", main])).trim();
       const changed = (
@@ -1583,6 +1621,43 @@ export async function executeRunnerCommand(
       : await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
     if (installed.failure !== undefined) throw new RuntimeInstallFailure(installed.failure);
+    if (checks) {
+      enterPhase("closeout");
+      if (!options.answer) throw new Error("Runner Closeout policy transport is unavailable");
+      const signal = options.signal!;
+      const closeout = createCloseoutSession(worktree, {
+        policy: remoteCloseoutPolicy(emit, options.answer, signal),
+        signal,
+        builtinRulecheck: true,
+        rulesFirst: command.closeoutRulesFirst,
+        fromCi: command.fromCi,
+        carried: command.carried,
+        focus: command.closeoutFocus,
+        pullRequest: async () => command.pullRequestDraft,
+        basePath: withAgentBin("/usr/local/bin:/usr/bin:/bin"),
+        runtimeBinPaths: installed.binPaths,
+        onProgress: recordCloseout,
+      });
+      const closeoutReport = await closeout.runRemaining(command.rulecheckMode);
+      signal.throwIfAborted();
+      const result: RunnerWorkerResult = {
+        executionId: job.executionId,
+        commandId: command.id,
+        run: {
+          role: "implementer",
+          stopReason: "end_turn",
+          cancelled: false,
+          timedOut: false,
+          authRequired: false,
+          agentExited: true,
+          closeoutReport,
+        },
+      };
+      finishResult(JSON.stringify(result));
+      return result;
+    }
+    if (!binding) throw new Error("Runner agent account is missing");
+    const homeEnv = accountHomeEnv(home, runnerAccountCache(options.home, home));
     let reviewText = "";
     let agentLimits: AgentLimit[] = [];
     let tokens = 0;
@@ -1983,16 +2058,7 @@ export async function executeRunnerCommand(
               },
             }
           : undefined,
-      closeoutProgress:
-        command.type === "run"
-          ? {
-              record(progress) {
-                if (journalSize > 8_388_608) return;
-                const parsed = RunnerEventSchema.safeParse({ type: "closeout", progress });
-                if (parsed.success && parsed.data.type === "closeout") emit(parsed.data);
-              },
-            }
-          : undefined,
+      closeoutProgress: command.type === "run" ? { record: recordCloseout } : undefined,
       pullRequest:
         command.type === "run"
           ? {
@@ -2873,33 +2939,12 @@ export async function executeRunnerCommand(
     if (Buffer.byteLength(redacted) > 1_048_576)
       throw new Error("Runner result exceeds size limit");
     returnCredentials();
-    const stagingName = `.result-${randomUUID()}.tmp`;
-    const stagingPath = join(options.outputDirectory, stagingName);
-    try {
-      const final = outputFile(options.outputDirectory, stagingName, options.resultsGid);
-      try {
-        writeFileSync(final, redacted);
-        fsyncSync(final);
-      } finally {
-        closeSync(final);
-      }
-      renameSync(stagingPath, join(options.outputDirectory, "result.json"));
-    } finally {
-      rmSync(stagingPath, { force: true });
-    }
-    const directory = openSync(
-      options.outputDirectory,
-      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-    );
-    try {
-      fsyncSync(directory);
-    } finally {
-      closeSync(directory);
-    }
+    finishResult(redacted);
     return result;
   } catch (error) {
     const installFailure = error instanceof RuntimeInstallFailure;
     if (
+      !checks &&
       !installFailure &&
       ((!repository && !task) || failurePhase === "checkout" || failurePhase === "mise")
     )
@@ -2912,7 +2957,7 @@ export async function executeRunnerCommand(
         stopReason: "error",
         errorMessage: installFailure
           ? error.message
-          : workerFailure(failurePhase, error, undefined, agentKeys(home)),
+          : workerFailure(failurePhase, error, undefined, checks ? [] : agentKeys(home)),
         cancelled: false,
         timedOut: false,
         authRequired: false,
@@ -2920,31 +2965,7 @@ export async function executeRunnerCommand(
       },
     };
     returnCredentials();
-    const staging = `.failure-${randomUUID()}.tmp`;
-    try {
-      const fd = outputFile(options.outputDirectory, staging, options.resultsGid);
-      try {
-        writeFileSync(fd, JSON.stringify(result));
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
-      renameSync(
-        join(options.outputDirectory, staging),
-        join(options.outputDirectory, "result.json"),
-      );
-    } finally {
-      rmSync(join(options.outputDirectory, staging), { force: true });
-    }
-    const directory = openSync(
-      options.outputDirectory,
-      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-    );
-    try {
-      fsyncSync(directory);
-    } finally {
-      closeSync(directory);
-    }
+    finishResult(JSON.stringify(result));
     return result;
   } finally {
     returnCredentials();
@@ -2984,7 +3005,10 @@ async function installCommandRuntimes(
   emit: (event: RunnerWorkerEvent) => void,
 ): Promise<{ failure?: string; binPaths: string[] }> {
   const runtimes =
-    command.type === "run" || command.type === "review" || command.type === "task"
+    command.type === "run" ||
+    command.type === "review" ||
+    command.type === "task" ||
+    command.type === "checks"
       ? (command.runtimes ?? [])
       : [];
   if (!runtimes.length) return { binPaths: [] };
@@ -3130,7 +3154,7 @@ export async function runRunnerWorker(options: {
       signal: options.signal,
     });
   }
-  if (signInError)
+  if (signInError && job.command.type !== "checks")
     return refuseSignIn(
       { outputDirectory, resultsGid: options.results.resultsGid, resume: options.resume },
       job.executionId,
@@ -3140,11 +3164,13 @@ export async function runRunnerWorker(options: {
   return executeRunnerCommand({
     job,
     inputs: readRunnerJobInputs(spool, options.executionId),
-    ...(job.command.type === "run" || job.command.type === "review"
+    ...(job.command.type === "run" || job.command.type === "review" || job.command.type === "checks"
       ? {
           repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId),
           repositoryBlobs: runnerRepositoryBlobsPath(spool, options.executionId),
-          sessionBundle: runnerSessionBundlePath(spool, options.executionId),
+          ...(job.command.type !== "checks"
+            ? { sessionBundle: runnerSessionBundlePath(spool, options.executionId) }
+            : {}),
           ...(job.command.type === "run" && job.command.addRepositories
             ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
             : {}),

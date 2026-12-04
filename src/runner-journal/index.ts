@@ -30,7 +30,7 @@ import {
 import { ddl } from "./ddl";
 import { cleanup, delivery, execution, publication, resultDelivery, termination } from "./schema";
 
-export type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" }>;
+export type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }>;
 export type Execution = { id: string; command: WorkCommand; phase: string };
 const artifact = z.strictObject({
   type: z.literal("artifact"),
@@ -199,7 +199,12 @@ export function openExecutionJournal(root: string) {
   );
   function parseExecution(row: { id: string; payload: string; phase: string }) {
     const command = RunnerCommandSchema.parse(JSON.parse(row.payload));
-    if (command.type !== "run" && command.type !== "review" && command.type !== "task")
+    if (
+      command.type !== "run" &&
+      command.type !== "review" &&
+      command.type !== "task" &&
+      command.type !== "checks"
+    )
       throw new Error("Invalid persisted work command");
     return { id: row.id, command, phase: row.phase } satisfies Execution;
   }
@@ -529,7 +534,12 @@ export function openExecutionJournal(root: string) {
     },
     admit(command: WorkCommand, now: number): Execution | null {
       const parsed = RunnerCommandSchema.parse(command);
-      if (parsed.type !== "run" && parsed.type !== "review" && parsed.type !== "task")
+      if (
+        parsed.type !== "run" &&
+        parsed.type !== "review" &&
+        parsed.type !== "task" &&
+        parsed.type !== "checks"
+      )
         throw new Error("Work command is required");
       if (
         orm

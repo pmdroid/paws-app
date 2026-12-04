@@ -156,7 +156,6 @@ const SLEEPING_TESTS = new Set([
   "runner-retro-worker.test.ts",
   "runner-runtime-added-repositories.test.ts",
   "runner-runtime-artifact-drop.test.ts",
-  "runner-runtime-delivery.test.ts",
   "runner-runtime-failure.test.ts",
   "runner-runtime-grant.test.ts",
   "runner-runtime-inputs.test.ts",

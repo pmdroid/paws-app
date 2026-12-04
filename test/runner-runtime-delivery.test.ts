@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { readRunnerJob } from "../src/runner-execution";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
+import { waitFor } from "./wait-for";
 
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
-  "a held answer request for one execution leaves the other execution and cancellations moving",
+  "a queued checks command takes an available slot while another execution waits for an answer",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-runtime-delivery-"));
     const now = Date.now();
@@ -49,7 +50,47 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       fingerprint: "fixture",
       expiresAt: now + 3_600_000,
     };
-    let pending: RunnerCommand[] = [task("run-a"), task("run-b")];
+    const source = join(root, "source");
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(["git", ...args]);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    };
+    git("init", "-b", "main", source);
+    git(
+      "-C",
+      source,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "fixture",
+    );
+    const checks: RunnerCommand = {
+      id: "command-run-b",
+      type: "checks",
+      runnerId: "runner",
+      workspaceId: "workspace",
+      runId: "run-b",
+      itemId: "item-checks",
+      generation: 1,
+      issuedAt: now,
+      expiresAt: now + 600_000,
+      repository: {
+        owner: "fixture",
+        repo: "repository",
+        remoteUrl: "https://github.com/fixture/repository.git",
+        baseSha: git("-C", source, "rev-parse", "HEAD"),
+      },
+      closeoutRulesFirst: true,
+      rulecheckMode: "shadow",
+    };
+    let pending: RunnerCommand[] = [task("run-a"), checks];
+    let limit = 1;
+    const closeoutReport = '{"required":[],"pending":[],"blocked":null}';
     const executions = new Map<string, string>();
     const held = Promise.withResolvers<{ answers: [] }>();
     const answered: string[] = [];
@@ -61,15 +102,21 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       root,
       spool,
       results,
-      concurrency: 2,
+      concurrency: () => limit,
+      networkGit: async (input) => {
+        git("clone", "--mirror", source, input.dest!);
+      },
       repositoryRoot: join(root, "repositories"),
       home: root,
       broker: {
         async start(id) {
           const command = readRunnerJob(spool, id).command;
-          if (command.type !== "task") throw new Error("Unexpected command");
+          if (command.type !== "task" && command.type !== "checks")
+            throw new Error("Unexpected command");
           executions.set(command.runId, id);
-          writeFileSync(join(spool.root, id, "repository-blobs.pack"), "blobs");
+          if (command.type === "checks")
+            expect(existsSync(join(spool.root, id, "repository.bundle"))).toBe(true);
+          else writeFileSync(join(spool.root, id, "repository-blobs.pack"), "blobs");
           const directory = join(results.root, id);
           mkdirSync(directory);
           chmodSync(directory, 0o750);
@@ -87,6 +134,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
                   cancelled: false,
                   authRequired: false,
                   agentExited: true,
+                  ...(command.type === "checks" ? { closeoutReport } : {}),
                 },
               }),
             ],
@@ -138,8 +186,15 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           posted.push({ runId, result });
           return { duplicate: false };
         },
-        async repositoryCredential() {
-          throw new Error("Repository-free task");
+        async repositoryCredential(runId, _generation, access) {
+          expect(runId).toBe("run-b");
+          expect(access).toBe("read");
+          return {
+            token: "fixture",
+            expiresAt: now + 60_000,
+            remoteUrl: checks.repository.remoteUrl,
+            branch: null,
+          };
         },
         async renewCertificate() {
           return paired;
@@ -156,12 +211,15 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       },
     });
     try {
-      const tickUntil = async (done: () => boolean) => {
-        while (!done()) {
+      const tickUntil = (done: () => boolean) =>
+        waitFor(async () => {
           await runtime.tick();
-          await Bun.sleep(1);
-        }
-      };
+          return done();
+        });
+      await tickUntil(() => answered.includes("run-a"));
+      expect(acknowledged).toEqual(["command-run-a"]);
+      expect(executions.has("run-b")).toBe(false);
+      limit = 2;
       await tickUntil(() => posted.length > 0 && answered.includes("run-a"));
       expect(posted.map((entry) => entry.runId)).toEqual(["run-b"]);
       expect(answered.filter((runId) => runId === "run-a")).toEqual(["run-a"]);
@@ -190,6 +248,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       await runtime.tick();
       expect(posted.map((entry) => entry.runId)).toEqual(["run-b"]);
       expect(posted[0]!.result.executionId).toBe(executions.get("run-b")!);
+      expect(posted[0]!.result.closeoutReport).toBe(closeoutReport);
       expect(discarded).toEqual([executions.get("run-b")!, executions.get("run-a")!]);
     } finally {
       held.resolve({ answers: [] });

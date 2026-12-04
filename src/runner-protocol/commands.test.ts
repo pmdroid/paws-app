@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import {
   RunnerCommandSchema,
   RunnerRepositorySchema,
+  runnerCommandAccount,
   RUNNER_SLACK_REPLY_ACCEPTED_MS,
   RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES,
   RUNNER_SLACK_REPLY_MS,
@@ -61,9 +62,70 @@ function signed(command: RunnerCommand = run) {
   return signRunnerCommand({ keyId: "first", privateKey: first.privateKey, command });
 }
 
+const checks = {
+  ...common,
+  type: "checks",
+  runId: run.runId,
+  itemId: run.itemId,
+  generation: run.generation,
+  repository,
+  closeoutRulesFirst: true,
+  rulecheckMode: "enforce",
+  fromCi: ["later"],
+  carried: ["lint"],
+} satisfies RunnerCommand;
+
+test("checks are accountless and their repository must be allowed", () => {
+  expect(runnerCommandAccount(RunnerCommandSchema.parse(checks))).toBeNull();
+  expect(verifyRunnerCommand(signed(checks), context({ allowedRepositories: [] }))).toEqual({
+    ok: false,
+    reason: "repository_denied",
+    repository: "acme/project",
+  });
+  for (const field of [
+    "profile",
+    "account",
+    "prompt",
+    "inputFiles",
+    "hooks",
+    "skillsInputId",
+    "checkpoint",
+    "githubRead",
+    "ciRerun",
+    "livePreview",
+    "policy",
+    "checks",
+  ]) {
+    expect(RunnerCommandSchema.safeParse({ ...checks, [field]: true }).success).toBe(false);
+  }
+});
+
 test.each<RunnerCommand>([
   run,
+  checks,
   { ...run, type: "review" },
+  {
+    ...run,
+    type: "task",
+    purpose: "answer",
+    sessionId: "session",
+    sessionGeneration: 1,
+    taskModeGeneration: 1,
+  },
+  {
+    ...common,
+    type: "rebase",
+    itemId: "item-1",
+    repository: {
+      owner: repository.owner,
+      repo: repository.repo,
+      remoteUrl: repository.remoteUrl,
+    },
+    head: repository.baseSha,
+    main: "b".repeat(40),
+    branch: "paws/item",
+    bot: { appId: "1", id: 1, login: "paws[bot]" },
+  },
   {
     ...run,
     type: "review",

@@ -502,6 +502,7 @@ export function createDirectWorkerSupervisor(options: {
         if (
           command.type === "run" ||
           command.type === "review" ||
+          command.type === "checks" ||
           command.type === "retro" ||
           (command.type === "helper" && command.conversation)
         )
