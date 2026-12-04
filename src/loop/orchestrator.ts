@@ -523,7 +523,7 @@ import {
   wakeReviewerWaitsSteps,
   type PlacementRefusalCode,
 } from "../db";
-import { incrementCounter } from "../metrics";
+import { incrementCounter, recordDuration } from "../metrics";
 import {
   publishAccepted,
   pushBranch,
@@ -5992,10 +5992,13 @@ export class Orchestrator {
       repository && deps.signal
         ? await this.repositoryGit(item, repository, deps.signal, "write")
         : undefined;
+    let agentTurns = 0;
     const runner = deps.agentRunner;
     if (runner)
       deps.agentRunner = async (options) => {
         await assertCurrent();
+        if (!options.prepareOnly && !("checksCommand" in options && options.checksCommand))
+          agentTurns += 1;
         const result = await runner({
           ...options,
           checkoutExclusions,
@@ -6242,6 +6245,7 @@ export class Orchestrator {
       runnerChecks.clear();
       return await gate.run(evaluated);
     } finally {
+      recordDuration("closeout.agent_turns", {}, agentTurns);
       if (live) live.progress = null;
       await publishing?.settled();
       await this.pushCloseoutEvidence(item);
@@ -6438,6 +6442,7 @@ export class Orchestrator {
         } else if (isTransient(error)) throw error;
       }
     }
+    incrementCounter("closeout.checks_without_results", {});
     if (input.rulecheckScheduled) {
       const summary = `Rulecheck: Not evaluated (${reason}).`;
       writeSessionCloseout(
