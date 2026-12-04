@@ -22,7 +22,7 @@ import {
   mainNarrowAfterLines,
   mainTestChecks,
   mergeResultPolicyError,
-  run,
+  run as runChecks,
 } from "./facade";
 
 const temps: string[] = [];
@@ -355,7 +355,7 @@ test.each([
     if (line.startsWith("closeout reuse rejected ")) journal.push(line);
   });
   try {
-    const result = await run({
+    const result = await runChecks({
       ...input,
       fromTurn: reason ? [{ ...pass, ...change }] : [{ ...pass, command: "old-command" }, pass],
       onReuseRejected: (check, code) => rejected.push(`${check} ${code}`),
