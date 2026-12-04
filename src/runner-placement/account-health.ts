@@ -63,8 +63,7 @@ export type BindingUnavailableReason =
   | "auth-required"
   | "exhausted"
   | "provider-restricted"
-  | "unsupported-model"
-  | "subscription-mismatch";
+  | "unsupported-model";
 
 export type BindingReadiness =
   | { ready: true; low: boolean; revalidating: boolean }
@@ -196,5 +195,4 @@ export const BINDING_REASON_TEXT: Record<BindingUnavailableReason, string> = {
   exhausted: "agent account quota cooldown",
   "provider-restricted": "agent provider restricted",
   "unsupported-model": "model unavailable to the agent account",
-  "subscription-mismatch": "signed in to a different subscription",
 };

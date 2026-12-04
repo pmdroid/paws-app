@@ -1,8 +1,4 @@
 export const ALERT_KINDS = [
-  {
-    id: "account_subscription_mismatch",
-    label: "A runner is signed in to a different subscription",
-  },
   { id: "agent_quota_exhausted", label: "Agent usage limit reached" },
   { id: "agent_quota_stops", label: "Agent executions stopped at usage limits" },
   { id: "closeout_check_hold", label: "Closeout check failures are holding fix rounds" },

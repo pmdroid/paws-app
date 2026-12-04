@@ -534,7 +534,7 @@ describePglite((connect) => {
     }
   });
 
-  test("enabling extra usage resets non-mismatched binding quota while preserving mismatched bindings", async () => {
+  test("enabling extra usage resets binding-scoped quota", async () => {
     const handle = await connect();
     const { db } = handle;
     try {
@@ -545,7 +545,6 @@ describePglite((connect) => {
           .values({ id: "acme", linearOrganizationId: "org", name: "acme", createdAt: NOW }),
       );
       await seedRunner(db, "R1", { ownerUserId: "ada", status: "active", lastSeenAt: NOW });
-      await seedRunner(db, "R2", { ownerUserId: "ada", status: "active", lastSeenAt: NOW });
       const account = await db.transaction((q) =>
         createAgentAccountSteps(q, {
           workspaceId: "acme",
@@ -564,15 +563,6 @@ describePglite((connect) => {
           now: NOW,
         }),
       );
-      const mismatched = await db.transaction((q) =>
-        bindAgentAccountSteps(q, {
-          workspaceId: "acme",
-          userId: "ada",
-          accountId: account.id,
-          runnerId: "R2",
-          now: NOW,
-        }),
-      );
       await db.transaction(function* (q) {
         yield* q.exec(
           q.orm
@@ -584,35 +574,6 @@ describePglite((connect) => {
           bindingId: unknownScope.id,
           source: "result",
           sourceId: "cmd-1",
-          observedAt: NOW - 60_000,
-          now: NOW - 60_000,
-          state: "exhausted",
-          resetsAt: NOW + 3_600_000,
-        });
-        yield* q.exec(
-          q.orm.insert(q.t.agentAccountHealth).values({
-            kind: "subscription",
-            scope: "binding",
-            scopeId: mismatched.id,
-            model: "",
-            workspaceId: "acme",
-            agent: "claude",
-            state: "mismatched",
-            source: "login_check",
-            sourceId: "subscription",
-            bindingId: mismatched.id,
-            runnerId: "R2",
-            observedAt: NOW - 60_000,
-            resetsAt: null,
-            nextCheckAt: null,
-            failures: 1,
-            updatedAt: NOW - 60_000,
-          }),
-        );
-        yield* recordAccountObservationSteps(q, {
-          bindingId: mismatched.id,
-          source: "result",
-          sourceId: "cmd-2",
           observedAt: NOW - 60_000,
           now: NOW - 60_000,
           state: "exhausted",
@@ -642,7 +603,6 @@ describePglite((connect) => {
       );
       const byScope = new Map(quotaRows.map((row) => [row.scopeId, row.nextCheckAt]));
       expect(byScope.get(unknownScope.id)).toBe(NOW);
-      expect(byScope.get(mismatched.id)).toBeGreaterThan(NOW);
     } finally {
       await handle.close();
     }

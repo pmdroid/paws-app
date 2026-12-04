@@ -68,16 +68,6 @@ beforeEach(() => {
     }
     if (failure && method !== "GET") return Response.json({ error: failure }, { status });
     if (pathname === "/api/auth/session") return Response.json({ userId: "U1", role: "admin" });
-    if (pathname === "/api/alerts")
-      return Response.json([
-        {
-          id: "account_subscription_mismatch:A1:R1",
-          severity: "warning",
-          title: "Different subscription",
-          detail: "",
-          since: 0,
-        },
-      ]);
     if (pathname === "/api/runners")
       return runners
         ? Response.json({ runners })
@@ -234,12 +224,11 @@ test("the add form omits an agent with an account and disappears when all agents
   expect(renderAgentAccountSettings({ ...view, accounts })).not.toContain("data-account-add");
 });
 
-test("accounts hide runner sign-in reports and subscription mismatches", async () => {
+test("accounts hide runner sign-in reports", async () => {
   const root = await mount();
   expect(root.querySelector("[data-account-id]")).not.toBeNull();
   expect(root.querySelector('[data-account-id] [aria-label="Runners"]')).toBeNull();
   expect(root.textContent).not.toContain("Sign-in not reported");
-  expect(root.textContent).not.toContain("Different subscription");
 });
 
 test("credential refresh status appears in the manager panel and the read-only row", async () => {

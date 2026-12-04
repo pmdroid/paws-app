@@ -1,6 +1,5 @@
 import {
   activeRunnerFilesystemsSteps,
-  AGENT_ACCOUNT_NAMES,
   agentQuotaStopsSteps,
   issueVmSetupFactsSteps,
   listAgentAccountsSteps,
@@ -22,7 +21,6 @@ import {
   pinnedRunnerBacklogsSteps,
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
-  subscriptionMismatchFactsSteps,
   questionAlertFactsSteps,
   policyOutageAlertFactsSteps,
   runningAlertFactsSteps,
@@ -38,11 +36,10 @@ import {
   type StartupPause,
   type PinnedRunnerBacklog,
   type QuotaExhaustionFacts,
-  type SubscriptionMismatch,
   type Steps,
 } from "../db";
 import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
-import { filesystemAlmostFull, type RunnerCodingAgent } from "../runner-protocol";
+import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 import { closeoutLatencyAlerts } from "./closeout-latency";
 
@@ -369,17 +366,6 @@ type AgentRoles = {
   reviewer: { agent: string };
   reviewerFallback?: unknown;
 };
-
-function subscriptionMismatch(row: SubscriptionMismatch): Alert {
-  const agent = AGENT_ACCOUNT_NAMES[row.agent as RunnerCodingAgent] ?? row.agent;
-  return {
-    id: `account_subscription_mismatch:${row.accountId}:${row.runnerId}`,
-    severity: "warning",
-    title: `${agent} on ${row.runner} is signed in to a different subscription than ${row.others.join(", ") || "its other runners"}`,
-    detail: `Sign in on ${row.runner} with the same ${agent} login.`,
-    since: row.since,
-  };
-}
 
 export function agentQuotaExhausted(
   facts: QuotaExhaustionFacts,
@@ -887,12 +873,7 @@ export async function readAlerts(
       since: Math.min(since, prior?.since ?? since),
     });
   }
-  const quota = await db.run(function* (q) {
-    return {
-      ...(yield* quotaExhaustionFactsSteps(q)),
-      mismatches: yield* subscriptionMismatchFactsSteps(q, workspaceId),
-    };
-  });
+  const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const stuckBefore = now - 120 * MINUTE_MS;
   const stuck = await db.run((q) => stuckOverlapHoldersSteps(q, stuckBefore));
@@ -961,7 +942,6 @@ export async function readAlerts(
     ...intakeBacklog(backlog, now),
     ...sessionAlerts.values(),
     ...agentQuotaExhausted(quota, now, agents),
-    ...quota.mismatches.map(subscriptionMismatch),
     ...mergeStalled(merges, now),
     ...runnerPinnedBacklog(pinned, now),
     ...stuck
