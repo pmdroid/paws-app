@@ -6032,12 +6032,8 @@ export class Orchestrator {
           ...(heldCheck === undefined || reverifyJobId === undefined
             ? {}
             : { probeJobId: reverifyJobId }),
-          // CI's results are for the head it ran on; a fixed head runs every check.
-          fromCi:
-            commit === head
-              ? fromCi.filter((entry) => !later || !("later" in entry)).map((entry) => entry.id)
-              : [],
-          carried: commit === head ? carried.map((entry) => entry.id) : [],
+          fromCi: [],
+          carried: [],
           ...(commit === head && since ? { since } : {}),
         });
         runnerChecks.set(key, checks);
