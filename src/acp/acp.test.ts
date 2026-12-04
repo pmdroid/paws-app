@@ -2834,3 +2834,102 @@ test("a timed-out turn reports the time limit it reached", async () => {
   expect(result.timeLimitMs).toBe(300);
   expect(result.durationMs).toBeGreaterThanOrEqual(300);
 }, 20_000);
+
+test("failed Closeout checks turns do not run pending checks at turn end", async () => {
+  const layout = await layoutRepo();
+  const marker = join(layout.root, "ran-on-error");
+  await mkdir(join(layout.worktree, ".agents"), { recursive: true });
+  await writeFile(
+    join(layout.worktree, ".agents", "closeout.yaml"),
+    [
+      'specVersion: "0.1"',
+      "items:",
+      `  - { id: check, kind: command, gate: beforePR, exec: ["touch", "${marker}"], timeoutSeconds: 10 }`,
+      "",
+    ].join("\n"),
+  );
+  await git(["add", ".agents/closeout.yaml"], { cwd: layout.worktree });
+  await git(["commit", "-m", "Add closeout policy"], { cwd: layout.worktree });
+  await git(["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: layout.worktree });
+  const files = await writeScript(layout.root, {
+    steps: [
+      {
+        type: "turn_error",
+        message: "Internal error",
+        data: {
+          message: "You've hit your usage limit.",
+          codexErrorInfo: "usageLimitExceeded",
+        },
+      },
+    ],
+  });
+  const states: string[] = [];
+  const result = await runAgent({
+    role: "implementer",
+    itemId: "ENG-1",
+    runId: "checks-quota",
+    prompt: "Run checks.",
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
+    home: layout.home,
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    env: agentEnv(),
+    checkpoint: false,
+    closeoutChecks: "policy",
+    updatePlan: { update: async () => undefined },
+    onAgentProcessState: (state) => states.push(state),
+  });
+  expect(result.stopReason).toBe("error");
+  expect(result.closeoutReport).toBeUndefined();
+  expect(await Bun.file(marker).exists()).toBe(false);
+  expect(states).not.toContain("closeout");
+}, 20_000);
+
+test("turn-end Closeout marks agent state as closeout and evaluates unprobed rules", async () => {
+  const layout = await layoutRepo();
+  await mkdir(join(layout.worktree, ".agents", "probes"), { recursive: true });
+  await writeFile(join(layout.worktree, ".agents", "probes", "ok.ts"), "process.exit(0);\n");
+  await writeFile(
+    join(layout.worktree, ".agents", "closeout.yaml"),
+    [
+      'specVersion: "0.1"',
+      "items:",
+      '  - { id: check, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }',
+      "rules:",
+      "  - { id: ok-rule, summary: Rule passes, probe: .agents/probes/ok.ts, failOn: P1 }",
+      "",
+    ].join("\n"),
+  );
+  await git(["add", ".agents"], { cwd: layout.worktree });
+  await git(["commit", "-m", "Add closeout policy and rule"], { cwd: layout.worktree });
+  await git(["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: layout.worktree });
+  await writeFile(join(layout.worktree, "change.txt"), "hi\n");
+  await git(["add", "change.txt"], { cwd: layout.worktree });
+  await git(["commit", "-m", "Change"], { cwd: layout.worktree });
+  const files = await writeScript(layout.root, {
+    steps: [{ type: "run_closeout", id: "check" }, { type: "end" }],
+  });
+  const states: string[] = [];
+  const result = await runAgent({
+    role: "implementer",
+    itemId: "ENG-1",
+    runId: "run-turn-end-probes",
+    prompt: "Run check and finish.",
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
+    home: layout.home,
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    env: agentEnv(),
+    checkpoint: false,
+    updatePlan: { update: async () => undefined },
+    onAgentProcessState: (state) => states.push(state),
+  });
+  expect(result.stopReason).toBe("end_turn");
+  expect(states).toEqual(["running", "exited", "closeout", "exited"]);
+  const report = JSON.parse(result.closeoutReport ?? "{}") as {
+    rules?: Array<{ id: string; result?: { exitCode: number } }>;
+  };
+  expect(report.rules).toMatchObject([{ id: "ok-rule", result: { exitCode: 0 } }]);
+}, 20_000);
