@@ -71,6 +71,8 @@ export async function recoverStalledCloseout(
       checks?.running ||
       (facts.ciWaitSince !== null && input.now - facts.ciWaitSince < ciWaitGraceMs) ||
       facts.liveRunner !== null ||
+      facts.slotWait !== null ||
+      facts.heldSince !== null ||
       facts.usagePause
     )
       continue;

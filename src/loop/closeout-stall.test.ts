@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -253,6 +254,70 @@ test("a usage pause is not a stall, and one failed cancel leaves the other items
     });
     const retried = (await listJobs(db)).map((job) => (job.payload as { itemId: string }).itemId);
     expect(retried).toEqual(["quiet"]);
+  } finally {
+    await close();
+  }
+});
+
+test("items waiting on a runner slot or item hold are not aborted as stalled Closeout", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const clock = new FakeClock(Date.now() + 1_000);
+    for (const id of ["capacity", "runner-wait", "held", "quiet"])
+      await verifyingItem(id, db, clock.now());
+    await enqueueJob(db, {
+      queue: JOB_KIND.reverify,
+      payload: {
+        itemId: "capacity",
+        capacityWait: { since: clock.now(), attempt: 1, runnerIds: ["runner-1"] },
+      },
+      now: clock.now(),
+      runAt: clock.now() + 60 * 60_000,
+    });
+    const waitJob = await enqueueJob(db, {
+      queue: JOB_KIND.reverify,
+      payload: { itemId: "runner-wait" },
+      now: clock.now(),
+    });
+    const claimed = await claimNextJob(db, {
+      now: clock.now(),
+      leaseMs: 60 * 60_000,
+    });
+    expect(claimed?.id).toBe(waitJob);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.job)
+        .set({
+          payload: {
+            itemId: "runner-wait",
+            awakeWait: {
+              kind: "runner",
+              worker: claimed!.lockedBy,
+              attempt: claimed!.attempts,
+              since: clock.now(),
+            },
+          },
+        })
+        .where(eq(q.t.job.id, waitJob)),
+    );
+    await seed(db, (q) =>
+      q.orm.insert(q.t.itemWait).values({
+        itemId: "held",
+        kind: "item",
+        version: 1,
+        since: clock.now(),
+      }),
+    );
+    clock.advance(31 * 60_000);
+    const cancelled: string[] = [];
+    await recoverStalledCloseout(db, {
+      now: clock.now(),
+      cancel: async (id) => {
+        cancelled.push(id);
+      },
+      journal: () => {},
+    });
+    expect(cancelled).toEqual(["quiet"]);
   } finally {
     await close();
   }
