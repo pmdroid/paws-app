@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, inArray, isNotNull, lt, notInArray } from "drizzle-orm";
+import { BLOCKING_QUESTION_EVENT } from "../core";
 import { type Q } from "./db";
 
 export type MergeWaitMarkKind = "review_started" | "review_ended" | "enqueued";
@@ -138,7 +139,7 @@ export function* closeoutLatencyEventsSteps(
             "turn_ended",
             "closeout_accepted",
             "restart",
-            "blocking_question",
+            BLOCKING_QUESTION_EVENT,
             "cancel",
             "run_failed",
           ]),

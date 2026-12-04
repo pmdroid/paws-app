@@ -20,6 +20,7 @@ export {
 } from "./remaining";
 export type { RepositoryBinding } from "./repository";
 export {
+  BLOCKING_QUESTION_EVENT,
   DELEGATION_STATES,
   IN_FLIGHT_ITEM_STATES,
   TERMINAL_WORK_ITEM_STATES,

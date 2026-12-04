@@ -32,10 +32,12 @@ export const IN_FLIGHT_ITEM_STATES = [
   "merge_queue",
 ] as const satisfies readonly WorkItemState[];
 
+export const BLOCKING_QUESTION_EVENT = "blocking_question";
+
 /** Events the work-item machine accepts. `cancel` is legal from every non-terminal state. */
 export const WORK_ITEM_EVENTS = [
   "dispatched",
-  "blocking_question",
+  BLOCKING_QUESTION_EVENT,
   "answer_received",
   "pause",
   "resume",
