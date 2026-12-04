@@ -419,18 +419,39 @@ function migratedServerTemplate(base: string): Promise<string> {
   return serverTemplate;
 }
 
-type PooledPostgres = { name: string; url: string; pg: PostgresDb; store: Db };
+type PooledPostgres = { name: string; url: string; pg: PostgresDb; store: Db; max?: number };
 
 function openPool(base: string, name: string, max?: number): PooledPostgres {
   const url = new URL(databaseUrl(base, name));
   if (max !== undefined) url.searchParams.set("max", String(max));
   url.searchParams.set("application_name", APPLICATION_NAME);
   const pg = openPostgres(url.toString());
-  return { name, url: url.toString(), pg, store: postgresDb(pg) };
+  return { name, url: url.toString(), pg, store: postgresDb(pg), max };
 }
 
 const idlePostgres: PooledPostgres[] = [];
 let nextSlot = 0;
+
+/** Reset a pooled database, rebuilding it from the template when a test left its schema altered. */
+async function resetPooled(
+  base: string,
+  pooled: PooledPostgres,
+  max?: number,
+): Promise<PooledPostgres> {
+  const intact = await resetConnection(
+    (text) => pooled.pg.$client.unsafe(text),
+    async (text) => (await pooled.pg.$client.unsafe(text)) as Record<string, unknown>[],
+  );
+  if (intact) return pooled;
+  const name = pooled.name;
+  await pooled.pg.$client.close().catch(() => {});
+  const source = await migratedServerTemplate(base);
+  await onServer(base, async (admin) => {
+    await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${source}"`);
+  });
+  return openPool(base, name, max);
+}
 
 /**
  * A migrated database on the test server. Each worker clones one per concurrent store the
@@ -438,30 +459,23 @@ let nextSlot = 0;
  */
 export async function serverPostgres(base: string, max?: number): Promise<TestPostgres> {
   closingStores = false;
-  let entry = idlePostgres.pop();
+  const idle = idlePostgres.findLastIndex((candidate) => candidate.max === max);
+  let entry = idle === -1 ? undefined : idlePostgres.splice(idle, 1)[0];
   if (entry !== undefined) {
-    const intact = await resetConnection(
-      (text) => entry!.pg.$client.unsafe(text),
-      async (text) => (await entry!.pg.$client.unsafe(text)) as Record<string, unknown>[],
-    );
-    if (!intact) {
-      const name = entry.name;
-      await entry.pg.$client.close().catch(() => {});
-      const source = await migratedServerTemplate(base);
-      await onServer(base, async (admin) => {
-        await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-        await admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${source}"`);
-      });
-      entry = openPool(base, name, max);
-    }
+    entry = await resetPooled(base, entry, max);
   } else {
     const source = await migratedServerTemplate(base);
     const name = `paws_test_${SERVER_FINGERPRINT}_${process.pid}_${++nextSlot}`;
+    let created = false;
     await onServer(base, async (admin) => {
-      if (!(await exists(admin, name)))
+      if (!(await exists(admin, name))) {
         await admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${source}"`);
+        created = true;
+      }
     });
     entry = openPool(base, name, max);
+    // A previous file in this process may have used the same slot and left it dirty.
+    if (!created) entry = await resetPooled(base, entry, max);
   }
   const pooled = entry;
   let released = false;
