@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { candidateCiResult, CI_TEST_SHARDS, type CandidateCiResult } from "./ci-result";
 import { createFakeCiRuns, type FakeCiRun } from "./fake";
 
@@ -33,11 +35,26 @@ function read(...runs: Partial<FakeCiRun>[]): Promise<CandidateCiResult> {
   });
 }
 
+test("CI_TEST_SHARDS matches the test and test-postgres matrices in .github/workflows/ci.yml", () => {
+  const workflow = Bun.YAML.parse(
+    readFileSync(join(import.meta.dir, "../../.github/workflows/ci.yml"), "utf8"),
+  ) as {
+    jobs: Record<string, { name: string; strategy?: { matrix?: { shard?: number[] } } }>;
+  };
+  const expand = (jobId: string) => {
+    const job = workflow.jobs[jobId]!;
+    return (job.strategy?.matrix?.shard ?? []).map((shard) =>
+      job.name.replace("${{ matrix.shard }}", String(shard)),
+    );
+  };
+  expect(CI_TEST_SHARDS).toEqual([...expand("test"), ...expand("test-postgres")]);
+});
+
 test("a full green artifact for the SHA passes", async () => {
   expect(await read({ receipt: receipt() })).toEqual({ state: "passed", run: 7 });
 });
 
-test("all nine tests pass while packaging is still running", async () => {
+test("all twelve tests pass while packaging is still running", async () => {
   const jobs = [...greenJobs, { name: "rpm", status: "in_progress", conclusion: null }];
   expect(await read({ status: "in_progress", run_attempt: 2, jobs })).toEqual({
     state: "passed",
@@ -89,18 +106,18 @@ test("no run, a run on another branch or an unfinished run is pending", async ()
 });
 
 test("a failed shard fails with its name", async () => {
-  const body = receipt({ "test (postgres 2/3)": "failure", check: "failure" });
+  const body = receipt({ "test (postgres 2/6)": "failure", check: "failure" });
   expect(await read({ conclusion: "failure", receipt: body })).toEqual({
     state: "failed",
     run: 7,
-    jobs: ["test (postgres 2/3)"],
+    jobs: ["test (postgres 2/6)"],
   });
 });
 
 test("another SHA, a missing or skipped shard, a missing artifact or a cancelled run is unusable", async () => {
-  expect(await read({ receipt: receipt({}, "test (postgres 3/3)") })).toEqual({
+  expect(await read({ receipt: receipt({}, "test (postgres 6/6)") })).toEqual({
     state: "unusable",
-    reason: "CI did not pass test (postgres 3/3)",
+    reason: "CI did not pass test (postgres 6/6)",
   });
   for (const run of [
     { receipt: { ...receipt(), sha: "b".repeat(40) } },
