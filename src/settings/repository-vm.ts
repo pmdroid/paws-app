@@ -84,10 +84,12 @@ async function listing(options: RepositoryVmSettingsOptions) {
   const repositories = await Promise.all(
     names.map(async (repository) => {
       const row = rows.get(repository.toLowerCase());
-      const file = await options.readVm(repository).catch((error: unknown) => {
-        journalCaught(error, "repository-vm.readVm", null);
-        return { packages: [], error: "`.agents/paws.yaml` could not be read" };
-      });
+      const file = await options
+        .readVm(repository)
+        .catch((error: unknown): RepositoryVm & { error?: string } => {
+          journalCaught(error, "repository-vm.readVm", null);
+          return { packages: [], error: "`.agents/paws.yaml` could not be read" };
+        });
       const { values, source } = resolveRepositoryVmSettings(file, row);
       const { max: _max, pinned: _pinned, ...request } = file;
       return {
