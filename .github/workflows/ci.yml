@@ -27,6 +27,8 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      - name: Warm the PGlite test template
+        run: bun scripts/warm-pglite.ts
       - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --timings=test-timings.json --update-timings
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
@@ -116,6 +118,9 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      - name: Warm the PGlite test template
+        if: matrix.dialect == 'default'
+        run: bun scripts/warm-pglite.ts
       - name: Run each selected test file three times
         env:
           STRESS_DIALECT: ${{ matrix.dialect }}
