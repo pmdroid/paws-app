@@ -542,6 +542,7 @@ import {
   readReviewThreads,
   readPullCi,
   candidateCiResult,
+  type CiRerunTarget,
   CI_TEST_SHARDS,
   commentOnPullRequest,
   editPullRequestComment,
@@ -5403,6 +5404,7 @@ export class Orchestrator {
       ci?: CiChecks;
       ciCandidate?: boolean;
       pushCi?: boolean;
+      retryCi?: boolean;
       heldCheck?: string;
     } = {},
   ): Promise<void> {
@@ -5444,6 +5446,7 @@ export class Orchestrator {
       ci?: CiChecks;
       ciCandidate?: boolean;
       pushCi?: boolean;
+      retryCi?: boolean;
       heldCheck?: string;
     },
     assertCurrent: () => Promise<void>,
@@ -5481,7 +5484,7 @@ export class Orchestrator {
     const reusableTurn = options.fromTurn?.filter((pass) => pass.rejected === undefined) ?? [];
     const test =
       ci === null && ciCandidate
-        ? await this.candidateTest(item, worktree, head, reusableTurn)
+        ? await this.candidateTest(item, worktree, head, reusableTurn, options.retryCi)
         : null;
     const fromCiFix = options.ci
       ? await this.ciFixCarried(item, worktree, head, options.ci, reusableTurn)
@@ -7801,6 +7804,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(heldCheck === undefined ? {} : { heldCheck }),
       onOwned,
       pushCi: !decide && (retry === true || Boolean(this.options.remoteExecution)),
+      retryCi: readBoolean(payload, "retry") === true,
     });
   }
 
@@ -7949,16 +7953,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           return { kind: "asked" };
         },
         mergedOutsideLane: (item) => this.mergedOutsideLane(item, run),
-        rerunCi: (item, pullNumber, reason) => this.rerunCi(item, pullNumber, reason),
+        rerunCi: (item, prNumber, reason) =>
+          this.rerunCi(item, { prNumber }, reason).then(({ answer }) => answer),
         completed: () => this.dispatch(),
       },
     );
   }
 
-  private async rerunCi(item: WorkItemRecord, pullNumber: number, reason: string): Promise<string> {
+  private async rerunCi(
+    item: WorkItemRecord,
+    target: CiRerunTarget,
+    reason: string,
+    signal?: AbortSignal,
+  ) {
     const repository = await this.repositoryForItem(item);
     const github = repository ? this.githubForRepository(repository) : null;
-    if (!repository || !github) return "no GitHub binding for the item";
+    if (!repository || !github)
+      return { answer: "no GitHub binding for the item", rerun: undefined };
     return rerunItemCi({
       store: this.store,
       itemId: item.id,
@@ -7968,7 +7979,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         client: github.client,
         owner: repository.owner,
         repo: repository.repo,
-        prNumber: pullNumber,
+        ...target,
+        signal,
         ...this.gitHubCredentials(github),
       },
       now: () => this.now(),
@@ -8673,6 +8685,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     worktree: string,
     head: string,
     fromTurn: readonly TurnPass[],
+    retryCi?: boolean,
   ): Promise<CiSource | null> {
     const ci = await this.ciRepository(item, worktree);
     if (!ci || fromTurn.some((pass) => pass.id === TEST_CHECK && pass.head === head)) return null;
@@ -8695,14 +8708,27 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         head,
         deferred,
         assertCurrent: () => this.assertJobCurrent(item.id),
-        read: () =>
+        read: (after) =>
           candidateCiResult({
             client: ci.github.client,
             owner,
             repo,
             sha: head,
+            after,
             ...this.gitHubCredentials(ci.github),
           }),
+        rerun: retryCi
+          ? async (run, reason) => {
+              await this.assertJobCurrent(item.id);
+              return this.rerunCi(item, { candidate: { head, run } }, reason, signal).then(
+                (result) => Boolean(result.rerun),
+                (error: unknown) => {
+                  journalCaught(error, "orchestrator.candidateTest.rerun", item.id);
+                  return false;
+                },
+              );
+            }
+          : undefined,
         runUrl: (run) => `https://github.com/${owner}/${repo}/actions/runs/${run}`,
         sleep: async (ms) => {
           await mark();
@@ -14035,7 +14061,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 },
                 now: () => this.now(),
                 journal: this.options.journal,
-              }),
+              }).then(({ answer }) => answer),
           }
         : {}),
       closeoutPolicy: async () => {

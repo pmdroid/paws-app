@@ -27,6 +27,7 @@ import {
   listWorkItems,
   postgresDb,
   putWorkspaceUser,
+  recordCiRerun,
   recordItemCandidate,
   saveCheckpoint,
   syncWorkspaceMember,
@@ -167,6 +168,8 @@ function instance(input: {
   const github = createFakeGitHub();
   const client = githubClient(input.bare, github, [], repository);
   const ciRuns = createFakeCiRuns(input.ciRuns);
+  let rerunPosts = 0;
+  let readsAfterPost = 0;
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
@@ -185,6 +188,20 @@ function instance(input: {
       client: {
         async request(request) {
           const head = /head_sha=(\w+)/.exec(request.path)?.[1];
+          if (request.path.endsWith("/actions/runs/7/rerun-failed-jobs")) {
+            rerunPosts++;
+            return { status: 201, body: {} };
+          }
+          if (head && request.path.includes("event=push") && rerunPosts && ++readsAfterPost === 2) {
+            const run = ciRuns.runs[0]!;
+            run.run_attempt = 2;
+            run.conclusion = "success";
+            run.jobs = CI_TEST_SHARDS.map((name) => ({
+              name,
+              status: "completed",
+              conclusion: "success",
+            }));
+          }
           if (input.cancelFirstCiRun && head && ciRuns.runs.length === 0)
             ciRuns.runs.push({
               id: 7,
@@ -209,7 +226,7 @@ function instance(input: {
       if (claimed.length === 0) return;
     }
   };
-  return { pawsRoot, db, jobs, tracker, github, orchestrator, flush };
+  return { pawsRoot, db, jobs, tracker, github, orchestrator, flush, rerunPosts: () => rerunPosts };
 }
 
 test.each(["missing", "stale"])(
@@ -355,7 +372,7 @@ test("verification keeps the runner checkpoint's main", async () => {
   }
 }, 120_000);
 
-test.each(["imported", "refused", "cancelled"])(
+test.each(["imported", "refused", "cancelled", "spent"])(
   "a runner-backed candidate asks when CI is unreported (%s)",
   async (outcome) => {
     const root = await mkdtemp(path.join(tmpdir(), "paws-candidate-ci-"));
@@ -363,6 +380,8 @@ test.each(["imported", "refused", "cancelled"])(
     const shared = await pgliteDb();
     const checksRuns: string[] = [];
     const ciRuns: FakeCiRun[] = [];
+    const local = outcome === "spent";
+    const interruptedCi = local || outcome === "cancelled";
     const journal: string[] = [];
     const bundles: string[][] = [];
     const real = defaultGitExec();
@@ -382,7 +401,7 @@ test.each(["imported", "refused", "cancelled"])(
       journal: (line) => journal.push(line),
       publicationGitExec,
       ciRuns,
-      cancelFirstCiRun: outcome === "cancelled",
+      cancelFirstCiRun: interruptedCi,
     });
     try {
       await a.orchestrator.onLinearEvent(created());
@@ -415,7 +434,7 @@ test.each(["imported", "refused", "cancelled"])(
       ).toBe(outcome === "refused" ? "" : recorded.sha);
       const asked = a.tracker.questions.at(-1)?.body ?? "";
       expect(asked, detail).toContain(
-        outcome === "cancelled"
+        interruptedCi
           ? "CI run 7 was cancelled"
           : `CI didn't report test for ${recorded.sha.slice(0, 7)} within 1 min; push again or retry`,
       );
@@ -426,7 +445,16 @@ test.each(["imported", "refused", "cancelled"])(
       expect(question.options).toContain("Retry Closeout");
       const jobs = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
       const receipt = { sha: recorded.sha, run_id: 41, run_attempt: 1, jobs };
-      ciRuns.push({ id: 41, head_sha: recorded.sha, head_branch: "paws-ci/acme-7", receipt });
+      if (!interruptedCi)
+        ciRuns.push({ id: 41, head_sha: recorded.sha, head_branch: "paws-ci/acme-7", receipt });
+      if (local)
+        await recordCiRerun(a.db, {
+          itemId: item.id,
+          head: recorded.sha,
+          runIds: [7],
+          reason: "already tried",
+          at: Date.now(),
+        });
       await a.orchestrator.onLinearEvent({
         ...created(),
         dedupeKey: "retry",
@@ -436,15 +464,17 @@ test.each(["imported", "refused", "cancelled"])(
       });
       await waitFor(
         async () => {
-          await a.jobs.tick();
+          await a.jobs.tick([JOB_KIND.reverify]);
           await a.flush();
-          return journal.some((line) => line.includes("from CI: read"));
+          const state = (await getWorkItem(a.db, item.id))?.state;
+          return state === "merge_queue" || state === "awaiting_input";
         },
-        { timeoutMs: 60_000, what: "Retry Closeout to read CI" },
+        { timeoutMs: 60_000, what: "Retry Closeout to settle" },
       );
-      expect(journal, detail).toContain(
-        `item ACME-7 test at ${recorded.sha.slice(0, 7)} from CI: read https://github.com/acme/app/actions/runs/41`,
-      );
+      expect(a.tracker.questions, journal.join("\n")).toHaveLength(1);
+      expect((await getWorkItem(a.db, item.id))?.acceptedHead).toBe(recorded.sha);
+      expect(a.rerunPosts()).toBe(outcome === "cancelled" ? 1 : 0);
+      expect(checksRuns).toEqual(local ? [`a:${recorded.sha}`] : []);
       await pushBranch({
         worktree: mirrorPath(a.pawsRoot, repository.owner, repository.repo),
         ref,
@@ -572,7 +602,8 @@ async function originWithPolicy(root: string, checkMark: string, ci = false): Pr
   await exec("git", ["-C", seed, "config", "user.name", "Paws Test"]);
   await exec("git", ["-C", seed, "config", "commit.gpgsign", "false"]);
   await mkdir(path.join(seed, ".agents", "probes"), { recursive: true });
-  await writeFile(path.join(seed, ".agents", "probes", "contract.ts"), "process.exit(1);\n");
+  const probe = path.join(seed, ".agents", "probes", "contract.ts");
+  await writeFile(probe, `process.exit(${ci ? 0 : 1});\n`);
   const check = [
     process.execPath,
     "-e",
@@ -599,6 +630,11 @@ async function originWithPolicy(root: string, checkMark: string, ci = false): Pr
     ].join("\n"),
   );
   await writeFile(path.join(seed, "README.md"), "paws demo\n");
+  if (ci)
+    await writeFile(
+      path.join(seed, "ci.test.ts"),
+      'import { test } from "bun:test"; test("passes", () => {});',
+    );
   await exec("git", ["-C", seed, "add", "."]);
   await exec("git", ["-C", seed, "commit", "-m", "init"]);
   await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);

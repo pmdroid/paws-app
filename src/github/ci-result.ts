@@ -16,9 +16,13 @@ export type CandidateCiResult =
   | { state: "pending" }
   | { state: "passed"; run: number }
   | { state: "failed"; run: number; jobs: string[] }
+  | { state: "interrupted"; run: number; attempt: number; reason: string }
   | { state: "unusable"; reason: string };
 
-export type CandidateCiInput = Omit<CiRerunInput, "prNumber" | "alreadyRerun"> & { sha: string };
+export type CandidateCiInput = Omit<CiRerunInput, "prNumber" | "alreadyRerun"> & {
+  sha: string;
+  after?: { run: number; attempt: number };
+};
 
 const FAILED = new Set(["failure", "timed_out", "startup_failure", "action_required"]);
 
@@ -95,9 +99,16 @@ export async function candidateCiResult(input: CandidateCiInput): Promise<Candid
   const run = runs.data.workflow_runs
     .filter((each) => each.head_sha === input.sha && each.head_branch?.startsWith("paws-ci/"))
     .sort((a, b) => b.id - a.id)[0];
-  if (!run) return { state: "pending" };
-  if (run.status === "completed" && run.conclusion === "cancelled")
-    return unusable(`CI run ${run.id} was cancelled`);
+  if (!run || (input.after?.run === run.id && run.run_attempt <= input.after.attempt))
+    return { state: "pending" };
+  const interruption = run.conclusion === "cancelled" || run.conclusion === "timed_out";
+  if (run.status === "completed" && interruption)
+    return {
+      state: "interrupted",
+      run: run.id,
+      attempt: run.run_attempt,
+      reason: `CI run ${run.id} was ${run.conclusion === "cancelled" ? "cancelled" : "timed out"}`,
+    };
   if (run.status === "queued") return { state: "pending" };
   const jobs = await get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
   if (jobs.status === 200 && passedTestJobs(jobs.body, run))

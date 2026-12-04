@@ -135,7 +135,7 @@ test("a failed shard fails with its name", async () => {
   });
 });
 
-test("another SHA, a missing or skipped shard, a missing artifact or a cancelled run is unusable", async () => {
+test("another SHA, a missing or skipped shard, or a missing artifact is unusable", async () => {
   expect(await read({ receipt: receipt({}, "test (postgres 6/6)") })).toEqual({
     state: "unusable",
     reason: "CI did not pass test (postgres 6/6)",
@@ -146,7 +146,6 @@ test("another SHA, a missing or skipped shard, a missing artifact or a cancelled
     { receipt: receipt({ "test (4/6)": "skipped" }) },
     { receipt: { jobs: "unreadable" } },
     {},
-    { conclusion: "cancelled", receipt: receipt() },
   ])
     expect((await read(run)).state).toBe("unusable");
 });
