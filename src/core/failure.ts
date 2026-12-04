@@ -265,7 +265,7 @@ export class AgentServiceError extends Error {
 }
 
 const AGENT_SERVICE_ERROR =
-  /^Internal error\b|\bAPI Error: (5\d\d|529)\b|\boverloaded_error\b|\bOverloaded\b|\bapi_error\b/;
+  /^Internal error\b|\bAPI Error: (5\d\d|529)\b|\boverloaded_error\b|\bOverloaded\b|\bapi_error\b|\bmodel is at capacity\b/;
 
 /** Whether an agent's error message names a temporary provider failure rather than the task. */
 export function isAgentServiceError(message: string | undefined): boolean {
