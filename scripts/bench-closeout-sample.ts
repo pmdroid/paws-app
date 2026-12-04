@@ -111,7 +111,7 @@ items:
           assert(
             test?.startsWith("test passed.") ||
               test?.includes("Paws takes it from the candidate's CI run"),
-            test,
+            test ?? "The scripted agent did not report the test result",
           );
         }
         assert((await proof.originMainFiles()).includes(changed));
