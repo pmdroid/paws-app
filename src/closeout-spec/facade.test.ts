@@ -381,3 +381,103 @@ test.each([
     restore();
   }
 });
+
+test.each([false, true])("parallel checks keep their own results (cancel: %s)", async (cancel) => {
+  const root = mkdtempSync(join(tmpdir(), "paws-parallel-checks-"));
+  temps.push(root);
+  const parallel = ["lint", "format", "types", "links"];
+  const commands = ["serial-first", ...parallel, "sized", "serial-last"];
+  const { repo, head } = originWithPolicy(
+    root,
+    [
+      'specVersion: "0.1"',
+      "setup: [{ id: install, exec: [install], timeoutSeconds: 30 }]",
+      "items:",
+      ...commands.map((id) =>
+        [
+          `  - id: ${id}`,
+          "    kind: command",
+          "    gate: beforePR",
+          `    exec: [${id}]`,
+          "    timeoutSeconds: 10",
+          ...(id.startsWith("serial") ? [] : ["    parallel: true"]),
+          ...(id === "sized" ? ["    resources: { cpus: 1, memory_gb: 1 }"] : []),
+        ].join("\n"),
+      ),
+    ].join("\n"),
+  );
+  const events: string[] = [];
+  const controller = new AbortController();
+  const release = new Map(parallel.slice(0, 3).map((id) => [id, Promise.withResolvers<void>()]));
+  const run = runChecks({
+    repo,
+    head,
+    base: head,
+    gate: "beforePR",
+    pawsHome: root,
+    signal: controller.signal,
+    candidate: { session: "impl", model: "model", provider: "provider" },
+    commandRunner: {
+      async runLogged({ argv, signal }) {
+        const id = argv[0]!;
+        events.push(`start ${id}`);
+        const gate = release.get(id);
+        const aborted = () => gate?.resolve();
+        signal?.addEventListener("abort", aborted, { once: true });
+        await gate?.promise;
+        signal?.removeEventListener("abort", aborted);
+        events.push(`${signal?.aborted ? "cancel" : "end"} ${id}`);
+        return {
+          argv,
+          exitCode: id === "lint" ? 1 : 0,
+          timedOut: false,
+          dirty: false,
+          headMoved: false,
+          durationMs: 1_000,
+          truncated: false,
+          artifacts: [],
+        };
+      },
+    },
+  });
+  const result = run.catch((error: unknown) => error);
+  try {
+    await waitFor(() => events.includes("start types"));
+    expect(events).toEqual([
+      "start install",
+      "end install",
+      "start serial-first",
+      "end serial-first",
+      "start lint",
+      "start format",
+      "start types",
+    ]);
+    if (cancel) {
+      controller.abort(new Error("item cancelled"));
+      expect(await result).toBe(controller.signal.reason);
+      expect(events.slice(7).sort()).toEqual(["cancel format", "cancel lint", "cancel types"]);
+    } else {
+      release.get("lint")!.resolve();
+      await waitFor(() => events.includes("end lint"));
+      release.get("types")!.resolve();
+      release.get("format")!.resolve();
+      expect((await run).items.map(({ id, state }) => [id, state])).toEqual(
+        ["install", ...commands].map((id) => [id, id === "lint" ? "failed" : "passed"]),
+      );
+      expect(events.slice(7)).toEqual([
+        "end lint",
+        "end types",
+        "end format",
+        "start links",
+        "end links",
+        "start sized",
+        "end sized",
+        "start serial-last",
+        "end serial-last",
+      ]);
+    }
+  } finally {
+    for (const gate of release.values()) gate.resolve();
+    await result;
+  }
+});

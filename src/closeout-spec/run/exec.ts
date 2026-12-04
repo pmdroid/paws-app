@@ -41,6 +41,7 @@ export type CommandRunnerOptions = {
 /** Extra fields the orchestrator sets so the log lands in the evidence directory. */
 export type LoggedCommandRequest = CommandRunRequest & {
   itemId?: string;
+  signal?: AbortSignal;
   logFile: string;
   artifactPath: string;
   expectedHead: string;
@@ -94,6 +95,7 @@ export function createCommandRunner(options: CommandRunnerOptions = {}): PawsCom
         timeoutSeconds: request.timeoutSeconds,
         env: options.env,
         expectedHead: request.expectedHead,
+        signal: request.signal,
         logFile: request.logFile,
         artifactPath: request.artifactPath,
         ...(request.onOutput ? { onOutput: request.onOutput } : {}),
@@ -104,6 +106,7 @@ export function createCommandRunner(options: CommandRunnerOptions = {}): PawsCom
 }
 
 export async function executeCommand(input: {
+  signal?: AbortSignal;
   cwd: string;
   argv: string[];
   timeoutSeconds: number;
@@ -121,10 +124,15 @@ export async function executeCommand(input: {
   const started = Date.now();
   const spawned = await withPullRequestDraft(env, input.pullRequest, (draftEnv) =>
     withPrivateTemp(draftEnv, (childEnv) =>
-      spawnArgv(input.argv, input.cwd, childEnv, input.timeoutSeconds, {
-        secrets,
-        ...(input.onOutput ? { onText: input.onOutput } : {}),
-      }),
+      spawnArgv(
+        input.argv,
+        input.cwd,
+        childEnv,
+        input.timeoutSeconds,
+        { secrets, onText: input.onOutput },
+        OUTPUT_CAP_BYTES,
+        { signal: input.signal },
+      ),
     ),
   ).catch((cause) => notStarted(`Could not prepare Closeout command check: ${String(cause)}`));
   const durationMs = Math.max(0, Date.now() - started);

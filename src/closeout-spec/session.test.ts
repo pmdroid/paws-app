@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitFor } from "../../test/wait-for";
 import { workspacePolicyFiles } from "./facade";
 import { createCloseoutSession, type CloseoutFocus } from "./session";
 
@@ -413,4 +414,51 @@ test("trimming a long report keeps the recorded output for the next report", asy
     short.required.map((item) => [item.id, item.result?.stdout.length]),
   );
   expect(stdout).toEqual({ a: 24_000, b: 24_000, c: undefined });
+});
+
+test("the runner finishes a parallel check after its peer fails", async () => {
+  const root = repo();
+  const signals = mkdtempSync(join(tmpdir(), "paws-parallel-signals-"));
+  roots.push(signals);
+  const signalFile = (name: string) => join(signals, name);
+  const command = (id: string, exitCode: number) =>
+    [
+      `touch "${signalFile(id)}"`,
+      `while [ ! -f "${signalFile(`release-${id}`)}" ]; do sleep 0.01; done`,
+      `exit ${exitCode}`,
+    ].join("; ");
+  write(
+    root,
+    ".agents/closeout.yaml",
+    [
+      'specVersion: "0.1"',
+      "items:",
+      ...["lint", "format"].flatMap((id) => [
+        `  - id: ${id}`,
+        "    kind: command",
+        "    gate: beforePR",
+        "    parallel: true",
+        `    exec: ["sh", "-c", ${JSON.stringify(command(id, id === "lint" ? 1 : 0))}]`,
+        "    timeoutSeconds: 10",
+      ]),
+    ].join("\n"),
+  );
+  const events: string[] = [];
+  const session = createCloseoutSession(root, {
+    policy: async () => workspacePolicyFiles(root),
+    onProgress(event) {
+      if (event.type === "finished") events.push(`${event.id} ${event.state}`);
+    },
+  });
+  const run = session.runRemaining();
+  try {
+    await waitFor(() => existsSync(signalFile("lint")) && existsSync(signalFile("format")));
+    writeFileSync(signalFile("release-lint"), "");
+    await waitFor(() => events.includes("lint failed"));
+  } finally {
+    writeFileSync(signalFile("release-lint"), "");
+    writeFileSync(signalFile("release-format"), "");
+    await run;
+  }
+  expect(events).toEqual(["lint failed", "format passed"]);
 });

@@ -129,6 +129,7 @@ export type DecisionInput = {
 };
 
 export type RunRequest = {
+  signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
   repo: string;
   base: string;
@@ -876,6 +877,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
   const evidence = createEvidenceStore({ root: evidenceDir });
   const rejections = new Map<string, string>();
   const ran = await runCloseoutCommands({
+    signal: input.signal,
     onReuseRejected(check, reason, detail) {
       rejections.set(check, detail);
       input.onReuseRejected?.(check, reason, detail);

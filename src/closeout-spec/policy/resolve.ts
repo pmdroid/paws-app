@@ -247,6 +247,7 @@ function walk(
       if (raw.ci !== undefined) item.ci = raw.ci;
       if (raw.recheck === true) item.recheck = true;
       if (raw.since !== undefined) item.since = raw.since;
+      if (raw.parallel !== undefined) item.parallel = raw.parallel;
       if (raw.resources !== undefined) item.resources = raw.resources;
       if (raw.select !== undefined) {
         const fullOn = checkPathPatterns(raw.select.full_on ?? []);

@@ -6126,6 +6126,7 @@ export class Orchestrator {
       ...(carried.length > 0 ? { carried } : {}),
       ...(since ? { since } : {}),
       ...(commands ? { commandRunner: commands } : {}),
+      signal: deps.signal,
       pullRequest: () => this.savedDraft(item.id),
       reviewer: {
         async review(request) {

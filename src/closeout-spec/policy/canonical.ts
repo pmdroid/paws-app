@@ -143,6 +143,7 @@ function requirementJson(item: ResolvedRequirement): Record<string, unknown> {
         ...(item.since !== undefined ? { since: item.since } : {}),
         ...(item.select !== undefined ? { select: item.select } : {}),
         ...(item.dir !== undefined ? { dir: item.dir } : {}),
+        ...(item.parallel === true ? { parallel: true } : {}),
       },
       item.paths,
       item.except,

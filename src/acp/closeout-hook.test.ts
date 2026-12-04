@@ -329,6 +329,7 @@ test("finish allows a third unavailable answer at one head and resets on a repor
     lastRecorded: () => pending,
     run: () => pending,
     settled: () => Promise.resolve(),
+    runRemaining: () => pending,
   };
   const state = {};
   const signal = new AbortController().signal;
