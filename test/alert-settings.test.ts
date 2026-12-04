@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { ALERT_KINDS } from "../src/alerts";
+import { updateSetting } from "../src/db";
 import { ALERT_SETTINGS_PATH, handleAlertSettingsRequest } from "../src/settings";
 import { SlackApiError, type SlackCall } from "../src/slack";
 import { tempStore } from "./pglite";
@@ -74,6 +75,13 @@ test("an admin can save alert settings and read them back", async () => {
   expect(await response.json()).toEqual({ ...changed, kinds: ALERT_KINDS });
   expect(await (await request()).json()).toEqual({ ...changed, kinds: ALERT_KINDS });
   expect(audits).toEqual(["settings.alerts.saved"]);
+});
+
+test("saved settings drop retired muted kinds and keep active ones", async () => {
+  await updateSetting(store.db, "settings.alerts", () =>
+    JSON.stringify({ ...changed, muted: ["retired_alert", ...changed.muted] }),
+  );
+  expect(await (await request()).json()).toEqual({ ...changed, kinds: ALERT_KINDS });
 });
 
 test("members cannot read or save alert settings and saves require CSRF", async () => {

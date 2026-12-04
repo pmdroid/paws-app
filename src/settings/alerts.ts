@@ -15,6 +15,7 @@ export const ALERT_SETTINGS_PATHS = [
   ALERT_TEST_PATH,
 ];
 const KEY = "settings.alerts";
+const alertKindSchema = z.enum(ALERT_KINDS.map(({ id }) => id));
 
 const settingsSchema = z.object({
   slack: z
@@ -28,10 +29,15 @@ const settingsSchema = z.object({
     .refine(({ enabled, channelId }) => !enabled || channelId !== null, {
       message: "Choose a Slack channel before enabling Slack alerts.",
     }),
-  muted: z.array(z.enum(ALERT_KINDS.map(({ id }) => id))),
+  muted: z.array(alertKindSchema),
 });
 
-const storedSettingsSchema = settingsSchema.extend({ workspaceId: z.string().optional() });
+const storedSettingsSchema = settingsSchema.extend({
+  muted: z
+    .array(z.string())
+    .transform((muted) => muted.filter((id) => alertKindSchema.safeParse(id).success)),
+  workspaceId: z.string().optional(),
+});
 
 export async function readAlertSettings(db: Db): Promise<z.infer<typeof storedSettingsSchema>> {
   const stored = await readSetting(db, KEY);
