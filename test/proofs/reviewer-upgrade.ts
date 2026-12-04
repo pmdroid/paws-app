@@ -7,28 +7,17 @@ export default {
     "test/loop.reviewer-park.test.ts",
   ],
   summary:
-    "An upgrading runner parks its reviewer, then the reviewer starts when the runner is ready. A stuck upgrade prompts a question naming the runner.",
+    "A reviewer resumes when its runner finishes upgrading and asks when the upgrade stays stuck.",
   agent: () => [],
   async run(proof) {
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        "test",
-        "test/loop.reviewer-park.test.ts",
-        "--test-name-pattern",
-        "upgrading",
-      ],
-      { stdout: "pipe", stderr: "pipe" },
+    const test =
+      await Bun.$`bun --no-env-file test test/loop.reviewer-park.test.ts --test-name-pattern upgrading`
+        .quiet()
+        .nothrow();
+    proof.expect(
+      "reviewer resumes or asks after 30 minutes",
+      test.exitCode === 0,
+      test.stderr.toString(),
     );
-    const [stdout, stderr, status] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    proof.expect("reviewer resumes after an upgrade and asks after a stuck upgrade", status === 0, {
-      stdout,
-      stderr,
-    });
   },
 } satisfies Proof;

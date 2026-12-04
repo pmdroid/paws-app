@@ -404,21 +404,15 @@ export function createRemoteAgentRunner(options: {
     });
     // No runner the delegator may use, as opposed to usable runners that are busy: a first start
     // holds the task until the delegator sets a runner up. Later runs wait as before.
-    const upgrading = rejected.some((refusal) => refusal.code === "upgrading");
+    const busy = busyRunners(rejected);
+    if (!offered.length && !busy.length && rejected.some(({ code }) => code === "upgrading"))
+      throw new RunnerCapacityWait([], undefined, details);
     const refused =
-      !upgrading &&
-      offered.length === 0 &&
-      placement.role === "implementer" &&
-      placement.purpose !== "helper"
+      offered.length === 0 && placement.role === "implementer" && placement.purpose !== "helper"
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
         : null;
     if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
-    if (
-      !upgrading &&
-      offered.length === 0 &&
-      options.placement?.setupNeed &&
-      !(await startedWork(itemId))
-    ) {
+    if (offered.length === 0 && options.placement?.setupNeed && !(await startedWork(itemId))) {
       const need = await options.placement.setupNeed(placement);
       if (need) throw new RunnerSetupRequired(need);
     }
@@ -436,20 +430,17 @@ export function createRemoteAgentRunner(options: {
       placement.session !== undefined &&
       offered.length === 1 &&
       offered[0] === placement.session.runnerId;
-    const busy = busyRunners(rejected);
     const model = placement.profile?.model;
     const modelWait = Boolean(
-      !upgrading &&
       busy.length === 0 &&
       agent &&
       model &&
       rejected.some((refusal) => refusal.code === "model_not_offered"),
     );
     if (
-      upgrading ||
-      ((resetsAt === null || heldForSession || busy.length > 0) &&
-        (busy.length > 0 ||
-          (offered.length === 0 && (await store.run((q) => anyActiveRunnerSteps(q))))))
+      (resetsAt === null || heldForSession || busy.length > 0) &&
+      (busy.length > 0 ||
+        (offered.length === 0 && (await store.run((q) => anyActiveRunnerSteps(q)))))
     )
       throw new RunnerCapacityWait(
         busy,

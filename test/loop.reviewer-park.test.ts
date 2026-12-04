@@ -4,7 +4,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { useMemorySettings } from "../src/config";
-import { FakeClock, JOB_KIND } from "../src/core";
+import { JOB_KIND, systemClock } from "../src/core";
 import {
   enqueueJob,
   JobLoop,
@@ -86,7 +86,8 @@ async function verified(
   const { db, close } = await tempStore();
   await withoutForeignKeys(db);
   const tracker = createFakeTracker([{ ...issue, description: null }]);
-  const clock = new FakeClock(Date.now());
+  let elapsed = 0;
+  const clock = { now: () => Date.now() + elapsed, mono: () => systemClock.mono() + elapsed };
   const [jobs, outbox] = [new JobLoop(db, clock), new OutboxDispatcher(db, clock)];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const reviewed: (string | null | undefined)[] = [];
@@ -183,7 +184,8 @@ async function verified(
       return Bun.file(path.join(layout.pawsRoot, "runs", task, "closeout-verdict.json")).json();
     },
     offered,
-    clock,
+    now: clock.now,
+    advance: (ms: number) => (elapsed += ms),
     state,
     rechecks: async () =>
       (await listRuns(db, (await state()).id)).filter((run) => run.kind === "recheck").length,
@@ -259,9 +261,10 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     expect(await listOpenQuestions(f.db)).toEqual([]);
     if (variant === "setting") f.reviewWith("gpt-alt");
     else f.offered.refusal = null;
-    await wakeRunnerSlotWaits(f.db, "box", f.clock.now());
+    await wakeRunnerSlotWaits(f.db, "box", f.now());
     await f.drainReverify();
     expect(await f.rechecks()).toBe(before + 1);
+    expect(await listOpenQuestions(f.db)).toEqual([]);
     expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
   });
 
@@ -271,13 +274,14 @@ test("a reviewer asks when its runner has been upgrading for 30 minutes", async 
   await f.reattach();
   await f.enqueueReverify();
   await f.drainReverify();
-  f.clock.advance(29 * 60_000);
+  f.advance(29 * 60_000);
   await f.drainReverify();
   expect(await listOpenQuestions(f.db)).toEqual([]);
-  f.clock.advance(5 * 60_000);
+  f.advance(5 * 60_000);
   await f.drainReverify();
   const questions = await listOpenQuestions(f.db);
   expect(questions).toHaveLength(1);
+  expect(questions[0]).toMatchObject({ options: ["Retry Closeout"] });
   expect(JSON.stringify(questions)).toContain("box: no: upgrading");
 });
 

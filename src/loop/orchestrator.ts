@@ -7575,6 +7575,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ? payload.verificationWaitSince
         : this.now();
     if (
+      reason !== "upgrading" &&
       this.now() - since >= VERIFICATION_OWNER_WAIT_MS &&
       !backendBusy &&
       (await this.verificationHolder(current)) === "runner"
