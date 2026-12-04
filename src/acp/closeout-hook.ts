@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
   access,
@@ -8,10 +8,14 @@ import {
   mkdir,
   readFile,
   readdir,
+  readlink,
+  rename,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { parse, stringify } from "smol-toml";
 import type { WorkspaceHook } from "../core";
 import {
   codexHookTrust,
@@ -298,18 +302,13 @@ export async function installCloseoutStopHook(input: {
     mode: 0o600,
   });
   await chmod(hooksPath, 0o600);
-  const configPath = join(overlay, "config.toml");
-  await writeFile(
-    configPath,
+  await writeCodexRunConfig(
+    overlay,
     codexConfigWithTrustedHooks(
       sourceConfig ?? "",
       codexHookTrust(hooksPath, document.hooks, codexHookHash),
     ),
-    {
-      mode: 0o600,
-    },
   );
-  await chmod(configPath, 0o600);
   await chmod(overlay, 0o700);
   return { scriptPath, env: { CODEX_HOME: overlay } };
 }
@@ -370,16 +369,34 @@ function codexSourceHome(env: NodeJS.ProcessEnv): string | undefined {
   return undefined;
 }
 
-export async function installCodexSkillsHome(input: {
+export async function installCodexRunHome(input: {
   runDirectory: string;
   sourceEnv: NodeJS.ProcessEnv;
-  codexSkills: string;
+  codexSkills?: string;
 }): Promise<Record<string, string>> {
   await mkdir(input.runDirectory, { recursive: true, mode: 0o700 });
   const overlay = join(input.runDirectory, "codex-home");
-  await linkCodexHome(codexSourceHome(input.sourceEnv), overlay, input.codexSkills, []);
+  const source = await linkCodexHome(codexSourceHome(input.sourceEnv), overlay, input.codexSkills, [
+    "config.toml",
+  ]);
+  await writeCodexRunConfig(overlay, source ?? "");
   await chmod(overlay, 0o700);
   return { CODEX_HOME: overlay };
+}
+
+async function writeCodexRunConfig(overlay: string, source: string): Promise<void> {
+  const config = parse(source, { integersAsBigInt: true });
+  const reviewer = 'approvals_reviewer = "user"';
+  const content = Object.hasOwn(config, "approvals_reviewer")
+    ? stringify({ ...config, approvals_reviewer: "user" })
+    : `${reviewer}\n${source}`;
+  const temporary = join(overlay, `config-${randomUUID()}.toml`);
+  try {
+    await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
+    await rename(temporary, join(overlay, "config.toml"));
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 async function linkCodexHome(
@@ -408,7 +425,7 @@ async function linkCodexHome(
   }
   for (const entry of entries) {
     if (replaced.includes(entry.name) || (skills && entry.name === "skills")) continue;
-    await symlink(join(source, entry.name), join(overlay, entry.name));
+    await linkCodexEntry(join(source, entry.name), join(overlay, entry.name));
   }
   const configPath = join(source, "config.toml");
   try {
@@ -439,8 +456,16 @@ async function linkCodexSkills(
   if (source)
     for (const name of await names(join(source, "skills")))
       if (!versioned.includes(name))
-        await symlink(join(source, "skills", name), join(folder, name));
-  for (const name of versioned) await symlink(join(skills, name), join(folder, name));
+        await linkCodexEntry(join(source, "skills", name), join(folder, name));
+  for (const name of versioned) await linkCodexEntry(join(skills, name), join(folder, name));
+}
+
+async function linkCodexEntry(source: string, target: string): Promise<void> {
+  try {
+    await symlink(source, target);
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST" || (await readlink(target)) !== source) throw error;
+  }
 }
 
 async function names(directory: string): Promise<string[]> {

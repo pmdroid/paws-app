@@ -229,6 +229,7 @@ async function handle(message: {
     const sessionMeta = message.params?.["_meta"];
     if (sessionMeta) state.sessionMeta = sessionMeta;
     if (process.env.CODEX_HOME) state.codexHome = process.env.CODEX_HOME;
+    if (process.env.INITIAL_AGENT_MODE) state.initialAgentMode = process.env.INITIAL_AGENT_MODE;
     persist();
     send({ jsonrpc: "2.0", id: message.id, result: { sessionId, configOptions: configOptions() } });
     return;

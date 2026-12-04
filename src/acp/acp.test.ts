@@ -2347,6 +2347,7 @@ test("a read-only reviewer refused a terminal tool with only allow options keeps
     role: "reviewer",
     itemId: "ENG-1",
     runId: "readonly-allow-only",
+    profile: { agent: "codex", model: null },
     prompt: "review",
     readOnly: true,
     checkpoint: false,
@@ -2359,6 +2360,12 @@ test("a read-only reviewer refused a terminal tool with only allow options keeps
   expect(result.stopReason).toBe("end_turn");
   expect(result.cancelled).toBe(false);
   const trace = await readResult(files.resultPath);
+  expect(trace.initialAgentMode).toBe("workspace-write");
+  expect(
+    Bun.TOML.parse(await readFile(join(trace.codexHome!, "config.toml"), "utf8")),
+  ).toMatchObject({
+    approvals_reviewer: "user",
+  });
   expect(outcome(trace, "read")).toBe("once");
   const refused = (id: string) =>
     JSON.stringify(trace.permissions.find((permission) => permission.toolCallId === id)?.outcome);
@@ -2537,14 +2544,35 @@ for (const stopHook of [true, false])
     expect(meta.claudeCode.options.settings.hooks !== undefined).toBe(stopHook);
   });
 
-test("Codex refuses finish through a trusted stop hook in a session home", async () => {
+test("Codex uses Paws permissions and trusted stop hooks in its run home", async () => {
   const layout = await layoutRepo();
   const source = join(layout.root, "codex-source");
   await mkdir(source, { recursive: true });
   await writeFile(join(source, "auth.json"), '{"token":"keep"}\n');
-  await writeFile(join(source, "config.toml"), "[features]\nhooks = false\n");
-  const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
-  await runAgent({
+  const sourceConfig = "'approvals_reviewer' = 'auto_review'\n[features]\nhooks = false\n";
+  await writeFile(join(source, "config.toml"), sourceConfig);
+  const files = await writeScript(layout.root, {
+    steps: [
+      {
+        type: "permission",
+        toolCall: {
+          toolCallId: "edit",
+          kind: "edit",
+          locations: [{ path: join(layout.worktree, "README.md") }],
+        },
+      },
+      {
+        type: "permission",
+        toolCall: {
+          toolCallId: "push",
+          kind: "execute",
+          rawInput: { command: "git push origin HEAD" },
+        },
+      },
+      { type: "end" },
+    ],
+  });
+  const result = await runAgent({
     role: "implementer",
     profile: { agent: "codex", model: null },
     itemId: "ENG-1",
@@ -2554,17 +2582,34 @@ test("Codex refuses finish through a trusted stop hook in a session home", async
     pawsRoot: layout.pawsRoot,
     command: process.execPath,
     args: fakeAgentArgs(files),
-    env: { ...agentEnv(), CODEX_HOME: source },
+    env: { ...agentEnv(), CODEX_HOME: source, INITIAL_AGENT_MODE: "agent" },
     checkpoint: false,
     updatePlan: { update: async () => undefined },
   });
   const trace = await readResult(files.resultPath);
+  expect(result.stopReason).toBe("end_turn");
+  expect(outcome(trace, "edit")).toBe("allow");
+  expect(outcome(trace, "push")).toBe("deny");
   const overlay = join(layout.pawsRoot, "runs", "codex-stop", "codex-home");
   expect(trace.codexHome).toBe(overlay);
+  expect(trace.initialAgentMode).toBe("workspace-write");
   expect(trace.sessionMeta).toBeUndefined();
   expect(await readlink(join(overlay, "auth.json"))).toBe(join(source, "auth.json"));
-  expect(await readFile(join(source, "config.toml"), "utf8")).toContain("hooks = false");
-  expect(await readFile(join(overlay, "config.toml"), "utf8")).toContain("hooks = true");
+  expect(await readFile(join(source, "config.toml"), "utf8")).toBe(sourceConfig);
+  const config = await readFile(join(overlay, "config.toml"), "utf8");
+  expect(config).toContain('approvals_reviewer = "user"');
+  expect(Bun.TOML.parse(config)).toMatchObject({
+    approvals_reviewer: "user",
+    features: { hooks: true },
+    hooks: {
+      state: {
+        [`${join(overlay, "hooks.json")}:stop:0:0`]: {
+          enabled: true,
+          trusted_hash: expect.stringMatching(/^sha256:/),
+        },
+      },
+    },
+  });
   expect(await readFile(join(source, "auth.json"), "utf8")).toBe('{"token":"keep"}\n');
 });
 
