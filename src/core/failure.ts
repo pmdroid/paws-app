@@ -68,6 +68,33 @@ export class HostDiskFullError extends Error {
   }
 }
 
+export type RecoveryStop = { where: string; reason: string };
+
+export class RecoveryBudgetExhausted extends Error {
+  override readonly name = "RecoveryBudgetExhausted";
+  constructor(
+    readonly attempts: number,
+    readonly stops: readonly RecoveryStop[],
+    readonly repeated: boolean,
+    cause: Error,
+  ) {
+    super(
+      repeated
+        ? `The same failure happened twice in a row on different runners after ${attempts} attempts`
+        : `Runner recovery budget exhausted after ${attempts} attempts`,
+      { cause },
+    );
+  }
+}
+
+export function recoveryBudgetIn(error: unknown): RecoveryBudgetExhausted | null {
+  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
+    if (current instanceof RecoveryBudgetExhausted) return current;
+    current = current.cause;
+  }
+  return null;
+}
+
 export function hostDiskFullReason(text: string | null): string | null {
   if (!text) return null;
   const named = /Paws's host is out of disk space(?: \([^)]*\))?/.exec(text);

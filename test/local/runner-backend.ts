@@ -73,7 +73,12 @@ import { answerQuestionPg as answerQuestion, askPg as askQuestion } from "../que
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
 import { applyWorkItemEvent, applyWorkItemEventSteps } from "../../src/db";
-import { PawsShutdown, RunnerCapacityWait, usageLimitNotice } from "../../src/core";
+import {
+  PawsShutdown,
+  RecoveryBudgetExhausted,
+  RunnerCapacityWait,
+  usageLimitNotice,
+} from "../../src/core";
 import { createRunnerPlacement } from "../../src/runner-placement";
 
 async function slotsTaken(
@@ -3212,7 +3217,12 @@ export async function probeRunnerBackend(
       pendingFailover = repeatedConflict;
       const boundedRejection = assert.rejects(
         repeatedConflict,
-        /reviewer runner requires a fresh eligible agent/,
+        (error) =>
+          error instanceof RecoveryBudgetExhausted &&
+          error.attempts === 3 &&
+          error.stops.every(
+            (stop) => stop.reason === "The reviewer runner requires a fresh eligible agent.",
+          ),
       );
       let previousGeneration = 0;
       for (let retry = 0; retry < 3; retry++) {

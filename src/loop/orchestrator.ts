@@ -1,4 +1,5 @@
 import {
+  pendingRestartHandoffSteps,
   getCandidatePathsSteps,
   getTaskMergeSettingsSteps,
   getTaskLinearReadEntrySteps,
@@ -225,6 +226,7 @@ import {
   readQueueSettings,
   readAgentSettings,
   resolveAgentProfiles,
+  isImplementer,
   resolveBriefTemplate,
   suggestedFindingsMode,
   type AgentLabelProblem,
@@ -336,6 +338,7 @@ import {
   isHostDiskFull,
   isTransient,
   isTransientGitError,
+  recoveryBudgetIn,
   AgentHungError,
   RemoteRunTimedOut,
   OUT_OF_MEMORY_REASON,
@@ -904,6 +907,11 @@ import {
   signedOutQuestion,
   unchangingErrorQuestion,
 } from "./unchanging-error";
+import {
+  RECOVERY_BUDGET_REASON,
+  RETRY_ANOTHER_AGENT,
+  recoveryBudgetQuestion,
+} from "./recovery-budget";
 import { GitHubInstallationCheck, type GitHubIntegration } from "./github-integration";
 import { GITHUB_WORKSPACE_RETRY_MS, isGitHubWorkspaceFault } from "./github-workspace-fault";
 import {
@@ -2477,7 +2485,12 @@ export class Orchestrator {
             await this.parkGitHubWorkspaceFault(job, error, "re-verify");
             return;
           }
-          if ((await context.isCurrent()) && (await this.askReviewerModel(item.id, error))) return;
+          if (
+            (await context.isCurrent()) &&
+            ((await this.askRecoveryBudget(item.id, error)) ||
+              (await this.askReviewerModel(item.id, error)))
+          )
+            return;
           const wait = await this.nextRunnerWait(job, error);
           if (!wait || !(await context.isCurrent())) throw error;
           journalCaught(
@@ -3206,6 +3219,7 @@ export class Orchestrator {
         );
         return;
       }
+      if (await this.askRecoveryBudget(item.id, error)) return;
       const resetAt = usageResetAt(error);
       if (resetAt !== null) {
         const agent = (error as Error & { agent: string }).agent;
@@ -3604,9 +3618,25 @@ export class Orchestrator {
     return true;
   }
 
-  private async askUnchangingError(item: WorkItemRecord, body: string): Promise<boolean> {
+  private async askRecoveryBudget(itemId: string, error: unknown): Promise<boolean> {
+    const budget = recoveryBudgetIn(error);
+    if (!budget) return false;
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    return item !== null && this.askUnchangingError(item, budget, RECOVERY_BUDGET_REASON);
+  }
+
+  private async askUnchangingError(
+    item: WorkItemRecord,
+    fault: string | NonNullable<ReturnType<typeof recoveryBudgetIn>>,
+    reason = UNCHANGING_ERROR_REASON,
+  ): Promise<boolean> {
     const now = this.now();
+    const profile =
+      typeof fault !== "string" && item.currentRunId
+        ? (await this.profileSnapshot(item.currentRunId)).implementer
+        : null;
     await this.settleItemAwake(item.id);
+    const { itemRunners } = this.options;
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
       const sessionId = current?.sessionKey;
@@ -3614,9 +3644,38 @@ export class Orchestrator {
         !current ||
         !sessionId ||
         current.cancelRequested ||
-        !["running", "verifying", "recovering"].includes(current.state)
+        (!["running", "verifying", "recovering"].includes(current.state) &&
+          !(typeof fault !== "string" && current.state === "merge_queue"))
       )
         return false;
+      let alternate: string | undefined;
+      if (profile && itemRunners) {
+        for (const agent of ["claude", "codex", "grok", "opencode"]) {
+          if (agent === profile.agent) continue;
+          const verdicts = yield* itemRunners(q, item.id, { agent }, now);
+          if (
+            verdicts?.runners.some(
+              (runner) =>
+                runner.rejection === null ||
+                runner.code === "no_free_capacity" ||
+                runner.code === "account_concurrency_limit" ||
+                runner.code === "quota_cooldown",
+            )
+          ) {
+            alternate = agent;
+            break;
+          }
+        }
+      }
+      const body =
+        typeof fault === "string"
+          ? fault
+          : recoveryBudgetQuestion(
+              current.linearIdentifier,
+              fault,
+              current.checkpoint?.wipCommit ?? null,
+              current.branchName || worktreeBranch(current),
+            );
       if (current.currentRunId !== null) {
         const run = yield* getRunSteps(q, current.currentRunId);
         if (run && (run.status === "active" || run.status === "provisioning"))
@@ -3628,15 +3687,21 @@ export class Orchestrator {
         "runner-wait",
         body,
         {
-          reason: UNCHANGING_ERROR_REASON,
-          options: [UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
+          reason,
+          options: alternate
+            ? [
+                UNCHANGING_ERROR_RETRY,
+                { label: RETRY_ANOTHER_AGENT, value: `${RETRY_ANOTHER_AGENT} (${alternate})` },
+                UNCHANGING_ERROR_STOP,
+              ]
+            : [UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
           now,
         },
       );
-      return true;
+      return body;
     });
     if (!asked) return false;
-    this.options.journal?.(`item ${item.linearIdentifier} asked: ${body}`);
+    this.options.journal?.(`item ${item.linearIdentifier} asked: ${asked}`);
     await this.flush();
     return true;
   }
@@ -3940,6 +4005,9 @@ export class Orchestrator {
 
     {
       const handoff = readString(payload, "handoff") ?? undefined;
+      const freshRun = (current: WorkItemRecord) =>
+        readBoolean(payload, "freshRun") === true &&
+        readString(payload, "runId") === current.currentRunId;
       if (this.options.linearTaskModes && item.sessionKey) {
         if (!(await this.resolveTaskMode(item, handoff))) return;
         item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
@@ -3954,7 +4022,7 @@ export class Orchestrator {
             !(await this.selectRepository(item, "read"))
           )
             return;
-          await this.runResponse(item, mode, handoff);
+          await this.runResponse(item, mode, handoff, freshRun(item));
           return;
         }
       }
@@ -4020,12 +4088,7 @@ export class Orchestrator {
         );
         return undefined;
       });
-      await this.runItem(
-        item,
-        handoff,
-        (payload as { freshRun?: unknown }).freshRun === true &&
-          readString(payload, "runId") === item.currentRunId,
-      );
+      await this.runItem(item, handoff, freshRun(item));
     }
   }
 
@@ -4368,9 +4431,10 @@ export class Orchestrator {
   private async runResponse(
     item: WorkItemRecord,
     mode: ResponseTaskMode,
-    handoff?: string,
+    handoff: string | undefined,
+    freshRun: boolean,
   ): Promise<void> {
-    const run = await this.ensureRun(item);
+    const run = await this.ensureRun(item, freshRun);
     if (!(await this.checkProfileLabels(item, run.id))) return;
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profile = (await this.profileSnapshot(run.id)).implementer;
@@ -4538,6 +4602,7 @@ export class Orchestrator {
       }
       await this.dispatch();
     } catch (error) {
+      if (recoveryBudgetIn(error)) throw error;
       if (
         !this.askedRuns.has(run.id) &&
         !(await this.stopped(item.id)) &&
@@ -5094,6 +5159,10 @@ export class Orchestrator {
         ci,
       );
     } catch (error) {
+      if (recoveryBudgetIn(error)) {
+        deferred = true;
+        throw error;
+      }
       const githubFault = isGitHubWorkspaceFault(error);
       if (
         !githubFault &&
@@ -6245,7 +6314,8 @@ export class Orchestrator {
         await lane.release();
         if (lane.failed !== undefined) throw lane.failed;
         await assertCurrent();
-        if (deps.signal?.aborted || error instanceof RunnerCapacityWait) throw error;
+        if (deps.signal?.aborted || error instanceof RunnerCapacityWait || recoveryBudgetIn(error))
+          throw error;
         journalCaught(
           error,
           "orchestrator.runRunnerCloseout.itemPathId",
@@ -10159,12 +10229,15 @@ export class Orchestrator {
     item: WorkItemRecord,
     config: ReturnType<typeof loadSettings>,
   ): Steps<AgentProfile | undefined> {
+    const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
+    if (recoveryAgent && isImplementer(recoveryAgent)) return { agent: recoveryAgent, model: null };
     const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
     const saved =
       current && (current.status === "active" || current.status === "ended")
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
-    if (saved?.sources?.implementer === "repository") return saved.profiles.implementer;
+    if (saved?.sources?.implementer === "override" || saved?.sources?.implementer === "repository")
+      return saved.profiles.implementer;
     const entry =
       item.state === "queued"
         ? this.repositoryAdmission(q, item)
@@ -10492,6 +10565,18 @@ export class Orchestrator {
     );
     // Only an unannounced switch carries over, while it still changes the agent. A changed
     // Implementer label that changes the agent is announced the same way.
+    const recoveryAgent = readString(payload, "recoveryAgent");
+    const switched = recoveryAgent !== null && isImplementer(recoveryAgent);
+    if (switched) {
+      selection.profiles = {
+        ...selection.profiles,
+        implementer: { agent: recoveryAgent, model: null },
+      };
+      selection.sources = {
+        reviewer: selection.sources?.reviewer ?? "workspace",
+        implementer: "override",
+      };
+    }
     const pending = previous?.settingsSwitch;
     const settingsSwitch =
       pending && pending.previousAgent !== selection.profiles.implementer.agent
@@ -13493,7 +13578,7 @@ export class Orchestrator {
       const saved = await this.readProfileSnapshot(run.id);
       if (!saved) continue;
       if (applies && !applies(saved)) continue;
-      const selection =
+      const selection: ProfileSelection & Pick<ProfileSnapshot, "sources"> =
         saved.repositoryConfig || this.options.readRepositoryConfig
           ? await this.selectRunProfiles(
               run.itemId,
@@ -13508,6 +13593,20 @@ export class Orchestrator {
               withoutLabelProblems(resolveAgentProfiles(config, saved.profileLabels)),
               saved,
             );
+      if (saved.sources?.implementer === "override") {
+        selection.sources = {
+          implementer: "override",
+          reviewer: selection.sources?.reviewer ?? saved.sources.reviewer,
+        };
+        selection.profiles.implementer = saved.profiles.implementer;
+        const requestedModels = { ...selection.requestedModels };
+        const model = saved.requestedModels?.implementer;
+        if (model) requestedModels.implementer = model;
+        else delete requestedModels.implementer;
+        selection.requestedModels = Object.keys(requestedModels).length
+          ? requestedModels
+          : undefined;
+      }
       const { profiles } = selection;
       if (
         Bun.deepEquals(saved.profiles, profiles) &&

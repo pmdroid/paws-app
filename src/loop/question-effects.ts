@@ -66,6 +66,7 @@ import { retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
 import { answerRunnerRepositorySteps } from "./runner-repository";
 import { UNCHANGING_ERROR_REASON } from "./unchanging-error";
+import { RECOVERY_BUDGET_REASON, recoveryRetryAgent } from "./recovery-budget";
 import { AGENT_HUNG_REASON, AGENT_HUNG_STOP, REVIEWER_MODEL_REASON } from "./runner-wait";
 import { recordVisualReviewOutcomeSteps, visualReviewHandoffSteps } from "./visual-review";
 import { replyListSection } from "./review-replies";
@@ -140,6 +141,7 @@ export function questionEffects(
     /** Handoffs the time limit held back, handed over before the answers. */
     held: readonly HeldHandoff[] = [],
     freshRun = false,
+    recoveryAgent?: string,
   ): Steps<void> {
     const item = yield* getWorkItemSteps(q, question.itemId);
     if (!item) return;
@@ -174,6 +176,7 @@ export function questionEffects(
       jobKey,
       now: input.now,
       ...(freshRun ? { freshRun } : {}),
+      ...(recoveryAgent ? { carried: { recoveryAgent } } : {}),
     });
     if (restarted !== null) {
       if (feedback !== null)
@@ -194,6 +197,7 @@ export function questionEffects(
     held: readonly HeldHandoff[] = [],
     replyList = "",
     freshRun = false,
+    recoveryAgent?: string,
   ) {
     if (input.redirect && question.answerEventKey !== null)
       yield* announceLinearTurnSteps(q, question.sessionId, question.answerEventKey, input.now);
@@ -215,6 +219,7 @@ export function questionEffects(
       `resume:answer:${question.id}`,
       held,
       freshRun,
+      recoveryAgent,
     );
   }
   /** A reply is guidance for the agent. It never bypasses a check: that is decided on the item page. */
@@ -460,7 +465,7 @@ export function questionEffects(
     cause = "the runner ran out of memory",
   ): Steps<void> {
     if (!/^\s*stop\b/i.test(question.answer ?? "")) {
-      yield* resume(q, question);
+      yield* resume(q, question, [], "", question.reason === RECOVERY_BUDGET_REASON);
       return;
     }
     yield* consumeTurn(q, question);
@@ -489,6 +494,12 @@ export function questionEffects(
       }
       if (question.reason === UNCHANGING_ERROR_REASON) {
         yield* outOfMemory(q, question, "an error waiting can't change");
+        return;
+      }
+      if (question.reason === RECOVERY_BUDGET_REASON) {
+        const agent = recoveryRetryAgent(question);
+        if (agent) yield* resume(q, question, [], "", true, agent);
+        else yield* outOfMemory(q, question, "the runner recovery budget was spent");
         return;
       }
       if (question.reason === RUNNER_OVERLOADED_REASON) {

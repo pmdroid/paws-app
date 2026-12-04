@@ -1554,3 +1554,41 @@ test("fresh admission previews share the session grace period with execution", a
     await placed.close();
   }
 });
+
+test("an account at its usage limit takes no other item before its reset", async () => {
+  const placed = await placeItem();
+  try {
+    const now = placed.now();
+    const other = await insertQueuedItem(placed.db, { id: "other", now, sessionKey: "session-2" });
+    await recordLinearInstallation(placed.db, {
+      organizationId: "org",
+      oauthClientId: "app-client",
+      appUserId: "app",
+      sessionId: "session-2",
+      teamId: "team",
+      observedAtMs: now,
+    });
+    await bindLinearSessionTask(placed.db, "session-2", other.delegationId, { actorId: "owner" });
+    await seed(placed.db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ ownerUserId: placed.owner })
+        .where(eq(q.t.workItem.id, other.id)),
+    );
+    const ids = async () =>
+      (
+        await placed.placement.candidates({
+          itemId: other.id,
+          profile: { agent: "codex", model: "implementation-model" },
+          role: "implementer",
+          purpose: "work",
+        })
+      ).map((row) => row.id);
+    expect(await ids()).toEqual(expect.arrayContaining(["own", "second"]));
+    await setAgentPolicy(placed.db, "own", { cooldownUntil: now + 60_000 });
+    expect(await ids()).not.toContain("own");
+    expect(await ids()).toContain("second");
+  } finally {
+    await placed.close();
+  }
+});
