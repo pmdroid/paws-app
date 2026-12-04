@@ -44,6 +44,7 @@ import {
 import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
 import { filesystemAlmostFull, type RunnerCodingAgent } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
+import { closeoutLatencyAlerts } from "./closeout-latency";
 
 export const ALERTS_PATH = "/api/alerts";
 
@@ -994,6 +995,7 @@ export async function readAlerts(
       since: since ?? now,
       count,
     })),
+    ...(await closeoutLatencyAlerts(db, now)),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),
   ].sort((a, b) => b.since - a.since);
 }
