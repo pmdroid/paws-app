@@ -1,5 +1,5 @@
+import { join } from "node:path";
 import { CI_TEST_SHARDS, createFakeCiRuns, type FakeCiRun } from "../../src/github";
-import happyPath from "./happy-path";
 import type { Proof } from "./harness";
 
 export default {
@@ -18,7 +18,19 @@ items:
       runner: bun
       full_on: ["widgets.txt"]
 `,
-  agent: happyPath.agent,
+  agent: ({ purpose, worktree }) =>
+    purpose === "implement"
+      ? [
+          { type: "fs_write", path: join(worktree, "widgets.txt"), content: "12\n" },
+          { type: "terminal", command: "git", args: ["add", "widgets.txt"], cwd: worktree },
+          {
+            type: "terminal",
+            command: "git",
+            args: ["commit", "-qm", "Count widgets per shelf"],
+            cwd: worktree,
+          },
+        ]
+      : [],
   async run(proof) {
     const runs: FakeCiRun[] = [];
     const ci = createFakeCiRuns(runs);
