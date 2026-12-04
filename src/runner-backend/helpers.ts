@@ -163,7 +163,7 @@ export function createRemoteSessionAgentRunner(options: {
                     // Other people's runners are not this task's to name.
                     if (code === "not_yours") return;
                     note(runnerId, refusal.detail.replaceAll("-", " "));
-                    if (isBusyRefusal(refusal)) {
+                    if (code === "upgrading" || isBusyRefusal(refusal)) {
                       slotBusy = true;
                       full.push(runnerId);
                       return;

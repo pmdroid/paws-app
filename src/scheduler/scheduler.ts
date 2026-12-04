@@ -1214,6 +1214,9 @@ async function admit(
         return `waiting for a free slot on ${pin.name}, where its session runs (${capacity - Math.max((slots!.open.get(pin.id) ?? 0) + credit(itemId, pin.id), 0)} of ${capacity} busy)`;
       const quota = quotaCooldownLine(verdicts);
       if (quota) return quota;
+      const upgrading = verdicts.runners.filter((runner) => runner.code === "upgrading");
+      if (upgrading.length)
+        return `Waiting for runner upgrades (${upgrading.map((runner) => `${runner.name}: ${runner.rejection}`).join("; ")})`;
       const unoffered = noRunnerOffersLine(verdicts);
       if (unoffered) return unoffered;
       return `No runner can take ${verdicts.repository ?? "this item"}: ${verdicts.runners

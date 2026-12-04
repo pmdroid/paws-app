@@ -294,7 +294,9 @@ export function* recordRunnerHostStatusSteps(
       .values({ runnerId, ...values, reportedAt })
       .onConflictDoUpdate({ target: runnerHostStatus.runnerId, set: { ...values, reportedAt } }),
   );
-  return before?.runnerVersion !== values.runnerVersion;
+  return (
+    before?.runnerVersion !== values.runnerVersion || before?.upgradingTo !== values.upgradingTo
+  );
 }
 
 export type RunnerAgentLimit = { window: string; usedPercent: number; resetsAt: number | null };
