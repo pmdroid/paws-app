@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
@@ -8,7 +16,8 @@ import {
   publishRunnerJob,
   type RunnerJob,
 } from "../src/runner-execution";
-import { executeRunnerCommand } from "../src/runner-worker";
+import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
+import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const roots: string[] = [];
 const pids: number[] = [];
@@ -72,7 +81,6 @@ test("a sign-in check without an account reports no sign-in and starts nothing",
     agent: "codex",
     authenticated: false,
     method: "none",
-    command: "codex login --device-auth",
   });
   expect(loginChecked).toBe(false);
   expect(JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8"))).toEqual(result);
@@ -104,6 +112,59 @@ test("a helper without an account fails as signed out before its agent starts", 
   });
   expect(result.login).toBeUndefined();
   expect(existsSync(join(home, ".claude"))).toBe(false);
+});
+
+test("the worker refuses a missing delivered login and preserves a leftover Claude login", async () => {
+  const root = tempRoot();
+  const home = join(root, "home");
+  const uid = process.getuid!();
+  const gid = process.getgid!();
+  const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
+  const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+  for (const [path, mode] of [
+    [home, 0o700],
+    [spool.root, 0o750],
+    [results.root, 0o770],
+  ] as const) {
+    mkdirSync(path, { mode });
+    chmodSync(path, mode);
+  }
+  const accountHome = signInRunnerAccount(home, "claude");
+  const leftover = join(accountHome, ".claude/.credentials.json");
+  const login = '{"claudeAiOauth":{"accessToken":"fixture"}}';
+  writeFileSync(leftover, login);
+  const executionId = "01K00000000000000000000007";
+  publishRunnerJob(spool, {
+    executionId,
+    command: {
+      id: "check",
+      runnerId: "runner",
+      workspaceId: "workspace",
+      issuedAt: 1,
+      expiresAt: 2,
+      type: "login_check",
+      agent: "claude",
+      account: RUNNER_ACCOUNT,
+    },
+  });
+  const result = await runRunnerWorker({
+    executionId,
+    spool,
+    results,
+    home,
+    workRoot: join(root, "work"),
+  });
+  expect(result).toMatchObject({
+    run: {
+      stopReason: "error",
+      authRequired: true,
+      agentExited: false,
+      errorMessage: `No sign-in for claude account ${RUNNER_ACCOUNT.accountId}: sign in under Settings › Agent accounts in Paws`,
+    },
+    login: { agent: "claude", authenticated: false, method: "none" },
+  });
+  expect(result).not.toHaveProperty("login.command");
+  expect(readFileSync(leftover, "utf8")).toBe(login);
 });
 
 test("the supervisor prepares no home for a job without an account", async () => {

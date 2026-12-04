@@ -173,6 +173,7 @@ test("a new agent home has the current skills when its first worker starts, pinn
   const { spool, results } = prepared(root);
   publishRunnerJob(spool, {
     executionId: "01K00000000000000000000001",
+    credentials: { certificate: "fixture" },
     command: { ...probe.command, id: "cmd-home", account: RUNNER_ACCOUNT },
   });
   const bytes = await new Bun.Archive({ "SKILL.md": "impeccable" }, { compress: "gzip" }).bytes();
@@ -236,6 +237,7 @@ test("a crashed worker resumes on the skills folder it started with, after an up
   for (const executionId of [first, second])
     publishRunnerJob(spool, {
       executionId,
+      credentials: { certificate: "fixture" },
       command: { ...probe.command, id: `cmd-${executionId}`, account: RUNNER_ACCOUNT },
     });
   const bundles = new Map<string, Uint8Array>();
@@ -312,10 +314,12 @@ test("a named job holds its binding home while it runs and never falls back to t
   const unheld = "01K00000000000000000000003";
   publishRunnerJob(spool, {
     executionId: named,
+    credentials: { certificate: "fixture" },
     command: { ...probe.command, id: "cmd-named", account },
   });
   publishRunnerJob(spool, {
     executionId: unheld,
+    credentials: { certificate: "fixture" },
     command: {
       ...probe.command,
       id: "cmd-unheld",

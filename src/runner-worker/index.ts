@@ -167,7 +167,6 @@ import {
   type GitHubReadFailure,
   type HostToolDefinitions,
   type RunnerArtifact,
-  type RunnerCodingAgent,
   type RunnerCommand,
   type RunnerEvent,
   type RunnerHandoverFailure,
@@ -686,7 +685,6 @@ export interface RunnerWorkerResult {
     agent: "claude" | "codex" | "grok" | "opencode";
     authenticated: boolean;
     method: "subscription" | "api_key" | "other" | "none";
-    command: string;
   };
 }
 
@@ -1065,20 +1063,11 @@ async function partialSnapshotClone(
   ]);
 }
 
-function loginCommand(agent: RunnerCodingAgent): string {
-  return agent === "claude"
-    ? "claude auth login"
-    : agent === "codex"
-      ? "codex login --device-auth"
-      : agent === "opencode"
-        ? "opencode auth login"
-        : "grok login";
-}
-
-function refuseWithoutAccount(
-  options: RunnerWorkerOptions,
+function refuseSignIn(
+  options: Pick<RunnerWorkerOptions, "outputDirectory" | "resultsGid" | "resume">,
   executionId: string,
   command: Exclude<RunnerJob["command"], { type: "retro" }>,
+  errorMessage?: string,
 ): RunnerWorkerResult {
   const agent = command.type === "login_check" ? command.agent : command.profile.agent;
   const result: RunnerWorkerResult = {
@@ -1087,7 +1076,7 @@ function refuseWithoutAccount(
     run: {
       role: command.type === "review" ? "reviewer" : "implementer",
       stopReason: "error",
-      errorMessage: `No signed-in ${agent} account on this runner`,
+      errorMessage: errorMessage ?? `No signed-in ${agent} account on this runner`,
       cancelled: false,
       timedOut: false,
       authRequired: true,
@@ -1095,7 +1084,7 @@ function refuseWithoutAccount(
     },
   };
   if (command.type === "login_check")
-    result.login = { agent, authenticated: false, method: "none", command: loginCommand(agent) };
+    result.login = { agent, authenticated: false, method: "none" };
   closeSync(options.resume ? appendJournal(options.outputDirectory) : createJournal(options));
   replaceOutputFile(options, "result.json", JSON.stringify(result));
   return result;
@@ -1142,7 +1131,7 @@ export async function executeRunnerCommand(
   )
     throw new Error("Invalid runner worker configuration");
   const binding = runnerCommandAccount(command);
-  if (!binding) return refuseWithoutAccount(options, job.executionId, command);
+  if (!binding) return refuseSignIn(options, job.executionId, command);
   const home = openRunnerAccountHome(options.home, binding.account, binding.agent, {
     ...(options.owners ? { owners: options.owners } : {}),
   });
@@ -2703,7 +2692,6 @@ export async function executeRunnerCommand(
             : checked?.authMethod === "claude.ai" || checked?.authMethod === "oauth_token"
               ? "subscription"
               : "other",
-        command: loginCommand(command.agent),
       };
     }
     if (agentLimits.length) result.run = { ...result.run, agentLimits };
@@ -3047,14 +3035,20 @@ export async function runRunnerWorker(options: {
   const spool = options.spool;
   const owners = { runnerUid: spool.runnerUid, agentGid: spool.agentGid };
   const job = readRunnerJob(spool, options.executionId);
+  const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
+  const binding = runnerCommandAccount(job.command);
+  const signInError =
+    binding && !job.credentials
+      ? `No sign-in for ${binding.agent} account ${binding.account.accountId}: sign in under Settings › Agent accounts in Paws`
+      : undefined;
   if (job.command.type === "retro") {
     const command = job.command;
     const inputs = readRunnerJobInputs(spool, options.executionId).retro;
     if (!inputs) throw new Error("Runner retro inputs are missing");
-    const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
     const recipient = job.credentials?.certificate;
     return executeRetroCommand({
       executionId: options.executionId,
+      signInError,
       ...(recipient && command.account
         ? {
             returnCredentials: (home: string) =>
@@ -3111,6 +3105,13 @@ export async function runRunnerWorker(options: {
       signal: options.signal,
     });
   }
+  if (signInError)
+    return refuseSignIn(
+      { outputDirectory, resultsGid: options.results.resultsGid, resume: options.resume },
+      job.executionId,
+      job.command,
+      signInError,
+    );
   return executeRunnerCommand({
     job,
     inputs: readRunnerJobInputs(spool, options.executionId),
@@ -3130,7 +3131,7 @@ export async function runRunnerWorker(options: {
           : job.command.type === "helper" && job.command.purpose === "probe_write"
             ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
             : {}),
-    outputDirectory: createRunnerResultDirectory(options.results, options.executionId),
+    outputDirectory,
     workRoot: job.command.type === "task" ? "/var/lib/paws-agent-tasks" : options.workRoot,
     home: options.home,
     resultsGid: options.results.resultsGid,
