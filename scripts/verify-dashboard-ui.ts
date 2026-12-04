@@ -873,6 +873,7 @@ async function captureDesignScreens() {
       {
         ...AGENT_ACCOUNTS[0],
         label: "Pascal · Max",
+        credential: { refreshedAt: now - 120_000, runner: "agentbox" },
         usage: {
           observedAt: now - 120_000,
           limits: [
@@ -933,10 +934,12 @@ async function captureDesignScreens() {
       await page.goto(f.origin + f.fill(path));
       await expect(page.locator("#content h1").first()).toHaveText(heading);
       if (name === "settings-agent-accounts") {
-        await expect(
-          page.getByText("Different subscription: sign in again with the same login"),
-        ).toBeVisible();
-        await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+        await expect(page.locator("[data-account-refreshed]")).toHaveText(
+          /^Last refreshed on agentbox at .+/,
+        );
+        await expect(page.locator('[data-account-id] [aria-label="Runners"]')).toHaveCount(0);
+        await expect(page.getByText("Sign-in not reported")).toHaveCount(0);
+        await expect(page.getByText("Different subscription: sign in again")).toHaveCount(0);
         await expect(page.locator('#agent-account-add option[value="claude"]')).toHaveCount(0);
         await expect(page.getByRole("progressbar")).toHaveCount(3);
         await expect(page.getByRole("button", { name: "Manage Pascal · Max" })).toBeVisible();

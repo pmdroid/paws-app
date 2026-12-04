@@ -4,7 +4,6 @@ import { openAgentDeviceDialog } from "./agent-device-dialog";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { agentAccountsHeader } from "./settings-pages";
-import { readHealthAlerts } from "./health-alerts";
 import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
 import { gridRow, settingsRow, settingsSection, statusGlyph } from "./ui/design-markup";
@@ -35,7 +34,6 @@ export type AccountsView = {
   canManage: boolean;
   accounts: CentralAccount[] | null;
   runners: Record<string, string> | null;
-  mismatches?: ReadonlySet<string>;
   busy: string | null;
   error: string | null;
   rowError?: { id: string; message: string; renameDraft?: string } | null;
@@ -85,16 +83,11 @@ function accountBadge(account: CentralAccount): string {
   return statusGlyph({ state, label });
 }
 
-function accountStatus(account: CentralAccount, runners: Record<string, string> | null): string {
-  const runner = (id: string | null) => (id ? (runners?.[id] ?? id) : "a runner");
+function accountStatus(account: CentralAccount): string {
   if (account.enabled === false) return "Disabled · runs skip this account";
   const parts: string[] = [];
   if (account.credential?.expiresAt)
     parts.push(`Token valid until ${new Date(account.credential.expiresAt).toLocaleDateString()}`);
-  else if (account.credential)
-    parts.push(
-      `Refreshed ${when(account.credential.refreshedAt, true)}${account.credential.runner ? ` by ${runner(account.credential.runner)}` : ""}`,
-    );
   if (account.health === "expiring") parts.push("paste a new token to renew it");
   return parts.join(" · ");
 }
@@ -185,7 +178,7 @@ function accountPanel(
 ): string {
   if (view.confirm === account.id || view.removing === account.id)
     return `<div class="acct-panel">${confirmation(account, view, busy)}</div>`;
-  const status = account.credential ? accountStatus(account, view.runners) : "";
+  const status = account.credential ? accountStatus(account) : "";
   const signIn =
     account.agent === "claude" || !account.credential
       ? ""
@@ -213,26 +206,6 @@ function accountPanel(
   return `<div class="acct-panel">${status ? `<p class="sub" data-account-status>${esc(status)}</p>` : ""}${settingsRow({ label: "Account name", controlId: nameId }, rename)}${token}${actions}${move ? settingsRow({ label: "Run order" }, move) : ""}</div>`;
 }
 
-function accountRunners(account: CentralAccount, view: AccountsView, busy: string): string {
-  const rows = Object.entries(view.runners ?? {}).map(([id, name]) => {
-    const mismatch = view.mismatches?.has(`account_subscription_mismatch:${account.id}:${id}`);
-    const status = mismatch
-      ? "Different subscription: sign in again with the same login"
-      : account.credential?.runner === name
-        ? "Last sign-in refreshed here"
-        : "Sign-in not reported";
-    const action = account.agent === "claude" ? "replace-token" : "sign-in";
-    const button =
-      mismatch && view.canManage && !account.signingIn
-        ? `<button class="btn compact" type="button" data-account-action="${action}"${busy}>Sign in</button>`
-        : "";
-    return `<li><div class="row"><span>${esc(name)}</span>${button}</div><p class="ds-hint">${status}</p></li>`;
-  });
-  return rows.length
-    ? `<ul class="acct-runners acct-list" aria-label="Runners" role="list">${rows.join("")}</ul>`
-    : "";
-}
-
 function accountRow(account: CentralAccount, index: number, count: number, view: AccountsView) {
   const label = esc(account.label);
   const busy = view.busy ? " disabled" : "";
@@ -242,8 +215,13 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       : "";
   const role = count < 2 ? "" : index === 0 ? "Used first" : "Duplicate: remove it";
   const roleLine = role ? `<p class="ds-hint" data-account-role>${esc(role)}</p>` : "";
-  const status = view.canManage ? "" : accountStatus(account, view.runners);
+  const status = view.canManage ? "" : accountStatus(account);
   const statusLine = status ? `<p class="sub" data-account-status>${esc(status)}</p>` : "";
+  const credential = account.credential;
+  const refreshed =
+    credential?.runner && Number.isFinite(credential.refreshedAt)
+      ? `<p class="sub" data-account-refreshed>Last refreshed on ${esc(view.runners?.[credential.runner] ?? credential.runner)} at ${esc(when(credential.refreshedAt, true))}</p>`
+      : "";
   const error =
     view.rowError?.id === account.id
       ? `<p class="settings-message err" role="alert" data-account-error>${esc(view.rowError.message)}</p>`
@@ -277,10 +255,10 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       role: "group",
       "aria-label": account.label,
     },
-    `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${duplicateRemove}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
+    `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${duplicateRemove}${statusLine}${refreshed}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
   );
   const panel = open || [view.confirm, view.removing, view.apiKey].includes(account.id);
-  return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${accountRunners(account, view, busy)}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
+  return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
 }
 
 export function renderAgentAccountSettings(view: AccountsView): string {
@@ -348,15 +326,13 @@ export function createAgentAccountSettings(): {
     const [listing, listed] = await Promise.all([
       request<{ canManage: boolean; accounts: CentralAccount[] }>("/api/runners/agent-accounts"),
       Promise.all([
-        request<{ userId: string; role: string }>("/api/auth/session"),
+        request<{ userId: string }>("/api/auth/session"),
         request<{ runners: { id: string; name: string; ownerUserId: string }[] }>("/api/runners"),
       ]).catch((error) => {
         journalCaught(error, "agent-account-settings.load.runners", null);
         return null;
       }),
     ]);
-    const alerts = listed?.[0].role === "admin" ? await readHealthAlerts() : [];
-    view.mismatches = new Set(alerts.map(({ id }) => id));
     view.canManage = listing.canManage;
     view.accounts = listing.accounts;
     view.runners = listed
