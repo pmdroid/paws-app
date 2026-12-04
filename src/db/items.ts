@@ -1,5 +1,6 @@
 import type { RunnerAccountLimit } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
+import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import {
   and,
   asc,
@@ -273,6 +274,14 @@ export function* applyWorkItemEventSteps(
   );
   if (updated.length === 0) {
     throw new Error(`work item ${id} changed before ${event}`);
+  }
+  if (
+    event === "restart" ||
+    event === "closeout_accepted" ||
+    result.to === "failed" ||
+    isTerminalWorkItemState(result.to)
+  ) {
+    yield* supersedeCloseoutProgressSteps(q, id, record.now ?? Date.now());
   }
   if (current.state !== result.to) yield* wakeMergesBehindSteps(q, record.now ?? Date.now());
   if (result.to === "cancelled")
