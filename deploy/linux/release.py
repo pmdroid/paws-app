@@ -14,10 +14,10 @@ import urllib.request
 
 
 BUN_VERSION = "1.4.4"
-MISE_VERSION = "2026.10.18"
+MISE_VERSION = "2026.11.10"
 MISE_SHA256 = {
-    "linux-x64": "e97c38973336aa2ff350fea50f47b412b266fe263b102b7200ff1e9b118c6942",
-    "linux-arm64": "3a3c72376687ba21a588d0f5a2c88c76f483fb6cdece7b0fc43d5e3132b08a52",
+    "linux-x64": "b603a4f48563fc379a794d9ea2cf9f709ed276c9141068604cb0c59fa3e674a9",
+    "linux-arm64": "86ef275d541c5243cd20b1c0fcd16810e5f3601113d8db09278d0608617a3833",
 }
 MISE_LIMIT = 268_435_456
 # The GitHub CLI the agent uses with its read-only token (GH_CONFIG_DIR). The release carries only
