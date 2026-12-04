@@ -231,6 +231,10 @@ async function fixture(
     exitWorker: () => (finished = true),
     agentExited: () =>
       writeFileSync(join(results.root, execution, "agent-state.txt"), "exited:1", { mode: 0o640 }),
+    agentCloseout: () =>
+      writeFileSync(join(results.root, execution, "agent-state.txt"), "closeout:1", {
+        mode: 0o640,
+      }),
     seals: () => seals,
     grantAttempts: () => grantAttempts,
     rejectPermanently: (status: number, reason?: string) => {
@@ -962,3 +966,22 @@ for (const dead of [false, true])
       }
     },
   );
+
+test("a worker running turn-end Closeout checks does not stall after ten silent minutes", async () => {
+  const f = await fixture();
+  try {
+    f.agentCloseout();
+    await f.tick();
+    f.advance(20 * 60_000);
+    await f.tick();
+    expect(f.stopped()).toBe(0);
+    expect(f.posted).toHaveLength(0);
+    f.agentExited();
+    await f.tick();
+    f.advance(600_000);
+    await f.tickUntil(() => f.posted.length > 0);
+    expect(f.posted).toEqual([expect.objectContaining({ failureReason: "worker_stalled" })]);
+  } finally {
+    await f.cleanup();
+  }
+});

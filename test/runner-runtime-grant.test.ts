@@ -66,6 +66,7 @@ async function fixture(input: {
   chunkMs?: number;
   refuse?: Refusal;
   inTransit?: InTransit;
+  fenceWriteCredential?: boolean;
   githubRead?: { failures: number; token: string; error?: () => Error };
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-grant-"));
@@ -238,6 +239,14 @@ async function fixture(input: {
       async repositoryCredential(_runId, _generation, access, token) {
         if (offline) throw new RunnerRequestError(503, "POST", "/credential", 1);
         accesses.push(access);
+        if (access === "write" && input.fenceWriteCredential)
+          throw new RunnerRequestError(
+            409,
+            "POST",
+            "/v1/runs/run/repository-credential",
+            1,
+            "fenced",
+          );
         refuseInTransit("credential");
         refuseExpired(token, "/v1/runs/run/repository-credential");
         return {
@@ -322,6 +331,10 @@ async function fixture(input: {
       chmodSync(bundle, 0o640);
       event({ type: "checkpoint", reason: "interval", sha: checkpointSha });
     },
+    dropCheckpointBundle() {
+      rmSync(join(directory, `checkpoint-${checkpointSha}.bundle`), { force: true });
+    },
+    status: () => runtime.status(),
     artifact(chunkCount: number) {
       const id = randomUUID();
       const bytes = Buffer.alloc(524_288 * chunkCount - 7, 1);
@@ -392,6 +405,61 @@ linuxOnly("a stalled run publishes its queued checkpoint after reconnecting", as
     await f.cleanup();
   }
 });
+
+linuxOnly(
+  "a fenced write credential during stalled checkpoint publication stops retrying the failure result",
+  async () => {
+    const f = await fixture({ fenceWriteCredential: true });
+    try {
+      f.checkpoint();
+      f.agentExited();
+      f.offline(true);
+      await f.tick();
+      f.advance(600_000);
+      await f.tick();
+      await f.settleUntil("preservation started", f.preserving);
+      f.advance(240_000);
+      await f.settleUntil("preservation timed out", () => f.stopped.length === 2);
+      f.offline(false);
+      f.advance(60_000);
+      await f.settleUntil("write credential refused", () => f.accesses.includes("write"));
+      await f.settleUntil("failure retired", () => f.status().active === null);
+      const writes = f.accesses.filter((access) => access === "write").length;
+      f.advance(120_000);
+      await f.tick();
+      expect(f.accesses.filter((access) => access === "write")).toHaveLength(writes);
+      expect(f.posted).toHaveLength(0);
+    } finally {
+      await f.cleanup();
+    }
+  },
+);
+
+linuxOnly(
+  "a stalled failure with a missing checkpoint bundle still posts without candidateSha",
+  async () => {
+    const f = await fixture({});
+    try {
+      f.checkpoint();
+      f.agentExited();
+      f.offline(true);
+      await f.tick();
+      f.advance(600_000);
+      await f.tick();
+      await f.settleUntil("preservation started", f.preserving);
+      f.advance(240_000);
+      await f.settleUntil("preservation timed out", () => f.stopped.length === 2);
+      f.dropCheckpointBundle();
+      f.offline(false);
+      f.advance(60_000);
+      await f.settleUntil("failure delivered", () => f.posted.length > 0);
+      expect(f.posted[0]).toMatchObject({ failureReason: "worker_stalled" });
+      expect(f.posted[0]).not.toHaveProperty("candidateSha");
+    } finally {
+      await f.cleanup();
+    }
+  },
+);
 
 linuxOnly("the independent worker preserves the stalled run's candidate", async () => {
   const f = await fixture({});

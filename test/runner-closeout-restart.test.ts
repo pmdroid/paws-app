@@ -691,9 +691,11 @@ test.each(["full", "policy", "rulecheck"] as const)(
       });
       await f.until(() => f.placed.length === 1);
       const command = f.placed[0]!;
-      expect(command).toMatchObject({ type: "run", closeoutRulesFirst: true });
-      if (mode === "rulecheck") expect(command).toHaveProperty("closeoutChecks", mode);
-      else expect(command).not.toHaveProperty("closeoutChecks");
+      expect(command).toMatchObject({
+        type: "run",
+        closeoutRulesFirst: true,
+        closeoutChecks: mode,
+      });
       await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
       expect(await running).toMatchObject({ stopReason: "end_turn" });
     } finally {

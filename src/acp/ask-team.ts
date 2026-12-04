@@ -320,7 +320,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
   const worktreePath = options.context.worktreePath;
   const allowCloseoutRun = options.allowCloseoutRun !== false;
   const checksTurn = allowCloseoutRun && options.closeoutChecks !== undefined;
-  const closeoutSignal = (checksTurn ? options.closeoutSignal : undefined) ?? options.signal;
+  const closeoutSignal = options.closeoutSignal ?? options.signal;
   const closeout = worktreePath
     ? createCloseoutSession(worktreePath, {
         policy:
