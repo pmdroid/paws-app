@@ -288,11 +288,13 @@ test("the checks turn skips the carried ids and their missing results are not in
   const report = JSON.stringify({
     required: [
       { id: "lint", kind: "command", result: { exitCode: 0 } },
-      { id: "proof", kind: "command" },
+      { id: "test", kind: "command", status: "from_ci" },
+      { id: "proof", kind: "command", status: "carried" },
     ],
   });
-  expect(incompleteReport(report, ["proof"])).toBeUndefined();
-  expect(incompleteReport(report, [])).toBe("no result for proof (it never started)");
+  expect(incompleteReport(report, ["test", "proof"])).toBeUndefined();
+  expect(incompleteReport(report, ["test"])).toBe("no result for proof (it never started)");
+  expect(incompleteReport(report, ["proof"])).toBe("no result for test (it never started)");
 });
 
 test("the turn prompts run only the pending checks and leave the rest to Closeout", () => {

@@ -1788,6 +1788,12 @@ export function createRemoteAgentRunner(options: {
                       ...(input.role !== "reviewer" && input.closeoutChecks
                         ? { closeoutChecks: input.closeoutChecks }
                         : {}),
+                      ...(input.role !== "reviewer" && input.fromCi?.length
+                        ? { fromCi: [...input.fromCi] }
+                        : {}),
+                      ...(input.role !== "reviewer" && input.carried?.length
+                        ? { carried: [...input.carried] }
+                        : {}),
                       ...(input.role !== "reviewer" && input.closeoutRulesFirst
                         ? { closeoutRulesFirst: true as const }
                         : {}),

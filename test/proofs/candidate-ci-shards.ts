@@ -1,13 +1,45 @@
 import { join } from "node:path";
+import { runAgent, type RunAgentOptions, type RunAgentResult } from "../../src/acp";
+import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
+import { getCloseoutProgress, listWorkItems } from "../../src/db";
 import { CI_TEST_SHARDS, createFakeCiRuns, type FakeCiRun } from "../../src/github";
+import { cloneRunnerPg } from "../e2e-harness";
+import { runnerCheckout } from "../helpers";
 import type { Proof } from "./harness";
 
+export const checks: { fromCi?: readonly string[]; report: string }[] = [];
+
+async function runner(options: RunAgentOptions): Promise<RunAgentResult> {
+  if (options.checkpoint !== false) return runAgent(options);
+  const session = createCloseoutSession(options.worktreePath, {
+    policy: async () => workspacePolicyFiles(options.worktreePath),
+    fromCi: options.fromCi,
+    carried: options.carried,
+  });
+  await session.runRemaining();
+  const report = await session.report();
+  checks.push({ fromCi: options.fromCi, report });
+  return {
+    role: options.role,
+    stopReason: "end_turn",
+    authRequired: false,
+    agentExited: true,
+    cancelled: false,
+    timedOut: false,
+    closeoutReport: report,
+  };
+}
+
 export default {
-  covers: ["src/github/ci-result.ts"],
-  summary:
-    "Closeout takes the nine successful candidate test shards while packaging is still running.",
+  covers: ["src/github/ci-result.ts", "src/loop/orchestrator.ts", "src/runner-backend/index.ts"],
+  summary: "Closeout takes the successful candidate test shards while packaging is still running.",
   policy: `specVersion: "0.1"
 items:
+  - id: lint
+    kind: command
+    gate: beforePR
+    exec: ["true"]
+    timeoutSeconds: 10
   - id: test
     kind: command
     gate: beforePR
@@ -18,19 +50,24 @@ items:
       runner: bun
       full_on: ["widgets.txt"]
 `,
-  agent: ({ purpose, worktree }) =>
-    purpose === "implement"
-      ? [
-          { type: "fs_write", path: join(worktree, "widgets.txt"), content: "12\n" },
-          { type: "terminal", command: "git", args: ["add", "widgets.txt"], cwd: worktree },
-          {
-            type: "terminal",
-            command: "git",
-            args: ["commit", "-qm", "Count widgets per shelf"],
-            cwd: worktree,
-          },
-        ]
-      : [],
+  remoteExecution: (db) => ({
+    agentForSession: () => runAgent,
+    agentForItem: () => cloneRunnerPg({ owner: "acme", repo: "widgets" }, runner, db),
+  }),
+  agent: ({ purpose, itemId }) => {
+    if (purpose !== "implement") return [];
+    const worktree = runnerCheckout(process.env.PAWS_HOME!, itemId);
+    return [
+      { type: "fs_write", path: join(worktree, "widgets.txt"), content: "12\n" },
+      { type: "terminal", command: "git", args: ["add", "widgets.txt"], cwd: worktree },
+      {
+        type: "terminal",
+        command: "git",
+        args: ["commit", "-qm", "Count widgets per shelf"],
+        cwd: worktree,
+      },
+    ];
+  },
   async run(proof) {
     const runs: FakeCiRun[] = [];
     const ci = createFakeCiRuns(runs);
@@ -62,6 +99,23 @@ items:
     );
     const transitions = await proof.transitions();
     const files = await proof.originMainFiles();
+    const [item] = await listWorkItems(proof.store);
+    const progress = item?.acceptedHead
+      ? await getCloseoutProgress(proof.store, item.id, item.acceptedHead)
+      : null;
+    const runnerReport = JSON.parse(checks[0]?.report ?? "{}");
+    const test = runnerReport.required?.find((entry: { id: string }) => entry.id === "test");
+    const testProgress = progress?.steps.find((step) => step.id === "test");
+    proof.expect(
+      "The runner skips test and Closeout records the candidate CI result",
+      checks.length === 1 &&
+        JSON.stringify(checks[0]?.fromCi) === '["test"]' &&
+        test?.status === "from_ci" &&
+        test.result === undefined &&
+        testProgress?.state === "passed" &&
+        (testProgress.detail ?? "").includes("/actions/runs/41"),
+      { checks, testProgress },
+    );
     proof.expect(
       "Closeout takes the candidate CI result and publishes the change without the artifact",
       settled &&

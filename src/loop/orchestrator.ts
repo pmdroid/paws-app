@@ -6042,8 +6042,11 @@ export class Orchestrator {
           ...(heldCheck === undefined || reverifyJobId === undefined
             ? {}
             : { probeJobId: reverifyJobId }),
-          fromCi: [],
-          carried: [],
+          fromCi:
+            commit === head && !rulecheckOnly
+              ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
+              : [],
+          carried: commit === head && !rulecheckOnly ? carried.map((entry) => entry.id) : [],
           ...(commit === head && since ? { since } : {}),
         });
         runnerChecks.set(key, checks);
@@ -6310,6 +6313,8 @@ export class Orchestrator {
             if (activity) activity.since = this.now();
           },
           closeoutChecks: input.rulecheckOnly ? "rulecheck" : "policy",
+          fromCi: input.fromCi,
+          carried: input.carried,
           ...(input.rulesFirst ? { closeoutRulesFirst: true } : {}),
           ...(input.since
             ? {
