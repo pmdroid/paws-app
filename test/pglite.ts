@@ -1,9 +1,11 @@
 import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import { sql, type Logger, type SQL as Query } from "drizzle-orm";
+import { afterAll } from "bun:test";
+import { is, sql, type Logger, type SQL as Query } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import { SQL } from "bun";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -25,6 +27,7 @@ import {
   postgresDb,
   type Db,
   type PgliteDb,
+  type PostgresDb,
 } from "../src/db";
 
 const PGLITE_PACKAGE = Bun.resolveSync("@electric-sql/pglite/package.json", import.meta.dir);
@@ -41,6 +44,80 @@ const TEMPLATE = join(
     .digest("hex")
     .slice(0, 16)}`,
 );
+
+const SCHEMA_TABLES = Object.values(pgSchema)
+  .filter((value) => is(value, PgTable))
+  .map((table) => getTableConfig(table as PgTable).name);
+
+/**
+ * Empty a reused test database without rebuilding it. One transaction-owning block deletes
+ * only the tables with rows, restarts their sequences, drops the objects a test created, and
+ * leaves the session settings a test changed reset. Foreign keys are off for the deletes, so
+ * the order of the tables does not matter.
+ */
+let resetScript: string | undefined;
+
+function resetDatabaseScript(): string {
+  if (resetScript !== undefined) return resetScript;
+  const expected = SCHEMA_TABLES.map((name) => `'${name.replaceAll("'", "''")}'`).join(", ");
+  resetScript = `DO $paws$
+DECLARE r record;
+BEGIN
+  PERFORM set_config('session_replication_role', 'replica', true);
+  FOR r IN SELECT t.tgname, c.relname FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE NOT t.tgisinternal AND n.nspname = 'public'
+  LOOP EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', r.tgname, r.relname); END LOOP;
+  FOR r IN SELECT c.relname FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+      AND c.relname <> ALL (ARRAY[${expected}]::text[])
+  LOOP EXECUTE format('DROP TABLE IF EXISTS %I CASCADE', r.relname); END LOOP;
+  FOR r IN SELECT c.relname FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind = 'v'
+  LOOP EXECUTE format('DROP VIEW IF EXISTS %I CASCADE', r.relname); END LOOP;
+  FOR r IN SELECT c.relname FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind = 'm'
+  LOOP EXECUTE format('DROP MATERIALIZED VIEW IF EXISTS %I CASCADE', r.relname); END LOOP;
+  FOR r IN SELECT c.relname FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind = 'S'
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d
+        WHERE (d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i'))
+          OR (d.refclassid = 'pg_class'::regclass AND d.refobjid = c.oid))
+  LOOP EXECUTE format('DROP SEQUENCE IF EXISTS %I CASCADE', r.relname); END LOOP;
+  FOR r IN SELECT p.oid::regprocedure::text AS name FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+  LOOP EXECUTE 'DROP ROUTINE IF EXISTS ' || r.name || ' CASCADE'; END LOOP;
+  FOR r IN SELECT c.oid::regclass::text AS name FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind = 'r' AND n.nspname = 'public' AND pg_relation_size(c.oid) > 0
+  LOOP EXECUTE 'DELETE FROM ' || r.name; END LOOP;
+  FOR r IN SELECT sequencename FROM pg_sequences
+    WHERE schemaname = 'public' AND last_value IS NOT NULL
+  LOOP EXECUTE format('ALTER SEQUENCE %I RESTART', r.sequencename); END LOOP;
+  PERFORM set_config('session_replication_role', 'origin', true);
+END $paws$`;
+  return resetScript;
+}
+
+type Execute = (text: string) => Promise<unknown>;
+
+async function resetConnection(exec: Execute): Promise<void> {
+  try {
+    await exec("ROLLBACK");
+  } catch {
+    // No transaction is the usual case; a failed transaction is cleared before the reset.
+  }
+  await exec(resetDatabaseScript());
+  await exec("RESET ALL");
+}
 
 let template: Promise<string> | undefined;
 
@@ -137,16 +214,42 @@ export async function sqlRun(db: Db, text: string, params: unknown[] = []): Prom
   await sqlRows(db, text, params);
 }
 
+const idlePglite: PgliteDb[] = [];
+
+/** A migrated store, reused with a reset between tests instead of rebuilt. */
 export async function tempStore(
   env: Record<string, string | undefined> = process.env,
 ): Promise<{ db: Db; close(): Promise<void> }> {
+  closingStores = false;
   const base = env.PAWS_TEST_DATABASE_URL;
   if (base) {
     const server = await serverPostgres(base, 1);
     return { db: server.store, close: server.close };
   }
-  const pg = await pgliteDb();
-  return { db: postgresDb(pg), close: () => pg.$client.close() };
+  let pg = idlePglite.pop();
+  if (pg === undefined) pg = await pgliteDb();
+  const store = pg;
+  await resetConnection((text) => store.$client.exec(text));
+  let released = false;
+  return {
+    db: postgresDb(store),
+    async close() {
+      if (released) return;
+      released = true;
+      if (closingStores) await store.$client.close();
+      else idlePglite.push(store);
+    },
+  };
+}
+
+try {
+  afterAll(async () => {
+    closingStores = true;
+    for (const entry of idlePostgres.splice(0)) await entry.pg.$client.close().catch(() => {});
+    for (const pg of idlePglite.splice(0)) await pg.$client.close().catch(() => {});
+  });
+} catch {
+  // Fixture processes import this module outside the test runner; they have no afterAll hooks.
 }
 
 const EXTENDED = new Set([..."PBDECH"].map((type) => type.charCodeAt(0)));
@@ -189,11 +292,41 @@ const exists = async (admin: SQL, name: string) =>
 
 const uniqueName = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "")}`;
 
+const SERVER_FINGERPRINT = createHash("sha256").update(JOURNAL).digest("hex").slice(0, 16);
+const APPLICATION_NAME = `paws-test-${process.pid}`;
+
 let serverTemplate: Promise<string> | undefined;
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Databases whose worker has exited; a live worker keeps its connections open. */
+async function removeAbandonedDatabases(admin: SQL): Promise<void> {
+  const abandoned = await admin<{ datname: string }[]>`
+    SELECT d.datname FROM pg_database d
+    WHERE d.datname LIKE 'paws_test_%'
+      AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname)
+  `;
+  for (const { datname } of abandoned) {
+    const pid = Number(datname.split("_")[3]);
+    if (!Number.isSafeInteger(pid) || alive(pid)) continue;
+    await admin.unsafe(`DROP DATABASE IF EXISTS "${datname}" WITH (FORCE)`);
+  }
+}
 
 function migratedServerTemplate(base: string): Promise<string> {
   serverTemplate ??= onServer(base, async (admin) => {
-    const name = `paws_template_${createHash("sha256").update(JOURNAL).digest("hex").slice(0, 16)}`;
+    // A previous file in this worker may have left a connection behind.
+    await admin`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+      WHERE application_name = ${APPLICATION_NAME} AND pid <> pg_backend_pid()`;
+    await removeAbandonedDatabases(admin);
+    const name = `paws_template_${SERVER_FINGERPRINT}`;
     if (await exists(admin, name)) return name;
     const build = uniqueName("paws_build");
     await admin.unsafe(`CREATE DATABASE ${build}`);
@@ -213,19 +346,43 @@ function migratedServerTemplate(base: string): Promise<string> {
   return serverTemplate;
 }
 
+type PooledPostgres = { name: string; url: string; pg: PostgresDb; store: Db };
+
+let closingStores = false;
+const idlePostgres: PooledPostgres[] = [];
+let nextSlot = 0;
+
+/**
+ * A migrated database on the test server. Each worker clones one per concurrent store the
+ * first time it needs it, then reuses it by a stable name and resets it before every test.
+ */
 export async function serverPostgres(base: string, max?: number): Promise<TestPostgres> {
-  const source = await migratedServerTemplate(base);
-  const name = uniqueName("paws_test");
-  await onServer(base, (admin) => admin.unsafe(`CREATE DATABASE ${name} TEMPLATE ${source}`));
-  const url = new URL(databaseUrl(base, name));
-  if (max !== undefined) url.searchParams.set("max", String(max));
-  const pg = openPostgres(url.toString());
+  closingStores = false;
+  let entry = idlePostgres.pop();
+  if (entry === undefined) {
+    const source = await migratedServerTemplate(base);
+    const name = `paws_test_${SERVER_FINGERPRINT}_${process.pid}_${++nextSlot}`;
+    await onServer(base, async (admin) => {
+      if (!(await exists(admin, name)))
+        await admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${source}"`);
+    });
+    const url = new URL(databaseUrl(base, name));
+    if (max !== undefined) url.searchParams.set("max", String(max));
+    url.searchParams.set("application_name", APPLICATION_NAME);
+    const pg = openPostgres(url.toString());
+    entry = { name, url: url.toString(), pg, store: postgresDb(pg) };
+  }
+  const pooled = entry;
+  await resetConnection((text) => pooled.pg.$client.unsafe(text));
+  let released = false;
   return {
-    url: url.toString(),
-    store: postgresDb(pg),
+    url: pooled.url,
+    store: pooled.store,
     async close() {
-      await pg.$client.close();
-      await onServer(base, (admin) => admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`));
+      if (released) return;
+      released = true;
+      if (closingStores) await pooled.pg.$client.close();
+      else idlePostgres.push(pooled);
     },
   };
 }
