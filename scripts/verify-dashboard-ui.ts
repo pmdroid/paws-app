@@ -37,7 +37,7 @@ const f = await startDashboardFixture(
               }
             : { packages: [] },
       }
-    : {},
+    : { agentSettings: args.includes("--failover-context") },
 );
 
 const browser = await chromium.launch({
@@ -601,36 +601,20 @@ async function verifyFailoverContext() {
     now: Date.now(),
   });
   for (const width of [1440, 390]) {
-    current = `failover-context@${width}`;
     const page = await open(width, f.adminCookie);
-    await page.emulateMedia({ colorScheme: "light" });
-    const settings = {
-      defaults: {
-        implementer: { agent: "claude", model: "opus" },
-        reviewer: { agent: "codex", model: "gpt-5.4" },
-      },
-      failoverContext: "recent",
-    };
     await page.route("**/api/runners/models", (route) => route.fulfill({ json: { catalogs: [] } }));
-    await page.route("**/api/settings/agents", async (route) => {
-      if (route.request().method() === "PUT") {
-        expect(route.request().postDataJSON().failoverContext).toBe("full");
-        settings.failoverContext = "full";
-      }
-      await route.fulfill({ json: settings });
-    });
     await page.goto(`${f.origin}/dashboard/workspace/agents`);
     const group = page.getByRole("radiogroup", { name: "When work moves to another agent" });
-    await expect(group.getByRole("radio")).toHaveCount(3);
-    await expect(group.getByRole("radio", { name: "Note and the latest work" })).toBeChecked();
     await group.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, `settings-agents-failover-${width}.png`) });
     await group.getByText("Full conversation", { exact: true }).click();
     await page.getByRole("button", { name: "Save settings" }).click();
     await expect(page.getByText(/Agent settings saved/)).toBeVisible();
-    await page.reload();
-    await expect(group.getByRole("radio", { name: "Full conversation" })).toBeChecked();
-    await page.context().close();
+    const member = await open(width);
+    await member.goto(`${f.origin}/dashboard/workspace/agents`);
+    await expect(member.getByText("Full conversation", { exact: true })).toBeVisible();
+    await expect(member.locator("#agent-settings-form")).toHaveCount(0);
+    await member.screenshot({ path: join(out, `settings-agents-member-${width}.png`) });
   }
   expect(errors).toEqual([]);
 }
@@ -2460,7 +2444,7 @@ async function verifyDashboard() {
         .getByRole("link");
       const own = ["Your account", "Agent accounts"];
       await expect(settingsMenu).toHaveText(
-        viewer === admin ? own : [...own, "Repositories", "Issue splits", "Issue VMs"],
+        viewer === admin ? own : [...own, "Agents", "Repositories", "Issue splits", "Issue VMs"],
       );
       await expect(settingsMenu.and(viewer.locator('[aria-current="page"]'))).toHaveText(
         "Your account",

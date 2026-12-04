@@ -9,6 +9,7 @@ import type {
 } from "../agent-settings";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
+import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
 const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
@@ -26,16 +27,25 @@ const FAILOVER_CONTEXT_OPTIONS = [
   ["full", "Full conversation", "Adds the earlier conversation, up to about 50k tokens."],
 ] as const;
 
-function failoverContextRow(context: AgentSettings["failoverContext"] = "note"): string {
+function failoverContextRow(
+  context: AgentSettings["failoverContext"] = "note",
+  readOnly = false,
+): string {
+  const [, selected, description] =
+    FAILOVER_CONTEXT_OPTIONS.find(([value]) => value === context) ?? FAILOVER_CONTEXT_OPTIONS[0];
   return `<section class="ds-setting">
     <div><span id="failover-context-label">When work moves to another agent</span></div>
-    <div class="col" role="radiogroup" aria-labelledby="failover-context-label">${FAILOVER_CONTEXT_OPTIONS.map(
-      ([value, label, hint]) => `<label class="ds-choice">
+    ${
+      readOnly
+        ? `<div><span>${selected}</span><p class="ds-hint">${description}</p></div>`
+        : `<div class="col" role="radiogroup" aria-labelledby="failover-context-label">${FAILOVER_CONTEXT_OPTIONS.map(
+            ([value, label, hint]) => `<label class="ds-choice">
         <input id="failover-context-${value}" type="radio" name="failoverContext" value="${value}" aria-label="${label}" aria-describedby="failover-context-${value}-hint" ${value === context ? "checked" : ""}>
         <span class="ds-choice-mark ds-choice-radio" aria-hidden="true"></span>
         <span class="min-w-0 flex-1"><span class="text-[length:var(--t-body)] font-medium">${label}</span><span id="failover-context-${value}-hint" class="ds-hint">${hint}</span></span>
       </label>`,
-    ).join("")}</div>
+          ).join("")}</div>`
+    }
   </section>`;
 }
 
@@ -116,6 +126,7 @@ export function valueRow(id: string, label: string, value: string, body: string,
 type PresetRow = { name: string; preset: AgentPreset };
 
 type SettingsView = {
+  memberContext?: NonNullable<AgentSettings["failoverContext"]>;
   presetRows?: PresetRow[];
   data: AgentSettings | null;
   busy: string | null;
@@ -131,6 +142,7 @@ type SettingsView = {
 
 export function renderAgentSettings(view: SettingsView): string {
   if (view.denied) return "";
+  if (view.memberContext) return failoverContextRow(view.memberContext, true);
   if (!view.data)
     return view.error === null
       ? '<p class="sub" role="status">Loading agent settings…</p>'
@@ -262,6 +274,7 @@ export function createAgentSettings(
 } {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
+  let reader = "";
   let generation = 0;
   let catalogTimer: ReturnType<typeof setTimeout> | undefined;
   let view: SettingsView = {
@@ -379,9 +392,9 @@ export function createAgentSettings(
   const load = () =>
     request("Loading agent settings…", async () => {
       const started = generation;
-      let data: AgentSettings;
+      let data: AgentSettings | { failoverContext: NonNullable<AgentSettings["failoverContext"]> };
       try {
-        data = await settingsRequest<AgentSettings>(engine!, "GET");
+        data = await settingsRequest<typeof data>(engine!, "GET");
       } catch (error) {
         journalCaught(error, "agent-settings.createAgentSettings.settingsRequest", null);
         if (started !== generation) return;
@@ -393,6 +406,11 @@ export function createAgentSettings(
       }
       if (started !== generation) return;
       view.denied = false;
+      view.memberContext = "defaults" in data ? undefined : data.failoverContext;
+      if (!("defaults" in data)) {
+        view.data = null;
+        return;
+      }
       view.data = data;
       view.presetRows = Object.entries(data.presets ?? {}).map(([name, preset]) => ({
         name,
@@ -536,13 +554,15 @@ export function createAgentSettings(
       if (!view.busy) view.data = null;
     },
     mount(next, nextEngine) {
-      if (root === next && engine === nextEngine) return;
+      const nextReader = workspaceReader();
+      if (root === next && engine === nextEngine && reader === nextReader) return;
       clearTimeout(catalogTimer);
       root?.removeEventListener("click", click);
       root?.removeEventListener("submit", submit);
       root?.removeEventListener("change", change);
       root?.removeEventListener("input", change);
-      const sourceChanged = engine !== nextEngine;
+      const sourceChanged = engine !== nextEngine || reader !== nextReader;
+      reader = nextReader;
       root = next;
       engine = nextEngine;
       if (sourceChanged) {

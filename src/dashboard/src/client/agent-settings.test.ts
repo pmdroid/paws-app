@@ -45,6 +45,13 @@ function view(data: AgentSettings | null = settings()) {
 }
 
 describe("agent settings", () => {
+  test("members see the saved choice as read-only text", () => {
+    setSettingsAdmin(false);
+    const html = renderAgentSettings({ ...view(null), memberContext: "full" });
+    expect(html).toContain("Full conversation");
+    expect(html).not.toMatch(/<(form|input|button)\b/);
+  });
+
   test("global defaults must have independent profiles", () => {
     const data = settings();
     expect(settingsProblems(data)).toEqual([]);

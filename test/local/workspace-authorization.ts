@@ -381,14 +381,17 @@ export async function probeWorkspaceAuthorization(
       { own: ownArtifact.status, foreign: foreignArtifact.status, reads },
     );
     const settings = await fetch(`${origin}/api/settings/agents`, { headers: headers(member) });
+    const memberSettings = await settings.json();
     const probe = await fetch(`${origin}/api/settings/agents/test`, {
       method: "POST",
       headers: headers(member),
       body: JSON.stringify({ profile: { agent: "claude", model: null } }),
     });
     observe(
-      "members cannot read admin settings or invoke host credential probes",
-      settings.status === 403 && probe.status === 403,
+      "members can read only failover context and cannot invoke host credential probes",
+      settings.status === 200 &&
+        Bun.deepEquals(memberSettings, { failoverContext: "note" }) &&
+        probe.status === 403,
       { settings: settings.status, probe: probe.status },
     );
     const skills = (session: typeof owner, body?: unknown) =>
@@ -446,7 +449,6 @@ export async function probeWorkspaceAuthorization(
       { skillStatuses, skillAudit },
     );
     const adminRoutes = [
-      "/api/settings/agents",
       "/api/settings/merging",
       "/api/settings/hooks",
       "/api/settings/skills",

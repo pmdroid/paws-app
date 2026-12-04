@@ -54,11 +54,14 @@ export async function handleAgentSettingsRequest(
   if (url.pathname !== SETTINGS_PATH) return null;
   if (!localRequest(request, options.trustedOrigin))
     return json({ error: "Agent settings are only available on the local Paws origin" }, 403);
-  if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can read or change agent settings." }, 403);
+  const readOnly = options.role !== undefined && !isWorkspaceAdmin(options.role);
+  if (readOnly && request.method !== "GET")
+    return json({ error: "Only workspace admins can change agent settings." }, 403);
   if (request.method === "GET" && url.pathname === SETTINGS_PATH) {
     try {
       const config = loadSettings(options.home);
+      if (readOnly)
+        return json({ failoverContext: config.agentSettings?.failoverContext ?? "note" });
       return json({
         failoverContext: "note",
         ...readAgentSettings(config),
