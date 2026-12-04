@@ -151,7 +151,7 @@ describePglite((connect) => {
         status: 400,
         body: {
           error:
-            "Codex accounts can't sign in with a setup token. Use a runner sign-in, a browser sign-in, or an API key.",
+            "Codex accounts can't sign in with a setup token. Use a browser sign-in or an API key.",
         },
       });
       expect(await db.run((q) => agentCredentialCiphertextSteps(q, String(codex.id)))).toBeNull();
