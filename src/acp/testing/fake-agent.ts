@@ -2,7 +2,15 @@ import { tmpdir } from "node:os";
 import { journalCaught } from "../../journal";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import type { FakeResult, FakeScript, FakeStep } from "./script";
 
@@ -228,7 +236,12 @@ async function handle(message: {
   if (message.method === "session/new") {
     const sessionMeta = message.params?.["_meta"];
     if (sessionMeta) state.sessionMeta = sessionMeta;
-    if (process.env.CODEX_HOME) state.codexHome = process.env.CODEX_HOME;
+    if (process.env.CODEX_HOME) {
+      state.codexHome = process.env.CODEX_HOME;
+      const auth = join(state.codexHome, "auth.json");
+      if (existsSync(auth)) state.codexAuthPath = realpathSync(auth);
+    }
+    if (process.env.INITIAL_AGENT_MODE) state.initialAgentMode = process.env.INITIAL_AGENT_MODE;
     persist();
     send({ jsonrpc: "2.0", id: message.id, result: { sessionId, configOptions: configOptions() } });
     return;

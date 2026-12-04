@@ -43,7 +43,7 @@ import {
   type AgentRole,
 } from "./adapters";
 import { startAskTeamBridge, type AskTeamBridge, type AskTeamHook } from "./ask-team";
-import { installCloseoutStopHook, installCodexSkillsHome } from "./closeout-hook";
+import { installCloseoutStopHook, installCodexRunHome } from "./closeout-hook";
 import { watchHookFailures } from "./workspace-hooks";
 import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth, type AuthCheckResult } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
@@ -224,12 +224,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           ...(options.agentSkills ? { codexSkills: options.agentSkills.codex } : {}),
         })
       : undefined;
-  const codexSkillsHome =
-    !stopHook && profile.agent === "codex" && options.agentSkills
-      ? await installCodexSkillsHome({
+  const codexRunHome =
+    !stopHook && profile.agent === "codex"
+      ? await installCodexRunHome({
           runDirectory: directory,
           sourceEnv,
-          codexSkills: options.agentSkills.codex,
+          codexSkills: options.agentSkills?.codex,
         })
       : undefined;
   const sessionMeta =
@@ -243,7 +243,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     ...(options.ghConfigDir ? { GH_CONFIG_DIR: options.ghConfigDir } : {}),
     ...attributionEnv,
     ...stopHook?.env,
-    ...codexSkillsHome,
+    ...codexRunHome,
+    ...(profile.agent === "codex" ? { INITIAL_AGENT_MODE: "workspace-write" } : {}),
   };
   const sandboxed = options.sandbox
     ? sandboxedLaunch({

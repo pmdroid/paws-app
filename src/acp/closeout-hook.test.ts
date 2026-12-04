@@ -27,7 +27,7 @@ import {
   codexConfigWithStopHook,
   codexStopHookTrustHash,
   installCloseoutStopHook,
-  installCodexSkillsHome,
+  installCodexRunHome,
 } from "./closeout-hook";
 
 const roots: string[] = [];
@@ -1055,7 +1055,7 @@ test("overlay propagates unexpected source errors without logging them twice", a
   const restore = setJournalSink((line) => lines.push(line));
   try {
     await expect(
-      installCodexSkillsHome({
+      installCodexRunHome({
         runDirectory: join(root, "run"),
         sourceEnv: { CODEX_HOME: source },
         codexSkills: skills,

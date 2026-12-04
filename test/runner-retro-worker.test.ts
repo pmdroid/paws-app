@@ -220,14 +220,16 @@ test("a read-only turn of the frozen profile returns its JSON through the durabl
   ]);
 });
 
-test("a codex retro runs in its bound account's home, not the machine login", async () => {
+test("a Codex retro uses the bound account's login in its run home", async () => {
   const run = options([text(reply), { type: "end" }]);
   mkdirSync(join(run.options.home, ".codex"), { recursive: true });
   writeFileSync(join(run.options.home, ".codex", "auth.json"), "{}");
+  const accountAuth = join(runnerAccountHome(run.options.home, account), ".codex", "auth.json");
+  writeFileSync(accountAuth, "{}");
   const { result } = await executeRetroCommand(run.options);
   expect(result.outcome).toBe("completed");
   const trace = JSON.parse(readFileSync(run.recorded, "utf8"));
-  expect(trace.codexHome).toBe(join(runnerAccountHome(run.options.home, account), ".codex"));
+  expect(trace.codexAuthPath).toBe(accountAuth);
 });
 
 test("a retro without an account never starts the agent with the machine login", async () => {
