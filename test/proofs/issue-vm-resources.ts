@@ -68,7 +68,7 @@ export default {
         workspaceId: workspace.id,
         memberUserId: userId,
         grantedBy: userId,
-        limit: 3,
+        limit: 4,
         endsAt: NOW + 60_000,
         now: NOW,
       }),
@@ -95,14 +95,14 @@ export default {
     const spec = async (id: string) =>
       (await db.run((q) => q.all(q.orm.select().from(q.t.issueVm)))).find((vm) => vm.itemId === id)
         ?.spec;
-    const configure = (pinnedCpus: number | null, pinnedMemoryGb: number | null) =>
+    const configure = (pinnedCpus: number | null, pinnedMemoryGb: number | null, maxCpus = 4) =>
       db.run((q) =>
         changeRepositoryVmSettingSteps(q, {
           workspaceId: workspace.id,
           repository: REPOSITORY,
           now: NOW,
           updatedBy: userId,
-          change: () => ({ maxCpus: 4, maxMemoryGb: 8, pinnedCpus, pinnedMemoryGb }),
+          change: () => ({ maxCpus, maxMemoryGb: 8, pinnedCpus, pinnedMemoryGb }),
         }),
       );
     await queue("default");
@@ -201,10 +201,23 @@ export default {
       pinned?.vcpus === 2 && pinned.memoryGb === 4,
       pinned,
     );
+    await configure(null, null, 8);
+    repo.files.set(
+      REPOSITORY,
+      "version: 1\nvm:\n  resources: {cpus: 4, memory_gb: 8}\n  max: {cpus: 2}\n  pinned: {memory_gb: 4}\n",
+    );
+    await queue("file-settings");
+    await pass();
+    const capped = await spec("file-settings");
+    proof.expect(
+      "the file caps a 4 vCPU request at 2 despite the saved cap of 8, and pins memory to 4 GB",
+      capped?.vcpus === 2 && capped.memoryGb === 4,
+      capped,
+    );
     await createIssueVmSweep(db, { drivers: { host: driver }, now: () => NOW })();
     proof.expect(
-      "the driver starts exactly the three admitted VMs",
-      driver.calls.filter((call) => call.op === "create").length === 3,
+      "the driver starts exactly the four admitted VMs",
+      driver.calls.filter((call) => call.op === "create").length === 4,
     );
   },
 } satisfies Proof;
