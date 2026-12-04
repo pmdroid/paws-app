@@ -5,6 +5,7 @@ import {
   enqueueJobOnceSteps,
   getWorkItemSteps,
   itemActivityFactsSteps,
+  lastRunnerWorkEventTimeSteps,
   listAgentCloseoutSteps,
   listCloseoutProgressSteps,
   listJobsSteps,
@@ -19,7 +20,7 @@ import { CI_RECHECK_WAIT_MS } from "./ci-recheck";
 import { RETRY_CLOSEOUT } from "./closeout-recovery";
 import { askSteps } from "./operations";
 
-const QUIET_MS = 30 * 60_000;
+const QUIET_WITHOUT_RUNNER_MS = 15 * 60_000;
 
 /**
  * The retry is keyed on the item and head, not the run: `run.reverify` opens a new run for the
@@ -65,23 +66,28 @@ export async function recoverStalledCloseout(
       listAgentCloseoutSteps(q, item.currentRunId ? [item.currentRunId] : []),
     );
     const checks = input.checksActivity?.(id);
-    const since =
-      checks?.since ??
-      Math.max(
-        times.get(id) ?? 0,
-        retry?.createdAt ?? 0,
-        ...records.map((p) => p.updatedAt),
-        ...agentCloseout.map((e) => e.at),
-      );
     const facts = await store.run((q) => itemActivityFactsSteps(q, item, input.now));
     if (
-      input.now - since < (checks ? 15 * 60_000 : QUIET_MS) ||
       checks?.running ||
       (facts.ciWaitSince !== null && input.now - facts.ciWaitSince < ciWaitGraceMs) ||
-      (!checks && facts.liveRunner) ||
+      facts.liveRunner !== null ||
+      facts.slotWait !== null ||
+      facts.heldSince !== null ||
       facts.usagePause
     )
       continue;
+    const runnerEventAt = item.currentRunId
+      ? await store.run((q) => lastRunnerWorkEventTimeSteps(q, item.currentRunId!))
+      : null;
+    const since = Math.max(
+      checks?.since ?? 0,
+      times.get(id) ?? 0,
+      retry?.createdAt ?? 0,
+      runnerEventAt ?? 0,
+      ...records.map((p) => p.updatedAt),
+      ...agentCloseout.map((e) => e.at),
+    );
+    if (input.now - since < QUIET_WITHOUT_RUNNER_MS) continue;
     // A failed cancel must not stop the sweep: the job would go dead and strand the other items.
     try {
       // Fence the old job before joining it, preventing a competing finalizer recovery.

@@ -83,6 +83,9 @@ describe("local agent settings API", () => {
     const saved = await handleAgentSettingsRequest(update(), options);
     expect(saved?.status).toBe(200);
     expect(await saved!.json()).toMatchObject({ failoverContext: "recent" });
+    const member = await handleAgentSettingsRequest(request(), { ...options, role: "member" });
+    expect(member?.status).toBe(200);
+    expect(await member!.json()).toEqual({ failoverContext: "recent" });
     const invalid = request(undefined, "PUT", { ...settings, failoverContext: "all" });
     expect((await handleAgentSettingsRequest(invalid, options))?.status).toBe(400);
     expect(await (await handleAgentSettingsRequest(request(), options))!.json()).toMatchObject({

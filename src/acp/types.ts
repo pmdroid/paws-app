@@ -99,7 +99,7 @@ export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => voi
 export type AgentIdentity = { session: string; model: string; provider: string };
 
 export interface RunAgentOptions {
-  onAgentProcessState?: (state: "running" | "exited") => void;
+  onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;
   skillsRoot?: string;
   agentSkills?: { claude: string; codex: string };

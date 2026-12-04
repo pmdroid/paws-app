@@ -1,7 +1,20 @@
-import { and, eq, gt, inArray, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { JOB_KIND, delegationHasOpenWork, type WorkItemState } from "../core";
 import { type Q, type Db } from "./db";
+import { clearAbandonedRunnerReservationsSteps } from "./runner-reservations";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
 import { ciWaitingSql, laneHelperSql } from "./runner-capacity";
@@ -104,6 +117,14 @@ export function* itemPathHintsSteps(q: Q, itemId: string) {
   return row ?? null;
 }
 
+export function* lockSchedulerAdmissionSteps(q: Q) {
+  yield* q.exec(
+    q.orm
+      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended(${"scheduler-admission"}, 0))` })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
 export function* listSchedulerAdmissionsSteps(q: Q) {
   const { job, schedulerAdmission } = q.t;
   return yield* q.all(
@@ -183,6 +204,7 @@ export async function saveSchedulerAdmission(store: Db, row: SchedulerAdmission)
 }
 
 export function* schedulerItemsSteps(q: Q, now: number) {
+  yield* clearAbandonedRunnerReservationsSteps(q, now);
   const i = alias(q.t.workItem, "i");
   const e = alias(q.t.mergeQueueEntry, "e");
   const s = alias(q.t.linearSession, "s");
@@ -251,12 +273,14 @@ export function* schedulerItemsSteps(q: Q, now: number) {
       .where(
         sql`${sql.raw(delegationHasOpenWork("i.delegation_id"))} OR i.state IN ('running','verifying','recovering','awaiting_input','paused','merge_queue')
         OR EXISTS(SELECT 1 FROM run live WHERE live.item_id=i.id AND live.status IN ('active','provisioning'))`,
-      ),
+      )
+      .orderBy(asc(i.id)),
   );
   return rows as SchedulerItem[];
 }
 
 export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
+  yield* clearAbandonedRunnerReservationsSteps(q, now);
   const r = alias(q.t.runner, "r");
   const { vmHost } = q.t;
   const least = sql.raw("LEAST");
@@ -332,6 +356,7 @@ export function* pendingRunnerWaitsSteps(q: Q, seenAfter: number) {
 }
 
 export function* schedulerRunnerSlotsSteps(q: Q, now: number) {
+  yield* clearAbandonedRunnerReservationsSteps(q, now);
   const { job, schedulerAdmission: admission, workItem: item } = q.t;
   const runnerId = jsonField(job.payload, "admissionRunnerId");
   return yield* q.all(

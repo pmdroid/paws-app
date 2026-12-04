@@ -1,4 +1,5 @@
 import { createCostsHandler } from "../src/costs";
+import { useMemorySettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,11 +27,13 @@ export type DashboardFixture = Awaited<ReturnType<typeof startDashboardFixture>>
 
 export async function startDashboardFixture(
   options: {
+    agentSettings?: boolean;
     linearUsage?: () => Promise<LinearUsage>;
     readRepositoryVm?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryVm"];
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), "paws-dashboard-fixture-"));
+  const settings = options.agentSettings ? useMemorySettings(home) : undefined;
   let statements = 0;
   const pg = await pgliteDb({ logger: { logQuery: () => void statements++ } });
   const db = postgresDb(pg);
@@ -185,7 +188,7 @@ export async function startDashboardFixture(
         submit: async (input) => (answers.push(input), "answered"),
       }),
     ...(options.linearUsage ? { linearUsage: options.linearUsage } : {}),
-    ...(options.readRepositoryVm
+    ...(options.agentSettings || options.readRepositoryVm
       ? { agentSettings: { home, readRepositoryVm: options.readRepositoryVm } }
       : {}),
   });
@@ -221,6 +224,7 @@ export async function startDashboardFixture(
     },
     async close() {
       await server.stop(true);
+      settings?.release();
       await pg.$client.close();
       rmSync(home, { recursive: true, force: true });
     },

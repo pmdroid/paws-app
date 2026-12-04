@@ -69,12 +69,6 @@ const SIGN_INS: Record<
   Partial<Record<RunnerAgentSignIn, { path: string; data: string }[]>>
 > = {
   claude: {
-    stored: [
-      {
-        path: ".claude/.credentials.json",
-        data: encode({ claudeAiOauth: { accessToken: ACCESS, refreshToken: REFRESH } }),
-      },
-    ],
     oauth_token: [
       {
         path: ".claude/paws-oauth.json",
@@ -89,17 +83,14 @@ const SIGN_INS: Record<
     api_key: apiKey("claude"),
   },
   codex: {
-    stored: [{ path: ".codex/auth.json", data: codexAuth }],
     central: [{ path: ".codex/auth.json", data: codexAuth }],
     api_key: apiKey("codex"),
   },
   grok: {
-    stored: [{ path: ".grok/auth.json", data: grokAuth }],
     central: [{ path: ".grok/auth.json", data: grokAuth }],
     api_key: apiKey("grok"),
   },
   opencode: {
-    stored: [{ path: ".local/share/opencode/auth.json", data: opencodeAuth }],
     central: [{ path: ".paws/opencode-credential.json", data: opencodeAuth }],
     api_key: apiKey("opencode"),
   },
@@ -219,7 +210,7 @@ test("the matrix names every agent, sign-in and command type that carries an acc
   }
   expect(Object.keys(LAUNCH_PATHS).sort()).toEqual(launchPaths.toSorted());
   expect(runnerAgentSignInRefusal("claude", "central")).toBe(
-    "Claude accounts can't sign in with a browser sign-in. Use a runner sign-in, a setup token, or an API key.",
+    "Claude accounts can't sign in with a browser sign-in. Use a setup token or an API key.",
   );
 });
 
@@ -289,7 +280,7 @@ describePglite((connect) => {
         await db.transaction(function* (q) {
           yield* writeAgentCredentialSteps(q, secretsDir, {
             accountId: id,
-            runnerId: mode === "stored" ? "runner" : null,
+            runnerId: null,
             version: 1,
             blob: JSON.stringify(SIGN_INS[agent][mode]),
             now: NOW,
@@ -332,7 +323,7 @@ describePglite((connect) => {
     for (const path of launchPaths)
       for (const { agent, mode, accountId, bindingId } of cells) {
         const fit = await resolve(path, agent, bindingId);
-        if (path === "retro" || mode === "stored")
+        if (path === "retro")
           expect(fit, `${path} ${agent} ${mode}`).toMatchObject({
             code: "account-home",
             reason: "The runner has not reported this account binding",

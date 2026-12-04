@@ -22,6 +22,7 @@ import type { Proof } from "./harness";
 export default {
   covers: [
     "src/loop/closeout-stall.ts",
+    "src/github/ci-result.ts",
     "src/loop/ci-recheck.ts",
     "src/db/item-activity.ts",
     "src/runner-backend/index.ts",
@@ -37,11 +38,12 @@ export default {
         "bun",
         "test",
         "test/closeout-rules-first.test.ts",
+        "src/loop/closeout-stall.test.ts",
         "test/runner-closeout-restart.test.ts",
         "test/loop.closeout-stall.test.ts",
         "test/candidate-head-replica.test.ts",
         "--test-name-pattern",
-        "idle checks|a Closeout check run keeps running|a recorded Closeout CI wait|CI is unreported [(]cancelled[)]",
+        "runner events and a live lease|idle checks|a Closeout check run keeps running|a recorded Closeout CI wait|CI is unreported [(](cancelled|spent)[)]",
       ],
       { stdout: "pipe", stderr: "pipe" },
     );
@@ -51,7 +53,7 @@ export default {
       child.exited,
     ]);
     proof.expect(
-      "CI cancellation asks with a retry, an active CI wait survives the quiet window, and idle checks recover",
+      "Idle checks recover, and Retry Closeout accepts fresh green CI or runs tests locally without repeating the question",
       status === 0,
       { stdout, stderr },
     );

@@ -17,7 +17,16 @@ test("the test script and CI kill child processes a test leaves behind", () => {
 
 test("CI gives each test shard 20 minutes", () => {
   const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
-  const shard = ci.slice(ci.indexOf("  test:\n"), ci.indexOf("  check:\n"));
+  const shard = ci.slice(ci.indexOf("  test:\n"), ci.indexOf("  test-postgres:\n"));
   expect(shard).toContain("name: test (${{ matrix.shard }}/6)");
   expect(shard).toContain("timeout-minutes: 20");
+  const postgres = ci.slice(
+    ci.indexOf("  test-postgres:\n"),
+    ci.indexOf("  select-changed-tests:\n"),
+  );
+  expect(postgres).toContain("name: test (postgres ${{ matrix.shard }}/6)");
+  expect(postgres).toContain("shard: [1, 2, 3, 4, 5, 6]");
+  expect(postgres).toContain("--balance-shard=${{ matrix.shard }}/6");
+  expect(postgres).not.toContain("./src/db/ $(cat");
+  expect(postgres).toContain("timeout-minutes: 20");
 });

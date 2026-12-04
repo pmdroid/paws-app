@@ -60,7 +60,7 @@ test("the agent user can chmod its handed-over state (root only, skipped elsewhe
   );
 });
 
-test("the polkit rule lets paws-runner start and stop agent units and nothing else", () => {
+test("the polkit rule lets paws-runner start, stop and reset agent units and nothing else", () => {
   const rules: ((
     action: { id: string; lookup(name: string): string | undefined },
     subject: { user: string },
@@ -84,6 +84,9 @@ test("the polkit rule lets paws-runner start and stop agent units and nothing el
   const execution = "paws-agent@01K00000000000000000000000.service";
   expect(decide("paws-runner", "start", execution)).toBe("yes");
   expect(decide("paws-runner", "stop", execution)).toBe("yes");
+  expect(decide("paws-runner", "reset-failed", execution)).toBe("yes");
+  expect(decide("paws-agent", "reset-failed", execution)).toBeUndefined();
+  expect(decide("paws-runner", "reset-failed", "paws-runner.service")).toBeUndefined();
   expect(decide("paws-runner", "restart", execution)).toBeUndefined();
   expect(decide("paws-runner", "start", "paws-runner.service")).toBeUndefined();
   expect(decide("paws-runner", "start", "paws-agent@x.service")).toBeUndefined();

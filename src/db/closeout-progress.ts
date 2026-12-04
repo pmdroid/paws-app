@@ -83,6 +83,18 @@ export type CloseoutProgressRecord = CloseoutProgressIdentity & {
 type ProgressRow = typeof pgSchema.closeoutProgress.$inferSelect;
 type StepRow = typeof pgSchema.closeoutStep.$inferSelect;
 
+export function* supersedeCloseoutProgressSteps(q: Q, itemId: string, now: number) {
+  const { closeoutProgress: progress } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(progress)
+      .set({ decision: "superseded", finishedAt: now })
+      .where(
+        and(eq(progress.itemId, itemId), isNull(progress.finishedAt), isNull(progress.decision)),
+      ),
+  );
+}
+
 type ExistingStep = Pick<
   StepRow,
   | "command"
@@ -353,6 +365,11 @@ export function* finishCloseoutProgressSteps(
   now: number,
 ) {
   const { closeoutProgress, mergeCarriedAccept, workItem } = q.t;
+  const revokesAcceptance = decision === "rejected" || decision === "exhausted";
+  if (revokesAcceptance)
+    yield* q.one(
+      q.orm.select({ id: workItem.id }).from(workItem).where(eq(workItem.id, itemId)).for("update"),
+    );
   const id = yield* ensureCloseoutProgressSteps(q, itemId, identity, now, false);
   yield* q.exec(
     q.orm
@@ -360,7 +377,7 @@ export function* finishCloseoutProgressSteps(
       .set({ decision, finishedAt: now, updatedAt: now })
       .where(eq(closeoutProgress.id, id)),
   );
-  if (decision === "rejected" || decision === "exhausted") {
+  if (revokesAcceptance) {
     // A verdict against the head retires its acceptance, including one carried through a
     // permitted lane rebase. Infrastructure outcomes (blocked, invalid) leave it standing, but
     // the merge lane still refuses while such a run is the head's latest.
@@ -435,7 +452,7 @@ export function* closeoutPolicyDigestsSteps(q: Q, itemId: string, head: string) 
         decision: closeoutProgress.decision,
       })
       .from(closeoutProgress)
-      .where(latest.where)
+      .where(and(latest.where, sql`${closeoutProgress.decision} IS DISTINCT FROM 'superseded'`))
       .orderBy(...latest.order)
       .limit(1),
   );
@@ -478,7 +495,7 @@ export function* acceptedCloseoutReviewsSteps(
         decision: closeoutProgress.decision,
       })
       .from(closeoutProgress)
-      .where(latest.where)
+      .where(and(latest.where, sql`${closeoutProgress.decision} IS DISTINCT FROM 'superseded'`))
       .orderBy(...onHead, ...latest.order)
       .limit(1),
   );

@@ -540,11 +540,19 @@ export function createFakeCheckRuns(runs: Record<string, FakeCheckRun[]> = {}): 
 
 export type FakeCiRun = {
   id: number;
+  run_attempt?: number;
   head_sha: string;
   head_branch: string;
   status?: string;
   conclusion?: string | null;
   receipt?: unknown;
+  jobs?: readonly {
+    name: string;
+    status: string;
+    conclusion: string | null;
+    run_attempt?: number;
+  }[];
+  jobCount?: number;
 };
 
 export function createFakeCiRuns(runs: FakeCiRun[] = []) {
@@ -576,6 +584,23 @@ export function createFakeCiRuns(runs: FakeCiRun[] = []) {
             ...run,
           }));
         return { status: 200, body: { workflow_runs } };
+      }
+      const jobs = /\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/.exec(request.path);
+      if (jobs) {
+        const run = runs.find((each) => each.id === Number(jobs[1]));
+        if (!run?.jobs) return null;
+        return {
+          status: 200,
+          body: {
+            total_count: run.jobCount ?? run.jobs.length,
+            jobs: run.jobs.map((job) => ({
+              run_id: run.id,
+              head_sha: run.head_sha,
+              run_attempt: run.run_attempt ?? 1,
+              ...job,
+            })),
+          },
+        };
       }
       const artifacts = /\/actions\/runs\/(\d+)\/artifacts/.exec(request.path);
       const zip = /\/actions\/artifacts\/(\d+)\/zip$/.exec(request.path);

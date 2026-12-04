@@ -192,11 +192,14 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
         return yield* storedRunnerAnswerSteps(q, { runId, generation }, sequence);
       });
     },
-    async answer(input: { runId: string; generation: number; sequence: number; answer: string }) {
+    async answer(
+      input: { runId: string; generation: number; sequence: number; answer: string },
+      db = store,
+    ) {
       integer.parse(input.generation);
       integer.parse(input.sequence);
       const answer = z.string().min(1).max(65536).parse(input.answer);
-      await store.transaction(function* (q) {
+      await db.transaction(function* (q) {
         yield* currentSteps(q, input.runId, input.generation);
         const question = yield* storedRunnerEventSteps(q, input, input.sequence);
         const event = question && (yield* work.openEventSteps(q, question));

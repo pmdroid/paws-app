@@ -12,3 +12,4 @@ export {
   type RepositoryConfigReader,
 } from "./read";
 export { createFakeRepositoryConfigReader, type FakeRepositoryConfigReader } from "./fake";
+export { resolveRepositorySettings, resolveRepositoryVmSettings } from "./resolve";

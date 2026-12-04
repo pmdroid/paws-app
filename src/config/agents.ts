@@ -48,6 +48,17 @@ export const repositoryAgentProfileSchema = profileSchema.extend({
   model: profileSchema.shape.model.default(null),
 });
 
+export function versionedModel(id: string) {
+  const match = /^[a-z]+-(\d+(?:\.\d+)*)-(.+)$/.exec(id);
+  if (match) return { family: match[2]!.toLowerCase(), version: match[1]!.split(".").map(BigInt) };
+  const named = /^claude-([a-z]+)-(\d+(?:-\d+)*)$/.exec(id);
+  if (named) return { family: named[1]!, version: named[2]!.split("-").map(BigInt) };
+}
+
+export function modelMatches(id: string, selection: string): boolean {
+  return id === selection || versionedModel(id)?.family === selection.toLowerCase();
+}
+
 const settingsSchema = z.strictObject({
   failoverContext: failoverContextSchema.optional(),
   defaults: z.strictObject({

@@ -25,7 +25,7 @@ export function runnerArtifactLimit(artifact: { mimeType: string; evidence?: unk
 }
 
 export const RunnerArtifactSchema = z
-  .strictObject({
+  .object({
     id: z.uuid(),
     path: z
       .string()
@@ -59,7 +59,7 @@ export const RunnerArtifactSchema = z
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
     attachToIssue: z.boolean(),
     evidence: z
-      .strictObject({
+      .object({
         checkId: z.string().regex(/^[A-Za-z0-9][\w.-]{0,127}$/),
         attempt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
         headCommit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),

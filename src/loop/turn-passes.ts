@@ -4,6 +4,7 @@ import type { AgentCloseoutEvent } from "../db";
 export function turnPasses(
   events: readonly AgentCloseoutEvent[],
   draftSavedAt: number | null = null,
+  includeRejected = false,
 ): TurnPass[] {
   const startedAt = new Map<string, number>();
   const last = new Map<string, AgentCloseoutEvent & { startedAt: number }>();
@@ -21,20 +22,28 @@ export function turnPasses(
       progress.type !== "finished" ||
       progress.state !== "passed" ||
       progress.exitCode !== 0 ||
-      progress.timedOut ||
-      progress.clean !== true ||
-      !progress.base ||
-      !progress.policyDigest ||
-      !progress.head ||
-      (draftSavedAt !== null && began <= draftSavedAt && usesPullRequestDraft([progress.command]))
+      progress.timedOut
     )
       continue;
+    const rejected =
+      progress.clean !== true
+        ? "dirty"
+        : !progress.base ||
+            !progress.policyDigest ||
+            !progress.head ||
+            (draftSavedAt !== null &&
+              began <= draftSavedAt &&
+              usesPullRequestDraft([progress.command]))
+          ? "other"
+          : undefined;
+    if (rejected && !includeRejected) continue;
     passes.push({
+      ...(rejected ? { rejected } : {}),
       id: progress.id,
       command: progress.command,
       head: progress.head,
-      base: progress.base,
-      policyDigest: progress.policyDigest,
+      base: progress.base ?? "",
+      policyDigest: progress.policyDigest ?? "",
       at,
       durationMs: progress.durationMs,
       stdout: progress.stdout,

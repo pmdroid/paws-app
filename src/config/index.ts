@@ -84,10 +84,12 @@ export type { GitHubAppCredentials } from "./github-app";
 
 export {
   parseAgentSettings,
+  modelMatches,
   readAgentSettings,
   resolveAgentProfiles,
   repositoryAgentProfileSchema,
   profileSchema,
+  versionedModel,
   writeAgentSettings,
 } from "./agents";
 export type { AgentLabelProblem, AgentProfile, AgentProfiles, AgentSettings } from "./agents";

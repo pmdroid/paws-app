@@ -74,6 +74,7 @@ import {
   type Db,
   type Q,
   type Steps,
+  type WorkItemRecord,
   type RunnerAssignment as Assignment,
   type RunnerHostSample,
   currentRunnerCertificatePemSteps,
@@ -203,7 +204,8 @@ export function createRunnerWork(options: {
     runId: string,
     allowPendingQuestion = false,
     allowQueued = false,
-  ) {
+    retryAfterAnswer = true,
+  ): Steps<{ item: WorkItemRecord; sessionId: string }> {
     const execution = yield* getRunSteps(q, runId);
     const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
     // A run Paws stops for a cap or a restart publishes its WIP commit first: until that
@@ -230,8 +232,11 @@ export function createRunnerWork(options: {
       throw new Error("Linear task access is unavailable.");
     if (item.state === "awaiting_input" && !allowPendingQuestion && !checkpointing) {
       const question = yield* findOpenQuestionSteps(q, sessionId);
-      if (question?.itemId !== item.id || question.runId !== runId)
+      if (question?.itemId !== item.id || question.runId !== runId) {
+        if (retryAfterAnswer)
+          return yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued, false);
         throw new Error("Run has no matching open question.");
+      }
     }
     return { item, sessionId };
   }
@@ -859,7 +864,7 @@ export function createRunnerWork(options: {
         const concurrency = capacityRecorded.concurrency;
         woke = capacityRecorded.woke;
         yield* noteRunnerSeenSteps(q, runnerId, at);
-        const versionChanged =
+        const placementChanged =
           Object.values(host).some((value) => value !== undefined) &&
           (yield* recordRunnerHostStatusSteps(q, runnerId, host, at));
         const skills: RunnerSkill[] | undefined = installed && (yield* skillManifestSteps(q));
@@ -876,9 +881,9 @@ export function createRunnerWork(options: {
         )
           woke = true;
         yield* recordRunnerAccountCapabilitySteps(q, runnerId, accounts, at);
-        if ((reconnected || versionChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
+        if ((reconnected || placementChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
           woke = true;
-        if (versionChanged) woke = true;
+        if (placementChanged) woke = true;
         let targets: RunnerAgentTarget[] | undefined;
         if (agents) {
           targets = [];
@@ -1071,8 +1076,8 @@ export function createRunnerWork(options: {
       return store.run((q) => authorizeSteps(q, input));
     },
     authorizeSteps,
-    async finish(runId: string, generation: number) {
-      await store.transaction(function* (q) {
+    async finish(runId: string, generation: number, db = store) {
+      await db.transaction(function* (q) {
         if ((yield* finishRunnerWorkSteps(q, runId, generation, now())) !== 1)
           throw new Error("Run assignment changed.");
         yield* deleteRunnerWorkGrantsSteps(q, runId);

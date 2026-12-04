@@ -30,6 +30,7 @@ import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
 import {
   offerFixtureModels,
   seed,
@@ -49,7 +50,13 @@ async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "paws-phantom-"));
   roots.push(root);
   const { db: store, close } = await tempStore();
-  open.push(close);
+  const stop = new AbortController();
+  const preparing = new Set<Promise<unknown>>();
+  open.push(async () => {
+    stop.abort();
+    await Promise.allSettled(preparing);
+    await close();
+  });
   let clock = Date.now();
   const userId = await putWorkspaceUser(store, {
     id: workspaceId(),
@@ -111,8 +118,10 @@ async function fixture() {
   const health = createRunnerHealth({ store, work, now: () => clock });
   const results = createRunnerResults({ store, work });
   boundResultSubmissions(store, results, health);
+  const instanceId = await runnerFixtureInstance(store, clock);
   const backend = createRemoteAgentRunner({
     store,
+    instanceId,
     work,
     results,
     health,
@@ -162,7 +171,7 @@ async function fixture() {
           teardownConfirmedAt: clock,
         }),
       );
-    return backend.forItem(id)({
+    const attempt = backend.forItem(id)({
       profile: { agent: "codex", model: "model" },
       role: "implementer",
       itemId: id,
@@ -171,10 +180,13 @@ async function fixture() {
       worktreePath: join(root, id),
       pawsRoot: root,
       prepareOnly: true,
+      signal: stop.signal,
       async networkGit() {
         throw new Error("Preparation does not reach Git");
       },
     });
+    preparing.add(attempt);
+    return attempt;
   };
   const probe = async (runnerId: string) => {
     for (const until = performance.now() + 5_000; performance.now() < until; await Bun.sleep(5))
@@ -191,7 +203,10 @@ async function fixture() {
     health,
     item,
     probe,
-    tick: (ms: number) => (clock += ms),
+    async tick(ms: number) {
+      await advanceRunnerFixtureInstance(store, instanceId, clock + ms);
+      clock += ms;
+    },
     heartbeat: async (id: string) => {
       await boundPlacementAccounts(store);
       return work.heartbeat(id, 1);
@@ -221,7 +236,7 @@ async function failOnAgentbox(f: Awaited<ReturnType<typeof fixture>>, fail = tru
   }
   await signInFixtureRunner(f.db, f.goldbox, "codex");
   await offerFixtureModels(f.db, f.goldbox, "codex", ["model"]);
-  f.tick(90_000);
+  await f.tick(90_000);
   await f.heartbeat(f.goldbox);
 }
 
@@ -257,7 +272,7 @@ test("a run holding its slot between commands resumes there even while others ar
   const f = await fixture();
   await signInFixtureRunner(f.db, f.goldbox, "codex");
   await offerFixtureModels(f.db, f.goldbox, "codex", ["model"]);
-  f.tick(90_000);
+  await f.tick(90_000);
   await f.heartbeat(f.goldbox);
   await insertQueuedItem(f.db, { id: "admitted", now: 0 });
   await applyWorkItemEvent(f.db, "admitted", "dispatched");

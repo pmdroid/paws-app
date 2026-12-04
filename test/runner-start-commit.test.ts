@@ -3,6 +3,7 @@ import {
   boundHeartbeat,
   boundResultSubmissions,
 } from "./bound-runner-account";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -56,7 +57,7 @@ test("a head already on GitHub starts on its bound account with no push and no l
   expect(result.received, result.detail).not.toContain("login");
 });
 
-test("the run command carries the Closeout focus with since", async () => {
+test("the run command carries the Closeout focus and skip lists", async () => {
   const focus = {
     scope: "failed",
     head: "c".repeat(40),
@@ -67,12 +68,15 @@ test("the run command carries the Closeout focus with since", async () => {
     local: [],
     push: "works",
     closeoutFocus: { ...focus, since: ["test"] },
+    skips: { fromCi: ["test"], carried: ["lint"] },
   });
   expect(result.closeoutFocus, result.detail).toEqual({
     ...focus,
     passed: ["lint"],
     since: ["test"],
   });
+  expect(result.fromCi, result.detail).toEqual(["test"]);
+  expect(result.carried, result.detail).toEqual(["lint"]);
 });
 
 test("a head missing on GitHub is pushed before the run when the push works", async () => {
@@ -392,6 +396,7 @@ async function startScenario(input: {
   /** Paws saved the fallback and stopped before it moved the candidate ref. */
   stoppedBeforeReset?: true;
   closeoutFocus?: CloseoutFocus;
+  skips?: Pick<Extract<RunnerCommand, { type: "run" }>, "fromCi" | "carried">;
   hiddenCheckpoint?: {
     rebasedOnEarlierMain?: true;
     lookup?: "fails";
@@ -632,6 +637,7 @@ async function startScenario(input: {
   boundResultSubmissions(db, results, health);
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId: await runnerFixtureInstance(db),
     work,
     results,
     health,
@@ -736,6 +742,7 @@ async function startScenario(input: {
           runId: run.id,
           prompt: "Write output",
           ...(input.closeoutFocus ? { closeoutFocus: input.closeoutFocus } : {}),
+          ...input.skips,
           worktreePath: join(root, "workspace"),
           pawsRoot: root,
           profile: { agent: "claude", model: null },
@@ -775,6 +782,8 @@ async function startScenario(input: {
       movedMain,
       prompt: assigned?.prompt,
       closeoutFocus: assigned?.closeoutFocus,
+      fromCi: assigned?.fromCi,
+      carried: assigned?.carried,
       account: assigned?.account,
       received: [...received],
       remoteBranch: await git(["--git-dir", origin, "rev-parse", `refs/heads/${BRANCH}`]).catch(

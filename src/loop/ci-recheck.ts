@@ -3,6 +3,7 @@ import type { CiResult } from "../closeout-spec";
 import { isTransient } from "../core";
 import {
   CI_TEST_SHARDS,
+  githubRateLimitResetAt,
   type CandidateCiResult,
   type PassedCheck,
   type PullCi,
@@ -23,7 +24,8 @@ type CandidateTest =
 export async function testFromCandidateCi(input: {
   id: string;
   head: string;
-  read: () => Promise<CandidateCiResult>;
+  read: (after?: { run: number; attempt: number }) => Promise<CandidateCiResult>;
+  rerun?: (run: number, reason: string) => Promise<boolean>;
   assertCurrent?: () => Promise<void>;
   deferred?: boolean;
   runUrl: (run: number) => string;
@@ -33,14 +35,17 @@ export async function testFromCandidateCi(input: {
   maxWaitMs?: number;
 }): Promise<CandidateTest> {
   const wait = input.maxWaitMs ?? CI_RECHECK_WAIT_MS;
-  const deadline = input.now() + wait;
+  let deadline = input.now() + wait;
+  let after: { run: number; attempt: number } | undefined;
   for (;;) {
     await input.assertCurrent?.();
     let unread: string | undefined;
-    const result = await input.read().catch((error: unknown): CandidateCiResult => {
+    let rateLimitResetAt: number | null = null;
+    const result = await input.read(after).catch((error: unknown): CandidateCiResult => {
       if (isGitHubWorkspaceFault(error, true)) throw new GitHubWorkspaceFault(error);
+      rateLimitResetAt = githubRateLimitResetAt(error, input.now());
       const reason = error instanceof Error ? error.message : String(error);
-      if (!isTransient(error)) return { state: "unusable", reason };
+      if (rateLimitResetAt === null && !isTransient(error)) return { state: "unusable", reason };
       unread = reason;
       return { state: "pending" };
     });
@@ -52,9 +57,16 @@ export async function testFromCandidateCi(input: {
           : result.jobs.map((name) => ({ name, conclusion: "failure", url }));
       return { kind: "ci", ci: { id: input.id, run: url, checks } };
     }
-    if (result.state === "unusable")
-      return { kind: input.deferred ? "unreported" : "local", reason: result.reason };
-    if (input.now() >= deadline && input.deferred) {
+    if (result.state === "interrupted" && input.rerun) {
+      if (after || !(await input.rerun(result.run, result.reason)))
+        return { kind: "local", reason: result.reason };
+      after = result;
+      deadline = input.now() + wait;
+      continue;
+    }
+    if (result.state === "unusable" || result.state === "interrupted")
+      return { kind: input.deferred && !after ? "unreported" : "local", reason: result.reason };
+    if (input.now() >= deadline && input.deferred && !after) {
       const limit = `${Math.max(1, Math.round(wait / 60_000))} min`;
       const reason = `CI didn't report ${input.id} for ${input.head.slice(0, 7)} within ${limit}; push again or retry`;
       return { kind: "unreported", reason };
@@ -62,7 +74,13 @@ export async function testFromCandidateCi(input: {
     if (input.now() >= deadline && unread !== undefined)
       return { kind: "local", reason: `CI could not be read: ${unread}`, unread: true };
     if (input.now() >= deadline) return { kind: "local", reason: "CI did not finish in time" };
-    await input.sleep(input.pollMs ?? CANDIDATE_CI_POLL_MS);
+    const now = input.now();
+    const pollMs = input.pollMs ?? CANDIDATE_CI_POLL_MS;
+    const waitMs =
+      rateLimitResetAt !== null
+        ? Math.min(Math.max(pollMs, rateLimitResetAt - now), Math.max(0, deadline - now))
+        : pollMs;
+    await input.sleep(waitMs);
   }
 }
 

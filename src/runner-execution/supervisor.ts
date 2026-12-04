@@ -35,6 +35,7 @@ import {
   agentUnitFailure,
   removeAgentEnv,
   removeAgentLog,
+  resetAgentUnit,
   RUNNER_AGENT_ENV_ROOT,
   runnerSystemctl,
   writeAgentEnv,
@@ -225,7 +226,7 @@ export function createDirectWorkerSupervisor(options: {
     const named = runnerCommandAccount(job.command);
     if (job.command.type === "task")
       ensureDirectory(join(taskRoot, executionId), options.spool.agentGid, 0o770);
-    if (!named) return undefined;
+    if (!named || !job.credentials) return undefined;
     return openRunnerAccountHome(agentHome, named.account, named.agent, {
       folders: !asAgent,
       owners: { runnerUid: options.spool.runnerUid, agentGid: options.spool.agentGid },
@@ -341,6 +342,10 @@ export function createDirectWorkerSupervisor(options: {
         journalCaught(caughtError1, "supervisor.log.slice", null);
         return "";
       }
+    },
+    async resetUnit(executionId) {
+      if (asAgentFor(executionId) && !alive(executionId))
+        await resetAgentUnit(systemctl, agentUnit(executionId));
     },
     discard: (executionId) => removeAgentLog(agentEnvRoot, executionId),
     async stop(executionId) {

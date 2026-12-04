@@ -7,6 +7,7 @@ import {
   parseRepositoryConfig,
   readMirrorRepositoryConfig,
   readRepositoryConfig,
+  resolveRepositorySettings,
 } from "../src/repository-config";
 import { useGitReader } from "../src/closeout-spec";
 import { createFakeGitReader } from "../src/closeout-spec/policy";
@@ -14,7 +15,48 @@ import { createFakeGitReader } from "../src/closeout-spec/policy";
 const FIXTURES = new URL("./fixtures/repository-vm/", import.meta.url).pathname;
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
 
+test("Rulecheck mode resolves from the file, the dashboard, then the default", () => {
+  const enforce = parseRepositoryConfig("version: 1\nrules: { mode: enforce }\n");
+  const shadow = parseRepositoryConfig("version: 1\nrules: { mode: shadow }\n");
+  const invalid = parseRepositoryConfig("version: 1\nrules: { mode: off }\n");
+  expect(enforce.rules).toEqual({ mode: "enforce" });
+  expect(shadow.rules).toEqual({ mode: "shadow" });
+  expect(invalid.error).toContain("/rules/mode");
+  expect(resolveRepositorySettings(enforce, { ruleMode: "shadow" }).ruleMode).toEqual({
+    value: "enforce",
+    source: "paws.yaml",
+  });
+  expect(resolveRepositorySettings(invalid, { ruleMode: "enforce" }).ruleMode).toEqual({
+    value: "enforce",
+    source: "dashboard",
+  });
+  expect(resolveRepositorySettings(undefined, {}).ruleMode).toEqual({
+    value: "shadow",
+    source: "default",
+  });
+});
+
 describe("parseRepositoryConfig", () => {
+  test("reads VM caps and pins including fractional values", () => {
+    expect(
+      parseRepositoryConfig(
+        "version: 1\nvm:\n  max: { cpus: 64, memory_gb: 256 }\n  pinned: { cpus: 0.5 }",
+      ),
+    ).toEqual({ vm: { max: { cpus: 64, memory_gb: 256 }, pinned: { cpus: 0.5 }, packages: [] } });
+  });
+
+  test.each([
+    ["max: { cpus: 65 }", "/vm/max/cpus must be <= 64"],
+    ["pinned: { memory_gb: 0 }", "/vm/pinned/memory_gb must be > 0"],
+    ["max: { cpus: 2 }\n  pinned: { cpus: 4 }", "/vm/pinned/cpus must not exceed /vm/max/cpus"],
+    [
+      "max: { memory_gb: 8 }\n  pinned: { memory_gb: 16 }",
+      "/vm/pinned/memory_gb must not exceed /vm/max/memory_gb",
+    ],
+  ])("rejects VM settings %s", (vm, reason) => {
+    expect(parseRepositoryConfig(`version: 1\nvm:\n  ${vm}`).error).toContain(reason);
+  });
+
   test("a valid file gives its resources and packages", () => {
     expect(parseRepositoryConfig(fixture("valid.yaml"))).toEqual({
       vm: {
@@ -38,6 +80,31 @@ describe("parseRepositoryConfig", () => {
     "reviewer: { agent: claude, effort: 'very high' }",
   ])("rejects an invalid agents entry %s", (entry) => {
     expect(parseRepositoryConfig(`version: 1\nagents:\n  ${entry}\n`).error).toBeDefined();
+  });
+
+  test("reads agent limits and accepts models by family", () => {
+    const file = parseRepositoryConfig(`version: 1
+agents:
+  allowed: [claude, codex]
+  models: [opus, gpt-6-astra]
+  max_effort: high
+  implementer: { agent: codex, model: astra }
+  reviewer: { agent: claude, model: claude-opus-5-5 }
+`);
+    expect(file.agents).toMatchObject({
+      allowed: ["claude", "codex"],
+      models: ["opus", "gpt-6-astra"],
+      max_effort: "high",
+    });
+  });
+
+  test.each([
+    ["allowed: [codex]", "implementer: { agent: claude }", "implementer/agent"],
+    ["models: [opus]", "reviewer: { agent: claude, model: sonnet }", "reviewer/model"],
+  ])("rejects a profile outside %s", (limit, request, path) => {
+    expect(
+      parseRepositoryConfig(`version: 1\nagents:\n  ${limit}\n  ${request}\n`).error,
+    ).toContain(`/agents/${path} is outside /agents/`);
   });
 
   test.each([

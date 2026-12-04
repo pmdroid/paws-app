@@ -12,6 +12,7 @@ import {
 } from "../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { repositoryProfileSteps } from "../src/runner-models";
+import { parseRepositoryConfig, resolveRepositorySettings } from "../src/repository-config";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -230,6 +231,15 @@ test("repository profiles need a signed-in runner with the model and effort prob
   });
   expect(await select("implementer")).toEqual(profile);
   expect(await select("reviewer", { ...profile, model: "sol" })).toEqual(profile);
+  const file = parseRepositoryConfig("version: 1\nagents: { allowed: [codex] }\n");
+  const { agents } = resolveRepositorySettings(file, {
+    agents: { allowedAgents: ["claude"], allowedModels: null, maxEffort: null, reviewer: null },
+  });
+  expect(
+    await db.run((q) =>
+      repositoryProfileSteps(q, placement, "item", "implementer", profile, undefined, agents),
+    ),
+  ).toBe("not allowed for this repository");
 });
 
 test("an OpenRouter OpenCode model places only on an API-key account, without a probe listing it", async () => {

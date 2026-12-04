@@ -1,3 +1,4 @@
+import { incrementCounter } from "../metrics";
 import { journalCaught } from "../journal";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -55,6 +56,7 @@ import {
 
 export type EvaluateInput = {
   rulecheck?: RulecheckEvaluation;
+  signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
   worktree: string;
   mirror?: CloseoutMirror;
@@ -96,6 +98,7 @@ export type Evaluation = {
 
 export type GateInput = {
   rulecheck?: RulecheckEvaluation;
+  signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
   worktree: string;
   mirror?: CloseoutMirror;
@@ -237,9 +240,11 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   );
   const progress =
     early && input.progress ? withoutReviewPlan(input.progress, early.gaps) : input.progress;
+  const reuseRejections = new Map<string, string>();
   let ran: DecisionDocument;
   try {
     ran = await run({
+      signal: input.signal,
       checkoutExclusions: input.checkoutExclusions,
       repo: decisionRepo(input),
       base: input.base,
@@ -255,6 +260,10 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       ...(input.commandRunner ? { commandRunner: input.commandRunner } : {}),
       ...(input.fromCi ? { fromCi: input.fromCi } : {}),
       ...(input.fromTurn ? { fromTurn: input.fromTurn } : {}),
+      onReuseRejected(check, reason, detail) {
+        incrementCounter("closeout.reuse_rejected", { check, reason });
+        reuseRejections.set(check, detail);
+      },
       ...(input.carried ? { carried: input.carried } : {}),
       ...(input.since ? { since: input.since } : {}),
       ...(await pullRequestOf(input)),
@@ -264,7 +273,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
       return null;
     });
-    if (isTransient(error)) throw error;
+    if (input.signal?.aborted || isTransient(error)) throw error;
     journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
     const message = error instanceof Error ? error.message : String(error);
     return failure("blocked", null, message, input.head);
@@ -342,6 +351,10 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   if (movedAfter) return failure("blocked", exitOf(judged.decision), movedAfter, input.head);
   if (judged.gate !== CLOSEOUT_GATE) {
     return failure("invalid", exitOf(judged.decision), "decision gate is not beforePR", input.head);
+  }
+  for (const item of judged.items) {
+    const detail = reuseRejections.get(item.id);
+    if (detail && item.state !== "skipped") item.message += ` ${detail}`;
   }
   const judgedDecision = withoutEmptyChangeReviews(judged);
   await publishReviews(input, judgedDecision, reviewFindings, reviewAttempts, metrics);

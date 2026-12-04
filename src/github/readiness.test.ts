@@ -1,8 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { setJournalSink } from "../journal";
 import { fakeMergeReadiness, fakeRequiredChecks, type FakeCheckContext } from "./fake";
 import { createFetchGitHubClient } from "./client";
-import { logTail, waitForMergeReadiness } from "./readiness";
+import { logTail, readMergeReadiness, waitForMergeReadiness } from "./readiness";
 import type { CiCheckState, GitHubResponse } from "./types";
 
 const head = "a".repeat(40);
@@ -837,6 +837,24 @@ test("a failed read right after the pull request opens is retried", async () => 
   const result = await waitForMergeReadiness(f.input);
   expect(result.outcome).toBe("ready");
   expect(f.sleeps()).toBe(1);
+});
+
+test("a malformed 200 logs the invalid path and top-level keys without response values", async () => {
+  const f = fixture(() => ({
+    status: 200,
+    body: { data: { repository: "unexpected value" }, extensions: "private value" },
+  }));
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect((await readMergeReadiness(f.input)).outcome).toBe("blocked");
+    expect(logged.mock.calls).toEqual([
+      [
+        'GitHub readiness read failed: status 200, unexpected response shape at "data.repository", top-level keys ["data","extensions"]',
+      ],
+    ]);
+  } finally {
+    logged.mockRestore();
+  }
 });
 
 test("a failed read logs the error message with GitHub tokens redacted", async () => {

@@ -531,7 +531,7 @@ test("readAlerts raises shared_check_failure from stored steps until a fix merge
 });
 
 const RESET = Date.UTC(2026, 11, 1, 20, 20);
-const WAIT = { kind: "quota" as const, text: "Waiting for quota: Team resets" };
+const WAIT = { kind: "quota" as const, agent: "codex", text: "Codex usage limit reached" };
 const quota = (resetsAt: number | null, paused: string[], queued: string[] = []) => ({
   accounts: [{ agent: "codex", accountId: "acct-1", label: "Team", resetsAt, since: NOW }],
   paused: paused.map((identifier) => ({ agent: "codex", identifier })),

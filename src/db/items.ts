@@ -1,4 +1,6 @@
+import type { RunnerAccountLimit } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
+import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import {
   and,
   asc,
@@ -272,6 +274,14 @@ export function* applyWorkItemEventSteps(
   );
   if (updated.length === 0) {
     throw new Error(`work item ${id} changed before ${event}`);
+  }
+  if (
+    event === "restart" ||
+    event === "closeout_accepted" ||
+    result.to === "failed" ||
+    isTerminalWorkItemState(result.to)
+  ) {
+    yield* supersedeCloseoutProgressSteps(q, id, record.now ?? Date.now());
   }
   if (current.state !== result.to) yield* wakeMergesBehindSteps(q, record.now ?? Date.now());
   if (result.to === "cancelled")
@@ -1665,6 +1675,7 @@ export type RunnerCapacityWaitState = {
   attempt: number;
   runnerIds: readonly string[];
   online?: readonly string[];
+  accountLimits?: readonly RunnerAccountLimit[];
   holdMs?: number;
 };
 
@@ -1678,6 +1689,7 @@ export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | 
         since: wait.since,
         attempt: wait.attempt,
         runnerIds: wait.runnerIds,
+        ...(Array.isArray(wait.accountLimits) ? { accountLimits: wait.accountLimits } : {}),
         ...(Array.isArray(wait.online) ? { online: wait.online } : {}),
         ...(typeof wait.holdMs === "number" ? { holdMs: wait.holdMs } : {}),
       }

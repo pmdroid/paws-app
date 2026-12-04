@@ -1,4 +1,5 @@
 import { boundHeartbeat, boundAccountSteps } from "./bound-runner-account";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import {
   bindFixtureAccounts,
   CURRENT_RUNNER_RELEASE,
@@ -264,6 +265,7 @@ async function setup() {
   git(["clone", "-q", source, checkout]);
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId: await runnerFixtureInstance(db, now),
     work,
     results,
     health,

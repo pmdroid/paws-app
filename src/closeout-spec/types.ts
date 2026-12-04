@@ -102,6 +102,7 @@ export type PolicyCommand = {
   select?: TestSelect;
   dir?: string;
   resources?: TestResources;
+  parallel?: boolean;
 };
 
 export type TestResources = { cpus: number; memory_gb: number };
@@ -298,6 +299,7 @@ export type ResolvedCommand = {
   select?: TestSelect;
   dir?: string;
   resources?: TestResources;
+  parallel?: boolean;
 };
 
 /** Resolved review, in canonical form. `independence` has both flags. */
@@ -618,6 +620,7 @@ export type CiSource = CiResult | { id: string; later: () => Promise<CiResult | 
 export type CarriedPass = { id: string; head: string };
 
 export type TurnPass = {
+  rejected?: "dirty" | "other";
   id: string;
   command: string;
   head: string;

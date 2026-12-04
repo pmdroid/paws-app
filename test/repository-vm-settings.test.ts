@@ -13,12 +13,12 @@ let db: Db;
 let close: () => Promise<void>;
 let audits: [string, string][];
 let instaBox: [number, number][] | null;
-const reader = createFakeRepositoryConfigReader({
-  "acme/api": "version: 1\nvm:\n  resources: { cpus: 8, memory_gb: 16 }\n  packages: [libxml2]\n",
-  "acme/web": "version: 2\n",
-});
+const apiConfig =
+  "version: 1\nvm:\n  resources: { cpus: 8, memory_gb: 16 }\n  packages: [libxml2]\n";
+const reader = createFakeRepositoryConfigReader({ "acme/web": "version: 2\n" });
 
 beforeEach(async () => {
+  reader.files.set("acme/api", apiConfig);
   ({ db, close } = await tempStore());
   await seed(db, (q) =>
     q.orm
@@ -89,6 +89,12 @@ test("GET shows each repository's file request beside its settings", async () =>
       maxMemoryGb: null,
       pinnedCpus: null,
       pinnedMemoryGb: null,
+      source: {
+        maxCpus: "default",
+        maxMemoryGb: "default",
+        pinnedCpus: "default",
+        pinnedMemoryGb: "default",
+      },
       updatedAt: null,
       updatedBy: null,
     },
@@ -97,6 +103,34 @@ test("GET shows each repository's file request beside its settings", async () =>
       request: { packages: [], error: expect.stringContaining("`.agents/paws.yaml` is invalid") },
     }),
   ]);
+});
+
+test("file settings take precedence and PUT refuses file-set fields", async () => {
+  expect((await call("PUT", { repository: "acme/api", maxCpus: 8 })).status).toBe(200);
+  reader.files.set(
+    "acme/api",
+    `${apiConfig}  max: { cpus: 2 }\n  pinned: { cpus: 2, memory_gb: 4 }\n`,
+  );
+  expect(
+    (await call("PUT", { repository: "acme/api", maxCpus: null, maxMemoryGb: 16 })).status,
+  ).toBe(409);
+  expect((await call("PUT", { repository: "acme/api", pinnedMemoryGb: 4 })).status).toBe(409);
+  expect(audits).toHaveLength(1);
+  expect((await call("PUT", { repository: "acme/api", maxMemoryGb: 16 })).status).toBe(200);
+  expect((await api()).repositories[0]).toMatchObject({
+    maxCpus: 2,
+    maxMemoryGb: 16,
+    pinnedCpus: 2,
+    pinnedMemoryGb: 4,
+    source: {
+      maxCpus: "paws.yaml",
+      maxMemoryGb: "dashboard",
+      pinnedCpus: "paws.yaml",
+      pinnedMemoryGb: "paws.yaml",
+    },
+  });
+  reader.files.set("acme/api", apiConfig);
+  expect((await api()).repositories[0]).toMatchObject({ maxCpus: 8, pinnedCpus: null });
 });
 
 test("an admin sets and clears a cap and a pin", async () => {
@@ -148,6 +182,12 @@ test.each(["member", "observer"])(
           maxMemoryGb: null,
           pinnedCpus: 6,
           pinnedMemoryGb: 12,
+          source: {
+            maxCpus: "dashboard",
+            maxMemoryGb: "default",
+            pinnedCpus: "dashboard",
+            pinnedMemoryGb: "dashboard",
+          },
           request: { resources: { cpus: 8, memory_gb: 16 }, packages: ["libxml2"] },
         },
       ],

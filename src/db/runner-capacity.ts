@@ -25,6 +25,7 @@ import { emitJobReady } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
 import { schedulerRunnerSlotsSteps } from "./scheduling";
 import { runnerLeaseCutoff } from "./runner-lease";
+import { runnerUpgradingToSteps } from "./runners";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
 export const ciWaitingSql = (q: Q, run: string): SQL =>
@@ -364,6 +365,7 @@ export async function slotWaitRunners(
 export function* runnerSlotFreeSteps(q: Q, runnerIds: readonly string[], now: number, runId = "") {
   const ids = runnerIds.length ? runnerIds : yield* activeRunnerIdsSteps(q, now);
   for (const id of ids) {
+    if ((yield* runnerUpgradingToSteps(q, id)) !== null) continue;
     const held = yield* runnerSlotsHeldBetweenCommandsSteps(q, id, now, runId);
     if (yield* runnerHasCapacitySteps(q, id, now, runId, held)) return true;
   }

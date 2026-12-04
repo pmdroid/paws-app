@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { candidateCiResult, CI_TEST_SHARDS, type CandidateCiResult } from "./ci-result";
 import { createFakeCiRuns, type FakeCiRun } from "./fake";
 
 const sha = "a".repeat(40);
+const greenJobs = CI_TEST_SHARDS.map((name) => ({
+  name,
+  status: "completed",
+  conclusion: "success",
+}));
 
 function receipt(conclusions: Record<string, string> = {}, omit = "") {
   return {
@@ -28,8 +35,68 @@ function read(...runs: Partial<FakeCiRun>[]): Promise<CandidateCiResult> {
   });
 }
 
+test("CI_TEST_SHARDS matches the test and test-postgres matrices in .github/workflows/ci.yml", () => {
+  const workflow = Bun.YAML.parse(
+    readFileSync(join(import.meta.dir, "../../.github/workflows/ci.yml"), "utf8"),
+  ) as {
+    jobs: Record<string, { name: string; strategy?: { matrix?: { shard?: number[] } } }>;
+  };
+  const expand = (jobId: string) => {
+    const job = workflow.jobs[jobId]!;
+    return (job.strategy?.matrix?.shard ?? []).map((shard) =>
+      job.name.replace("${{ matrix.shard }}", String(shard)),
+    );
+  };
+  expect(CI_TEST_SHARDS).toEqual([...expand("test"), ...expand("test-postgres")]);
+});
+
 test("a full green artifact for the SHA passes", async () => {
   expect(await read({ receipt: receipt() })).toEqual({ state: "passed", run: 7 });
+});
+
+test("all twelve tests pass while packaging is still running", async () => {
+  const jobs = [...greenJobs, { name: "rpm", status: "in_progress", conclusion: null }];
+  expect(await read({ status: "in_progress", run_attempt: 2, jobs })).toEqual({
+    state: "passed",
+    run: 7,
+  });
+});
+
+test.each([
+  ["one missing shard", { jobs: greenJobs.slice(1) }],
+  ["an incomplete job listing", { jobs: greenJobs, jobCount: 101 }],
+  ["a repeated shard name", { jobs: [...greenJobs, greenJobs[0]!] }],
+  [
+    "jobs from the previous attempt",
+    {
+      run_attempt: 2,
+      jobs: greenJobs.map((job) => ({ ...job, run_attempt: 1 })),
+    },
+  ],
+  [
+    "an unfinished shard",
+    {
+      jobs: [{ ...greenJobs[0]!, status: "in_progress" }, ...greenJobs.slice(1)],
+    },
+  ],
+  ...["cancelled", "failure", "skipped"].map(
+    (conclusion) =>
+      [
+        `a ${conclusion} shard`,
+        { jobs: [{ ...greenJobs[0]!, conclusion }, ...greenJobs.slice(1)] },
+      ] as const,
+  ),
+] as const)("with %s, wait for the workflow and read its artifact", async (_, run) => {
+  expect(await read({ ...run, status: "in_progress" })).toEqual({ state: "pending" });
+  expect(
+    await read({
+      ...run,
+      receipt: {
+        ...receipt({ [greenJobs[0]!.name]: "failure" }),
+        run_attempt: "run_attempt" in run ? run.run_attempt : 1,
+      },
+    }),
+  ).toEqual({ state: "failed", run: 7, jobs: [greenJobs[0]!.name] });
 });
 
 test("no run, a run on another branch or an unfinished run is pending", async () => {
@@ -38,19 +105,40 @@ test("no run, a run on another branch or an unfinished run is pending", async ()
   expect(await read({ status: "in_progress" })).toEqual({ state: "pending" });
 });
 
+test("a queued run returns pending without fetching its jobs", async () => {
+  const paths: string[] = [];
+  const fake = createFakeCiRuns([
+    { id: 7, head_sha: sha, head_branch: "paws-ci/PAS-1", status: "queued" },
+  ]);
+  const result = await candidateCiResult({
+    client: {
+      request: async (request) => {
+        paths.push(request.path);
+        return fake.respond(request) ?? { status: 404, body: {} };
+      },
+    },
+    owner: "owner",
+    repo: "repo",
+    sha,
+    tokenProvider: { mode: "app", tokenFor: async () => "token" },
+  });
+  expect(result).toEqual({ state: "pending" });
+  expect(paths.some((path) => path.includes("/jobs"))).toBe(false);
+});
+
 test("a failed shard fails with its name", async () => {
-  const body = receipt({ "test (postgres 2/3)": "failure", check: "failure" });
+  const body = receipt({ "test (postgres 2/6)": "failure", check: "failure" });
   expect(await read({ conclusion: "failure", receipt: body })).toEqual({
     state: "failed",
     run: 7,
-    jobs: ["test (postgres 2/3)"],
+    jobs: ["test (postgres 2/6)"],
   });
 });
 
-test("another SHA, a missing or skipped shard, a missing artifact or a cancelled run is unusable", async () => {
-  expect(await read({ receipt: receipt({}, "test (postgres 3/3)") })).toEqual({
+test("another SHA, a missing or skipped shard, or a missing artifact is unusable", async () => {
+  expect(await read({ receipt: receipt({}, "test (postgres 6/6)") })).toEqual({
     state: "unusable",
-    reason: "CI did not pass test (postgres 3/3)",
+    reason: "CI did not pass test (postgres 6/6)",
   });
   for (const run of [
     { receipt: { ...receipt(), sha: "b".repeat(40) } },
@@ -58,7 +146,6 @@ test("another SHA, a missing or skipped shard, a missing artifact or a cancelled
     { receipt: receipt({ "test (4/6)": "skipped" }) },
     { receipt: { jobs: "unreadable" } },
     {},
-    { conclusion: "cancelled", receipt: receipt() },
   ])
     expect((await read(run)).state).toBe("unusable");
 });

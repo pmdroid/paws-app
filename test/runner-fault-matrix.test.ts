@@ -43,6 +43,7 @@ import { CHECKPOINT_COMMIT_MESSAGE } from "../src/runner-worker";
 import { restoredCheckpointNote } from "../src/runner-backend";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
@@ -507,8 +508,10 @@ async function runRemoteFault(fault: Fault) {
       undefined,
       terminated,
     );
+  const instanceId = await runnerFixtureInstance(db, clockNow());
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId,
     now: clockNow,
     work,
     results: {
@@ -518,7 +521,9 @@ async function runRemoteFault(fault: Fault) {
         if (entry?.advanced) entry.checked = true;
         if (entry?.confirmed && !entry.advanced && !entry.stuck) {
           entry.advanced = true;
-          clock.held = clockNow() + (entry.hung ? HUNG_RUN_MS : SILENT_RUN_MS);
+          const at = clockNow() + (entry.hung ? HUNG_RUN_MS : SILENT_RUN_MS);
+          await advanceRunnerFixtureInstance(db, instanceId, at);
+          clock.held = at;
         }
         return results.read(runId, generation, commandId);
       },

@@ -22,8 +22,8 @@ export function createDbCloseoutProgress(
   return {
     begin: (identity) =>
       store.transaction(function* (q) {
+        const checkpoint = (yield* getWorkItemSteps(q, itemId, true))?.checkpoint;
         yield* ensureCloseoutProgressSteps(q, itemId, identity, now(), true);
-        const checkpoint = (yield* getWorkItemSteps(q, itemId))?.checkpoint;
         if (checkpoint === undefined || checkpoint === null) return;
         if (identity.base.length === 0 || identity.head.length === 0) return;
         if (checkpoint.baseSha === identity.base && checkpoint.wipCommit === identity.head) return;

@@ -23,6 +23,7 @@ import {
   RUNNER_WORK_SWEEP_EVERY_MS,
   RUNNER_WORK_ROOT,
   startAgentSweep,
+  resetUnknownAgentUnits,
   createRunnerSkillInstaller,
   createRunnerSpoolCleaner,
   createRunnerWorkCleaner,
@@ -134,6 +135,7 @@ export async function runPairedDaemon(
       ?.released(runIds)
       .catch(journalRejection("runner-cli/daemon.runPairedDaemon.released", report, null));
   };
+  await resetUnknownAgentUnits(shared.spool);
   const runtime = await openRunnerRuntime({
     ...shared,
     onFinishedRuns: release,

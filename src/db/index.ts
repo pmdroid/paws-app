@@ -212,3 +212,4 @@ export * from "./pglite-maintenance";
 export * from "./infra-costs";
 export { COST_FILTERS, COST_GROUPS, COST_KINDS, type CostQuery } from "./cost-query";
 export * from "./runner-packages";
+export * from "./ci-runs";

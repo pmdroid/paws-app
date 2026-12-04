@@ -139,6 +139,7 @@
           }
         },
         "dir": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "parallel": { "type": "boolean" },
         "resources": {
           "type": "object",
           "additionalProperties": false,

@@ -1925,8 +1925,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               .catch((error) => journalCaught(error, "index.githubWebhook.release", null));
           const moved = mainCommitRepository(delivery.event, delivery.payload);
           if (moved) await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
-          return acceptGitHubDelivery(store, delivery, Date.now(), commentFilter, (itemId, body) =>
-            orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
+          return acceptGitHubDelivery(
+            store,
+            delivery,
+            Date.now(),
+            commentFilter,
+            (itemId, body) =>
+              orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
+            (repository) => {
+              const selected = repositoryBinding(repository);
+              return selected && githubBinding(authProvider(runtime, selected, "read", resolveApp));
+            },
           );
         },
       },
@@ -2294,6 +2303,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           )
         : Promise.resolve(null);
       const attached = attachOrchestrator({
+        accountChecks: signInChecks,
         store,
         instanceId: instance.id,
         jobs: created.jobs,

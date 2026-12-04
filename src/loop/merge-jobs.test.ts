@@ -538,6 +538,28 @@ describe("GitHub deliveries", () => {
     expect((await getJob(db, id))?.runAt).toBe(clock.now());
   });
 
+  test("a successful check_run doesn't wake the merge job, but a failed one and the finished suite do", async () => {
+    const { db, clock, id } = await parked();
+    const parkedAt = (await getJob(db, id))?.runAt;
+    for (const [n, conclusion] of ["success", "skipped", "neutral"].entries())
+      await deliver(
+        db,
+        clock.now(),
+        "check_run",
+        { action: "completed", check_run: { head_sha: head, conclusion } },
+        `quiet-${n}`,
+      );
+    expect((await getJob(db, id))?.runAt).toBe(parkedAt);
+    await deliver(
+      db,
+      clock.now(),
+      "check_run",
+      { action: "completed", check_run: { head_sha: head, conclusion: "failure" } },
+      "failed-run",
+    );
+    expect((await getJob(db, id))?.runAt).toBe(clock.now());
+  });
+
   async function recheckWaitingForCi() {
     const { db, clock } = await queue();
     await insertQueuedItem(db, { id: "eng-1", now: clock.now() });

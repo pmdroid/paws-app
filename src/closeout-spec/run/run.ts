@@ -1,4 +1,5 @@
-import { journalCaught } from "../../journal";
+import { allowsParallel, runCommandBatches } from "./batches";
+import { journal, journalCaught } from "../../journal";
 import { createHash } from "node:crypto";
 import { checkoutPatterns, exclusionPatterns } from "../../worktree-checkout";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -100,8 +101,19 @@ export type CloseoutRunResult = {
   dispositions: CommandDisposition[];
 };
 
+const REUSE_REJECTION = {
+  head: "In-turn reuse rejected because the in-turn result was for another head.",
+  base: "In-turn reuse rejected because the in-turn result was for another base.",
+  policy: "In-turn reuse rejected because the in-turn result was for another policy.",
+  command: "In-turn reuse rejected because the in-turn command differed.",
+  dirty: "In-turn reuse rejected because the in-turn worktree was dirty.",
+  setup_missing: "In-turn reuse rejected because matching in-turn setup evidence was missing.",
+  other: "In-turn reuse rejected because the in-turn result was ineligible.",
+} as const;
+
 export type CloseoutRunInput = {
   checkoutExclusions?: readonly string[];
+  signal?: AbortSignal;
   /** Agent checkout. Policy commands are never started with this as `cwd`. */
   repo: string;
   policy: ResolvedPolicy;
@@ -131,6 +143,7 @@ export type CloseoutRunInput = {
    */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
+  onReuseRejected?: (check: string, reason: keyof typeof REUSE_REJECTION, detail: string) => void;
   carried?: readonly CarriedPass[];
   pullRequest?: PullRequestDraft;
 };
@@ -148,6 +161,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     ...raw,
     progress: scrubProgress(raw.progress, raw.env),
   };
+  input.signal?.throwIfAborted();
   if (input.policy.source === "none") return { dispositions: [] };
   const taskError = taskRetryError(input.policy, input.candidate);
   if (taskError !== null) return { blocked: taskError, dispositions: [] };
@@ -310,12 +324,10 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
         ...actions.filter((entry) => entry.kind !== "later"),
         ...actions.filter((entry) => entry.kind === "later"),
       ];
-      for (const action of ordered) {
-        if (action.kind === "ci" || action.kind === "turn" || action.kind === "carried") continue;
-        if (action.kind === "skip") {
-          dispositions.push(action.disposition);
-          continue;
-        }
+      const execute = async (action: Action): Promise<CommandDisposition | undefined> => {
+        input.signal?.throwIfAborted();
+        if (action.kind === "ci" || action.kind === "turn" || action.kind === "carried") return;
+        if (action.kind === "skip") return action.disposition;
         if (action.kind === "rule") {
           const ran = await runRule(
             probes,
@@ -329,13 +341,12 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
             ordinalOf(actions, action.item.id),
           );
           if (typeof ran === "string") unjudged.push(`rule ${action.rule.id}: ${ran}`);
-          dispositions.push({
+          return {
             id: action.rule.id,
             kind: "rule",
             state: "ran",
             message: typeof ran === "string" ? ran : execMessage(ran, false),
-          });
-          continue;
+          };
         }
         if (stop || (action.kind === "later" && failed)) {
           const skipped = {
@@ -344,20 +355,18 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
             state: "skipped" as const,
             message: stop ? "setup failed" : "another check failed",
           };
-          dispositions.push(skipped);
           await input.progress?.step(
             identity,
             stepUpdate(action.item, skipped, ordinalOf(actions, action.item.id), null),
           );
-          continue;
+          return skipped;
         }
         const ci = action.kind === "later" ? await action.later() : null;
         if (ci) {
           const ordinal = ordinalOf(actions, action.item.id);
           await recordFromCi(input, action.item, ci, base, head, records, identity, ordinal);
           const { id, kind } = action.item;
-          dispositions.push({ id, kind, state: "ran", message: ciMessage(ci) });
-          continue;
+          return { id, kind, state: "ran", message: ciMessage(ci) };
         }
         const ran = await runOne(
           runner,
@@ -380,12 +389,11 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
             state: "skipped" as const,
             message: ran.message,
           };
-          dispositions.push(skipped);
           await input.progress?.step(
             identity,
             stepUpdate(action.item, skipped, ordinalOf(actions, action.item.id), null),
           );
-          continue;
+          return skipped;
         }
         let exec = ran;
         if (
@@ -412,14 +420,21 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
             ordinalOf(actions, action.item.id),
           );
         }
-        dispositions.push({
+        if (action.item.kind === "setup" && executionFailed(exec, true)) stop = true;
+        if (executionFailed(exec, action.item.kind === "setup")) failed = true;
+        return {
           id: action.item.id,
           kind: action.item.kind,
           state: "ran",
           message: execMessage(exec, action.item.kind === "setup"),
-        });
-        if (action.item.kind === "setup" && executionFailed(exec, true)) stop = true;
-        if (executionFailed(exec, action.item.kind === "setup")) failed = true;
+        };
+      };
+      for (const result of await runCommandBatches(
+        ordered,
+        (action) => action.kind === "run" && allowsParallel(action.item),
+        execute,
+      )) {
+        if (result !== undefined) dispositions.push(result);
       }
     } finally {
       await git(input.repo, ["worktree", "remove", "--force", tree], env);
@@ -521,27 +536,40 @@ function fromTurn(
 ): Action[] {
   if (!input.fromTurn?.length || input.policy.source === "none") return actions;
   const digest = input.policy.digest ?? "";
+  const reasonOf = (item: Runnable, pass: TurnPass): keyof typeof REUSE_REJECTION | undefined => {
+    if (pass.rejected) return pass.rejected;
+    if (pass.head !== head) return "head";
+    if (pass.base !== base) return "base";
+    if (pass.policyDigest !== digest) return "policy";
+    if (pass.command !== item.exec.join(" ")) return "command";
+    return undefined;
+  };
   const passOf = (item: Runnable) =>
-    input.fromTurn!.find(
-      (pass) =>
-        pass.id === item.id &&
-        pass.head === head &&
-        pass.base === base &&
-        pass.policyDigest === digest &&
-        pass.command === item.exec.join(" "),
-    );
+    input.fromTurn!.find((pass) => pass.id === item.id && reasonOf(item, pass) === undefined);
   const setups = actions.filter((action) => action.item.kind === "setup" && action.kind === "run");
-  if (setups.some((action) => passOf(action.item) === undefined)) return actions;
+  const setupMissing = setups.some((action) => passOf(action.item) === undefined);
   const reused = actions.map((action): Action => {
-    const pass = action.kind === "run" && action.item.kind !== "setup" && passOf(action.item);
+    const pass =
+      !setupMissing && action.kind === "run" && action.item.kind !== "setup" && passOf(action.item);
     return pass ? { kind: "turn", item: action.item, pass } : action;
   });
-  if (reused.some((action) => action.kind === "run" && action.item.kind !== "setup")) return reused;
-  return reused.map((action) =>
-    action.kind === "run"
-      ? { kind: "turn", item: action.item, pass: passOf(action.item)! }
-      : action,
+  const commandsRemain = reused.some(
+    (action) => action.kind === "run" && action.item.kind !== "setup",
   );
+  return reused.map((action): Action => {
+    if (action.kind === "turn" || action.kind === "skip") return action;
+    const { item } = action;
+    const match = passOf(item);
+    if (match && action.kind === "run" && !setupMissing && !commandsRemain)
+      return { kind: "turn", item, pass: match };
+    const pass = match ?? input.fromTurn!.find((entry) => entry.id === item.id);
+    if (!pass) return action;
+    const reason =
+      reasonOf(item, pass) ?? (setupMissing && action.kind === "run" ? "setup_missing" : "other");
+    journal(`closeout reuse rejected ${item.id} ${reason}`);
+    input.onReuseRejected?.(item.id, reason, REUSE_REJECTION[reason]);
+    return action;
+  });
 }
 
 function skips(actions: readonly Action[]): CommandDisposition[] {
@@ -636,12 +664,14 @@ async function runOne(
     logPath: relative,
     evidencePath: evidenceRelative(digest, head, item.id, attempt),
   });
+  input.signal?.throwIfAborted();
   const outputs = outputWriter(input.progress, identity, item.id);
   let exec: Awaited<ReturnType<typeof runner.runLogged>>;
   const dir = item.kind === "command" ? item.dir : undefined;
   const missing = input.commandRunner ? undefined : missingDir(cwd, dir, head);
   const run = (argv: string[], timeoutSeconds: number) =>
     runner.runLogged({
+      signal: input.signal,
       cwd: dir === undefined ? cwd : join(cwd, dir),
       itemId: item.id,
       argv,
@@ -661,6 +691,7 @@ async function runOne(
   } finally {
     await outputs.drained();
   }
+  input.signal?.throwIfAborted();
   const task = input.candidate.task;
   const record: CommandRecord = {
     specVersion: SPEC_VERSION,

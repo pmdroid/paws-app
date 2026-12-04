@@ -211,3 +211,4 @@ export { useEvidenceRecordObjects } from "./evidence/index";
 export type { EvidenceRecordObjects } from "./evidence/index";
 export { runTestCheck, type FailedTest, type TestAdapter, type TestPlan } from "./tests";
 export type { RulecheckResult } from "./run/rulecheck";
+export { parseJunit } from "./tests";

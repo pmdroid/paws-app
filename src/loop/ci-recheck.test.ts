@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { isTransient } from "../core";
 import {
+  CI_TEST_SHARDS,
   GitHubHttpError,
   GitHubTokenError,
   fakeMergeReadiness,
@@ -314,7 +315,7 @@ test("candidate CI passes or fails test, or leaves it to run locally when unusab
     });
   const passed = await wait({ state: "pending" }, { state: "passed", run: 9 });
   expect(passed).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9` } });
-  expect(passed.kind === "ci" && passed.ci.checks.length).toBe(9);
+  expect(passed.kind === "ci" && passed.ci.checks.length).toBe(CI_TEST_SHARDS.length);
   expect(await wait({ state: "failed", run: 9, jobs: ["test (1/6)"] })).toEqual({
     kind: "ci",
     ci: {
@@ -378,4 +379,59 @@ test("a transient read error waits for CI, and a deferring runner asks instead o
     expect(failure).toMatchObject({ cause });
     expect(isTransient(failure)).toBe(true);
   }
+});
+
+test("candidate CI polling waits until GitHub's rate-limit reset instead of polling every 30 s", async () => {
+  const sleeps: number[] = [];
+  let now = 1_000;
+  let calls = 0;
+  const result = await testFromCandidateCi({
+    id: "test",
+    head: "5d3f8c73",
+    read: async () => {
+      calls += 1;
+      if (calls === 1)
+        throw new GitHubHttpError({
+          status: 403,
+          body: { message: "API rate limit exceeded" },
+          rateLimitResetAt: now + 10 * 60_000,
+        });
+      return { state: "passed", run: 9 };
+    },
+    runUrl: (id) => `${RUNS}/${id}`,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      now += ms;
+    },
+    now: () => now,
+  });
+  expect(result).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9` } });
+  expect(sleeps).toEqual([10 * 60_000]);
+
+  sleeps.length = 0;
+  now = 1_000;
+  const capped = await testFromCandidateCi({
+    id: "test",
+    head: "5d3f8c73",
+    maxWaitMs: 5 * 60_000,
+    read: async () => {
+      throw new GitHubHttpError({
+        status: 429,
+        body: { message: "Too many requests" },
+        rateLimitResetAt: now + 20 * 60_000,
+      });
+    },
+    runUrl: (id) => `${RUNS}/${id}`,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      now += ms;
+    },
+    now: () => now,
+  });
+  expect(capped).toEqual({
+    kind: "local",
+    reason: "CI could not be read: GitHub HTTP 429: Too many requests",
+    unread: true,
+  });
+  expect(sleeps).toEqual([5 * 60_000]);
 });

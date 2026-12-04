@@ -10,6 +10,7 @@ import {
   schedulerItemsSteps,
   schedulingProjectLeadSteps,
 } from "../src/db";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import {
   describePglite,
   insertWorkItemSteps,
@@ -265,6 +266,7 @@ describePglite((connect) => {
       acknowledgedAt: NOW,
       purpose,
     });
+    const instanceId = await runnerFixtureInstance(db, NOW);
     await seed(
       db,
       (q) =>
@@ -289,7 +291,7 @@ describePglite((connect) => {
       (q) =>
         q.orm
           .insert(q.t.runnerReservation)
-          .values({ runId: "reserved", runnerId: "box", instanceId: "i", expiresAt: NOW + 1 }),
+          .values({ runId: "reserved", runnerId: "box", instanceId, expiresAt: NOW + 1 }),
     );
 
     const slots = await db.run((q) => runnerTaskSlotsSteps(q, NOW, 10));

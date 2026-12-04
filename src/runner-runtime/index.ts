@@ -899,6 +899,7 @@ export async function openRunnerRuntime(options: {
       }),
       true,
     );
+    await broker.resetUnit?.(execution.id);
     await deliverResult(execution);
   }
   function returnCredentials(execution: Execution) {
@@ -967,6 +968,7 @@ export async function openRunnerRuntime(options: {
         }),
         true,
       );
+      await broker.resetUnit?.(execution.id);
       return;
     }
     report(
@@ -992,6 +994,7 @@ export async function openRunnerRuntime(options: {
     let credential: RunnerGrant | undefined;
     let issuedAt = 0;
     let granting = false;
+    let publishing = false;
     let posting = false;
     const token = async () => {
       const at = now();
@@ -1034,30 +1037,45 @@ export async function openRunnerRuntime(options: {
     try {
       const result = pending.result;
       if (pending.failure) await prepareFailure(execution, token, request);
+      let publishedResult = result;
       if (pending.failure && command.type === "run" && result.candidateSha) {
         const sha = result.candidateSha;
-        const { branch, token: writeToken } = await request((sent) =>
-          options.daemon.repositoryCredential(command.runId, command.generation, "write", sent),
-        );
-        if (!branch) throw new Error("Runner publication branch is missing");
-        await repositories.publish(
-          command,
-          {
-            bundle: readRunnerResultFile(options.results, execution.id, `checkpoint-${sha}.bundle`),
-            sha,
-            branch,
-          },
-          closing.signal,
-          undefined,
-          writeToken,
-        );
+        let bundle: Buffer | undefined;
+        try {
+          bundle = readRunnerResultFile(options.results, execution.id, `checkpoint-${sha}.bundle`);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          journalCaught(
+            error,
+            "runner-runtime.sendResult.missingCheckpointBundle",
+            command.itemId,
+            "checkpoint bundle missing on disk; posting failure result without candidateSha",
+          );
+          const { candidateSha: _dropped, ...withoutCandidate } = result;
+          publishedResult = withoutCandidate;
+        }
+        if (bundle !== undefined) {
+          publishing = true;
+          const { branch, token: writeToken } = await request((sent) =>
+            options.daemon.repositoryCredential(command.runId, command.generation, "write", sent),
+          );
+          if (!branch) throw new Error("Runner publication branch is missing");
+          await repositories.publish(
+            command,
+            { bundle, sha, branch },
+            closing.signal,
+            undefined,
+            writeToken,
+          );
+          publishing = false;
+        }
       }
       posting = true;
       await request((sent) =>
         options.daemon.postResult(
           command.runId,
           command.generation,
-          command.account ? { ...result, account: command.account } : result,
+          command.account ? { ...publishedResult, account: command.account } : publishedResult,
           sent,
         ),
       );
@@ -1066,7 +1084,7 @@ export async function openRunnerRuntime(options: {
       resultRetries.delete(execution.id);
     } catch (error) {
       if (closed) return;
-      const refused = (granting || posting) && fencedRefusal(error);
+      const refused = (granting || publishing || posting) && fencedRefusal(error);
       if (refused) {
         journal.resultRejected(execution.id);
         journal.phase(execution.id, "interrupted");
@@ -1076,7 +1094,7 @@ export async function openRunnerRuntime(options: {
             `Paws refused the stored result for execution ${execution.id}: ${error.message}`,
           ),
         );
-      } else if ((granting || posting) && permanentRefusal(error)) {
+      } else if ((granting || publishing || posting) && permanentRefusal(error)) {
         const reason = `HTTP ${error.status}${error.reason ? `: ${error.reason}` : ""}`;
         journal.resultUndeliverable(execution.id, reason);
         journal.phase(execution.id, "interrupted");
@@ -2171,6 +2189,7 @@ export async function openRunnerRuntime(options: {
     await drainTranscript(entry, true);
     returnCredentials(entry.execution);
     journal.saveResult(entry.execution.id, result);
+    await broker.resetUnit?.(entry.execution.id);
     retire(entry);
     await deliverResult(entry.execution);
   }

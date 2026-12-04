@@ -71,7 +71,7 @@ function rerun(
     now: () => 1_000,
     journal: (line) => journal.push(line),
     ...(requestedBy ? { requestedBy } : {}),
-  });
+  }).then(({ answer }) => answer);
 }
 
 test("the item records the agent's reason and refuses a second re-run of the same commit", async () => {

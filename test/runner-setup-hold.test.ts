@@ -1,5 +1,6 @@
 import { boundHeartbeat, boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -225,6 +226,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   boundResultSubmissions(db, results, health);
   const backend = createRemoteAgentRunner({
     store: db,
+    instanceId: await runnerFixtureInstance(db),
     work,
     results,
     health,

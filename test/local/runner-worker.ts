@@ -976,10 +976,7 @@ export async function probeRunnerWorker(
     });
     assert.equal(checked.login?.authenticated, authenticated);
     assert.equal(checked.login?.method, authenticated ? "subscription" : "none");
-    assert.equal(
-      checked.login?.command,
-      agent === "claude" ? "claude auth login" : "codex login --device-auth",
-    );
+    assert.equal(Object.hasOwn(checked.login!, "command"), false);
     assert(!readFileSync(join(loginOutput, "result.json"), "utf8").includes(secret));
     assert(!readFileSync(join(loginOutput, "events.jsonl"), "utf8").includes(secret));
     loginChecks.push({ agent, authenticated, method: checked.login!.method });

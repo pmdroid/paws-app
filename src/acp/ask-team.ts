@@ -320,7 +320,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
   const worktreePath = options.context.worktreePath;
   const allowCloseoutRun = options.allowCloseoutRun !== false;
   const checksTurn = allowCloseoutRun && options.closeoutChecks !== undefined;
-  const closeoutSignal = (checksTurn ? options.closeoutSignal : undefined) ?? options.signal;
+  const closeoutSignal = options.closeoutSignal ?? options.signal;
   const closeout = worktreePath
     ? createCloseoutSession(worktreePath, {
         policy:
@@ -417,23 +417,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     async closeoutReport() {
       if (!closeout) return undefined;
       await closeout.settled();
-      if (checksTurn) {
-        closeoutSignal.throwIfAborted();
-        const report = JSON.parse(await closeout.report());
-        if (report.blocked === null) {
-          for (const check of report.required) {
-            if (
-              check.kind === "command" &&
-              !check.result &&
-              check.status !== "from_ci" &&
-              check.status !== "carried"
-            ) {
-              closeoutSignal.throwIfAborted();
-              await closeout.run(check.id, undefined, true);
-            }
-          }
-        }
-      }
+      if (checksTurn) await closeout.runRemaining();
       return closeout.report({ probes: true });
     },
     async close() {

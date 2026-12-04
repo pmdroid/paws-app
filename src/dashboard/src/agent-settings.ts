@@ -17,6 +17,7 @@ export type AgentSettings = {
     accounts?: AccountLists;
   };
   presets?: Record<string, AgentPreset>;
+  failoverContext?: "note" | "recent" | "full";
   revision?: string;
   grok?: { path: string | null; allowApiKey: boolean };
   opencode?: { path: string | null };

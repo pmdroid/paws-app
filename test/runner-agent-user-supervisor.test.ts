@@ -19,6 +19,7 @@ import {
   markRunnerAccountSignedIn,
   openRunnerAccountHome,
   publishRunnerJob,
+  resetUnknownAgentUnits,
   RUNNER_SKILLS_ENV,
   workerSpawn,
   type RunnerJob,
@@ -75,6 +76,7 @@ function fakeSystemctl(fail?: string, exitsAtOnce = false, showFails = false) {
       return showFails
         ? { code: 1, output: "Failed to connect to bus" }
         : { code: 0, output: `${exitsAtOnce ? 0 : (pid ?? 0)}\n` };
+    if (args[0] === "reset-failed") return { code: 0, output: "" };
     if (args[0] === "stop") {
       const main = pid;
       if (main !== undefined && running(main)) {
@@ -103,6 +105,7 @@ function prepared(
   const spool = { root: spoolRoot, runnerUid: process.getuid!(), agentGid: process.getgid!() };
   publishRunnerJob(spool, {
     executionId: id,
+    ...(account ? { credentials: { certificate: "fixture" } } : {}),
     command: {
       id: "cmd",
       runnerId: "runner",
@@ -441,4 +444,45 @@ test("systemd worker exit status is available without a child exit listener", as
   } finally {
     await f.supervisor.stop(id);
   }
+});
+
+test("resets a finished agent unit and leaves its running worker alone", async () => {
+  const { fake, supervisor } = setup("paws-agent");
+  await supervisor.start(id);
+  await supervisor.resetUnit!(id);
+  expect(fake.calls.some(([verb]) => verb === "reset-failed")).toBe(false);
+  await supervisor.stop(id);
+  await supervisor.resetUnit!(id);
+  expect(fake.calls.slice(-2)).toEqual([
+    ["stop", unit],
+    ["reset-failed", unit],
+  ]);
+});
+
+test("startup resets only failed agent units with no job in the shared spool", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-agent-user-"));
+  roots.push(root);
+  const { spool } = prepared(root);
+  const unknown = "paws-agent@01K00000000000000000000001.service";
+  const runningUnit = "paws-agent@01K00000000000000000000002.service";
+  const calls: string[][] = [];
+  await resetUnknownAgentUnits(spool, async (args) => {
+    calls.push([...args]);
+    return {
+      code: 0,
+      output:
+        args[0] === "list-units"
+          ? [
+              `${unit} loaded failed failed`,
+              `${unknown} loaded failed failed`,
+              `${runningUnit} loaded active running`,
+              "paws-agent@invalid.service loaded failed failed",
+              "paws-runner.service loaded failed failed",
+            ].join("\n")
+          : "",
+    };
+  });
+  expect(calls.map(([verb]) => verb)).toEqual(["list-units", "reset-failed"]);
+  expect(calls[0]).toContain("--state=failed");
+  expect(calls[1]).toEqual(["reset-failed", unknown]);
 });

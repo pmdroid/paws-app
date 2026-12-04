@@ -87,6 +87,8 @@ For `cargo` and `nextest`, the runner runs `cargo metadata` at the base and the 
 
 A command check can have `dir`, the folder `exec` runs in, relative to the repository root, for example `dir: apps/engine` for a Go module or Python project that has no `go.mod` or `pyproject.toml` at the root. It must be a normalized path inside the repository: an absolute path, `..`, `.` or a trailing `/` makes the policy invalid. When the folder doesn't exist at the head, the check fails with "dir <dir> does not exist at <head>" without running. Every other path in the policy stays relative to the repository root: `paths`, `except`, `select.always`, `select.full_on` and `select.package_roots`. A check with both `dir` and `select` runs its whole suite in `dir`, and its selection reason is "select with dir runs the full suite for runner <runner>", except with `select.runner: pytest` or `go`. The pytest runner selects inside `dir`: each `package_roots` entry must lie inside `dir`, or the policy is invalid, for example `dir: apps/coordinator` with `package_roots: ["apps/coordinator"]`. It reads imports and `conftest.py` files only inside `dir`, runs the selected test files relative to `dir`, and runs the whole suite for a changed `conftest.py`, `pyproject.toml`, lockfile or other config file only inside `dir`. When no changed file is inside `dir` and none matches `full_on`, it runs only the files in `always`, or nothing, and the check passes with the reason "no changed path is inside dir <dir>". The go runner also selects inside `dir`: it runs `go list` in `dir` at the base and the head, and only changed files inside `dir` select packages. `go.mod`, `go.sum`, `go.work` and `go.work.sum` run every package only inside `dir`, the generated-file and `//go:generate` rules apply only to files inside `dir`, and `full_on` still matches any changed path. It passes the selected packages as paths relative to `dir`, such as `./pkg/a`, and turns an `always` entry inside `dir`, such as `apps/engine/pkg/a`, into one too; other `always` entries, such as import paths, pass unchanged. When no changed file is inside `dir` and none matches `full_on`, it runs only the packages in `always`, or nothing, and passes with the reason "no change is inside <dir>". Failed test files from a JUnit report are listed relative to the repository root, with `dir` in front. A runner from before `dir` ignores the key and runs the check from the repository root.
 
+After setup, consecutive command checks with `parallel: true` run together, up to three at a time. Unmarked commands and commands that declare `resources` run on their own in policy order. Set `parallel: true` for checks that can share a checkout without interfering with each other.
+
 A check with `select` is a test check, and Paws admits test checks onto each runner by size. `resources: { cpus: 4, memory_gb: 8 }` on the check says how many CPUs and how many GB of memory one run of it needs. Both are positive numbers, at most 512 CPUs and 4096 GB, and a test check without `resources` counts as 4 CPUs and 8 GB. A runner's test capacity is its CPU count and memory less 2 CPUs and 4 GB kept for agent turns, or 4 CPUs and 8 GB before it reports them; an admin can set it under Test capacity on the runner in Runners. A test check starts when it and the test checks already running fit that capacity. Otherwise it waits its turn, in the order the checks asked, without using an attempt. A test check larger than the whole capacity waits until no other test check runs on the runner, then runs alone, and its waiting step says so. The runner's details show the test lane's CPUs and GB in use against its capacity.
 
 With `rerun.ci.run: failed`, the fix after failed GitHub CI on a commit Closeout accepted runs only what the failure needs. Each command check whose `ci:` pattern matches a failed CI check runs its `since` command with `{since}` set to that commit, or its `exec` without `since`. The other command checks that passed there are carried when the fix changes none of the files in their `paths`; reviews, evidence and rules run as before. This applies only when Paws recorded the failed CI checks for that commit, every one of them matches a `ci:` pattern, main's policy is the one the commit was verified with, and the checks the turn ran used the same policy. Otherwise every check runs. GitHub CI must still pass on the fixed commit before the merge.
@@ -95,25 +97,41 @@ Runners need version 0.1.102 or newer for these keys; Paws places work only on s
 
 ## Configure a repository in `.agents/paws.yaml`
 
-The optional `.agents/paws.yaml` file lets a repository request CPU, memory, disk and system packages through its `vm` section. Paws reads the file from trusted `main`. Changes to the file in a pull request take effect after they merge.
+The optional `.agents/paws.yaml` file lets a repository configure agent profiles, VM requirements and Rulecheck mode. Paws reads the file from trusted `main`. Changes to the file in a pull request take effect after they merge.
 
 ```yaml
 version: 1
 agents:
   implementer: { agent: codex, model: gpt-6.2-sol, effort: high, fast: false }
   reviewer: { agent: claude, model: opus }
+  allowed: [claude, codex]
+  models: [opus, gpt-6.2-sol]
+  max_effort: high
 vm:
   resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
+  max: { cpus: 8, memory_gb: 16 }
+  pinned: { cpus: 4, memory_gb: 8 }
   packages: [libc6-dev, binutils, libstdc++-15-dev]
+rules:
+  mode: enforce
 ```
 
 - `version` is required and must be the number `1`.
 - `vm` is optional. Omit it to use the default VM settings.
 - `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000.
+- `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Each value takes precedence over its saved repository setting. Workspace limits still apply.
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs and requests them automatically on runners assigned the repository's work in the last 30 days. Work can start before the packages finish installing. A runner can receive up to 200 distinct packages, with its admin list taking priority.
 
-Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and uses the same defaults as when the file is missing.
+Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and falls back as if the file were missing.
+
+The repository VM settings API reports the source of each cap and pin. To change a field set in the file, edit it on `main`. A PUT that includes that field returns HTTP 409.
+
+Set `rules.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. The value on `main` takes precedence over the saved repository mode and is read-only through the settings API. If the file omits the mode or is invalid, Paws uses the saved mode, or `shadow` if none is saved.
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
 
-Issue preset labels take precedence. Paws uses a repository profile when an eligible runner has a usable account and offers the requested model and effort. Otherwise Paws explains the fallback in the Linear session and uses the workspace profile. Paws saves the effective profiles and the trusted `main` commit with the run.
+Set `agents.allowed` to the agent names repository profiles may request and `agents.models` to their allowed model IDs or families, such as `opus`. The file is invalid if either profile requests an agent or model outside its allowlist. Set `agents.max_effort` to `low`, `medium`, `high`, `xhigh` or `max` to cap the effort of repository profiles.
+
+Each of these limits and the reviewer in the file takes precedence over its saved repository setting. The settings API reports the source of each value and returns HTTP 409 when a PUT includes a field set in the file.
+
+Issue preset labels take precedence over the repository implementer. Paws uses a repository profile when an eligible runner has a usable account and offers the model and effort. Otherwise Paws explains the fallback in the Linear session and uses the preset or workspace profile. Paws saves the effective profiles and the trusted `main` commit with the run.

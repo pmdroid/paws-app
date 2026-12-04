@@ -482,6 +482,19 @@ test("an unchanged sign-in the agent removed is written again for the next comma
   });
 }, 30_000);
 
+test("a command without a sealed sign-in cannot use another command's held sign-in", async () => {
+  await withRunner(async ({ daemon, plane }) => {
+    plane.commands = () => [command("check-8", "login_check")];
+    await daemon.pollCommands();
+    expect(daemon.carriesCredential("check-8")).toBe(true);
+    plane.sealed = false;
+    plane.commands = () => [command("check-9", "login_check")];
+    const { commands } = await daemon.pollCommands();
+    expect(commands.map(({ id }) => id)).toContain("check-9");
+    expect(daemon.carriesCredential("check-9")).toBe(false);
+  });
+});
+
 test("a queued command gets the sign-in back after another command's turn removed it", async () => {
   await withRunner(async ({ daemon, home, plane }) => {
     plane.commands = () => [command("check-8", "login_check"), command("check-9", "login_check")];

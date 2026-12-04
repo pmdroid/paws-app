@@ -1,3 +1,4 @@
+import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,5 +75,8 @@ test("the runner backend holds the store it is given", async () => {
       throw new Error("This fixture does not return a candidate");
     },
   };
-  expect(createRemoteAgentRunner({ ...options, store }).store).toBe(store);
+  expect(
+    createRemoteAgentRunner({ ...options, store, instanceId: await runnerFixtureInstance(store) })
+      .store,
+  ).toBe(store);
 });

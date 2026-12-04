@@ -343,7 +343,9 @@ describe("server health", () => {
 
   test("database read failure returns 503 without exposing the error", async () => {
     const store = await tempStore();
-    await store.close();
+    // tempStore.close() now releases the store to the pool, so close its client directly.
+    const client = (store.db.orm as unknown as { $client: { close(): Promise<void> } }).$client;
+    await client.close();
     const { status, body } = await probe(store.db);
     expect(status).toBe(503);
     expect(body.failedChecks).toEqual(["database"]);

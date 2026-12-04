@@ -757,7 +757,17 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         await reported(emit({ type: "error", message }));
       }
     }
-    if (bridge && options.readOnly !== true) {
+    const collectCloseout =
+      result.stopReason === "end_turn" &&
+      !result.errorMessage &&
+      !result.authRequired &&
+      !result.cancelled &&
+      !result.timedOut &&
+      !state.cancelling &&
+      !options.signal?.aborted;
+    if (!collectCloseout) closeoutAbort.abort();
+    if (bridge && options.readOnly !== true && collectCloseout) {
+      options.onAgentProcessState?.("closeout");
       try {
         const report = await bridge.closeoutReport();
         if (report !== undefined && Buffer.byteLength(report) <= 65_536)
@@ -765,6 +775,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       } catch (caughtError3) {
         journalCaught(caughtError3, "run.runAgent.closeoutReport", options.itemId);
         result.closeoutReport = undefined;
+      } finally {
+        options.onAgentProcessState?.("exited");
       }
     }
     await bridge?.close();
