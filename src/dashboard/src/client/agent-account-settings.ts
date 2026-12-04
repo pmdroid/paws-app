@@ -220,7 +220,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
   const credential = account.credential;
   const refreshed =
     credential?.runner && Number.isFinite(credential.refreshedAt)
-      ? `<p class="sub" data-account-refreshed>Last refreshed on ${esc(view.runners?.[credential.runner] ?? credential.runner)} at ${esc(when(credential.refreshedAt, true))}</p>`
+      ? `<p class="ds-hint" data-account-refreshed>Last refreshed on ${esc(view.runners?.[credential.runner] ?? credential.runner)} at ${esc(when(credential.refreshedAt, true))}</p>`
       : "";
   const error =
     view.rowError?.id === account.id
@@ -255,7 +255,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       role: "group",
       "aria-label": account.label,
     },
-    `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${duplicateRemove}${statusLine}${refreshed}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
+    `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${duplicateRemove}${statusLine}</div><div class="acct-detail">${detail}${refreshed}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
   );
   const panel = open || [view.confirm, view.removing, view.apiKey].includes(account.id);
   return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
