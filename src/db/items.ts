@@ -1,3 +1,4 @@
+import type { RunnerAccountLimit } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import {
   and,
@@ -1665,6 +1666,7 @@ export type RunnerCapacityWaitState = {
   attempt: number;
   runnerIds: readonly string[];
   online?: readonly string[];
+  accountLimits?: readonly RunnerAccountLimit[];
   holdMs?: number;
 };
 
@@ -1678,6 +1680,7 @@ export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | 
         since: wait.since,
         attempt: wait.attempt,
         runnerIds: wait.runnerIds,
+        ...(Array.isArray(wait.accountLimits) ? { accountLimits: wait.accountLimits } : {}),
         ...(Array.isArray(wait.online) ? { online: wait.online } : {}),
         ...(typeof wait.holdMs === "number" ? { holdMs: wait.holdMs } : {}),
       }

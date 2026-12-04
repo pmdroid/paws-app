@@ -161,7 +161,7 @@ import {
   type FailoverLedger,
   type UsageLimit,
 } from "./failover";
-import { busyRunners, modelMissWait } from "./model-wait";
+import { accountLimits, busyRunners, modelMissWait } from "./model-wait";
 import {
   AgentHungError,
   RemoteRunTimedOut,
@@ -449,6 +449,7 @@ export function createRemoteAgentRunner(options: {
           : Math.min(heldForSession ? SESSION_GRACE_MS : Infinity, Math.max(0, resetsAt - now())),
         details,
         modelWait,
+        accountLimits(rejected),
       );
     const readyRunners = options.placement
       ? async () => {

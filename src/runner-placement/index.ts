@@ -1,6 +1,8 @@
+import type { RunnerAccountLimit } from "../core";
 import type { PlacementRefusalCode, Q, Steps } from "../db";
 import type { RunnerProfile, RunnerResult, RunnerHelperResult } from "../runner-protocol";
 
+export { accountLimitClearedSteps, capacityWaitReadySteps } from "./fit";
 export { quotaSignal, type QuotaSignal } from "../core";
 export {
   BINDING_REASON_TEXT,
@@ -89,6 +91,7 @@ export type PlacementRefusal = {
   code: PlacementRefusalCode;
   detail: string;
   until?: number;
+  accountLimit?: RunnerAccountLimit;
 };
 export type PlacementCandidate = { id: string; workspaceId: string; account?: PlacementAccount };
 export type PlacementRequest = {
