@@ -1,3 +1,4 @@
+import { recoveryPrompt, type FailoverContext } from "./recovery-note";
 import { clearPlacementRace, recordPlacementRace } from "../scheduler";
 import { journal, journalCaught, startPhaseClock } from "../journal";
 import { randomUUID } from "node:crypto";
@@ -160,7 +161,7 @@ import {
   type FailoverLedger,
   type UsageLimit,
 } from "./failover";
-import { busyRunners, modelMissWait } from "./model-wait";
+import { accountLimits, busyRunners, modelMissWait } from "./model-wait";
 import {
   AgentHungError,
   RemoteRunTimedOut,
@@ -311,6 +312,7 @@ function snapshotCommit(workspace: string, repository: { owner: string; repo: st
 
 export function createRemoteAgentRunner(options: {
   store: Db;
+  failoverContext?: () => FailoverContext;
   work: RunnerWork;
   results: RunnerResults;
   health: RunnerHealth;
@@ -402,6 +404,9 @@ export function createRemoteAgentRunner(options: {
     });
     // No runner the delegator may use, as opposed to usable runners that are busy: a first start
     // holds the task until the delegator sets a runner up. Later runs wait as before.
+    const busy = busyRunners(rejected);
+    if (!offered.length && !busy.length && rejected.some(({ code }) => code === "upgrading"))
+      throw new RunnerCapacityWait([], undefined, details);
     const refused =
       offered.length === 0 && placement.role === "implementer" && placement.purpose !== "helper"
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
@@ -425,7 +430,6 @@ export function createRemoteAgentRunner(options: {
       placement.session !== undefined &&
       offered.length === 1 &&
       offered[0] === placement.session.runnerId;
-    const busy = busyRunners(rejected);
     const model = placement.profile?.model;
     const modelWait = Boolean(
       busy.length === 0 &&
@@ -447,6 +451,7 @@ export function createRemoteAgentRunner(options: {
           : Math.min(heldForSession ? SESSION_GRACE_MS : Infinity, Math.max(0, resetsAt - now())),
         details,
         modelWait,
+        accountLimits(rejected),
       );
     const readyRunners = options.placement
       ? async () => {
@@ -702,8 +707,9 @@ export function createRemoteAgentRunner(options: {
               item.currentRunId!,
               runner.workspaceId,
               (yield* work.identitySteps(q, runner.id)).userId,
+              true,
             );
-          else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId);
+          else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId, true);
           yield* releasePinnedSlotSteps(q, itemId);
           yield* clearCiWaitSteps(q, itemId, mono(), now());
           return null;
@@ -810,8 +816,10 @@ export function createRemoteAgentRunner(options: {
         input: RunAgentOptions,
         excluded: readonly string[],
         limit: UsageLimit | undefined,
+        chargePlacement: Parameters<FailoverAttempt>[3],
         move: HandoverMove,
         interruption: { retried: boolean; unidentified: string[] },
+        recovery: Parameters<FailoverAttempt>[4],
       ): Promise<RunAgentResult> => {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
@@ -1006,11 +1014,13 @@ export function createRemoteAgentRunner(options: {
           await input.onEvent?.(event, origin);
         };
         try {
+          chargePlacement(selected.account?.accountId ?? selected.id);
           const taskScope = responseTask
             ? await work.scopeTask(
                 selected.runId,
                 selected.workspaceId,
                 (await work.identity(selected.id)).userId,
+                true,
               )
             : undefined;
           mkdirSync(runDir(input.pawsRoot, input.runId), { recursive: true, mode: 0o700 });
@@ -1073,8 +1083,9 @@ export function createRemoteAgentRunner(options: {
                   selected.runId,
                   selected.workspaceId,
                   (await work.identity(selected.id)).userId,
+                  true,
                 );
-              else await work.scope(selected.runId, selected.workspaceId);
+              else await work.scope(selected.runId, selected.workspaceId, true);
               const result = await health.read(selected.id, id);
               if (result) {
                 const disposition = await store.transaction(function* (q) {
@@ -1166,7 +1177,7 @@ export function createRemoteAgentRunner(options: {
           const importCheckpoint = async (
             networkGit: (args: string[]) => Promise<string>,
           ): Promise<{ sha: string; branch: string } | undefined> => {
-            const scoped = await work.scope(selected.runId, selected.workspaceId);
+            const scoped = await work.scope(selected.runId, selected.workspaceId, true);
             if (!scoped.repository) return;
             if (storedCandidates)
               return importStoredCheckpoint(
@@ -1367,7 +1378,8 @@ export function createRemoteAgentRunner(options: {
             attached ??
             (await (async () => {
               await lane(false);
-              const scoped = taskScope ?? (await work.scope(selected.runId, selected.workspaceId));
+              const scoped =
+                taskScope ?? (await work.scope(selected.runId, selected.workspaceId, true));
               // A runner's saved WIP comes first; then the head it gives must be on GitHub.
               let restoreCheckpoint =
                 !taskScope && input.role === "implementer" && input.networkGit
@@ -1515,7 +1527,37 @@ export function createRemoteAgentRunner(options: {
                 }
               }
               // A runner command does not carry the caller's session, so a resume replays.
-              const replayed = input.resume?.replayPrompt ?? input.prompt;
+              const localSessionId =
+                !excluded.includes(selected.id) &&
+                (!pinnedRunnerId || pinnedRunnerId === selected.id) &&
+                !taskScope &&
+                input.role === "implementer" &&
+                input.checkpoint !== false
+                  ? await earlierSession(
+                      store,
+                      itemId,
+                      selected.id,
+                      profile.agent,
+                      selected.account?.bindingId,
+                    )
+                  : undefined;
+              const resumeSessionId =
+                localSessionId ??
+                (restorePlan?.eligible ? restorePlan.restoreSession.sessionId : undefined);
+              const originalPrompt = input.resume?.replayPrompt ?? input.prompt;
+              const replayed = recovery
+                ? await recoveryPrompt({
+                    store,
+                    itemId,
+                    runId: selected.runId,
+                    base: checkpointBase ?? baseSha,
+                    wip: restoreCheckpoint?.sha ?? baseSha,
+                    continued: !!localSessionId,
+                    context: options.failoverContext?.() ?? "note",
+                    prompt: originalPrompt,
+                    recovery,
+                  })
+                : originalPrompt;
               const commandId = Bun.randomUUIDv7();
               const githubRead =
                 !taskScope &&
@@ -1606,6 +1648,28 @@ export function createRemoteAgentRunner(options: {
                   input.commitPolicy.bot.login !== checkpointBot.login)
               )
                 throw new Error("Run attribution App bot authority changed");
+              const boundRepository = taskScope?.repository ?? scoped.repository;
+              // The command schema refuses a trailing slash, so a folder entry goes as its path.
+              const checkoutExclusions = input.checkoutExclusions?.map((entry) =>
+                entry.replace(/\/$/, ""),
+              );
+              const runtimeList =
+                input.runtimes && (!taskScope || taskScope.repository)
+                  ? await input.runtimes().catch((error: unknown) => {
+                      journalCaught(error, "runner-backend.forItem.runtimes", itemId);
+                      return {
+                        runtimes: [],
+                        notices: [
+                          `Paws could not read the repository's runtime list: ${error instanceof Error ? error.message : String(error)}.`,
+                        ],
+                      };
+                    })
+                  : undefined;
+              const hooks =
+                taskScope || input.role === "reviewer" ? undefined : await runHooks(profile.agent);
+              signal.throwIfAborted();
+              const runtimes = runtimeList?.runtimes.length ? runtimeList.runtimes : undefined;
+              const runtimeNotices = runtimeList?.notices ?? [];
               if (options.placement) {
                 const admitted = (
                   await options.placement.candidates({
@@ -1631,42 +1695,6 @@ export function createRemoteAgentRunner(options: {
                   );
               }
               signal.throwIfAborted();
-              const boundRepository = taskScope?.repository ?? scoped.repository;
-              // The command schema refuses a trailing slash, so a folder entry goes as its path.
-              const checkoutExclusions = input.checkoutExclusions?.map((entry) =>
-                entry.replace(/\/$/, ""),
-              );
-              const resumeSessionId =
-                !excluded.includes(selected.id) &&
-                (!pinnedRunnerId || pinnedRunnerId === selected.id) &&
-                !taskScope &&
-                input.role === "implementer" &&
-                input.checkpoint !== false
-                  ? await earlierSession(
-                      store,
-                      itemId,
-                      selected.id,
-                      profile.agent,
-                      selected.account?.bindingId,
-                    )
-                  : restorePlan?.eligible
-                    ? restorePlan.restoreSession.sessionId
-                    : undefined;
-              const runtimeList =
-                input.runtimes && (!taskScope || taskScope.repository)
-                  ? await input.runtimes().catch((error: unknown) => {
-                      journalCaught(error, "runner-backend.forItem.runtimes", itemId);
-                      return {
-                        runtimes: [],
-                        notices: [
-                          `Paws could not read the repository's runtime list: ${error instanceof Error ? error.message : String(error)}.`,
-                        ],
-                      };
-                    })
-                  : undefined;
-              signal.throwIfAborted();
-              const runtimes = runtimeList?.runtimes.length ? runtimeList.runtimes : undefined;
-              const runtimeNotices = runtimeList?.notices ?? [];
               const assigned: WorkCommand = {
                 id: commandId,
                 runnerId: selected.id,
@@ -1709,7 +1737,7 @@ export function createRemoteAgentRunner(options: {
                           }
                         : {}),
                       ...(skillsInputId !== undefined ? { skillsInputId } : {}),
-                      ...(input.role === "reviewer" ? {} : await runHooks(profile.agent)),
+                      ...(hooks ?? {}),
                       repository: {
                         ...scoped.repository!,
                         baseSha: baseSha!,
@@ -1796,6 +1824,8 @@ export function createRemoteAgentRunner(options: {
               };
               try {
                 await store.transaction(function* (q) {
+                  yield* work.identitySteps(q, selected.id, true);
+                  signal.throwIfAborted();
                   const others =
                     (yield* unassignedRunnerReservationsSteps(
                       q,
@@ -1814,20 +1844,26 @@ export function createRemoteAgentRunner(options: {
                       undefined,
                       true,
                     );
-                  yield* work.assignSteps(q, assigned);
-                  yield* releaseRunnerReservationSteps(q, selected.runId, instanceId);
-                  if (options.placement)
-                    yield* options.placement.startedSteps(q, {
-                      commandId: assigned.id,
-                      runnerId: selected.id,
-                      itemId,
-                      runId: selected.runId,
-                      profile,
-                      ...(selected.account ? { account: selected.account } : {}),
-                      role: input.role,
-                      purpose: "work",
-                      startedAt: issuedAt,
-                    });
+                  yield* work.assignSteps(
+                    q,
+                    assigned,
+                    input.role === "implementer",
+                    function* (tx) {
+                      yield* releaseRunnerReservationSteps(tx, selected.runId, instanceId);
+                      if (options.placement)
+                        yield* options.placement.startedSteps(tx, {
+                          commandId: assigned.id,
+                          runnerId: selected.id,
+                          itemId,
+                          runId: selected.runId,
+                          profile,
+                          ...(selected.account ? { account: selected.account } : {}),
+                          role: input.role,
+                          purpose: "work",
+                          startedAt: issuedAt,
+                        });
+                    },
+                  );
                 });
               } catch (error) {
                 if (error instanceof PlacementRaceError)
@@ -3028,8 +3064,8 @@ export function createRemoteAgentRunner(options: {
         try {
           const move: HandoverMove = {};
           const interruption = { retried: false, unidentified: [] as string[] };
-          const moving: FailoverAttempt = (next, excluded, limit) =>
-            attempt(next, excluded, limit, move, interruption);
+          const moving: FailoverAttempt = (next, excluded, limit, placed, recovery) =>
+            attempt(next, excluded, limit, placed, move, interruption, recovery);
           const callId = failoverCallId(input);
           const ledger: FailoverLedger | undefined = runId
             ? {
@@ -3207,7 +3243,7 @@ async function handoverWaitNotice(store: Db, move: HandoverMove, why: string): P
   return `Waiting to move this session from ${from}: ${why} Paws moves it as soon as a runner fits.\n`;
 }
 
-export { UsageLimitExhaustedError, UsageLimitPause } from "./failover";
+export { UsageLimitPause } from "./failover";
 export { createFindingGroupHelper } from "./finding-groups";
 
 async function hiddenCheckpoint(

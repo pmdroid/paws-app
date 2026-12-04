@@ -269,3 +269,14 @@ export function* activeItemQuestionsSteps(q: Q, itemId: string): Steps<ActiveIte
       ),
   );
 }
+
+export function* recoveryQuestionsSteps(q: Q, runId: string) {
+  const { question } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ body: question.body, answer: question.answer })
+      .from(question)
+      .where(and(eq(question.runId, runId), inArray(question.status, ["open", "answered"])))
+      .orderBy(asc(question.createdAt), asc(question.id)),
+  );
+}

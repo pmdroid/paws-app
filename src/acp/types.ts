@@ -118,6 +118,8 @@ export interface RunAgentOptions {
   sandbox?: { writable?: string };
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutRulesFirst?: boolean;
+  fromCi?: readonly string[];
+  carried?: readonly string[];
   testLane?: (placed: {
     runId: string;
     runnerId: string;

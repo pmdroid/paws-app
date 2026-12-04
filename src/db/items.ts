@@ -1,3 +1,4 @@
+import type { RunnerAccountLimit } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import {
   and,
@@ -1546,7 +1547,10 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
           })
         : yield* enqueueJobOnceSteps(q, {
             queue: JOB_KIND.resume,
-            jobKey: `resume:${item.id}:${current.version}`,
+            jobKey:
+              current.state === "queued"
+                ? `resume:${item.id}:${current.version}:${current.currentRunId}`
+                : `resume:${item.id}:${current.version}`,
             runAt: input.now + input.delayMs,
             payload: {
               itemId: item.id,
@@ -1662,6 +1666,7 @@ export type RunnerCapacityWaitState = {
   attempt: number;
   runnerIds: readonly string[];
   online?: readonly string[];
+  accountLimits?: readonly RunnerAccountLimit[];
   holdMs?: number;
 };
 
@@ -1675,6 +1680,7 @@ export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | 
         since: wait.since,
         attempt: wait.attempt,
         runnerIds: wait.runnerIds,
+        ...(Array.isArray(wait.accountLimits) ? { accountLimits: wait.accountLimits } : {}),
         ...(Array.isArray(wait.online) ? { online: wait.online } : {}),
         ...(typeof wait.holdMs === "number" ? { holdMs: wait.holdMs } : {}),
       }

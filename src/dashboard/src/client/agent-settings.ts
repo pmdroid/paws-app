@@ -9,9 +9,45 @@ import type {
 } from "../agent-settings";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
+import { workspaceReader } from "./workspace";
 
 const ROLES: AgentRole[] = ["implementer", "reviewer"];
 const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
+const FAILOVER_CONTEXT_OPTIONS = [
+  [
+    "note",
+    "Recovery note only",
+    "The new agent starts fresh with a short note: why the last attempt stopped, the work-in-progress commit and the latest checks. About 2k tokens.",
+  ],
+  [
+    "recent",
+    "Note and the latest work",
+    "Adds the newest part of the earlier conversation. About 5k tokens.",
+  ],
+  ["full", "Full conversation", "Adds the earlier conversation, up to about 50k tokens."],
+] as const;
+
+function failoverContextRow(
+  context: AgentSettings["failoverContext"] = "note",
+  readOnly = false,
+): string {
+  const [, selected, description] =
+    FAILOVER_CONTEXT_OPTIONS.find(([value]) => value === context) ?? FAILOVER_CONTEXT_OPTIONS[0];
+  return `<section class="ds-setting">
+    <div><span id="failover-context-label">When work moves to another agent</span></div>
+    ${
+      readOnly
+        ? `<div><span>${selected}</span><p class="ds-hint">${description}</p></div>`
+        : `<div class="col" role="radiogroup" aria-labelledby="failover-context-label">${FAILOVER_CONTEXT_OPTIONS.map(
+            ([value, label, hint]) => `<label class="ds-choice">
+        <input id="failover-context-${value}" type="radio" name="failoverContext" value="${value}" aria-label="${label}" aria-describedby="failover-context-${value}-hint" ${value === context ? "checked" : ""}>
+        <span class="ds-choice-mark ds-choice-radio" aria-hidden="true"></span>
+        <span class="min-w-0 flex-1"><span class="text-[length:var(--t-body)] font-medium">${label}</span><span id="failover-context-${value}-hint" class="ds-hint">${hint}</span></span>
+      </label>`,
+          ).join("")}</div>`
+    }
+  </section>`;
+}
 
 const sameProfiles = ({ implementer, reviewer }: AgentPreset) =>
   implementer.agent === reviewer.agent && implementer.model === reviewer.model;
@@ -90,6 +126,7 @@ export function valueRow(id: string, label: string, value: string, body: string,
 type PresetRow = { name: string; preset: AgentPreset };
 
 type SettingsView = {
+  memberContext?: NonNullable<AgentSettings["failoverContext"]>;
   presetRows?: PresetRow[];
   data: AgentSettings | null;
   busy: string | null;
@@ -105,6 +142,7 @@ type SettingsView = {
 
 export function renderAgentSettings(view: SettingsView): string {
   if (view.denied) return "";
+  if (view.memberContext) return failoverContextRow(view.memberContext, true);
   if (!view.data)
     return view.error === null
       ? '<p class="sub" role="status">Loading agent settings…</p>'
@@ -128,6 +166,7 @@ export function renderAgentSettings(view: SettingsView): string {
           `<div class="row"><h3>${LABELS[role]}</h3><p class="sub">${esc(profileSummary(view.data!.defaults[role], view.catalogs))}</p><details id="defaults-${role}-editor" ${defaultsError(role) ? "open" : ""}><summary>Edit ${role}</summary>${profileFields(`defaults-${role}`, view.data!.defaults[role], view.catalogs)}</details></div>`,
       ).join("")}
       <div id="settings-problems" class="settings-message err" role="alert" ${problems.length ? "" : "hidden"}>${problems.map(esc).join("<br>")}</div></div></section>
+      ${failoverContextRow(view.data.failoverContext)}
       <section class="settings-section"><div class="settings-label"><h2>Label presets</h2><p class="sub">Add a Linear label with a preset's name to run that issue with the preset from its next run.</p></div><div class="col">
       ${rows
         .map((row, index) => {
@@ -217,12 +256,13 @@ function presetError(error: string | null, name: string): string | null {
   return errorAt(error, "presets", name) ? error : null;
 }
 
-function profilesOnly({
+function editableSettings({
   defaults,
   presets,
   revision,
-}: AgentSettings): Pick<AgentSettings, "defaults" | "presets" | "revision"> {
-  return { defaults, presets, revision };
+  failoverContext,
+}: AgentSettings): Pick<AgentSettings, "defaults" | "presets" | "revision" | "failoverContext"> {
+  return { defaults, presets, revision, failoverContext };
 }
 
 export function createAgentSettings(
@@ -234,6 +274,7 @@ export function createAgentSettings(
 } {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
+  let reader = "";
   let generation = 0;
   let catalogTimer: ReturnType<typeof setTimeout> | undefined;
   let view: SettingsView = {
@@ -278,6 +319,9 @@ export function createAgentSettings(
     };
     for (const role of ROLES)
       view.data.defaults[role] = read(`defaults-${role}`, view.data.defaults[role]);
+    const context = form.querySelector<HTMLInputElement>('[name="failoverContext"]:checked')?.value;
+    const choice = FAILOVER_CONTEXT_OPTIONS.find(([value]) => value === context);
+    if (choice) view.data.failoverContext = choice[0];
     view.presetRows?.forEach((row, index) => {
       row.name =
         form.querySelector<HTMLInputElement>(`[name="preset-${index}-name"]`)?.value ?? row.name;
@@ -348,9 +392,9 @@ export function createAgentSettings(
   const load = () =>
     request("Loading agent settings…", async () => {
       const started = generation;
-      let data: AgentSettings;
+      let data: AgentSettings | { failoverContext: NonNullable<AgentSettings["failoverContext"]> };
       try {
-        data = await settingsRequest<AgentSettings>(engine!, "GET");
+        data = await settingsRequest<typeof data>(engine!, "GET");
       } catch (error) {
         journalCaught(error, "agent-settings.createAgentSettings.settingsRequest", null);
         if (started !== generation) return;
@@ -362,6 +406,11 @@ export function createAgentSettings(
       }
       if (started !== generation) return;
       view.denied = false;
+      view.memberContext = "defaults" in data ? undefined : data.failoverContext;
+      if (!("defaults" in data)) {
+        view.data = null;
+        return;
+      }
       view.data = data;
       view.presetRows = Object.entries(data.presets ?? {}).map(([name, preset]) => ({
         name,
@@ -438,7 +487,7 @@ export function createAgentSettings(
       >(
         engine!,
         "PUT",
-        { ...profilesOnly(view.data!), applyToWaiting: view.applyToWaiting === true },
+        { ...editableSettings(view.data!), applyToWaiting: view.applyToWaiting === true },
         readCsrfToken(document),
       );
       if (started !== generation) return;
@@ -505,13 +554,15 @@ export function createAgentSettings(
       if (!view.busy) view.data = null;
     },
     mount(next, nextEngine) {
-      if (root === next && engine === nextEngine) return;
+      const nextReader = workspaceReader();
+      if (root === next && engine === nextEngine && reader === nextReader) return;
       clearTimeout(catalogTimer);
       root?.removeEventListener("click", click);
       root?.removeEventListener("submit", submit);
       root?.removeEventListener("change", change);
       root?.removeEventListener("input", change);
-      const sourceChanged = engine !== nextEngine;
+      const sourceChanged = engine !== nextEngine || reader !== nextReader;
+      reader = nextReader;
       root = next;
       engine = nextEngine;
       if (sourceChanged) {

@@ -22,7 +22,7 @@ import { jsonField, jsonFromText, jsonText } from "./json-text";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 import { endRevokedRunnerAuthoritySteps, runnerLeaseCutoff } from "./runner-lease";
 import { emitJobReady } from "./jobs";
-import { setIssueVmRunnerSteps } from "./issue-vms";
+import { issueVmByIdSteps, setIssueVmRunnerSteps } from "./issue-vms";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { bindSignedInAccountsToRunnerSteps, boundAgentAccountWhere } from "./agent-accounts";
 import {
@@ -294,7 +294,9 @@ export function* recordRunnerHostStatusSteps(
       .values({ runnerId, ...values, reportedAt })
       .onConflictDoUpdate({ target: runnerHostStatus.runnerId, set: { ...values, reportedAt } }),
   );
-  return before?.runnerVersion !== values.runnerVersion;
+  return (
+    before?.runnerVersion !== values.runnerVersion || before?.upgradingTo !== values.upgradingTo
+  );
 }
 
 export type RunnerAgentLimit = { window: string; usedPercent: number; resetsAt: number | null };
@@ -736,13 +738,22 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
   const { runner, runnerEnrollment, runnerRepositories } = q.t;
   const enrollment = yield* findRunnerEnrollmentSteps(q, input.tokenHash, input.now);
   if (!enrollment) throw new Error("Runner enrollment is invalid or expired.");
+  const issueVm =
+    enrollment.issueVmId !== null ? yield* issueVmByIdSteps(q, enrollment.issueVmId) : null;
+  const liveIssueVm =
+    issueVm !== null &&
+    issueVm.workspaceId === enrollment.workspaceId &&
+    issueVm.memberUserId === enrollment.userId &&
+    issueVm.deletedAt === null &&
+    !["deleted", "failed", "deleting"].includes(issueVm.state);
   yield* q.exec(
     q.orm.insert(runner).values({
       id: input.runnerId,
       workspaceId: enrollment.workspaceId,
       ownerUserId: enrollment.userId,
       name: input.name,
-      status: "paused",
+      status: liveIssueVm ? "active" : "paused",
+      isolation: liveIssueVm ? "issue_vm" : "none",
       createdAt: input.now,
     }),
   );
@@ -767,6 +778,7 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
   if (used.length !== 1) throw new Error("Runner enrollment is invalid or expired.");
   if (enrollment.issueVmId !== null)
     yield* setIssueVmRunnerSteps(q, { id: enrollment.issueVmId, runnerId: input.runnerId });
+  if (liveIssueVm) yield* bindSignedInAccountsToRunnerSteps(q, input.runnerId, input.now);
   if (enrollment.kind === "vm_host")
     yield* q.exec(
       q.orm.insert(q.t.vmHost).values({
@@ -1485,27 +1497,27 @@ type AvailableRunnerIdentity = {
 export function* availableRunnerIdentitySteps(
   q: Q,
   runnerId: string,
+  lock = false,
 ): Steps<AvailableRunnerIdentity | null> {
   const { runner: r, workspaceMember: m } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({
-        workspaceId: r.workspaceId,
-        userId: r.ownerUserId,
-        fence: r.fence,
-        status: r.status,
-      })
-      .from(r)
-      .innerJoin(m, and(eq(m.workspaceId, r.workspaceId), eq(m.userId, r.ownerUserId)))
-      .where(
-        and(
-          eq(r.id, runnerId),
-          isNull(r.revokedAt),
-          ne(r.status, "revoked"),
-          workspaceMemberUsableWhere(m),
-        ),
+  const query = q.orm
+    .select({
+      workspaceId: r.workspaceId,
+      userId: r.ownerUserId,
+      fence: r.fence,
+      status: r.status,
+    })
+    .from(r)
+    .innerJoin(m, and(eq(m.workspaceId, r.workspaceId), eq(m.userId, r.ownerUserId)))
+    .where(
+      and(
+        eq(r.id, runnerId),
+        isNull(r.revokedAt),
+        ne(r.status, "revoked"),
+        workspaceMemberUsableWhere(m),
       ),
-  );
+    );
+  const row = yield* q.one(lock ? query.for("update", { of: r }) : query);
   return row ?? null;
 }
 

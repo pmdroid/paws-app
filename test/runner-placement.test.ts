@@ -435,10 +435,11 @@ test("work skips a runner that reports a pending upgrade, and returns once it st
     const rejected: string[] = [];
     expect(
       await placed.ids({
-        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+        onRejected: ({ runnerId, code, detail }) =>
+          rejected.push(`${runnerId}: ${code}: ${detail}`),
       }),
     ).toEqual(["second"]);
-    expect(rejected).toContain("own: upgrading to 99.0.0");
+    expect(rejected).toContain("own: upgrading: upgrading to 99.0.0");
     await report();
     expect(await placed.ids()).toEqual(["own", "second"]);
   } finally {
@@ -1550,6 +1551,44 @@ test("fresh admission previews share the session grace period with execution", a
     }
     expect(await preview()).toEqual(["own", "second"]);
     expect(await placed.ids({ session: { runnerId: "second" } })).toEqual(["own", "second"]);
+  } finally {
+    await placed.close();
+  }
+});
+
+test("an account at its usage limit takes no other item before its reset", async () => {
+  const placed = await placeItem();
+  try {
+    const now = placed.now();
+    const other = await insertQueuedItem(placed.db, { id: "other", now, sessionKey: "session-2" });
+    await recordLinearInstallation(placed.db, {
+      organizationId: "org",
+      oauthClientId: "app-client",
+      appUserId: "app",
+      sessionId: "session-2",
+      teamId: "team",
+      observedAtMs: now,
+    });
+    await bindLinearSessionTask(placed.db, "session-2", other.delegationId, { actorId: "owner" });
+    await seed(placed.db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ ownerUserId: placed.owner })
+        .where(eq(q.t.workItem.id, other.id)),
+    );
+    const ids = async () =>
+      (
+        await placed.placement.candidates({
+          itemId: other.id,
+          profile: { agent: "codex", model: "implementation-model" },
+          role: "implementer",
+          purpose: "work",
+        })
+      ).map((row) => row.id);
+    expect(await ids()).toEqual(expect.arrayContaining(["own", "second"]));
+    await setAgentPolicy(placed.db, "own", { cooldownUntil: now + 60_000 });
+    expect(await ids()).not.toContain("own");
+    expect(await ids()).toContain("second");
   } finally {
     await placed.close();
   }

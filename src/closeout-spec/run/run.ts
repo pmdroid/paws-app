@@ -1,4 +1,4 @@
-import { journalCaught } from "../../journal";
+import { journal, journalCaught } from "../../journal";
 import { createHash } from "node:crypto";
 import { checkoutPatterns, exclusionPatterns } from "../../worktree-checkout";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -100,6 +100,16 @@ export type CloseoutRunResult = {
   dispositions: CommandDisposition[];
 };
 
+const REUSE_REJECTION = {
+  head: "In-turn reuse rejected because the in-turn result was for another head.",
+  base: "In-turn reuse rejected because the in-turn result was for another base.",
+  policy: "In-turn reuse rejected because the in-turn result was for another policy.",
+  command: "In-turn reuse rejected because the in-turn command differed.",
+  dirty: "In-turn reuse rejected because the in-turn worktree was dirty.",
+  setup_missing: "In-turn reuse rejected because matching in-turn setup evidence was missing.",
+  other: "In-turn reuse rejected because the in-turn result was ineligible.",
+} as const;
+
 export type CloseoutRunInput = {
   checkoutExclusions?: readonly string[];
   /** Agent checkout. Policy commands are never started with this as `cwd`. */
@@ -131,6 +141,7 @@ export type CloseoutRunInput = {
    */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
+  onReuseRejected?: (check: string, reason: keyof typeof REUSE_REJECTION, detail: string) => void;
   carried?: readonly CarriedPass[];
   pullRequest?: PullRequestDraft;
 };
@@ -521,27 +532,40 @@ function fromTurn(
 ): Action[] {
   if (!input.fromTurn?.length || input.policy.source === "none") return actions;
   const digest = input.policy.digest ?? "";
+  const reasonOf = (item: Runnable, pass: TurnPass): keyof typeof REUSE_REJECTION | undefined => {
+    if (pass.rejected) return pass.rejected;
+    if (pass.head !== head) return "head";
+    if (pass.base !== base) return "base";
+    if (pass.policyDigest !== digest) return "policy";
+    if (pass.command !== item.exec.join(" ")) return "command";
+    return undefined;
+  };
   const passOf = (item: Runnable) =>
-    input.fromTurn!.find(
-      (pass) =>
-        pass.id === item.id &&
-        pass.head === head &&
-        pass.base === base &&
-        pass.policyDigest === digest &&
-        pass.command === item.exec.join(" "),
-    );
+    input.fromTurn!.find((pass) => pass.id === item.id && reasonOf(item, pass) === undefined);
   const setups = actions.filter((action) => action.item.kind === "setup" && action.kind === "run");
-  if (setups.some((action) => passOf(action.item) === undefined)) return actions;
+  const setupMissing = setups.some((action) => passOf(action.item) === undefined);
   const reused = actions.map((action): Action => {
-    const pass = action.kind === "run" && action.item.kind !== "setup" && passOf(action.item);
+    const pass =
+      !setupMissing && action.kind === "run" && action.item.kind !== "setup" && passOf(action.item);
     return pass ? { kind: "turn", item: action.item, pass } : action;
   });
-  if (reused.some((action) => action.kind === "run" && action.item.kind !== "setup")) return reused;
-  return reused.map((action) =>
-    action.kind === "run"
-      ? { kind: "turn", item: action.item, pass: passOf(action.item)! }
-      : action,
+  const commandsRemain = reused.some(
+    (action) => action.kind === "run" && action.item.kind !== "setup",
   );
+  return reused.map((action): Action => {
+    if (action.kind === "turn" || action.kind === "skip") return action;
+    const { item } = action;
+    const match = passOf(item);
+    if (match && action.kind === "run" && !setupMissing && !commandsRemain)
+      return { kind: "turn", item, pass: match };
+    const pass = match ?? input.fromTurn!.find((entry) => entry.id === item.id);
+    if (!pass) return action;
+    const reason =
+      reasonOf(item, pass) ?? (setupMissing && action.kind === "run" ? "setup_missing" : "other");
+    journal(`closeout reuse rejected ${item.id} ${reason}`);
+    input.onReuseRejected?.(item.id, reason, REUSE_REJECTION[reason]);
+    return action;
+  });
 }
 
 function skips(actions: readonly Action[]): CommandDisposition[] {

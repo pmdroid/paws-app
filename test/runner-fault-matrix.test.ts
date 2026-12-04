@@ -44,6 +44,7 @@ import { restoredCheckpointNote } from "../src/runner-backend";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
+import { waitFor } from "./wait-for";
 
 type Fault =
   | "fenced"
@@ -84,7 +85,6 @@ afterAll(() => {
 });
 
 test.each([
-  ["a fenced lease", "fenced", "The runner stopped sending heartbeats.", 3],
   [
     "no paired runner",
     "unpaired",
@@ -126,17 +126,12 @@ test("a run whose runner restarted without it is lost on the next heartbeat and 
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
 }, 60_000);
 
-test("a retry whose runner restarts again after failover gave up says the runner lost the run again", async () => {
+test("a runner that loses each attempt asks after three attempts", async () => {
   const result = await runRemoteFault("restarted-again");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.retries, result.detail).toEqual([1]);
-  expect(result.faultedAttempts, result.detail).toBe(4);
-  expect(
-    result.thoughts.filter((body) => body.includes(RUN_LOST)),
-    result.detail,
-  ).toEqual([RUN_LOST, RUN_LOST]);
-  expect(result.runs, result.detail).toEqual(["implement:lost", "implement:ended"]);
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.faultedAttempts, result.detail).toBe(3);
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.thoughts).toContain(RUN_LOST);
 }, 60_000);
 
 test("a silent run that the runner still reports as live is not recovered", async () => {
@@ -230,11 +225,15 @@ test("a slot taken before assignment waits for the runner without a retry and re
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
 }, 60_000);
 
-test("a deferred remote run is lost, holds no runner slot, and its retry is a new run", async () => {
+test("a fenced lease on every attempt asks after three attempts instead of deferring", async () => {
   const result = await runRemoteFault("fenced");
-  expect(result.runs, result.detail).toEqual(["implement:lost", "implement:ended"]);
-  expect(new Set(result.runIds).size, result.detail).toBe(2);
-  expect(result.heldSlots, result.detail).toBe(0);
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.runs, result.detail).toEqual(["implement:lost"]);
+  expect(result.faultedAttempts, result.detail).toBe(3);
+  expect(result.questions, result.detail).toEqual([
+    expect.objectContaining({ kind: "runner-wait", reason: "recovery_budget" }),
+  ]);
+  expect(result.questions[0]!.body).toContain(`WIP commit ${result.checkpointSha}`);
 }, 60_000);
 
 test("a Linear 503 while the task starts on its runner is retried and the task reaches Closeout", async () => {
@@ -897,6 +896,14 @@ async function runRemoteFault(fault: Fault) {
         }
         if (command.type !== "run") continue;
         if (fault === "fenced" && runner.faulty) {
+          if (runner.faultedAttempts === 2) {
+            await checkpoint(command);
+            await waitFor(
+              async () =>
+                (await getWorkItem(db, command.itemId))?.checkpoint?.wipCommit ===
+                runner.checkpointSha,
+            );
+          }
           runner.faultedAttempts++;
           runner.stale = true;
           await expireLease(

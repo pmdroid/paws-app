@@ -108,7 +108,10 @@ async function addRunner(db: Db, id: string, seenAt: number) {
   await bindFixtureAccounts(db, id);
 }
 
-function orchestrator(db: Db, clock: FakeClock, jobs: JobLoop) {
+function orchestrator(db: Db, clock: FakeClock, jobs: JobLoop, remote: boolean) {
+  const unexpectedAgent = async () => {
+    throw new Error("Repository refusal should precede agent execution");
+  };
   return new Orchestrator({
     store: db,
     admission: workspaceAdmission(db),
@@ -117,6 +120,15 @@ function orchestrator(db: Db, clock: FakeClock, jobs: JobLoop) {
     clock,
     pawsRoot: tempHome(),
     scheduling: async () => ({}),
+    ...(remote
+      ? {
+          remoteExecution: {
+            dispatchOnAssignment: true,
+            agentForItem: () => unexpectedAgent,
+            agentForSession: () => unexpectedAgent,
+          },
+        }
+      : {}),
     runnersUrl: RUNNERS_URL,
     ownerHasRunner: (q, itemId, agent, now) =>
       itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
@@ -168,11 +180,12 @@ async function startJobs(db: Db): Promise<number> {
 
 async function withPaws(
   run: (input: { db: Db; clock: FakeClock; jobs: JobLoop; paws: Orchestrator }) => Promise<void>,
+  remote = false,
 ) {
   const { db, close } = await tempStore();
   const clock = new FakeClock(START);
   const jobs = new JobLoop(db, clock);
-  const paws = orchestrator(db, clock, jobs);
+  const paws = orchestrator(db, clock, jobs, remote);
   try {
     await workspace(db, tempHome());
     await run({ db, clock, jobs, paws });
@@ -255,51 +268,54 @@ test("a runner that allows the repository is only offline: no question, and the 
   }
 });
 
-test("Retry with nothing fixed asks once more; Retry after the host list is fixed places the item", async () => {
-  await withPaws(async ({ db, clock, jobs, paws }) => {
-    await recordRunnerRepositories(db, "runner-1", ["acme/monorepo"], START);
-    await paws.reconcileExecution();
-    await start(jobs);
-    const first = (await questions(db))[0]!;
-    clock.advance(1_000);
-    expect(
-      await paws.answerFromPaws({
-        questionId: first.id,
-        answer: "Retry",
-        answeredBy: "me",
-        answeredByName: "me",
-      }),
-    ).toBe("answered");
-    expect(await startJobs(db)).toBe(1);
-    await start(jobs);
-    expect((await getWorkItem(db, "cli"))?.state).toBe("awaiting_input");
-    const [, second, ...rest] = await questions(db);
-    expect(rest).toEqual([]);
-    expect(second!.status).toBe("open");
-    expect(second!.body).toContain("runner-1 allows only acme/monorepo in its host config");
+test.each([false, true])(
+  "Retry asks again while the host refuses the repo and requeues when allowed (remote: %s)",
+  async (remote) => {
+    await withPaws(async ({ db, clock, jobs, paws }) => {
+      await recordRunnerRepositories(db, "runner-1", ["acme/monorepo"], START);
+      await paws.reconcileExecution();
+      await start(jobs);
+      const first = (await questions(db))[0]!;
+      clock.advance(1_000);
+      expect(
+        await paws.answerFromPaws({
+          questionId: first.id,
+          answer: "Retry",
+          answeredBy: "me",
+          answeredByName: "me",
+        }),
+      ).toBe("answered");
+      expect(await startJobs(db)).toBe(1);
+      await start(jobs);
+      expect((await getWorkItem(db, "cli"))?.state).toBe(remote ? "queued" : "awaiting_input");
+      const [, second, ...rest] = await questions(db);
+      expect(rest).toEqual([]);
+      expect(second!.status).toBe("open");
+      expect(second!.body).toContain("runner-1 allows only acme/monorepo in its host config");
 
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.runnerRepositories)
-        .set({ repositories: json(db, ["acme/monorepo", "acme/cli"]) as string })
-        .where(eq(q.t.runnerRepositories.runnerId, "runner-1")),
-    );
-    clock.advance(1_000);
-    expect(
-      await paws.answerFromPaws({
-        questionId: second!.id,
-        answer: "Retry",
-        answeredBy: "me",
-        answeredByName: "me",
-      }),
-    ).toBe("answered");
-    expect((await getWorkItem(db, "cli"))?.state).toBe("queued");
-    expect(await startJobs(db)).toBe(1);
-    expect(
-      await db.run((q) => itemRepositoryRefusalsSteps(q, { itemId: "cli", now: clock.now() })),
-    ).toBeNull();
-  });
-});
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.runnerRepositories)
+          .set({ repositories: json(db, ["acme/monorepo", "acme/cli"]) as string })
+          .where(eq(q.t.runnerRepositories.runnerId, "runner-1")),
+      );
+      clock.advance(1_000);
+      expect(
+        await paws.answerFromPaws({
+          questionId: second!.id,
+          answer: "Retry",
+          answeredBy: "me",
+          answeredByName: "me",
+        }),
+      ).toBe("answered");
+      expect((await getWorkItem(db, "cli"))?.state).toBe("queued");
+      expect(await startJobs(db)).toBe(1);
+      expect(
+        await db.run((q) => itemRepositoryRefusalsSteps(q, { itemId: "cli", now: clock.now() })),
+      ).toBeNull();
+    }, remote);
+  },
+);
 
 test("a heartbeat that now allows the repository answers the question as Retry", async () => {
   await withPaws(async ({ db, clock, jobs, paws }) => {

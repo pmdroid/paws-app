@@ -3,6 +3,7 @@ import {
   createAgentAccountSteps,
   listAgentBindingsSteps,
   setAgentAccountEnabledSteps,
+  signOutAgentAccountSteps,
   updateRunnerStatusSteps,
   type Db,
 } from "../src/db";
@@ -33,14 +34,14 @@ async function workspace(db: Db) {
 async function account(
   db: Db,
   agent: "claude" | "codex" | "grok",
-  options: { signedIn: boolean; owner?: string },
+  options: { signedIn: boolean; owner?: string; label?: string },
 ) {
   const created = await db.transaction((q) =>
     createAgentAccountSteps(q, {
       workspaceId: "acme",
       ownerUserId: options.owner ?? "owner",
       agent,
-      label: agent,
+      label: options.label ?? agent,
       now: NOW,
     }),
   );
@@ -114,6 +115,14 @@ describePglite((connect) => {
     await workspace(db);
     await seedRunner(db, "R1", { status: "paused" });
     const signedOut = await account(db, "claude", { signedIn: false });
+    const previouslySignedIn = await account(db, "grok", { signedIn: true });
+    await db.transaction((q) =>
+      signOutAgentAccountSteps(q, {
+        workspaceId: "acme",
+        accountId: previouslySignedIn,
+        now: NOW + 1,
+      }),
+    );
     const disabled = await account(db, "codex", { signedIn: true });
     await db.transaction((q) =>
       setAgentAccountEnabledSteps(q, {
@@ -123,11 +132,16 @@ describePglite((connect) => {
         now: NOW,
       }),
     );
-    const someoneElse = await account(db, "grok", { signedIn: true, owner: "other" });
+    const someoneElse = await account(db, "claude", {
+      signedIn: true,
+      owner: "other",
+      label: "other-claude",
+    });
 
     await activate(db, "R1");
 
     expect(await boundRunners(db, signedOut)).toEqual([]);
+    expect(await boundRunners(db, previouslySignedIn)).toEqual([]);
     expect(await boundRunners(db, disabled)).toEqual([]);
     expect(await boundRunners(db, someoneElse)).toEqual([]);
   });

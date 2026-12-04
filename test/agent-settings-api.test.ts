@@ -63,6 +63,7 @@ describe("local agent settings API", () => {
     expect(response?.headers.get("access-control-allow-origin")).toBeNull();
     const body = await response!.json();
     expect(body).toEqual({
+      failoverContext: "note",
       defaults: {
         implementer: { agent: "claude", model: null },
         reviewer: { agent: "codex", model: null },
@@ -70,6 +71,25 @@ describe("local agent settings API", () => {
       merge: { ciFixAttempts: 3 },
       queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
       revision: expect.stringMatching(/^[0-9a-f]{32}$/),
+    });
+  });
+
+  test("admins can save failover context and invalid values are rejected", async () => {
+    const { options } = fixture();
+    const update = () => request(undefined, "PUT", { ...settings, failoverContext: "recent" });
+    expect(
+      (await handleAgentSettingsRequest(update(), { ...options, role: "member" }))?.status,
+    ).toBe(403);
+    const saved = await handleAgentSettingsRequest(update(), options);
+    expect(saved?.status).toBe(200);
+    expect(await saved!.json()).toMatchObject({ failoverContext: "recent" });
+    const member = await handleAgentSettingsRequest(request(), { ...options, role: "member" });
+    expect(member?.status).toBe(200);
+    expect(await member!.json()).toEqual({ failoverContext: "recent" });
+    const invalid = request(undefined, "PUT", { ...settings, failoverContext: "all" });
+    expect((await handleAgentSettingsRequest(invalid, options))?.status).toBe(400);
+    expect(await (await handleAgentSettingsRequest(request(), options))!.json()).toMatchObject({
+      failoverContext: "recent",
     });
   });
 
@@ -169,6 +189,7 @@ describe("local agent settings API", () => {
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({
       ...settings,
+      failoverContext: "note",
       merge: { ciFixAttempts: 3 },
       queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
       revision: expect.stringMatching(/^[0-9a-f]{32}$/),
@@ -497,6 +518,7 @@ describe("reviewer profile validation", () => {
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({
       ...settings,
+      failoverContext: "note",
       merge: { ciFixAttempts: 3 },
       queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
       revision: expect.stringMatching(/^[0-9a-f]{32}$/),

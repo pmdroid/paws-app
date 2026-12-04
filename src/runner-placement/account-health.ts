@@ -77,7 +77,6 @@ const BLOCKS: Partial<Record<AccountHealth["state"], BindingUnavailableReason>> 
   auth_required: "auth-required",
   restricted: "provider-restricted",
   unsupported_model: "unsupported-model",
-  mismatched: "subscription-mismatch",
 };
 
 function* healthBlockSteps(

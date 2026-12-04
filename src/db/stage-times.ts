@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, inArray, isNotNull, lt, notInArray } from "drizzle-orm";
+import { BLOCKING_QUESTION_EVENT } from "../core";
 import { type Q } from "./db";
 
 export type MergeWaitMarkKind = "review_started" | "review_ended" | "enqueued";
@@ -117,5 +118,34 @@ export function* closeoutCheckRunsSteps(
           ...(repository ? [eq(r.owner, repository.owner), eq(r.repo, repository.repo)] : []),
         ),
       ),
+  );
+}
+
+export function* closeoutLatencyEventsSteps(
+  q: Q,
+  window: { to: number; repository?: { owner: string; repo: string } },
+) {
+  const { workItemEvent: e, workItemRepository: r } = q.t;
+  const repository = window.repository;
+  return yield* q.all(
+    q.orm
+      .select({ id: e.id, itemId: e.itemId, event: e.event, reason: e.reason, at: e.at })
+      .from(e)
+      .leftJoin(r, eq(r.itemId, e.itemId))
+      .where(
+        and(
+          lt(e.at, window.to),
+          inArray(e.event, [
+            "turn_ended",
+            "closeout_accepted",
+            "restart",
+            BLOCKING_QUESTION_EVENT,
+            "cancel",
+            "run_failed",
+          ]),
+          ...(repository ? [eq(r.owner, repository.owner), eq(r.repo, repository.repo)] : []),
+        ),
+      )
+      .orderBy(asc(e.itemId), asc(e.version)),
   );
 }

@@ -6,6 +6,7 @@ import {
   extendStalledRunnerWorkSteps,
   acknowledgeRunnerCommandSteps,
   assignRunnerWorkSteps,
+  applyWorkItemEventSteps,
   availableRunnerIdentitySteps,
   confirmRunnerWorkSteps,
   confirmRunnerWorkTeardownSteps,
@@ -192,12 +193,17 @@ export function createRunnerWork(options: {
         agents,
       }));
   }
-  function* runnerSteps(q: Q, id: string) {
-    const row = yield* availableRunnerIdentitySteps(q, id);
+  function* runnerSteps(q: Q, id: string, lock = false) {
+    const row = yield* availableRunnerIdentitySteps(q, id, lock);
     if (!row) throw new Error("Runner identity is unavailable.");
     return row;
   }
-  function* activeTaskSteps(q: Q, runId: string, allowPendingQuestion = false) {
+  function* activeTaskSteps(
+    q: Q,
+    runId: string,
+    allowPendingQuestion = false,
+    allowQueued = false,
+  ) {
     const execution = yield* getRunSteps(q, runId);
     const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
     // A run Paws stops for a cap or a restart publishes its WIP commit first: until that
@@ -215,7 +221,8 @@ export function createRunnerWork(options: {
       (!checkpointing &&
         (!["provisioning", "active"].includes(execution!.status) ||
           item.cancelRequested ||
-          !["running", "verifying", "awaiting_input"].includes(item.state)))
+          (!(allowQueued && item.state === "queued") &&
+            !["running", "verifying", "awaiting_input"].includes(item.state))))
     )
       throw new Error("Run is no longer active.");
     const sessionId = item.sessionKey;
@@ -228,8 +235,14 @@ export function createRunnerWork(options: {
     }
     return { item, sessionId };
   }
-  function* taskSteps(q: Q, runId: string, workspaceId: string, allowPendingQuestion = false) {
-    const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion);
+  function* taskSteps(
+    q: Q,
+    runId: string,
+    workspaceId: string,
+    allowPendingQuestion = false,
+    allowQueued = false,
+  ) {
+    const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued);
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     if (!repository) throw new Error("Run repository is not bound.");
     if (
@@ -249,8 +262,9 @@ export function createRunnerWork(options: {
     workspaceId: string,
     allowPendingQuestion = false,
     userId?: string,
+    allowQueued = false,
   ) {
-    const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion);
+    const { item, sessionId } = yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued);
     const session = yield* getLinearSessionSteps(q, sessionId);
     const purpose = yield* getTaskModeSteps(q, item.id);
     const clientId = yield* linearSessionClientIdSteps(q, sessionId);
@@ -439,12 +453,17 @@ export function createRunnerWork(options: {
     });
     return envelope;
   }
-  function* assignSteps(q: Q, input: WorkCommand) {
+  function* assignSteps(
+    q: Q,
+    input: WorkCommand,
+    startQueued = false,
+    beforeDispatch?: (q: Q) => Steps<void>,
+  ) {
     const command = RunnerCommandSchema.parse(input);
     if (command.type !== "run" && command.type !== "review" && command.type !== "task")
       throw new Error("Work command is required.");
     const at = now();
-    const accepting = yield* runnerSteps(q, command.runnerId);
+    const accepting = yield* runnerSteps(q, command.runnerId, true);
     if (
       accepting.status !== "active" ||
       accepting.workspaceId !== command.workspaceId ||
@@ -459,18 +478,26 @@ export function createRunnerWork(options: {
       throw new RunnerTeardownPending([command.runnerId]);
     if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId)))
       throw new Error("Runner is occupied by active work.");
-    if (command.type === "task")
-      bindTask(
-        command,
-        yield* responseTaskSteps(q, command.runId, command.workspaceId, false, accepting.userId),
+    let item;
+    if (command.type === "task") {
+      const scoped = yield* responseTaskSteps(
+        q,
+        command.runId,
+        command.workspaceId,
+        false,
+        accepting.userId,
+        startQueued,
       );
-    else {
-      const { item, repository } = yield* taskSteps(q, command.runId, command.workspaceId);
+      bindTask(command, scoped);
+      item = scoped.item;
+    } else {
+      const scoped = yield* taskSteps(q, command.runId, command.workspaceId, false, startQueued);
+      item = scoped.item;
       if (
         item.id !== command.itemId ||
-        repository.owner !== command.repository.owner ||
-        repository.repo !== command.repository.repo ||
-        repository.remoteUrl !== command.repository.remoteUrl
+        scoped.repository.owner !== command.repository.owner ||
+        scoped.repository.repo !== command.repository.repo ||
+        scoped.repository.remoteUrl !== command.repository.remoteUrl
       )
         throw new Error("Run assignment repository or task changed.");
     }
@@ -515,6 +542,9 @@ export function createRunnerWork(options: {
           : [],
       at,
     });
+    if (beforeDispatch) yield* beforeDispatch(q);
+    if (item.state === "queued")
+      yield* applyWorkItemEventSteps(q, item.id, "dispatched", { now: at });
     return { envelope, leaseUntil };
   }
   function parseEnqueued(input: RunnerCommand) {
@@ -592,17 +622,17 @@ export function createRunnerWork(options: {
       return store.run((q) => runnerSteps(q, runnerId));
     },
     identitySteps: runnerSteps,
-    scope(runId: string, workspaceId: string) {
-      return store.run((q) => taskSteps(q, runId, workspaceId));
+    scope(runId: string, workspaceId: string, allowQueued = false) {
+      return store.run((q) => taskSteps(q, runId, workspaceId, false, allowQueued));
     },
-    scopeTask(runId: string, workspaceId: string, userId?: string) {
-      return store.run((q) => responseTaskSteps(q, runId, workspaceId, false, userId));
+    scopeTask(runId: string, workspaceId: string, userId?: string, allowQueued = false) {
+      return store.run((q) => responseTaskSteps(q, runId, workspaceId, false, userId, allowQueued));
     },
-    scopeTaskSteps(q: Q, runId: string, workspaceId: string, userId?: string) {
-      return responseTaskSteps(q, runId, workspaceId, false, userId);
+    scopeTaskSteps(q: Q, runId: string, workspaceId: string, userId?: string, allowQueued = false) {
+      return responseTaskSteps(q, runId, workspaceId, false, userId, allowQueued);
     },
-    scopeSteps(q: Q, runId: string, workspaceId: string) {
-      return taskSteps(q, runId, workspaceId);
+    scopeSteps(q: Q, runId: string, workspaceId: string, allowQueued = false) {
+      return taskSteps(q, runId, workspaceId, false, allowQueued);
     },
     currentAsync(runId: string, generation: number) {
       return store.run((q) => currentSteps(q, runId, generation));
@@ -829,7 +859,7 @@ export function createRunnerWork(options: {
         const concurrency = capacityRecorded.concurrency;
         woke = capacityRecorded.woke;
         yield* noteRunnerSeenSteps(q, runnerId, at);
-        const versionChanged =
+        const placementChanged =
           Object.values(host).some((value) => value !== undefined) &&
           (yield* recordRunnerHostStatusSteps(q, runnerId, host, at));
         const skills: RunnerSkill[] | undefined = installed && (yield* skillManifestSteps(q));
@@ -846,9 +876,9 @@ export function createRunnerWork(options: {
         )
           woke = true;
         yield* recordRunnerAccountCapabilitySteps(q, runnerId, accounts, at);
-        if ((reconnected || versionChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
+        if ((reconnected || placementChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
           woke = true;
-        if (versionChanged) woke = true;
+        if (placementChanged) woke = true;
         let targets: RunnerAgentTarget[] | undefined;
         if (agents) {
           targets = [];

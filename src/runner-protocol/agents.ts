@@ -54,7 +54,7 @@ export const RunnerAgentTargetsSchema = z
  * sessions start. The others answer the target `target`: `installing`, `waiting` while
  * `sessions` still run on the old version, or `failed` with `error`.
  */
-export const RunnerInstalledAgentSchema = z.strictObject({
+export const RunnerInstalledAgentSchema = z.object({
   agent,
   version: RunnerAgentVersionSchema,
   status: z.enum(["current", "installing", "waiting", "failed"]),

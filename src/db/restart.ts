@@ -112,7 +112,8 @@ type Payload =
   | "fixRound"
   | "fixRounds"
   | "fixRoundsAfter"
-  | "limit";
+  | "limit"
+  | "recoveryAgent";
 
 function text(q: Q, key: Payload): SQL {
   const { payload } = q.t.job;
@@ -228,13 +229,14 @@ export function* restartLimitSteps(q: Q, itemId: string): Steps<number | null> {
 export function* pendingRestartHandoffSteps(
   q: Q,
   itemId: string,
-): Steps<{ handoff?: string; limit?: number }> {
+): Steps<{ handoff?: string; limit?: number; recoveryAgent?: string }> {
   const { job } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
         status: job.status,
         handoff: sql<string | null>`${text(q, "handoff")}`,
+        recoveryAgent: sql<string | null>`${text(q, "recoveryAgent")}`,
         limit: sql<unknown>`${number(q, "limit")}`,
         runAt: job.runAt,
       })
@@ -250,7 +252,11 @@ export function* pendingRestartHandoffSteps(
   );
   if (!row || !row.handoff?.trim()) return {};
   if (row.status === "done" && !(yield* turnInterruptedSinceSteps(q, itemId, row.runAt))) return {};
-  return { handoff: row.handoff, ...(typeof row.limit === "number" ? { limit: row.limit } : {}) };
+  return {
+    handoff: row.handoff,
+    ...(typeof row.limit === "number" ? { limit: row.limit } : {}),
+    ...(row.recoveryAgent ? { recoveryAgent: row.recoveryAgent } : {}),
+  };
 }
 
 /**
@@ -260,7 +266,7 @@ export function* pendingRestartHandoffSteps(
 export async function pendingRestartHandoff(
   store: Db,
   itemId: string,
-): Promise<{ handoff?: string; limit?: number }> {
+): Promise<{ handoff?: string; limit?: number; recoveryAgent?: string }> {
   return store.run((q) => pendingRestartHandoffSteps(q, itemId));
 }
 

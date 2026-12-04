@@ -835,18 +835,33 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     startup?: () => Promise<void>;
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
+  const signInChecks = {
+    requiresOAuthSteps: function* (q: Q, accountId: string) {
+      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
+      return stored?.blob?.includes(".claude/paws-oauth.json") ?? false;
+    },
+    apiKeySteps: function* (q: Q, accountId: string) {
+      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
+      return stored?.blob?.includes(".paws/api-key.json") ?? false;
+    },
+    refreshableSteps: function* (q: Q, accountId: string) {
+      if ((yield* readAgentAuthSteps(q, accountId)) !== null) return false;
+      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
+      return credentialRefreshable(stored?.blob);
+    },
+  };
   const repositorySummaries = createRepositorySummaries({
     store,
     reader: snapshotReader,
     helpers: async () => (await runnerReady)?.helpers,
-    placement: createRunnerPlacement({ store }),
+    placement: createRunnerPlacement({ store, ...signInChecks }),
     profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
   });
   const probeCollection = createProbeCollection({
     store,
     pawsRoot: paths.home,
     helpers: async () => (await runnerReady)?.helpers,
-    placement: createRunnerPlacement({ store }),
+    placement: createRunnerPlacement({ store, ...signInChecks }),
     profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
     locate: (name) => {
       const binding = repositoryBinding(name);
@@ -1556,21 +1571,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
         })
       : null;
-  const signInChecks = {
-    requiresOAuthSteps: function* (q: Q, accountId: string) {
-      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
-      return stored?.blob?.includes(".claude/paws-oauth.json") ?? false;
-    },
-    apiKeySteps: function* (q: Q, accountId: string) {
-      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
-      return stored?.blob?.includes(".paws/api-key.json") ?? false;
-    },
-    refreshableSteps: function* (q: Q, accountId: string) {
-      if ((yield* readAgentAuthSteps(q, accountId)) !== null) return false;
-      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
-      return credentialRefreshable(stored?.blob);
-    },
-  };
   const placement = linear
     ? createRunnerPlacement({
         store,
@@ -1657,6 +1657,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             store,
             ...coordinator,
             fetchCandidate: fetchRunnerCandidate,
+            failoverContext: () =>
+              loadSettings(paths.home).agentSettings?.failoverContext ?? "note",
             checkpointBot: repositoryAccess?.checkpointBot,
             ...(!githubMirrorsOn(loadSettings(paths.home))
               ? { storedCandidates: githubCommits }
@@ -1682,6 +1684,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       if (!coordinator) throw new Error("A paired runner is required for finding grouping.");
       return coordinator.helpers;
     },
+    placement: createRunnerPlacement({ store, ...signInChecks }),
     profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
   });
   const findingGrouping = linear?.findingIssues
@@ -1697,6 +1700,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : null;
   const remoteExecution: OrchestratorOptions["remoteExecution"] = remote
     ? {
+        dispatchOnAssignment: true,
         cancelItem: async (itemId) => {
           const backend = await remote;
           await backend.agents.cancelItem(itemId);
@@ -2226,7 +2230,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return createSlackReplies({
             store,
             helpers,
-            placement: createRunnerPlacement({ store }),
+            placement: createRunnerPlacement({ store, ...signInChecks }),
           });
         },
         profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
@@ -2283,6 +2287,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       const attached = attachOrchestrator({
+        accountChecks: signInChecks,
         store,
         instanceId: instance.id,
         jobs: created.jobs,
@@ -2351,7 +2356,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   signInChecks,
                 ),
               onRunnerHostRefusals: runnerHostRefusals.report,
-              issueVm: function* (q: Q, itemId: string, now: number) {
+              issueVm: function* (q: Q, itemId: string, now: number, opts?: { create?: boolean }) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
                 const binding = yield* getWorkItemRepositorySteps(q, itemId);
@@ -2370,6 +2375,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   providers: issueVmProviders(),
                   exeDevSize: vmSizeFor(memberVmSettings(), "exe-dev"),
                   now,
+                  ...(opts?.create === undefined ? {} : { create: opts.create }),
                 });
               },
               runnerSetupNeed: (itemId: string, agent: string, now: number) =>

@@ -22,7 +22,7 @@ import { runnerFailureStatus } from "./failure";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-const empty = z.strictObject({});
+const empty = z.object({});
 const WORK_BODY_LIMIT = 73_728;
 const heartbeat = RunnerHostStatusSchema.extend({
   upgradingTo: RunnerReleaseVersionSchema.optional(),
@@ -37,7 +37,7 @@ const heartbeat = RunnerHostStatusSchema.extend({
   packages: RunnerPackageStatusSchema.optional(),
   /** The work the runner still runs, from runners that report it. */
   live: z
-    .array(z.strictObject({ runId: id, generation, renew: z.literal(false).optional() }))
+    .array(z.object({ runId: id, generation, renew: z.literal(false).optional() }))
     .max(64)
     .optional(),
   liveAfter: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
@@ -48,22 +48,39 @@ const heartbeat = RunnerHostStatusSchema.extend({
     .nullable()
     .optional(),
 });
-const grant = z.strictObject({ commandId: id, generation });
-const event = z.strictObject({
+const grant = z.object({ commandId: id, generation });
+const event = z.object({
   runId: id,
   generation,
   sequence: generation,
   event: z.preprocess(withoutJournalTime, RunnerEventSchema),
 });
 
+function* strippedFields(raw: unknown, parsed: unknown, prefix = ""): Generator<string> {
+  if (!raw || !parsed || typeof raw !== "object" || typeof parsed !== "object") return;
+  const known = parsed as Record<string, unknown>;
+  for (const [key, value] of Object.entries(raw)) {
+    const path = prefix + key;
+    if (Object.hasOwn(known, key)) yield* strippedFields(value, known[key], path + ".");
+    else yield JSON.stringify(path).slice(1, -1);
+  }
+}
+
 /** `skillsRoot` holds registered bundles at `<name>/<version>/skill.tar.gz`. */
-export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: string } = {}) {
-  return async (request: Request, runnerId: string): Promise<Response | null> => {
+export function createRunnerWorkHttp(
+  work: RunnerWork,
+  options: { skillsRoot?: string; log?: (line: string) => void } = {},
+) {
+  const warned = new Set<string>();
+  const log = options.log ?? console.warn;
+  return async (request: Request, runnerId: string, runnerName = runnerId) => {
     const path = new URL(request.url).pathname;
     try {
       if (path === "/v1/commands" && request.method === "GET")
         return jsonResponse({ commands: await work.commands(runnerId) });
       if (path === "/v1/heartbeat" && request.method === "POST") {
+        const raw = await readBoundedJson(request, WORK_BODY_LIMIT);
+        const parsed = heartbeat.parse(raw);
         const {
           capacity,
           ceiling,
@@ -78,7 +95,14 @@ export function createRunnerWorkHttp(work: RunnerWork, options: { skillsRoot?: s
           conversationConcurrency,
           packages,
           ...host
-        } = heartbeat.parse(await readBoundedJson(request, WORK_BODY_LIMIT));
+        } = parsed;
+        if (!warned.has(runnerId)) {
+          const fields = [...strippedFields(raw, parsed)];
+          if (fields.length) {
+            warned.add(runnerId);
+            log(`runner ${runnerName} sent unknown heartbeat fields: ${fields.join(", ")}`);
+          }
+        }
         return jsonResponse(
           await work.heartbeat(
             runnerId,

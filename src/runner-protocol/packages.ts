@@ -8,7 +8,7 @@ export const RunnerPackageRequestsSchema = z
 
 export const RunnerPackageStatusSchema = z
   .array(
-    z.strictObject({
+    z.object({
       name: z.string().max(100),
       state: z.enum(["installed", "failed"]),
       version: z.string().max(128).nullable(),

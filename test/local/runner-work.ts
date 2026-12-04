@@ -332,7 +332,7 @@ export async function probeRunnerWork(
       ...grantInput,
       token: grant.token,
       sequence: 1,
-      event: { type: "progress" as const, text: "Working" },
+      event: { type: "progress" as const, text: "Working", future: true },
     };
     assert.equal((await work.event(event)).duplicate, true);
     assert.equal((await work.event(event)).duplicate, true);

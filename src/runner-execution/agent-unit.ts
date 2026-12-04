@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import {
   closeSync,
+  existsSync,
   constants,
   fchmodSync,
   fchownSync,
@@ -12,6 +13,7 @@ import {
 import { join } from "node:path";
 import { journalCaught } from "../journal";
 import { ExecutionIdSchema } from "./jobs";
+import type { RunnerSpool } from "./spool";
 
 export const RUNNER_AGENT_USER_ENV = "PAWS_AGENT_USER";
 
@@ -37,6 +39,49 @@ export const runnerSystemctl: RunnerSystemctl = (args, timeout = 60_000) =>
 
 export function agentUnit(executionId: string): string {
   return `paws-agent@${ExecutionIdSchema.parse(executionId)}.service`;
+}
+
+export async function resetAgentUnit(systemctl: RunnerSystemctl, unit: string): Promise<void> {
+  try {
+    const { code, output } = await systemctl(["reset-failed", unit], 5_000);
+    if (code !== 0) throw new Error(`Could not reset ${unit}: ${output.trim().slice(0, 200)}`);
+  } catch (error) {
+    journalCaught(error, "agent-unit.resetAgentUnit", null);
+  }
+}
+
+export async function resetUnknownAgentUnits(
+  spool: RunnerSpool,
+  systemctl: RunnerSystemctl = runnerSystemctl,
+): Promise<void> {
+  try {
+    const { code, output } = await systemctl(
+      [
+        "list-units",
+        "--state=failed",
+        "--no-legend",
+        "--plain",
+        "--no-pager",
+        "paws-agent@*.service",
+      ],
+      5_000,
+    );
+    if (code !== 0)
+      throw new Error(`Could not list failed agent units: ${output.trim().slice(0, 200)}`);
+    for (const line of output.split("\n")) {
+      const [unit, , state] = line.trim().split(/\s+/);
+      const id = /^paws-agent@([^@]+)\.service$/.exec(unit ?? "")?.[1];
+      if (
+        state === "failed" &&
+        id &&
+        ExecutionIdSchema.safeParse(id).success &&
+        !existsSync(join(spool.root, id))
+      )
+        await resetAgentUnit(systemctl, agentUnit(id));
+    }
+  } catch (error) {
+    journalCaught(error, "agent-unit.resetUnknownAgentUnits", null);
+  }
 }
 
 export function agentUnitFailure(executionId: string, verb: "start" | "stop", output: string) {

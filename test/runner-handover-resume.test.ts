@@ -25,6 +25,7 @@ import {
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   getWorkItem,
+  finishCloseoutProgress,
   insertQueuedItem,
   listAgentBindings,
   listRunnerOverview,
@@ -95,7 +96,14 @@ function endRun(db: Db, id: string) {
 
 function insertQuestion(
   db: Db,
-  values: { itemId: string; runId: string; sessionId: string; body: string; status: string },
+  values: {
+    itemId: string;
+    runId: string;
+    sessionId: string;
+    body: string;
+    status: string;
+    answer?: string;
+  },
 ) {
   return db.run((q) =>
     q.exec(
@@ -520,6 +528,7 @@ async function setup() {
                     sessionId: `session-${record.id}`,
                     body: request.question,
                     status: question,
+                    ...(question === "answered" ? { answer: "Use the default." } : {}),
                   });
                   return { answer: "Use the default." };
                 },
@@ -540,7 +549,10 @@ async function setup() {
    * `question`, A asks first and the question is answered or still open at the handover.
    */
   async function handOverTurn(
-    whileMoving: () => Promise<unknown> = async () => {},
+    whileMoving: (
+      record: Awaited<ReturnType<typeof item>>,
+      command: RunCommand,
+    ) => Promise<unknown> = async () => {},
     question?: "answered" | "open",
   ) {
     const record = await item();
@@ -551,7 +563,7 @@ async function setup() {
     const onA = (await next(runners.a)) as RunCommand;
     prompts.push(onA.prompt);
     await setRunner(db, runners.b, { status: "active" });
-    await whileMoving();
+    await whileMoving(record, onA);
     await events(onA, runners.a, [
       ...(question ? [{ type: "question" as const, text: "Which delimiter?", options: [] }] : []),
       {
@@ -684,7 +696,18 @@ afterAll(async () => {
 
 test("a handed-over session continues on the second runner from its WIP commit, with its conversation", async () => {
   const { runners } = context;
-  const { record, onA, wip, notices, running } = await context.handOverTurn();
+  const { record, onA, wip, notices, running } = await context.handOverTurn(
+    async (moving, command) => {
+      const identity = {
+        taskId: moving.id,
+        base: command.repository.baseSha,
+        head: command.repository.baseSha,
+        policyDigest: "policy",
+        policyPath: null,
+      };
+      await finishCloseoutProgress(context.db, moving.id, identity, "rejected", Date.now());
+    },
+  );
   const onB = (await context.next(runners.b)) as RunCommand;
   // Same run, next generation, from the WIP commit, restoring the session A sealed there.
   expect(onB.runId).toBe(onA.runId);
@@ -696,7 +719,10 @@ test("a handed-over session continues on the second runner from its WIP commit, 
   });
   expect(onB.resumeSessionId).toBe("claude-session");
   expect(onB.prompt).toContain("Implement fixture");
-  expect(onB.prompt).toContain("The parser handles headers; rows are next.");
+  expect(onB.prompt).not.toContain("The parser handles headers; rows are next.");
+  expect(onB.prompt).toContain("Recovery note");
+  expect(onB.prompt).toContain("Latest Closeout outcome: rejected");
+  expect(onB.prompt).toContain(`Workspace WIP commit: ${wip}`);
   expect(onB.prompt).toContain("Paws moved this session to another runner");
   await context.events(onB, runners.b, [{ type: "session_restore", restored: true }]);
   await context.submit(onB, runners.b, { candidateSha: wip });
@@ -787,6 +813,8 @@ test("a session whose question was answered still moves to another runner", asyn
   const onB = (await context.next(runners.b)) as RunCommand;
   expect(onB.runId).toBe(onA.runId);
   expect(onB.repository.baseSha).toBe(wip);
+  expect(onB.prompt).toContain("Which delimiter?");
+  expect(onB.prompt).toContain("Answer: Use the default.");
   await context.submit(onB, runners.b, { candidateSha: wip });
   expect(await running).toMatchObject({ stopReason: "end_turn", candidateSha: wip });
 });

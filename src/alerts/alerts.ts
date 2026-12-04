@@ -44,6 +44,7 @@ import {
 import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
 import { filesystemAlmostFull, type RunnerCodingAgent } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
+import { closeoutLatencyAlerts } from "./closeout-latency";
 
 export const ALERTS_PATH = "/api/alerts";
 
@@ -390,9 +391,7 @@ export function agentQuotaExhausted(
       ...new Set([
         ...facts.paused.filter((p) => p.agent === account.agent).map((p) => p.identifier),
         ...facts.queued
-          .filter(
-            ({ waitingFor: w }) => w?.kind === "quota" && w.text.includes(`: ${account.label} `),
-          )
+          .filter(({ waitingFor: w }) => w?.kind === "quota" && w.agent === account.agent)
           .map((item) => item.identifier),
       ]),
     ].sort();
@@ -994,6 +993,7 @@ export async function readAlerts(
       since: since ?? now,
       count,
     })),
+    ...(await closeoutLatencyAlerts(db, now)),
     ...(deployLag ? await deployLagAlerts(deployLag, now) : []),
   ].sort((a, b) => b.since - a.since);
 }

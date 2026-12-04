@@ -214,3 +214,28 @@ test("concurrent writers keep one profile row per run", async () => {
     (rows[0]!.snapshot as { profiles: unknown }).profiles,
   );
 });
+
+test("waiting profile reconciliation updates reviewers without replacing a retry implementer", async () => {
+  const db = await store();
+  const root = home();
+  const run = await runFor(db, "retry");
+  const implementer = { agent: "grok", model: null } as const;
+  const reviewerFallback = { agent: "codex", model: "fallback" } as const;
+  await db.run((q) =>
+    insertRunProfileIfMissingSteps(
+      q,
+      run.id,
+      {
+        profiles: { ...first, implementer },
+        sources: { implementer: "override", reviewer: "workspace" },
+      },
+      1000,
+    ),
+  );
+  await writeAgentSettings(root, { defaults: { ...changed, reviewerFallback } });
+  expect(await worker(db, root).applyAgentSettingsToWaiting()).toBe(1);
+  expect(await profileOf(db, run.id)).toMatchObject({
+    profiles: { implementer, reviewer: changed.reviewer, reviewerFallback },
+    sources: { implementer: "override", reviewer: "workspace" },
+  });
+});

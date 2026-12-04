@@ -186,7 +186,7 @@ export const RunnerRuntimesSchema = z.array(RunnerRuntimeSchema).max(32);
  * task and every later task reuses it. `failed`: the last install of that version failed, and
  * `error` is the line the task failed with.
  */
-export const RunnerInstalledRuntimeSchema = z.strictObject({
+export const RunnerInstalledRuntimeSchema = z.object({
   ...RunnerRuntimeSchema.shape,
   status: z.enum(["installed", "failed"]),
   error: z.string().min(1).max(500).optional(),
@@ -251,6 +251,8 @@ export const RunnerCommandSchema = z
         .optional(),
       closeoutChecks: z.enum(["full", "policy", "rulecheck"]).optional(),
       closeoutRulesFirst: z.literal(true).optional(),
+      fromCi: z.array(z.string().min(1).max(200)).max(200).optional(),
+      carried: z.array(z.string().min(1).max(200)).max(200).optional(),
       closeoutFocus: z
         .strictObject({
           scope: z.enum(["failed", "changed"]),

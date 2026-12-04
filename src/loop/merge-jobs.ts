@@ -278,6 +278,8 @@ function mainMove(event: string, body: unknown): QueueConflictSweep | null {
   return null;
 }
 
+const QUIET_CHECK_RUN = new Set(["success", "neutral", "skipped"]);
+
 function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branches: Set<string> } {
   const record = payloadRecord(body);
   const field = (value: unknown, ...keys: string[]): unknown =>
@@ -286,6 +288,8 @@ function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branc
   const branches: unknown[] = [];
   if (
     ((event === "check_suite" || event === "check_run") && record.action !== "completed") ||
+    (event === "check_run" &&
+      QUIET_CHECK_RUN.has(String(field(record, "check_run", "conclusion")))) ||
     (event === "status" && record.state === "pending")
   )
     return { shas: new Set(), branches: new Set() };

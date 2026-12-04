@@ -20,6 +20,7 @@ export {
 } from "./remaining";
 export type { RepositoryBinding } from "./repository";
 export {
+  BLOCKING_QUESTION_EVENT,
   DELEGATION_STATES,
   IN_FLIGHT_ITEM_STATES,
   TERMINAL_WORK_ITEM_STATES,
@@ -152,6 +153,7 @@ export {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
+  type RunnerAccountLimit,
   ReviewerModelConflict,
   RunnerSetupRequired,
   RunnerRepositoryRefused,
@@ -162,6 +164,9 @@ export {
   formatBytes,
   normalizeFailure,
   HostDiskFullError,
+  RecoveryBudgetExhausted,
+  recoveryBudgetIn,
+  type RecoveryStop,
   hostDiskFullReason,
   isAgentServiceError,
   isDiskFullText,

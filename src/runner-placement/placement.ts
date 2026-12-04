@@ -72,6 +72,8 @@ import {
   repositoryRejectionSteps,
   runnerOffersModelSteps,
   resolveRunnerAccountSteps,
+  type AccountFit,
+  type AccountRefusal,
 } from "./fit";
 
 /** Receipt outcomes whose first `finished()` call returned `retryable: true`. */
@@ -118,14 +120,23 @@ type SessionWait = { runnerId: string; since: number; seen: number };
 // Admission previews and execution must observe the same session grace period.
 const sessionWaitsByDatabase = new WeakMap<Db, Map<string, SessionWait>>();
 
-export function createRunnerPlacement(options: {
+export type PlacementPrecomputed = {
+  eligible: readonly EligibleRunner[];
+  repositoryRefusals: ReadonlyMap<string, string | null>;
+  accountFits: ReadonlyMap<string, AccountFit | AccountRefusal>;
+  catalog: boolean;
+};
+
+type PlacementOptions = {
   store: Db;
   requiresOAuthSteps?: (q: Q, accountId: string) => Steps<boolean>;
   refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
   apiKeySteps?: (q: Q, accountId: string) => Steps<boolean>;
   sessionActorSteps?: (q: Q, sessionId: string) => Steps<string | undefined>;
   now?: () => number;
-}): RunnerPlacement {
+};
+
+function createRunnerPlacementInternal(options: PlacementOptions) {
   const { store } = options;
   const now = options.now ?? Date.now;
   const admissions = new Map<
@@ -357,7 +368,12 @@ export function createRunnerPlacement(options: {
     if (fit.account.bindingId !== account.bindingId)
       throw new PlacementRaceError("The agent sign-in changed before assignment");
   }
-  function* selectSteps(q: Q, input: PlacementRequest, preview = false) {
+  function* selectSteps(
+    q: Q,
+    input: PlacementRequest,
+    preview = false,
+    precomputed?: PlacementPrecomputed,
+  ) {
     input.signal?.throwIfAborted();
     if (!input.profile) throw new Error("Runner agent profile is required");
     const current = yield* scopeSteps(q, input);
@@ -369,7 +385,7 @@ export function createRunnerPlacement(options: {
           admissionRunner = row.runnerId;
           break;
         }
-    const binding = yield* authoritySteps(q, current);
+    const binding = preview ? "" : yield* authoritySteps(q, current);
     const at = now();
     // A task runs on the runners of the person who delegated it, or on a runner that gives
     // each issue its own VM.
@@ -460,15 +476,18 @@ export function createRunnerPlacement(options: {
         : vmRunners.some((vm) => vm.runnerId === runnerId && vm.itemId !== input.itemId)
           ? { code: "other", detail: ISSUE_VM_TAKEN }
           : null;
+    const usePrecomputed = precomputed !== undefined && !input.findingGroups && scopes.length === 1;
     const rows: (EligibleRunner & { own: boolean })[] = [];
     for (const owner of scopes)
-      for (const runner of yield* eligibleRunnersSteps(q, {
-        ...owner,
-        agent,
-        purpose: input.findingGroups ? "work" : input.purpose,
-        now: at,
-        includeRevoked: true,
-      })) {
+      for (const runner of usePrecomputed
+        ? precomputed.eligible
+        : yield* eligibleRunnersSteps(q, {
+            ...owner,
+            agent,
+            purpose: input.findingGroups ? "work" : input.purpose,
+            now: at,
+            includeRevoked: true,
+          })) {
         const refusal: Omit<PlacementRefusal, "runnerId"> | null = !runner.eligible
           ? { code: eligibleRefusalCode(runner.reason), detail: eligibleReasonText(runner) }
           : pinnedOnline && runner.id !== pinnedRunnerId
@@ -508,11 +527,13 @@ export function createRunnerPlacement(options: {
       }
       const repositoryRefusal =
         current.repository &&
-        (yield* repositoryRejectionSteps(
-          q,
-          runner.id,
-          `${current.repository.owner}/${current.repository.repo}`,
-        ));
+        (usePrecomputed && precomputed.repositoryRefusals.has(runner.id)
+          ? (precomputed.repositoryRefusals.get(runner.id) ?? null)
+          : yield* repositoryRejectionSteps(
+              q,
+              runner.id,
+              `${current.repository.owner}/${current.repository.repo}`,
+            ));
       if (repositoryRefusal) {
         reject(repositoryRefusal);
         continue;
@@ -523,27 +544,45 @@ export function createRunnerPlacement(options: {
         reject("excluded after failed attempt");
         continue;
       }
-      const fit = yield* resolveRunnerAccountSteps(
-        q,
-        runner,
-        current.workspace.id,
-        {
-          agent,
-          model: input.profile?.model,
-          purpose: input.purpose,
-          excludeBindingIds: input.excludeRunnerIds,
-          role: input.role,
-          catalog,
-          at,
-        },
-        options,
-      );
+      const fit =
+        usePrecomputed &&
+        precomputed.catalog === catalog &&
+        !input.excludeRunnerIds?.length &&
+        precomputed.accountFits.has(runner.id)
+          ? precomputed.accountFits.get(runner.id)!
+          : yield* resolveRunnerAccountSteps(
+              q,
+              runner,
+              current.workspace.id,
+              {
+                agent,
+                model: input.profile?.model,
+                purpose: input.purpose,
+                excludeBindingIds: input.excludeRunnerIds,
+                role: input.role,
+                catalog,
+                at,
+              },
+              options,
+            );
       if ("reason" in fit) {
         for (const refusal of fit.refusals?.length ? fit.refusals : [fit])
           input.onRejected?.({
             runnerId: runner.id,
             code: accountRefusalCode(refusal),
             detail: refusal.reason,
+            ...(refusal.code === "busy"
+              ? {
+                  accountLimit: {
+                    runnerId: runner.id,
+                    agent,
+                    model: input.profile.model ?? null,
+                    role: input.role,
+                    purpose: input.purpose,
+                    catalog,
+                  },
+                }
+              : {}),
             ...(refusal.until === undefined ? {} : { until: refusal.until }),
           });
         continue;
@@ -685,21 +724,23 @@ export function createRunnerPlacement(options: {
         yield* setSchedulerRunnerSlotSteps(q, input.itemId!, replacement?.runner.id ?? null);
       if (replacement) ranked.splice(0, ranked.length, replacement);
     }
-    for (const [key, admission] of admissions)
-      if (admission.expiresAt <= at) admissions.delete(key);
-    for (const { runner, account, extra } of ranked)
-      admissions.set(admissionKey(runner.id, input, account.bindingId), {
-        request: input,
-        account,
-        scope: binding,
-        policy: yield* policySteps(q, runner.id, input.profile?.agent),
-        reason: restorers.has(`${runner.id}:${account.bindingId}`)
-          ? "session_restore"
-          : extra
-            ? "extra_usage"
-            : null,
-        expiresAt: at + 15_000,
-      });
+    if (!preview) {
+      for (const [key, admission] of admissions)
+        if (admission.expiresAt <= at) admissions.delete(key);
+      for (const { runner, account, extra } of ranked)
+        admissions.set(admissionKey(runner.id, input, account.bindingId), {
+          request: input,
+          account,
+          scope: binding,
+          policy: yield* policySteps(q, runner.id, input.profile?.agent),
+          reason: restorers.has(`${runner.id}:${account.bindingId}`)
+            ? "session_restore"
+            : extra
+              ? "extra_usage"
+              : null,
+          expiresAt: at + 15_000,
+        });
+    }
     return ranked.map(({ runner, account }) => ({
       id: runner.id,
       workspaceId: runner.workspaceId,
@@ -888,9 +929,14 @@ export function createRunnerPlacement(options: {
     };
   }
   return {
-    previewSteps: (q, input) => selectSteps(q, input, true),
-    candidates: (input) => store.run((q) => selectSteps(q, input)),
-    setupNeed: (input) =>
+    previewWithPrecomputedSteps: (
+      q: Q,
+      input: PlacementRequest,
+      precomputed?: PlacementPrecomputed,
+    ) => selectSteps(q, input, true, precomputed),
+    previewSteps: (q: Q, input: PlacementRequest) => selectSteps(q, input, true),
+    candidates: (input: PlacementRequest) => store.run((q) => selectSteps(q, input)),
+    setupNeed: (input: PlacementRequest) =>
       store.run(function* (q) {
         if (!input.profile) return null;
         const owner = yield* eligibilitySteps(q, yield* scopeSteps(q, input));
@@ -902,7 +948,7 @@ export function createRunnerPlacement(options: {
         });
         return yield* runnerSetupNeedSteps(q, runners, owner, input.profile.agent);
       }),
-    repositoryRefusals: (input) =>
+    repositoryRefusals: (input: PlacementRequest) =>
       store.run((q) =>
         input.itemId
           ? itemRepositoryRefusalsSteps(q, { itemId: input.itemId, now: now() })
@@ -911,4 +957,18 @@ export function createRunnerPlacement(options: {
     startedSteps,
     finishedSteps,
   };
+}
+
+export function createRunnerPlacement(options: PlacementOptions): RunnerPlacement {
+  const { previewWithPrecomputedSteps: _, ...placement } = createRunnerPlacementInternal(options);
+  return placement;
+}
+
+export function previewRunnerPlacementSteps(
+  q: Q,
+  options: PlacementOptions,
+  input: PlacementRequest,
+  precomputed?: PlacementPrecomputed,
+) {
+  return createRunnerPlacementInternal(options).previewWithPrecomputedSteps(q, input, precomputed);
 }

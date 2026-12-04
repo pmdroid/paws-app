@@ -68,6 +68,33 @@ export class HostDiskFullError extends Error {
   }
 }
 
+export type RecoveryStop = { where: string; reason: string };
+
+export class RecoveryBudgetExhausted extends Error {
+  override readonly name = "RecoveryBudgetExhausted";
+  constructor(
+    readonly attempts: number,
+    readonly stops: readonly RecoveryStop[],
+    readonly repeated: boolean,
+    cause: Error,
+  ) {
+    super(
+      repeated
+        ? `The same failure happened twice in a row on different runners after ${attempts} attempts`
+        : `Runner recovery budget exhausted after ${attempts} attempts`,
+      { cause },
+    );
+  }
+}
+
+export function recoveryBudgetIn(error: unknown): RecoveryBudgetExhausted | null {
+  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
+    if (current instanceof RecoveryBudgetExhausted) return current;
+    current = current.cause;
+  }
+  return null;
+}
+
 export function hostDiskFullReason(text: string | null): string | null {
   if (!text) return null;
   const named = /Paws's host is out of disk space(?: \([^)]*\))?/.exec(text);
@@ -120,6 +147,15 @@ export function resumeRetrySpreadMs(delayMs: number, random: () => number = Math
   return Math.floor(random() * Math.min(delayMs / 5, 5_000));
 }
 
+export type RunnerAccountLimit = {
+  runnerId: string;
+  agent: string;
+  model: string | null;
+  role: "implementer" | "reviewer";
+  purpose: "prepare" | "work" | "helper";
+  catalog: boolean;
+};
+
 export class RunnerCapacityWait extends Error {
   override readonly name = "RunnerCapacityWait";
   constructor(
@@ -127,6 +163,7 @@ export class RunnerCapacityWait extends Error {
     readonly holdMs?: number,
     rejections: readonly string[] = [],
     readonly modelWait = false,
+    readonly accountLimits: readonly RunnerAccountLimit[] = [],
   ) {
     super(
       runnerIds.length
@@ -238,7 +275,7 @@ export class AgentServiceError extends Error {
 }
 
 const AGENT_SERVICE_ERROR =
-  /^Internal error\b|\bAPI Error: (5\d\d|529)\b|\boverloaded_error\b|\bOverloaded\b|\bapi_error\b/;
+  /^Internal error\b|\bAPI Error: (5\d\d|529)\b|\boverloaded_error\b|\bOverloaded\b|\bapi_error\b|\bmodel is at capacity\b/;
 
 /** Whether an agent's error message names a temporary provider failure rather than the task. */
 export function isAgentServiceError(message: string | undefined): boolean {

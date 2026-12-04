@@ -67,10 +67,15 @@ describePglite((open) => {
             runnerId: "box",
             excludedKey,
             now: 5,
+            failure: { where: "box / binding", reason: outcome, category: null },
           }),
         );
       expect(await record("failed", "box")).toBe(true);
       expect(await record("usage_limit", "account")).toBe(true);
+      expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "policy"))).toMatchObject({
+        recoveries: 1,
+        pendingUsage: "account",
+      });
       expect(await record("failed", "box")).toBe(false);
       expect(await record("handed_over", "other")).toBe(true);
       expect(await record("failed", "box", "missing")).toBe(false);
@@ -96,19 +101,21 @@ describePglite((open) => {
       );
       expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "policy"))).toEqual({
         excluded: ["box", "account", "other"],
-        failures: 1,
-        usageLimits: 1,
+        recoveries: 2,
+        stops: ["failed", "usage_limit", "handed_over"].map((reason) => ({
+          where: "box / binding",
+          reason,
+          category: null,
+        })),
       });
-      expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "other"))).toEqual({
+      expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "other"))).toMatchObject({
         excluded: [],
-        failures: 0,
-        usageLimits: 0,
+        recoveries: 2,
       });
       await db.run((q) => closeFallbackAttemptsSteps(q, run.id, "call", 9));
       expect(await db.run((q) => fallbackHistorySteps(q, run.id, "call", "policy"))).toEqual({
         excluded: [],
-        failures: 0,
-        usageLimits: 0,
+        recoveries: 0,
       });
     } finally {
       await close();

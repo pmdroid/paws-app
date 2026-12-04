@@ -34,12 +34,43 @@ const artifactsSchema = z.object({
   artifacts: z.array(z.object({ id: z.number(), name: z.string() })),
 });
 
+const jobResultSchema = z.object({ name: z.string(), conclusion: nullable });
+const jobsSchema = z.object({
+  total_count: z.number(),
+  jobs: z.array(
+    jobResultSchema.extend({
+      run_id: z.number(),
+      run_attempt: z.number().optional(),
+      head_sha: z.string(),
+      status: z.string(),
+    }),
+  ),
+});
+
 const receiptSchema = z.object({
   sha: z.string(),
   run_id: z.number(),
   run_attempt: z.number(),
-  jobs: z.array(z.object({ name: z.string(), conclusion: nullable })),
+  jobs: z.array(jobResultSchema),
 });
+
+function passedTestJobs(body: unknown, run: z.infer<typeof runSchema>): boolean {
+  const parsed = jobsSchema.safeParse(body);
+  if (!parsed.success || parsed.data.jobs.length !== parsed.data.total_count) return false;
+  const { jobs } = parsed.data;
+  return CI_TEST_SHARDS.every((name) => {
+    const [job, duplicate] = jobs.filter((each) => each.name === name);
+    return (
+      job !== undefined &&
+      duplicate === undefined &&
+      job.run_id === run.id &&
+      job.run_attempt === run.run_attempt &&
+      job.head_sha === run.head_sha &&
+      job.status === "completed" &&
+      job.conclusion === "success"
+    );
+  });
+}
 
 export async function candidateCiResult(input: CandidateCiInput): Promise<CandidateCiResult> {
   const token = await acquireOperationToken(input, "merge");
@@ -64,8 +95,13 @@ export async function candidateCiResult(input: CandidateCiInput): Promise<Candid
   const run = runs.data.workflow_runs
     .filter((each) => each.head_sha === input.sha && each.head_branch?.startsWith("paws-ci/"))
     .sort((a, b) => b.id - a.id)[0];
-  if (!run || run.status !== "completed") return { state: "pending" };
-  if (run.conclusion === "cancelled") return unusable(`CI run ${run.id} was cancelled`);
+  if (!run) return { state: "pending" };
+  if (run.status === "completed" && run.conclusion === "cancelled")
+    return unusable(`CI run ${run.id} was cancelled`);
+  const jobs = await get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
+  if (jobs.status === 200 && passedTestJobs(jobs.body, run))
+    return { state: "passed", run: run.id };
+  if (run.status !== "completed") return { state: "pending" };
   const found = await get(`/actions/runs/${run.id}/artifacts?name=ci-result`);
   const artifacts = artifactsSchema.safeParse(found.body);
   if (found.status !== 200 || !artifacts.success) return unusable("GitHub did not list artifacts");

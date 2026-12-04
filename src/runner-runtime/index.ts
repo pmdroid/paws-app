@@ -899,6 +899,7 @@ export async function openRunnerRuntime(options: {
       }),
       true,
     );
+    await broker.resetUnit?.(execution.id);
     await deliverResult(execution);
   }
   function returnCredentials(execution: Execution) {
@@ -967,6 +968,7 @@ export async function openRunnerRuntime(options: {
         }),
         true,
       );
+      await broker.resetUnit?.(execution.id);
       return;
     }
     report(
@@ -2171,6 +2173,7 @@ export async function openRunnerRuntime(options: {
     await drainTranscript(entry, true);
     returnCredentials(entry.execution);
     journal.saveResult(entry.execution.id, result);
+    await broker.resetUnit?.(entry.execution.id);
     retire(entry);
     await deliverResult(entry.execution);
   }

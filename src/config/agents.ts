@@ -15,7 +15,9 @@ export type AgentProfiles = {
   reviewerFallback?: AgentProfile;
 };
 export type AgentPreset = { implementer: AgentProfile; reviewer: AgentProfile };
+const failoverContextSchema = z.enum(["note", "recent", "full"]);
 export type AgentSettings = {
+  failoverContext?: z.infer<typeof failoverContextSchema>;
   defaults: AgentProfiles;
   presets?: Record<string, AgentPreset>;
 };
@@ -47,6 +49,7 @@ export const repositoryAgentProfileSchema = profileSchema.extend({
 });
 
 const settingsSchema = z.strictObject({
+  failoverContext: failoverContextSchema.optional(),
   defaults: z.strictObject({
     implementer: profileSchema,
     reviewer: profileSchema,
@@ -176,10 +179,16 @@ export function parseAgentSettingsSection(
           reviewer?: Partial<AgentProfile>;
           reviewer_fallback?: Partial<AgentProfile>;
         };
+        failover_context?: AgentSettings["failoverContext"];
         presets?: Record<string, Partial<Record<keyof AgentPreset, object>>>;
       }
     | undefined;
-  if (agents?.defaults === undefined && agents?.presets === undefined) return null;
+  if (
+    agents?.defaults === undefined &&
+    agents?.presets === undefined &&
+    agents?.failover_context === undefined
+  )
+    return null;
   const defaults = {
     implementer: { model: null, ...(agents?.defaults?.implementer ?? { agent: implementer }) },
     reviewer: { model: null, ...(agents?.defaults?.reviewer ?? { agent: "codex" }) },
@@ -189,6 +198,7 @@ export function parseAgentSettingsSection(
   };
   return parseAgentSettings({
     defaults,
+    ...(agents?.failover_context === undefined ? {} : { failoverContext: agents.failover_context }),
     ...(agents?.presets === undefined
       ? {}
       : {
@@ -215,6 +225,9 @@ export function agentsSection(current: unknown, input: AgentSettings): Record<st
   const fallback = settings.defaults.reviewerFallback;
   return {
     ...rest,
+    ...(settings.failoverContext === undefined
+      ? {}
+      : { failover_context: settings.failoverContext }),
     implementer: settings.defaults.implementer.agent,
     defaults: {
       implementer: profileSection(settings.defaults.implementer),
