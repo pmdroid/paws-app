@@ -528,7 +528,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "vm-provider-checks": ["config", "db", "journal", "provisioning"],
   "repository-config": ["closeout-spec", "config"],
   "review-score": ["db"],
-  alerts: ["core", "dashboard-links", "db", "runner-protocol", "slack", "telemetry"],
+  alerts: ["core", "dashboard-links", "db", "metrics", "runner-protocol", "slack", "telemetry"],
 };
 
 describe("module boundaries", () => {
