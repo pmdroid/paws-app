@@ -98,6 +98,7 @@ export async function candidateCiResult(input: CandidateCiInput): Promise<Candid
   if (!run) return { state: "pending" };
   if (run.status === "completed" && run.conclusion === "cancelled")
     return unusable(`CI run ${run.id} was cancelled`);
+  if (run.status === "queued") return { state: "pending" };
   const jobs = await get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
   if (jobs.status === 200 && passedTestJobs(jobs.body, run))
     return { state: "passed", run: run.id };
