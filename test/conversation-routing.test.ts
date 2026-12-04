@@ -11,6 +11,7 @@ import {
   beginImplementRun,
   consumeWorkspaceBootstrap,
   enterMergeQueue,
+  listAgentBindings,
   getLinearComment,
   getLinearSession,
   getWorkItem,
@@ -37,8 +38,9 @@ import {
 import { createConversationTurns } from "../src/runner-backend";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { MINIMUM_RUNNER_VERSION, RUNNER_CONVERSATION_MS } from "../src/runner-protocol";
+import { SESSION_GRACE_MS } from "../src/runner-placement";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
-import { json, seed } from "./pglite-fixtures";
+import { json, seed, signInFixtureRunner } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const T0 = Date.parse("2026-11-07T20:00:00.000Z");
@@ -85,6 +87,8 @@ async function setup(options: { conversations?: number } = {}) {
     { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
     T0,
   );
+  await signInFixtureRunner(db, "runner", "claude");
+  const { id: bindingId, accountId } = (await listAgentBindings(db, workspace.id))[0]!;
   const helpers = createRunnerHelpers({
     store: db,
     keyId: "acme",
@@ -96,6 +100,7 @@ async function setup(options: { conversations?: number } = {}) {
     authorize: async (actor) => actor.id === PASCAL,
     wait: () => ({ quietMs: 0, maxMs: 0 }),
   };
+  const conversations = createConversationTurns({ store: db, helpers, now: () => clock.now() });
   const orchestrator = new Orchestrator({
     store: db,
     clock,
@@ -103,8 +108,7 @@ async function setup(options: { conversations?: number } = {}) {
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: "/nonexistent-paws-root",
     linearComments: policy,
-    conversations: async () =>
-      createConversationTurns({ store: db, helpers, now: () => clock.now() }),
+    conversations: async () => conversations,
   });
   cleanup.push(async () => {
     await orchestrator.shutdown();
@@ -122,12 +126,16 @@ async function setup(options: { conversations?: number } = {}) {
       teamId: TEAM,
       observedAtMs: T0,
     });
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, id)),
+    );
     const { run } = await beginImplementRun(db, id, T0);
     const command = `command-${id}`;
     const payload = Buffer.from(
       JSON.stringify({
         runnerId: "runner",
         runId: run.id,
+        account: { accountId, bindingId },
         profile: { agent: "claude", model: "acme-model" },
       }),
     ).toString("base64url");
@@ -215,6 +223,7 @@ async function setup(options: { conversations?: number } = {}) {
   return {
     db,
     clock,
+    accountId,
     orchestrator,
     helpers,
     item,
@@ -282,6 +291,7 @@ async function setup(options: { conversations?: number } = {}) {
         cancelled: false,
         authRequired: false,
         agentExited: true,
+        account: { accountId, bindingId },
         text: result.text,
         ...(result.replies ? { replies: result.replies } : {}),
         ...(result.startWork ? { startWork: result.startWork } : {}),
@@ -524,4 +534,51 @@ test("start_work after the item moved on posts that the work did not start", asy
   expect(await f.responses(acme.session)).toEqual([
     "I could not start the work: the item moved on while we talked. Reply to try again.",
   ]);
+});
+
+test.each(["revoked", "offline", "disabled", "signed out"] as const)(
+  "a %s holder falls back once and retains the comment while work waits",
+  async (reason) => {
+    const f = await setup();
+    await f.item("acme-1");
+    await f.say("acme-1", "c-1", "Please cover the empty cart.");
+    if (reason === "revoked" || reason === "offline")
+      await seed(f.db, (q) =>
+        q.orm
+          .update(q.t.runner)
+          .set(
+            reason === "revoked"
+              ? { status: "revoked", revokedAt: T0 }
+              : { lastSeenAt: T0 - 60_000 },
+          ),
+      );
+    else if (reason === "disabled")
+      await seed(f.db, (q) => q.orm.update(q.t.agentAccount).set({ enabled: 0 }));
+    else
+      await seed(f.db, (q) =>
+        q.orm.delete(q.t.secret).where(eq(q.t.secret.name, `agent-account-${f.accountId}`)),
+      );
+    expect(await f.deliver("acme-1")).toBe("wait");
+    expect(await f.conversations()).toEqual([]);
+    f.clock.advance(SESSION_GRACE_MS);
+    expect(await f.deliver("acme-1")).toBe("restarted");
+    await f.deliver("acme-1");
+    expect(await f.resumes()).toHaveLength(1);
+    expect((await getLinearComment(f.db, "c-1"))?.state).toBe("queued");
+    const item = (await getWorkItem(f.db, "acme-1"))!;
+    const brief = (await f.brief(item.id))!;
+    await f.orchestrator["settleLinearCommentBrief"](item, brief);
+    expect(await f.brief(item.id)).toBeNull();
+  },
+);
+
+test("a queued item keeps pending replies for its existing work turn after holder grace", async () => {
+  const f = await setup();
+  const item = await f.item("acme-1", "queued");
+  await seed(f.db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: T0 - 60_000 }));
+  await f.reply(item.session, "Also cover the empty cart.");
+  f.clock.advance(SESSION_GRACE_MS);
+  expect(await f.deliver(item.id)).toBe("done");
+  expect(await f.resumes()).toEqual([]);
+  expect(await listPendingLinearTurns(f.db, item.session)).toHaveLength(1);
 });

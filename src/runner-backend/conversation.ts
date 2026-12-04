@@ -1,4 +1,5 @@
 import {
+  runnerAccountUnsupportedSteps,
   runnerConversationLaneSteps,
   unfinishedConversationHelpersSteps,
   type Db,
@@ -6,6 +7,12 @@ import {
   type Steps,
 } from "../db";
 import { journalCaught } from "../journal";
+import {
+  bindingReadinessSteps,
+  eligibleRunnersSteps,
+  itemOwnerScopeSteps,
+  SESSION_GRACE_MS,
+} from "../runner-placement";
 import type { RunnerHelpers } from "../runner-helpers";
 import {
   RunnerHelperResultSchema,
@@ -34,12 +41,42 @@ export function conversationTurns(options: {
   helpers: RunnerHelpers;
   holder: (q: Q, itemId: string) => Steps<Holder | undefined>;
   now?: () => number;
+  refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
+  const unavailable = new Map<string, { holder: string; since: number; expiry: Timer }>();
+
+  function* readinessSteps(q: Q, itemId: string, holder: Holder, at: number) {
+    const scope = yield* itemOwnerScopeSteps(q, itemId);
+    if (!scope) return "unavailable";
+    const runners = yield* eligibleRunnersSteps(q, {
+      ...scope,
+      agent: holder.agent,
+      purpose: "work",
+      now: at,
+    });
+    if (!runners.some((runner) => runner.id === holder.runnerId && runner.eligible))
+      return "unavailable";
+    if (!holder.account) return "ready";
+    const { accountId, bindingId } = holder.account;
+    const agent = holder.agent as RunnerProfile["agent"];
+    if (yield* runnerAccountUnsupportedSteps(q, holder.runnerId, bindingId, agent))
+      return "unavailable";
+    const readiness = yield* bindingReadinessSteps(q, {
+      bindingId,
+      model: holder.model,
+      now: at,
+      purpose: "helper",
+      runnerCapacity: false,
+      refreshable: options.refreshableSteps ? yield* options.refreshableSteps(q, accountId) : true,
+    });
+    return readiness.ready ? "ready" : readiness.reason === "busy" ? "busy" : "unavailable";
+  }
+
   function* startSteps(q: Q, itemId: string, sessionId: string, prompt: string): Steps<boolean> {
     const holder = yield* options.holder(q, itemId);
-    if (!holder) return false;
+    if (!holder || (yield* readinessSteps(q, itemId, holder, now())) !== "ready") return false;
     try {
       yield* q.transaction((savepoint) =>
         options.helpers.dispatchSteps(savepoint, {
@@ -62,8 +99,22 @@ export function conversationTurns(options: {
     lane(itemId: string): Promise<"closed" | "full" | "free"> {
       return store.run(function* (q) {
         const holder = yield* options.holder(q, itemId);
-        if (!holder) return "closed";
-        return yield* runnerConversationLaneSteps(q, holder.runnerId, now());
+        const at = now();
+        const readiness = holder && (yield* readinessSteps(q, itemId, holder, at));
+        const waiting = unavailable.get(itemId);
+        clearTimeout(waiting?.expiry);
+        if (!holder || readiness !== "unavailable") {
+          unavailable.delete(itemId);
+          if (!holder) return "closed";
+          return readiness === "busy"
+            ? "full"
+            : yield* runnerConversationLaneSteps(q, holder.runnerId, at);
+        }
+        const key = JSON.stringify(holder);
+        const since = waiting?.holder === key ? waiting.since : at;
+        const expiry = setTimeout(() => unavailable.delete(itemId), 2 * SESSION_GRACE_MS).unref();
+        unavailable.set(itemId, { holder: key, since, expiry });
+        return at - since < SESSION_GRACE_MS ? "full" : "closed";
       });
     },
     startSteps,

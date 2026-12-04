@@ -322,8 +322,8 @@ export async function deliverLinearComments(
     if ((await talk.open(itemId)).length > 0) return "wait";
   }
   const all = await store.run((q) => pendingLinearCommentsSteps(q, itemId));
-  const idle = talk !== null && item !== null && canConverse(item) && !(await caps.busy(item));
-  const turns = idle
+  const canTalk = talk !== null && item !== null && canConverse(item);
+  const turns = canTalk
     ? await store.run((q) => listPendingLinearTurnsSteps(q, item.sessionKey!))
     : [];
   if (all.length === 0 && turns.length === 0) return "done";
@@ -338,7 +338,8 @@ export async function deliverLinearComments(
     return "done";
   }
   const { kept, unknown } = await store.run((q) => currentSteps(q, item, all, caps));
-  if (idle) {
+  if (canTalk) {
+    if (await caps.busy(item)) return "wait";
     const lane = await talk!.lane(item.id);
     if (lane === "full") return "wait";
     if (lane === "free" && (kept.length > 0 || turns.length > 0)) {
@@ -346,8 +347,13 @@ export async function deliverLinearComments(
       return "wait";
     }
   }
-  if (turns.length > 0) await caps.resumeSession?.(item.sessionKey!);
-  if (kept.length === 0) return unknown ? "wait" : "done";
+  if (kept.length === 0) {
+    if (turns.length > 0 && item.state === "merge_queue" && caps.resumeSession) {
+      await caps.resumeSession(item.sessionKey!);
+      return "wait";
+    }
+    return unknown ? "wait" : "done";
+  }
   if (item.state === "awaiting_input") {
     const question = await store.run((q) => findOpenQuestionSteps(q, item.sessionKey!));
     if (question !== null) {

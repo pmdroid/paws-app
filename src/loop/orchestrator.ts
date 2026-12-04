@@ -4351,6 +4351,10 @@ export class Orchestrator {
     }
     // Code stays code, and a plan stays a plan through its edits and questions.
     if (saved === "code" || saved === "plan") return true;
+    if (this.options.conversations && sessionKey) {
+      const turns = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionKey));
+      handoff = [handoff, ...turns.map((turn) => turn.body)].filter(Boolean).join("\n\n");
+    }
     if (
       saved &&
       (await this.store.run((q) => taskRequiresRepositorySteps(q, item.id))) &&
@@ -4541,7 +4545,7 @@ export class Orchestrator {
     let toolCalled = false;
     try {
       await this.taskAccess()?.assert(item, controller.signal, { allowTerminalIssue: true });
-      const promptRunner = await this.prepareConversation(item);
+      const { promptRunner, replies: pendingReplies } = await this.prepareConversation(item);
       let repositoryContext = "";
       if (await this.store.run((q) => taskRequiresRepositorySteps(q, item.id))) {
         const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
@@ -4577,6 +4581,7 @@ export class Orchestrator {
         repositoryContext,
         await this.workContext(item),
         handoff ?? "",
+        pendingReplies,
         responseComments?.text ?? "",
       ]
         .filter(Boolean)
@@ -4869,12 +4874,12 @@ export class Orchestrator {
       if (working !== undefined) await this.startPost(working);
       if (!this.taskAccess())
         await this.store.transaction((q) => this.postStatusSteps(q, item, "started"));
-      const promptRunner = await this.prepareConversation(item);
+      const { promptRunner, replies: pendingReplies } = await this.prepareConversation(item);
       await this.hydrateLinearContext(item.sessionKey, controller.signal);
       const checkout = await this.runCheckout(item);
       const comments = await this.linearCommentBrief(item);
       const suggestions = returned === null ? "" : await this.suggestionBrief(item, repository);
-      const turnHandoff = [handoff, comments?.text, suggestions]
+      const turnHandoff = [handoff, pendingReplies, comments?.text, suggestions]
         .filter((part) => part)
         .join("\n\n");
       const conflict = await conflictChecksFor(this.store, {
@@ -12060,6 +12065,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, item!.id));
     }
     if (!item) throw new Error("Linear user update has no routed task");
+    const durableReplies = this.options.conversations !== undefined;
+    const alreadyQueued = (current: WorkItemRecord) =>
+      durableReplies &&
+      current.id === routed?.id &&
+      current.state === "queued" &&
+      !current.cancelRequested;
+    if (alreadyQueued(item)) return;
     // The reply waits as a pending turn until the old agent is known to be gone.
     if (
       (await this.store.run((q) => getConversationSteps(q, item.id))).blocked &&
@@ -12097,6 +12109,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (
         !current ||
         current.state === "cancelled" ||
+        alreadyQueued(current) ||
         (yield* getLinearSessionGenerationSteps(q, sessionId)) !== generation ||
         (current.cancelRequested && !before?.cancelRequested)
       )
@@ -12117,9 +12130,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 "the task changed while Paws read it",
               ).section
             : ci.section;
-      const handoff = [...pending.map((turn) => turn.body), ...(context ? [context] : [])].join(
-        "\n\n",
-      );
+      const handoff = durableReplies
+        ? (context ?? "")
+        : [...pending.map((turn) => turn.body), ...(context ? [context] : [])].join("\n\n");
       if (current.state === "paused") yield* cancelItemQuestionsSteps(q, current.id, now);
       if (target.cancelRequested || target.state === "failed")
         yield* clearItemRecoverySteps(q, target.id);
@@ -13468,12 +13481,29 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     this.conversations.set(item.id, runner);
     const sessionKey = item.sessionKey;
-    if (sessionKey && (await this.store.run((q) => getLinearSessionSteps(q, sessionKey)))) {
-      const pending = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionKey));
-      const eventKeys = pending.map((turn) => turn.eventKey);
-      await this.store.transaction((q) => applyLinearTurnsSteps(q, sessionKey, eventKeys, item.id));
+    const unchanged = { promptRunner: runner, replies: "" };
+    if (!sessionKey) return unchanged;
+    const pending = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionKey));
+    if (!pending.length) return unchanged;
+    const eventKeys = pending.map((turn) => turn.eventKey);
+    const apply = () =>
+      this.store.transaction((q) => applyLinearTurnsSteps(q, sessionKey, eventKeys, item.id));
+    if (!this.options.conversations) {
+      await apply();
+      return unchanged;
     }
-    return runner;
+    return {
+      replies: pending.map((turn) => turn.body).join("\n\n"),
+      promptRunner: async (input: RunAgentOptions) => {
+        const result = await runner(input);
+        if (
+          !input.prepareOnly &&
+          (result.stopReason === "end_turn" || this.askedRuns.has(input.runId))
+        )
+          await apply();
+        return result;
+      },
+    };
   }
 
   private async commitPolicy(item: WorkItemRecord): Promise<GitCommitPolicy | undefined> {
