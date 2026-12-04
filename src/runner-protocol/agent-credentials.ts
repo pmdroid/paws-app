@@ -29,13 +29,13 @@ export const RUNNER_AGENT_CREDENTIAL_FILES: Record<RunnerCodingAgent, readonly s
   opencode: [".local/share/opencode/auth.json", ".paws/opencode-credential.json", API_KEY_FILE],
 };
 
-export type RunnerAgentSignIn = "stored" | "central" | "api_key" | "oauth_token";
+export type RunnerAgentSignIn = "central" | "api_key" | "oauth_token";
 
 export const RUNNER_AGENT_SIGN_INS: Record<RunnerCodingAgent, readonly RunnerAgentSignIn[]> = {
-  claude: ["stored", "oauth_token", "api_key"],
-  codex: ["stored", "central", "api_key"],
-  grok: ["stored", "central", "api_key"],
-  opencode: ["stored", "central", "api_key"],
+  claude: ["oauth_token", "api_key"],
+  codex: ["central", "api_key"],
+  grok: ["central", "api_key"],
+  opencode: ["central", "api_key"],
 };
 
 const AGENT_NAMES: Record<RunnerCodingAgent, string> = {
@@ -46,7 +46,6 @@ const AGENT_NAMES: Record<RunnerCodingAgent, string> = {
 };
 
 const SIGN_IN_NAMES: Record<RunnerAgentSignIn, string> = {
-  stored: "a runner sign-in",
   central: "a browser sign-in",
   api_key: "an API key",
   oauth_token: "a setup token",
@@ -62,7 +61,7 @@ export function runnerAgentSignInRefusal(
   const options = new Intl.ListFormat("en", { type: "disjunction" }).format(
     supported.map((mode) => SIGN_IN_NAMES[mode]),
   );
-  return `${name} accounts can't sign in with ${SIGN_IN_NAMES[signIn]}.${options ? ` Use ${options}.` : ""}`;
+  return `${name} accounts can't sign in with ${SIGN_IN_NAMES[signIn] ?? "this sign-in method"}.${options ? ` Use ${options}.` : ""}`;
 }
 
 export const RunnerAgentCredentialFilesSchema = z

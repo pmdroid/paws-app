@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   markRunnerAccountSignedIn,
+  runnerAgentCredentials,
   onTmpfs,
   openRunnerAccountHome,
   publishRunnerAccountHome,
@@ -179,17 +180,19 @@ test("a named check for a binding this runner does not hold fails instead of usi
 
 test("Claude token login checks receive the account credential", async () => {
   const root = temporary("paws-claude-check-");
-  const home = openRunnerAccountHome(root, a, "claude", { signIn: true });
-  markRunnerAccountSignedIn(home, a, "claude");
-  writeFileSync(
-    join(home, ".claude/paws-oauth.json"),
-    JSON.stringify({
-      kind: "oauth_token",
-      token: "sk-ant-oat01-fixture",
-      createdAt: 1,
-      expiresAt: 9999999999999,
-    }),
-  );
+  runnerAgentCredentials(root).write(a, "claude", [
+    {
+      path: ".claude/paws-oauth.json",
+      data: Buffer.from(
+        JSON.stringify({
+          kind: "oauth_token",
+          token: "sk-ant-oat01-fixture",
+          createdAt: 1,
+          expiresAt: 9999999999999,
+        }),
+      ).toString("base64"),
+    },
+  ]);
   const checked = await check(root, a, "claude");
   expect(checked.reads[0]!.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat01-fixture");
   expect(checked.result.login?.authenticated).toBe(true);

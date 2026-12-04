@@ -105,6 +105,7 @@ function prepared(
   const spool = { root: spoolRoot, runnerUid: process.getuid!(), agentGid: process.getgid!() };
   publishRunnerJob(spool, {
     executionId: id,
+    ...(account ? { credentials: { certificate: "fixture" } } : {}),
     command: {
       id: "cmd",
       runnerId: "runner",

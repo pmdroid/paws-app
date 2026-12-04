@@ -478,7 +478,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   ) {
     const named = runnerCommandAccount(command);
     const files = options.agentCredentials;
-    if (!named || !files) return;
+    if (!named || !files || !credential.sealed) return;
     const { accountId, bindingId } = named.account;
     const where = eq(agentCredential.bindingId, bindingId);
     const stored = q.select().from(agentCredential).where(where).get();
@@ -487,12 +487,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     let held = moved ? undefined : stored;
     let written: RunnerAgentCredentialFiles = [];
     try {
-      if (credential.sealed) {
-        const context = agentCredentialContext(command.id, accountId, credential.version);
-        written = credentialFiles(
-          openForRunner(localKey(options.root), credential.sealed, context),
-        );
-      }
+      const context = agentCredentialContext(command.id, accountId, credential.version);
+      written = credentialFiles(openForRunner(localKey(options.root), credential.sealed, context));
+      if (!written.length) return;
       if (held?.files) {
         const previous = openHeld(bindingId, held.files);
         if (
@@ -940,7 +937,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     credentialRecipient: () => paired().certificate,
     credentialSync: () => syncing ?? Promise.resolve(),
     carriesCredential: (commandId: string) =>
-      options.agentCredentials !== undefined && heldCredential(commandId) !== undefined,
+      options.agentCredentials !== undefined && Boolean(heldCredential(commandId)?.files),
     returnCredentials,
     restoreCredentials,
     status,

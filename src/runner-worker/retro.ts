@@ -193,6 +193,7 @@ export interface RetroWorkerOptions {
   owners?: RunnerAccountOwners;
   signal?: AbortSignal;
   launch?: Pick<RunAgentOptions, "command" | "args" | "env">;
+  signInError?: string;
   returnCredentials?: (home: string) => void;
   readTranscript?: RetroTranscriptRead;
   executionLimitMs?: number;
@@ -430,6 +431,13 @@ export async function executeRetroCommand(options: RetroWorkerOptions): Promise<
       activeMs: 0,
       errorMessage: "The retro has no frozen model. A retro runs only a concrete model.",
     });
+  if (options.signInError || !command.account)
+    return finish({
+      outcome: "auth_required",
+      activeMs: 0,
+      errorMessage:
+        options.signInError ?? `No ${command.profile.agent} agent account is bound for this retro.`,
+    });
   let digest: Buffer;
   let prompt: string;
   try {
@@ -455,12 +463,6 @@ export async function executeRetroCommand(options: RetroWorkerOptions): Promise<
     });
   }
 
-  if (!command.account)
-    return finish({
-      outcome: "auth_required",
-      activeMs: 0,
-      errorMessage: `No ${command.profile.agent} agent account is bound for this retro.`,
-    });
   const account = command.account;
   const root = join(options.workRoot, executionId);
   const workspace = join(root, "workspace");
