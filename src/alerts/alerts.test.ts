@@ -107,7 +107,7 @@ test.each([
 
 const NOW = Date.UTC(2026, 10, 29, 12);
 const HOUR = 60 * 60_000;
-const FILE = "test/loop.e2e.test.ts";
+const FILE = "test/loop.e2e.reviewers.test.ts";
 const failed = (identifier: string, hoursAgo: number) => ({
   identifier,
   base: "base",
