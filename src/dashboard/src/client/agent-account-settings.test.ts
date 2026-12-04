@@ -67,7 +67,17 @@ beforeEach(() => {
       expect(new Headers(init.headers).get("x-paws-csrf")).toBe("token-1");
     }
     if (failure && method !== "GET") return Response.json({ error: failure }, { status });
-    if (pathname === "/api/auth/session") return Response.json({ userId: "U1" });
+    if (pathname === "/api/auth/session") return Response.json({ userId: "U1", role: "admin" });
+    if (pathname === "/api/alerts")
+      return Response.json([
+        {
+          id: "account_subscription_mismatch:A1:R1",
+          severity: "warning",
+          title: "Different subscription",
+          detail: "",
+          since: 0,
+        },
+      ]);
     if (pathname === "/api/runners")
       return runners
         ? Response.json({ runners })
@@ -224,27 +234,26 @@ test("the add form omits an agent with an account and disappears when all agents
   expect(renderAgentAccountSettings({ ...view, accounts })).not.toContain("data-account-add");
 });
 
-test("accounts show no per-runner sign-in list", async () => {
+test("accounts hide runner sign-in reports and subscription mismatches", async () => {
   const root = await mount();
+  expect(root.querySelector("[data-account-id]")).not.toBeNull();
   expect(root.querySelector('[data-account-id] [aria-label="Runners"]')).toBeNull();
   expect(root.textContent).not.toContain("Sign-in not reported");
+  expect(root.textContent).not.toContain("Different subscription");
 });
 
-test("refresh status requires both a runner and a time", () => {
-  const first = account("A1", "Work");
-  const html = renderAgentAccountSettings({
-    canManage: true,
-    accounts: [first, { ...account("A2", "Home"), credential: { refreshedAt: 0, runner: null } }],
-    runners: { R1: "agentbox" },
-    busy: null,
-    error: null,
-    confirm: null,
-    open: "A1",
-  });
-  window.document.body.innerHTML = html;
-  const lines = window.document.querySelectorAll("[data-account-refreshed]");
-  expect(lines).toHaveLength(1);
-  expect(lines[0]?.textContent).toMatch(/^Last refreshed on agentbox at .+\d:\d{2}/);
+test("credential refresh status appears in the manager panel and the read-only row", async () => {
+  const root = await mount();
+  expect(root.querySelector("[data-account-status]")).toBeNull();
+  await click(root, "A1", "open");
+  expect(root.querySelector(".acct-panel [data-account-status]")?.textContent).toMatch(
+    /^Refreshed .+ by agentbox$/,
+  );
+  canManage = false;
+  const readOnly = await mount();
+  expect(readOnly.querySelector(".acct-title [data-account-status]")?.textContent).toMatch(
+    /^Refreshed .+ by agentbox$/,
+  );
 });
 
 test("a disabled account says runs skip it and offers Enable", () => {

@@ -934,12 +934,12 @@ async function captureDesignScreens() {
       await page.goto(f.origin + f.fill(path));
       await expect(page.locator("#content h1").first()).toHaveText(heading);
       if (name === "settings-agent-accounts") {
-        await expect(page.locator("[data-account-refreshed]")).toHaveText(
-          /^Last refreshed on agentbox at .+/,
-        );
         await expect(page.locator('[data-account-id] [aria-label="Runners"]')).toHaveCount(0);
         await expect(page.getByText("Sign-in not reported")).toHaveCount(0);
-        await expect(page.getByText("Different subscription: sign in again")).toHaveCount(0);
+        await expect(
+          page.locator("[data-account-id]").filter({ hasText: "Different subscription" }),
+        ).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
         await expect(page.locator('#agent-account-add option[value="claude"]')).toHaveCount(0);
         await expect(page.getByRole("progressbar")).toHaveCount(3);
         await expect(page.getByRole("button", { name: "Manage Pascal · Max" })).toBeVisible();
@@ -970,6 +970,9 @@ async function captureDesignScreens() {
         await expect(page.locator("#account-row-A1")).toBeFocused();
         await page.keyboard.press("Enter");
         await expect(page.getByRole("button", { name: "Close Pascal · Max" })).toBeVisible();
+        await expect(
+          page.locator('[data-account-id="A1"] .acct-panel [data-account-status]'),
+        ).toHaveText(/^Refreshed .+ by agentbox$/);
         await page.keyboard.press("n");
         await expect(page.locator("#agent-account-add select[name=agent]")).toBeFocused();
         await page.locator("[data-account-add-cancel]").click();

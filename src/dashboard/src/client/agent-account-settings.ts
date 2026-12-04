@@ -83,11 +83,16 @@ function accountBadge(account: CentralAccount): string {
   return statusGlyph({ state, label });
 }
 
-function accountStatus(account: CentralAccount): string {
+function accountStatus(account: CentralAccount, runners: Record<string, string> | null): string {
+  const runner = (id: string | null) => (id ? (runners?.[id] ?? id) : "a runner");
   if (account.enabled === false) return "Disabled · runs skip this account";
   const parts: string[] = [];
   if (account.credential?.expiresAt)
     parts.push(`Token valid until ${new Date(account.credential.expiresAt).toLocaleDateString()}`);
+  else if (account.credential)
+    parts.push(
+      `Refreshed ${when(account.credential.refreshedAt, true)}${account.credential.runner ? ` by ${runner(account.credential.runner)}` : ""}`,
+    );
   if (account.health === "expiring") parts.push("paste a new token to renew it");
   return parts.join(" · ");
 }
@@ -178,7 +183,7 @@ function accountPanel(
 ): string {
   if (view.confirm === account.id || view.removing === account.id)
     return `<div class="acct-panel">${confirmation(account, view, busy)}</div>`;
-  const status = account.credential ? accountStatus(account) : "";
+  const status = account.credential ? accountStatus(account, view.runners) : "";
   const signIn =
     account.agent === "claude" || !account.credential
       ? ""
@@ -215,13 +220,8 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       : "";
   const role = count < 2 ? "" : index === 0 ? "Used first" : "Duplicate: remove it";
   const roleLine = role ? `<p class="ds-hint" data-account-role>${esc(role)}</p>` : "";
-  const status = view.canManage ? "" : accountStatus(account);
+  const status = view.canManage ? "" : accountStatus(account, view.runners);
   const statusLine = status ? `<p class="sub" data-account-status>${esc(status)}</p>` : "";
-  const credential = account.credential;
-  const refreshed =
-    credential?.runner && Number.isFinite(credential.refreshedAt)
-      ? `<p class="ds-hint" data-account-refreshed>Last refreshed on ${esc(view.runners?.[credential.runner] ?? credential.runner)} at ${esc(when(credential.refreshedAt, true))}</p>`
-      : "";
   const error =
     view.rowError?.id === account.id
       ? `<p class="settings-message err" role="alert" data-account-error>${esc(view.rowError.message)}</p>`
@@ -255,7 +255,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       role: "group",
       "aria-label": account.label,
     },
-    `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${duplicateRemove}${statusLine}</div><div class="acct-detail">${detail}${refreshed}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
+    `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${duplicateRemove}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
   );
   const panel = open || [view.confirm, view.removing, view.apiKey].includes(account.id);
   return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move ? `<div class="row">${move}</div>` : "") : ""}</li>`;
@@ -423,7 +423,7 @@ export function createAgentAccountSettings(): {
           }),
         id,
       );
-    else if (action === "open" || action === "close" || action === "replace-token") {
+    else if (action === "open" || action === "close") {
       Object.assign(view, {
         open: action === "close" ? null : id,
         apiKey: null,
@@ -435,12 +435,6 @@ export function createAgentAccountSettings(): {
       const row = [...(root?.querySelectorAll<HTMLElement>("[data-account-id]") ?? [])].find(
         (entry) => entry.dataset.accountId === id,
       );
-      if (action === "replace-token") {
-        const token = row?.querySelector<HTMLDetailsElement>("details.acct-token");
-        if (token) token.open = true;
-        row?.querySelector<HTMLInputElement>("[data-account-token] input")?.focus();
-        return;
-      }
       (
         row?.querySelector<HTMLElement>("div.acct-token input") ??
         row?.querySelector<HTMLElement>(
