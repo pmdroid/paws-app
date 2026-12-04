@@ -301,7 +301,12 @@ test("commit attribution rejection retains a fixed diagnostic without commit det
 test("worker reasons reject plain-sentence secrets and retain service retry classification", () => {
   for (const message of ["Password is SecretValue", "Error: Password is SecretValue"])
     expect(describeRunnerFailure(new Error(message), [], true)).toBe("Error.");
-  for (const message of ["Internal error", "API Error: 503 secret", "overloaded_error secret"]) {
+  for (const message of [
+    "Internal error",
+    "API Error: 503 secret",
+    "overloaded_error secret",
+    "Reconnecting... 2/5 (Selected model is at capacity. Please try a different model.)",
+  ]) {
     const reason = describeRunnerFailure(new Error(message), [], true);
     expect(isAgentServiceError(`Run failed during agent: ${reason}`)).toBe(true);
     expect(reason).not.toContain("secret");
