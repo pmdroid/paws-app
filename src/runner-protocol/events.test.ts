@@ -10,12 +10,13 @@ test("a remember event round-trips through the runner event schema", () => {
       { action: "remove", kind: "fact", old_text: "Stale." },
     ],
   };
-  const parsed = RunnerEventSchema.parse(JSON.parse(JSON.stringify(event)));
+  const operations = event.operations.map((operation) => ({ ...operation, future: true }));
+  const parsed = RunnerEventSchema.parse({ ...event, operations, future: true });
   expect(parsed).toEqual(event as typeof parsed);
   expect(RunnerEventSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
 });
 
-test("a remember event refuses missing fields, extra fields and too many operations", () => {
+test("a remember event refuses missing fields and too many operations", () => {
   const add = { action: "add", kind: "fact", content: "A." };
   for (const operations of [
     [],
@@ -24,7 +25,6 @@ test("a remember event refuses missing fields, extra fields and too many operati
     [{ action: "remove", kind: "fact" }],
     [{ ...add, content: "x".repeat(401) }],
     [{ ...add, kind: "decision" }],
-    [{ ...add, scope: "workspace" }],
   ])
     expect(RunnerEventSchema.safeParse({ type: "remember", operations }).success).toBe(false);
   expect(parseRememberOperations([{ action: "patch", kind: "fact", content: "B." }])).toEqual({
@@ -46,7 +46,6 @@ test("a recall event round-trips with exactly one of query or id", () => {
     { type: "recall", query: "a", id: "b" },
     { type: "recall", query: "" },
     { type: "recall", query: "x".repeat(201) },
-    { type: "recall", query: "a", scope: "workspace" },
   ])
     expect(RunnerEventSchema.safeParse(event).success).toBe(false);
   expect(parseRecallRequest({ query: "a", id: "b" })).toEqual({
@@ -65,7 +64,6 @@ test("a tool event round-trips and refuses built-in names and oversized argument
     { ...event, name: "Linear" },
     { ...event, arguments: { text: "x".repeat(16_384) } },
     { ...event, arguments: [] },
-    { ...event, extra: 1 },
   ])
     expect(RunnerEventSchema.safeParse(bad).success).toBe(false);
 });

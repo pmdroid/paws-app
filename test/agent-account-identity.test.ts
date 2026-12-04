@@ -135,7 +135,7 @@ async function code(run: () => unknown) {
   return null;
 }
 
-test("wrong-account use: a command, result or heartbeat that mixes identities is refused", async () => {
+test("wrong-account use: a command or result that mixes identities is refused", async () => {
   const f = await fixture();
   const command = (
     id: string,
@@ -192,11 +192,11 @@ test("wrong-account use: a command, result or heartbeat that mixes identities is
   expect(RunnerAccountSchema.safeParse({ ...a, token: SECRET }).success).toBe(false);
   expect(RunnerAccountSchema.safeParse({ ...a, bindingId: "../R2" }).success).toBe(false);
   expect(
-    RunnerAccountCapabilitySchema.safeParse({
+    RunnerAccountCapabilitySchema.parse({
       protocol: 1,
       bindings: [{ bindingId: f.bindings.a1, agent: "claude", home: "/x" }],
-    }).success,
-  ).toBe(false);
+    }),
+  ).toEqual({ protocol: 1, bindings: [{ bindingId: f.bindings.a1, agent: "claude" }] });
   await f.close();
 });
 

@@ -278,7 +278,7 @@ test("a heartbeat without host fields is still accepted", async () => {
   });
 });
 
-test("out-of-range or unknown heartbeat fields are rejected", async () => {
+test("out-of-range heartbeat fields are rejected", async () => {
   const runner = await fixture();
   for (const body of [
     { cpuPercent: 101 },
@@ -290,7 +290,6 @@ test("out-of-range or unknown heartbeat fields are rejected", async () => {
     { miseVersion: "2026.10" },
     { miseVersion: "v2026.10.18" },
     { miseVersion: "2026.10.18 linux-x64" },
-    { hostname: "leak" },
   ])
     expect((await runner.heartbeat(body))!.status).toBe(403);
   expect((await runner.list()).runners[0]!.metrics).toBeNull();
@@ -575,14 +574,16 @@ test("the host sampler reports processes of the runner user outside the runner's
 test("stray processes are stored with the heartbeat and listed with the metrics", async () => {
   const runner = await fixture();
   const strayProcesses = [{ pid: 4242, name: "bun", ageSeconds: 18_000, cpuPercent: 160 }];
-  expect((await runner.heartbeat({ ...sample, strayProcesses }))!.status).toBe(200);
-  expect((await runner.list()).runners[0]!.metrics).toMatchObject({ strayProcesses });
+  const body = { ...sample, strayProcesses: [{ ...strayProcesses[0], cmdline: "secret" }] };
+  expect((await runner.heartbeat(body))!.status).toBe(200);
+  expect((await runner.list()).runners[0]!.metrics).toEqual(
+    expect.objectContaining({ strayProcesses }),
+  );
   expect((await runner.heartbeat(sample))!.status).toBe(200);
   expect((await runner.list()).runners[0]!.metrics).toMatchObject({ strayProcesses: null });
   for (const stray of [
     { ...strayProcesses[0], name: "bun\u0000x" },
     { ...strayProcesses[0], pid: 1 },
-    { ...strayProcesses[0], cmdline: "secret" },
   ])
     expect((await runner.heartbeat({ strayProcesses: [stray] }))!.status).toBe(403);
 });
@@ -772,7 +773,6 @@ test("a heartbeat with a malformed runtime is refused", async () => {
     { tool: "node", version: "../22", status: "installed" },
     { tool: "node", version: "22", status: "pending" },
     { tool: "node", version: "22", status: "failed", error: "x".repeat(501) },
-    { tool: "node", version: "22", status: "installed", path: "/usr/bin" },
   ])
     expect((await runner.heartbeat({ runtimes: [runtime] }))?.status).toBe(403);
   expect(await listRunnerRuntimes(runner.db, runner.runnerId)).toEqual([]);

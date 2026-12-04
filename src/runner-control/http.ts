@@ -23,7 +23,7 @@ const hostEnrollment = z
     name: z.string().max(80),
     csr: z.string().max(16_384),
   })
-  .strict();
+  .strip();
 const enrollmentRequest = z
   .object({
     name: z.string().max(80),
@@ -33,7 +33,7 @@ const enrollmentRequest = z
   })
   .strict();
 const CONTROL_BODY_LIMIT = 24_576;
-const certificate = z.object({ csr: z.string().max(16_384) }).strict();
+const certificate = z.object({ csr: z.string().max(16_384) });
 const runnerStatus = z
   .object({ status: z.enum(["active", "paused", "draining", "revoked"]) })
   .strict();

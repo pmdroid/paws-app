@@ -66,16 +66,14 @@ test("a rejected event field fails naming the field and both revisions", () => {
   ]);
 });
 
-test("a runner that sends a heartbeat field Paws does not know fails", async () => {
+test("a runner can send a heartbeat field Paws does not know", async () => {
   const report = await checkRunnerCompatibility({
     pawsTree: tree,
     runnerTree: tree,
     root: temporaryRoot(),
     unknownHostField: "newerHostField",
   });
-  const failures = compatibilityFailures(report);
-  expect(failures.length).toBeGreaterThan(0);
-  expect(failures[0]).toContain("rejected fields: newerHostField");
+  expect(compatibilityFailures(report)).toEqual([]);
 }, 60_000);
 
 test("a runner reports its VM disks, and retries once without them when Paws refuses the field", async () => {

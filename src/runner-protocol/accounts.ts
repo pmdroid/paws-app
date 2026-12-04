@@ -10,10 +10,10 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
 export const RunnerAccountSchema = z.strictObject({ accountId: id, bindingId: id });
 
-export const RunnerAccountCapabilitySchema = z.strictObject({
+export const RunnerAccountCapabilitySchema = z.object({
   protocol: z.number().int().min(1).max(1_000),
   bindings: z
-    .array(z.strictObject({ bindingId: id, agent: z.enum(RUNNER_CODING_AGENTS) }))
+    .array(z.object({ bindingId: id, agent: z.enum(RUNNER_CODING_AGENTS) }))
     .max(64)
     .refine(
       (bindings) => new Set(bindings.map((binding) => binding.bindingId)).size === bindings.length,
