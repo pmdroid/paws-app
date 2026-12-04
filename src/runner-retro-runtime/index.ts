@@ -125,6 +125,7 @@ export async function openRunnerRetroRuntime(options: {
     const result = recordedResult(row, command);
     if (result) phase(row.id, "reporting", result);
     else phase(row.id, "releasing");
+    await broker.resetUnit?.(row.id);
   }
 
   try {
