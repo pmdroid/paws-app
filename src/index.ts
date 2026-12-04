@@ -2286,6 +2286,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: SLACK_STATUS_EVERY_MS,
         now: Date.now(),
       });
+      const conversations = placeOnRunner
+        ? runnerReady.then((coordinator) =>
+            coordinator
+              ? createConversationTurns({ store, helpers: coordinator.helpers, ...signInChecks })
+              : null,
+          )
+        : Promise.resolve(null);
       const attached = attachOrchestrator({
         store,
         instanceId: instance.id,
@@ -2333,12 +2340,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ? {
               remoteFollowUp: async (itemId: string, body: string) =>
                 (await runnerReady)?.results.deliverFollowUp(itemId, body) ?? false,
-              conversations: async () => {
-                const coordinator = await runnerReady;
-                return coordinator
-                  ? createConversationTurns({ store, helpers: coordinator.helpers })
-                  : null;
-              },
+              conversations: () => conversations,
               ownerHasRunner: (q: Q, itemId: string, agent: string, now: number) =>
                 itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
               itemRunners: (

@@ -3114,6 +3114,7 @@ export function createConversationTurns(options: {
   store: Db;
   helpers: RunnerHelpers;
   now?: () => number;
+  refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
 }) {
   return conversationTurns({ ...options, holder: sessionHolderSteps });
 }

@@ -11995,6 +11995,12 @@ export class Orchestrator {
         await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, item!.id));
     }
     if (!item) throw new Error("Linear user update has no routed task");
+    const alreadyQueued = (current: WorkItemRecord) =>
+      this.options.conversations !== undefined &&
+      current.id === routed?.id &&
+      current.state === "queued" &&
+      !current.cancelRequested;
+    if (alreadyQueued(item)) return;
     // The reply waits as a pending turn until the old agent is known to be gone.
     if (
       (await this.store.run((q) => getConversationSteps(q, item.id))).blocked &&
@@ -12032,6 +12038,7 @@ export class Orchestrator {
       if (
         !current ||
         current.state === "cancelled" ||
+        alreadyQueued(current) ||
         (yield* getLinearSessionGenerationSteps(q, sessionId)) !== generation ||
         (current.cancelRequested && !before?.cancelRequested)
       )
@@ -13403,12 +13410,26 @@ export class Orchestrator {
     });
     this.conversations.set(item.id, runner);
     const sessionKey = item.sessionKey;
-    if (sessionKey && (await this.store.run((q) => getLinearSessionSteps(q, sessionKey)))) {
-      const pending = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionKey));
-      const eventKeys = pending.map((turn) => turn.eventKey);
-      await this.store.transaction((q) => applyLinearTurnsSteps(q, sessionKey, eventKeys, item.id));
-    }
-    return runner;
+    const pending = sessionKey
+      ? await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionKey))
+      : [];
+    if (!sessionKey || !pending.length) return runner;
+    const eventKeys = pending.map((turn) => turn.eventKey);
+    let updates = pending.map((turn) => turn.body).join("\n\n");
+    return async (input: RunAgentOptions) => {
+      if (input.prepareOnly || !updates) return runner(input);
+      const result = await runner({
+        ...input,
+        prompt: `${input.prompt}\n\nNew Linear replies:\n\n${updates}`,
+      });
+      if (result.stopReason === "end_turn" || this.askedRuns.has(input.runId)) {
+        await this.store.transaction((q) =>
+          applyLinearTurnsSteps(q, sessionKey, eventKeys, item.id),
+        );
+        updates = "";
+      }
+      return result;
+    };
   }
 
   private async commitPolicy(item: WorkItemRecord): Promise<GitCommitPolicy | undefined> {
