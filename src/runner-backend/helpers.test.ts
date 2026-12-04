@@ -903,6 +903,46 @@ test("a helper with no runner in a cooldown keeps the unavailable-runner error",
   expect((error as Error).message).toMatch(/No paired runner can run codex/);
 });
 
+test.each(["classify", "select_repository"] as const)(
+  "%s falls back once when the configured helper has no eligible account",
+  async (purpose) => {
+    const f = await fixture(() => ({
+      async candidates(request) {
+        if (request.profile?.agent === "claude") {
+          request.onRejected?.({
+            runnerId: "runner",
+            code: "quota_cooldown",
+            detail: "helper account quota cooldown",
+            until: Date.now() + 30 * 60_000,
+          });
+          return [];
+        }
+        return [{ id: "runner", workspaceId: "unused" }];
+      },
+      startedSteps: () => syncSteps(() => {}),
+      finishedSteps: () => syncSteps(() => ({ retryable: false })),
+    }));
+    await insertQueuedItem(f.db, { id: "item", now: Date.now(), sessionKey: "session" });
+    const { run } = await beginImplementRun(f.db, "item", Date.now());
+    const pending = f.backend.forSession(
+      "session",
+      purpose,
+    )({
+      ...f.input,
+      profile: { agent: "claude", model: "haiku" },
+      fallbackProfile: f.input.profile,
+    });
+    await waitFor(async () => (await sqlRows(f.db, "SELECT 1 FROM runner_helper")).length === 1);
+    expect(await f.current()).toMatchObject({ purpose, profile: f.input.profile });
+    expect(await usagePause(f.db, run.id)).toBeNull();
+    expect(f.journaled).toEqual([
+      expect.stringContaining("no eligible runner for claude/haiku; using codex/default"),
+    ]);
+    await f.reply();
+    expect((await pending).stopReason).toBe("end_turn");
+  },
+);
+
 test("a helper whose named account hits its quota retries with the next account on the same runner", async () => {
   const requests: (readonly string[] | undefined)[] = [];
   let exhausted = "";

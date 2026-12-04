@@ -4318,14 +4318,14 @@ export class Orchestrator {
         );
         return true;
       }
+      const config = loadSettings(this.options.pawsRoot);
       classification = await this.taskPlanner.plan({
         taskKey,
         sessionId: sessionKey,
         profile: this.repositoryAdmissions.has(item.id)
-          ? await this.store.run((q) =>
-              this.admissionProfileSteps(q, item, loadSettings(this.options.pawsRoot)),
-            )
+          ? await this.store.run((q) => this.admissionProfileSteps(q, item, config))
           : undefined,
+        helper: await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
         onLaneWait: this.helperLaneWait(item.id),
         request: async (signal) =>
           this.classificationRequest(
@@ -4392,6 +4392,7 @@ export class Orchestrator {
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
     try {
+      const { implementer, helper } = await this.profileSnapshot(run.id);
       const resolved = await classifyTask({
         itemId: itemPathId(item),
         runId: run.id,
@@ -4402,7 +4403,8 @@ export class Orchestrator {
         ],
         pawsRoot: this.options.pawsRoot,
         home: this.options.home,
-        profile: (await this.profileSnapshot(run.id)).implementer,
+        profile: implementer,
+        helper,
         signal: controller.signal,
         launch: (input) => this.launchAgent(input),
         agentRunner: this.helperRunner(item, "classify"),
@@ -13660,6 +13662,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return saved.candidate;
   }
 
+  private async resolveHelperProfile(itemId: string, profile?: AgentProfile) {
+    const { modelCatalogs } = this.options;
+    if (!profile?.model || !modelCatalogs) return profile;
+    const catalogs = await this.store.run((q) => modelCatalogs(q, itemId));
+    return resolveProfileModel(profile, catalogs ?? [], "helper");
+  }
+
   private async resolveProfileModels(
     itemId: string,
     requested: AgentProfiles,
@@ -13680,7 +13689,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const catalogs = (yield* modelCatalogs(q, itemId)) ?? [];
     const profiles = { ...requested };
     const requestedModels: NonNullable<ProfileSelection["requestedModels"]> = {};
-    for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
+    for (const role of ["implementer", "reviewer", "reviewerFallback", "helper"] as const) {
       const profile = requested[role];
       if (!profile) continue;
       const resolved = resolveProfileModel(profile, catalogs, role, saved);
@@ -14635,6 +14644,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               previous.remoteUrl === candidate.remoteUrl,
           ),
         );
+        const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
         selected = await interpretRepositoryAnswer({
           answer: savedAnswer.answer,
           candidates: offered,
@@ -14642,7 +14652,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           itemId: item.id,
           pawsRoot: this.options.pawsRoot,
           home: this.options.home,
-          profile: resolveAgentProfiles(loadSettings(this.options.pawsRoot)).implementer,
+          profile: profiles.implementer,
+          helper: await this.resolveHelperProfile(item.id, profiles.helper),
           signal: controller.signal,
           launch: this.launchAgent,
           agentRunner: this.helperRunner(item, "select_repository"),

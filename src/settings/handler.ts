@@ -233,8 +233,8 @@ function sameDefaults(previous: AgentProfiles | null, next: AgentProfiles): bool
   if (!previous) return false;
   const key = (defaults: AgentProfiles) =>
     JSON.stringify(
-      [defaults.implementer, defaults.reviewer, defaults.reviewerFallback ?? null].map((profile) =>
-        profile ? [profile.agent, profile.model] : null,
+      [defaults.implementer, defaults.reviewer, defaults.reviewerFallback, defaults.helper].map(
+        (profile) => (profile ? [profile.agent, profile.model] : null),
       ),
     );
   return key(previous) === key(next);

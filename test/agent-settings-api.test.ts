@@ -108,6 +108,35 @@ describe("local agent settings API", () => {
     expect(body.defaults.implementer).toEqual({ agent: "claude", model: null, fast: true });
   });
 
+  test("the helper round trips and uses the same agent and fleet validation", async () => {
+    const { options } = fixture();
+    const helper = { agent: "claude", model: "haiku", effort: "low" };
+    const update = (profile: typeof helper) =>
+      handleAgentSettingsRequest(
+        request(undefined, "PUT", { defaults: { ...settings.defaults, helper: profile } }),
+        options,
+      );
+    expect((await update(helper))?.status).toBe(200);
+    expect(readConfigText(options.home)).toContain("[agents.defaults.helper]");
+    expect((await update({ ...helper, agent: "unknown" }))?.status).toBe(400);
+    options.fleet = async () => ({
+      runners: [
+        { name: "grok", agent: "grok", models: ["grok-4"], catalogAt: null },
+        { name: "codex", agent: "codex", models: null, catalogAt: null },
+        { name: "claude", agent: "claude", models: ["haiku"], catalogAt: null },
+      ],
+      waitingReviews: [],
+    });
+    const refused = await update({ ...helper, model: "missing" });
+    expect(refused?.status).toBe(400);
+    expect(await refused!.json()).toMatchObject({
+      refusals: ["No runner offers claude missing for the helper."],
+    });
+    expect(await (await handleAgentSettingsRequest(request(), options))!.json()).toMatchObject({
+      defaults: { helper },
+    });
+  });
+
   test("a save from a stale revision is refused and the newer file is kept", async () => {
     const { options } = fixture();
     useMemorySettings(options.home, '[findings]\ngrouping_time = "07:00"\n');
