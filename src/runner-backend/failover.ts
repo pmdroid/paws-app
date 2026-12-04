@@ -22,6 +22,12 @@ export class RetryableRunnerError extends Error {
   }
 }
 
+export class RunnerTurnTimedOut extends RetryableRunnerError {
+  constructor(runnerId: string, transcriptPath: string, publishedEffects: boolean) {
+    super(runnerId, "Remote run timed out", transcriptPath, publishedEffects, undefined, true);
+  }
+}
+
 /** Paws continues a minute after the reset, or tries again every 15 minutes without one. */
 export const USAGE_LIMIT_RESUME_SLACK_MS = 60_000;
 
@@ -260,7 +266,9 @@ export async function runWithFailover(
         category !== null && previous?.category === category && previous.where !== where;
       previous = category === null ? undefined : { category, where };
       if (!usageLimit) spend(error, repeated);
-      if (performance.now() >= deadline) throw error;
+      if (error instanceof RunnerTurnTimedOut)
+        deadline = performance.now() + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
+      else if (performance.now() >= deadline) throw error;
       if (usageLimit) {
         limit = {
           runnerId: error.runnerId,

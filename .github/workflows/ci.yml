@@ -330,7 +330,8 @@ jobs:
           set -euo pipefail
           for attempt in 1 2 3; do
             if jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
-              --jq '.jobs[] | select(.name != "ci-result" and .name != "test-timing-snapshot") | {name, conclusion}'); then break; fi
+              --jq '.jobs[] | select(.name != "ci-result" and .name != "test-timing-snapshot") | {name, conclusion}') &&
+              { [ "$attempt" -eq 3 ] || jq -se 'all(.[]; .conclusion != null)' <<< "$jobs" >/dev/null; }; then break; fi
             [ "$attempt" -lt 3 ] || exit 1
             sleep 10
           done

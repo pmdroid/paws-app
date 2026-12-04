@@ -284,11 +284,16 @@ test("Continue after the time limit stopped an agent without an accepted head re
   ).toMatchObject({ payload: { reason: "answer", runId, freshRun: true } });
 });
 
-test("a remote run past its deadline asks the time-limit question, and Continue starts a new run", async () => {
+test("a remote timeout asks at the counted time limit, and Continue starts a new run", async () => {
   const clock = new FakeClock(20_000);
   const { db, close } = await tempStore();
   open.push(close);
-  const item = await insertQueuedItem(db, { id: "eng-9", sessionKey: "ses", now: clock.now() });
+  const item = await insertQueuedItem(db, {
+    id: "eng-9",
+    sessionKey: "ses",
+    now: clock.now(),
+    limits: { implementation: 20 * MINUTE },
+  });
   await beginImplementRun(db, item.id, clock.now());
   await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: item.id }, now: clock.now() });
   await claimNextJob(db, { now: clock.now(), leaseMs: 60 * MINUTE, queues: [JOB_KIND.resume] });
