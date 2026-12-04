@@ -262,6 +262,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     : spawnAgent(adapter.command, adapter.args, agentEnv, {
         ...(grok ? { cwd: options.worktreePath } : {}),
       });
+  if (options.onAgentProcessState) {
+    options.onAgentProcessState("running");
+    child.once("exit", () => options.onAgentProcessState?.("exited"));
+  }
   const stderr = captureStderr(child);
 
   const state = {

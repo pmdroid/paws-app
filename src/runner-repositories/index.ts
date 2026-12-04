@@ -346,12 +346,13 @@ export function createRunnerRepositories(options: {
     command: WorkCommand,
     mirror: string,
     signal?: AbortSignal,
+    token?: string,
   ): Promise<string | null> {
     try {
       await network({
         operation: "fetch",
         remoteUrl: command.repository.remoteUrl,
-        token: await options.credential(command, "read"),
+        token: token ?? (await options.credential(command, "read")),
         cwd: options.root,
         dest: mirror,
         refspec: `+refs/heads/main:${UPSTREAM_MAIN_REF}`,
@@ -613,6 +614,7 @@ export function createRunnerRepositories(options: {
       candidate: { bundle: Buffer; sha: string; branch: string; rebase?: boolean; ref?: string },
       signal?: AbortSignal,
       lease?: string,
+      writeToken?: string,
     ): Promise<string> {
       const command = parse(input);
       if (
@@ -673,7 +675,7 @@ export function createRunnerRepositories(options: {
             },
           );
           if (command.commitPolicy) {
-            const main = await freshMain(command, mirror, signal);
+            const main = await freshMain(command, mirror, signal, writeToken);
             if (main) excluded.push(`^${main}`);
             const commits = (
               await invoke(
@@ -745,7 +747,7 @@ export function createRunnerRepositories(options: {
           try {
             await invoke(["--git-dir", mirror, "update-ref", ref, sha]);
             signal?.throwIfAborted();
-            const token = await options.credential(command, "write");
+            const token = writeToken ?? (await options.credential(command, "write"));
             signal?.throwIfAborted();
             const push = (source: string, expected?: string, force = false) =>
               network({

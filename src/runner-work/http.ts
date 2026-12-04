@@ -37,7 +37,7 @@ const heartbeat = RunnerHostStatusSchema.extend({
   packages: RunnerPackageStatusSchema.optional(),
   /** The work the runner still runs, from runners that report it. */
   live: z
-    .array(z.strictObject({ runId: id, generation }))
+    .array(z.strictObject({ runId: id, generation, renew: z.literal(false).optional() }))
     .max(64)
     .optional(),
   liveAfter: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),

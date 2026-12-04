@@ -116,6 +116,7 @@ export function readRunnerResultFile(
     | "events.jsonl"
     | "result.json"
     | "phase.txt"
+    | "agent-state.txt"
     | "retro-result.json"
     | "runtimes.json"
     | "session.json"
@@ -128,6 +129,7 @@ export function readRunnerResultFile(
     "events.jsonl": 16_777_216,
     "result.json": 1_048_576,
     "phase.txt": 32,
+    "agent-state.txt": 32,
     "retro-result.json": 1_048_576,
     "runtimes.json": 65_536,
     "session.json": 65_536,

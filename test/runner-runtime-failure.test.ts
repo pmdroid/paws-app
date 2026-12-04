@@ -296,7 +296,7 @@ test("persisted phase and unit exit status survive verbose worker output", async
     await f.runtime.tick();
     await until(() => f.results.length > 0);
     expect(f.results[0]!.errorMessage).toContain("worker exited with signal 9 during phase agent");
-    expect(f.results[0]!.failureReason).toBeUndefined();
+    expect(f.results[0]!.failureReason).toBe("worker_stalled");
   } finally {
     await f.cleanup();
   }

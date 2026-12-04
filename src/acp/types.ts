@@ -99,6 +99,7 @@ export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => voi
 export type AgentIdentity = { session: string; model: string; provider: string };
 
 export interface RunAgentOptions {
+  onAgentProcessState?: (state: "running" | "exited") => void;
   repository?: string;
   skillsRoot?: string;
   agentSkills?: { claude: string; codex: string };
@@ -224,7 +225,7 @@ export interface RunAgentResult {
   handedOver?: boolean;
   /** The handover stopped the agent, then failed this step; the session stays on its runner. */
   handoverFailure?: "commit" | "snapshot" | "publication";
-  failureReason?: "out_of_memory";
+  failureReason?: "out_of_memory" | "worker_stalled";
   transcriptPath?: string;
   authRequired: boolean;
   errorMessage?: string;

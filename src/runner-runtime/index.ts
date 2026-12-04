@@ -45,6 +45,7 @@ import {
   publishRunnerAnswer,
   runnerFollowUpRequestId,
   runnerHandoverRequestId,
+  RUNNER_PRESERVE_STALLED_ID,
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
   runnerGitHubReadId,
@@ -63,6 +64,7 @@ import {
   PAWS_ALIVE_LEASE_SKEW_MS,
   RUNNER_AUTHORITY_STOP_MS,
   RUNNER_LEASE_GRACE_MS,
+  RUNNER_HANDOVER_LIMIT_MS,
   GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
   RunnerResultSchema,
@@ -147,6 +149,8 @@ type AuthorizedRequest = <T>(operation: (token: string) => Promise<T>) => Promis
 type PushFailure = NonNullable<RunnerResult["pushFailure"]>;
 type FailureReason = NonNullable<RunnerResult["failureReason"]>;
 class WorkerOutOfMemory extends Error {}
+class WorkerStalled extends Error {}
+const WORKER_STALL_MS = 10 * 60_000;
 type Active = {
   execution: Execution;
   interruption?: {
@@ -179,6 +183,10 @@ type Active = {
   grantedAt?: number;
   task?: Promise<void>;
   delivering?: Promise<void>;
+  deliveryRetry?: { tries: number; at: number };
+  lastEventAt?: number;
+  preserveUntil?: number;
+  agentExit?: { marker: string; at: number };
   stopped?: Promise<void>;
   dispatching?: Promise<void>;
   teardownConfirmed?: boolean;
@@ -620,6 +628,13 @@ export async function openRunnerRuntime(options: {
       return await remote(() => request(renewed));
     }
   }
+  function workerFile(id: string, name: "result.json" | "agent-state.txt" | "events.jsonl") {
+    try {
+      return readRunnerResultFile(options.results, id, name);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(error);
+    }
+  }
   function retire(entry: Active) {
     active.delete(key(entry.execution.command));
     const command = entry.execution.command;
@@ -814,7 +829,8 @@ export async function openRunnerRuntime(options: {
         entry.execution.phase = "publishing";
         return;
       }
-      if (intent.recover && !intent.notify) await recoverInterrupted(entry.execution);
+      if (intent.recover && !intent.notify)
+        await recoverInterrupted(entry.execution, intent.failureReason);
       else if (publication && (!intent.notify || intent.reason === LEASE_PASSED)) {
         journal.refusePublication(entry.execution.id, intent.reason);
         report(
@@ -850,6 +866,17 @@ export async function openRunnerRuntime(options: {
       ? (options.daemon.filesystems?.() ?? []).flatMap((fs) => filesystemAlmostFull(fs) ?? [])
       : [];
     const stopped = full.length ? `${reason} (${full.join(", ")})` : reason;
+    let candidateSha: string | undefined;
+    if (failureReason === "worker_stalled" && command.type === "run") {
+      const raw = workerFile(execution.id, "events.jsonl");
+      if (raw) await journal.ingest(execution.id, raw);
+      const checkpoint = journal
+        .pending(execution.id)
+        .findLast(
+          ({ event }) => event.type === "checkpoint" && event.sha && event.dropped === undefined,
+        )?.event;
+      if (checkpoint?.type === "checkpoint") candidateSha = checkpoint.sha;
+    }
     journal.saveResult(
       execution.id,
       RunnerResultSchema.parse({
@@ -866,6 +893,7 @@ export async function openRunnerRuntime(options: {
             0,
             16_384,
           ),
+        ...(candidateSha ? { candidateSha } : {}),
         ...(pushFailure ? { pushFailure } : {}),
         ...(failureReason ? { failureReason } : {}),
       }),
@@ -898,7 +926,7 @@ export async function openRunnerRuntime(options: {
       throw new Error("Runner result identity mismatch");
     return worker;
   }
-  async function recoverInterrupted(execution: Execution) {
+  async function recoverInterrupted(execution: Execution, failureReason?: FailureReason) {
     returnCredentials(execution);
     let worker: z.infer<typeof workerResult> | undefined;
     try {
@@ -910,10 +938,14 @@ export async function openRunnerRuntime(options: {
         execution.command.itemId,
         "optional file may be absent",
       );
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        report(error);
-        await fail(execution, "the runner restarted and the worker result is invalid");
-        journal.phase(execution.id, "interrupted");
+      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+      if (!missing || failureReason) {
+        await fail(
+          execution,
+          "the runner restarted without a valid worker result",
+          undefined,
+          failureReason,
+        );
         return;
       }
     }
@@ -1000,13 +1032,32 @@ export async function openRunnerRuntime(options: {
       }
     };
     try {
+      const result = pending.result;
       if (pending.failure) await prepareFailure(execution, token, request);
+      if (pending.failure && command.type === "run" && result.candidateSha) {
+        const sha = result.candidateSha;
+        const { branch, token: writeToken } = await request((sent) =>
+          options.daemon.repositoryCredential(command.runId, command.generation, "write", sent),
+        );
+        if (!branch) throw new Error("Runner publication branch is missing");
+        await repositories.publish(
+          command,
+          {
+            bundle: readRunnerResultFile(options.results, execution.id, `checkpoint-${sha}.bundle`),
+            sha,
+            branch,
+          },
+          closing.signal,
+          undefined,
+          writeToken,
+        );
+      }
       posting = true;
       await request((sent) =>
         options.daemon.postResult(
           command.runId,
           command.generation,
-          command.account ? { ...pending.result, account: command.account } : pending.result,
+          command.account ? { ...result, account: command.account } : result,
           sent,
         ),
       );
@@ -1348,11 +1399,23 @@ export async function openRunnerRuntime(options: {
               [
                 ...[...active.values()]
                   .filter((entry) => !entry.teardownConfirmed)
-                  .map(({ execution }) => execution.command),
-                ...journal.pendingResults(),
-              ].map((command) => [
-                key(command),
-                { runId: command.runId, generation: command.generation },
+                  .map(({ execution: { id, phase, command } }) => ({
+                    ...command,
+                    renew:
+                      phase !== "preparing" &&
+                      phase !== "publishing" &&
+                      broker.alive?.(id) === false &&
+                      !workerFile(id, "result.json")
+                        ? (false as const)
+                        : undefined,
+                  })),
+                ...journal.pendingResults().map((command) => ({
+                  ...command,
+                  renew: journal.pendingResult(command.id)?.failure ? (false as const) : undefined,
+                })),
+              ].map(({ runId, generation, renew }) => [
+                key({ runId, generation }),
+                { runId, generation, ...(renew === false ? { renew } : {}) },
               ]),
             ).values(),
           ],
@@ -1374,7 +1437,10 @@ export async function openRunnerRuntime(options: {
             .sync(response.skills)
             .catch(journalRejection("runner-runtime.pulse.sync", report, null));
         const observed = monotonic();
-        if (unreachable) for (const retry of resultRetries.values()) retry.at = 0;
+        if (unreachable) {
+          for (const retry of resultRetries.values()) retry.at = 0;
+          for (const entry of active.values()) if (entry.deliveryRetry) entry.deliveryRetry.at = 0;
+        }
         unreachable = false;
         advertisedBudget = response.offlineBudgetMs;
         advertisedAliveAt = response.aliveAt;
@@ -1809,6 +1875,7 @@ export async function openRunnerRuntime(options: {
       );
       check(entry);
       journal.sent(entry.execution.id, delivery.sequence);
+      entry.lastEventAt = monotonic();
     }
     const answers = await withGrant(entry, (token) =>
       options.daemon.answers(
@@ -1882,6 +1949,7 @@ export async function openRunnerRuntime(options: {
       entry.abort.signal.aborted ||
       !broker.alive ||
       !broker.resume ||
+      entry.preserveUntil !== undefined ||
       broker.alive(id) ||
       (entry.restarts ?? 0) >= 2
     )
@@ -1955,7 +2023,7 @@ export async function openRunnerRuntime(options: {
           throw new WorkerOutOfMemory(
             `the runner ran out of memory${phase ? ` during phase ${phase}` : ""} (${(totalmem() / 1024 ** 3).toFixed(1)} GB on this runner)`,
           );
-        throw new Error(
+        throw new WorkerStalled(
           `worker exited ${exit ? `with ${exit}` : "without a result"}${phase ? ` during phase ${phase}` : ""}`,
         );
       }
@@ -1986,7 +2054,13 @@ export async function openRunnerRuntime(options: {
     await deliver(entry);
     const publication =
       journal.publication(entry.execution.id) ??
-      (await journal.beginPublication(entry.execution.id, workerOutcome(entry.execution)));
+      (await journal.beginPublication(entry.execution.id, {
+        ...workerOutcome(entry.execution),
+        ...(entry.preserveUntil !== undefined && {
+          failureReason: "worker_stalled",
+          stopReason: "error",
+        }),
+      }));
     entry.execution.phase = "publishing";
     const result: RunnerResult = { ...publication.result };
     try {
@@ -2302,6 +2376,55 @@ export async function openRunnerRuntime(options: {
       options.deliveryWaitMs ?? 1_000,
     );
   }
+  async function checkWorkerStall(entry: Active) {
+    if (entry.execution.phase !== "running") return;
+    const id = entry.execution.id;
+    const at = monotonic();
+    if (entry.preserveUntil === undefined) {
+      const marker = workerFile(id, "agent-state.txt")?.toString();
+      if (!marker?.startsWith("exited:")) {
+        entry.agentExit = undefined;
+        return;
+      }
+      if (entry.agentExit?.marker !== marker) entry.agentExit = { marker, at };
+    }
+    if (
+      at <
+        (entry.preserveUntil ??
+          Math.max(entry.agentExit?.at ?? at, entry.lastEventAt ?? 0) + WORKER_STALL_MS) ||
+      workerFile(entry.execution.id, "result.json")
+    )
+      return;
+    if (
+      entry.preserveUntil === undefined &&
+      entry.execution.command.type === "run" &&
+      broker.resume &&
+      broker.alive?.(entry.execution.id) !== false
+    ) {
+      entry.preserveUntil = at + 2 * RUNNER_HANDOVER_LIMIT_MS;
+      const resume = broker.resume.bind(broker);
+      entry.resuming = (async () => {
+        await bounded(stopCall(id));
+        check(entry);
+        if (workerFile(id, "result.json")) return;
+        publishRunnerAnswer(options.spool, id, {
+          requestId: RUNNER_PRESERVE_STALLED_ID,
+          answer: "yes",
+        });
+        await resume(id);
+      })();
+      try {
+        await entry.resuming;
+      } catch (error) {
+        journalCaught(error, "runner-runtime.preserveStalled", entry.execution.command.itemId);
+        throw new WorkerStalled("could not start stalled worker preservation");
+      } finally {
+        entry.resuming = undefined;
+      }
+      return;
+    }
+    throw new WorkerStalled("the agent exited and its worker sent no events for ten minutes");
+  }
   async function advance(entry: Active) {
     try {
       await entry.restoring;
@@ -2310,11 +2433,22 @@ export async function openRunnerRuntime(options: {
         await deliverResult(entry.execution);
         return;
       }
+      await checkWorkerStall(entry);
+      if ((entry.deliveryRetry?.at ?? 0) > monotonic()) return;
       await deliver(entry);
       if (!(await resumeIfCrashed(entry))) await complete(entry);
+      entry.deliveryRetry = undefined;
     } catch (error) {
       journalCaught(error, "runner-runtime.advance.deliver", entry.execution.command.itemId);
-      if (error instanceof RemoteFailure) return report(error);
+      if (error instanceof GitHubFailure) return report(error);
+      if (error instanceof RemoteFailure) {
+        const tries = (entry.deliveryRetry?.tries ?? 0) + 1;
+        entry.deliveryRetry = {
+          tries,
+          at: monotonic() + Math.min(60_000, 1000 * 2 ** Math.min(tries - 1, 6)),
+        };
+        return report(error);
+      }
       if (error instanceof RunnerRequestError) report(error);
       const refused = journal.publication(entry.execution.id) !== undefined && fencedRefusal(error);
       await interrupt(
@@ -2323,7 +2457,11 @@ export async function openRunnerRuntime(options: {
         !refused,
         undefined,
         false,
-        error instanceof WorkerOutOfMemory ? "out_of_memory" : undefined,
+        error instanceof WorkerOutOfMemory
+          ? "out_of_memory"
+          : error instanceof WorkerStalled
+            ? "worker_stalled"
+            : undefined,
       ).catch(
         journalRejection(
           "runner-runtime.advance.interrupt",
@@ -2350,6 +2488,7 @@ export async function openRunnerRuntime(options: {
       false,
       undefined,
       !refused,
+      broker.alive?.(execution.id) === false ? "worker_stalled" : undefined,
     ).catch(journalRejection("runner-runtime.recover.interrupt", report, execution.command.itemId));
   }
   const sweep = async () => {
