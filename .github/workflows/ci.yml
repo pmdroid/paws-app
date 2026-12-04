@@ -13,8 +13,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/paws-ci/') }}
 
 jobs:
+  test-timing-snapshot:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      timings: ${{ steps.collect.outputs.timings }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if bun scripts/test-timings.ts && timings=$(jq -c . scripts/test-timings/main.json); then
+            echo "timings=$timings" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not collect main test timings"
+          fi
+
   test:
     name: test (${{ matrix.shard }}/6)
+    needs: test-timing-snapshot
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -29,7 +53,16 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Warm the PGlite test template
         run: bun scripts/warm-pglite.ts
-      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --timings=test-timings.json --update-timings
+      - &restore-test-timings
+        name: Restore test timing snapshot
+        env:
+          TEST_TIMINGS: ${{ needs.test-timing-snapshot.outputs.timings }}
+        run: |
+          if [ -n "$TEST_TIMINGS" ]; then
+            mkdir -p scripts/test-timings
+            printf '%s\n' "$TEST_TIMINGS" > scripts/test-timings/main.json
+          fi
+      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --balance-shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --timings=test-timings.json --update-timings
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -40,6 +73,8 @@ jobs:
 
   test-postgres:
     name: test (postgres ${{ matrix.shard }}/6)
+    needs: test-timing-snapshot
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -73,7 +108,8 @@ jobs:
           sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' test/postgres-known-failures.txt > "$RUNNER_TEMP/known-failures"
           grep -rlE "$DATABASE_TESTS" test src/db --include='*.test.ts' | grep -vxFf "$RUNNER_TEMP/known-failures" | sed 's|^|./|' > "$RUNNER_TEMP/database-tests"
           wc -l < "$RUNNER_TEMP/database-tests"
-      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --update-timings $(cat "$RUNNER_TEMP/database-tests")
+      - *restore-test-timings
+      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --balance-shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --update-timings $(cat "$RUNNER_TEMP/database-tests")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -271,6 +307,7 @@ jobs:
   ci-result:
     runs-on: ubuntu-latest
     needs:
+      - test-timing-snapshot
       - test
       - test-postgres
       - select-changed-tests
@@ -293,7 +330,7 @@ jobs:
           set -euo pipefail
           for attempt in 1 2 3; do
             if jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
-              --jq '.jobs[] | select(.name != "ci-result") | {name, conclusion}'); then break; fi
+              --jq '.jobs[] | select(.name != "ci-result" and .name != "test-timing-snapshot") | {name, conclusion}'); then break; fi
             [ "$attempt" -lt 3 ] || exit 1
             sleep 10
           done
@@ -311,5 +348,5 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -e '.test.result == "success" and .["test-postgres"].result == "success" and .check.result == "success"' <<< "$NEEDS"
-          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS"
+          jq -e 'del(.["test-timing-snapshot"]) | all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS"
           jq -e 'all(.jobs[]; .conclusion == "success" or .conclusion == "skipped")' ci-result.json
