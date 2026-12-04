@@ -33,7 +33,8 @@ import {
   mainMovedSteps,
   type QueueConflictSweep,
 } from "../merge";
-import { PULL_RUN_MISSING, SquashServerError } from "../github";
+import { PULL_RUN_MISSING, SquashServerError, type GitHubBinding } from "../github";
+import { recordItemCiDelivery } from "./item-ci";
 import { askSteps } from "./operations";
 import { prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
 import { recordReviewDeliverySteps } from "./pull-reviews";
@@ -152,6 +153,7 @@ export async function acceptGitHubDelivery(
   now: number,
   comments?: PullCommentFilter,
   followUp?: (itemId: string, body: string) => boolean | Promise<boolean>,
+  ciBinding?: (repository: string) => GitHubBinding | null,
 ): Promise<boolean> {
   // Avoid provider callbacks for successful duplicates. The transactional insert remains
   // authoritative when another connection accepts this delivery after the read.
@@ -219,6 +221,10 @@ export async function acceptGitHubDelivery(
     await Promise.resolve(
       followUp(accepted.outside.itemId, outsidePushFollowUp(accepted.outside)),
     ).catch((error: unknown) => journalCaught(error, "mergeJobs.outsidePush.followUp", null));
+  if (ciBinding)
+    await recordItemCiDelivery(store, delivery.event, body, ciBinding).catch((error: unknown) =>
+      journalCaught(error, "mergeJobs.itemCi", null),
+    );
   return true;
 }
 

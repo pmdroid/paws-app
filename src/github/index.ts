@@ -122,7 +122,7 @@ export type {
   RebaseResult,
   SerialMergeInput,
 } from "./merge";
-export { PULL_RUN_MISSING, readHeadCheckRuns, readPullCi } from "./readiness";
+export { cleanLogLines, PULL_RUN_MISSING, readHeadCheckRuns, readPullCi } from "./readiness";
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
 export type { CiRerunInput } from "./ci-rerun";
 export { candidateCiResult, CI_TEST_SHARDS } from "./ci-result";
@@ -137,7 +137,12 @@ export type {
   PullCi,
   Readiness,
 } from "./readiness";
-export { createAppTokenProvider, parseGitHubRemote, runGitHubGit } from "./auth";
+export {
+  acquireOperationToken,
+  createAppTokenProvider,
+  parseGitHubRemote,
+  runGitHubGit,
+} from "./auth";
 export type {
   AppTokenProviderOptions,
   GitHubAuthMode,

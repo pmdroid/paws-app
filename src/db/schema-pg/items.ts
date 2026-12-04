@@ -615,3 +615,23 @@ export const itemBlockerCheck = pgTable("item_blocker_check", {
     .references(() => workItem.id, { onDelete: "cascade" }),
   checkedAt: bigint("checked_at", { mode: "number" }).notNull(),
 });
+
+export const itemCiRun = pgTable(
+  "item_ci_run",
+  {
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id, { onDelete: "cascade" }),
+    head: text().notNull(),
+    kind: text().$type<"candidate" | "pull_request">().notNull(),
+    runId: bigint("run_id", { mode: "number" }).notNull(),
+    attempt: integer().notNull(),
+    status: text().notNull(),
+    conclusion: text(),
+    updatedAt: text("updated_at").notNull(),
+    completedAt: text("completed_at"),
+    url: text().notNull(),
+    failedJobs: jsonb("failed_jobs").$type<import("../ci-runs").CiFailedJob[]>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.head, t.kind] })],
+);

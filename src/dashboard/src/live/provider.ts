@@ -93,6 +93,7 @@ import {
   linearRequestsByItemSteps,
   linearWebhookWarningSteps,
   listCiRoundsForItemsSteps,
+  listItemCiRunsSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutProgressSteps,
   listCloseoutRoundsSteps,
@@ -348,7 +349,7 @@ type IssueScope = {
 
 /** One issue's sessions with `blocks` and the Risk card, before `toIssueDetail` names them. */
 type ItemDetail = IssueScope &
-  Pick<IssueDetailResponse, "followUps" | "filedFrom"> & {
+  Pick<IssueDetailResponse, "followUps" | "filedFrom" | "ciRuns"> & {
     id: string;
     blocks: string[];
     risk: StatusItemRisk | null;
@@ -554,6 +555,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     verdicts: detail.verdicts,
     evidence: detail.evidence,
     ciRounds: detail.ciRounds,
+    ciRuns: detail.ciRuns,
     mergeQueue: detail.mergeQueue,
     mergeHistory: detail.mergeHistory ?? [],
     dead: detail.dead ?? [],
@@ -633,6 +635,14 @@ async function readItemDetail(
   }));
   const detail = {
     ...withoutOutputs({ ...scope, items }),
+    ciRuns: (
+      await store.run((q) =>
+        listItemCiRunsSteps(
+          q,
+          records.map((record) => record.id),
+        ),
+      )
+    ).map(({ itemId: _, ...run }) => run),
     ...(await followUpsFor(
       store,
       options,
