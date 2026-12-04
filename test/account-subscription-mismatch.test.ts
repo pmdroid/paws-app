@@ -125,7 +125,7 @@ async function fixture(runners: RunnerId[]) {
   };
 }
 
-test("a runner on a different subscription is refused, alerted and paused on its own until it matches", async () => {
+test("a runner on a different subscription stays placeable and is alerted until it matches", async () => {
   const { db, account, bindings, report, readiness, mismatches } = await fixture([
     "R1",
     "R2",
@@ -134,11 +134,7 @@ test("a runner on a different subscription is refused, alerted and paused on its
   await report("R1", A);
   await report("R2", A + 30 * 60_000);
   await report("R3", B);
-  expect(await readiness("R3")).toEqual({
-    ready: false,
-    reason: "subscription-mismatch",
-    until: null,
-  });
+  expect(await readiness("R3")).toMatchObject({ ready: true });
   for (const runnerId of ["R1", "R2"] as const)
     expect(await readiness(runnerId)).toMatchObject({ ready: true });
   const eligible = await db.run((q) =>
@@ -154,7 +150,7 @@ test("a runner on a different subscription is refused, alerted and paused on its
   expect(eligible.map((runner) => [runner.id, runner.eligible])).toEqual([
     ["R1", true],
     ["R2", true],
-    ["R3", false],
+    ["R3", true],
   ]);
   expect(await mismatches()).toEqual([
     {
@@ -188,23 +184,19 @@ test("with two runners on different subscriptions the binding created later is m
   const { report, readiness, mismatches } = await fixture(["R1", "R2"]);
   await Promise.all([report("R2", B), report("R1", A)]);
   expect(await readiness("R1")).toMatchObject({ ready: true });
-  expect(await readiness("R2")).toEqual({
-    ready: false,
-    reason: "subscription-mismatch",
-    until: null,
-  });
+  expect(await readiness("R2")).toMatchObject({ ready: true });
   expect((await mismatches()).map(({ title }) => title)).toEqual([
     "Claude on hetzner-01 is signed in to a different subscription than agentbox",
   ]);
 
   await report("R2", null, NOW + 1);
   await report("R1", A, NOW + 2);
-  expect(await readiness("R2", NOW + 2)).toMatchObject({ reason: "subscription-mismatch" });
+  expect(await readiness("R2", NOW + 2)).toMatchObject({ ready: true });
   await report("R2", NOW, NOW + 3);
   expect(await mismatches(NOW + 3)).toHaveLength(1);
   await report("R1", NOW, NOW + 4);
   await report("R2", B, NOW + 5);
-  expect(await readiness("R2", NOW + 5)).toMatchObject({ reason: "subscription-mismatch" });
+  expect(await readiness("R2", NOW + 5)).toMatchObject({ ready: true });
   await report("R1", B, NOW + 6);
   expect(await readiness("R2", NOW + 6)).toMatchObject({ ready: true });
   expect(await mismatches(NOW + 6)).toEqual([]);
@@ -229,7 +221,7 @@ test("expired resets and revoked runners don't vote, and a minority's account co
   await report("R1", A);
   await report("R2", A);
   expect(await readiness("R1")).toMatchObject({ ready: true });
-  expect(await readiness("R3")).toMatchObject({ ready: false, reason: "subscription-mismatch" });
+  expect(await readiness("R3")).toMatchObject({ ready: false, reason: "exhausted" });
   await write(db, (q) =>
     q.orm
       .update(q.t.runner)
@@ -245,7 +237,7 @@ test("revoking a runner can make the previous minority win a tie", async () => {
   await report("R1", B);
   await report("R2", A);
   await report("R3", A);
-  expect(await readiness("R1")).toMatchObject({ reason: "subscription-mismatch" });
+  expect(await readiness("R1")).toMatchObject({ ready: true });
 
   await write(db, (q) =>
     q.orm
@@ -255,7 +247,7 @@ test("revoking a runner can make the previous minority win a tie", async () => {
   );
   await report("R2", A, NOW + 2);
   expect(await readiness("R1", NOW + 2)).toMatchObject({ ready: true });
-  expect(await readiness("R2", NOW + 2)).toMatchObject({ reason: "subscription-mismatch" });
+  expect(await readiness("R2", NOW + 2)).toMatchObject({ ready: true });
   expect((await mismatches(NOW + 2)).map(({ title }) => title)).toEqual([
     "Claude on hetzner-01 is signed in to a different subscription than agentbox",
   ]);
