@@ -9,6 +9,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  max,
   notInArray,
   or,
   sql,
@@ -197,6 +198,24 @@ export function* lastRunnerEventSequenceSteps(q: Q, runId: string, generation: n
       .where(and(eq(runnerEvent.runId, runId), eq(runnerEvent.generation, generation))),
   );
   return row!.sequence;
+}
+
+export function* lastRunnerWorkEventTimeSteps(q: Q, runId: string) {
+  const { runnerEvent, runnerWork } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ at: max(runnerEvent.receivedAt) })
+      .from(runnerWork)
+      .innerJoin(
+        runnerEvent,
+        and(
+          eq(runnerEvent.runId, runnerWork.runId),
+          eq(runnerEvent.generation, runnerWork.generation),
+        ),
+      )
+      .where(eq(runnerWork.runId, runId)),
+  );
+  return row?.at ?? null;
 }
 
 type EventsAfter = { runId: string; generation: number; after: number; types: readonly string[] };
