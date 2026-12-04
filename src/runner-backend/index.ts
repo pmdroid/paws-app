@@ -810,6 +810,7 @@ export function createRemoteAgentRunner(options: {
         input: RunAgentOptions,
         excluded: readonly string[],
         limit: UsageLimit | undefined,
+        chargePlacement: Parameters<FailoverAttempt>[3],
         move: HandoverMove,
         interruption: { retried: boolean; unidentified: string[] },
       ): Promise<RunAgentResult> => {
@@ -1006,6 +1007,7 @@ export function createRemoteAgentRunner(options: {
           await input.onEvent?.(event, origin);
         };
         try {
+          chargePlacement(selected.account?.accountId ?? selected.id);
           const taskScope = responseTask
             ? await work.scopeTask(
                 selected.runId,
@@ -3028,8 +3030,8 @@ export function createRemoteAgentRunner(options: {
         try {
           const move: HandoverMove = {};
           const interruption = { retried: false, unidentified: [] as string[] };
-          const moving: FailoverAttempt = (next, excluded, limit) =>
-            attempt(next, excluded, limit, move, interruption);
+          const moving: FailoverAttempt = (next, excluded, limit, placed) =>
+            attempt(next, excluded, limit, placed, move, interruption);
           const callId = failoverCallId(input);
           const ledger: FailoverLedger | undefined = runId
             ? {
@@ -3207,7 +3209,7 @@ async function handoverWaitNotice(store: Db, move: HandoverMove, why: string): P
   return `Waiting to move this session from ${from}: ${why} Paws moves it as soon as a runner fits.\n`;
 }
 
-export { UsageLimitExhaustedError, UsageLimitPause } from "./failover";
+export { UsageLimitPause } from "./failover";
 export { createFindingGroupHelper } from "./finding-groups";
 
 async function hiddenCheckpoint(

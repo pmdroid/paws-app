@@ -7,8 +7,9 @@ const MAX_FALLBACK_ATTEMPTS = 256;
 
 export type FallbackHistory = {
   excluded: string[];
-  failures: number;
-  usageLimits: number;
+  recoveries: number;
+  pendingUsage?: string;
+  stops?: { where: string; reason: string; category: string | null }[];
 };
 
 type FallbackAttempt = {
@@ -18,6 +19,7 @@ type FallbackAttempt = {
   outcome: FallbackOutcome;
   runnerId: string;
   excludedKey: string;
+  failure?: { where: string; reason: string; category: string | null };
   now: number;
 };
 
@@ -84,6 +86,7 @@ export function* recordFallbackAttemptSteps(q: Q, input: FallbackAttempt): Steps
         excludedKey: input.excludedKey,
         accountId: account?.accountId ?? null,
         bindingId: account?.bindingId ?? null,
+        failure: input.failure ?? null,
         recordedAt: input.now,
       })
       .onConflictDoNothing()
@@ -101,13 +104,19 @@ export function* fallbackHistorySteps(
   const { runFallbackAttempt } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ outcome: runFallbackAttempt.outcome, excludedKey: runFallbackAttempt.excludedKey })
+      .select({
+        outcome: runFallbackAttempt.outcome,
+        policyKey: runFallbackAttempt.policyKey,
+        runnerId: runFallbackAttempt.runnerId,
+        failure: runFallbackAttempt.failure,
+        excludedKey: runFallbackAttempt.excludedKey,
+        place: sql<string>`COALESCE(${runFallbackAttempt.accountId}, ${runFallbackAttempt.runnerId})`,
+      })
       .from(runFallbackAttempt)
       .where(
         and(
           eq(runFallbackAttempt.runId, runId),
           eq(runFallbackAttempt.callId, callId),
-          eq(runFallbackAttempt.policyKey, policyKey),
           isNull(runFallbackAttempt.closedAt),
         ),
       )
@@ -115,18 +124,33 @@ export function* fallbackHistorySteps(
   );
   const excluded: string[] = [];
   for (const row of rows)
-    if (row.excludedKey && !excluded.includes(row.excludedKey)) excluded.push(row.excludedKey);
+    if (row.policyKey === policyKey && row.excludedKey && !excluded.includes(row.excludedKey))
+      excluded.push(row.excludedKey);
+  const last = rows.at(-1);
   return {
     excluded,
-    failures: rows.filter((row) => row.outcome === "failed").length,
-    usageLimits: rows.filter((row) => row.outcome === "usage_limit").length,
+    ...(last?.outcome === "usage_limit" ? { pendingUsage: last.place } : {}),
+    ...(rows.length
+      ? {
+          stops: rows.map((row) => ({
+            where: row.failure?.where ?? row.runnerId,
+            reason: row.failure?.reason ?? row.outcome,
+            category: row.failure?.category ?? null,
+          })),
+        }
+      : {}),
+    recoveries: rows.filter(
+      (row, index) =>
+        row.outcome !== "usage_limit" ||
+        (index + 1 < rows.length && rows[index + 1]!.place !== row.place),
+    ).length,
   };
 }
 
 export function* closeFallbackAttemptsSteps(
   q: Q,
   runId: string,
-  callId: string,
+  callId: string | null,
   now: number,
 ): Steps<void> {
   const { runFallbackAttempt } = q.t;
@@ -137,7 +161,7 @@ export function* closeFallbackAttemptsSteps(
       .where(
         and(
           eq(runFallbackAttempt.runId, runId),
-          eq(runFallbackAttempt.callId, callId),
+          callId === null ? undefined : eq(runFallbackAttempt.callId, callId),
           isNull(runFallbackAttempt.closedAt),
         ),
       ),

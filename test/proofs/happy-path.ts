@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { widgetAgent } from "./fixtures/widget-agent";
 import { getItemCandidate, listWorkItemsByStates } from "../../src/db";
 import { ACME, type Proof } from "./harness";
 
@@ -16,19 +16,7 @@ export default {
   ],
   summary:
     "A delegated issue is implemented, passes Closeout, gets a pull request, merges into main and is marked done in Linear.",
-  agent: (input) =>
-    input.purpose === "implement"
-      ? [
-          { type: "fs_write", path: join(input.worktree, "widgets.txt"), content: "12\n" },
-          { type: "terminal", command: "git", args: ["add", "widgets.txt"], cwd: input.worktree },
-          {
-            type: "terminal",
-            command: "git",
-            args: ["commit", "-q", "-m", "Count widgets per shelf"],
-            cwd: input.worktree,
-          },
-        ]
-      : [],
+  agent: widgetAgent,
   async run(proof) {
     await proof.delegate();
     const merged = await proof.waitFor(

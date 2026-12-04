@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FallbackHistory, FallbackOutcome } from "../db";
-import { USAGE_LIMIT_RETRY_MS } from "../core";
+import { RecoveryBudgetExhausted, USAGE_LIMIT_RETRY_MS, type RecoveryStop } from "../core";
+import { redactAgentText } from "../runner-protocol";
 import { journal, journalCaught } from "../journal";
 import {
   DEFAULT_RUN_TIMEOUT_MS,
@@ -46,26 +47,13 @@ export class UsageLimitPause extends Error {
   }
 }
 
-export const MAX_USAGE_LIMIT_EVENTS = 3;
-
-export class UsageLimitExhaustedError extends Error {
-  override readonly name = "UsageLimitExhaustedError";
-  constructor(
-    readonly runnerId: string | null,
-    cause: UsageLimitPause | RetryableRunnerError,
-  ) {
-    super(`Runner usage-limit retry budget exhausted after ${MAX_USAGE_LIMIT_EVENTS} events`, {
-      cause,
-    });
-  }
-}
-
 export type UsageLimit = { runnerId: string; resetsAt: number | null; resumeAt: number };
 
 export type FailoverAttempt = (
   input: RunAgentOptions,
   excluded: readonly string[],
-  limit?: UsageLimit,
+  limit: UsageLimit | undefined,
+  placed: (place: string) => void,
 ) => Promise<RunAgentResult>;
 
 /** Waits out a usage limit. It returns at the resume time or throws when the run stops. */
@@ -81,11 +69,16 @@ export type FailoverLedger = {
     outcome: FallbackOutcome;
     runnerId: string;
     excludedKey: string;
+    failure?: { where: string; reason: string; category: string | null };
   }): Promise<void>;
   finish(): Promise<void>;
 };
 
-export const MAX_FAILOVER_FAILURES = 3;
+export const MAX_RECOVERIES = 2;
+
+export function failureCategory(error: Error): string {
+  return `${error.name}: ${redactAgentText(error.message).replace(/[\w-]*\d[\w-]*/g, "#")}`;
+}
 
 export function failoverCallId(input: RunAgentOptions): string {
   const purpose = input.prepareOnly ? "prepare" : "work";
@@ -116,7 +109,15 @@ export async function runWithFailover(
   let basePrompt = prompt;
   let deadline = performance.now() + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
   let limit: UsageLimit | undefined;
-  let usageLimitEvents = 0;
+  let recoveries = 0;
+  let pendingUsage: string | undefined;
+  let place: string | undefined;
+  let previous: { category: string; where: string } | undefined;
+  const stops: RecoveryStop[] = [];
+  const spend = (cause: Error, repeated = false) => {
+    if (repeated || ++recoveries > MAX_RECOVERIES)
+      throw new RecoveryBudgetExhausted(stops.length, [...stops], repeated, cause);
+  };
   let profile = input.profile;
   let fallback = input.fallbackProfile;
   const profileKey = (profiles: {
@@ -133,19 +134,33 @@ export async function runWithFailover(
   const profilesChanged = async () =>
     input.resolveProfiles !== undefined &&
     profileKey(await input.resolveProfiles()) !== configuredProfilesKey;
-  let index = 0;
-  if (ledger) {
+  const resume = async () => {
+    if (!ledger) return;
     const history = await ledger.load(configuredProfilesKey);
     excluded.push(...history.excluded);
-    index = history.failures;
-    usageLimitEvents = history.usageLimits;
-    if (usageLimitEvents >= MAX_USAGE_LIMIT_EVENTS)
-      throw new UsageLimitExhaustedError(
-        null,
-        new UsageLimitPause(profile?.agent ?? "agent", 0, null, null),
+    if (stops.length === 0 && history.stops) {
+      stops.push(...history.stops.map(({ where, reason }) => ({ where, reason })));
+      const last = history.stops.at(-1);
+      if (last?.category) previous = { where: last.where, category: last.category };
+    }
+    recoveries = Math.max(recoveries, history.recoveries);
+    pendingUsage ??= history.pendingUsage;
+    const penultimate = history.stops?.at(-2);
+    const latest = history.stops?.at(-1);
+    const repeated =
+      !!latest?.category &&
+      penultimate?.category === latest.category &&
+      penultimate.where !== latest.where;
+    if (repeated || recoveries > MAX_RECOVERIES)
+      throw new RecoveryBudgetExhausted(
+        stops.length,
+        [...stops],
+        repeated,
+        new Error("The recovery budget was spent before Paws restarted"),
       );
-  }
-  while (index < MAX_FAILOVER_FAILURES) {
+  };
+  await resume();
+  for (;;) {
     input.signal?.throwIfAborted();
     try {
       const remaining = Math.floor(deadline - performance.now());
@@ -160,6 +175,12 @@ export async function runWithFailover(
         },
         excluded,
         limit,
+        (selected) => {
+          if (pendingUsage !== undefined && pendingUsage !== selected)
+            spend(new Error("The previous account reached its usage limit"));
+          pendingUsage = undefined;
+          place = selected;
+        },
       );
       await ledger?.finish();
       return result;
@@ -170,6 +191,8 @@ export async function runWithFailover(
         profile?.agent === error.agent &&
         fallback.agent !== error.agent
       ) {
+        spend(error);
+        pendingUsage = undefined;
         await input.onEvent?.({
           type: "progress",
           text: `${error.agent} reached its usage limit on every runner. Reviewing with ${fallback.agent}${fallback.model ? ` ${fallback.model}` : ""} instead.`,
@@ -186,12 +209,10 @@ export async function runWithFailover(
         continue;
       }
       if (error instanceof UsageLimitPause && usageLimits) {
-        if (error.resumeAt <= usageLimits.now() && ++usageLimitEvents >= MAX_USAGE_LIMIT_EVENTS)
-          throw new UsageLimitExhaustedError(error.runnerId, error);
+        if (error.resumeAt <= usageLimits.now()) spend(error);
         const waitingAt = performance.now();
         await usageLimits.pause(error, profilesChanged);
-        if (usageLimits.now() < error.resumeAt && ++usageLimitEvents >= MAX_USAGE_LIMIT_EVENTS)
-          throw new UsageLimitExhaustedError(error.runnerId, error);
+        if (!pendingUsage && usageLimits.now() < error.resumeAt) spend(error);
         if (input.resolveProfiles) {
           const latest = await input.resolveProfiles();
           const latestKey = profileKey(latest);
@@ -200,14 +221,7 @@ export async function runWithFailover(
             fallback = latest.fallbackProfile;
             configuredProfilesKey = latestKey;
             excluded.length = 0;
-            if (ledger) {
-              const history = await ledger.load(configuredProfilesKey);
-              excluded.push(...history.excluded);
-              index = Math.max(index, history.failures);
-              usageLimitEvents = Math.max(usageLimitEvents, history.usageLimits);
-              if (usageLimitEvents >= MAX_USAGE_LIMIT_EVENTS)
-                throw new UsageLimitExhaustedError(error.runnerId, error);
-            }
+            await resume();
           }
         }
         input.signal?.throwIfAborted();
@@ -231,24 +245,26 @@ export async function runWithFailover(
           : error.restarted
             ? ""
             : (error.bindingId ?? error.runnerId);
+      const category =
+        usageLimit || error.handedOver ? null : failureCategory(error).slice(0, 1000);
+      const where = error.bindingId ? `${error.runnerId} / ${error.bindingId}` : error.runnerId;
+      const reason = redactAgentText(error.message).slice(0, 1000);
       await ledger?.record({
         policyKey: configuredProfilesKey,
         outcome: usageLimit ? "usage_limit" : error.handedOver ? "handed_over" : "failed",
         runnerId: error.runnerId,
         excludedKey,
+        failure: { where, reason, category },
       });
       await settle(error);
       input.signal?.throwIfAborted();
-      if (
-        (!usageLimit && !error.handedOver && index === MAX_FAILOVER_FAILURES - 1) ||
-        performance.now() >= deadline
-      )
-        throw error;
-      if (usageLimit && ++usageLimitEvents >= MAX_USAGE_LIMIT_EVENTS)
-        throw new UsageLimitExhaustedError(error.runnerId, error);
-      if (usageLimit)
-        // The runner stays eligible: its cooldown keeps it out until the reset, and another
-        // runner with an available account can take the work meanwhile.
+      stops.push({ where, reason });
+      const repeated =
+        category !== null && previous?.category === category && previous.where !== where;
+      previous = category === null ? undefined : { category, where };
+      if (!usageLimit) spend(error, repeated);
+      if (performance.now() >= deadline) throw error;
+      if (usageLimit) {
         limit = {
           runnerId: error.runnerId,
           resetsAt: usageLimit.resetsAt,
@@ -257,11 +273,23 @@ export async function runWithFailover(
               ? (usageLimit.recheckAt ?? usageLimits!.now() + USAGE_LIMIT_RETRY_MS)
               : usageLimit.resetsAt + USAGE_LIMIT_RESUME_SLACK_MS,
         };
-      else if (error.handedOver) {
-        // A handover is not a failure: it spends no attempt, and the old runner stays out.
+        pendingUsage = place ?? error.runnerId;
+        if (recoveries >= MAX_RECOVERIES) {
+          const waitingAt = performance.now();
+          const pause = new UsageLimitPause(
+            profile?.agent ?? "agent",
+            limit.resumeAt,
+            limit.resetsAt,
+            limit.runnerId,
+          );
+          await usageLimits!.pause(pause, profilesChanged);
+          input.signal?.throwIfAborted();
+          deadline += performance.now() - waitingAt;
+          limit = undefined;
+        }
+      } else if (error.handedOver) {
         if (!excluded.includes(excludedKey)) excluded.push(excludedKey);
       } else {
-        index++;
         if (excludedKey && !excluded.includes(excludedKey)) excluded.push(excludedKey);
       }
       let approved = "";
@@ -340,5 +368,4 @@ export async function runWithFailover(
         .join("\n\n");
     }
   }
-  throw new Error("Runner failover exhausted");
 }
