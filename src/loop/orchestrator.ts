@@ -10904,14 +10904,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     let labels = fallback;
     const tracker = this.tracker;
     if (tracker?.issueRepositoryHints) {
+      const signal = await this.signalForItem(item.id);
+      signal?.throwIfAborted();
       try {
-        const hints = await linearCaller("repository-hints", async () =>
-          tracker.issueRepositoryHints!(item.linearIssueId, {
-            signal: await this.signalForItem(item.id),
-          }),
+        const hints = await linearCaller("repository-hints", () =>
+          tracker.issueRepositoryHints!(item.linearIssueId, { signal }),
         );
         labels = hints.profileLabels;
       } catch (error) {
+        await this.assertJobCurrent(item.id);
         journalCaught(
           error,
           "orchestrator.readProfileLabels",

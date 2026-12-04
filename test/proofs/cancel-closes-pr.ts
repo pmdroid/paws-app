@@ -1,9 +1,12 @@
 import { join } from "node:path";
+import { ensureCloseoutProgress, listCloseoutProgress, listWorkItems } from "../../src/db";
 import type { Proof } from "./harness";
 
 export default {
   covers: [
     "src/db/commands.ts",
+    "src/db/closeout-progress.ts",
+    "src/db/items.ts",
     "src/github/stopped.ts",
     "src/linear/administration.ts",
     "src/loop/linear-administration.ts",
@@ -28,7 +31,28 @@ export default {
       queued,
       await proof.itemState(),
     );
+    const [item] = await listWorkItems(proof.store);
+    if (!item) throw new Error("The delegated work item is missing");
+    const orphan = await ensureCloseoutProgress(
+      proof.store,
+      item.id,
+      {
+        taskId: "interrupted",
+        base: "base",
+        head: "head",
+        policyDigest: "policy",
+        policyPath: null,
+      },
+      Date.now(),
+      false,
+    );
     await proof.cancelInLinear();
+    const progress = (await listCloseoutProgress(proof.store)).find((row) => row.id === orphan);
+    proof.expect(
+      "cancellation finishes open Closeout progress as superseded",
+      progress?.decision === "superseded" && progress.finishedAt !== null,
+      progress,
+    );
     const closed = await proof.waitFor("the pull request is closed", () =>
       proof.github.closed.has(1),
     );

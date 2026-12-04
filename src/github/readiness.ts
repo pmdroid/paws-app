@@ -315,6 +315,18 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
       const errors = parsed.success
         ? parsed.data.errors?.filter((error) => !appHiddenByAllowList(error))
         : [];
+      if (response.status === 200 && !parsed.success) {
+        const path = parsed.error.issues[0]?.path.map(String).join(".") || "<root>";
+        const body = response.body;
+        const keys =
+          body !== null && typeof body === "object" && !Array.isArray(body)
+            ? Object.keys(body)
+            : [];
+        console.error(
+          `GitHub readiness read failed: status 200, unexpected response shape at ${JSON.stringify(path)}, top-level keys ${JSON.stringify(keys)}`,
+        );
+        return unreadable();
+      }
       if (response.status !== 200 || !parsed.success || errors?.length) {
         console.error(
           `GitHub readiness read failed: status ${response.status}${

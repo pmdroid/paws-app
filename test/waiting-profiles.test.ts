@@ -11,6 +11,7 @@ import {
   listOutbox,
   getRunProfileSteps,
   getWorkItem,
+  syncSteps,
   type Db,
   type WorkItemRecord,
 } from "../src/db";
@@ -661,6 +662,29 @@ test("with no previous labels a failed Linear read uses none and journals once",
   expect(await f.gate.checkProfileLabels(await f.item(), run.id)).toBe(true);
   expect((await f.snapshot(run.id)).profiles.implementer).toEqual(oldProfiles.implementer);
   expect(f.journal.filter((line) => line.includes("readProfileLabels"))).toHaveLength(1);
+});
+
+test("a lost job claim propagates without logging a Linear outage", async () => {
+  const f = await labelled();
+  const item = await f.item();
+  const lost = new Error("Job claim is no longer current");
+  const controller = new AbortController();
+  const { jobContexts } = f.orchestrator as unknown as { jobContexts: Map<string, unknown> };
+  jobContexts.set(item.id, {
+    signal: controller.signal,
+    isCurrent: async () => false,
+    isCurrentSteps: () =>
+      syncSteps(() => {
+        controller.abort(lost);
+        return false;
+      }),
+  });
+  f.tracker.issueRepositoryHints = async (_, options) => {
+    options?.signal?.throwIfAborted();
+    return { mentions: [], issueLabels: [], parentLabels: [], projectLabels: [] };
+  };
+  await expect(f.gate.ensureRun(item)).rejects.toBe(lost);
+  expect(f.journal.filter((line) => line.includes("Linear is unavailable"))).toEqual([]);
 });
 
 test("without labels a new run saves the Settings profiles and asks nothing", async () => {

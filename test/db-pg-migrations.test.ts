@@ -5,7 +5,17 @@ import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { getTableName } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
-import { openPawsStore, PG_MIGRATIONS_FOLDER, pgSchema, UnknownDatabaseError } from "../src/db";
+import {
+  applyWorkItemEvent,
+  ensureCloseoutProgress,
+  finishCloseoutProgress,
+  getCloseoutProgress,
+  insertQueuedItem,
+  openPawsStore,
+  PG_MIGRATIONS_FOLDER,
+  pgSchema,
+  UnknownDatabaseError,
+} from "../src/db";
 import { tempHome } from "./helpers";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -95,6 +105,60 @@ async function spawnPaws(home: string) {
 }
 
 describe("Postgres drizzle-kit migrations", () => {
+  test("migration and cancellation supersede only unfinished Closeout progress", async () => {
+    const pgliteDir = join(tempHome(), "pglite");
+    const identity = {
+      taskId: "task",
+      base: "base",
+      head: "head",
+      policyDigest: "policy",
+      policyPath: null,
+    };
+    const opened = await openPawsStore({ url: null, pgliteDir });
+    const db = opened.store;
+    try {
+      for (const id of ["active", "cancelled"]) {
+        await insertQueuedItem(db, { id, now: 1 });
+        await applyWorkItemEvent(db, id, "dispatched");
+        await applyWorkItemEvent(db, id, "turn_ended");
+      }
+      await applyWorkItemEvent(db, "cancelled", "cancel");
+      await ensureCloseoutProgress(db, "cancelled", identity, 1, false);
+      await ensureCloseoutProgress(db, "active", identity, 1, false);
+      await finishCloseoutProgress(
+        db,
+        "cancelled",
+        { ...identity, head: "earlier" },
+        "accepted",
+        2,
+      );
+    } finally {
+      await opened.close();
+    }
+    const migration = join(PG_MIGRATIONS_FOLDER, "0100_supersede_orphaned_closeout_progress.sql");
+    await withPglite(pgliteDir, async (client) => {
+      await client.exec(await Bun.file(migration).text());
+    });
+    const upgraded = await openPawsStore({ url: null, pgliteDir });
+    try {
+      const progress = (id: string, head = identity.head) =>
+        getCloseoutProgress(upgraded.store, id, head);
+      expect(await progress("cancelled")).toMatchObject({
+        decision: "superseded",
+        finishedAt: expect.any(Number),
+      });
+      expect(await progress("cancelled", "earlier")).toMatchObject({
+        decision: "accepted",
+        finishedAt: 2,
+      });
+      expect(await progress("active")).toMatchObject({ decision: null, finishedAt: null });
+      await applyWorkItemEvent(upgraded.store, "active", "cancel", { now: 3 });
+      expect(await progress("active")).toMatchObject({ decision: "superseded", finishedAt: 3 });
+    } finally {
+      await upgraded.close();
+    }
+  });
+
   test("a fresh database applies every migration and has every table", async () => {
     const pgliteDir = join(tempHome(), "pglite");
     const opened = await openPawsStore({ url: null, pgliteDir });

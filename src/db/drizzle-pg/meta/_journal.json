@@ -701,6 +701,13 @@
       "when": 1796387397839,
       "tag": "0099_item_ci_run",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796411529760,
+      "tag": "0100_supersede_orphaned_closeout_progress",
+      "breakpoints": true
     }
   ]
 }
