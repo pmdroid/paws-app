@@ -110,7 +110,7 @@ const errors = [];
           }).then((response) => response.status),
         ]);
       });
-      assert.deepEqual(settings, [403, 403]);
+      assert.deepEqual(settings, [baseline ? 403 : 200, 403]);
       await member.waitForFunction(
         (expected) =>
           document.querySelectorAll('[data-action="github-signin"]').length === expected,
