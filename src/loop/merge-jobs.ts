@@ -157,7 +157,16 @@ export async function acceptGitHubDelivery(
 ): Promise<boolean> {
   // Avoid provider callbacks for successful duplicates. The transactional insert remains
   // authoritative when another connection accepts this delivery after the read.
-  if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) return false;
+  const recordCi = (body: unknown) =>
+    ciBinding &&
+    recordItemCiDelivery(store, delivery.event, body, ciBinding).catch((error: unknown) =>
+      journalCaught(error, "mergeJobs.itemCi", null),
+    );
+  if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) {
+    if (ciBinding && (delivery.event === "check_run" || delivery.event === "check_suite"))
+      await recordCi(JSON.parse(delivery.payload));
+    return false;
+  }
   const body: unknown = JSON.parse(delivery.payload);
   // Callbacks can resolve credentials and start an identity-cache refresh. Run them
   // before taking the write lock; only synchronous database effects belong below.
@@ -221,10 +230,7 @@ export async function acceptGitHubDelivery(
     await Promise.resolve(
       followUp(accepted.outside.itemId, outsidePushFollowUp(accepted.outside)),
     ).catch((error: unknown) => journalCaught(error, "mergeJobs.outsidePush.followUp", null));
-  if (ciBinding)
-    await recordItemCiDelivery(store, delivery.event, body, ciBinding).catch((error: unknown) =>
-      journalCaught(error, "mergeJobs.itemCi", null),
-    );
+  await recordCi(body);
   return true;
 }
 

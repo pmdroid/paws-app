@@ -631,7 +631,7 @@ export const itemCiRun = pgTable(
     updatedAt: text("updated_at").notNull(),
     completedAt: text("completed_at"),
     url: text().notNull(),
-    failedJobs: jsonb("failed_jobs").$type<import("../ci-runs").CiFailedJob[]>().notNull(),
+    failedJobs: jsonb("failed_jobs").$type<import("../ci-runs").CiFailedJob[]>(),
   },
   (t) => [primaryKey({ columns: [t.itemId, t.head, t.kind] })],
 );

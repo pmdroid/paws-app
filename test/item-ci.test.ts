@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "bun:test";
 import {
   createLiveStatusProvider,
@@ -5,7 +6,7 @@ import {
   parseIssueDetailResponse,
 } from "../src/dashboard";
 import { bindWorkItemRepository, insertQueuedItem } from "../src/db";
-import { createFakeCiRuns, type GitHubBinding } from "../src/github";
+import { createAppTokenProvider, createFakeCiRuns, type GitHubClient } from "../src/github";
 import { acceptGitHubDelivery } from "../src/loop";
 import { tempStore } from "./pglite";
 
@@ -35,30 +36,57 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       updated_at: "2026-12-04T00:17:00Z",
     };
     const fake = createFakeCiRuns([candidate]);
+    let jobReads = 0;
     let logReads = 0;
-    const binding: GitHubBinding = {
-      appId: "",
-      installationId: "",
-      privateKeyPem: "",
-      tokenProvider: { mode: "app", tokenFor: async () => "fake-token" },
-      client: {
-        async request(request) {
-          const response = fake.respond(request);
-          if (response) return response;
-          if (request.accept === "text") {
-            logReads++;
-            return {
-              status: 200,
-              body: "    at (test/a.test.ts:124:8)\n(fail) rejects invalid updates",
-            };
-          }
+    const client: GitHubClient = {
+      async request(request) {
+        if (request.method === "POST") {
+          expect(request.body).toEqual({
+            repositories: [repo],
+            permissions: { actions: "read", metadata: "read" },
+          });
+          return {
+            status: 201,
+            body: {
+              token: "ghs_fake",
+              expires_at: new Date(Date.now() + 600_000).toISOString(),
+              repository_selection: "selected",
+              repositories: [{ name: repo, full_name }],
+              permissions: { actions: "read", metadata: "read" },
+            },
+          };
+        }
+        expect(request.token).toBe("ghs_fake");
+        const response = fake.respond(request);
+        if (response) return response;
+        if (request.accept === "text") {
+          logReads++;
           return {
             status: 200,
-            body: { jobs: [{ id: 99, name: "test (2/6)", conclusion: "failure" }] },
+            body: "    at (test/a.test.ts:124:8)\n(fail) rejects invalid updates",
           };
-        },
+        }
+        if (++jobReads === 1) return { status: 503, body: {} };
+        return {
+          status: 200,
+          body: { jobs: [{ id: 99, name: "test (2/6)", conclusion: "failure" }] },
+        };
       },
     };
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const credentials = {
+      appId: "1",
+      installationId: "2",
+      privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    };
+    const tokenProvider = createAppTokenProvider({
+      ...credentials,
+      client,
+      owner,
+      repo,
+      access: "read",
+    });
+    const binding = { ...credentials, client, tokenProvider };
     const deliver = (deliveryId: string, id: number, event = "check_run") => {
       const suite = { id, head_sha };
       const payload = JSON.stringify({
@@ -88,7 +116,12 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       return parsed.response.ciRuns;
     };
     await deliver("candidate", 17);
+    expect(await read()).toMatchObject([
+      { kind: "candidate", status: "completed", failedJobs: [] },
+    ]);
+    expect(await deliver("candidate", 17)).toBe(false);
     await deliver("duplicate", 17);
+    expect(jobReads).toBe(2);
     const tests = [{ name: "rejects invalid updates", location: "test/a.test.ts:124" }];
     expect(await read()).toMatchObject([
       { kind: "candidate", attempt: 1, failedJobs: [{ name: "test (2/6)", tests }] },

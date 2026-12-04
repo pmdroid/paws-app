@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { parseJunit } from "../closeout-spec";
-import { ciRunItemsSteps, finishCiRunSteps, recordCiRunSteps, type CiRun, type Db } from "../db";
+import {
+  ciRunItemsSteps,
+  ciRunJobsSteps,
+  saveCiRunJobsSteps,
+  recordCiRunSteps,
+  updateCiJobLogSteps,
+  type CiRun,
+  type Db,
+} from "../db";
 import {
   acquireOperationToken,
   ciBranchForIssue,
@@ -70,7 +78,7 @@ export async function recordItemCiDelivery(
   if (openItems.length === 0 || (branch && matches(branch).length === 0)) return;
   const github = binding(repository);
   if (!github) return;
-  const token = await acquireOperationToken({ ...github, owner, repo }, "merge");
+  const token = await acquireOperationToken({ ...github, owner, repo }, "ci_read");
   const signal = AbortSignal.timeout(8_000);
   const get = async (path: string, accept?: "text") => {
     const response = await github.client.request({
@@ -112,39 +120,46 @@ export async function recordItemCiDelivery(
     updatedAt: run.updated_at,
     completedAt: run.status === "completed" ? run.updated_at : null,
     url: `https://github.com/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}`,
-    failedJobs: [],
+    failedJobs: null,
   };
   const itemIds = items.map((item) => item.id);
-  const claimed = await store.run((q) => recordCiRunSteps(q, row, itemIds));
-  if (!row.completedAt || claimed.length === 0) return;
-  const listed = jobs.safeParse(
-    await get(`runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`),
-  );
-  if (!listed.success) return;
-
-  for (const job of listed.data.jobs) {
+  await store.run((q) => recordCiRunSteps(q, row, itemIds));
+  if (!row.completedAt) return;
+  let failedJobs = await store.run((q) => ciRunJobsSteps(q, row, itemIds));
+  if (failedJobs === undefined) return;
+  if (failedJobs === null) {
+    const listed = jobs.safeParse(
+      await get(`runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`),
+    );
+    if (!listed.success) return;
+    failedJobs = listed.data.jobs
+      .filter((job) =>
+        ["failure", "timed_out", "startup_failure", "action_required"].includes(
+          job.conclusion ?? "",
+        ),
+      )
+      .map(({ id: jobId, name }) => ({
+        id: jobId,
+        name,
+        tests: /^test(?:\s|$)/i.test(name) ? null : [],
+      }));
+  }
+  const failed = failedJobs;
+  await store.run((q) => saveCiRunJobsSteps(q, row, itemIds, failed));
+  for (const job of failed) {
     if (
-      !["failure", "timed_out", "startup_failure", "action_required"].includes(job.conclusion ?? "")
+      job.tests !== null ||
+      !(await store.transaction((q) => updateCiJobLogSteps(q, row, itemIds, job.id, [])))
     )
       continue;
-    const log = /^test(?:\s|$)/i.test(job.name)
-      ? await get(`jobs/${job.id}/logs`, "text").catch((error: unknown) => {
-          journalCaught(error, "itemCi.jobLog", null);
-          return null;
-        })
-      : null;
-    row.failedJobs.push({
-      name: job.name,
-      tests: typeof log === "string" ? failingTests(log, token) : [],
+    const log = await get(`jobs/${job.id}/logs`, "text").catch((error: unknown) => {
+      journalCaught(error, "itemCi.jobLog", null);
+      return null;
     });
+    const tests = typeof log === "string" ? failingTests(log, token) : [];
+    if (tests.length)
+      await store.transaction((q) => updateCiJobLogSteps(q, row, itemIds, job.id, tests));
   }
-  await store.run((q) =>
-    finishCiRunSteps(
-      q,
-      row,
-      claimed.map((item) => item.itemId),
-    ),
-  );
 }
 
 function failingTests(log: string, token: string) {

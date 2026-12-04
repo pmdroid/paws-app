@@ -1,5 +1,5 @@
 {
-  "id": "3e47bced-d55f-4157-97b1-d31d333c87d5",
+  "id": "946676fa-09be-403b-9e4d-320e941caf41",
   "prevId": "b1f2e80d-defd-40df-b8e0-093b3491f029",
   "version": "7",
   "dialect": "postgresql",
@@ -7396,7 +7396,7 @@
           "name": "failed_jobs",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         }
       },
       "indexes": {},

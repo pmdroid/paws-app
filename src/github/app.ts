@@ -5,7 +5,7 @@ export type InstallationToken = {
 };
 
 export type MintTokenInput = {
-  access?: "read" | "write" | "agent_read" | "actions_write";
+  access?: "read" | "write" | "agent_read" | "actions_write" | "actions_read";
   installationId: string;
   repository: string;
 };

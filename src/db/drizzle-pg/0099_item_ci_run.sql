@@ -9,7 +9,7 @@ CREATE TABLE "item_ci_run" (
 	"updated_at" text NOT NULL,
 	"completed_at" text,
 	"url" text NOT NULL,
-	"failed_jobs" jsonb NOT NULL,
+	"failed_jobs" jsonb,
 	CONSTRAINT "item_ci_run_item_id_head_kind_pk" PRIMARY KEY("item_id","head","kind")
 );
 --> statement-breakpoint

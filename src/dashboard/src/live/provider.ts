@@ -642,7 +642,10 @@ async function readItemDetail(
           records.map((record) => record.id),
         ),
       )
-    ).map(({ itemId: _, ...run }) => run),
+    ).map(({ itemId: _, failedJobs, ...run }) => ({
+      ...run,
+      failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
+    })),
     ...(await followUpsFor(
       store,
       options,
