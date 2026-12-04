@@ -56,6 +56,7 @@ import {
 
 export type EvaluateInput = {
   rulecheck?: RulecheckEvaluation;
+  signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
   worktree: string;
   mirror?: CloseoutMirror;
@@ -97,6 +98,7 @@ export type Evaluation = {
 
 export type GateInput = {
   rulecheck?: RulecheckEvaluation;
+  signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
   worktree: string;
   mirror?: CloseoutMirror;
@@ -242,6 +244,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   let ran: DecisionDocument;
   try {
     ran = await run({
+      signal: input.signal,
       checkoutExclusions: input.checkoutExclusions,
       repo: decisionRepo(input),
       base: input.base,
@@ -270,7 +273,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
       return null;
     });
-    if (isTransient(error)) throw error;
+    if (input.signal?.aborted || isTransient(error)) throw error;
     journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
     const message = error instanceof Error ? error.message : String(error);
     return failure("blocked", null, message, input.head);

@@ -1,3 +1,4 @@
+import { allowsParallel, runCommandBatches } from "./run/batches";
 import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -110,6 +111,7 @@ export type CloseoutSession = {
    * was recorded at. Reads only `HEAD`, not the changed files.
    */
   lastRecorded(): Promise<string | undefined>;
+  runRemaining(): Promise<void>;
   settled(): Promise<void>;
 };
 
@@ -461,6 +463,26 @@ export function createCloseoutSession(
       })();
       inFlight.add(run);
       return run.finally(() => inFlight.delete(run));
+    },
+    async runRemaining() {
+      options.signal?.throwIfAborted();
+      const report = JSON.parse(await this.report());
+      if (report.blocked !== null || listed?.kind !== "ready") return;
+      const commands = listed.policy.items.filter((item) =>
+        report.required.some(
+          (check: { id: string; kind: string; status: string; result?: unknown }) =>
+            check.id === item.id &&
+            check.kind === "command" &&
+            !check.result &&
+            check.status !== "from_ci" &&
+            check.status !== "carried",
+        ),
+      );
+      await runCommandBatches(commands, allowsParallel, async (command) => {
+        options.signal?.throwIfAborted();
+        await this.run(command.id, undefined, true);
+        options.signal?.throwIfAborted();
+      });
     },
     settled: async () => {
       while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
@@ -1081,7 +1103,7 @@ async function runId(
     if (failure !== undefined) return { ok: false, text: failure };
     const recent = halt.last.get(step.id);
     if (recent !== undefined && recent.at > since) return recent.result;
-    const result = await tracked(step, max, halt);
+    const result = await tracked(step, max, keepGoing ? undefined : halt);
     halt.last.set(step.id, { at: ++halt.finished, result });
     return result;
   };

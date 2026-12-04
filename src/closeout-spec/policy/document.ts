@@ -445,6 +445,7 @@ function decodeItem(value: unknown): PolicyItem {
       throw new Error(
         `item ${value.id}: select.package_roots entry ${outside} is outside dir ${dir}`,
       );
+    if (value.parallel !== undefined) item.parallel = value.parallel === true;
     if (isRecord(value.resources))
       item.resources = {
         cpus: Number(value.resources.cpus),
