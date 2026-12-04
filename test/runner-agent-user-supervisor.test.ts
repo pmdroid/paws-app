@@ -452,7 +452,10 @@ test("resets a finished agent unit and leaves its running worker alone", async (
   expect(fake.calls.some(([verb]) => verb === "reset-failed")).toBe(false);
   await supervisor.stop(id);
   await supervisor.resetUnit!(id);
-  expect(fake.calls.slice(-2)).toEqual([["stop", unit], ["reset-failed", unit]]);
+  expect(fake.calls.slice(-2)).toEqual([
+    ["stop", unit],
+    ["reset-failed", unit],
+  ]);
 });
 
 test("startup resets only failed agent units with no job in the shared spool", async () => {
