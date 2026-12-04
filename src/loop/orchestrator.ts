@@ -5222,6 +5222,7 @@ export class Orchestrator {
         turnPasses(
           await this.agentCloseoutWithOutput(run.id),
           await this.store.run((q) => pullRequestDraftSavedAtSteps(q, item.id)),
+          true,
         ),
         conflict,
         ci,
@@ -5472,15 +5473,19 @@ export class Orchestrator {
     const ciCandidate =
       options.ciCandidate ||
       (ci === null && options.pushCi && (await this.pushCiCandidate(item, worktree, base, head)));
+    const reusableTurn = options.fromTurn?.filter((pass) => pass.rejected === undefined) ?? [];
     const test =
       ci === null && ciCandidate
-        ? await this.candidateTest(item, worktree, head, options.fromTurn ?? [])
+        ? await this.candidateTest(item, worktree, head, reusableTurn)
         : null;
     const fromCiFix = options.ci
-      ? await this.ciFixCarried(item, worktree, head, options.ci, options.fromTurn ?? [])
+      ? await this.ciFixCarried(item, worktree, head, options.ci, reusableTurn)
       : undefined;
     const carried = options.conflict
-      ? await this.conflictCarried(item, worktree, base, head, fromCi, options)
+      ? await this.conflictCarried(item, worktree, base, head, fromCi, {
+          ...options,
+          fromTurn: reusableTurn,
+        })
       : fromCiFix?.carried;
     let decide = options.decide ?? false;
     for (let pass = 0; ; pass++) {

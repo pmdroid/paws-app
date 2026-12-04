@@ -50,7 +50,7 @@ import {
 } from "./run/exec";
 import { withRetryLock } from "./run/lock";
 import type { CloseoutProgress } from "./run/progress";
-import { runCloseoutCommands, type CloseoutCommandPort } from "./run/run";
+import { runCloseoutCommands, type CloseoutCommandPort, type CloseoutRunInput } from "./run/run";
 import { withSince, type SinceRun } from "./since";
 import { planTestSelection } from "./tests";
 import {
@@ -149,6 +149,7 @@ export type RunRequest = {
   /** Command checks whose result comes from green CI at `head`. See {@link ciMappings}. */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
+  onReuseRejected?: CloseoutRunInput["onReuseRejected"];
   carried?: readonly CarriedPass[];
   since?: SinceRun;
   pullRequest?: PullRequestDraft;
@@ -873,7 +874,12 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
   }
   const evidenceDir = input.evidenceDir ?? join(input.repo, ".closeout");
   const evidence = createEvidenceStore({ root: evidenceDir });
+  const rejections = new Map<string, string>();
   const ran = await runCloseoutCommands({
+    onReuseRejected(check, reason, detail) {
+      rejections.set(check, detail);
+      input.onReuseRejected?.(check, reason, detail);
+    },
     changedLineRanges: await reviewLineRanges(
       input,
       loaded.policy,
@@ -912,7 +918,13 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
       input.trust,
     );
   }
-  return finish(input, loaded.policy, candidate, resolved.base, resolved.head, evidenceDir);
+  const { base, head } = resolved;
+  const result = await finish(input, loaded.policy, candidate, base, head, evidenceDir);
+  for (const item of result.items) {
+    const detail = rejections.get(item.id);
+    if (detail && item.state !== "skipped") item.message += ` ${detail}`;
+  }
+  return result;
 }
 
 /**
