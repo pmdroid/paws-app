@@ -47,8 +47,49 @@ test("a reused store drops the rows, extra objects and session changes a test le
       ),
     ).toBe(0);
     expect(
-      await scalar(second.db, "SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal"),
+      await scalar(
+        second.db,
+        "SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal AND tgname = 'left_trigger'",
+      ),
     ).toBe(0);
+    // The migrations' own triggers and functions still fire for the next test.
+    expect(
+      await scalar(
+        second.db,
+        "SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal AND tgname IN ('job_ready_notifies', 'inbox_ready_notifies', 'runner_event_notifies', 'runner_result_notifies', 'runner_setup_hold_ends', 'runner_setup_resume_ends')",
+      ),
+    ).toBe(6);
+    expect(
+      await scalar(
+        second.db,
+        "SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('job_ready_notify', 'inbox_ready_notify', 'runner_run_notify', 'runner_setup_hold_end', 'runner_setup_resume_end')",
+      ),
+    ).toBe(5);
+  } finally {
+    await second.close();
+  }
+});
+
+test("a reused store whose schema table a test dropped comes back from the template", async () => {
+  const first = await tempStore();
+  try {
+    await sqlRows(first.db, "DROP TABLE closeout_step CASCADE");
+    expect(await scalar(first.db, "SELECT to_regclass('public.closeout_step')::text")).toBe(null);
+  } finally {
+    await first.close();
+  }
+  const second = await tempStore();
+  try {
+    expect(await scalar(second.db, "SELECT to_regclass('public.closeout_step')::text")).toBe(
+      "closeout_step",
+    );
+    await sqlRows(
+      second.db,
+      `INSERT INTO work_item (id, delegation_id, linear_issue_id, linear_identifier, title, state, branch_name, position, created_at) VALUES ('after','d','i','after','after','queued','paws/after',0,0)`,
+    );
+    expect(await scalar(second.db, "SELECT count(*)::int FROM work_item WHERE id = 'after'")).toBe(
+      1,
+    );
   } finally {
     await second.close();
   }

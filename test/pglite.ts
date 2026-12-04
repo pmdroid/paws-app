@@ -49,6 +49,32 @@ const SCHEMA_TABLES = Object.values(pgSchema)
   .filter((value) => is(value, PgTable))
   .map((table) => getTableConfig(table as PgTable).name);
 
+const QUOTED = (names: string[]) =>
+  names.map((name) => `'${name.replaceAll("'", "''")}'`).join(", ");
+
+/**
+ * The triggers and functions the migrations own. A test may create its own, which the reset
+ * drops, but these must survive a reset or a reused store loses the NOTIFY and setup hooks.
+ */
+const MIGRATION_OBJECTS = (() => {
+  const triggers = new Set<string>();
+  const functions = new Set<string>();
+  const journal = JSON.parse(JOURNAL.toString()) as { entries: { tag: string }[] };
+  for (const { tag } of journal.entries) {
+    const sqlText = readFileSync(join(PG_MIGRATIONS_FOLDER, `${tag}.sql`), "utf8");
+    for (const match of sqlText.matchAll(
+      /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([A-Za-z_]\w*)/gi,
+    ))
+      functions.add(match[1]!);
+    for (const match of sqlText.matchAll(/CREATE\s+TRIGGER\s+([A-Za-z_]\w*)/gi))
+      triggers.add(match[1]!);
+  }
+  return { triggers: [...triggers], functions: [...functions] };
+})();
+
+const MIGRATION_TRIGGERS = QUOTED(MIGRATION_OBJECTS.triggers);
+const MIGRATION_FUNCTIONS = QUOTED(MIGRATION_OBJECTS.functions);
+
 /**
  * Empty a reused test database without rebuilding it. One transaction-owning block deletes
  * only the tables with rows, restarts their sequences, drops the objects a test created, and
@@ -59,7 +85,7 @@ let resetScript: string | undefined;
 
 function resetDatabaseScript(): string {
   if (resetScript !== undefined) return resetScript;
-  const expected = SCHEMA_TABLES.map((name) => `'${name.replaceAll("'", "''")}'`).join(", ");
+  const expected = QUOTED(SCHEMA_TABLES);
   resetScript = `DO $paws$
 DECLARE r record;
 BEGIN
@@ -68,6 +94,7 @@ BEGIN
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE NOT t.tgisinternal AND n.nspname = 'public'
+      AND t.tgname <> ALL (ARRAY[${MIGRATION_TRIGGERS}]::text[])
   LOOP EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', r.tgname, r.relname); END LOOP;
   FOR r IN SELECT c.relname FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -92,6 +119,7 @@ BEGIN
   FOR r IN SELECT p.oid::regprocedure::text AS name FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'public'
+      AND p.proname <> ALL (ARRAY[${MIGRATION_FUNCTIONS}]::text[])
       AND NOT EXISTS (SELECT 1 FROM pg_depend d
         WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
   LOOP EXECUTE 'DROP ROUTINE IF EXISTS ' || r.name || ' CASCADE'; END LOOP;
@@ -108,15 +136,45 @@ END $paws$`;
 }
 
 type Execute = (text: string) => Promise<unknown>;
+type Scan = (text: string) => Promise<Record<string, unknown>[]>;
 
-async function resetConnection(exec: Execute): Promise<void> {
+/** A migrated store whose schema is still whole can be reset; one a test altered must be rebuilt. */
+async function schemaIntact(scan: Scan): Promise<boolean> {
+  const [row] = await scan(`SELECT
+    (SELECT count(DISTINCT c.relname) FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+        AND c.relname = ANY (ARRAY[${QUOTED(SCHEMA_TABLES)}]::text[])) AS tables,
+    (SELECT count(DISTINCT t.tgname) FROM pg_trigger t
+      JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE NOT t.tgisinternal AND n.nspname = 'public'
+        AND t.tgname = ANY (ARRAY[${MIGRATION_TRIGGERS}]::text[])) AS triggers,
+    (SELECT count(DISTINCT p.proname) FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public'
+        AND p.proname = ANY (ARRAY[${MIGRATION_FUNCTIONS}]::text[])) AS functions`);
+  return (
+    Number(row?.tables) === SCHEMA_TABLES.length &&
+    Number(row?.triggers) === MIGRATION_OBJECTS.triggers.length &&
+    Number(row?.functions) === MIGRATION_OBJECTS.functions.length
+  );
+}
+
+async function resetConnection(exec: Execute, scan: Scan): Promise<boolean> {
   try {
     await exec("ROLLBACK");
   } catch {
     // No transaction is the usual case; a failed transaction is cleared before the reset.
   }
-  await exec(resetDatabaseScript());
-  await exec("RESET ALL");
+  try {
+    if (!(await schemaIntact(scan))) return false;
+    await exec(resetDatabaseScript());
+    await exec("RESET ALL");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 let template: Promise<string> | undefined;
@@ -216,6 +274,10 @@ export async function sqlRun(db: Db, text: string, params: unknown[] = []): Prom
 
 const idlePglite: PgliteDb[] = [];
 
+let closingStores = false;
+/** Only the test runner keeps idle stores; a fixture script must close its client to exit. */
+let inTestRunner = false;
+
 /** A migrated store, reused with a reset between tests instead of rebuilt. */
 export async function tempStore(
   env: Record<string, string | undefined> = process.env,
@@ -227,16 +289,26 @@ export async function tempStore(
     return { db: server.store, close: server.close };
   }
   let pg = idlePglite.pop();
+  if (pg !== undefined) {
+    const intact = await resetConnection(
+      (text) => pg!.$client.exec(text),
+      async (text) =>
+        (await pg!.$client.query<Record<string, unknown>>(text)).rows as Record<string, unknown>[],
+    );
+    if (!intact) {
+      await pg.$client.close().catch(() => {});
+      pg = undefined;
+    }
+  }
   if (pg === undefined) pg = await pgliteDb();
   const store = pg;
-  await resetConnection((text) => store.$client.exec(text));
   let released = false;
   return {
     db: postgresDb(store),
     async close() {
       if (released) return;
       released = true;
-      if (closingStores) await store.$client.close();
+      if (closingStores || !inTestRunner) await store.$client.close();
       else idlePglite.push(store);
     },
   };
@@ -248,6 +320,7 @@ try {
     for (const entry of idlePostgres.splice(0)) await entry.pg.$client.close().catch(() => {});
     for (const pg of idlePglite.splice(0)) await pg.$client.close().catch(() => {});
   });
+  inTestRunner = true;
 } catch {
   // Fixture processes import this module outside the test runner; they have no afterAll hooks.
 }
@@ -348,7 +421,14 @@ function migratedServerTemplate(base: string): Promise<string> {
 
 type PooledPostgres = { name: string; url: string; pg: PostgresDb; store: Db };
 
-let closingStores = false;
+function openPool(base: string, name: string, max?: number): PooledPostgres {
+  const url = new URL(databaseUrl(base, name));
+  if (max !== undefined) url.searchParams.set("max", String(max));
+  url.searchParams.set("application_name", APPLICATION_NAME);
+  const pg = openPostgres(url.toString());
+  return { name, url: url.toString(), pg, store: postgresDb(pg) };
+}
+
 const idlePostgres: PooledPostgres[] = [];
 let nextSlot = 0;
 
@@ -359,21 +439,31 @@ let nextSlot = 0;
 export async function serverPostgres(base: string, max?: number): Promise<TestPostgres> {
   closingStores = false;
   let entry = idlePostgres.pop();
-  if (entry === undefined) {
+  if (entry !== undefined) {
+    const intact = await resetConnection(
+      (text) => entry!.pg.$client.unsafe(text),
+      async (text) => (await entry!.pg.$client.unsafe(text)) as Record<string, unknown>[],
+    );
+    if (!intact) {
+      const name = entry.name;
+      await entry.pg.$client.close().catch(() => {});
+      const source = await migratedServerTemplate(base);
+      await onServer(base, async (admin) => {
+        await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+        await admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${source}"`);
+      });
+      entry = openPool(base, name, max);
+    }
+  } else {
     const source = await migratedServerTemplate(base);
     const name = `paws_test_${SERVER_FINGERPRINT}_${process.pid}_${++nextSlot}`;
     await onServer(base, async (admin) => {
       if (!(await exists(admin, name)))
         await admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${source}"`);
     });
-    const url = new URL(databaseUrl(base, name));
-    if (max !== undefined) url.searchParams.set("max", String(max));
-    url.searchParams.set("application_name", APPLICATION_NAME);
-    const pg = openPostgres(url.toString());
-    entry = { name, url: url.toString(), pg, store: postgresDb(pg) };
+    entry = openPool(base, name, max);
   }
   const pooled = entry;
-  await resetConnection((text) => pooled.pg.$client.unsafe(text));
   let released = false;
   return {
     url: pooled.url,
@@ -381,7 +471,7 @@ export async function serverPostgres(base: string, max?: number): Promise<TestPo
     async close() {
       if (released) return;
       released = true;
-      if (closingStores) await pooled.pg.$client.close();
+      if (closingStores || !inTestRunner) await pooled.pg.$client.close();
       else idlePostgres.push(pooled);
     },
   };
