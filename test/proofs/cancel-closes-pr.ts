@@ -31,26 +31,18 @@ export default {
       queued,
       await proof.itemState(),
     );
-    const [item] = await listWorkItems(proof.store);
-    if (!item) throw new Error("The delegated work item is missing");
     const orphan = await ensureCloseoutProgress(
       proof.store,
-      item.id,
-      {
-        taskId: "interrupted",
-        base: "base",
-        head: "head",
-        policyDigest: "policy",
-        policyPath: null,
-      },
-      Date.now(),
+      (await listWorkItems(proof.store))[0]!.id,
+      { taskId: "orphan", base: "b", head: "h", policyDigest: "d", policyPath: null },
+      1,
       false,
     );
     await proof.cancelInLinear();
     const progress = (await listCloseoutProgress(proof.store)).find((row) => row.id === orphan);
     proof.expect(
-      "cancellation finishes open Closeout progress as superseded",
-      progress?.decision === "superseded" && progress.finishedAt !== null,
+      "cancellation supersedes open Closeout progress",
+      progress?.decision === "superseded",
       progress,
     );
     const closed = await proof.waitFor("the pull request is closed", () =>

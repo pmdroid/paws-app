@@ -668,16 +668,11 @@ test("a lost job claim propagates without logging a Linear outage", async () => 
   const f = await labelled();
   const item = await f.item();
   const lost = new Error("Job claim is no longer current");
-  const controller = new AbortController();
   const { jobContexts } = f.orchestrator as unknown as { jobContexts: Map<string, unknown> };
   jobContexts.set(item.id, {
-    signal: controller.signal,
+    signal: AbortSignal.abort(lost),
     isCurrent: async () => false,
-    isCurrentSteps: () =>
-      syncSteps(() => {
-        controller.abort(lost);
-        return false;
-      }),
+    isCurrentSteps: () => syncSteps(() => false),
   });
   f.tracker.issueRepositoryHints = async (_, options) => {
     options?.signal?.throwIfAborted();
