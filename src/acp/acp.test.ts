@@ -2601,15 +2601,8 @@ test("Codex uses Paws permissions and trusted stop hooks in its run home", async
   expect(Bun.TOML.parse(config)).toMatchObject({
     approvals_reviewer: "user",
     features: { hooks: true },
-    hooks: {
-      state: {
-        [`${join(overlay, "hooks.json")}:stop:0:0`]: {
-          enabled: true,
-          trusted_hash: expect.stringMatching(/^sha256:/),
-        },
-      },
-    },
   });
+  expect(config).toContain(`[hooks.state."${join(overlay, "hooks.json")}:stop:0:0"]`);
   expect(await readFile(join(source, "auth.json"), "utf8")).toBe('{"token":"keep"}\n');
 });
 

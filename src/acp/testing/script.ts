@@ -130,6 +130,7 @@ export interface FakeResult {
   /** What session/load read from `loadFile`. */
   loadedFile?: string;
   codexHome?: string;
+  codexAuthPath?: string;
   initialAgentMode?: string;
   permissions: Array<{ toolCallId?: string; outcome: unknown }>;
   fs: Array<{ op: "read" | "write"; path: string; ok: boolean; error?: string; content?: string }>;
