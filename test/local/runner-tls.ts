@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "n
 import { Agent, request } from "node:https";
 import type { Socket } from "node:net";
 import { join } from "node:path";
+import { setJournalSink } from "../../src/journal";
 import {
   createRunnerKey,
   initializeRunnerAuthority,
@@ -207,9 +208,29 @@ export async function probeRunnerTls(root: string, observe: Observe): Promise<vo
       true,
       { lapsedRefusal, revokedRefusal },
     );
-    const missing = await denied({
-      headers: { "x-client-cert": certificate.pem.replace(/\n/g, "") },
-    });
+    const withoutCertificate = () =>
+      denied({
+        headers: { "x-client-cert": certificate.pem.replace(/\n/g, "") },
+      });
+    const journalLines: string[] = [];
+    const restoreJournal = setJournalSink((line) => journalLines.push(line));
+    const beforeRefusal = now;
+    let missing: unknown;
+    try {
+      missing = await withoutCertificate();
+      assert.match((missing as { error: string }).error, /certificate[ _]required|socket hang up/i);
+      now += 10 * 60_000 - 1;
+      assert.deepEqual(await withoutCertificate(), missing);
+      const refusal = "Runner TLS connection refused from 127.0.0.1: client certificate is missing";
+      assert.deepEqual(journalLines, [refusal]);
+      now++;
+      assert.deepEqual(await withoutCertificate(), missing);
+      assert.deepEqual(journalLines, [refusal, refusal]);
+    } finally {
+      now = beforeRefusal;
+      restoreJournal();
+    }
+    assert.equal((await call({ cert: certificate.pem, key })).status, 200);
     const foreign = await initializeRunnerAuthority(join(root, "foreign"));
     const untrustedCertificate = await foreign.issue(client.csr);
     const untrusted = await denied({ cert: untrustedCertificate.pem, key });
