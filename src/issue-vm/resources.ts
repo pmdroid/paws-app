@@ -1,5 +1,5 @@
 import type { IssueVmSpec, RepositoryVmSettingFields } from "../db";
-import type { RepositoryVm } from "../repository-config";
+import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
 
 export const DEFAULT_ISSUE_VM: IssueVmSpec = { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] };
 
@@ -51,17 +51,20 @@ export function boatIssueVmSize(spec: IssueVmSpec) {
   return { cpu: size[0], memoryGb: size[1] };
 }
 
-export function resolveIssueVm(file: RepositoryVm, setting?: RepositoryVmSettingFields) {
+export function resolveIssueVm(file: RepositoryVm, saved?: RepositoryVmSettingFields) {
+  const { values: setting, source } = resolveRepositoryVmSettings(file, saved);
   const size = {
-    vcpus: setting?.pinnedCpus ?? file.resources?.cpus ?? DEFAULT_ISSUE_VM.vcpus,
-    memoryGb: setting?.pinnedMemoryGb ?? file.resources?.memory_gb ?? DEFAULT_ISSUE_VM.memoryGb,
+    vcpus: setting.pinnedCpus ?? file.resources?.cpus ?? DEFAULT_ISSUE_VM.vcpus,
+    memoryGb: setting.pinnedMemoryGb ?? file.resources?.memory_gb ?? DEFAULT_ISSUE_VM.memoryGb,
     diskGb: file.resources?.disk_gb ?? null,
   };
-  const maxCpus = setting?.maxCpus ?? Infinity;
-  const maxMemory = setting?.maxMemoryGb ?? Infinity;
+  const maxCpus = setting.maxCpus ?? Infinity;
+  const maxMemory = setting.maxMemoryGb ?? Infinity;
+  if (source.maxCpus === "paws.yaml") size.vcpus = Math.min(size.vcpus, maxCpus);
+  if (source.maxMemoryGb === "paws.yaml") size.memoryGb = Math.min(size.memoryGb, maxMemory);
   if (size.vcpus > maxCpus || size.memoryGb > maxMemory)
     return {
-      wait: `VM request ${size.vcpus}/${size.memoryGb} exceeds this repository's cap ${setting?.maxCpus ?? "unlimited"}/${setting?.maxMemoryGb ?? "unlimited"}; raise the cap in Settings › Repositories`,
+      wait: `VM request ${size.vcpus}/${size.memoryGb} exceeds this repository's cap ${setting.maxCpus ?? "unlimited"}/${setting.maxMemoryGb ?? "unlimited"}; raise the cap in Settings › Repositories`,
     };
   return { spec: { ...size, packages: file.packages } satisfies IssueVmSpec };
 }

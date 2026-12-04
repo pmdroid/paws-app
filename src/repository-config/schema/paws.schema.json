@@ -5,6 +5,18 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
+  "$defs": {
+    "cpus": { "type": "number", "exclusiveMinimum": 0, "maximum": 64 },
+    "memoryGb": { "type": "number", "exclusiveMinimum": 0, "maximum": 256 },
+    "vmSize": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpus": { "$ref": "#/$defs/cpus" },
+        "memory_gb": { "$ref": "#/$defs/memoryGb" }
+      }
+    }
+  },
   "properties": {
     "version": { "const": 1 },
     "agents": {
@@ -31,11 +43,13 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "cpus": { "type": "number", "exclusiveMinimum": 0, "maximum": 64 },
-            "memory_gb": { "type": "number", "exclusiveMinimum": 0, "maximum": 256 },
+            "cpus": { "$ref": "#/$defs/cpus" },
+            "memory_gb": { "$ref": "#/$defs/memoryGb" },
             "disk_gb": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 }
           }
         },
+        "max": { "$ref": "#/$defs/vmSize" },
+        "pinned": { "$ref": "#/$defs/vmSize" },
         "packages": {
           "type": "array",
           "maxItems": 100,

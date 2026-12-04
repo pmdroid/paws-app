@@ -37,6 +37,26 @@ test("Rulecheck mode resolves from the file, the dashboard, then the default", (
 });
 
 describe("parseRepositoryConfig", () => {
+  test("reads VM caps and pins including fractional values", () => {
+    expect(
+      parseRepositoryConfig(
+        "version: 1\nvm:\n  max: { cpus: 64, memory_gb: 256 }\n  pinned: { cpus: 0.5 }",
+      ),
+    ).toEqual({ vm: { max: { cpus: 64, memory_gb: 256 }, pinned: { cpus: 0.5 }, packages: [] } });
+  });
+
+  test.each([
+    ["max: { cpus: 65 }", "/vm/max/cpus must be <= 64"],
+    ["pinned: { memory_gb: 0 }", "/vm/pinned/memory_gb must be > 0"],
+    ["max: { cpus: 2 }\n  pinned: { cpus: 4 }", "/vm/pinned/cpus must not exceed /vm/max/cpus"],
+    [
+      "max: { memory_gb: 8 }\n  pinned: { memory_gb: 16 }",
+      "/vm/pinned/memory_gb must not exceed /vm/max/memory_gb",
+    ],
+  ])("rejects VM settings %s", (vm, reason) => {
+    expect(parseRepositoryConfig(`version: 1\nvm:\n  ${vm}`).error).toContain(reason);
+  });
+
   test("a valid file gives its resources and packages", () => {
     expect(parseRepositoryConfig(fixture("valid.yaml"))).toEqual({
       vm: {

@@ -7,10 +7,14 @@ import schema from "./schema/paws.schema.json" with { type: "json" };
 
 export const REPOSITORY_CONFIG_PATH = ".agents/paws.yaml";
 
-export type RepositoryVmResources = { cpus?: number; memory_gb?: number; disk_gb?: number };
+type VmSize = { cpus?: number; memory_gb?: number };
+
+export type RepositoryVmResources = VmSize & { disk_gb?: number };
 
 export type RepositoryVm = {
   resources?: RepositoryVmResources;
+  max?: VmSize;
+  pinned?: VmSize;
   packages: string[];
 };
 
@@ -49,7 +53,11 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
     return invalidRepositoryConfig(`invalid YAML: ${firstLine(error)}`);
   }
   if (!validate(value)) return invalidRepositoryConfig(schemaMessage(validate.errors?.[0]));
-  const { resources, packages = [] } = value.vm ?? {};
+  const { max, pinned, packages = [] } = value.vm ?? {};
+  for (const key of ["cpus", "memory_gb"] as const) {
+    if ((pinned?.[key] ?? 0) > (max?.[key] ?? Infinity))
+      return invalidRepositoryConfig(`/vm/pinned/${key} must not exceed /vm/max/${key}`);
+  }
   const agents = agentsSchema.optional().safeParse(value.agents);
   if (!agents.success) {
     const issue = agents.error.issues[0]!;
@@ -71,7 +79,7 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
   }
   return {
     ...(value.rules === undefined ? {} : { rules: value.rules }),
-    vm: { ...(resources !== undefined ? { resources } : {}), packages },
+    vm: { ...value.vm, packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),
   };
 }

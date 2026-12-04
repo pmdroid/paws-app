@@ -1,5 +1,5 @@
 import { profileSchema, type AgentProfile } from "../config";
-import type { RepositoryConfig, RepositoryRules } from "./parse";
+import type { RepositoryConfig, RepositoryRules, RepositoryVm } from "./parse";
 
 type RuleMode = NonNullable<RepositoryRules["mode"]>;
 type SettingSource = "paws.yaml" | "dashboard" | "default";
@@ -19,6 +19,31 @@ function resolve<T>(
   return {
     value: file ?? saved ?? fallback,
     source: file !== undefined ? "paws.yaml" : saved != null ? "dashboard" : "default",
+  };
+}
+
+export function resolveRepositoryVmSettings(
+  file: RepositoryVm & { error?: string },
+  saved?: Record<"maxCpus" | "maxMemoryGb" | "pinnedCpus" | "pinnedMemoryGb", number | null>,
+) {
+  const vm = file.error === undefined ? file : undefined;
+  const maxCpus = resolve(vm?.max?.cpus, saved?.maxCpus, null);
+  const maxMemoryGb = resolve(vm?.max?.memory_gb, saved?.maxMemoryGb, null);
+  const pinnedCpus = resolve(vm?.pinned?.cpus, saved?.pinnedCpus, null);
+  const pinnedMemoryGb = resolve(vm?.pinned?.memory_gb, saved?.pinnedMemoryGb, null);
+  return {
+    values: {
+      maxCpus: maxCpus.value,
+      maxMemoryGb: maxMemoryGb.value,
+      pinnedCpus: pinnedCpus.value,
+      pinnedMemoryGb: pinnedMemoryGb.value,
+    },
+    source: {
+      maxCpus: maxCpus.source,
+      maxMemoryGb: maxMemoryGb.source,
+      pinnedCpus: pinnedCpus.source,
+      pinnedMemoryGb: pinnedMemoryGb.source,
+    },
   };
 }
 

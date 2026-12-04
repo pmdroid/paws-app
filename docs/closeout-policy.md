@@ -109,6 +109,8 @@ agents:
   max_effort: high
 vm:
   resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
+  max: { cpus: 8, memory_gb: 16 }
+  pinned: { cpus: 4, memory_gb: 8 }
   packages: [libc6-dev, binutils, libstdc++-15-dev]
 rules:
   mode: enforce
@@ -117,9 +119,12 @@ rules:
 - `version` is required and must be the number `1`.
 - `vm` is optional. Omit it to use the default VM settings.
 - `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000.
+- `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Each value takes precedence over its saved repository setting. Workspace limits still apply.
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs and requests them automatically on runners assigned the repository's work in the last 30 days. Work can start before the packages finish installing. A runner can receive up to 200 distinct packages, with its admin list taking priority.
 
 Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and falls back as if the file were missing.
+
+The repository VM settings API reports the source of each cap and pin. To change a field set in the file, edit it on `main`. A PUT that includes that field returns HTTP 409.
 
 Set `rules.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. The value on `main` takes precedence over the saved repository mode and is read-only through the settings API. If the file omits the mode or is invalid, Paws uses the saved mode, or `shadow` if none is saved.
 

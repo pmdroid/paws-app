@@ -10,7 +10,7 @@ import {
   type RepositoryVmSettingFields,
 } from "../db";
 import { journalCaught } from "../journal";
-import type { RepositoryVm } from "../repository-config";
+import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
 import { isWorkspaceAdmin } from "../workspace";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
 
@@ -33,14 +33,8 @@ export type RepositoryVmSettingsOptions = {
 
 type Size = readonly [number, number];
 
-const FIELDS = ["maxCpus", "maxMemoryGb", "pinnedCpus", "pinnedMemoryGb"];
+const FIELDS = ["maxCpus", "maxMemoryGb", "pinnedCpus", "pinnedMemoryGb"] as const;
 const LIMITS: Record<string, number> = { Cpus: 64, MemoryGb: 256 };
-const EMPTY: RepositoryVmSettingFields = {
-  maxCpus: null,
-  maxMemoryGb: null,
-  pinnedCpus: null,
-  pinnedMemoryGb: null,
-};
 
 function canAdminister(options: RepositoryVmSettingsOptions): boolean {
   return options.role === undefined || isWorkspaceAdmin(options.role);
@@ -90,16 +84,18 @@ async function listing(options: RepositoryVmSettingsOptions) {
   const repositories = await Promise.all(
     names.map(async (repository) => {
       const row = rows.get(repository.toLowerCase());
-      const request = await options.readVm(repository).catch((error: unknown) => {
-        journalCaught(error, "repository-vm.readVm", null);
-        return { packages: [], error: "`.agents/paws.yaml` could not be read" };
-      });
+      const file = await options
+        .readVm(repository)
+        .catch((error: unknown): RepositoryVm & { error?: string } => {
+          journalCaught(error, "repository-vm.readVm", null);
+          return { packages: [], error: "`.agents/paws.yaml` could not be read" };
+        });
+      const { values, source } = resolveRepositoryVmSettings(file, row);
+      const { max: _max, pinned: _pinned, ...request } = file;
       return {
         repository,
-        maxCpus: row?.maxCpus ?? EMPTY.maxCpus,
-        maxMemoryGb: row?.maxMemoryGb ?? EMPTY.maxMemoryGb,
-        pinnedCpus: row?.pinnedCpus ?? EMPTY.pinnedCpus,
-        pinnedMemoryGb: row?.pinnedMemoryGb ?? EMPTY.pinnedMemoryGb,
+        ...values,
+        source,
         request,
         ...(admin ? { updatedAt: row?.updatedAt ?? null, updatedBy: row?.updatedBy ?? null } : {}),
       };
@@ -135,10 +131,12 @@ function parsed(
   saved: RepositoryVmSettingFields,
   sizes: Size[] | null,
 ): RepositoryVmSettingFields | string {
-  const unknown = Object.keys(body).find((key) => key !== "repository" && !FIELDS.includes(key));
+  const unknown = Object.keys(body).find(
+    (key) => key !== "repository" && !FIELDS.some((field) => field === key),
+  );
   if (unknown !== undefined) return `Unknown field ${unknown}. Use ${FIELDS.join(", ")}.`;
   const next = Object.fromEntries(
-    FIELDS.map((key) => [key, key in body ? body[key] : saved[key as keyof typeof saved]]),
+    FIELDS.map((key) => [key, key in body ? body[key] : saved[key]]),
   ) as RepositoryVmSettingFields;
   for (const kind of ["max", "pinned"])
     for (const [unit, max] of Object.entries(LIMITS)) {
@@ -186,6 +184,9 @@ async function change(request: Request, options: RepositoryVmSettingsOptions): P
     await options.audit("settings.repository-vm", `Cleared the VM settings of ${repository}`);
     return json(await listing(options));
   }
+  const { source } = resolveRepositoryVmSettings(await options.readVm(repository));
+  const locked = FIELDS.find((key) => Object.hasOwn(body, key) && source[key] === "paws.yaml");
+  if (locked) return json({ error: `${locked} comes from .agents/paws.yaml on main` }, 409);
   const fields = body;
   const sizes =
     "pinnedCpus" in body || "pinnedMemoryGb" in body ? await offeredSizes(options) : null;
