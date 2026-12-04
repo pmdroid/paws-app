@@ -105,6 +105,39 @@ async function spawnPaws(home: string) {
 }
 
 describe("Postgres drizzle-kit migrations", () => {
+  test("the turn-count backfill counts completed turns per item", async () => {
+    const pgliteDir = join(tempHome(), "pglite");
+    const { store, close } = await openPawsStore({ url: null, pgliteDir });
+    try {
+      for (const [id, turns] of [
+        ["two", 2],
+        ["one", 1],
+        ["zero", 0],
+      ] as const) {
+        await insertQueuedItem(store, { id });
+        for (let turn = 0; turn < turns; turn++) {
+          if (turn > 0) await applyWorkItemEvent(store, id, "restart");
+          await applyWorkItemEvent(store, id, "dispatched");
+          await applyWorkItemEvent(store, id, "turn_ended");
+        }
+      }
+      await applyWorkItemEvent(store, "zero", "dispatched");
+    } finally {
+      await close();
+    }
+    const migration = join(PG_MIGRATIONS_FOLDER, "0101_backfill_turn_count.sql");
+    await withPglite(pgliteDir, async (client) => {
+      await client.exec("UPDATE work_item SET turn_count = 0");
+      await client.exec(await Bun.file(migration).text());
+      const counts = await client.query("SELECT id, turn_count::int FROM work_item ORDER BY id");
+      expect(counts.rows).toEqual([
+        { id: "one", turn_count: 1 },
+        { id: "two", turn_count: 2 },
+        { id: "zero", turn_count: 0 },
+      ]);
+    });
+  });
+
   test("migration and cancellation supersede only unfinished Closeout progress", async () => {
     const pgliteDir = join(tempHome(), "pglite");
     const identity = {
