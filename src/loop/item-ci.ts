@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parseJunit } from "../closeout-spec";
+import { parseJunit, type CiProvenance } from "../closeout-spec";
 import {
   ciRunItemsSteps,
   ciRunJobsSteps,
@@ -173,6 +173,52 @@ export async function recordItemCiDelivery(
     if (tests.length)
       await store.transaction((q) => updateCiJobLogSteps(q, row, itemIds, job.id, tests));
   }
+}
+
+export async function ciFailureDetails(
+  github: GitHubBinding,
+  { owner, repo }: { owner: string; repo: string },
+  ci: CiProvenance,
+  abort?: AbortSignal,
+): Promise<string[]> {
+  const run =
+    /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/(\d+(?:\/attempts\/\d+)?)$/.exec(
+      ci.run ?? "",
+    );
+  const repository = `${owner}/${repo}`;
+  if (run?.[1]?.toLowerCase() !== repository.toLowerCase()) return [];
+  const signal = AbortSignal.any([AbortSignal.timeout(8_000), ...(abort ? [abort] : [])]);
+  const token = await acquireOperationToken({ ...github, owner, repo }, "ci_read");
+  const get = (path: string, accept?: "text") =>
+    github.client.request({
+      method: "GET",
+      path: `/repos/${repository}/actions/${path}`,
+      token,
+      accept,
+      signal,
+    });
+  const listed = await get(`runs/${run[2]}/jobs?per_page=100`);
+  const parsed = jobs.safeParse(listed.status === 200 ? listed.body : null);
+  if (!parsed.success) return [];
+  const failed = new Set(
+    ci.checks.filter((check) => check.conclusion !== "success").map((check) => check.name),
+  );
+  const details = await Promise.all(
+    parsed.data.jobs
+      .filter((job) => failed.has(job.name))
+      .map(async (job) => {
+        const log = await get(`jobs/${job.id}/logs`, "text").catch((error: unknown) => {
+          journalCaught(error, "itemCi.jobLog", null);
+          return null;
+        });
+        const tests =
+          log?.status === 200 && typeof log.body === "string" ? failingTests(log.body, token) : [];
+        return tests.map(
+          ({ name, location }) => `- ${job.name}: ${name}${location ? ` (${location})` : ""}`,
+        );
+      }),
+  );
+  return details.flat();
 }
 
 function failingTests(log: string, token: string) {

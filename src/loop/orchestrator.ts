@@ -757,6 +757,7 @@ import {
   testFromCandidateCi,
   type CiRecheck,
 } from "./ci-recheck";
+import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
 import { readRulecheckResult, incompleteReport, listsNoChecks } from "./incomplete-report";
@@ -6132,6 +6133,10 @@ export class Orchestrator {
       approvals: () =>
         this.store.run((q) => visualReviewApprovalsSteps(q, item.id, itemPathId(item))),
       ...(fromCi.length > 0 ? { fromCi } : {}),
+      ciFailureDetails: async (ci) => {
+        const github = repository && this.githubForRepository(repository);
+        return github ? ciFailureDetails(github, repository, ci, deps.signal) : [];
+      },
       ...(fromTurn.length > 0 ? { fromTurn } : {}),
       ...(carried.length > 0 ? { carried } : {}),
       ...(since ? { since } : {}),

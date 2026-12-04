@@ -15,7 +15,7 @@ export const CI_TEST_SHARDS: readonly string[] = [
 export type CandidateCiResult =
   | { state: "pending" }
   | { state: "passed"; run: number }
-  | { state: "failed"; run: number; jobs: string[] }
+  | { state: "failed"; run: number; attempt: number; jobs: string[] }
   | { state: "interrupted"; run: number; attempt: number; reason: string }
   | { state: "unusable"; reason: string };
 
@@ -133,7 +133,12 @@ export async function candidateCiResult(input: CandidateCiInput): Promise<Candid
   const shards = CI_TEST_SHARDS.map((name) => result.jobs.filter((job) => job.name === name));
   const failed = shards.flat().filter((job) => FAILED.has(job.conclusion ?? ""));
   if (failed.length > 0)
-    return { state: "failed", run: run.id, jobs: failed.map((job) => job.name) };
+    return {
+      state: "failed",
+      run: run.id,
+      attempt: run.run_attempt,
+      jobs: failed.map((job) => job.name),
+    };
   const missing = CI_TEST_SHARDS.filter(
     (_, i) => shards[i]!.length !== 1 || shards[i]![0]!.conclusion !== "success",
   );

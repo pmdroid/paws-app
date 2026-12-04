@@ -51,7 +51,8 @@ export async function testFromCandidateCi(input: {
       return { state: "pending" };
     });
     if (result.state === "passed" || result.state === "failed") {
-      const url = input.runUrl(result.run);
+      const run = input.runUrl(result.run);
+      const url = result.state === "failed" ? `${run}/attempts/${result.attempt}` : run;
       const checks =
         result.state === "passed"
           ? CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success", url }))
