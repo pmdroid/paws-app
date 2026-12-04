@@ -21,7 +21,7 @@ const osField = z
   .regex(/^[A-Za-z0-9._~+-]+$/);
 
 /** A process running as the runner user outside the runner's own process tree. */
-export const RunnerStrayProcessSchema = z.strictObject({
+export const RunnerStrayProcessSchema = z.object({
   pid: z
     .number()
     .int()
@@ -44,7 +44,7 @@ export const RUNNER_AGENT_USERS = ["runner", "paws-agent"] as const;
 export type RunnerAgentUser = (typeof RUNNER_AGENT_USERS)[number];
 
 /** Host sample a runner sends with its heartbeat. The runner leaves out each field it cannot read. */
-export const RunnerHostStatusSchema = z.strictObject({
+export const RunnerHostStatusSchema = z.object({
   cpuPercent: z.number().min(0).max(100).optional(),
   /** Online CPUs, so load can be read against the core count. */
   cpuCount: z.number().int().min(1).max(4096).optional(),
@@ -67,7 +67,7 @@ export const RunnerHostStatusSchema = z.strictObject({
 
 export type RunnerHostStatus = z.infer<typeof RunnerHostStatusSchema>;
 
-export const RunnerFilesystemSchema = z.strictObject({
+export const RunnerFilesystemSchema = z.object({
   mount: z
     .string()
     .min(1)
