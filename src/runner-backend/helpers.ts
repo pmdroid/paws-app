@@ -35,6 +35,7 @@ import {
 } from "./failover";
 
 type HelperCommand = Extract<RunnerCommand, { type: "helper" }>;
+class HelperProfileUnavailable extends Error {}
 
 const HELD_JOURNAL_INTERVAL_MS = 5 * 60_000;
 export const HELPER_LANE_BUSY =
@@ -98,6 +99,7 @@ export function createRemoteSessionAgentRunner(options: {
         input: RunAgentOptions,
         excluded: readonly string[],
         laneWait: (waiting: boolean) => Promise<void>,
+        canFallBack = false,
       ): Promise<RunAgentResult> => {
         input.signal?.throwIfAborted();
         if (
@@ -264,6 +266,7 @@ export function createRemoteSessionAgentRunner(options: {
           if (slotBusy && now() >= waitUntil) throw new RunnerSlotsBusyError(HELPER_LANE_BUSY);
           if (slotBusy) await laneWait(true);
           if (!slotBusy) {
+            if (canFallBack) throw new HelperProfileUnavailable();
             const runnerCooldown = await earliestCooldown(cooling, profile.agent);
             const cooldown = [...(runnerCooldown ? [runnerCooldown] : []), ...checks].sort(
               (a, b) => a.until - b.until,
@@ -312,7 +315,7 @@ export function createRemoteSessionAgentRunner(options: {
                   (yield* options.placement.finishedSteps(q, {
                     commandId: command!.id,
                     runnerId: command!.runnerId,
-                    profile,
+                    profile: command!.profile,
                     result,
                     finishedAt: now(),
                   }))
@@ -406,7 +409,7 @@ export function createRemoteSessionAgentRunner(options: {
                   (yield* options.placement.finishedSteps(q, {
                     commandId: command.id,
                     runnerId: command.runnerId,
-                    profile,
+                    profile: command.profile,
                     failure: input.signal?.aborted
                       ? input.signal.reason instanceof Error &&
                         input.signal.reason.name === "TimeoutError"
@@ -438,19 +441,28 @@ export function createRemoteSessionAgentRunner(options: {
             journalCaught(error, "helpers.forSession.laneWait", null),
           );
         };
+        const { fallbackProfile, ...primary } = input;
+        const run = (profile: RunAgentOptions["profile"], canFallBack: boolean) =>
+          runWithFailover(
+            { ...primary, profile, timeoutMs: input.timeoutMs ?? 60_000 },
+            (retried, excluded) => attempt(retried, excluded, laneWait, canFallBack),
+            async () => {},
+            usageLimitWait(
+              { store, now, mono, interval: options.pollIntervalMs ?? 250 },
+              () => sessionRun(sessionId),
+              input,
+            ),
+          );
         try {
-          return await (purpose === "finding_groups"
-            ? attempt(input, [], laneWait)
-            : runWithFailover(
-                { ...input, timeoutMs: input.timeoutMs ?? 60_000 },
-                (retried, excluded) => attempt(retried, excluded, laneWait),
-                async () => {},
-                usageLimitWait(
-                  { store, now, mono, interval: options.pollIntervalMs ?? 250 },
-                  () => sessionRun(sessionId),
-                  input,
-                ),
-              ));
+          if (purpose === "finding_groups") return await attempt(input, [], laneWait);
+          return await run(input.profile, fallbackProfile !== undefined);
+        } catch (error) {
+          if (!(error instanceof HelperProfileUnavailable) || !fallbackProfile) throw error;
+          input.signal?.throwIfAborted();
+          (options.journal ?? writeJournal)(
+            `helper ${purpose} item=${input.itemId}: no eligible runner for ${input.profile?.agent}/${input.profile?.model ?? "default"}; using ${fallbackProfile.agent}/${fallbackProfile.model ?? "default"}`,
+          );
+          return await run(fallbackProfile, false);
         } finally {
           await laneWait(false);
         }

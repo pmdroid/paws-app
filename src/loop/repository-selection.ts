@@ -48,6 +48,7 @@ export async function interpretRepositoryAnswer(options: {
   pawsRoot: string;
   home?: string;
   profile: AgentProfile;
+  helper?: AgentProfile;
   signal: AbortSignal;
   launch: AgentLaunch;
   agentRunner?: typeof runAgent;
@@ -78,7 +79,7 @@ export async function interpretRepositoryAnswer(options: {
       accessibleCandidates: names,
     }),
   ].join("\n\n");
-  const profile = helperProfile(options.profile);
+  const profile = options.helper ?? helperProfile(options.profile);
   const launched = options.agentRunner
     ? {}
     : options.launch({
@@ -94,6 +95,9 @@ export async function interpretRepositoryAnswer(options: {
     ...launched,
     role: "implementer",
     profile,
+    ...(options.agentRunner && options.helper
+      ? { fallbackProfile: helperProfile(options.profile) }
+      : {}),
     itemId: options.itemId,
     runId: "repository-selection",
     worktreePath: workspace,

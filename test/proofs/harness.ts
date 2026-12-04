@@ -553,6 +553,7 @@ export type Proof = {
   member?: { login: string; token: string; refused?: number };
   runnerSignIn?: { runner: string; signedIn: boolean };
   secondIssue?: boolean;
+  secondRepository?: string;
   modelCatalogs?: OrchestratorOptions["modelCatalogs"];
   remoteExecution?: (db: Db) => OrchestratorOptions["remoteExecution"];
   readRepositoryConfig?: OrchestratorOptions["readRepositoryConfig"];
@@ -699,7 +700,12 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       pawsRoot,
       home: process.env.HOME,
       tracker: linear,
-      repositories: [{ owner, repo, remoteUrl: bare }],
+      repositories: [
+        { owner, repo, remoteUrl: bare },
+        ...(proof.secondRepository
+          ? [{ owner, repo: proof.secondRepository, remoteUrl: bare }]
+          : []),
+      ],
       githubForRepository: () => ({
         appId: "",
         installationId: "",

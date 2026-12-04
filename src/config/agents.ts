@@ -13,6 +13,7 @@ export type AgentProfiles = {
   implementer: AgentProfile;
   reviewer: AgentProfile;
   reviewerFallback?: AgentProfile;
+  helper?: AgentProfile;
 };
 export type AgentPreset = { implementer: AgentProfile; reviewer: AgentProfile };
 const failoverContextSchema = z.enum(["note", "recent", "full"]);
@@ -65,6 +66,7 @@ const settingsSchema = z.strictObject({
     implementer: profileSchema,
     reviewer: profileSchema,
     reviewerFallback: profileSchema.optional(),
+    helper: profileSchema.optional(),
   }),
   presets: z
     .record(
@@ -171,6 +173,7 @@ export function resolveAgentProfiles(
     implementer,
     ...(labels === undefined ? {} : { labelProblems }),
     reviewer,
+    ...(settings.defaults.helper ? { helper: settings.defaults.helper } : {}),
     ...(fallback &&
     fallback.agent !== reviewer.agent &&
     (fallback.agent !== implementer.agent || fallback.model !== implementer.model)
@@ -189,6 +192,7 @@ export function parseAgentSettingsSection(
           implementer?: Partial<AgentProfile>;
           reviewer?: Partial<AgentProfile>;
           reviewer_fallback?: Partial<AgentProfile>;
+          helper?: Partial<AgentProfile>;
         };
         failover_context?: AgentSettings["failoverContext"];
         presets?: Record<string, Partial<Record<keyof AgentPreset, object>>>;
@@ -203,6 +207,7 @@ export function parseAgentSettingsSection(
   const defaults = {
     implementer: { model: null, ...(agents?.defaults?.implementer ?? { agent: implementer }) },
     reviewer: { model: null, ...(agents?.defaults?.reviewer ?? { agent: "codex" }) },
+    ...(agents?.defaults?.helper ? { helper: { model: null, ...agents.defaults.helper } } : {}),
     ...(agents?.defaults?.reviewer_fallback
       ? { reviewerFallback: { model: null, ...agents.defaults.reviewer_fallback } }
       : {}),
@@ -244,6 +249,7 @@ export function agentsSection(current: unknown, input: AgentSettings): Record<st
       implementer: profileSection(settings.defaults.implementer),
       reviewer: profileSection(settings.defaults.reviewer),
       ...(fallback ? { reviewer_fallback: profileSection(fallback) } : {}),
+      ...(settings.defaults.helper ? { helper: profileSection(settings.defaults.helper) } : {}),
     },
     ...(settings.presets && Object.keys(settings.presets).length > 0
       ? {

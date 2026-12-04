@@ -101,6 +101,7 @@ export async function classifyTask(options: {
   pawsRoot: string;
   home?: string;
   profile: AgentProfile;
+  helper?: AgentProfile;
   signal: AbortSignal;
   launch: AgentLaunch;
   agentRunner?: typeof runAgent;
@@ -153,7 +154,7 @@ async function classifierAnswer(
   workspace: string,
   prompt: string,
 ): Promise<string> {
-  const profile = helperProfile(options.profile);
+  const profile = options.helper ?? helperProfile(options.profile);
   const launched = options.agentRunner
     ? {}
     : options.launch({
@@ -169,6 +170,9 @@ async function classifierAnswer(
     ...launched,
     role: "implementer",
     profile,
+    ...(options.agentRunner && options.helper
+      ? { fallbackProfile: helperProfile(options.profile) }
+      : {}),
     itemId: options.itemId,
     runId: `${options.runId}-classify`,
     worktreePath: workspace,
