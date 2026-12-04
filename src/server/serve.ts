@@ -1146,6 +1146,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       workspaceId,
       pawsHome: loadRuntime(secrets.statusEnv ?? process.env).env.home,
+      readConfig: secrets.agentSettings.readRepositoryAgentConfig,
       ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {

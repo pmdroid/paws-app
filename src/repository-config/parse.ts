@@ -14,14 +14,22 @@ export type RepositoryVm = {
   packages: string[];
 };
 
+export type RepositoryRules = { mode?: "shadow" | "enforce" };
+
 export type RepositoryConfig = {
   vm: RepositoryVm;
   agents?: Partial<Pick<AgentProfiles, "implementer" | "reviewer">>;
+  rules?: RepositoryRules;
   mainCommit?: string;
   error?: string;
 };
 
-type ConfigDocument = { version: 1; vm?: Partial<RepositoryVm>; agents?: unknown };
+type ConfigDocument = {
+  version: 1;
+  vm?: Partial<RepositoryVm>;
+  agents?: unknown;
+  rules?: RepositoryRules;
+};
 
 const agentsSchema = z.object({
   implementer: repositoryAgentProfileSchema.optional(),
@@ -45,6 +53,7 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
     return invalidRepositoryConfig(`${["", "agents", ...issue.path].join("/")} ${issue.message}`);
   }
   return {
+    ...(value.rules === undefined ? {} : { rules: value.rules }),
     vm: { ...(resources !== undefined ? { resources } : {}), packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),
   };

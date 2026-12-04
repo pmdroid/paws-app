@@ -236,7 +236,12 @@ import {
   type LinearSessionDetail,
   type MergeSettings,
 } from "../config";
-import type { RepositoryConfig, RepositoryConfigReader } from "../repository-config";
+import {
+  readMirrorRepositoryConfig,
+  resolveRepositorySettings,
+  type RepositoryConfig,
+  type RepositoryConfigReader,
+} from "../repository-config";
 import { resolveModelFamily, type AgentModelCatalog } from "../runner-models";
 import {
   awaitsVisualReview,
@@ -6183,15 +6188,17 @@ export class Orchestrator {
         }
         const saved = readSessionCloseout(sessionPath + ".rulecheck");
         const result = saved?.head === head ? readRulecheckResult(saved.report) : undefined;
-        const mode = await this.store.run(function* (q) {
+        const storedMode = await this.store.run(function* (q) {
           const scope = yield* itemOwnerScopeRowSteps(q, item.id);
-          if (!scope?.workspaceId) return "shadow";
+          if (!scope?.workspaceId) return undefined;
           const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
-          return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase()) ?? "shadow";
+          return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
         });
+        const file = await this.readRepositoryFile(item.id, repository);
+        const { ruleMode } = resolveRepositorySettings(file, { ruleMode: storedMode });
         rulecheck = {
           ...(result ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
-          mode,
+          mode: ruleMode.value,
         };
       }
       const evaluated = { ...request, ...(rulecheck ? { rulecheck } : {}) };
@@ -10300,7 +10307,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       return null;
     });
-    const file = repository ? await this.readRepositoryProfileFile(item.id, repository) : undefined;
+    const file = repository ? await this.readRepositoryFile(item.id, repository) : undefined;
     const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
     const labels = await this.readProfileLabels(
       item,
@@ -10722,15 +10729,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!repository) return undefined;
     return admission?.repository && sameRepository(admission.repository, repository)
       ? admission.file
-      : this.readRepositoryProfileFile(item.id, repository);
+      : this.readRepositoryFile(item.id, repository);
   }
 
-  private async readRepositoryProfileFile(
+  private async readRepositoryFile(
     itemId: string,
     repository: RepositoryBinding,
   ): Promise<RepositoryConfig> {
     try {
-      return await this.options.readRepositoryConfig!(
+      return await (this.options.readRepositoryConfig ?? readMirrorRepositoryConfig)(
         mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
       );
     } catch (error) {
