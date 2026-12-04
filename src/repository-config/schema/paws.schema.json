@@ -35,6 +35,11 @@
       "additionalProperties": false,
       "properties": { "mode": { "enum": ["shadow", "enforce"] } }
     },
+    "closeout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "test": { "enum": ["runner", "ci"] } }
+    },
     "vm": {
       "type": "object",
       "additionalProperties": false,

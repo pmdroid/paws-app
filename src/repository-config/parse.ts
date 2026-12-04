@@ -20,10 +20,13 @@ export type RepositoryVm = {
 
 export type RepositoryRules = { mode?: "shadow" | "enforce" };
 
+type RepositoryCloseout = { test?: "runner" | "ci" };
+
 export type RepositoryConfig = {
   vm: RepositoryVm;
   agents?: z.infer<typeof agentsSchema>;
   rules?: RepositoryRules;
+  closeout?: RepositoryCloseout;
   mainCommit?: string;
   error?: string;
 };
@@ -33,6 +36,7 @@ type ConfigDocument = {
   vm?: Partial<RepositoryVm>;
   agents?: unknown;
   rules?: RepositoryRules;
+  closeout?: RepositoryCloseout;
 };
 
 const agentsSchema = z.object({
@@ -79,6 +83,7 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
   }
   return {
     ...(value.rules === undefined ? {} : { rules: value.rules }),
+    ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
     vm: { ...value.vm, packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),
   };

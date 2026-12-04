@@ -1,4 +1,5 @@
 version: 1
+closeout: { test: runner }
 vm:
   packages:
     - libnspr4

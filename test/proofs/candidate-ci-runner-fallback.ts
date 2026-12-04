@@ -7,6 +7,7 @@ export default {
   covers: ["src/loop/orchestrator.ts"],
   summary: "When a deferred CI check falls back to the runner, the runner executes it.",
   files: {
+    ...candidateCi.files,
     "smoke.test.ts": 'import { test } from "bun:test"; test("smoke", () => {});\n',
   },
   closeoutGate(options) {

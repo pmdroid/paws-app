@@ -55,6 +55,7 @@ function githubRepository(root: string) {
   const file = join(work, ".agents/closeout.yaml");
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, POLICY);
+  writeFileSync(join(work, ".agents/paws.yaml"), "version: 1\ncloseout: { test: ci }\n");
   git("add", ".");
   git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qm", "policy");
   const main = git("rev-parse", "HEAD").trim();
