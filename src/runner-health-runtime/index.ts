@@ -566,6 +566,7 @@ export async function openRunnerHealthRuntime(options: {
             ...(result.login ? { login: result.login } : {}),
           });
         }
+        await broker.resetUnit?.(entry.id);
       }
       try {
         if (entry.command.type === "helper") {
