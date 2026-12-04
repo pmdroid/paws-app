@@ -126,7 +126,7 @@ import {
 } from "./events";
 
 export { RunnerEventSchema, type RunnerEvent } from "../runner-protocol";
-type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" }>;
+type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
 type ResponseTask = {
   item: { id: string };
   sessionId: string;
@@ -394,7 +394,10 @@ export function createRunnerWork(options: {
       JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
     );
     if (
-      (command.type !== "run" && command.type !== "review" && command.type !== "task") ||
+      (command.type !== "run" &&
+        command.type !== "checks" &&
+        command.type !== "review" &&
+        command.type !== "task") ||
       command.runId !== work.runId ||
       command.runnerId !== work.runnerId ||
       command.workspaceId !== work.workspaceId ||
@@ -452,7 +455,7 @@ export function createRunnerWork(options: {
       runnerId: command.runnerId,
       runId: "runId" in command ? command.runId : null,
       generation: "generation" in command ? command.generation : null,
-      kind: command.type,
+      kind: command.type === "checks" ? "check" : command.type,
       envelope,
       expiresAt: command.expiresAt,
     });
@@ -465,7 +468,12 @@ export function createRunnerWork(options: {
     beforeDispatch?: (q: Q) => Steps<void>,
   ) {
     const command = RunnerCommandSchema.parse(input);
-    if (command.type !== "run" && command.type !== "review" && command.type !== "task")
+    if (
+      command.type !== "run" &&
+      command.type !== "checks" &&
+      command.type !== "review" &&
+      command.type !== "task"
+    )
       throw new Error("Work command is required.");
     const at = now();
     const accepting = yield* runnerSteps(q, command.runnerId, true);
@@ -530,23 +538,24 @@ export function createRunnerWork(options: {
       leaseUntil,
     });
     yield* deleteRunnerWorkGrantsSteps(q, command.runId);
-    yield* recordRunAgentSetupSteps(q, {
-      runId: command.runId,
-      runnerId: command.runnerId,
-      agent: command.profile.agent,
-      hooks:
-        command.type === "run" &&
-        (command.profile.agent === "claude" || command.profile.agent === "codex")
-          ? [
-              { name: "Paws Closeout", event: "stop" },
-              ...(command.hooks ?? []).map((hook) => ({
-                name: hook.command,
-                event: hook.event,
-              })),
-            ]
-          : [],
-      at,
-    });
+    if (command.type !== "checks")
+      yield* recordRunAgentSetupSteps(q, {
+        runId: command.runId,
+        runnerId: command.runnerId,
+        agent: command.profile.agent,
+        hooks:
+          command.type === "run" &&
+          (command.profile.agent === "claude" || command.profile.agent === "codex")
+            ? [
+                { name: "Paws Closeout", event: "stop" },
+                ...(command.hooks ?? []).map((hook) => ({
+                  name: hook.command,
+                  event: hook.event,
+                })),
+              ]
+            : [],
+        at,
+      });
     if (beforeDispatch) yield* beforeDispatch(q);
     if (item.state === "queued")
       yield* applyWorkItemEventSteps(q, item.id, "dispatched", { now: at });
@@ -554,7 +563,12 @@ export function createRunnerWork(options: {
   }
   function parseEnqueued(input: RunnerCommand) {
     const command = RunnerCommandSchema.parse(input);
-    if (command.type === "run" || command.type === "review" || command.type === "task")
+    if (
+      command.type === "run" ||
+      command.type === "checks" ||
+      command.type === "review" ||
+      command.type === "task"
+    )
       throw new Error("Use work assignment for run commands.");
     if (command.type === "helper") throw new Error("Use session assignment for helper commands.");
     if (command.type === "rebase")
@@ -679,7 +693,12 @@ export function createRunnerWork(options: {
               row.ordinal !== routine
             )
               continue;
-            if (payload.type === "run" || payload.type === "review" || payload.type === "task") {
+            if (
+              payload.type === "run" ||
+              payload.type === "checks" ||
+              payload.type === "review" ||
+              payload.type === "task"
+            ) {
               try {
                 yield* liveSteps(q, runnerId, row.runId!, row.generation!, now());
               } catch (caughtError1) {

@@ -814,7 +814,6 @@ import {
 import { createDbCloseoutProgress, publishingCloseoutProgress } from "./closeout-progress";
 import { itemPathId, taskBranchKey, worktreeBranch, worktreeStartRef } from "./sources";
 import {
-  closeoutChecksPrompt,
   createAcpCodexReviewer,
   createReviewCommandReviewer,
   hiddenPathsPrompt,
@@ -6029,10 +6028,24 @@ export class Orchestrator {
     let rulesFirst = !recovery.bypasses.some((bypass) => bypass.head === head);
     let stoppedOnRule: string | undefined;
     const rulecheckScheduled = mirror && (await hasRulecheckRules(mirror.path, base));
+    const repoSettings = repository
+      ? await (async () => {
+          const storedMode = await this.store.run(function* (q) {
+            const scope = yield* itemOwnerScopeRowSteps(q, item.id);
+            if (!scope?.workspaceId) return undefined;
+            const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
+            return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
+          });
+          const file = await this.readRepositoryFile(item.id, repository);
+          return resolveRepositorySettings(file, { ruleMode: storedMode });
+        })()
+      : undefined;
+    const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
+    const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
     const runnerChecks = new Map<string, Promise<string | undefined>>();
-    const runnerResults = (commit: string, stepId?: string, rulecheckOnly = false) => {
+    const runnerResults = (commit: string, stepId?: string) => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
-      const key = rulecheckOnly ? `rulecheck:${commit}` : later ? `${commit}:${stepId}` : commit;
+      const key = later ? `${commit}:${stepId}` : commit;
       let checks = runnerChecks.get(key);
       if (!checks) {
         checks = this.runRunnerCloseout(item, deps, {
@@ -6041,21 +6054,21 @@ export class Orchestrator {
           head: commit,
           verified: head,
           stepId,
-          sessionPath: rulecheckOnly ? sessionPath + ".rulecheck" : sessionPath,
+          sessionPath,
           policy,
           assertCurrent,
           report: (body) => report(body),
-          rulesFirst: rulesFirst && !rulecheckOnly,
+          rulesFirst,
           rulecheckScheduled,
-          rulecheckOnly,
+          rulecheckMode,
           ...(heldCheck === undefined || reverifyJobId === undefined
             ? {}
             : { probeJobId: reverifyJobId }),
           fromCi:
-            commit === head && !rulecheckOnly
+            commit === head && allowFromCi
               ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
               : [],
-          carried: commit === head && !rulecheckOnly ? carried.map((entry) => entry.id) : [],
+          carried: commit === head ? carried.map((entry) => entry.id) : [],
           ...(commit === head && since ? { since } : {}),
         });
         runnerChecks.set(key, checks);
@@ -6187,7 +6200,7 @@ export class Orchestrator {
     try {
       let rulecheck: GateResult["rulecheck"];
       if (rulecheckScheduled && repository) {
-        const summary = await runnerResults(head, undefined, true);
+        const summary = await runnerResults(head);
         if (summary) {
           const result: GateResult = {
             outcome: "blocked",
@@ -6203,19 +6216,11 @@ export class Orchestrator {
           result.reportPath = await writeVerdictReport(reportDir, result);
           return { decision: "blocked", exhausted: false, summary, result };
         }
-        const saved = readSessionCloseout(sessionPath + ".rulecheck");
+        const saved = readSessionCloseout(sessionPath);
         const result = saved?.head === head ? readRulecheckResult(saved.report) : undefined;
-        const storedMode = await this.store.run(function* (q) {
-          const scope = yield* itemOwnerScopeRowSteps(q, item.id);
-          if (!scope?.workspaceId) return undefined;
-          const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
-          return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
-        });
-        const file = await this.readRepositoryFile(item.id, repository);
-        const { ruleMode } = resolveRepositorySettings(file, { ruleMode: storedMode });
         rulecheck = {
           ...(result ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
-          mode: ruleMode.value,
+          mode: rulecheckMode,
         };
       }
       const evaluated = { ...request, ...(rulecheck ? { rulecheck } : {}) };
@@ -6264,8 +6269,8 @@ export class Orchestrator {
       since?: CiSince;
       rulesFirst: boolean;
       probeJobId?: number;
-      rulecheckOnly?: boolean;
       rulecheckScheduled?: boolean;
+      rulecheckMode: "shadow" | "enforce";
     },
   ): Promise<string | undefined> {
     const { worktree, head, assertCurrent } = input;
@@ -6295,27 +6300,14 @@ export class Orchestrator {
         );
       const lane = this.testLane(item, input, skipped, deps.signal);
       const draft = await this.savedDraft(item.id);
-      const prefix = input.rulecheckOnly
-        ? "checks-rulecheck"
-        : input.rulecheckScheduled
-          ? "checks-policy"
-          : "checks";
-      const checksRunId = `${prefix}-${itemPathId(item)}-${short}-${attempt}${probe}`;
+      const checksRunId = `checks-${itemPathId(item)}-${short}-${attempt}${probe}`;
       try {
         const options: RunAgentOptions = {
           repository: deps.repository,
           role: "implementer",
-          profile: (await deps.profiles?.())?.implementer,
           itemId: itemPathId(item),
           runId: checksRunId,
-          prompt: input.rulecheckOnly
-            ? "Call get_closeout to collect the built-in Rulecheck result, then finish. Do not edit any files."
-            : [
-                closeoutChecksPrompt(head, input.fromCi, input.carried),
-                ...(input.probeJobId === undefined
-                  ? []
-                  : [`Run the checks again for scheduled recheck ${input.probeJobId}.`]),
-              ].join("\n"),
+          prompt: "",
           worktreePath: this.runnerWorkspace(checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,
@@ -6325,7 +6317,7 @@ export class Orchestrator {
             const activity = this.checksActivity.get(item.id);
             if (activity) activity.since = this.now();
           },
-          closeoutChecks: input.rulecheckOnly ? "rulecheck" : "policy",
+          checksCommand: { rulecheckMode: input.rulecheckMode },
           fromCi: input.fromCi,
           carried: input.carried,
           ...(input.rulesFirst ? { closeoutRulesFirst: true } : {}),
@@ -6353,9 +6345,6 @@ export class Orchestrator {
           result = await runner!({
             ...options,
             ...trusted,
-            ...(input.rulecheckOnly
-              ? { closeoutPolicy: async () => ({ ok: true, absent: true }) }
-              : {}),
           });
         } finally {
           this.checksActivity.delete(item.id);
@@ -6366,6 +6355,13 @@ export class Orchestrator {
         const { ref } = await this.itemHead(item);
         const stored = this.storedCandidates();
         const at = stored ? ref : (await git(["-C", worktree, "rev-parse", ref])).trim();
+        const rulecheckResult = result.closeoutReport
+          ? readRulecheckResult(result.closeoutReport)
+          : undefined;
+        const rulecheckStopped =
+          input.rulecheckMode === "enforce" &&
+          rulecheckResult !== undefined &&
+          rulecheckResult.outcome !== "clean";
         if (at !== head) {
           if (!stored)
             await git(
@@ -6387,11 +6383,11 @@ export class Orchestrator {
         else if (result.stopReason !== "end_turn" || result.errorMessage)
           reason = result.errorMessage ?? `the run stopped (${result.stopReason})`;
         else if (!result.closeoutReport) reason = "the runner returned no Closeout report";
-        else if (input.rulecheckOnly && !readRulecheckResult(result.closeoutReport)) {
+        else if (input.rulecheckScheduled && !rulecheckResult) {
           reason = "the runner returned no valid Rulecheck result";
           break;
         } else if (
-          !input.rulecheckOnly &&
+          !rulecheckStopped &&
           !(input.rulesFirst && brokenRuleOf(result.closeoutReport)) &&
           incompleteReport(result.closeoutReport, skipped)
         ) {
@@ -6442,7 +6438,7 @@ export class Orchestrator {
         } else if (isTransient(error)) throw error;
       }
     }
-    if (input.rulecheckOnly) {
+    if (input.rulecheckScheduled) {
       const summary = `Rulecheck: Not evaluated (${reason}).`;
       writeSessionCloseout(
         input.sessionPath,
@@ -14065,7 +14061,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       runtimes: () => this.runtimeList(item, repo, mirror ? "mirror" : "checkout"),
     };
     if (input.role !== "implementer") return runtimes;
-    const working = !input.readOnly && input.closeoutChecks === undefined;
+    const working =
+      !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
     const repositories = working ? await repositoryTools(this.store, item) : undefined;
     const hostTools = joinHostTools(
       working

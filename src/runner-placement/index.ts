@@ -38,7 +38,7 @@ export type EligibleRunnersInput = {
   teamId: string;
   /** The `workspace_user` who owns the work. */
   ownerUserId: string | null;
-  agent: string;
+  agent?: string;
   purpose: PlacementPurpose;
   now?: number;
   /** Include revoked runners in rejection diagnostics. They remain ineligible. */

@@ -105,11 +105,18 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
       const receipt = await store.transaction(function* (q) {
         const { command } = yield* work.authorizeSteps(q, input);
         if (
-          (command.type !== "run" && command.type !== "review" && command.type !== "task") ||
+          (command.type !== "run" &&
+            command.type !== "checks" &&
+            command.type !== "review" &&
+            command.type !== "task") ||
           result.commandId !== command.id ||
-          !runnerAccountEchoed(command, result) ||
+          !(command.type === "checks"
+            ? result.account === undefined
+            : runnerAccountEchoed(command, result)) ||
           result.role !== (command.type === "review" ? "reviewer" : "implementer") ||
           (command.type === "task" &&
+            (result.candidateSha !== undefined || result.reviewText !== undefined)) ||
+          (command.type === "checks" &&
             (result.candidateSha !== undefined || result.reviewText !== undefined)) ||
           (command.type === "run" && result.reviewText !== undefined) ||
           (command.type === "review" && result.candidateSha !== undefined) ||
@@ -137,29 +144,31 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
           payload,
           receivedAt: at,
         });
-        if (result.agentLimits) {
-          yield* recordRunnerAgentUsageSteps(q, {
-            runnerId: input.runnerId,
+        if (command.type !== "checks") {
+          if (result.agentLimits) {
+            yield* recordRunnerAgentUsageSteps(q, {
+              runnerId: input.runnerId,
+              agent: command.profile.agent,
+              limits: result.agentLimits,
+              observedAt: at,
+            });
+          }
+          yield* recordAgentUsageSteps(q, {
+            runId: input.runId,
+            generation: input.generation,
+            commandId: command.id,
+            itemId: command.itemId,
+            workspaceId: command.workspaceId,
+            repository: command.repository
+              ? `${command.repository.owner}/${command.repository.repo}`
+              : null,
             agent: command.profile.agent,
-            limits: result.agentLimits,
+            model: result.identity?.model ?? command.profile.model ?? null,
+            accountId: command.account?.accountId ?? null,
             observedAt: at,
+            ...(result.usage ? { usage: result.usage } : {}),
           });
         }
-        yield* recordAgentUsageSteps(q, {
-          runId: input.runId,
-          generation: input.generation,
-          commandId: command.id,
-          itemId: command.itemId,
-          workspaceId: command.workspaceId,
-          repository: command.repository
-            ? `${command.repository.owner}/${command.repository.repo}`
-            : null,
-          agent: command.profile.agent,
-          model: result.identity?.model ?? command.profile.model ?? null,
-          accountId: command.account?.accountId ?? null,
-          observedAt: at,
-          ...(result.usage ? { usage: result.usage } : {}),
-        });
         return { duplicate: false };
       });
       if (woke) emitJobReady(store);

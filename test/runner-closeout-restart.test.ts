@@ -53,7 +53,7 @@ const REMOTE = "https://github.com/acme/fixture.git";
 const REVIEW_TEXT = "[]";
 const REPORT = "Closeout report for the checks";
 
-type CloseoutCommand = Extract<RunnerCommand, { type: "run" | "review" }>;
+type CloseoutCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
 
 type AgentRead = NonNullable<Parameters<typeof createRemoteAgentRunner>[0]["agentRead"]>;
 
@@ -214,7 +214,8 @@ async function fixture(agentRead?: AgentRead) {
               undefined,
               [{ runId: command.runId, generation: command.generation, commandId: command.id }],
             );
-          if (command.type === "run" || command.type === "review") placed.push(command);
+          if (command.type === "run" || command.type === "checks" || command.type === "review")
+            placed.push(command);
         }
         sim.busy = false;
       }
@@ -625,7 +626,9 @@ test("a kept Closeout command for another head is cancelled and the checks are p
     await f.until(() => f.placed.length === 2);
     expect(await f.commandCount("cancel")).toBe(1);
     const placed = f.placed[1]!;
-    expect(placed.prompt).toBe(`Run the Closeout checks at ${f.head}.`);
+    expect(placed.type === "run" ? placed.prompt : undefined).toBe(
+      `Run the Closeout checks at ${f.head}.`,
+    );
     expect(placed.generation).toBe(stale.generation + 1);
     await f.finish(placed, { candidateSha: f.head, closeoutReport: REPORT });
     expect(await resumed).toMatchObject({ closeoutReport: REPORT });
@@ -695,24 +698,32 @@ test("a review command carries the brief and earlier findings", async () => {
   }
 }, 60_000);
 
-test.each(["full", "policy", "rulecheck"] as const)(
-  "a %s checks run keeps the expected runner wire format",
-  async (mode) => {
+test.each(["shadow", "enforce"] as const)(
+  "a %s checks run sends an accountless checks command on the wire",
+  async (rulecheckMode) => {
     const f = await fixture();
     try {
+      const checks = f.checks(new AbortController().signal);
+      const { profile: _, ...accountless } = checks;
       const running = f.services.backend.forItem(f.item.id)({
-        ...f.checks(new AbortController().signal),
-        closeoutRulesFirst: true,
-        closeoutChecks: mode,
+        ...accountless,
+        checksCommand: { rulecheckMode },
+        fromCi: ["test"],
+        carried: ["lint"],
       });
       await f.until(() => f.placed.length === 1);
       const command = f.placed[0]!;
       expect(command).toMatchObject({
-        type: "run",
+        type: "checks",
         closeoutRulesFirst: true,
-        closeoutChecks: mode,
+        rulecheckMode,
+        fromCi: ["test"],
+        carried: ["lint"],
       });
-      await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
+      expect("profile" in command).toBe(false);
+      expect("account" in command).toBe(false);
+      expect("prompt" in command).toBe(false);
+      await f.finish(command, { closeoutReport: REPORT });
       expect(await running).toMatchObject({ stopReason: "end_turn" });
     } finally {
       await f.close();
@@ -751,7 +762,7 @@ test("a turn gets one read token and its prompt line", async () => {
     await f.until(() => f.placed.length === 1);
     const command = f.placed[0]!;
     expect(command.type === "run" && command.githubRead).toBe(true);
-    expect(command.prompt?.endsWith(`\n\n${READ_PROMPT}`)).toBe(true);
+    expect(command.type === "run" && command.prompt.endsWith(`\n\n${READ_PROMPT}`)).toBe(true);
     await f.say(command, 1, `gh printed ${READ_TOKEN}`);
     await f.until(async () => (await f.consumed()) === 1);
     await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
@@ -821,7 +832,7 @@ test("a turn without a token still runs, and a stopped turn revokes its token", 
     await f.until(() => f.placed.length === 1);
     const command = f.placed[0]!;
     expect(command.type === "run" && command.githubRead).toBeUndefined();
-    expect(command.prompt).not.toContain(READ_PROMPT);
+    expect(command.type === "run" ? command.prompt : "").not.toContain(READ_PROMPT);
     await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
     expect(await running).toMatchObject({ stopReason: "end_turn" });
     expect(failed.opened).toHaveLength(1);

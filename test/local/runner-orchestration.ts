@@ -537,7 +537,7 @@ export async function probeRunnerOrchestration(
               if (reverifying) laterDispatches++;
               const item = (await getWorkItem(db, itemId))!;
               assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
-              const checks = options.closeoutChecks !== undefined;
+              const checks = options.checksCommand !== undefined;
               calls.push({
                 role: options.role,
                 prepare: !!options.prepareOnly,

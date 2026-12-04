@@ -100,30 +100,17 @@ async function verified(
         reviewed.push(input.profile?.model);
         verification.push("review");
       }
-      if (input.closeoutChecks === "rulecheck") {
-        expect(await input.closeoutPolicy?.()).toEqual({ ok: true, absent: true });
+      if (input.checksCommand && rulecheck) {
+        expect(input.checksCommand.rulecheckMode).toBe(mode);
         verification.push("rulecheck");
-        if (mode === "enforce")
-          await db.run(function* (q) {
-            const scope = yield* itemOwnerScopeRowSteps(
-              q,
-              (yield* q.one(q.orm.select().from(q.t.workItem)))!.id,
-            );
-            expect(scope?.workspaceId).toBeTruthy();
-            yield* setRepositoryRuleModeSteps(q, {
-              workspaceId: scope!.workspaceId!,
-              repository: "pmdroid/paws-demo",
-              mode,
-              now: Date.now(),
-              updatedBy: null,
-            });
-          });
+        const ran = await checksRun(input);
         return {
-          ...(await checksRun(input)),
+          ...ran,
           closeoutReport: JSON.stringify(
             rulecheck === "missing"
               ? {}
               : {
+                  ...JSON.parse(ran.closeoutReport!),
                   rulecheck: {
                     outcome: rulecheck,
                     findings: rulecheck === "findings" ? [finding] : [],
@@ -176,7 +163,7 @@ async function verified(
     reviewed,
     verification,
     async rulecheckReport() {
-      const file = sessionCloseoutPath(layout.pawsRoot, itemPathId(await state())) + ".rulecheck";
+      const file = sessionCloseoutPath(layout.pawsRoot, itemPathId(await state()));
       return JSON.parse(readSessionCloseout(file)!.report);
     },
     async verdict() {
@@ -219,6 +206,21 @@ async function verified(
   };
   try {
     await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
+    if (mode === "enforce")
+      await db.run(function* (q) {
+        const scope = yield* itemOwnerScopeRowSteps(
+          q,
+          (yield* q.one(q.orm.select().from(q.t.workItem)))!.id,
+        );
+        expect(scope?.workspaceId).toBeTruthy();
+        yield* setRepositoryRuleModeSteps(q, {
+          workspaceId: scope!.workspaceId!,
+          repository: "pmdroid/paws-demo",
+          mode,
+          now: Date.now(),
+          updatedBy: null,
+        });
+      });
     const fixes = mode === "enforce" && rulecheck === "findings";
     const blocked = rulecheck === "missing" || (mode === "enforce" && rulecheck === "unjudged");
     const ready = async () => {

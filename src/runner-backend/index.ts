@@ -268,7 +268,7 @@ function reviewContext(
   };
 }
 
-type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" }>;
+type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
 
 function commandAccount(account: PlacementAccount | undefined) {
   return account?.named
@@ -726,6 +726,7 @@ export function createRemoteAgentRunner(options: {
     type: WorkCommand["type"],
     closeoutPrompt?: string,
     readPrompt?: string,
+    checksMatch?: (command: Extract<WorkCommand, { type: "checks" }>) => boolean,
   ) {
     const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
     if (!runId) return undefined;
@@ -739,12 +740,16 @@ export function createRemoteAgentRunner(options: {
       ),
     ) as WorkCommand;
     const sameCloseout =
-      command.prompt === closeoutPrompt ||
-      (command.type === "run" &&
-        command.githubRead === true &&
-        readPrompt !== undefined &&
-        command.prompt === `${closeoutPrompt}\n\n${readPrompt}`);
-    const stale = closeoutPrompt !== undefined && (command.type !== type || !sameCloseout);
+      command.type === "checks"
+        ? checksMatch?.(command) === true
+        : command.prompt === closeoutPrompt ||
+          (command.type === "run" &&
+            command.githubRead === true &&
+            readPrompt !== undefined &&
+            command.prompt === `${closeoutPrompt}\n\n${readPrompt}`);
+    const stale =
+      (closeoutPrompt !== undefined || checksMatch !== undefined) &&
+      (command.type !== type || !sameCloseout);
     if (!stale && command.type !== type) return undefined;
     const acquired = await store.transaction(function* (q) {
       const issuedAt = now();
@@ -779,7 +784,9 @@ export function createRemoteAgentRunner(options: {
         id: row.runnerId,
         workspaceId: row.workspaceId,
         runId,
-        ...(command.account ? { account: { ...command.account, named: true } } : {}),
+        ...(command.type !== "checks" && command.account
+          ? { account: { ...command.account, named: true } }
+          : {}),
       },
       assigned: command,
       // A response task without a repository has no commit.
@@ -809,7 +816,8 @@ export function createRemoteAgentRunner(options: {
       ): Promise<RunAgentResult> => {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
-        if (!input.profile) throw new Error("Remote agent profile is required");
+        const isChecks = input.checksCommand !== undefined;
+        if (!input.profile && !isChecks) throw new Error("Remote agent profile is required");
         // A handover outlives this call: after a restart the run still avoids the runner it left.
         if (!move.from && !input.prepareOnly && input.role === "implementer") {
           const left = await handedOverFrom(store, itemId);
@@ -844,6 +852,8 @@ export function createRemoteAgentRunner(options: {
           throw new Error("Remote response task transcript is unavailable");
         if (!responseTask && !input.prepareOnly && input.readOnly && input.role !== "reviewer")
           throw new Error("Read-only remote work requires the reviewer role");
+        if (isChecks && (responseTask || input.prepareOnly || input.role !== "implementer"))
+          throw new Error("A checks command runs only as implementer work");
         if (
           input.reviewCommand &&
           (responseTask || input.prepareOnly || input.role !== "reviewer" || !input.readOnly)
@@ -851,16 +861,22 @@ export function createRemoteAgentRunner(options: {
           throw new Error("A review command runs only as read-only reviewer work");
         if (
           input.reviewCommand &&
-          (input.profile.agent === "grok" ||
+          (!input.profile ||
+            input.profile.agent === "grok" ||
             input.profile.agent === "opencode" ||
             !input.profile.model)
         )
           throw new Error(
             "The reviewer profile needs a Claude or Codex model to run the agent's review command",
           );
-        const suppliedInputs = snapshotAgentInputs(input.worktreePath, input.inputFiles);
-        const profile = { ...input.profile, model: input.profile.model ?? null };
+        const suppliedInputs = isChecks
+          ? []
+          : snapshotAgentInputs(input.worktreePath, input.inputFiles);
+        const profile = input.profile
+          ? { ...input.profile, model: input.profile.model ?? null }
+          : undefined;
         const continuesSession =
+          !isChecks &&
           !responseTask &&
           !input.prepareOnly &&
           input.role === "implementer" &&
@@ -868,9 +884,10 @@ export function createRemoteAgentRunner(options: {
         const holder = continuesSession
           ? await store.run((q) => sessionHolderSteps(q, itemId))
           : undefined;
-        const sessionRunnerId = holder?.agent === profile.agent ? holder.runnerId : undefined;
+        const sessionRunnerId =
+          profile && holder?.agent === profile.agent ? holder.runnerId : undefined;
         const session =
-          holder?.agent === profile.agent && holder.bindingId !== null
+          profile && holder?.agent === profile.agent && holder.bindingId !== null
             ? { runnerId: holder.runnerId, bindingId: holder.bindingId }
             : undefined;
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
@@ -882,13 +899,14 @@ export function createRemoteAgentRunner(options: {
                   runId,
                   continuesSession,
                   ...(sessionRunnerId ? { sessionRunnerId } : {}),
-                  agentChanged: holder !== undefined && holder.agent !== profile.agent,
+                  agentChanged:
+                    profile !== undefined && holder !== undefined && holder.agent !== profile.agent,
                 }),
               )
             : {};
         const placementRequest: Parameters<RunnerPlacement["candidates"]>[0] = {
           itemId,
-          profile,
+          ...(profile ? { profile } : {}),
           role: input.role,
           purpose: input.prepareOnly ? "prepare" : "work",
           excludeRunnerIds: move.exclude ? [...excluded, ...move.exclude] : excluded,
@@ -897,8 +915,10 @@ export function createRemoteAgentRunner(options: {
           ...(move.from ? { handedOverFrom: move.from } : {}),
           ...(session ? { session } : {}),
           // A moved run prefers a runner that can continue its saved agent session.
-          ...(pinnedRunnerId &&
+          ...(profile &&
+          pinnedRunnerId &&
           runId &&
+          !isChecks &&
           !responseTask &&
           input.role === "implementer" &&
           input.checkpoint !== false
@@ -920,16 +940,30 @@ export function createRemoteAgentRunner(options: {
         };
         // A Closeout review or check run: work that continues no session and runs while verifying.
         const closeoutWork =
-          !responseTask && (input.role === "reviewer" || input.checkpoint === false);
+          !responseTask && (isChecks || input.role === "reviewer" || input.checkpoint === false);
         // Work a runner kept through a Paws restart is read from where it stopped. A response
         // task binds its Linear session again below, before any event is read.
         const attached = input.prepareOnly
           ? undefined
           : await attachedWork(
               itemId,
-              responseTask ? "task" : input.role === "reviewer" ? "review" : "run",
-              closeoutWork ? input.prompt : undefined,
+              isChecks
+                ? "checks"
+                : responseTask
+                  ? "task"
+                  : input.role === "reviewer"
+                    ? "review"
+                    : "run",
+              closeoutWork && !isChecks ? input.prompt : undefined,
               input.githubRead?.prompt,
+              isChecks
+                ? (open) =>
+                    open.rulecheckMode === input.checksCommand!.rulecheckMode &&
+                    Bun.deepEquals(open.fromCi ?? [], input.fromCi ?? []) &&
+                    Bun.deepEquals(open.carried ?? [], input.carried ?? []) &&
+                    Bun.deepEquals(open.closeoutFocus ?? null, input.closeoutFocus ?? null) &&
+                    Bun.deepEquals(open.pullRequestDraft ?? null, input.pullRequestDraft ?? null)
+                : undefined,
             );
         const chosen = attached
           ? undefined
@@ -1074,6 +1108,7 @@ export function createRemoteAgentRunner(options: {
           if (options.transcripts && existsSync(transcript))
             previousTranscript = readFileSync(transcript);
           if (input.prepareOnly) {
+            const probeProfile = profile!;
             const id = Bun.randomUUIDv7();
             const issuedAt = now();
             try {
@@ -1085,7 +1120,7 @@ export function createRemoteAgentRunner(options: {
                   issuedAt,
                   expiresAt: issuedAt + PREPARATION_QUEUE_MS,
                   type: "probe",
-                  profile,
+                  profile: probeProfile,
                   ...commandAccount(selected.account),
                 });
                 if (options.placement)
@@ -1094,7 +1129,7 @@ export function createRemoteAgentRunner(options: {
                     runnerId: selected.id,
                     itemId,
                     runId: selected.runId,
-                    profile,
+                    profile: probeProfile,
                     ...(selected.account ? { account: selected.account } : {}),
                     role: input.role,
                     purpose: "prepare",
@@ -1140,7 +1175,7 @@ export function createRemoteAgentRunner(options: {
                     (yield* options.placement.finishedSteps(q, {
                       commandId: id,
                       runnerId: selected.id,
-                      profile,
+                      profile: probeProfile,
                       result,
                       finishedAt: now(),
                     }))
@@ -1178,7 +1213,7 @@ export function createRemoteAgentRunner(options: {
                   !result.timedOut
                 ) {
                   interruption.unidentified.push(
-                    `${await runnerName(selected.id)} (${profile.agent}, ${profile.model ?? "default model"}) reported no session model: ${result.errorMessage ?? result.stopReason}`,
+                    `${await runnerName(selected.id)} (${probeProfile.agent}, ${probeProfile.model ?? "default model"}) reported no session model: ${result.errorMessage ?? result.stopReason}`,
                   );
                   const missed = interruption.unidentified.join("; ");
                   if (interruption.unidentified.length > 1) throw new Error(missed);
@@ -1441,7 +1476,9 @@ export function createRemoteAgentRunner(options: {
               phase("start_commit");
               // A run that leaves its pinned runner may continue its saved agent session there.
               let restorePlan: SessionRestorePlan | undefined =
+                !isChecks &&
                 !taskScope &&
+                profile &&
                 input.role === "implementer" &&
                 input.checkpoint !== false &&
                 pinnedRunnerId &&
@@ -1568,6 +1605,8 @@ export function createRemoteAgentRunner(options: {
               }
               // A runner command does not carry the caller's session, so a resume replays.
               const localSessionId =
+                !isChecks &&
+                profile &&
                 !excluded.includes(selected.id) &&
                 (!pinnedRunnerId || pinnedRunnerId === selected.id) &&
                 !taskScope &&
@@ -1584,22 +1623,9 @@ export function createRemoteAgentRunner(options: {
               const resumeSessionId =
                 localSessionId ??
                 (restorePlan?.eligible ? restorePlan.restoreSession.sessionId : undefined);
-              const originalPrompt = input.resume?.replayPrompt ?? input.prompt;
-              const replayed = recovery
-                ? await recoveryPrompt({
-                    store,
-                    itemId,
-                    runId: selected.runId,
-                    base: checkpointBase ?? baseSha,
-                    wip: restoreCheckpoint?.sha ?? baseSha,
-                    continued: !!localSessionId,
-                    context: options.failoverContext?.() ?? "note",
-                    prompt: originalPrompt,
-                    recovery,
-                  })
-                : originalPrompt;
               const commandId = Bun.randomUUIDv7();
               const githubRead =
+                !isChecks &&
                 !taskScope &&
                 input.role === "implementer" &&
                 input.readOnly !== true &&
@@ -1614,68 +1640,95 @@ export function createRemoteAgentRunner(options: {
                     : null,
                 }));
               if (githubRead) readCommand = commandId;
-              const prompt = [
-                lostNote,
-                restoreCheckpoint ? restoredCheckpointNote(restoreCheckpoint.sha) : undefined,
-                replayed,
-                githubRead ? input.githubRead!.prompt : undefined,
-              ]
-                .filter(Boolean)
-                .join("\n\n");
-              const prepared = input.prepareInputFiles
-                ? await input.prepareInputFiles({
-                    workspace: input.worktreePath,
-                    prompt,
-                    signal,
-                  })
-                : { prompt, inputFiles: [] };
-              const files = snapshotAgentInputs(input.worktreePath, [
-                ...suppliedInputs,
-                ...prepared.inputFiles,
-              ]);
-              const skillBundle =
-                !taskScope && input.role === "implementer"
-                  ? await snapshotImplementationSkills({
-                      pawsRoot: input.pawsRoot,
-                      worktree: storedCandidates
-                        ? input.worktreePath
-                        : itemCandidate(scoped.repository!).mirror,
-                      repository: `${scoped.repository!.owner}/${scoped.repository!.repo}`,
-                      signal,
-                    })
-                  : undefined;
-              const skillsInputId = skillBundle ? files.length : undefined;
-              if (skillBundle)
-                files.push({
-                  path: `${input.worktreePath}/.paws-skills-${randomUUID()}.json`,
-                  mimeType: "application/vnd.paws.skills+json",
-                  bytes: skillBundle,
-                });
-              if (files.length && !options.inputs)
-                throw new Error("Remote agent input transfer is unavailable");
-              if (prepared.prompt.length > 65_536 && !options.inputs)
-                throw new Error("Remote conversation context transfer is unavailable");
-              const inputFiles = files.length
-                ? await options.inputs!.stage(
-                    commandId,
-                    files.map((file) => ({
-                      ...file,
-                      path: relative(input.worktreePath, file.path).split(sep).join("/"),
-                    })),
-                    selected.runId,
-                  )
-                : undefined;
-              const promptContext =
-                prepared.prompt.length > 65_536
-                  ? await options.inputs!.stagePrompt(commandId, prepared.prompt, selected.runId)
-                  : undefined;
+              const promptInputs = isChecks
+                ? undefined
+                : await (async () => {
+                    const originalPrompt = input.resume?.replayPrompt ?? input.prompt;
+                    const replayed = recovery
+                      ? await recoveryPrompt({
+                          store,
+                          itemId,
+                          runId: selected.runId,
+                          base: checkpointBase ?? baseSha,
+                          wip: restoreCheckpoint?.sha ?? baseSha,
+                          continued: !!localSessionId,
+                          context: options.failoverContext?.() ?? "note",
+                          prompt: originalPrompt,
+                          recovery,
+                        })
+                      : originalPrompt;
+                    const prompt = [
+                      lostNote,
+                      restoreCheckpoint ? restoredCheckpointNote(restoreCheckpoint.sha) : undefined,
+                      replayed,
+                      githubRead ? input.githubRead!.prompt : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join("\n\n");
+                    const prepared = input.prepareInputFiles
+                      ? await input.prepareInputFiles({
+                          workspace: input.worktreePath,
+                          prompt,
+                          signal,
+                        })
+                      : { prompt, inputFiles: [] };
+                    const files = snapshotAgentInputs(input.worktreePath, [
+                      ...suppliedInputs,
+                      ...prepared.inputFiles,
+                    ]);
+                    const skillBundle =
+                      !taskScope && input.role === "implementer"
+                        ? await snapshotImplementationSkills({
+                            pawsRoot: input.pawsRoot,
+                            worktree: storedCandidates
+                              ? input.worktreePath
+                              : itemCandidate(scoped.repository!).mirror,
+                            repository: `${scoped.repository!.owner}/${scoped.repository!.repo}`,
+                            signal,
+                          })
+                        : undefined;
+                    const skillsInputId = skillBundle ? files.length : undefined;
+                    if (skillBundle)
+                      files.push({
+                        path: `${input.worktreePath}/.paws-skills-${randomUUID()}.json`,
+                        mimeType: "application/vnd.paws.skills+json",
+                        bytes: skillBundle,
+                      });
+                    if (files.length && !options.inputs)
+                      throw new Error("Remote agent input transfer is unavailable");
+                    if (prepared.prompt.length > 65_536 && !options.inputs)
+                      throw new Error("Remote conversation context transfer is unavailable");
+                    const inputFiles = files.length
+                      ? await options.inputs!.stage(
+                          commandId,
+                          files.map((file) => ({
+                            ...file,
+                            path: relative(input.worktreePath, file.path).split(sep).join("/"),
+                          })),
+                          selected.runId,
+                        )
+                      : undefined;
+                    const promptContext =
+                      prepared.prompt.length > 65_536
+                        ? await options.inputs!.stagePrompt(
+                            commandId,
+                            prepared.prompt,
+                            selected.runId,
+                          )
+                        : undefined;
+                    return { prepared, skillsInputId, inputFiles, promptContext };
+                  })();
+              const prepared = promptInputs?.prepared ?? { prompt: "", inputFiles: [] };
+              const skillsInputId = promptInputs?.skillsInputId;
+              const inputFiles = promptInputs?.inputFiles;
+              const promptContext = promptInputs?.promptContext;
               phase("prompt");
               const generation =
                 ((await store.run((q) => runnerWorkGenerationSteps(q, selected.runId))) ?? 0) + 1;
               const issuedAt = now();
               const deadline = issuedAt + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
               const checkpointBot =
-                !taskScope && input.role === "implementer"
+                !isChecks && !taskScope && input.role === "implementer"
                   ? await options.checkpointBot?.(
                       `${scoped.repository!.owner}/${scoped.repository!.repo}`,
                     )
@@ -1706,7 +1759,9 @@ export function createRemoteAgentRunner(options: {
                     })
                   : undefined;
               const hooks =
-                taskScope || input.role === "reviewer" ? undefined : await runHooks(profile.agent);
+                isChecks || taskScope || input.role === "reviewer" || !profile
+                  ? undefined
+                  : await runHooks(profile.agent);
               signal.throwIfAborted();
               const runtimes = runtimeList?.runtimes.length ? runtimeList.runtimes : undefined;
               const runtimeNotices = runtimeList?.notices ?? [];
@@ -1735,139 +1790,184 @@ export function createRemoteAgentRunner(options: {
                   );
               }
               signal.throwIfAborted();
-              const assigned: WorkCommand = {
-                id: commandId,
-                runnerId: selected.id,
-                workspaceId: selected.workspaceId,
-                issuedAt,
-                expiresAt: deadline + STOP_CHECKPOINT_WINDOW_MS,
-                runId: selected.runId,
-                itemId,
-                generation,
-                profile,
-                ...commandAccount(selected.account),
-                prompt: promptContext
-                  ? "Use the complete supplied conversation context."
-                  : prepared.prompt,
-                inputFiles,
-                promptContext,
-                ...(runtimes ? { runtimes } : {}),
-                ...(taskScope
-                  ? {
-                      type: "task" as const,
-                      sessionId: taskScope.sessionId,
-                      sessionGeneration: taskScope.sessionGeneration,
-                      taskModeGeneration: taskScope.taskModeGeneration,
-                      purpose: taskScope.purpose,
-                      ...(taskScope.repository
-                        ? {
-                            repository: {
-                              ...taskScope.repository,
-                              baseSha: baseSha!,
-                              checkoutExclusions,
-                            },
-                          }
-                        : {}),
-                    }
-                  : {
-                      type: input.role === "reviewer" ? ("review" as const) : ("run" as const),
-                      ...(input.role === "reviewer" && input.reviewCommand
-                        ? {
-                            reviewCommand: reviewContext(input.reviewCommand),
-                          }
-                        : {}),
-                      ...(skillsInputId !== undefined ? { skillsInputId } : {}),
-                      ...(hooks ?? {}),
-                      repository: {
-                        ...scoped.repository!,
-                        baseSha: baseSha!,
-                        checkoutExclusions,
-                        ...(mainSha ? { mainSha } : {}),
-                      },
-                      ...(input.role !== "reviewer" && input.checkpoint === false
-                        ? { checkpoint: false as const }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.closeoutChecks
-                        ? { closeoutChecks: input.closeoutChecks }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.fromCi?.length
-                        ? { fromCi: [...input.fromCi] }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.carried?.length
-                        ? { carried: [...input.carried] }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.closeoutRulesFirst
-                        ? { closeoutRulesFirst: true as const }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.closeoutFocus
-                        ? {
-                            closeoutFocus: {
-                              scope: input.closeoutFocus.scope,
-                              head: input.closeoutFocus.head,
-                              policyDigest: input.closeoutFocus.policyDigest,
-                              passed: [...input.closeoutFocus.passed],
-                              ...(input.closeoutFocus.since
-                                ? { since: [...input.closeoutFocus.since] }
-                                : {}),
-                            },
-                          }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.pullRequestDraft
-                        ? {
-                            pullRequestDraft: {
-                              title: input.pullRequestDraft.title,
-                              body: input.pullRequestDraft.body,
-                            },
-                          }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.suggestedFindings?.length
-                        ? { suggestedFindings: input.suggestedFindings.slice(0, 50) }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.reviewFindings?.length
-                        ? {
-                            reviewFindings: input.reviewFindings.slice(0, 20).map((group) => ({
-                              reviewId: group.reviewId,
-                              lines: group.lines.slice(0, 21).map((line) => line.slice(0, 4000)),
-                            })),
-                          }
-                        : {}),
-                      ...(githubRead ? { githubRead: true as const } : {}),
-                      ...(input.role !== "reviewer" && input.ciRerun && input.readOnly !== true
-                        ? { ciRerun: true as const }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.remember && input.readOnly !== true
-                        ? { remember: true as const }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.recall && input.readOnly !== true
-                        ? { recall: true as const }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.hostTools?.definitions.length
-                        ? {
-                            tools: [...input.hostTools.definitions] as HostToolDefinitions,
-                          }
-                        : {}),
-                      ...(input.role !== "reviewer" &&
-                      input.addRepositories &&
-                      input.readOnly !== true
-                        ? { addRepositories: true }
-                        : {}),
-                      ...(input.role !== "reviewer" && input.askTeam && input.readOnly !== true
-                        ? { questionEndsTurn: true as const }
-                        : {}),
-                      ...(resumeSessionId ? { resumeSessionId } : {}),
-                      ...(restoreCheckpoint ? { restoreCheckpoint } : {}),
-                      ...(restorePlan?.eligible
-                        ? { restoreSession: restorePlan.restoreSession }
-                        : {}),
-                      ...(checkpointBot ? { checkpointBot } : {}),
-                      ...(input.commitPolicy
-                        ? {
-                            commitPolicy: input.commitPolicy,
-                            checkpointBot: input.commitPolicy.bot,
-                          }
-                        : {}),
-                    }),
-              };
+              let assigned: WorkCommand;
+              if (isChecks)
+                assigned = {
+                  id: commandId,
+                  runnerId: selected.id,
+                  workspaceId: selected.workspaceId,
+                  issuedAt,
+                  expiresAt: deadline + STOP_CHECKPOINT_WINDOW_MS,
+                  type: "checks",
+                  runId: selected.runId,
+                  itemId,
+                  generation,
+                  repository: {
+                    ...scoped.repository!,
+                    baseSha: baseSha!,
+                    checkoutExclusions,
+                    ...(mainSha ? { mainSha } : {}),
+                  },
+                  ...(runtimes ? { runtimes } : {}),
+                  closeoutRulesFirst: true,
+                  rulecheckMode: input.checksCommand!.rulecheckMode,
+                  ...(input.fromCi?.length ? { fromCi: [...input.fromCi] } : {}),
+                  ...(input.carried?.length ? { carried: [...input.carried] } : {}),
+                  ...(input.closeoutFocus
+                    ? {
+                        closeoutFocus: {
+                          scope: input.closeoutFocus.scope,
+                          head: input.closeoutFocus.head,
+                          policyDigest: input.closeoutFocus.policyDigest,
+                          passed: [...input.closeoutFocus.passed],
+                          ...(input.closeoutFocus.since
+                            ? { since: [...input.closeoutFocus.since] }
+                            : {}),
+                        },
+                      }
+                    : {}),
+                  ...(input.pullRequestDraft
+                    ? {
+                        pullRequestDraft: {
+                          title: input.pullRequestDraft.title,
+                          body: input.pullRequestDraft.body,
+                        },
+                      }
+                    : {}),
+                };
+              else {
+                const agentCommand: Extract<WorkCommand, { type: "run" | "review" | "task" }> = {
+                  id: commandId,
+                  runnerId: selected.id,
+                  workspaceId: selected.workspaceId,
+                  issuedAt,
+                  expiresAt: deadline + STOP_CHECKPOINT_WINDOW_MS,
+                  runId: selected.runId,
+                  itemId,
+                  generation,
+                  profile: profile!,
+                  ...commandAccount(selected.account),
+                  prompt: promptContext
+                    ? "Use the complete supplied conversation context."
+                    : prepared.prompt,
+                  inputFiles,
+                  promptContext,
+                  ...(runtimes ? { runtimes } : {}),
+                  ...(taskScope
+                    ? {
+                        type: "task" as const,
+                        sessionId: taskScope.sessionId,
+                        sessionGeneration: taskScope.sessionGeneration,
+                        taskModeGeneration: taskScope.taskModeGeneration,
+                        purpose: taskScope.purpose,
+                        ...(taskScope.repository
+                          ? {
+                              repository: {
+                                ...taskScope.repository,
+                                baseSha: baseSha!,
+                                checkoutExclusions,
+                              },
+                            }
+                          : {}),
+                      }
+                    : {
+                        type: input.role === "reviewer" ? ("review" as const) : ("run" as const),
+                        ...(input.role === "reviewer" && input.reviewCommand
+                          ? {
+                              reviewCommand: reviewContext(input.reviewCommand),
+                            }
+                          : {}),
+                        ...(skillsInputId !== undefined ? { skillsInputId } : {}),
+                        ...(hooks ?? {}),
+                        repository: {
+                          ...scoped.repository!,
+                          baseSha: baseSha!,
+                          checkoutExclusions,
+                          ...(mainSha ? { mainSha } : {}),
+                        },
+                        ...(input.role !== "reviewer" && input.checkpoint === false
+                          ? { checkpoint: false as const }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.fromCi?.length
+                          ? { fromCi: [...input.fromCi] }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.carried?.length
+                          ? { carried: [...input.carried] }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.closeoutRulesFirst
+                          ? { closeoutRulesFirst: true as const }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.closeoutFocus
+                          ? {
+                              closeoutFocus: {
+                                scope: input.closeoutFocus.scope,
+                                head: input.closeoutFocus.head,
+                                policyDigest: input.closeoutFocus.policyDigest,
+                                passed: [...input.closeoutFocus.passed],
+                                ...(input.closeoutFocus.since
+                                  ? { since: [...input.closeoutFocus.since] }
+                                  : {}),
+                              },
+                            }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.pullRequestDraft
+                          ? {
+                              pullRequestDraft: {
+                                title: input.pullRequestDraft.title,
+                                body: input.pullRequestDraft.body,
+                              },
+                            }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.suggestedFindings?.length
+                          ? { suggestedFindings: input.suggestedFindings.slice(0, 50) }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.reviewFindings?.length
+                          ? {
+                              reviewFindings: input.reviewFindings.slice(0, 20).map((group) => ({
+                                reviewId: group.reviewId,
+                                lines: group.lines.slice(0, 21).map((line) => line.slice(0, 4000)),
+                              })),
+                            }
+                          : {}),
+                        ...(githubRead ? { githubRead: true as const } : {}),
+                        ...(input.role !== "reviewer" && input.ciRerun && input.readOnly !== true
+                          ? { ciRerun: true as const }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.remember && input.readOnly !== true
+                          ? { remember: true as const }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.recall && input.readOnly !== true
+                          ? { recall: true as const }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.hostTools?.definitions.length
+                          ? {
+                              tools: [...input.hostTools.definitions] as HostToolDefinitions,
+                            }
+                          : {}),
+                        ...(input.role !== "reviewer" &&
+                        input.addRepositories &&
+                        input.readOnly !== true
+                          ? { addRepositories: true }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.askTeam && input.readOnly !== true
+                          ? { questionEndsTurn: true as const }
+                          : {}),
+                        ...(resumeSessionId ? { resumeSessionId } : {}),
+                        ...(restoreCheckpoint ? { restoreCheckpoint } : {}),
+                        ...(restorePlan?.eligible
+                          ? { restoreSession: restorePlan.restoreSession }
+                          : {}),
+                        ...(checkpointBot ? { checkpointBot } : {}),
+                        ...(input.commitPolicy
+                          ? {
+                              commitPolicy: input.commitPolicy,
+                              checkpointBot: input.commitPolicy.bot,
+                            }
+                          : {}),
+                      }),
+                };
+                assigned = agentCommand;
+              }
               try {
                 await store.transaction(function* (q) {
                   yield* work.identitySteps(q, selected.id, true);
@@ -1896,7 +1996,7 @@ export function createRemoteAgentRunner(options: {
                           runnerId: selected.id,
                           itemId,
                           runId: selected.runId,
-                          profile,
+                          ...(profile ? { profile } : {}),
                           ...(selected.account ? { account: selected.account } : {}),
                           role: input.role,
                           purpose: "work",
@@ -1924,7 +2024,7 @@ export function createRemoteAgentRunner(options: {
               }${runtimes ? `, ${runtimes.map((runtime) => `${runtime.tool} ${runtime.version}`).join(", ")}` : ""}`;
               // One notice per move. A restore waits for the runner to say whether it loaded.
               const restoreNotice =
-                restorePlan && pinnedRunnerId
+                restorePlan && pinnedRunnerId && profile
                   ? {
                       from: pinnedRunnerId,
                       to: selected.id,
@@ -1956,7 +2056,11 @@ export function createRemoteAgentRunner(options: {
                   type: "progress",
                   text: `Starting a new session on ${where}; ${await runnerName(pinnedRunnerId)} is unavailable.\n`,
                 });
-              else if (session && (!pinnedRunnerId || session.runnerId === pinnedRunnerId))
+              else if (
+                session &&
+                profile &&
+                (!pinnedRunnerId || session.runnerId === pinnedRunnerId)
+              )
                 await emit({
                   type: "progress",
                   text: resumeSessionId
