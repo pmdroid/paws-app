@@ -8,6 +8,7 @@
 
 import {
   SPEC_VERSION,
+  STALE_POLICY_EVIDENCE,
   type CandidateIdentity,
   type CommandExec,
   type CiProvenance,
@@ -295,10 +296,12 @@ function judgeItem(
       (!taskScope || record.task === task),
   );
   if (matching.length === 0) {
-    const any = records.some(
+    const previous = records.filter(
       (record) => record.itemId === item.id && (!taskScope || record.task === task),
     );
-    return any
+    if (previous.some((record) => record.base === request.base && record.head === request.head))
+      return row(item, "stale", STALE_POLICY_EVIDENCE);
+    return previous.length > 0
       ? row(item, "stale", "evidence is for a different candidate or policy")
       : row(item, "missing", "no evidence for this candidate and policy");
   }

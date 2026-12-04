@@ -612,6 +612,8 @@ describe("closeout gate", () => {
       };
       expect((await runCloseoutGate(input)).decision?.items[0]?.state).toBe("failed");
       await exec("git", ["-C", repo.dir, "commit", "--allow-empty", "-m", "first round"]);
+      const stale = await decideCloseoutGate(input);
+      expect(stale.decision?.items[0]?.message).toContain("different candidate");
       expect((await runCloseoutGate(input)).decision?.items[0]?.state).toBe("exhausted");
       const baseline = await snapshotRetryBaseline(TASK, repo.pawsHome);
       expect(baseline).toHaveLength(2);

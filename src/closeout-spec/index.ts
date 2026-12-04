@@ -6,7 +6,7 @@
  * `addReview` and `decision`.
  */
 
-export { SPEC_COMMIT, SPEC_VERSION } from "./types";
+export { SPEC_COMMIT, SPEC_VERSION, STALE_POLICY_EVIDENCE } from "./types";
 
 export type {
   CandidateIdentity,

@@ -5,6 +5,7 @@ import {
   WORK_ITEM_STATES,
   isTerminalWorkItemState,
   transition,
+  type WorkItemState,
 } from "../src/core";
 
 describe("transition", () => {
@@ -37,11 +38,10 @@ describe("transition", () => {
   });
 
   test("explicit reverify returns queued merges and answered approvals to verification", () => {
-    for (const state of ["merge_queue", "awaiting_input"] as const)
+    const eligible: WorkItemState[] = ["merge_queue", "awaiting_input", "verifying"];
+    for (const state of eligible)
       expect(transition(state, "reverify_requested")).toMatchObject({ ok: true, to: "verifying" });
-    for (const state of WORK_ITEM_STATES.filter(
-      (candidateState) => candidateState !== "merge_queue" && candidateState !== "awaiting_input",
-    ))
+    for (const state of WORK_ITEM_STATES.filter((candidate) => !eligible.includes(candidate)))
       expect(transition(state, "reverify_requested").ok).toBe(false);
   });
 

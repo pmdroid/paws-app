@@ -702,6 +702,8 @@ export type ItemState =
  * `accepted` exits 0, `rejected` exits 1, `blocked` exits 3.
  * Exit 2 is an invalid invocation and is not a decision document.
  */
+export const STALE_POLICY_EVIDENCE = "evidence is for a different policy";
+
 export type DecisionName = "accepted" | "rejected" | "blocked";
 
 export type DecisionItem = {
