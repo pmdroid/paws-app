@@ -5,6 +5,7 @@ import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
 import { livePoll } from "./poll";
 import { hostEnrollmentCommand } from "./host-command";
+import { issueVmsMarkup, type IssueVmRow } from "./issue-vms";
 
 /** The runner list refreshes this often while the page is visible. */
 export const RUNNER_POLL_MS = 10_000;
@@ -1583,6 +1584,8 @@ export function createRunners() {
   };
   let memberVm: MemberVmState = { available: false };
   let vmHosts: VmHost[] = [];
+  let issueVms: IssueVmRow[] | null = null;
+  let issueVmsNeedSetup = false;
   let allowance: number | null = null;
   let pools: PoolList = { state: "loading" };
   let poolChoice = "";
@@ -1627,6 +1630,8 @@ export function createRunners() {
     enrollment = null;
     memberVm = { available: false };
     vmHosts = [];
+    issueVms = null;
+    issueVmsNeedSetup = false;
     allowance = null;
     pools = { state: "loading" };
     poolChoice = "";
@@ -1744,6 +1749,13 @@ export function createRunners() {
         reset();
         return;
       }
+      const listedIssueVms =
+        target === null
+          ? api<{ vms: IssueVmRow[] }>("/api/runners/issue-vms").catch((caught) => {
+              journalCaught(caught, "runners.load.issueVms", null);
+              return null;
+            })
+          : null;
       const [identity, activity, hosts, accountListing, hostListing, limits] = await Promise.all([
         api<Session>("/api/auth/session"),
         target === null
@@ -1777,9 +1789,29 @@ export function createRunners() {
           return null;
         }),
       ]);
+      const issueVmListing = await listedIssueVms;
       if (current !== generation) return;
       accounts = accountListing?.accounts;
       if (hostListing?.hosts) vmHosts = hostListing.hosts;
+      const providers =
+        identity.role === "admin" &&
+        hostListing?.hosts?.length === 0 &&
+        issueVmListing?.vms?.length === 0
+          ? await api<Record<string, { set: boolean; off?: boolean }>>(
+              "/api/settings/vm-providers",
+            ).catch((caught) => {
+              journalCaught(caught, "runners.load.vmProviders", null);
+              return null;
+            })
+          : null;
+      if (current !== generation) return;
+      if (session?.role !== identity.role) issueVms = null;
+      issueVms = issueVmListing?.vms ?? issueVms;
+      issueVmsNeedSetup =
+        providers !== null &&
+        ["exe-dev", "boat", "instabox"].every(
+          (provider) => providers[provider]?.set === false || providers[provider]?.off === true,
+        );
       allowance = hostListing?.grant?.limit ?? limits?.defaultLimit ?? allowance;
       if (identity.role === "admin")
         workspaceRepositories = await api<{ repositories: { repository: string }[] }>(
@@ -1936,10 +1968,11 @@ export function createRunners() {
       (runner) => runner.ownerUserId !== session?.userId && !hostIds.has(runner.id),
     );
     const yours = `<section class="flex min-w-0 flex-col gap-3" aria-labelledby="your-runners-heading" data-runners-section="yours"><h2 id="your-runners-heading">Your runners</h2><p class="muted">Only you use these, with your own agent accounts. An admin adds them.</p>${own.length ? runnerTilesMarkup(own, rows) + runnerTableMarkup(own, rows) : "<p data-runners-empty>You have no runner of your own. Your issues run in issue VMs.</p>"}</section>`;
-    const sections =
-      !loaded || (!listed && !vmHosts.length && empty)
-        ? ""
-        : `${yours}${vmHostsMarkup(vmHosts, { manages: manages(), busy, allowance })}${manages() ? membersRunnersMarkup(others, rows) : ""}`;
+    const sections = !loaded
+      ? ""
+      : !listed && !vmHosts.length && empty
+        ? issueVmsMarkup(issueVms, issueVmsNeedSetup, now)
+        : `${yours}${vmHostsMarkup(vmHosts, { manages: manages(), busy, allowance })}${issueVmsMarkup(issueVms, issueVmsNeedSetup, now)}${manages() ? membersRunnersMarkup(others, rows) : ""}`;
     return `<div class="between"><h1>Runners</h1>${actions}</div><p class="sub">The Linux runners that execute work delegated in Linear.${listed ? " Select a runner for its details and execution history." : ""}</p>${adding || showingAgents ? "" : alert + status}${vmSection}${sections}${manages() ? agentUpdatesMarkup(agentUpdates, agentUpdateDraft, busy, now) : ""}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${showingAgents && agentCatalog.length ? agentCatalogMarkup(agentCatalog, runners, now, { manages: manages(), busy, behind, notice: alert + status }) : ""}${dialog}${deleteDialog()}`;
   }
   function detailView(id: string, now: number, notices: string): string {
@@ -2170,9 +2203,9 @@ export function createRunners() {
             refocus(`vm-delete-progress:${id}`);
           }, false);
         });
-    root!.querySelector<HTMLElement>("[data-runner-add]")?.addEventListener("click", () => {
+    const openAddRunner = (choice: AddChoice) => {
       addingHost = true;
-      addChoice = "personal";
+      addChoice = choice;
       memberChoice = "";
       members = [];
       enrollment = null;
@@ -2189,6 +2222,13 @@ export function createRunners() {
           paint();
         },
       );
+    };
+    root!
+      .querySelector("[data-runner-add]")
+      ?.addEventListener("click", () => openAddRunner("personal"));
+    root!.querySelector("[data-add-vm-host]")?.addEventListener("click", (event) => {
+      event.preventDefault();
+      openAddRunner("vm_host");
     });
     const dialog = root!.querySelector<HTMLDialogElement>("#runner-add-dialog");
     if (dialog) {

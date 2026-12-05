@@ -75,6 +75,7 @@ import {
   quotaCheckedAtSteps,
   describeLinearWebhookWarning,
   getCandidateRiskSteps,
+  latestItemIssueVmSteps,
   getCloseoutRecoverySteps,
   getConfirmedRemoteMergeSteps,
   latestCandidatePathsSteps,
@@ -351,7 +352,7 @@ type IssueScope = {
 
 /** One issue's sessions with `blocks` and the Risk card, before `toIssueDetail` names them. */
 type ItemDetail = IssueScope &
-  Pick<IssueDetailResponse, "followUps" | "filedFrom" | "ciRuns"> & {
+  Pick<IssueDetailResponse, "followUps" | "filedFrom" | "ciRuns" | "issueVm"> & {
     id: string;
     costItemId: string;
     blocks: string[];
@@ -551,6 +552,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     project: detail.project,
     issue: current,
     costItemId: detail.costItemId,
+    ...(detail.issueVm === undefined ? {} : { issueVm: detail.issueVm }),
     earlierSessions: detail.items.filter((item) => item !== current),
     blocks: detail.blocks,
     risk: detail.risk,
@@ -633,6 +635,7 @@ async function readItemDetail(
   const env = options.env ?? process.env;
   const pawsHome = options.pawsHome ?? env.PAWS_HOME;
   const pulls = await pullFactsFor(store, records, pawsHome);
+  const vm = await store.run((q) => latestItemIssueVmSteps(q, current.record.id));
   const items = scope.items.map((item, index) => ({
     ...item,
     pr: withPullFacts(item.pr, pulls.get(records[index]!.id)),
@@ -640,6 +643,9 @@ async function readItemDetail(
   const detail = {
     ...withoutOutputs({ ...scope, items }),
     costItemId: current.record.id,
+    ...(vm === null || vm.state === "deleted"
+      ? {}
+      : { issueVm: { provider: vm.provider, state: vm.state } }),
     ciRuns: ciRuns.map(({ itemId: _, failedJobs, ...run }) => ({
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
