@@ -401,6 +401,7 @@ function issuePage(
     <header class="issue-heading">
       <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${detailGlyph(item.state, true)}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, linear)}</div>
       <h1 class="issue-title">${esc(item.title)}</h1>
+      <p id="issue-costs" class="muted mt-2" hidden></p>
     </header>
     ${journeyStepper(closeoutBlocked ? { ...now, reason: "" } : now, {
       showActivity: !decisionCard,

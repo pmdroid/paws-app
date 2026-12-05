@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
 import { journalCaught } from "../journal";
 import { renderMarkup, themedMarkup } from "./theme";
@@ -25,6 +25,7 @@ import {
 import { tickCloseoutTimes } from "./closeout-activity";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
+import { createIssueCosts } from "./costs";
 import { readCsrfToken } from "./csrf";
 import {
   issueFilterFromSearch,
@@ -48,7 +49,12 @@ import {
 } from "./route";
 import { livePoll, PAGE_POLL_MS } from "./poll";
 import { createPageLoader, errorText } from "./page-loader";
-import { settingsQuery, settingsRedirect, shownSettingsPage } from "./settings-pages";
+import {
+  settingsAreEditable,
+  settingsQuery,
+  settingsRedirect,
+  shownSettingsPage,
+} from "./settings-pages";
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createSessionStart } from "./session-start";
@@ -73,6 +79,8 @@ import { aliasApiPath, parseAliasResponse } from "../aliases";
 const shell = mountShell(issueShortcut);
 const router = shell.router;
 
+const issueCosts = createIssueCosts();
+const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
 const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
 const improvementCount = createImprovementCount((total) =>
@@ -554,12 +562,15 @@ function paint(): void {
             ? findingsPage
             : route.view === "improvements"
               ? improvementsPage
-              : null;
+              : route.view === "costs"
+                ? costsPage
+                : null;
   lazy?.load();
-  if (route.view !== "overview") pageRenderer.load();
+  if (route.view !== "overview" && route.view !== "costs") pageRenderer.load();
   const evidence = evidencePage.value;
   const settings = settingsPage.value;
-  const chunkFailed = lazy?.failed || (route.view !== "overview" && pageRenderer.failed);
+  const chunkFailed =
+    lazy?.failed || (route.view !== "overview" && route.view !== "costs" && pageRenderer.failed);
   const model: RenderModel = {
     route,
     phase: chunkFailed ? "error" : phase,
@@ -583,6 +594,7 @@ function paint(): void {
     closeout,
     mediaInfo: evidence?.info,
   };
+  const CostsPage = costsPage.value;
   const view =
     route.view === "overview"
       ? {
@@ -593,12 +605,22 @@ function paint(): void {
             ? viewOverview(model.overview, model.alerts, themedMarkup, model.overviewSelection)
             : renderPending(model),
         }
-      : (pageRenderer.value?.render(model) ?? {
-          top: "",
-          banner: renderBanner(model),
-          title: "Paws status",
-          content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
-        });
+      : route.view === "costs" && CostsPage
+        ? {
+            top: "",
+            banner: "",
+            title: "Paws status · Costs",
+            content: createElement(CostsPage, {
+              key: workspaceReader(),
+              admin: settingsAreEditable(),
+            }),
+          }
+        : ((route.view === "costs" ? null : pageRenderer.value?.render(model)) ?? {
+            top: "",
+            banner: renderBanner(model),
+            title: "Paws status",
+            content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
+          });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id
@@ -626,6 +648,13 @@ function paint(): void {
   setHtml("#top", view.top);
   setHtml("#banner", view.banner);
   setHtml("#page-content", view.content);
+  issueCosts.mount(
+    document.querySelector<HTMLElement>("#issue-costs"),
+    openDetail(model) && model.issue?.source === "live"
+      ? (model.issue.costItemId ?? model.issue.issue.id)
+      : null,
+    workspaceReader(),
+  );
   evidence?.attach(data, currentEngine(), shown);
   applyIssueFilter();
   if (openLinkedCheck()) return;
