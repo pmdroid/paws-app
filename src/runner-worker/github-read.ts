@@ -41,13 +41,12 @@ export function openGitHubReadConfig(
       journalCaught(error, "runner-worker.githubRead.failures", null);
     }
   };
-  // A token the worker cannot read counts as `format`, one it cannot write as `write`.
   const take = (sequence: number) => {
     try {
       return read(sequence);
-    } catch (error) {
+    } catch {
       fail("format");
-      throw error;
+      throw new Error("Could not read the GitHub credential");
     }
   };
   const store = (token: string) => {
@@ -59,36 +58,26 @@ export function openGitHubReadConfig(
     }
   };
   let sequence = 0;
-  let first: { token: string } | null = null;
   rmSync(directory, { recursive: true, force: true });
   mkdirSync(directory, { mode: 0o700 });
   chmodSync(directory, 0o700);
   const tokens: string[] = [];
-  try {
-    for (let candidate = 1; candidate <= maxTokens; candidate++) {
-      const found = take(candidate);
-      if (found) [sequence, first] = [candidate, found];
-    }
-    if (first) {
-      store(first.token);
-      tokens.push(first.token);
-    }
-  } catch (error) {
-    journalCaught(error, "runner-worker.githubRead.open", null);
-  }
-  poll();
   const refresh = () => {
     poll();
     try {
-      const next = sequence < maxTokens ? take(sequence + 1) : null;
-      if (!next) return;
-      store(next.token);
-      tokens.push(next.token);
-      sequence += 1;
+      for (let candidate = maxTokens; candidate > sequence; candidate--) {
+        const next = take(candidate);
+        if (!next) continue;
+        store(next.token);
+        tokens.push(next.token);
+        sequence = candidate;
+        return;
+      }
     } catch (error) {
       journalCaught(error, "runner-worker.githubRead.refresh", null);
     }
   };
+  refresh();
   const timer = setInterval(refresh, intervalMs);
   timer.unref();
   return {
@@ -112,10 +101,20 @@ export function openGitHubReadConfig(
 
 function writeHosts(directory: string, token: string): void {
   const temporary = join(directory, `.hosts-${randomUUID()}.yml`);
+  const quoted = JSON.stringify(token);
   try {
     writeFileSync(
       temporary,
-      `github.com:\n    oauth_token: ${JSON.stringify(token)}\n    git_protocol: https\n    user: paws\n`,
+      [
+        "github.com:",
+        "    git_protocol: https",
+        "    user: paws",
+        `    oauth_token: ${quoted}`,
+        "    users:",
+        "        paws:",
+        `            oauth_token: ${quoted}`,
+        "",
+      ].join("\n"),
       { mode: 0o600, flag: "wx" },
     );
     chmodSync(temporary, 0o600);
