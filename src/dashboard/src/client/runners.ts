@@ -1367,41 +1367,73 @@ function runtimeCountLabel(runtimes: readonly RunnerRuntime[]): string {
   return [`${installed} installed`, failed ? `${failed} failed` : ""].filter(Boolean).join(", ");
 }
 
+const MAX_RUNNER_PACKAGES = 200;
+const RUNNER_PACKAGE_NAME = /^[a-z0-9][a-z0-9+.-]{0,99}$/;
+
 type RunnerPackages = {
   runnerId: string;
   packages: string[];
-  requested: { name: string; repositories: string[]; automatic: boolean }[];
-  states: { name: string; state: "installed" | "failed"; error: string | null }[];
+  requested: { name: string; repositories: string[] }[];
+  states: {
+    name: string;
+    state: "installed" | "failed";
+    version: string | null;
+    error: string | null;
+  }[];
   errors: { repository: string; error: string }[];
 };
 
-function runnerPackagesMarkup(list: RunnerPackages): string {
-  const requests = new Map(list.requested.map((request) => [request.name, request]));
+type RunnerPackageListing = RunnerPackages | { runnerId: string; error: string };
+
+function runnerPackagesPath(runnerId: string): string {
+  return `/api/settings/runner-packages?runner=${encodeURIComponent(runnerId)}`;
+}
+
+function runnerPackagesMarkup(list: RunnerPackageListing, busy: boolean): string {
+  if ("error" in list) return `<p role="status">${esc(list.error)}</p>`;
+  const disabled = busy ? " disabled" : "";
+  const full = list.packages.length >= MAX_RUNNER_PACKAGES;
+  const addDisabled = busy || full ? " disabled" : "";
+  const inputId = `runner-package-${esc(list.runnerId)}`;
   const states = new Map(list.states.map((state) => [state.name, state]));
-  const rows = [...new Set([...list.packages, ...requests.keys(), ...states.keys()])].sort();
-  return (
-    rows
-      .map((name) => {
-        const request = requests.get(name);
-        const state = states.get(name);
-        const status =
-          state?.state === "installed"
-            ? "Installed"
-            : state?.state === "failed"
-              ? `Install failed${state.error ? `: ${state.error}` : ""}`
-              : list.packages.includes(name) || request?.automatic
-                ? "Awaiting runner"
-                : "Not scheduled";
-        const source = request
-          ? `${request.automatic ? "Automatic · " : ""}${request.repositories.join(", ")}`
-          : "";
-        return `<div class="border-b border-border py-2 break-words"><p><strong>${esc(name)}</strong> · ${esc(status)}</p>${source ? `<p class="muted">${esc(source)}</p>` : ""}</div>`;
-      })
-      .join("") +
-    list.errors
-      .map(({ repository, error }) => `<p class="muted">${esc(repository)} · ${esc(error)}</p>`)
-      .join("")
-  );
+  const rows = list.packages
+    .map((name) => {
+      const state = states.get(name);
+      const status =
+        state?.state === "installed"
+          ? state.version
+            ? `Installed ${state.version}`
+            : "Installed"
+          : state?.state === "failed"
+            ? state.error
+              ? `Failed: ${state.error}`
+              : "Failed"
+            : "Waiting";
+      return `<li class="between gap-2 border-b border-border py-2"><div class="min-w-0 wrap-anywhere"><p><strong>${esc(name)}</strong></p><p class="muted">${esc(status)}</p></div><button class="btn shrink-0" type="button" aria-label="Remove ${esc(name)}" data-package-remove="${esc(name)}"${disabled}>Remove</button></li>`;
+    })
+    .join("");
+  const requested = list.requested
+    .filter(({ name }) => !list.packages.includes(name))
+    .map(
+      ({ name, repositories }) =>
+        `<li class="between gap-2 border-b border-border py-2"><div class="min-w-0 wrap-anywhere"><p><strong>${esc(name)}</strong></p><p class="muted">${esc(repositories.join(", "))}</p></div><button class="btn shrink-0" type="button" aria-label="Add ${esc(name)}" data-package-request="${esc(name)}"${addDisabled}>Add</button></li>`,
+    )
+    .join("");
+  const errors = list.errors
+    .map(
+      ({ repository, error }) =>
+        `<p class="muted wrap-anywhere">${esc(repository)} · ${esc(error)}</p>`,
+    )
+    .join("");
+  return `${rows ? `<ul aria-label="Configured packages" role="list">${rows}</ul>` : '<p class="muted">No packages configured.</p>'}
+    <form class="flex min-w-0 flex-col gap-1" data-runner-packages>
+      <label for="${inputId}">Package name</label>
+      <div class="flex min-w-0 items-center gap-2"><input class="min-w-0 max-w-sm flex-1" id="${inputId}" name="package" data-focus="${inputId}" autocapitalize="off" spellcheck="false" required${addDisabled}><button class="btn shrink-0" type="submit"${addDisabled}>Add package</button></div>
+    </form>
+    ${full ? `<p class="muted">This runner has the maximum of ${MAX_RUNNER_PACKAGES} packages.</p>` : ""}
+    <p class="muted">Packages stay installed after you remove them from this list.</p>
+    ${requested ? `<div class="min-w-0"><h4>Requested by repositories</h4><ul role="list">${requested}</ul></div>` : ""}
+    ${errors}`;
 }
 
 export function runnerDetailMarkup(
@@ -1419,7 +1451,7 @@ export function runnerDetailMarkup(
     repositoryDraft?: readonly string[] | null;
     workspaceRepositories?: readonly string[];
     catalog?: readonly AgentCatalogEntry[];
-    packages?: RunnerPackages | null;
+    packages?: RunnerPackageListing | null;
   },
 ): string {
   const id = esc(runner.id);
@@ -1482,7 +1514,8 @@ export function runnerDetailMarkup(
             : "",
           runnerRuntimesMarkup(runner.runtimes),
         );
-  const packages = manages && !revoked && view.packages ? runnerPackagesMarkup(view.packages) : "";
+  const packages =
+    manages && !revoked && view.packages ? runnerPackagesMarkup(view.packages, view.busy) : "";
   const card = `<section class="flex min-w-0 flex-col gap-4" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${activationMarkup(runner, accountOwner)}${
     revoked
       ? ""
@@ -1564,7 +1597,7 @@ export function createRunners() {
   let accounts: AccountSummary[] | undefined;
   let policies = new Map<string, HostPolicy>();
   let session: Session | null = null;
-  let packageListing: RunnerPackages | null = null;
+  let packageListing: RunnerPackageListing | null = null;
   let setupRequired = false;
   let workspaceReady = false;
   let usage: Usage[] = [];
@@ -1825,12 +1858,14 @@ export function createRunners() {
         );
       if (current !== generation) return;
       const packages =
-        identity.role === "admin" && target !== null
-          ? await api<RunnerPackages>(
-              `/api/settings/runner-packages?runner=${encodeURIComponent(target)}`,
-            ).catch((caught) => {
+        identity.role === "admin" &&
+        target !== null &&
+        list.runners.some((runner) => runner.id === target && runner.status !== "revoked") &&
+        hostListing?.hosts &&
+        !hostListing.hosts.some((host) => host.id === target)
+          ? await api<RunnerPackages>(runnerPackagesPath(target)).catch((caught) => {
               journalCaught(caught, "runners.load.packages", null);
-              return null;
+              return { runnerId: target, error: "System packages could not be loaded." };
             })
           : null;
       if (current !== generation) return;
@@ -2058,6 +2093,53 @@ export function createRunners() {
     pendingFocus = key;
   }
   function bind() {
+    const packageForm = root!.querySelector<HTMLFormElement>("form[data-runner-packages]");
+    const packageInput = packageForm?.querySelector<HTMLInputElement>("input");
+    const listing = packageListing;
+    if (packageForm && packageInput && listing?.runnerId === selected && "packages" in listing) {
+      const save = (packages: string[], clearInput: boolean) => {
+        if (packages.length > MAX_RUNNER_PACKAGES) return;
+        void change(async () => {
+          packageListing = await api<RunnerPackages>(
+            runnerPackagesPath(listing.runnerId),
+            { packages },
+            undefined,
+            "PUT",
+          );
+          if (selected !== listing.runnerId) return;
+          const input = root!.querySelector<HTMLInputElement>("form[data-runner-packages] input");
+          if (input) {
+            if (clearInput) input.value = "";
+            refocus(input.id);
+          }
+          feedback = "System packages saved.";
+        });
+      };
+      packageInput.addEventListener("input", () => packageInput.setCustomValidity(""));
+      packageForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const name = packageInput.value.trim();
+        const message = !RUNNER_PACKAGE_NAME.test(name)
+          ? "Use 1–100 lowercase letters, digits, +, . or -. Start with a letter or digit."
+          : listing.packages.includes(name)
+            ? "This package is already on the list."
+            : "";
+        packageInput.setCustomValidity(message);
+        if (packageInput.reportValidity()) save([...listing.packages, name], true);
+      });
+      for (const button of root!.querySelectorAll<HTMLButtonElement>("[data-package-request]"))
+        button.addEventListener("click", () => {
+          const name = button.dataset.packageRequest!;
+          if (RUNNER_PACKAGE_NAME.test(name)) save([...listing.packages, name], false);
+        });
+      for (const button of root!.querySelectorAll<HTMLButtonElement>("[data-package-remove]"))
+        button.addEventListener("click", () => {
+          save(
+            listing.packages.filter((name) => name !== button.dataset.packageRemove),
+            false,
+          );
+        });
+    }
     const updatesForm = root!.querySelector<HTMLFormElement>("[data-agent-updates]");
     updatesForm?.addEventListener("change", () => {
       if (!agentUpdates || busy) return;
