@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { seed } from "../pglite-fixtures";
+import { json, seed } from "../pglite-fixtures";
 import {
   claimNextJob,
   getWorkItem,
@@ -8,8 +8,11 @@ import {
   insertRun,
   openRunnerWorkCommandSteps,
   listItemHolds,
+  listRunnerOverview,
   recordRunnerRepositories,
   schedulerRunnerSlots,
+  takeTestPermit,
+  releaseTestPermit,
 } from "../../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../../src/runner-placement";
 import { JOB_KIND } from "../../src/core";
@@ -30,7 +33,7 @@ export default {
     "src/runner-work/control.ts",
   ],
   summary:
-    "Two items can start on the two-slot runner that allows their repository; the third remains queued with placement's refusal until another runner allows the repository.",
+    "Two agent turns fit on a two-slot runner alongside checks, health commands, rebase and helpers. A third waits until another runner allows the repository.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -56,6 +59,90 @@ export default {
       (await claimNextJob(db, { now: NOW, queues: [JOB_KIND.start] })) === null,
     );
     const agentbox = await pair("agentbox", 2, [REPOSITORY]);
+    const work = createRunnerWork({
+      store: db,
+      keyId: "fixture",
+      privateKey: generateKeyPairSync("ed25519").privateKey,
+      eventKey: Buffer.alloc(32),
+      now: () => NOW,
+    });
+    const expiresAt = NOW + 60_000;
+    const assignment = (itemId: string, runId: string) => ({
+      id: `assignment-${itemId}`,
+      runnerId: agentbox,
+      workspaceId: workspace.id,
+      runId,
+      itemId,
+      generation: 1,
+      issuedAt: NOW,
+      expiresAt,
+    });
+    const verifyingRun = async (itemId: string) => {
+      const run = await insertRun(db, { itemId, now: NOW, status: "active" });
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ state: "verifying", currentRunId: run.id })
+          .where(eq(q.t.workItem.id, itemId)),
+      );
+      return run.id;
+    };
+    const checks = async (itemId: string) => {
+      await queue(itemId);
+      const runId = await verifyingRun(itemId);
+      const repository = (await db.run((q) => getWorkItemRepositorySteps(q, itemId)))!;
+      return {
+        ...assignment(itemId, runId),
+        type: "checks" as const,
+        repository: { ...repository, baseSha: "a".repeat(40) },
+        closeoutRulesFirst: true as const,
+        rulecheckMode: "enforce" as const,
+      };
+    };
+    const firstChecks = await checks("checks");
+    const freshPermit = (runId: string) =>
+      takeTestPermit(db, { runId, runnerId: agentbox, now: NOW, cpus: 4, memoryGb: 1 });
+    proof.expect(
+      "the first check claims the available CPU budget",
+      (await freshPermit(firstChecks.runId)).granted,
+    );
+    await db.transaction((q) => work.assignSteps(q, firstChecks));
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.runnerCommand).values(
+          ["probe", "login_check"].map((kind) => ({
+            id: kind,
+            kind,
+            runnerId: agentbox,
+            envelope: json(db, {}),
+            expiresAt,
+          })),
+        ),
+      (q) =>
+        q.orm.insert(q.t.runnerRepositoryCommand).values({
+          id: "rebase",
+          runnerId: agentbox,
+          itemId: "checks",
+          payload: '{"type":"rebase"}',
+          state: "pending",
+          expiresAt,
+          createdAt: NOW,
+        }),
+      (q) =>
+        q.orm.insert(q.t.runnerHelper).values({
+          id: "classify",
+          purpose: "classify",
+          runnerId: agentbox,
+          workspaceId: workspace.id,
+          sessionId: "session-checks",
+          sessionGeneration: 1,
+          runnerFence: 0,
+          envelope: json(db, {}),
+          expiresAt,
+          acknowledgedAt: NOW,
+        }),
+    );
     const admitted = await pass();
     proof.expect("only two items are admitted", admitted.length === 2, admitted);
     proof.expect(
@@ -94,13 +181,6 @@ export default {
     await seed(db, (q) =>
       q.orm.update(q.t.workItem).set({ currentRunId: run.id }).where(eq(q.t.workItem.id, "a")),
     );
-    const work = createRunnerWork({
-      store: db,
-      keyId: "fixture",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
-      eventKey: Buffer.alloc(32),
-      now: () => NOW,
-    });
     const repository = (await db.run((q) => getWorkItemRepositorySteps(q, "a")))!;
     proof.expect(
       "an admitted start is still queued before assignment",
@@ -120,14 +200,7 @@ export default {
         q,
         {
           type: "run",
-          id: "assignment-a",
-          runnerId: agentbox,
-          workspaceId: workspace.id,
-          runId: run.id,
-          itemId: "a",
-          generation: 1,
-          issuedAt: NOW,
-          expiresAt: NOW + 60_000,
+          ...assignment("a", run.id),
           profile,
           ...(chosen?.account?.named
             ? {
@@ -160,6 +233,43 @@ export default {
       "assignment commits the run command, lease and running state",
       (await getWorkItem(db, "a"))?.state === "running" &&
         (await db.run((q) => openRunnerWorkCommandSteps(q, run.id)))?.runnerId === agentbox,
+    );
+    const second = await verifyingRun("b");
+    const account = chosen?.account?.named
+      ? { accountId: chosen.account.accountId, bindingId: chosen.account.bindingId }
+      : undefined;
+    await db.transaction((q) =>
+      work.assignSteps(q, {
+        ...assignment("b", second),
+        type: "review",
+        profile,
+        repository: { ...repository, baseSha: "a".repeat(40) },
+        prompt: "Review",
+        ...(account ? { account } : {}),
+      }),
+    );
+    const secondChecks = await checks("more-checks");
+    proof.expect(
+      "the next check waits while the first check uses the CPU budget",
+      !(await freshPermit(secondChecks.runId)).granted,
+    );
+    await releaseTestPermit(db, firstChecks.runId, NOW, true);
+    proof.expect(
+      "the next check claims the CPU budget after release",
+      (await freshPermit(secondChecks.runId)).granted,
+    );
+    await db.transaction((q) => work.assignSteps(q, secondChecks));
+    const overview = (await listRunnerOverview(db, workspace.id, NOW)).find(
+      (r) => r.id === agentbox,
+    );
+    proof.expect(
+      "the dashboard counts the run and review as the two occupied slots",
+      overview?.slots.used === 2 && overview.slots.total === 2,
+      overview?.slots,
+    );
+    proof.expect(
+      "a third agent turn cannot start while both slots are occupied",
+      !(await pass()).includes("c") && (await getWorkItem(db, "c"))?.state === "queued",
     );
     await recordRunnerRepositories(db, goldbox, [REPOSITORY], NOW + 1);
     proof.expect("newly allowed capacity admits the held item", (await pass()).includes("c"));

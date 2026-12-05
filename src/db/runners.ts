@@ -27,7 +27,7 @@ import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { bindSignedInAccountsToRunnerSteps, boundAgentAccountWhere } from "./agent-accounts";
 import {
   conversationsInUseSteps,
-  laneHelperSql,
+  runnerSlotOccupancySql,
   undeliveredHelperStreakSteps,
   wakeRunnerSlotWaitsSteps,
 } from "./runner-capacity";
@@ -371,7 +371,6 @@ export function* listRunnerOverviewSteps(
   now: number,
 ): Steps<RunnerOverview[]> {
   const {
-    run,
     runner,
     runnerCapacity: capacity,
     runnerCommand: command,
@@ -380,7 +379,6 @@ export function* listRunnerOverviewSteps(
     runnerWork: work,
     workspaceUser: owner,
   } = q.t;
-  const cutoff = runnerLeaseCutoff(now);
   const sessions = yield* listRunnerSessionsSteps(q, workspaceId, now);
   const pins = yield* listSkillsSteps(q);
   const conversations = yield* conversationsInUseSteps(
@@ -392,30 +390,6 @@ export function* listRunnerOverviewSteps(
   const onRunner = eq(work.runnerId, runner.id);
   const commandOnRunner = eq(command.runnerId, runner.id);
   const helperOnRunner = eq(helper.runnerId, runner.id);
-  const workSlots = q.orm
-    .select({ used: count() })
-    .from(work)
-    .innerJoin(run, eq(run.id, work.runId))
-    .where(
-      and(
-        onRunner,
-        or(
-          and(isNull(work.endedAt), gt(work.leaseUntil, cutoff)),
-          inArray(run.status, ["active", "provisioning"]),
-        ),
-      ),
-    );
-  const helperSlots = q.orm
-    .select({ used: count() })
-    .from(helper)
-    .where(
-      and(
-        helperOnRunner,
-        isNull(helper.endedAt),
-        gt(helper.expiresAt, now),
-        laneHelperSql(q, "runner_helper", now),
-      ),
-    );
   const least = sql`LEAST`;
   const rows = yield* q.all(
     q.orm
@@ -470,7 +444,7 @@ export function* listRunnerOverviewSteps(
             ),
           ),
         ),
-        used: sql<number>`${workSlots} + ${helperSlots}`.mapWith(Number),
+        used: runnerSlotOccupancySql(sql`${runner.id}`, now),
         // LEAST ignores a NULL where SQLite's MIN returns it, so a runner with no capacity row is
         // decided before either runs.
         total: sql<number>`CASE WHEN ${capacity.capacity} IS NULL THEN 1

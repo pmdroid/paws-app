@@ -272,6 +272,7 @@ function reviewContext(
   };
 }
 
+type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0] & { checks?: boolean };
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
 
 function commandAccount(account: PlacementAccount | undefined) {
@@ -390,7 +391,7 @@ export function createRemoteAgentRunner(options: {
   }
   async function select(
     itemId: string,
-    placement: Parameters<RunnerPlacement["candidates"]>[0],
+    placement: WorkPlacement,
     limit?: UsageLimit,
     rejected: PlacementRefusal[] = [],
   ) {
@@ -513,7 +514,7 @@ export function createRemoteAgentRunner(options: {
    */
   async function selectAfterHandover(
     itemId: string,
-    placement: Parameters<RunnerPlacement["candidates"]>[0],
+    placement: WorkPlacement,
     limit: UsageLimit | undefined,
     move: HandoverMove,
     onEvent: RunAgentOptions["onEvent"],
@@ -598,7 +599,7 @@ export function createRemoteAgentRunner(options: {
   }
   async function place(
     itemId: string,
-    placement: Parameters<RunnerPlacement["candidates"]>[0],
+    placement: WorkPlacement,
     rejected: PlacementRefusal[],
     offered: string[] = [],
     untils: number[] = [],
@@ -656,6 +657,7 @@ export function createRemoteAgentRunner(options: {
         continue;
       }
       function* full(q: Q): Steps<Omit<PlacementRefusal, "runnerId"> | null> {
+        if (placement.checks) return null;
         const runId = item!.currentRunId!;
         const { capacity, occupied } = yield* runnerOccupancySteps(q, runner.id, now(), runId);
         const pending = (yield* unassignedSteps(q, runId)).get(runner.id) ?? 0;
@@ -908,8 +910,9 @@ export function createRemoteAgentRunner(options: {
                 }),
               )
             : {};
-        const placementRequest: Parameters<RunnerPlacement["candidates"]>[0] = {
+        const placementRequest: WorkPlacement = {
           itemId,
+          checks: isChecks,
           ...(profile ? { profile } : {}),
           role: input.role,
           purpose: input.prepareOnly ? "prepare" : "work",
@@ -1978,18 +1981,27 @@ export function createRemoteAgentRunner(options: {
                   yield* work.identitySteps(q, selected.id, true);
                   yield* assertOwner(q);
                   signal.throwIfAborted();
-                  const others = (yield* unassignedSteps(q, selected.runId)).get(selected.id) ?? 0;
-                  if (
-                    !(yield* runnerHasCapacitySteps(q, selected.id, now(), selected.runId, others))
-                  )
-                    throw new RetryableRunnerError(
-                      selected.id,
-                      "Runner became busy before assignment",
-                      undefined,
-                      false,
-                      undefined,
-                      true,
-                    );
+                  if (!isChecks) {
+                    const others =
+                      (yield* unassignedSteps(q, selected.runId)).get(selected.id) ?? 0;
+                    if (
+                      !(yield* runnerHasCapacitySteps(
+                        q,
+                        selected.id,
+                        now(),
+                        selected.runId,
+                        others,
+                      ))
+                    )
+                      throw new RetryableRunnerError(
+                        selected.id,
+                        "Runner became busy before assignment",
+                        undefined,
+                        false,
+                        undefined,
+                        true,
+                      );
+                  }
                   yield* work.assignSteps(
                     q,
                     assigned,

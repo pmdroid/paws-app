@@ -485,12 +485,13 @@ export function createRunnerWork(options: {
     )
       throw new Error("Runner is not accepting this assignment.");
     if (
-      (yield* runnerCancelPendingSteps(q, command.runnerId)) &&
+      command.type !== "checks" &&
       !(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId))
-    )
-      throw new RunnerTeardownPending([command.runnerId]);
-    if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId)))
+    ) {
+      if (yield* runnerCancelPendingSteps(q, command.runnerId))
+        throw new RunnerTeardownPending([command.runnerId]);
       throw new Error("Runner is occupied by active work.");
+    }
     let item;
     if (command.type === "task") {
       const scoped = yield* responseTaskSteps(

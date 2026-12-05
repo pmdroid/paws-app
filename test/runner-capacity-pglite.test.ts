@@ -162,7 +162,7 @@ describeSharedPglite((store) => {
     });
   });
 
-  test("occupancy counts leased work, work helpers, retros and unresolved teardown", async () => {
+  test("occupancy counts leased agent work, retros and unresolved teardown", async () => {
     const db = store();
     await seedRunner(db, "box");
     await seedCapacity(db, "box");
@@ -175,12 +175,13 @@ describeSharedPglite((store) => {
     await seedHelper(db, "stale", { expiresAt: NOW });
     await seedRetro(db, "retro-live");
     await seedRetro(db, "retro-released", 1);
-    expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 4 });
-    expect(await occupancy(db, "leased")).toEqual({ capacity: 4, occupied: 3 });
+    expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 3 });
+    expect(await occupancy(db, "leased")).toEqual({ capacity: 4, occupied: 2 });
     const has = (extra: number) =>
       db.run((q) => runnerHasCapacitySteps(q, "box", NOW, "leased", extra));
     expect(await has(0)).toBe(true);
-    expect(await has(1)).toBe(false);
+    expect(await has(1)).toBe(true);
+    expect(await has(2)).toBe(false);
   });
 
   test("slots stay held between commands until CI waits or the run is excluded", async () => {
