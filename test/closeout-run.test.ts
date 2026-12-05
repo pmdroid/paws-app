@@ -193,6 +193,7 @@ describe("closeout command runner", () => {
         mode: "selected",
         reasons: ["test/math.test.ts reaches a changed path"],
         selected: 1,
+        targets: ["test/math.test.ts"],
         base: fx.base,
         head: fx.head,
         selectedBy: "graph",
