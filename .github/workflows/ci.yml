@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, "paws-ci/**"]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/paws-ci/') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-timing-snapshot:
