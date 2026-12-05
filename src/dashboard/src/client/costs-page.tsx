@@ -3,7 +3,6 @@ import { dashboardIssuePath } from "../../../dashboard-links";
 import { journalCaught } from "../journal";
 import { CostsSettings } from "./costs-settings";
 import {
-  agentMoney,
   allUnreported,
   compactTokens,
   fetchCosts,
@@ -54,6 +53,27 @@ const series = [
 
 function agentMicros(row: CostTotals | undefined, currency: string): number {
   return row?.agent.costs.find((cost) => cost.currency === currency)?.micros ?? 0;
+}
+
+function AgentAmount({
+  micros,
+  currency,
+  estimatedMicros = 0,
+}: CostTotals["agent"]["costs"][number]) {
+  return (
+    <>
+      {money(micros, currency)}
+      {estimatedMicros > 0 && " "}
+      {estimatedMicros > 0 && (
+        <span
+          className="text-xs text-muted-foreground"
+          title={`Includes ${money(estimatedMicros, currency)} estimated from token counts and model prices`}
+        >
+          estimated
+        </span>
+      )}
+    </>
+  );
 }
 
 function currencies(rows: CostRow[]): string[] {
@@ -108,10 +128,8 @@ function CostTable({ rows, group }: { rows: CostRow[]; group: string }) {
       </TableHeader>
       <TableBody>
         {sortedRows(rows).map(({ key, label, scope, agent, runner, vm }) => {
-          const costs = agentMoney(agent);
           const unreported = allUnreported(agent);
           const cells = [
-            costs.join(" / ") || (unreported ? "Not reported" : money(0)),
             money(runner.micros),
             money(vm.micros),
             unreported ? "Not reported" : formatCount(agent.totalTokens),
@@ -128,8 +146,20 @@ function CostTable({ rows, group }: { rows: CostRow[]; group: string }) {
                   </span>
                 )}
               </th>
+              <TableCell className="py-1 text-right whitespace-nowrap">
+                {agent.costs.length
+                  ? agent.costs.map((cost, i) => (
+                      <span key={cost.currency}>
+                        {i > 0 && " / "}
+                        <AgentAmount {...cost} />
+                      </span>
+                    ))
+                  : unreported
+                    ? "Not reported"
+                    : money(0)}
+              </TableCell>
               {cells.map((value, i) => (
-                <TableCell key={columns[i + 1]} className="py-1 text-right whitespace-nowrap">
+                <TableCell key={columns[i + 2]} className="py-1 text-right whitespace-nowrap">
                   {value}
                 </TableCell>
               ))}
@@ -213,30 +243,35 @@ type LoadedCosts = Awaited<ReturnType<typeof fetchCosts>> & { from: string; unus
 type Result = { key: string; data: LoadedCosts | null };
 
 export function CostsPage({ admin }: { admin: boolean }) {
-  if (!admin) return <CostsOverview admin={false} />;
+  const [revision, setRevision] = useState(0);
   return (
-    <Tabs defaultValue="overview">
+    <Tabs
+      defaultValue="overview"
+      onValueChange={(tab) => {
+        if (tab === "overview" && admin) setRevision((value) => value + 1);
+      }}
+    >
       <h1 className="mb-2 text-[length:var(--t-title)] font-semibold">Costs</h1>
       <TabsList aria-label="Costs">
         <TabsTrigger value="overview">Overview</TabsTrigger>
         <TabsTrigger value="settings">Settings</TabsTrigger>
       </TabsList>
       <TabsContent value="overview" keepMounted>
-        <CostsOverview admin />
+        <CostsOverview admin={admin} revision={revision} />
       </TabsContent>
       <TabsContent value="settings">
-        <CostsSettings />
+        <CostsSettings admin={admin} />
       </TabsContent>
     </Tabs>
   );
 }
 
-function CostsOverview({ admin }: { admin: boolean }) {
+function CostsOverview({ admin, revision }: { admin: boolean; revision: number }) {
   const [days, setDays] = useState(30);
   const [group, setGroup] = useState("day");
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
-  const key = JSON.stringify([group, days, retry, admin]);
+  const key = JSON.stringify([group, days, retry, admin, revision]);
   const data = result?.key === key ? result.data : undefined;
   useEffect(() => {
     const controller = new AbortController();
@@ -274,11 +309,9 @@ function CostsOverview({ admin }: { admin: boolean }) {
   }, [admin, days, group, key]);
   const agent = data?.total.agent;
   const noUsage = agent !== undefined && allUnreported(agent);
-  const agentCosts = agent ? agentMoney(agent) : [];
   return (
     <section className="grid min-w-0 gap-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        {!admin && <h1 className="text-[length:var(--t-title)] font-semibold">Costs</h1>}
         <div className="flex flex-wrap gap-2 [&>[data-slot=native-select-wrapper]]:w-auto">
           <NativeSelect
             aria-label="Date range"
@@ -325,10 +358,14 @@ function CostsOverview({ admin }: { admin: boolean }) {
           >
             <div>
               <dt>Agent cost</dt>
-              {(agentCosts.length ? agentCosts : [noUsage ? "Not reported" : money(0)]).map(
-                (value) => (
-                  <dd key={value}>{value}</dd>
-                ),
+              {data.total.agent.costs.length ? (
+                data.total.agent.costs.map((cost) => (
+                  <dd key={cost.currency}>
+                    <AgentAmount {...cost} />
+                  </dd>
+                ))
+              ) : (
+                <dd>{noUsage ? "Not reported" : money(0)}</dd>
               )}
             </div>
             <div>
