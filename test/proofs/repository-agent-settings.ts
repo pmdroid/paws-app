@@ -73,7 +73,7 @@ export default {
     file = parseRepositoryConfig(`version: 1
 agents:
   allowed: [codex]
-  models: [sol]
+  models: [gpt-6.1-sol]
   max_effort: medium
   implementer: { agent: codex, model: sol, effort: high }
   reviewer: { agent: codex, model: gpt-6.2-sol }
@@ -85,13 +85,14 @@ agents:
         ? await proof.store.run((q) => getRunProfileSteps(q, item.currentRunId!))
         : null;
     };
-    await proof.waitFor("first run reports both limits", () =>
+    const reportsLimits = await proof.waitFor("first run reports both limits", () =>
       ["clamped to medium", "not allowed for this repository"].every((message) =>
         proof.linear.progress.some(
           ({ kind, body }) => kind === "thought" && body.includes(message),
         ),
       ),
     );
+    proof.expect("Linear reports the YAML effort clamp and model rejection", reportsLimits);
     const first = (await snapshot(ACME.issueId)) as { profiles: unknown };
     proof.expect(
       "the workspace reviewer is selected and the implementer runs at medium",
