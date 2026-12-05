@@ -49,6 +49,7 @@ import {
   spawnArgv,
 } from "./run/exec";
 import { withRetryLock } from "./run/lock";
+import { RULECHECK_CHECK_ID, rulecheckTreeDigest } from "./run/rulecheck";
 import type { CloseoutProgress } from "./run/progress";
 import {
   reusableProbeChecks,
@@ -273,6 +274,32 @@ export async function hasRulecheckRules(repo: string, commit: string): Promise<b
     gitReader.listBlobs(repo, commit, path),
   );
   return !listed.ok || listed.blobs.some((entry) => entry.path.startsWith(path + "/"));
+}
+
+/**
+ * The agent's own Rulecheck run Closeout can reuse: one on `head` with main's rules at `base`,
+ * whose `.rulecheck` tree still has the digest it recorded. Its stdout is the `RulecheckResult`.
+ */
+export async function trustedRulecheckPass(
+  repo: string,
+  passes: readonly TurnPass[],
+  base: string,
+  head: string,
+): Promise<TurnPass | undefined> {
+  const candidates = passes.filter(
+    (pass) =>
+      pass.id === RULECHECK_CHECK_ID &&
+      !pass.rejected &&
+      !pass.truncated &&
+      pass.head === head &&
+      pass.base === base,
+  );
+  if (candidates.length === 0) return undefined;
+  const listed = await filled({ repo, git: gitReader }, () =>
+    gitReader.listBlobs(repo, base, ".rulecheck"),
+  );
+  const digest = listed.ok ? rulecheckTreeDigest(listed.blobs) : undefined;
+  return digest === undefined ? undefined : candidates.find((pass) => pass.command === digest);
 }
 
 export async function trustedChangedPaths(

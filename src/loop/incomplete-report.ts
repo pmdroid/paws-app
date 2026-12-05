@@ -54,3 +54,34 @@ export function readRulecheckResult(report: string): RulecheckResult | undefined
     return undefined;
   }
 }
+
+/**
+ * The agent's recorded Rulecheck result Closeout may reuse: a clean one, or findings in `shadow`
+ * mode. In `enforce` mode the checks command runs Rulecheck again and stops on findings first.
+ */
+export function reusableRulecheck(
+  stdout: string,
+  mode: "shadow" | "enforce",
+): RulecheckResult | undefined {
+  try {
+    const result = rulecheckResult.safeParse(JSON.parse(stdout)).data;
+    return result?.outcome === "clean" || (result?.outcome === "findings" && mode === "shadow")
+      ? result
+      : undefined;
+  } catch (error) {
+    journalCaught(error, "orchestrator.reusableRulecheck.parse", null);
+    return undefined;
+  }
+}
+
+/** The runner's report with the reused Rulecheck result, unless the runner ran Rulecheck itself. */
+export function withRulecheck(report: string, result: RulecheckResult): string {
+  try {
+    const parsed = JSON.parse(report) as Record<string, unknown> | null;
+    if (parsed && typeof parsed === "object" && parsed.rulecheck === undefined)
+      return JSON.stringify({ ...parsed, rulecheck: result });
+  } catch (error) {
+    journalCaught(error, "orchestrator.withRulecheck.parse", null);
+  }
+  return report;
+}

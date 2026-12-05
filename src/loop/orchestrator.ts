@@ -279,6 +279,9 @@ import {
   reviewRequirements,
   trustedPolicyFiles,
   trustedProbePassIds,
+  trustedRulecheckPass,
+  RULECHECK_CHECK_ID,
+  type RulecheckResult,
   trustedOriginMain,
   trustedRootFilesAt,
   trustedKnownMain,
@@ -762,7 +765,13 @@ import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
-import { readRulecheckResult, incompleteReport, listsNoChecks } from "./incomplete-report";
+import {
+  readRulecheckResult,
+  incompleteReport,
+  listsNoChecks,
+  reusableRulecheck,
+  withRulecheck,
+} from "./incomplete-report";
 import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./conflict-checks";
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
 import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
@@ -6079,6 +6088,7 @@ export class Orchestrator {
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
     const runnerChecks = new Map<string, Promise<string | undefined>>();
     let carriedProbes: Promise<string[]> | undefined;
+    let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
       const key = `${commit}${later ? `:${stepId}` : ""}`;
@@ -6093,7 +6103,14 @@ export class Orchestrator {
                 head,
               ))
             : Promise.resolve([]);
-        checks = probes.then((ids) =>
+        // The agent's own Rulecheck run on this head, with main's rules unchanged since.
+        const rulecheck =
+          commit === head && rulecheckScheduled && mirror
+            ? (carriedRulecheck ??= trustedRulecheckPass(mirror.path, fromTurn, base, head).then(
+                (pass) => (pass ? reusableRulecheck(pass.stdout, rulecheckMode) : undefined),
+              ))
+            : Promise.resolve(undefined);
+        checks = Promise.all([probes, rulecheck]).then(([ids, reused]) =>
           this.runRunnerCloseout(item, deps, {
             worktree,
             base,
@@ -6114,7 +6131,15 @@ export class Orchestrator {
               commit === head && allowFromCi
                 ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
                 : [],
-            carried: commit === head ? [...carried.map((entry) => entry.id), ...ids] : [],
+            carried:
+              commit === head
+                ? [
+                    ...carried.map((entry) => entry.id),
+                    ...ids,
+                    ...(reused ? [RULECHECK_CHECK_ID] : []),
+                  ]
+                : [],
+            ...(reused ? { rulecheck: reused } : {}),
             ...(commit === head && since ? { since } : {}),
           }),
         );
@@ -6325,6 +6350,8 @@ export class Orchestrator {
       probeJobId?: number;
       rulecheckScheduled?: boolean;
       rulecheckMode: "shadow" | "enforce";
+      /** The agent's Rulecheck result this run reuses; the runner skips Rulecheck. */
+      rulecheck?: RulecheckResult;
     },
   ): Promise<string | undefined> {
     const { worktree, head, assertCurrent } = input;
@@ -6389,6 +6416,11 @@ export class Orchestrator {
           await lane.release();
         }
         if (lane.failed !== undefined) throw lane.failed;
+        if (input.rulecheck && result.closeoutReport)
+          result = {
+            ...result,
+            closeoutReport: withRulecheck(result.closeoutReport, input.rulecheck),
+          };
         await assertCurrent();
         const { ref } = await this.itemHead(item);
         const stored = this.storedCandidates();

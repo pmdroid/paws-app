@@ -32,7 +32,12 @@ import { scrubText } from "./run/scrub";
 import { git, readHead, resolveCommit } from "./run/exec";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
 import { probeArgv, probeCheckId } from "./rule-result";
-import { runRulecheck, type RulecheckResult } from "./run/rulecheck";
+import {
+  localRulecheckDigest,
+  RULECHECK_CHECK_ID,
+  runRulecheck,
+  type RulecheckResult,
+} from "./run/rulecheck";
 import {
   countEvidence,
   evidenceRequest,
@@ -235,6 +240,8 @@ type Listed = {
   select?: TestSelect;
   dir?: string;
   probe?: { rule: ResolvedRule; bytes: Uint8Array };
+  /** Rulecheck with main's rules at `base`, whose `.rulecheck` tree has `digest`. */
+  rulecheck?: { base: string; digest: string };
 };
 
 type Prepared =
@@ -354,7 +361,11 @@ export function createCloseoutSession(
           await comparisonBase(workspace),
         )
       : [];
-    const required = select(policy, paths, options.probeChecks);
+    const rulecheck = options.probeChecks ? await listedRulecheck(workspace) : undefined;
+    const required = [
+      ...(rulecheck ? [rulecheck] : []),
+      ...select(policy, paths, options.probeChecks),
+    ];
     return {
       kind: "ready",
       policy,
@@ -395,7 +406,7 @@ export function createCloseoutSession(
   };
 
   const rulecheck = async () => {
-    if (!options.builtinRulecheck) return;
+    if (!options.builtinRulecheck || skipped.has(RULECHECK_CHECK_ID)) return;
     options.signal?.throwIfAborted();
     const gitEnv = commandEnv();
     const base = await resolveCommit(workspace, "refs/remotes/origin/main", gitEnv);
@@ -531,7 +542,10 @@ export function createCloseoutSession(
           );
           // Select again for the files as they are now; published evidence and rule results
           // belong to the old candidate.
-          const required = select(policy, current.paths, options.probeChecks);
+          const required = [
+            ...prepared.required.filter((item) => item.rulecheck),
+            ...select(policy, current.paths, options.probeChecks),
+          ];
           prepared = {
             ...prepared,
             required,
@@ -959,6 +973,64 @@ async function runDetachedProbe(
   }
 }
 
+async function listedRulecheck(workspace: string): Promise<Listed | undefined> {
+  const env = commandEnv();
+  const base = await resolveCommit(workspace, "refs/remotes/origin/main", env);
+  const digest = base === null ? undefined : await localRulecheckDigest(workspace, base, env);
+  if (base === null || digest === undefined) return undefined;
+  return {
+    id: RULECHECK_CHECK_ID,
+    kind: "rule",
+    hint: "Rulecheck with main's rules on the committed head.",
+    differentModel: false,
+    matched: [],
+    timeoutSeconds: 600,
+    rulecheck: { base, digest },
+  };
+}
+
+/**
+ * Exit 0 whenever Rulecheck gave a result, with the `RulecheckResult` as stdout: the repository's
+ * Rulecheck mode, which Paws applies in Closeout, decides what findings mean.
+ */
+async function runRulecheckCheck(
+  workspace: string,
+  base: string,
+  head: string,
+  options: CloseoutSessionOptions,
+): Promise<CommandOutcome> {
+  const env = commandEnv({ runtimeBinPaths: options.runtimeBinPaths, basePath: options.basePath });
+  const result = await runRulecheck({ repo: workspace, base, head, env, signal: options.signal });
+  if (result === undefined) {
+    const output = options.signal?.aborted ? "" : "Main has no Rulecheck rules.";
+    return { ...NOT_STARTED, cancelled: options.signal?.aborted === true, output, full: output };
+  }
+  const output = [
+    result.outcome === "unjudged"
+      ? `Rulecheck couldn't judge this head (${result.reason}); Closeout runs it again.`
+      : result.outcome === "findings"
+        ? "Rulecheck has findings. Closeout fails on them when the repository enforces Rulecheck."
+        : undefined,
+    ...result.findings.map(
+      (finding) =>
+        `${finding.path}:${finding.line}:${finding.column} ${finding.ruleId}: ${finding.remediation}`,
+    ),
+    result.findingsOmitted ? `${result.findingsOmitted} more findings.` : undefined,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return {
+    code: 0,
+    timedOut: false,
+    cancelled: false,
+    output,
+    full: [output, result.stderrTail].filter(Boolean).join("\n"),
+    stdout: JSON.stringify(result),
+    stderr: result.stderrTail,
+    truncated: false,
+  };
+}
+
 function ruleBroke(result: SessionRuleResult): boolean {
   return !result.timedOut && result.exitCode !== null && result.exitCode !== 0;
 }
@@ -1151,7 +1223,8 @@ async function runId(
   }
   const known =
     [...policy.setup, ...policy.items].some((item) => item.id === id) ||
-    (options.probeChecks && policy.rules.some((rule) => probeCheckId(rule.id) === id));
+    (options.probeChecks && policy.rules.some((rule) => probeCheckId(rule.id) === id)) ||
+    required.some((entry) => entry.id === id && entry.rulecheck);
   if (!known) return `No closeout check ${id}. Call list_checks.`;
   const item = required.find((entry) => entry.id === id);
   if (item === undefined) return `Check ${id} is not required for the current changes.`;
@@ -1183,7 +1256,7 @@ async function runId(
     const failure = failedOn.get(step.id);
     return failure?.fingerprint === fingerprint && !busy(step.id) ? failure.text : undefined;
   };
-  if (item.probe) return (await tracked(item, max)).text;
+  if (item.probe || item.rulecheck) return (await tracked(item, max)).text;
   if (item.kind === "command" || item.kind === "setup") {
     const before = item.kind === "setup" ? required.indexOf(item) : required.length;
     for (const step of required.slice(0, before)) {
@@ -1244,15 +1317,24 @@ async function execute(
   const head = await readHead(workspace, gitEnv);
   const base = await comparisonBase(workspace);
   const probe = item.probe;
-  const argv = probe && base && head ? probeArgv(probe.rule, base, head) : (item.exec ?? []);
+  const checked = item.rulecheck;
+  const argv = checked
+    ? ["rulecheck", "check"]
+    : probe && base && head
+      ? probeArgv(probe.rule, base, head)
+      : (item.exec ?? []);
   if (probe && (!base || !head))
     return { ok: false, text: "The probe base or head is unavailable." };
-  try {
-    options.allowCommand?.(argv);
-  } catch (error) {
-    journalCaught(error, "session.execute.allowCommand", item?.id);
-    const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, text: message };
+  if (checked && !head) return { ok: false, text: "The Rulecheck head is unavailable." };
+  // Rulecheck is Paws' own check, not a command from the policy.
+  if (!checked) {
+    try {
+      options.allowCommand?.(argv);
+    } catch (error) {
+      journalCaught(error, "session.execute.allowCommand", item?.id);
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, text: message };
+    }
   }
   const cleanBefore = await clean(workspace);
   const covered = await coveredOf(workspace, item, policyDigest);
@@ -1260,7 +1342,7 @@ async function execute(
     head: head ?? "",
     id: item.id,
     kind: item.kind,
-    command: probe?.rule.probeSha256 ?? argv.join(" "),
+    command: checked?.digest ?? probe?.rule.probeSha256 ?? argv.join(" "),
     attempt: (memory.get(item.id)?.failures ?? 0) + 1,
     maxAttempts: max,
   };
@@ -1287,6 +1369,8 @@ async function execute(
     probe && base && head
       ? await runDetachedProbe(workspace, probe, base, head, options, draft)
       : undefined;
+  const ranRulecheck =
+    checked && head ? await runRulecheckCheck(workspace, checked.base, head, options) : undefined;
   const tests =
     item.select !== undefined && head !== null && missing === undefined
       ? await runTestCheck({
@@ -1307,6 +1391,7 @@ async function execute(
       : undefined;
   const result =
     ranProbe ??
+    ranRulecheck ??
     tests?.results.at(-1) ??
     (tests !== undefined
       ? { ...NOT_STARTED, timedOut: tests.problem === undefined }
@@ -1380,7 +1465,7 @@ async function execute(
       stdout: stdout.text,
       stderr: stderr.text,
       truncated: result.truncated || stdout.cut || stderr.cut,
-      base: base ?? "",
+      base: checked?.base ?? base ?? "",
       policyDigest,
       clean: cleanBefore && cleanAfter && state.result!.head !== "",
     };
@@ -1405,7 +1490,8 @@ async function execute(
     else state.covered = covered;
     memory.set(item.id, state);
     finished("passed");
-    return { ok: true, text: [`${item.id} passed.`, tests?.note].filter(Boolean).join(" ") };
+    const text = [`${item.id} passed.`, tests?.note].filter(Boolean).join(" ");
+    return { ok: true, text: [text, ranRulecheck?.output].filter(Boolean).join("\n") };
   }
   state.failures += 1;
   delete state.covered;

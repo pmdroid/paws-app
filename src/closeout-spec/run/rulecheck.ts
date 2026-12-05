@@ -1,4 +1,5 @@
 import { journalCaught } from "../../journal";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,40 @@ export type RulecheckResult = {
   stderrTail: string;
   reason?: string;
 };
+
+/** The check id the agent's session lists Rulecheck under, and Paws carries when it reuses it. */
+export const RULECHECK_CHECK_ID = "rulecheck";
+
+/** The digest of main's `.rulecheck` tree a recorded Rulecheck result was judged with. */
+export function rulecheckTreeDigest(
+  blobs: readonly { mode: string; object: string; path: string }[],
+): string | undefined {
+  if (!blobs.some((blob) => blob.path.startsWith(".rulecheck/rules/"))) return undefined;
+  const lines = blobs
+    .map((blob) => `${blob.mode} ${blob.object.toLowerCase()} ${blob.path}\n`)
+    .sort();
+  return createHash("sha256").update(lines.join("")).digest("hex");
+}
+
+/** The `.rulecheck` tree digest at `commit` in a local repository; undefined without rules. */
+export async function localRulecheckDigest(
+  repo: string,
+  commit: string,
+  env: Record<string, string>,
+): Promise<string | undefined> {
+  const listed = await git(repo, ["ls-tree", "-r", "-z", commit, "--", ".rulecheck"], env);
+  if (!listed.ok) return undefined;
+  const blobs = listed.stdout
+    .toString("utf8")
+    .split("\0")
+    .filter(Boolean)
+    .map((record) => {
+      const [meta = "", path = ""] = record.split("\t");
+      const [mode = "", , object = ""] = meta.split(" ");
+      return { mode, object, path };
+    });
+  return rulecheckTreeDigest(blobs);
+}
 
 const RULECHECK_MISSING = "Rulecheck isn't installed; pin it in mise.toml";
 const TIMEOUT_SECONDS = 600;
