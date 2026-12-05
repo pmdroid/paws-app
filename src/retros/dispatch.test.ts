@@ -13,6 +13,7 @@ import {
   getRetroDispatch,
   listRetroAttempts,
   listRetroItems,
+  markRun,
   readRetroArtifact,
   recordAccountObservation,
   recordRunnerAccountCapability,
@@ -34,6 +35,8 @@ import {
 import { FIXTURE_END, FIXTURE_REPO, FIXTURE_START, fixturePattern } from "./result.fixtures";
 import { seed } from "../../test/pglite-fixtures";
 import { copyMigratedPglite, tempStore } from "../../test/pglite";
+
+import { seedSlotOccupant } from "../../test/runner-rows";
 
 const listRetroDispatches = (db: Db, retroId: string) =>
   db.run((q) =>
@@ -245,28 +248,13 @@ function fakeRunner(runnerId: string, clock: { now: number }) {
   return runner;
 }
 
-function occupyWithHelper(db: Db, runnerId: string, until: number) {
-  return seed(db, (q) =>
-    q.orm.insert(q.t.runnerHelper).values({
-      id: "helper-1",
-      runnerId,
-      workspaceId: "ws",
-      sessionId: "session-PAS-817",
-      sessionGeneration: 0,
-      runnerFence: 0,
-      envelope: {},
-      expiresAt: until,
-    }),
-  );
-}
-
 describe("retro dispatch, composed with a fake runner", () => {
   test("waits for capacity, dispatches once, survives a restart and publishes one report despite a duplicate", async () => {
     const { db, clock, open, restart, digestSha256 } = await world({ restartable: true });
     const account = await addRunner(db, { id: "R1" });
     const runner = fakeRunner("R1", clock);
     await runner.seen(db);
-    await occupyWithHelper(db, "R1", clock.now + 600_000);
+    const occupant = await seedSlotOccupant(db, "R1", "ws", clock.now);
     let dispatcher = open(db);
 
     await dispatcher.tick();
@@ -287,11 +275,12 @@ describe("retro dispatch, composed with a fake runner", () => {
     });
     expect((await dispatcher.generation("r1"))!.waitMs).toBe(60_000);
 
+    await markRun(db, occupant, "ended", clock.now);
     await seed(db, (q) =>
       q.orm
-        .update(q.t.runnerHelper)
-        .set({ endedAt: clock.now })
-        .where(eq(q.t.runnerHelper.id, "helper-1")),
+        .update(q.t.runnerWork)
+        .set({ endedAt: clock.now, teardownConfirmedAt: clock.now })
+        .where(eq(q.t.runnerWork.runId, occupant)),
     );
     await dispatcher.tick();
     const [dispatch] = await listRetroDispatches(db, "r1");

@@ -24,6 +24,8 @@ import { workspaceId } from "../../src/workspace";
 import { copyMigratedPglite } from "../pglite";
 import { seedCredential, signInFixtureRunner } from "../pglite-fixtures";
 
+import { seedSlotOccupant } from "../runner-rows";
+
 export async function probeAgentModels(
   root: string,
   observe: (name: string, passed: boolean, value: unknown) => void,
@@ -283,29 +285,7 @@ export async function probeAgentModels(
     observe("offline and cooling hosts retain cached choices", true, {});
     now += 6 * 60 * 60_000 + 1;
     await seen(now);
-    await exec((q) =>
-      q.orm.insert(q.t.linearSession).values({
-        sessionId: "models-busy",
-        issueId: "issue",
-        organizationId: "org",
-        appUserId: "app",
-        creatorId: "owner",
-        generation: 0,
-        createdAt: now,
-      }),
-    );
-    await exec((q) =>
-      q.orm.insert(q.t.runnerHelper).values({
-        id: "models-busy",
-        runnerId,
-        workspaceId: workspace,
-        sessionId: "models-busy",
-        sessionGeneration: 0,
-        runnerFence: 0,
-        envelope: {},
-        expiresAt: now + 60_000,
-      }),
-    );
+    const occupant = await seedSlotOccupant(db, runnerId, workspace, now);
     await catalog.refresh();
     assert.equal(await count(), 2);
     observe("background discovery yields to active runner work", true, {});
@@ -315,9 +295,9 @@ export async function probeAgentModels(
     observe("background discovery probes a busy runner that has a free slot", true, {});
     await exec((q) =>
       q.orm
-        .update(q.t.runnerHelper)
-        .set({ endedAt: now })
-        .where(eq(q.t.runnerHelper.id, "models-busy")),
+        .update(q.t.runnerWork)
+        .set({ endedAt: now, teardownConfirmedAt: now })
+        .where(eq(q.t.runnerWork.runId, occupant)),
     );
     await catalog.refresh();
     assert.equal(await count(), 3);

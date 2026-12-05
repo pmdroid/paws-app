@@ -801,15 +801,13 @@ export async function probeRunnerWork(
       await control.setStatus(principal, firstRunner, "active");
       const helper = await helpers.dispatch(helperInput);
       const review = { ...afterCancel, type: "review" as const, id: workspaceId(), generation: 3 };
-      await assert.rejects(work.assign(review), /occupied/);
-      await work.heartbeat(firstRunner, 2);
       await work.assign({ ...released, id: workspaceId(), generation: 3 });
       await assert.rejects(work.assign(review), /occupied/);
       await assert.rejects(helpers.dispatch(helperInput), /busy/);
       await work.finish(released.runId, 3);
       await work.heartbeat(firstRunner, 1);
-      await helpers.finish(helper.command.id);
       await work.assign(review);
+      await helpers.finish(helper.command.id);
       const commandCount = await storedCommands(db);
       await assert.rejects(
         work.assign({ ...released, id: workspaceId(), generation: 3 }),

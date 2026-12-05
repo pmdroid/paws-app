@@ -1,3 +1,4 @@
+import { insertQueuedItem } from "../src/db";
 import type { Db } from "../src/db";
 import { json, seed } from "./pglite-fixtures";
 
@@ -44,7 +45,13 @@ export function seedWork(
   db: Db,
   runId: string,
   runnerId: string,
-  row: { generation?: number; commandId?: string; leaseUntil?: number; endedAt?: number } = {},
+  row: {
+    workspaceId?: string;
+    generation?: number;
+    commandId?: string;
+    leaseUntil?: number;
+    endedAt?: number;
+  } = {},
 ) {
   return seed(db, (q) =>
     q.orm.insert(q.t.runnerWork).values({
@@ -97,4 +104,11 @@ export function seedResult(
       .insert(q.t.runnerResult)
       .values({ runId, generation, commandId, payload: json(db, payload), receivedAt: 0 }),
   );
+}
+
+export async function seedSlotOccupant(db: Db, runnerId: string, workspaceId: string, now: number) {
+  const item = await insertQueuedItem(db, { id: "slot-occupant", now });
+  await seedRun(db, item.id, item.id);
+  await seedWork(db, item.id, runnerId, { workspaceId });
+  return item.id;
 }
