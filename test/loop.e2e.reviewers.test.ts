@@ -940,7 +940,7 @@ test.each(["pending", "merged"] as const)(
         github.merged.map((pull) => `Add ok.txt for the seeded check (#${pull.number})`),
       );
       expect(github.opened[0]?.body).toStartWith(
-        "Fixes ENG-90\n\nWrites ok.txt.\n\nVerified with test -f ok.txt.\n\nCloseout: accepted",
+        "Fixes ENG-90\n\nWrites ok.txt.\n\nVerified with test -f ok.txt.\n\n**Closeout: accepted**",
       );
     } finally {
       await orchestrator.shutdown().catch(() => undefined);

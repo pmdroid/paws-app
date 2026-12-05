@@ -15,6 +15,7 @@ import {
   type GitHubBinding,
 } from "../github";
 import { withLeftForLater } from "../core";
+import { formatStoredPullRequestCloseout } from "../closeout";
 
 const CLOSED_STATES = new Set(["merged", "completed", "cancelled"]);
 
@@ -66,10 +67,11 @@ export async function applyPullRequestDraft(input: {
       await store.run((q) => savePullRequestTextSteps(q, input.itemId, recovered, input.now));
       if (sameText(written, input.issue, input.draft)) return "unchanged";
     }
-    const body = textBody(written, input.issue, input.draft);
+    const evidence = refreshCloseout(written.evidence);
+    const body = textBody(evidence, input.issue, input.draft);
     await updatePullRequestText({ ...target, title, body });
     if (await input.stopped()) return "stopped";
-    const saved = { ...written, title, body };
+    const saved = { title, body, evidence };
     await store.run((q) => savePullRequestTextSteps(q, input.itemId, saved, input.now));
     return "updated";
   } catch (error) {
@@ -83,16 +85,23 @@ export async function applyPullRequestDraft(input: {
   }
 }
 
-function textBody(written: PullRequestText, issue: string, draft: PullRequestDraft): string {
+function refreshCloseout(evidence: string): string {
+  const legacy = /^(Closeout: accepted\n[\s\S]*?)\n\n(Risk: [^\n]+)(?=\n\n|$)/.exec(evidence);
+  if (!legacy) return evidence;
+  const [prefix, summary = "", risk = ""] = legacy;
+  return formatStoredPullRequestCloseout(summary, risk) + evidence.slice(prefix.length);
+}
+
+function textBody(evidence: string, issue: string, draft: PullRequestDraft): string {
   return publishedPullRequestBody({
     issue,
     description: withLeftForLater(draft.body, draft.remaining ?? []),
-    evidence: written.evidence,
+    evidence,
   });
 }
 
 function sameText(written: PullRequestText, issue: string, draft: PullRequestDraft): boolean {
-  return draft.title === written.title && textBody(written, issue, draft) === written.body;
+  return draft.title === written.title && textBody(written.evidence, issue, draft) === written.body;
 }
 
 async function acceptedSummary(store: Db, itemId: string): Promise<string | undefined> {

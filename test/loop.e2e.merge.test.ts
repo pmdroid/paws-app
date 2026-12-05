@@ -1108,7 +1108,7 @@ test("open findings at the accepted head are in the PR body, the PR response and
   expect(first, result.detail).toContain(
     `## Open findings\n\n2 findings still open (1 P1 pre-existing, 1 P2 below failOn). Check them: ${link}`,
   );
-  expect(first.indexOf("## Open findings")).toBeGreaterThan(first.indexOf("Risk: normal"));
+  expect(first.split(" · normal")[1]).toContain("## Open findings");
   expect(first).toContain(
     "- P1 `README.md:1` The readme names the wrong demo. It predates this change. (adversarial-review, pre-existing)",
   );

@@ -160,7 +160,7 @@ export default {
         checksElapsed >= 3 * RUNNER_LEASE_MS &&
         opened &&
         state === "merge_queue" &&
-        body.includes("- test (command): passed attempt") &&
+        body.includes("| test |") &&
         !body.includes("from CI run") &&
         runnerChecks.length > 0 &&
         runnerChecks.every((fromCi) => !fromCi.includes("test")) &&
