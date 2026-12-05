@@ -157,6 +157,8 @@ describePglite((connect) => {
       runnerId: "box",
       workspaceId: "acme",
       generation: 2,
+      commandId: "command-run-new",
+      kind: "run",
       envelope: { a: 1 },
       lastSeen: 50,
       version: "1.2.3",

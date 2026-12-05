@@ -95,6 +95,7 @@ export interface StatusServerOptions {
   linearUsage?: LiveStatusOptions["linearUsage"];
   riskApproval?: LiveStatusOptions["riskApproval"];
   closeoutOutput?: LiveStatusOptions["closeoutOutput"];
+  checkActivity?: LiveStatusOptions["checkActivity"];
   /** Clock for the live resources' time-derived fields. Defaults to the system clock. */
   now?: LiveStatusOptions["now"];
   /** Where resource response sizes go. Defaults to the process's per-minute journal line. */
@@ -209,6 +210,7 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
       ...(options.closeoutHome ? { pawsHome: options.closeoutHome } : {}),
       ...(options.linearUsage ? { linearUsage: options.linearUsage } : {}),
       ...(options.riskApproval ? { riskApproval: options.riskApproval } : {}),
+      ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
       ...(options.closeoutOutput ? { closeoutOutput: options.closeoutOutput } : {}),
       ...(options.now ? { now: options.now } : {}),
     });

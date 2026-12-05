@@ -137,6 +137,8 @@ export function* openRunnerWorkCommandSteps(q: Q, runId: string) {
         runnerId: runnerWork.runnerId,
         workspaceId: runnerWork.workspaceId,
         generation: runnerWork.generation,
+        commandId: runnerCommand.id,
+        kind: runnerCommand.kind,
         envelope: jsonText(runnerCommand.envelope),
         lastSeen: runner.lastSeenAt,
         version: runnerHostStatus.runnerVersion,

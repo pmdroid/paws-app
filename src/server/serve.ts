@@ -58,6 +58,7 @@ import {
   handleStatusRequest,
   dashboardResources,
   type ReadLinearArtifact,
+  type LiveStatusOptions,
   type StartLinearSession,
 } from "../dashboard";
 import {
@@ -294,6 +295,7 @@ export type ServerOptions = {
   instanceId?: string;
   statusEnv?: Record<string, string | undefined>;
   closeoutHome?: string;
+  checkActivity?: LiveStatusOptions["checkActivity"];
   evidenceRoot?: string;
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
@@ -452,6 +454,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           githubStatus,
           installations,
           ...(notebookChannels ? { notebookChannels } : {}),
+          ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
           ...(closeoutHome ? { closeoutHome } : {}),
           ...(evidenceRoot ? { evidenceRoot } : {}),
           ...(options.evidenceDir ? { evidenceDir: options.evidenceDir } : {}),
@@ -531,6 +534,7 @@ type Secrets = {
   installations?: InstallationRepositoryCache;
   notebookChannels?: NotebookChannelAccess;
   closeoutHome?: string;
+  checkActivity?: LiveStatusOptions["checkActivity"];
   evidenceRoot?: string;
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
@@ -1453,6 +1457,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           ...(secrets.linearUsage ? { linearUsage: secrets.linearUsage } : {}),
           ...(secrets.riskApproval ? { riskApproval: secrets.riskApproval } : {}),
           ...(secrets.statusEnv ? { env: secrets.statusEnv } : {}),
+          ...(secrets.checkActivity ? { checkActivity: secrets.checkActivity } : {}),
           ...(secrets.closeoutHome
             ? {
                 closeoutHome: secrets.closeoutHome,

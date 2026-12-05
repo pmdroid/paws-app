@@ -126,6 +126,7 @@ import {
   type CloseoutStepRecord,
   type CloseoutOutputPointer,
 } from "../../../db";
+import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
@@ -240,6 +241,7 @@ export type LiveStatusOptions = {
   env?: NodeJS.ProcessEnv;
   linearUsage?: () => Promise<LinearUsageView>;
   closeoutOutput?: CloseoutOutputReader;
+  checkActivity?: CheckActivityReaders;
 };
 
 export type CloseoutOutputReader = <
@@ -604,7 +606,7 @@ async function readItemDetail(
   id: string,
   options: LiveStatusOptions,
 ): Promise<ItemDetail | null> {
-  const { scope, blocks, records, visible, facts, current } = await readIssueScope(
+  const { scope, blocks, records, visible, facts, current, ciRuns } = await readIssueScope(
     store,
     options,
     id,
@@ -635,14 +637,7 @@ async function readItemDetail(
   }));
   const detail = {
     ...withoutOutputs({ ...scope, items }),
-    ciRuns: (
-      await store.run((q) =>
-        listItemCiRunsSteps(
-          q,
-          records.map((record) => record.id),
-        ),
-      )
-    ).map(({ itemId: _, failedJobs, ...run }) => ({
+    ciRuns: ciRuns.map(({ itemId: _, failedJobs, ...run }) => ({
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
     })),
@@ -1042,6 +1037,9 @@ export function mergePlaces(
 
 type ScopedIssues = {
   scope: IssueScope;
+  ciRuns: ReturnType<typeof listItemCiRunsSteps> extends Generator<unknown, infer Runs>
+    ? Runs
+    : never;
   blocks: string[];
   records: WorkItemRecord[];
   /** Every item the reader may see, with every item's facts. */
@@ -1086,6 +1084,7 @@ async function readIssueScope(
   if (records.length === 0)
     return {
       scope: emptyScope(now, options.project),
+      ciRuns: [],
       blocks: [],
       records: [],
       visible,
@@ -1194,13 +1193,43 @@ async function readIssueScope(
         now: now.getTime(),
         repo: options.project?.repo,
       });
+  const ciRuns = issuesOnly ? [] : await store.run((q) => listItemCiRunsSteps(q, ids));
+  const ciUrl = (itemId: string, kind: "candidate" | "pull_request", head: string | null) =>
+    ciRuns.find(
+      (run) => run.itemId === itemId && run.kind === kind && (head === null || run.head === head),
+    )?.url ?? null;
   const listed = new Set(items.map((item) => item.id));
   const recordVerdicts = new Map<string, StatusVerdict[]>();
   for (const record of issuesOnly ? [] : records) {
     const runId = storedRuns.get(record.id)?.[0]?.id;
     const verdicts: StatusVerdict[] = [];
+    const mergeEntry = merge.mergeQueue.find((entry) => entry.itemId === publicId(record));
+    const mergePayload = mergeJob(record.id, jobs)?.payload as {
+      mergeWait?: { reason: string; at: number };
+      ciWaitHead?: string;
+      ciWaitStartedAt?: number;
+    } | null;
+    if (mergeEntry?.waitingFor === "ci" && mergePayload?.mergeWait?.reason === "ci")
+      mergeEntry.waiting = {
+        kind: "pr_ci",
+        runUrl: ciUrl(record.id, "pull_request", mergePayload.ciWaitHead ?? null),
+        since: iso(mergePayload.ciWaitStartedAt ?? mergePayload.mergeWait.at),
+      };
     for (const found of verdictFor(record, rows, jobs, progress, rounds, now.getTime(), env)) {
-      const verdict = runId === undefined ? found : { ...found, runId };
+      const live =
+        record.state === "verifying" || record.state === "running"
+          ? await withCheckActivity(
+              store,
+              record,
+              found,
+              progressFor(record, progress)?.updatedAt ?? null,
+              reads.activity.get(record.id)!,
+              (head) => ciUrl(record.id, "candidate", head),
+              now.getTime(),
+              options.checkActivity,
+            )
+          : found;
+      const verdict = runId === undefined ? live : { ...live, runId };
       // Only the item detail reads each rule's evidence record and bypass decisions.
       verdicts.push(
         only === undefined
@@ -1248,6 +1277,7 @@ async function readIssueScope(
   const current = records[0]!;
   return {
     scope,
+    ciRuns,
     blocks,
     records,
     visible,

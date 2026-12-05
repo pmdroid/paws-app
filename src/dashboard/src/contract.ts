@@ -481,7 +481,19 @@ export interface StatusReviewRounds {
   limit: number | null;
 }
 
+export type StatusPrCiWait = { kind: "pr_ci"; runUrl: string | null; since: string };
+
+export type StatusCheckWait =
+  | { kind: "slot" }
+  | { kind: "usage_limit"; agent: string; resetsAt: string | null }
+  | { kind: "sign_in"; agent: string }
+  | { kind: "ci"; check: "test"; head: string; runUrl: string | null; since: string };
+
 export interface StatusCheck {
+  runner?: string | null;
+  lastActivityAt?: string | null;
+  waiting?: StatusCheckWait | null;
+  lastAction?: string | null;
   id: string;
   kind: CheckKind;
   state: CheckState;
@@ -697,6 +709,7 @@ export interface StatusMergeSettings {
 }
 
 export interface StatusMergeEntry {
+  waiting?: StatusPrCiWait;
   /** Place in its repository's queue, 1 moves. Null when the task holds no place. */
   position: number | null;
   itemId: string;
@@ -2433,6 +2446,16 @@ function readCheck(input: unknown, path: string): StatusCheck {
     id: text(body, "id", path),
     kind: oneOf(string(body, "kind", path), CHECK_KINDS, `${path}.kind`),
     state: oneOf(string(body, "state", path), CHECK_STATES, `${path}.state`),
+    ...(body.runner === undefined
+      ? {}
+      : {
+          runner: nullableText(body, "runner", path),
+          lastActivityAt: nullableDate(body, "lastActivityAt", path),
+          waiting: readCheckWait(body.waiting, `${path}.waiting`),
+          ...(body.lastAction === undefined
+            ? {}
+            : { lastAction: nullableText(body, "lastAction", path) }),
+        }),
     command: string(body, "command", path),
     detail,
     attempt: optionalCount(body, "attempt", path),
@@ -2460,6 +2483,23 @@ function readCheck(input: unknown, path: string): StatusCheck {
       ? {}
       : { testSelection: readTestSelection(body.testSelection, `${path}.testSelection`) }),
   };
+}
+
+function readCheckWait(input: unknown, path: string): StatusCheckWait | null {
+  if (input === null) return null;
+  const body = object(input, path);
+  const kind = oneOf(string(body, "kind", path), ["slot", "usage_limit", "sign_in", "ci"], path);
+  if (kind === "slot") return { kind };
+  if (kind === "ci")
+    return { kind, check: "test", head: text(body, "head", path), ...readCiWait(body, path) };
+  const agent = text(body, "agent", path);
+  return kind === "sign_in"
+    ? { kind, agent }
+    : { kind, agent, resetsAt: nullableDate(body, "resetsAt", path) };
+}
+
+function readCiWait(body: Record<string, unknown>, path: string) {
+  return { runUrl: nullableText(body, "runUrl", path), since: dateString(body, "since", path) };
 }
 
 const FAILED_TEST_KINDS = ["failed", "error", "skipped-crash"] as const;
@@ -2538,6 +2578,9 @@ function readMerge(input: unknown, index: number, repo: string): StatusMergeEntr
     steps: array(body, "steps", path).map((entry, step) =>
       readStep(entry, `${path}.steps[${step}]`),
     ),
+    ...(body.waiting === undefined
+      ? {}
+      : { waiting: { kind: "pr_ci", ...readCiWait(object(body.waiting, path), path) } }),
     ...(body.after === undefined ? {} : { after: readMergeAfter(body.after, `${path}.after`) }),
   };
 }
