@@ -886,7 +886,7 @@ test("a linked member's mentions get one reply each, in the thread, with full im
   await f.helpers.dispatch({ ...classify, profile, prompt: "Classify this" });
   expect(await runnerOccupancy(f.db, "runner-ua", Date.now())).toEqual({
     capacity: 1,
-    occupied: 1,
+    occupied: 0,
   });
   const first = f.mention("SADMIN", "what is a monad?");
   await Promise.all([
@@ -905,7 +905,7 @@ test("a linked member's mentions get one reply each, in the thread, with full im
   ]);
   expect(await runnerOccupancy(f.db, "runner-ua", Date.now())).toEqual({
     capacity: 1,
-    occupied: 1,
+    occupied: 0,
   });
   expect(await f.sideEffects()).toEqual(NONE);
 });
@@ -1239,7 +1239,7 @@ test("a thread's conversation is recorded once with its installation, channel, t
 
 type SlackEvent = { threadTs: string; slackUserId: string };
 
-test("a linked member's stop ends the running turn while runners are full, and fences delayed mentions", async () => {
+test("a linked member's stop ends the running turn while a classification helper is open, and fences delayed mentions", async () => {
   const f = await linked(["um", "SMEMBER"]);
   f.runner.hold = true;
   const root = f.mention("SADMIN", "write a long essay");
@@ -1358,7 +1358,7 @@ test("a link never moves a Slack account or a Paws account to another, and no on
   expect(await f.sideEffects()).toEqual(NONE);
 });
 
-test("a Stop click on Paws's reply stops the thread once while runners are full; forged, stale and foreign clicks do nothing", async () => {
+test("a Stop click on Paws's reply stops the thread once while a classification helper is open; forged, stale and foreign clicks do nothing", async () => {
   const f = await linked(["um", "SMEMBER"]);
   const root = f.mention("SADMIN", "first question");
   await f.deliver(root);
@@ -1389,7 +1389,7 @@ test("a Stop click on Paws's reply stops the thread once while runners are full;
   });
   expect(await runnerOccupancy(f.db, "runner-ua", Date.now())).toEqual({
     capacity: 1,
-    occupied: 1,
+    occupied: 0,
   });
   f.runner.hold = true;
   await f.deliver(f.mention("SADMIN", "second, long", { thread_ts: root.ts }));
@@ -2899,7 +2899,7 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 const statuses = (f: Fixture) => f.posts(STATUS).map((post) => post.body.status);
 const stateOf = (f: Fixture, state: string) =>
   sqlRun(f.db, "UPDATE work_item SET state = ? WHERE id = 'item-1'", [state]);
-async function occupy(f: Fixture, runner: string) {
+async function startClassification(f: Fixture, runner: string) {
   const installation = { organizationId: "ORG1", oauthClientId: "app", appUserId: "app-user" };
   const observedAtMs = Date.now();
   await recordLinearInstallation(f.db, {
@@ -2917,12 +2917,12 @@ async function occupy(f: Fixture, runner: string) {
     profile,
     prompt: "Busy",
   });
-  expect(await runnerOccupancy(f.db, runner, Date.now())).toEqual({ capacity: 1, occupied: 1 });
+  expect(await runnerOccupancy(f.db, runner, Date.now())).toEqual({ capacity: 1, occupied: 0 });
 }
 
-test("a chat turn shows processing promptly and active when ready, with no loading text, while every slot is full", async () => {
+test("a chat turn shows processing promptly and active when ready, with no loading text, while a classification helper is open", async () => {
   const f = await linked(["um", "SMEMBER"]);
-  await occupy(f, "runner-ua");
+  await startClassification(f, "runner-ua");
   f.runner.hold = true;
   const root = f.mention("SADMIN", "what is a monad?");
   await f.deliver(root);
@@ -2952,7 +2952,7 @@ test("a chat turn shows processing promptly and active when ready, with no loadi
 
 test("a filed task's status follows its work as active, suspended or closed, and never shows processing", async () => {
   const { f } = await filedTask();
-  await occupy(f, "runner-ua");
+  await startClassification(f, "runner-ua");
   f.advance(11 * 60_000);
   const tick = async (ms = 0) => {
     f.advance(ms);

@@ -356,7 +356,7 @@ describePglite((connect) => {
       os: { id: "ubuntu", version: null },
       version: "0.1.84",
       agentUser: null,
-      slots: { used: 5, total: 2 },
+      slots: { used: 4, total: 2 },
       concurrency: { desired: 2, applied: 8, ceiling: 10 },
       conversations: { used: 1, total: 3 },
       skills: [],

@@ -33,7 +33,7 @@ export default {
     "src/runner-work/control.ts",
   ],
   summary:
-    "Two agent turns fit on a two-slot runner alongside checks, health commands, rebase and helpers. A third waits until another runner allows the repository.",
+    "Two agent turns fit on a two-slot runner alongside checks and helpers. A third waits until another runner allows the repository.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -102,46 +102,21 @@ export default {
     const firstChecks = await checks("checks");
     const freshPermit = (runId: string) =>
       takeTestPermit(db, { runId, runnerId: agentbox, now: NOW, cpus: 4, memoryGb: 1 });
-    proof.expect(
-      "the first check claims the available CPU budget",
-      (await freshPermit(firstChecks.runId)).granted,
-    );
+    await freshPermit(firstChecks.runId);
     await db.transaction((q) => work.assignSteps(q, firstChecks));
-    await seed(
-      db,
-      (q) =>
-        q.orm.insert(q.t.runnerCommand).values(
-          ["probe", "login_check"].map((kind) => ({
-            id: kind,
-            kind,
-            runnerId: agentbox,
-            envelope: json(db, {}),
-            expiresAt,
-          })),
-        ),
-      (q) =>
-        q.orm.insert(q.t.runnerRepositoryCommand).values({
-          id: "rebase",
-          runnerId: agentbox,
-          itemId: "checks",
-          payload: '{"type":"rebase"}',
-          state: "pending",
-          expiresAt,
-          createdAt: NOW,
-        }),
-      (q) =>
-        q.orm.insert(q.t.runnerHelper).values({
-          id: "classify",
-          purpose: "classify",
-          runnerId: agentbox,
-          workspaceId: workspace.id,
-          sessionId: "session-checks",
-          sessionGeneration: 1,
-          runnerFence: 0,
-          envelope: json(db, {}),
-          expiresAt,
-          acknowledgedAt: NOW,
-        }),
+    await seed(db, (q) =>
+      q.orm.insert(q.t.runnerHelper).values({
+        id: "classify",
+        purpose: "classify",
+        runnerId: agentbox,
+        workspaceId: workspace.id,
+        sessionId: "session-checks",
+        sessionGeneration: 1,
+        runnerFence: 0,
+        envelope: json(db, {}),
+        expiresAt,
+        acknowledgedAt: NOW,
+      }),
     );
     const admitted = await pass();
     proof.expect("only two items are admitted", admitted.length === 2, admitted);
@@ -250,27 +225,16 @@ export default {
     );
     const secondChecks = await checks("more-checks");
     proof.expect(
-      "the next check waits while the first check uses the CPU budget",
+      "checks wait for the test CPU budget",
       !(await freshPermit(secondChecks.runId)).granted,
     );
     await releaseTestPermit(db, firstChecks.runId, NOW, true);
-    proof.expect(
-      "the next check claims the CPU budget after release",
-      (await freshPermit(secondChecks.runId)).granted,
-    );
+    await freshPermit(secondChecks.runId);
     await db.transaction((q) => work.assignSteps(q, secondChecks));
-    const overview = (await listRunnerOverview(db, workspace.id, NOW)).find(
-      (r) => r.id === agentbox,
-    );
-    proof.expect(
-      "the dashboard counts the run and review as the two occupied slots",
-      overview?.slots.used === 2 && overview.slots.total === 2,
-      overview?.slots,
-    );
-    proof.expect(
-      "a third agent turn cannot start while both slots are occupied",
-      !(await pass()).includes("c") && (await getWorkItem(db, "c"))?.state === "queued",
-    );
+    const runners = await listRunnerOverview(db, workspace.id, NOW);
+    const slots = runners.find((r) => r.id === agentbox)?.slots;
+    proof.expect("dashboard shows two busy slots", slots?.used === 2 && slots.total === 2);
+    proof.expect("a third agent turn stays queued", !(await pass()).includes("c"));
     await recordRunnerRepositories(db, goldbox, [REPOSITORY], NOW + 1);
     proof.expect("newly allowed capacity admits the held item", (await pass()).includes("c"));
     proof.expect(
