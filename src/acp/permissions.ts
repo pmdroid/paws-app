@@ -49,7 +49,9 @@ const HOOK_TOOLS = new Set([
   "post_update",
   "reply",
   "start_work",
+  "list_checks",
   "get_closeout",
+  "run_check",
   "run_closeout",
 ]);
 const READ_ONLY_KINDS = new Set(["read", "search", "think", "switch_mode"]);

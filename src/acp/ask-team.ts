@@ -384,7 +384,9 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
             options.postUpdate ? "post_update" : "",
             options.reply ? "reply" : "",
             options.startWork ? "start_work" : "",
+            closeout ? "list_checks" : "",
             closeout ? "get_closeout" : "",
+            closeout && allowCloseoutRun ? "run_check" : "",
             closeout && allowCloseoutRun ? "run_closeout" : "",
             options.ciRerun ? "rerun_ci" : "",
             options.remember ? "remember" : "",
@@ -468,25 +470,26 @@ async function handleConnection(
     };
     id = parsed.id ?? 0;
     options.signal.throwIfAborted();
-    if (parsed.tool === "run_closeout") delete finish.refusals;
-    if (parsed.tool === "get_closeout" || parsed.tool === "run_closeout") {
+    const listsChecks = parsed.tool === "list_checks" || parsed.tool === "get_closeout";
+    const runsCheck = parsed.tool === "run_check" || parsed.tool === "run_closeout";
+    if (runsCheck) delete finish.refusals;
+    if (listsChecks || runsCheck) {
       options.onHookStart?.();
       let answer: string;
       try {
-        answer =
-          parsed.tool === "get_closeout"
-            ? await getCloseoutReport(options)
-            : await runCloseoutWithinWait(
-                options,
-                closeoutId(parsed.arguments ?? {}),
-                closeoutModel(parsed.arguments),
-              );
-        if (parsed.tool === "get_closeout")
+        answer = listsChecks
+          ? await getCloseoutReport(options)
+          : await runCloseoutWithinWait(
+              options,
+              closeoutId(parsed.arguments ?? {}),
+              closeoutModel(parsed.arguments),
+            );
+        if (listsChecks)
           answer = JSON.stringify({
             ...JSON.parse(answer),
             running: [...options.runningChecks.values()],
           });
-        if (parsed.tool === "get_closeout")
+        if (listsChecks)
           answer = withSuggested(
             withReviewFindings(answer, options.reviewFindings),
             options.suggestedFindings,
@@ -876,8 +879,8 @@ async function artifactEvidence(
   signal: AbortSignal,
 ): Promise<ArtifactEvidence> {
   if (typeof checkId !== "string" || !/^[A-Za-z0-9][\w.-]{0,127}$/.test(checkId))
-    throw new Error("checkId must be a Closeout check id from get_closeout");
-  if (!closeout) throw new Error("checkId needs Closeout, and get_closeout is unavailable here");
+    throw new Error("checkId must be a Closeout check id from list_checks");
+  if (!closeout) throw new Error("checkId needs Closeout, and list_checks is unavailable here");
   let report: { required?: { id?: unknown; failed_attempts?: unknown }[] };
   try {
     report = JSON.parse(await closeout.report());
@@ -889,7 +892,7 @@ async function artifactEvidence(
     : undefined;
   if (!check)
     throw new Error(
-      `Closeout check ${checkId} is not required for the current changes. Call get_closeout.`,
+      `Closeout check ${checkId} is not required for the current changes. Call list_checks.`,
     );
   const failures = Number.isSafeInteger(check.failed_attempts)
     ? (check.failed_attempts as number)
@@ -1018,7 +1021,7 @@ async function runCloseoutWithinWait(
   model: string | undefined,
 ): Promise<string> {
   if (!options.closeout || options.allowCloseoutRun === false)
-    throw new Error("run_closeout is unavailable");
+    throw new Error("run_check is unavailable");
   const existing = options.runningChecks.get(id);
   if (existing) return JSON.stringify(existing);
   const running: RunningCheck = {
@@ -1050,7 +1053,7 @@ async function runCloseoutWithinWait(
 
 function closeoutId(value: Record<string, unknown>): string {
   if (typeof value.id !== "string" || value.id.trim().length === 0) {
-    throw new Error("run_closeout requires an id");
+    throw new Error("run_check requires an id");
   }
   return value.id.trim();
 }
@@ -1058,7 +1061,7 @@ function closeoutId(value: Record<string, unknown>): string {
 function closeoutModel(value: Record<string, unknown> | undefined): string | undefined {
   if (value?.model === undefined) return undefined;
   if (typeof value.model !== "string" || value.model.trim().length === 0) {
-    throw new Error("run_closeout model must be a model id");
+    throw new Error("run_check model must be a model id");
   }
   return value.model.trim();
 }
