@@ -34,6 +34,7 @@ export const RunnerResultSchema = z.strictObject({
       session: z.string().max(512),
       model: z.string().max(512),
       provider: z.string().max(512),
+      fallback: z.literal(true).optional(),
     })
     .optional(),
   candidateSha: z

@@ -1881,6 +1881,9 @@ export function createRemoteAgentRunner(options: {
                       }
                     : {
                         type: input.role === "reviewer" ? ("review" as const) : ("run" as const),
+                        ...(input.role === "reviewer" && input.reviewFallback
+                          ? { fallback: true as const }
+                          : {}),
                         ...(input.role === "reviewer" && input.reviewCommand
                           ? {
                               reviewCommand: reviewContext(input.reviewCommand),

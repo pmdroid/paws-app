@@ -744,7 +744,11 @@ function independenceFailure(
   if (item.independence.differentSession && !distinct(candidate.session, record.producer.session)) {
     return "reviewer does not satisfy differentSession";
   }
-  if (item.independence.differentModel && !distinct(candidate.model, record.producer.model)) {
+  if (
+    item.independence.differentModel &&
+    record.producer.fallback !== true &&
+    !distinct(candidate.model, record.producer.model)
+  ) {
     return "reviewer does not satisfy differentModel";
   }
   return undefined;

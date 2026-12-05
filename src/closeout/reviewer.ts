@@ -1,14 +1,8 @@
-import type { EarlierFinding } from "../closeout-spec";
+import type { EarlierFinding, ReviewProducer } from "../closeout-spec";
 import type { CandidateIdentity, Finding } from "./types";
 
 /**
- * Codex reviewer hook. The ACP runner implements this with `codex-acp`
- * in a different session and a different model from the implementer.
- * The gate does not spawn Codex itself.
- *
- * Independence is decided by the native decision from the identities on
- * the evidence record. An empty session or model does not satisfy a
- * `true` independence flag.
+ * The gate evaluates independence from the producer recorded by the reviewer.
  */
 export type ReviewRequest = {
   worktree: string;
@@ -21,10 +15,7 @@ export type ReviewRequest = {
   earlier?: readonly EarlierFinding[];
 };
 
-export type ReviewResult = {
-  session: string;
-  model: string;
-  provider: string;
+export type ReviewResult = ReviewProducer & {
   findings: Finding[];
   tokens?: number;
 };

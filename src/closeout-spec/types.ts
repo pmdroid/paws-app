@@ -550,6 +550,7 @@ export type ReviewProducer = {
   session: string;
   model: string;
   provider: string;
+  fallback?: true;
 };
 
 /**

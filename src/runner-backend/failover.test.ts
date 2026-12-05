@@ -309,12 +309,14 @@ describe("a review whose agent is limited everywhere moves to the fallback profi
   }
   function reviewers() {
     const profiles: (string | null)[] = [];
+    const fallbacks: (true | undefined)[] = [];
     const progress: string[] = [];
     let first = true;
     const attempt: FailoverAttempt = async (options, _excluded, limit) => {
       if (options.profile?.agent === "claude" && limit && limit.resumeAt > RESET - 3_600_000)
         throw new UsageLimitPause("claude", limit.resumeAt, limit.resetsAt, limit.runnerId);
       profiles.push(options.profile ? `${options.profile.agent}/${options.profile.model}` : null);
+      fallbacks.push(options.reviewFallback);
       if (first) {
         first = false;
         throw limited("agentbox", RESET);
@@ -331,7 +333,7 @@ describe("a review whose agent is limited everywhere moves to the fallback profi
     const onEvent: RunAgentOptions["onEvent"] = (event) => {
       if (event.type === "progress") progress.push(event.text);
     };
-    return { profiles, progress, pauses, attempt, wait, onEvent };
+    return { profiles, fallbacks, progress, pauses, attempt, wait, onEvent };
   }
 
   test("Claude at its weekly limit on every runner reviews with Codex instead of waiting", async () => {
@@ -344,6 +346,7 @@ describe("a review whose agent is limited everywhere moves to the fallback profi
     );
     expect(result.stopReason).toBe("end_turn");
     expect(runners.profiles).toEqual(["claude/opus", "codex/gpt-6-sol"]);
+    expect(runners.fallbacks).toEqual([undefined, true]);
     expect(runners.pauses).toEqual([]);
     expect(runners.progress).toEqual([
       "claude reached its usage limit on every runner. Reviewing with codex gpt-6-sol instead.",

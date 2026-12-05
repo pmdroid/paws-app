@@ -78,7 +78,10 @@ export function createRunnerWorkHttp(
     try {
       if (path === "/v1/commands" && request.method === "GET")
         return jsonResponse({
-          commands: await work.commands(runnerId, searchParams.get("closeoutStopLimits") === "1"),
+          commands: await work.commands(runnerId, {
+            closeoutStopLimits: searchParams.get("closeoutStopLimits") === "1",
+            reviewFallback: searchParams.get("reviewFallback") === "1",
+          }),
         });
       if (path === "/v1/heartbeat" && request.method === "POST") {
         const raw = await readBoundedJson(request, WORK_BODY_LIMIT);

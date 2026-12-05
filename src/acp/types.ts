@@ -96,7 +96,7 @@ export type AcpEventOrigin = { runId: string; generation: number; sequence: numb
 
 export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => void | Promise<void>;
 
-export type AgentIdentity = { session: string; model: string; provider: string };
+export type AgentIdentity = { session: string; model: string; provider: string; fallback?: true };
 
 export interface RunAgentOptions {
   turnRecoveries?: number | undefined;
@@ -110,6 +110,7 @@ export interface RunAgentOptions {
   networkGit?: (args: string[]) => Promise<string>;
   profile?: AgentProfile;
   fallbackProfile?: AgentProfile;
+  reviewFallback?: true;
   resolveProfiles?: () => Promise<{
     profile?: AgentProfile;
     fallbackProfile?: AgentProfile;
