@@ -203,14 +203,59 @@ describe("issue page", () => {
     expect(closed).not.toContain('data-log="activity-r-101"');
   });
 
-  test("a running item and a finished one show only Paws's Closeout", () => {
+  test("the agent check section is absent when there are no recorded checks", () => {
     const snapshot = fullStatusFixture();
     for (const id of ["ENG-102", "ENG-101"]) {
       const html = page(snapshot, id);
-      expect(html).not.toMatch(/Agent Closeout/i);
+      expect(html).not.toContain("Checks in the agent's turn");
       expect(html).toContain("Working");
     }
     expect(page(snapshot, "ENG-101")).toContain('aria-label="Closeout"');
+  });
+
+  test("agent check rows and the waiting status follow the latest refresh", () => {
+    const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" });
+    const running = {
+      id: "test",
+      state: "running",
+      startedAt: "2026-12-05T22:12:00Z",
+      finishedAt: null,
+      attempt: 2,
+      detail: null,
+    } as const;
+    const failed = {
+      ...running,
+      id: "lint",
+      state: "failed",
+      finishedAt: "2026-12-05T22:14:00Z",
+      attempt: 1,
+      detail: "Unexpected <token>",
+    } as const;
+    const draw = (
+      agentChecks: IssueDetailResponse["agentChecks"],
+      generatedAt = "2026-12-05T22:43:00Z",
+      state: IssueDetailResponse["issue"]["state"] = "running",
+    ) =>
+      render({
+        ...data,
+        phase: "ready",
+        error: null,
+        engineUrl: null,
+        issue: { ...data.issue!, generatedAt, agentChecks, issue: { ...data.issue!.issue, state } },
+      }).content;
+    const html = draw([running, failed]);
+    const section = html.slice(html.indexOf('id="issue-closeout"'));
+    expect(section).toContain("Checks in the agent's turn");
+    expect(section).toContain("<code>test</code> · running for 31 min");
+    expect(section).toContain(
+      'started <time datetime="2026-12-05T22:12:00Z">22:12 UTC</time> · attempt 2',
+    );
+    expect(section).toContain("<code>lint</code> · failed");
+    expect(section).toContain("Unexpected &lt;token&gt;");
+    expect(html.slice(0, html.indexOf("</header>"))).toContain("Waiting for test (31 min)");
+    expect(draw([running], "2026-12-05T22:44:00Z")).toContain("Waiting for test (32 min)");
+    expect(draw([failed])).not.toContain("Waiting for test");
+    expect(draw([running], undefined, "verifying")).not.toContain("Waiting for test");
   });
 
   test("390 px: facts and merge steps wrap instead of widening the page", () => {

@@ -330,6 +330,13 @@ function issuePage(
   engineUrl: string | null,
 ): string {
   const item = snapshot.issue;
+  const activeCheck =
+    item.state === "running"
+      ? snapshot.agentChecks?.find((check) => check.state === "running")
+      : undefined;
+  const status = activeCheck
+    ? `${detailGlyph(item.state)}<span>Waiting for ${esc(activeCheck.id)} (${esc(checkElapsed(activeCheck.startedAt, snapshot.generatedAt))})</span>`
+    : detailGlyph(item.state, true);
   const earlier = snapshot.earlierSessions;
   const run = itemRun(snapshot, item, earlier);
   const verdict = attemptVerdict(snapshot, item, run);
@@ -400,7 +407,7 @@ function issuePage(
     <div class="issue-document">
     <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
     <header class="issue-heading">
-      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${detailGlyph(item.state, true)}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, linear)}</div>
+      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, linear)}</div>
       <h1 class="issue-title">${esc(item.title)}</h1>
       <p id="issue-costs" class="mt-2 text-xs tabular-nums text-muted-foreground" hidden></p>
     </header>
@@ -510,7 +517,26 @@ function closeoutSection(
     ${verdict && run ? evidenceSlot(snapshot, run.id) : ""}
     ${verdict ? reviewFindingsSection(verdict, view) : ""}
     ${disclosures.map(({ panel }) => panel).join("")}
+    ${agentChecksSection(snapshot)}
     </section>`;
+}
+
+function checkElapsed(startedAt: string, generatedAt: string): string {
+  const minutes = Math.floor((Date.parse(generatedAt) - Date.parse(startedAt)) / 60_000);
+  return minutes < 1 ? "<1 min" : `${minutes} min`;
+}
+
+function agentChecksSection({ agentChecks, generatedAt }: IssueDetailResponse): string {
+  if (!agentChecks?.length) return "";
+  const rows = agentChecks.map(({ id, state, startedAt, finishedAt, attempt, detail }) => {
+    const status =
+      state === "running" ? `running for ${esc(checkElapsed(startedAt, generatedAt))}` : state;
+    const glyph = state === "passed" ? "completed" : state === "failed" ? "needs_human" : "running";
+    return detailLine(`${detailGlyph(glyph)}
+      <div class="min-w-0 break-words"><code>${esc(id)}</code> · ${status} · started <time datetime="${esc(startedAt)}">${utcClock(startedAt)} UTC</time>${finishedAt ? ` · finished <time datetime="${esc(finishedAt)}">${utcClock(finishedAt)} UTC</time>` : ""} · attempt ${attempt}
+      ${detail ? `<p class="closeout-check-reason whitespace-pre-wrap">${esc(detail)}</p>` : ""}</div>`);
+  });
+  return `<section aria-labelledby="agent-checks-heading"><h2 id="agent-checks-heading">Checks in the agent's turn</h2>${rows.join("")}</section>`;
 }
 
 /** The kept approval, unless a risk ask on the item is open again. */

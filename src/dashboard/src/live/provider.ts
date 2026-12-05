@@ -95,6 +95,7 @@ import {
   linearWebhookWarningSteps,
   listCiRoundsForItemsSteps,
   listItemCiRunsSteps,
+  listAgentCloseout,
   listCloseoutBypassChecksSteps,
   listCloseoutProgressSteps,
   listCloseoutRoundsSteps,
@@ -148,6 +149,7 @@ import {
   type EvidenceListResponse,
   type EvidenceMetadataResponse,
   type IssueDetailResponse,
+  type StatusAgentCheck,
   type IssueListResponse,
   type QuestionCard,
   type QuestionDetailResponse,
@@ -354,6 +356,8 @@ type IssueScope = {
 type ItemDetail = IssueScope &
   Pick<IssueDetailResponse, "followUps" | "filedFrom" | "ciRuns" | "issueVm"> & {
     id: string;
+    issue: StatusItem;
+    agentChecks: StatusAgentCheck[];
     costItemId: string;
     blocks: string[];
     risk: StatusItemRisk | null;
@@ -545,20 +549,20 @@ export function emptyEvidenceList(
 }
 
 function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
-  const current = detail.items.find((item) => item.endedAt === undefined) ?? detail.items[0]!;
   return {
     source: detail.source,
     generatedAt: detail.generatedAt,
     project: detail.project,
-    issue: current,
+    issue: detail.issue,
     costItemId: detail.costItemId,
     ...(detail.issueVm === undefined ? {} : { issueVm: detail.issueVm }),
-    earlierSessions: detail.items.filter((item) => item !== current),
+    earlierSessions: detail.items.filter((item) => item !== detail.issue),
     blocks: detail.blocks,
     risk: detail.risk,
     runs: detail.runs,
     questions: detail.questions,
     verdicts: detail.verdicts,
+    agentChecks: detail.agentChecks,
     evidence: detail.evidence,
     ciRounds: detail.ciRounds,
     ciRuns: detail.ciRuns,
@@ -640,8 +644,14 @@ async function readItemDetail(
     ...item,
     pr: withPullFacts(item.pr, pulls.get(records[index]!.id)),
   }));
+  const issueIndex = Math.max(
+    0,
+    items.findIndex((item) => item.endedAt === undefined),
+  );
   const detail = {
     ...withoutOutputs({ ...scope, items }),
+    issue: items[issueIndex]!,
+    agentChecks: await agentChecksFor(store, records[issueIndex]!.currentRunId, env),
     costItemId: current.record.id,
     ...(vm === null || vm.state === "deleted"
       ? {}
@@ -678,6 +688,52 @@ async function readItemDetail(
     blocks,
     risk,
   };
+}
+
+async function agentChecksFor(
+  store: Db,
+  runId: string | null,
+  env: NodeJS.ProcessEnv,
+): Promise<StatusAgentCheck[]> {
+  if (runId === null) return [];
+  const checks = new Map<string, StatusAgentCheck & { head: string }>();
+  for (const { at, progress } of await listAgentCloseout(store, [runId])) {
+    if (progress.type === "report") continue;
+    const { id, head, attempt } = progress;
+    if (progress.type === "started") {
+      checks.set(id, {
+        id,
+        head,
+        attempt,
+        state: "running",
+        startedAt: iso(at),
+        finishedAt: null,
+        detail: null,
+      });
+      continue;
+    }
+    const previous = checks.get(id);
+    const startedAt =
+      previous?.head === head && previous.attempt === attempt
+        ? previous.startedAt
+        : iso(at - progress.durationMs);
+    const state = progress.state === "passed" ? "passed" : "failed";
+    let detail = null;
+    if (state === "failed") {
+      const output = progress.stderr.trim() || progress.stdout.trim();
+      detail = output
+        ? redactCloseoutText(output, env).slice(-1000)
+        : progress.timedOut
+          ? "Timed out"
+          : progress.state === "cancelled"
+            ? "Cancelled"
+            : progress.exitCode === null
+              ? "Check failed"
+              : `Exit code ${progress.exitCode}`;
+    }
+    checks.set(id, { id, head, attempt, state, startedAt, finishedAt: iso(at), detail });
+  }
+  return [...checks.values()].map(({ head: _, ...check }) => check);
 }
 
 /** Closeout's check id for the security review of high-risk paths. */

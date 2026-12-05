@@ -16,12 +16,14 @@ import {
   finishCloseoutProgress,
   insertLinkAsk,
   insertQueuedItem,
+  insertRun,
   reviewFindingKey,
   saveReviewFindingIssue,
   LINEAR_WEBHOOK_FIX,
   joinMergeQueue,
   keepTaskMergeSettings,
   putWorkspaceUser,
+  recordAgentCloseout,
   recordCiRound,
   recordConfirmedRemoteMerge,
   saveCloseoutBypassChecks,
@@ -29,6 +31,7 @@ import {
   saveEvidence,
   saveTaskMode,
   saveTaskBlocks,
+  setCurrentRun,
   startCloseoutRound,
   upsertCloseoutStep,
   type CloseoutStepWrite,
@@ -117,6 +120,88 @@ const visualReviews = (db: Db, rows: Q["t"]["visualReview"]["$inferInsert"][]) =
   seed(db, (q) => q.orm.insert(q.t.visualReview).values(rows));
 
 describe("live status provider", () => {
+  test("issue detail returns the latest agent checks from the current run", async () => {
+    const db = await database();
+    const itemId = "agent-checks";
+    await insertQueuedItem(db, { id: itemId });
+    await updateItem(db, itemId, { linearIdentifier: "ENG-42" });
+    const { run: earlier } = await beginImplementRun(db, itemId, 1000);
+    const run = await insertRun(db, { itemId, now: 2000 });
+    await setCurrentRun(db, itemId, run.id);
+    const testCheck = {
+      id: "test",
+      head: "head",
+      kind: "command",
+      command: "bun test",
+      attempt: 1,
+      maxAttempts: null,
+    };
+    const started = { ...testCheck, type: "started" } as const;
+    const passed = {
+      ...testCheck,
+      type: "finished",
+      state: "passed",
+      exitCode: 0,
+      timedOut: false,
+      durationMs: 1000,
+      stdout: "",
+      stderr: "",
+      truncated: false,
+    } as const;
+    await recordAgentCloseout(db, earlier.id, itemId, { ...started, id: "old-check" }, 1000);
+    await recordAgentCloseout(db, run.id, itemId, started, 2000);
+    await recordAgentCloseout(db, run.id, itemId, passed, 3000);
+    await recordAgentCloseout(db, run.id, itemId, { ...started, attempt: 2 }, 4000);
+    await recordAgentCloseout(db, run.id, itemId, { ...started, id: "lint" }, 5000);
+    await recordAgentCloseout(db, run.id, itemId, { ...passed, id: "lint" }, 6000);
+    await recordAgentCloseout(
+      db,
+      run.id,
+      itemId,
+      {
+        ...passed,
+        id: "build",
+        state: "failed",
+        exitCode: 1,
+        stderr: "Invalid key: fake-token-123",
+      },
+      7000,
+    );
+
+    const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues/ENG-42"), {
+      store: db,
+      env: { TEST_API_KEY: "fake-token-123" },
+    });
+    expect(response?.status).toBe(200);
+    const parsed = parseIssueDetailResponse(await response!.json());
+    expect(parsed.ok && parsed.response.agentChecks).toEqual([
+      {
+        id: "test",
+        state: "running",
+        startedAt: new Date(4000).toISOString(),
+        finishedAt: null,
+        attempt: 2,
+        detail: null,
+      },
+      {
+        id: "lint",
+        state: "passed",
+        startedAt: new Date(5000).toISOString(),
+        finishedAt: new Date(6000).toISOString(),
+        attempt: 1,
+        detail: null,
+      },
+      {
+        id: "build",
+        state: "failed",
+        startedAt: new Date(6000).toISOString(),
+        finishedAt: new Date(7000).toISOString(),
+        attempt: 1,
+        detail: "Invalid key: [redacted]",
+      },
+    ]);
+  });
+
   test("HTTP status exposes migrated failures and budget questions without obsolete item states", async () => {
     const db = await database();
     // A spent budget once left an item in `exhausted`; the migration made those rows `failed`.
