@@ -372,6 +372,8 @@ describe("probes in repository config", () => {
     const legacy = await loadPolicy(input);
     git.put(PAWS, "version: 1\nvm:\n  packages: [bun]\n");
     expect(await loadPolicy(input)).toEqual(legacy);
+    git.put(PAWS, "version: 1\ncloseout: { test: local }\n");
+    expect(await loadPolicy(input)).toEqual(legacy);
   });
 
   test("the digest tracks probe definitions and scripts across both policy sources", async () => {
@@ -394,11 +396,21 @@ describe("probes in repository config", () => {
     expect(await load(`${pawsProbes("failOn: P1")}vm:\n  packages: [bun]\n`, script)).toBe(
       original,
     );
+    expect(await load(`${pawsProbes("failOn: P1")}closeout: { test: local }\n`, script)).toBe(
+      original,
+    );
     expect(await load(pawsProbes("failOn: P2"), script)).not.toBe(original);
     expect(await load(pawsProbes("failOn: P1"), "process.exit(1);\n")).not.toBe(original);
   });
 
   test("invalid definitions and scripts missing on main are policy errors", async () => {
+    expectBlocked(
+      await origin({
+        [PUBLIC_POLICY_PATH]: BARE_POLICY,
+        [PAWS]: "version: 1\ncloseout: { test: local }\nprobes: false\n",
+      }),
+      "`.agents/paws.yaml` is invalid: /probes must be array",
+    );
     expectBlocked(
       await origin({ [PUBLIC_POLICY_PATH]: BARE_POLICY, [PAWS]: pawsProbes("failOn: P4") }),
       `${PAWS}: /probes/0/failOn must be equal to one of the allowed values`,

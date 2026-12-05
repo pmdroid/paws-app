@@ -108,7 +108,7 @@ export function readRepositoryProbes(
   const text = decodeUtf8(bytes);
   if (text === undefined)
     return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: not UTF-8 text` };
-  const config = parseRepositoryConfig(text);
+  const config = parseRepositoryConfig(text, "probes");
   if (config.error !== undefined) return { ok: false, message: config.error };
   return config.probes === undefined ? { ok: true } : { ok: true, probes: config.probes };
 }
