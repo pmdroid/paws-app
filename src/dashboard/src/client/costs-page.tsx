@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { dashboardIssuePath } from "../../../dashboard-links";
 import { journalCaught } from "../journal";
 import { CostsSettings } from "./costs-settings";
 import {
@@ -65,6 +66,8 @@ function sortedRows(rows: CostRow[]) {
   const others = currencies(rows);
   const usd = (row: CostRow) => agentMicros(row, "USD") + row.runner.micros + row.vm.micros;
   return rows.toSorted((a, b) => {
+    const systemLast = Number(a.key === "system") - Number(b.key === "system");
+    if (systemLast) return systemLast;
     const difference = usd(b) - usd(a);
     if (difference) return difference;
     for (const currency of others) {
@@ -73,6 +76,22 @@ function sortedRows(rows: CostRow[]) {
     }
     return (a.key ?? "").localeCompare(b.key ?? "");
   });
+}
+
+function costRowName(group: string, key: CostRow["key"], label: CostRow["label"]) {
+  if (key === null) return "Unassigned";
+  if (key === "system") return "System";
+  if (group === "item") {
+    return (
+      <>
+        <a className="font-mono text-main underline" href={dashboardIssuePath(key)}>
+          {key}
+        </a>
+        {label ? ` · ${label}` : ""}
+      </>
+    );
+  }
+  return label ?? (group === "kind" ? labels[key] : undefined) ?? key;
 }
 
 function CostTable({ rows, group }: { rows: CostRow[]; group: string }) {
@@ -88,7 +107,7 @@ function CostTable({ rows, group }: { rows: CostRow[]; group: string }) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {sortedRows(rows).map(({ key, scope, agent, runner, vm }) => {
+        {sortedRows(rows).map(({ key, label, scope, agent, runner, vm }) => {
           const costs = agentMoney(agent);
           const unreported = allUnreported(agent);
           const cells = [
@@ -102,7 +121,7 @@ function CostTable({ rows, group }: { rows: CostRow[]; group: string }) {
           return (
             <TableRow key={JSON.stringify([key, scope])}>
               <th scope="row" className="min-w-32 px-3 py-2 text-left font-medium">
-                {key === null ? "Unassigned" : group === "kind" ? (labels[key] ?? key) : key}
+                {costRowName(group, key, label)}
                 {scope === "project" && (
                   <span className="ml-2 inline-block rounded-base border border-border px-1 text-[length:var(--t-meta)] font-normal text-muted-foreground">
                     Project total
