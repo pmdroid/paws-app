@@ -141,6 +141,7 @@ export function* recordAgentUsageSteps(q: Q, turn: AgentTurnUsage): Steps<void> 
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
   const {
     agentUsage: u,
+    modelPrice: price,
     runnerExecutionUsage: execution,
     runner,
     workItem,
@@ -173,9 +174,18 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
     item: query.group === "item" ? costItemLabel(q) : noCostDimension,
   };
   const label = labels[query.group] ?? noCostDimension;
+  const canEstimate = sql`${u.costMicros} is null and ${price.inputMicros} is not null
+    and num_nonnulls(${u.inputTokens}, ${u.cachedReadTokens}, ${u.cachedWriteTokens}, ${u.outputTokens}) > 0`;
+  const estimate = sql`case when ${canEstimate} then (
+      coalesce(${u.inputTokens}, 0)::numeric * ${price.inputMicros}
+      + coalesce(${u.cachedReadTokens}, 0)::numeric * ${price.cachedReadMicros}
+      + coalesce(${u.cachedWriteTokens}, 0)::numeric * coalesce(${price.cachedWriteMicros}, ${price.inputMicros})
+      + coalesce(${u.outputTokens}, 0)::numeric * ${price.outputMicros}
+    ) / 1000000 end`;
+  const currency = sql<string | null>`case when ${canEstimate} then 'USD' else ${u.currency} end`;
   const grouping = costGrouping(
     key,
-    u.currency,
+    currency,
     query.group === "member" || query.group === "project" || query.group === "item"
       ? sql`case when ${u.itemId} is null then 'System' else ${label} end`
       : label,
@@ -184,8 +194,9 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
     q.orm
       .select({
         ...grouping.selection,
-        currency: u.currency,
-        micros: costSum(u.costMicros),
+        currency,
+        micros: sql`round(sum(coalesce(${u.costMicros}, ${estimate})))`.mapWith(Number),
+        estimatedMicros: sql`coalesce(round(sum(${estimate})), 0)`.mapWith(Number),
         inputTokens: costSum(u.inputTokens),
         outputTokens: costSum(u.outputTokens),
         thoughtTokens: costSum(u.thoughtTokens),
@@ -193,9 +204,20 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
         cachedWriteTokens: costSum(u.cachedWriteTokens),
         totalTokens: costSum(u.totalTokens),
         turns: sql`count(*)`.mapWith(Number),
-        unreported: sql`count(*) filter (where not ${u.reported})`.mapWith(Number),
+        unreported:
+          sql`count(*) filter (where ${u.costMicros} is null and not (${canEstimate}))`.mapWith(
+            Number,
+          ),
       })
       .from(u)
+      .leftJoin(
+        price,
+        and(
+          eq(price.workspaceId, u.workspaceId),
+          eq(price.agent, u.agent),
+          eq(price.model, u.model),
+        ),
+      )
       .leftJoin(workItem, eq(workItem.id, u.itemId))
       .leftJoin(workspaceUser, eq(workspaceUser.id, u.ownerUserId))
       .leftJoin(

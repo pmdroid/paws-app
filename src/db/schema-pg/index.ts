@@ -28,4 +28,5 @@ export * from "./infra-costs";
 export * from "./cost-export";
 
 export * from "./agent-usage";
+export * from "./model-prices";
 export * from "./runner-packages";

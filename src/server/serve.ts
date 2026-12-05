@@ -1,5 +1,10 @@
 import { COST_EXPORT_RUN_PATH, costExportPath, handleCostExportRequest } from "../cost-export";
-import { handleRunnerPricesRequest, RUNNER_PRICES_PATH } from "../infra-costs";
+import {
+  handleModelPricesRequest,
+  handleRunnerPricesRequest,
+  MODEL_PRICES_PATH,
+  RUNNER_PRICES_PATH,
+} from "../infra-costs";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
@@ -988,6 +993,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       request,
       secrets.store,
       loadRuntime(secrets.statusEnv ?? process.env).env.home,
+      principal,
+      csrfToken,
+      workspace?.origin,
+    );
+  if (path === MODEL_PRICES_PATH && secrets.store)
+    return handleModelPricesRequest(
+      request,
+      secrets.store,
       principal,
       csrfToken,
       workspace?.origin,
