@@ -108,7 +108,7 @@ const ARTIFACT_TOOL = {
       checkId: {
         type: "string",
         description:
-          "Closeout check id from get_closeout that a WebM or MP4 video or a PNG, JPEG or WebP screenshot proves. Paws keeps the file as evidence for that check, up to 200 MB for a video and 20 MB for a screenshot, and posts a Paws link to Linear instead of uploading the file.",
+          "Closeout check id from list_checks that a WebM or MP4 video or a PNG, JPEG or WebP screenshot proves. Paws keeps the file as evidence for that check, up to 200 MB for a video and 20 MB for a screenshot, and posts a Paws link to Linear instead of uploading the file.",
       },
     },
     required: ["path"],
@@ -213,10 +213,10 @@ const START_WORK_TOOL = {
   },
 };
 
-const GET_CLOSEOUT_TOOL = {
-  name: "get_closeout",
+const LIST_CHECKS_TOOL = {
+  name: "list_checks",
   description:
-    "Refresh Closeout after edits and before finishing; edits can invalidate passed checks. Run command checks one at a time in pending order. A failed command blocks other commands; detail identifies what to fix. blocked lists exhausted retries; null remaining_attempts means unlimited retries. While running is nonempty, poll this tool for completion. Results include check hints, matched paths, statuses, failed attempts remaining, running start times, and different_model requirements. Reviews are listed separately, never in pending. This tool does not execute checks. After all command checks pass, it executes each listed rule's probe once per change; a nonzero rules exitCode reports a rule violation without changing pending or blocked.",
+    "List checks after edits and before finishing; edits can invalidate passed checks. Run command checks one at a time in pending order. A failed command blocks other commands; detail identifies what to fix. blocked lists exhausted retries; null remaining_attempts means unlimited retries. While running is nonempty, poll this tool for completion. Results include check hints, matched paths, statuses, failed attempts remaining, running start times, and different_model requirements. Reviews are listed separately, never in pending. This tool does not execute checks. After all command checks pass, it executes each listed rule's probe once per change; a nonzero rules exitCode reports a rule violation without changing pending or blocked.",
   inputSchema: {
     type: "object",
     properties: {},
@@ -224,16 +224,16 @@ const GET_CLOSEOUT_TOOL = {
   },
 };
 
-const RUN_CLOSEOUT_TOOL = {
-  name: "run_closeout",
+const RUN_CHECK_TOOL = {
+  name: "run_check",
   description:
-    "Execute one pending command check with its matching setup steps. Call get_closeout first and run the first pending id; run checks one at a time, not as a batch. While a check is failing, a request for another check answers `not run: fix <id> first` without running anything: fix the failure, then run the failed check again. Each failed execution uses one of that check's attempts. Waits up to 240 seconds, then returns running with check and started_at while execution continues; poll get_closeout until it finishes. Duplicate calls during execution return the running status. Refresh get_closeout after edits. Reviews run independently and cannot be started here.",
+    "Execute one pending command check with its matching setup steps. Call list_checks first and run the first pending id; run checks one at a time, not as a batch. While a check is failing, a request for another check answers `not run: fix <id> first` without running anything: fix the failure, then run the failed check again. Each failed execution uses one of that check's attempts. Waits up to 240 seconds, then returns running with check and started_at while execution continues; poll list_checks until it finishes. Duplicate calls during execution return the running status. Refresh list_checks after edits. Reviews run independently and cannot be started here.",
   inputSchema: {
     type: "object",
     properties: {
       id: {
         type: "string",
-        description: "The first pending command-check id from the latest get_closeout result.",
+        description: "The first pending command-check id from the latest list_checks result.",
       },
       model: {
         type: "string",
@@ -357,8 +357,10 @@ const BUILT_IN_TOOLS = [
   POST_UPDATE_TOOL,
   REPLY_TOOL,
   START_WORK_TOOL,
-  GET_CLOSEOUT_TOOL,
-  RUN_CLOSEOUT_TOOL,
+  LIST_CHECKS_TOOL,
+  { ...LIST_CHECKS_TOOL, name: "get_closeout" },
+  RUN_CHECK_TOOL,
+  { ...RUN_CHECK_TOOL, name: "run_closeout" },
   RERUN_CI_TOOL,
   REMEMBER_TOOL,
   RECALL_TOOL,

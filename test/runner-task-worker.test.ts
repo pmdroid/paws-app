@@ -150,7 +150,13 @@ for (const purpose of ["answer", "artifact"] as const) {
         expect(trace.terminals).toMatchObject([{ ok: false }]);
         expect(trace.fs).toMatchObject([{ op: "write", ok: false }]);
         expect(trace.artifact.ok).toBe(false);
-        expect(trace.tools).toEqual(["ask_team", "update_plan", "post_update", "get_closeout"]);
+        expect(trace.tools).toEqual([
+          "ask_team",
+          "update_plan",
+          "post_update",
+          "list_checks",
+          "get_closeout",
+        ]);
         expect(existsSync(join(worktree, "note.txt"))).toBe(false);
         expect(existsSync(join(worktree, "report.txt"))).toBe(false);
       } else {
@@ -162,7 +168,9 @@ for (const purpose of ["answer", "artifact"] as const) {
           "update_plan",
           "publish_artifact",
           "post_update",
+          "list_checks",
           "get_closeout",
+          "run_check",
           "run_closeout",
         ]);
         expect(readFileSync(join(worktree, "note.txt"), "utf8")).toBe("private");

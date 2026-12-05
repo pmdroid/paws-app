@@ -41,7 +41,8 @@ test("finish is allowed when nothing is pending and only exhausted checks block 
   expect(closeoutFinishLine('{"pending":["test"],"blocked":null}')).toBe(
     JSON.stringify({
       decision: "block",
-      reason: "Cannot finish yet. Check test is not finished. Call get_closeout.",
+      reason:
+        "Cannot finish yet. Check test is not finished. Call list_checks before using run_check.",
     }),
   );
   expect(closeoutFinishLine('{"pending":["prepare","engine"],"blocked":null}')).toContain(
@@ -80,7 +81,7 @@ test("finish is allowed when nothing is pending and only exhausted checks block 
     JSON.stringify({
       decision: "block",
       reason:
-        "Cannot finish yet. changed paths are unavailable. Pending checks: engine. Call get_closeout.",
+        "Cannot finish yet. changed paths are unavailable. Pending checks: engine. Call list_checks before using run_check.",
     }),
   );
   expect(closeoutFinishLine("")).toBe(CLOSEOUT_FINISH_UNAVAILABLE);
@@ -152,7 +153,8 @@ test("the stop hook allows an empty policy and refuses a pending check", async (
   expect(pending.status).toBe(0);
   expect(JSON.parse(pending.stdout)).toEqual({
     decision: "block",
-    reason: "Cannot finish yet. Check test is not finished. Call get_closeout.",
+    reason:
+      "Cannot finish yet. Check test is not finished. Call list_checks before using run_check.",
   });
 });
 
@@ -179,6 +181,9 @@ test("closeout_finish honours repository limits for pending and unavailable repo
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       expect(await finish()).toBe(CLOSEOUT_FINISH_UNAVAILABLE);
+      const tool = attempt % 2 === 0 ? "list_checks" : "get_closeout";
+      const listed = JSON.parse(await callTool(socketPath, tool, {}));
+      expect(JSON.parse(listed.answer)).toMatchObject({ unavailable: true });
     }
     expect(await finish()).toBe("{}");
     unavailable = false;
@@ -216,7 +221,8 @@ test("finish answers from recorded results while a new report would take a minut
   });
   const notFinished = {
     decision: "block",
-    reason: "Cannot finish yet. Check test is not finished. Call get_closeout.",
+    reason:
+      "Cannot finish yet. Check test is not finished. Call list_checks before using run_check.",
   };
   try {
     // Listed before any change, so nothing is required yet; the change below makes test apply.
@@ -224,7 +230,7 @@ test("finish answers from recorded results while a new report would take a minut
     spawnSync("git", ["commit", "-m", "policy"], { cwd: repo });
     spawnSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
     expect(
-      JSON.parse(JSON.parse(await callTool(socketPath, "get_closeout", {})).answer),
+      JSON.parse(JSON.parse(await callTool(socketPath, "list_checks", {})).answer),
     ).toMatchObject({
       required: [],
     });
@@ -249,7 +255,7 @@ test("finish answers from recorded results while a new report would take a minut
     expect(await finish()).toEqual(notFinished);
     expect(await slowPath()).toEqual(notFinished);
 
-    expect(JSON.parse(await callTool(socketPath, "run_closeout", { id: "test" })).error).toBe(
+    expect(JSON.parse(await callTool(socketPath, "run_check", { id: "test" })).error).toBe(
       undefined,
     );
     expect(await finish()).toEqual({});
@@ -265,7 +271,7 @@ test("finish answers from recorded results while a new report would take a minut
   }
 });
 
-test("get_closeout preserves completed probes at the 60-second deadline", async () => {
+test("list_checks preserves completed probes at the 60-second deadline", async () => {
   const root = temp();
   initRepo(root);
   mkdirSync(join(root, ".agents/probes"));
@@ -696,10 +702,10 @@ rules:
   const call = async (tool: string, args = {}) =>
     JSON.parse(await callTool(socketPath, tool, args)).answer as string;
   try {
-    expect(await call("run_closeout", { id: "test" })).toContain("taken from CI");
-    expect(await call("run_closeout", { id: "lint" })).toContain("carried");
-    await call("run_closeout", { id: "other" });
-    const listing = JSON.parse(await call("get_closeout")) as {
+    expect(await call("run_check", { id: "test" })).toContain("taken from CI");
+    expect(await call("run_check", { id: "lint" })).toContain("carried");
+    await call("run_check", { id: "other" });
+    const listing = JSON.parse(await call("list_checks")) as {
       pending: string[];
       required: { id: string; status: string }[];
       rules?: unknown[];
@@ -720,7 +726,7 @@ rules:
   }
 });
 
-test("run_closeout resets Stop hook refusals on a work turn", async () => {
+test.each(["run_check", "run_closeout"])("%s resets Stop refusals", async (run) => {
   const root = temp();
   const repo = join(root, "repo");
   initRepo(repo);
@@ -749,7 +755,7 @@ test("run_closeout resets Stop hook refusals on a work turn", async () => {
         decision: "block",
         reason: expect.stringContaining(check),
       });
-      await call("get_closeout");
+      await call("list_checks");
     }
   };
   try {
@@ -757,10 +763,10 @@ test("run_closeout resets Stop hook refusals on a work turn", async () => {
     expect(await finish()).toEqual({});
     writeFileSync(join(repo, "src.txt"), "change\n");
     await refuseThree("test");
-    expect(await call("run_closeout", { id: "test" })).toContain("failed");
+    expect(await call(run, { id: "test" })).toContain("failed");
     await refuseThree("test");
     writeFileSync(join(repo, "allow-test"), "");
-    expect(await call("run_closeout", { id: "test" })).toBe("test passed.");
+    expect(await call(run, { id: "test" })).toBe("test passed.");
     await refuseThree("other");
     expect(await finish()).toEqual({});
     expect(lines.filter((line) => line.includes("stop hook loop ended"))).toEqual([
@@ -802,7 +808,7 @@ test("the turn-end report waits for a check the agent stopped waiting for", asyn
   });
   try {
     const call = connect(socketPath, () =>
-      call.write(`${JSON.stringify({ id: 1, tool: "run_closeout", arguments: { id: "test" } })}\n`),
+      call.write(`${JSON.stringify({ id: 1, tool: "run_check", arguments: { id: "test" } })}\n`),
     );
     call.on("error", () => undefined);
     await Bun.sleep(300);
@@ -844,14 +850,14 @@ for (const exitCode of [0, 1]) {
     const call = async (tool: string, args = {}) =>
       JSON.parse(await callTool(socketPath, tool, args)).answer;
     try {
-      const running = JSON.parse(await call("run_closeout", { id: "test" }));
+      const running = JSON.parse(await call("run_check", { id: "test" }));
       expect(running).toMatchObject({ status: "running", check: "test" });
       expect(Number.isNaN(Date.parse(running.started_at))).toBe(false);
-      expect(JSON.parse(await call("run_closeout", { id: "test" }))).toEqual(running);
-      expect(JSON.parse(await call("get_closeout")).running).toEqual([running]);
+      expect(JSON.parse(await call("run_check", { id: "test" }))).toEqual(running);
+      expect(JSON.parse(await call("list_checks")).running).toEqual([running]);
       writeFileSync(release, "done");
       await bridge.closeoutReport();
-      const report = JSON.parse(await call("get_closeout"));
+      const report = JSON.parse(await call("list_checks"));
       expect(report.running).toEqual([]);
       expect(report.required[0]).toMatchObject({
         status: exitCode === 0 ? "passed" : "failed",
@@ -882,7 +888,7 @@ test("short agent check returns its result directly", async () => {
     signal: new AbortController().signal,
   });
   try {
-    expect(JSON.parse(await callTool(socketPath, "run_closeout", { id: "test" })).answer).toBe(
+    expect(JSON.parse(await callTool(socketPath, "run_check", { id: "test" })).answer).toBe(
       "test passed.",
     );
   } finally {
@@ -940,10 +946,10 @@ for (const shape of ["broad", "dirty", "narrow", "unit"] as const)
         decision: "block",
         reason: expect.stringContaining(`Check ${id} is`),
       });
-      const report = JSON.parse(await call("get_closeout"));
+      const report = JSON.parse(await call("list_checks"));
       expect(report.pending).toEqual([id]);
       expect(report.required[0].status).not.toBe("deferred");
-      expect(await call("run_closeout", { id })).toBe(`${id} passed.`);
+      expect(await call("run_check", { id })).toBe(`${id} passed.`);
       expect(readFileSync(marker, "utf8")).toBe("run");
     } finally {
       await bridge.close();
