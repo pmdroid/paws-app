@@ -209,6 +209,7 @@ test("a Codex review finds pinned bun in login and non-login shells", async () =
     ],
   });
   expect(result.run.stopReason).toBe("end_turn");
+  expect(result.run.usage).toBeUndefined();
   expect(ran?.path?.split(":")[0]).toBe(join(runtime, "bin"));
   expect(ran?.path?.split(":")).not.toContain(RUNNER_BIN_DIR);
   expect(ran?.bunInBash).toBe(join(runtime, "bin", "bun"));
@@ -221,6 +222,15 @@ test("a Codex review command runs codex exec review of base..head in the run's c
     events: [
       { type: "thread.started", thread_id: "thread-1" },
       { type: "item.completed", item: { type: "agent_message", text: JSON.stringify([finding]) } },
+      {
+        type: "turn.completed",
+        usage: {
+          input_tokens: 100,
+          cached_input_tokens: 64,
+          output_tokens: 16,
+          reasoning_output_tokens: 8,
+        },
+      },
     ],
   });
   expect(ran?.argv.slice(0, 4)).toEqual(["exec", "review", "--model", "review-model"]);
@@ -240,6 +250,10 @@ test("a Codex review command runs codex exec review of base..head in the run's c
     identity: { session: "thread-1", model: "review-model", provider: "openai" },
   });
   expect(JSON.parse(result.reviewText!)).toEqual([finding]);
+  expect(result.run.usage).toEqual({
+    tokens: { input: 36, cachedRead: 64, output: 16, thought: 8, total: 116 },
+    sessionId: "thread-1",
+  });
   expect(result.candidateSha).toBeUndefined();
 }, 20_000);
 
@@ -261,7 +275,18 @@ test("a Claude review command runs /code-review at the profile's level with five
     effort: "low",
     events: [
       { type: "system", subtype: "init", session_id: "session-1", model: "claude-review" },
-      { type: "result", session_id: "session-1", structured_output: [] },
+      {
+        type: "result",
+        session_id: "session-1",
+        structured_output: [],
+        usage: {
+          input_tokens: 8,
+          cache_read_input_tokens: 32,
+          cache_creation_input_tokens: 0,
+          output_tokens: 4,
+        },
+        total_cost_usd: 0.0125,
+      },
     ],
   });
   expect(ran?.argv.slice(0, 2)).toEqual(["-p", "--permission-mode"]);
@@ -272,6 +297,11 @@ test("a Claude review command runs /code-review at the profile's level with five
     identity: { session: "session-1", model: "claude-review", provider: "anthropic" },
   });
   expect(result.reviewText).toBe("[]");
+  expect(result.run.usage).toEqual({
+    tokens: { input: 8, cachedRead: 32, cachedWrite: 0, output: 4, total: 44 },
+    cost: { amount: 0.0125, currency: "USD" },
+    sessionId: "session-1",
+  });
 }, 20_000);
 
 test("a review command whose final message never parses fails the review with the reason", async () => {

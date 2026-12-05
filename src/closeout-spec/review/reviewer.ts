@@ -11,6 +11,7 @@ import {
   type ReviewCommandAgent,
   type ReviewCommandReply,
   type ReviewCommandRunner,
+  type ReviewCommandUsage,
 } from "./command";
 import { findingsJsonSchema, parseFindings, reaskPrompt } from "./findings";
 
@@ -31,9 +32,10 @@ export type ReviewCommandOptions = {
 };
 
 /** Findings from the review command, or why it produced none. Either way, who produced them. */
-export type ReviewCommandOutcome =
+export type ReviewCommandOutcome = { usage?: ReviewCommandUsage } & (
   | { ok: true; producer: ReviewProducer; findings: Finding[] }
-  | { ok: false; producer: ReviewProducer; reason: string };
+  | { ok: false; producer: ReviewProducer; reason: string }
+);
 
 /**
  * Runs the agent's review command of `base..head` in `cwd` and parses its findings.
@@ -95,11 +97,11 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
   );
   if (!first.ok) return first;
   const firstParsed = parseFindings(first.reply.text);
-  if (firstParsed.ok) return { ok: true, producer: first.producer, findings: firstParsed.findings };
+  if (firstParsed.ok) return { ok: true, ...first.receipt, findings: firstParsed.findings };
   if (!first.reply.session) {
     return {
       ok: false,
-      producer: first.producer,
+      ...first.receipt,
       reason: `${firstParsed.reason}; the review command reported no session to re-ask`,
     };
   }
@@ -118,14 +120,14 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
   );
   if (!second.ok) return second;
   const secondParsed = parseFindings(second.reply.text);
-  if (!secondParsed.ok)
-    return { ok: false, producer: second.producer, reason: secondParsed.reason };
-  return { ok: true, producer: second.producer, findings: secondParsed.findings };
+  if (!secondParsed.ok) return { ok: false, ...second.receipt, reason: secondParsed.reason };
+  return { ok: true, ...second.receipt, findings: secondParsed.findings };
 }
 
+type ReviewReceipt = { producer: ReviewProducer; usage?: ReviewCommandUsage };
 type Invocation =
-  | { ok: true; reply: ReviewCommandReply; producer: ReviewProducer }
-  | { ok: false; producer: ReviewProducer; reason: string };
+  | { ok: true; reply: ReviewCommandReply; receipt: ReviewReceipt }
+  | ({ ok: false; reason: string } & ReviewReceipt);
 
 async function invoke(
   input: CommandInput,
@@ -140,20 +142,46 @@ async function invoke(
     ...(parsed.model ? {} : earlier?.model ? { model: earlier.model } : {}),
     ...(parsed.provider ? {} : earlier?.provider ? { provider: earlier.provider } : {}),
   };
-  const producer = producerOf(reply, input.options);
+  const usage = earlier ? sumReviewUsage(earlier.usage, parsed.usage) : parsed.usage;
+  const receipt: ReviewReceipt = {
+    producer: producerOf(reply, input.options),
+    ...(usage ? { usage } : {}),
+  };
   const name = argv.slice(0, 3).join(" ");
-  if (result.timedOut) return { ok: false, producer, reason: `${name} timed out` };
+  if (result.timedOut) return { ok: false, ...receipt, reason: `${name} timed out` };
   if (result.exitCode !== 0) {
     const detail = reply.error ?? lastLine(result.stderr) ?? lastLine(result.stdout);
     const status = result.exitCode === null ? "did not start" : `exited ${result.exitCode}`;
     return {
       ok: false,
-      producer,
+      ...receipt,
       reason: detail ? `${name} ${status}: ${detail}` : `${name} ${status}`,
     };
   }
-  if (reply.error) return { ok: false, producer, reason: `${name} failed: ${reply.error}` };
-  return { ok: true, reply, producer };
+  if (reply.error) return { ok: false, ...receipt, reason: `${name} failed: ${reply.error}` };
+  return { ok: true, reply, receipt };
+}
+
+function sumReviewUsage(
+  first: ReviewCommandUsage | undefined,
+  second: ReviewCommandUsage | undefined,
+): ReviewCommandUsage | undefined {
+  if (!first || !second) return undefined;
+  const tokens: NonNullable<ReviewCommandUsage["tokens"]> = {};
+  if (first.tokens && second.tokens) {
+    for (const key of Object.keys(first.tokens) as (keyof typeof tokens)[]) {
+      const before = first.tokens[key];
+      const after = second.tokens[key];
+      if (before !== undefined && after !== undefined) tokens[key] = before + after;
+    }
+  }
+  const cost =
+    first.cost && second.cost
+      ? { amount: first.cost.amount + second.cost.amount, currency: first.cost.currency }
+      : undefined;
+  const hasTokens = Object.keys(tokens).length > 0;
+  if (!hasTokens && !cost) return undefined;
+  return { ...(hasTokens ? { tokens } : {}), ...(cost ? { cost } : {}) };
 }
 
 function producerOf(

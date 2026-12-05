@@ -1006,6 +1006,7 @@ async function reviewCommandTurn(input: {
   timeoutMs: number;
   signal?: AbortSignal;
   onText: (text: string) => void;
+  onCost: (cost: NonNullable<NonNullable<RunnerResult["usage"]>["cost"]>) => void;
 }): Promise<RunAgentResult> {
   let env: NodeJS.ProcessEnv;
   try {
@@ -1042,10 +1043,12 @@ async function reviewCommandTurn(input: {
       }),
     },
   );
+  if (outcome.usage?.cost) input.onCost(outcome.usage.cost);
   const cancelled = input.signal?.aborted === true;
   const ended = {
     role: "reviewer" as const,
     identity: outcome.producer,
+    ...(outcome.usage?.tokens ? { usage: outcome.usage.tokens } : {}),
     ...(outcome.producer.session ? { sessionId: outcome.producer.session } : {}),
     timedOut: false,
     cancelled,
@@ -2251,6 +2254,9 @@ export async function executeRunnerCommand(
                 ...(input.signal ? { signal: input.signal } : {}),
                 onText: (text) => {
                   reviewText = text;
+                },
+                onCost: (cost) => {
+                  sessionCost = cost;
                 },
               });
             }
