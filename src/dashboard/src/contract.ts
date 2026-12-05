@@ -844,12 +844,20 @@ export interface IssueListResponse {
 
 type StatusCiRun = ReturnType<typeof readCiRun>;
 
+const ISSUE_VM_STATES = ["creating", "awake", "asleep", "unknown", "deleting", "failed"] as const;
+
+export type StatusIssueVm = {
+  provider: string;
+  state: (typeof ISSUE_VM_STATES)[number];
+};
+
 export interface IssueDetailResponse {
   source: StatusSource;
   generatedAt: string;
   project: StatusProject;
   issue: StatusItem;
   costItemId?: string;
+  issueVm?: StatusIssueVm;
   earlierSessions: StatusItem[];
   blocks: string[];
   risk: StatusItemRisk | null;
@@ -996,10 +1004,23 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
       const head = readResourceHead(body, path);
       const list = <T>(key: string, read: (entry: unknown, at: string) => T) =>
         array(body, key, path).map((entry, index) => read(entry, `${path}.${key}[${index}]`));
+      const vm = body.issueVm === undefined ? null : object(body.issueVm, "issue.issueVm");
       return {
         ...head,
         issue: readItem(body.issue, 0),
         ...(body.costItemId === undefined ? {} : { costItemId: string(body, "costItemId", path) }),
+        ...(vm === null
+          ? {}
+          : {
+              issueVm: {
+                provider: string(vm, "provider", "issue.issueVm"),
+                state: oneOf(
+                  string(vm, "state", "issue.issueVm"),
+                  ISSUE_VM_STATES,
+                  "issue.issueVm.state",
+                ),
+              },
+            }),
         earlierSessions: array(body, "earlierSessions", path).map((entry, index) =>
           readItem(entry, index + 1),
         ),

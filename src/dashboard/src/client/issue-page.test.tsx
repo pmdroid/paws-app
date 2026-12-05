@@ -131,6 +131,25 @@ describe("issue page", () => {
     expect(html.match(/<article /g)).toHaveLength(1);
   });
 
+  test("the Runner property shows the issue VM's provider and state", () => {
+    const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-101" });
+    const parsed = parseIssueDetailResponse({
+      ...data.issue,
+      issueVm: { provider: "exe-dev", state: "awake" },
+    });
+    if (!parsed.ok) throw new Error(parsed.error);
+    const html = render({
+      ...data,
+      phase: "ready",
+      error: null,
+      engineUrl: null,
+      issue: parsed.response,
+    }).content;
+    expect(html.slice(html.indexOf('<aside class="issue-rail '))).toContain(
+      "Issue VM (exe.dev) · Running",
+    );
+  });
+
   test("History lists the events that matter and folds every event behind one disclosure", () => {
     const snapshot = fullStatusFixture();
     snapshot.ciRounds = [

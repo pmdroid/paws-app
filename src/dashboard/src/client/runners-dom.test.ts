@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createRunners, type MemberVm, type Runner } from "./runners";
 import { unmountReactRoots } from "./react-roots";
+import type { IssueVmRow } from "./issue-vms";
 
 const realFetch = globalThis.fetch;
 const DOM_GLOBALS = [
@@ -504,6 +505,9 @@ async function mountSections(
     grant?: { limit: number } | null;
     defaultLimit?: number;
     updates?: typeof agentUpdates;
+    vms?: IssueVmRow[];
+    noHosts?: boolean;
+    providerSet?: boolean;
   },
 ) {
   const fallback = globalThis.fetch;
@@ -520,19 +524,28 @@ async function mountSections(
     if (path === "/api/runners/vm")
       return Response.json({ available: true, vm: null, vms: [], size: {} });
     if (path === "/api/runners/vm/pools") return Response.json({ available: true, pools: [] });
+    if (path === "/api/runners/issue-vms") return Response.json({ vms: options.vms ?? [] });
+    if (path === "/api/settings/vm-providers")
+      return Response.json({
+        "exe-dev": { set: options.providerSet ?? false },
+        boat: { set: false },
+        instabox: { set: false },
+      });
     if (path === "/api/vm-hosts")
       return Response.json({
-        hosts: [
-          {
-            id: HOST,
-            name: "vm-host-1",
-            status: "active",
-            online: true,
-            slots: { used: 2, total: 6 },
-            vm: { vcpus: 2, memoryGb: 4, diskGb: 16 },
-            addedBy: "Pascal",
-          },
-        ],
+        hosts: options.noHosts
+          ? []
+          : [
+              {
+                id: HOST,
+                name: "vm-host-1",
+                status: "active",
+                online: true,
+                slots: { used: 2, total: 6 },
+                vm: { vcpus: 2, memoryGb: 4, diskGb: 16 },
+                addedBy: "Pascal",
+              },
+            ],
         grant: options.grant ?? null,
       });
     if (path === "/api/settings/issue-vm/members")
@@ -561,9 +574,10 @@ test("an admin sees their runners, the shared hosts, members' runners and the ad
   expect(sections.map((section) => section.dataset.runnersSection)).toEqual([
     "yours",
     "hosts",
+    "issue-vms",
     "members",
   ]);
-  const [yours, hosts, members] = sections;
+  const [yours, hosts, , members] = sections;
   expect(yours!.querySelector("h2")!.textContent).toBe("Your runners");
   expect(yours!.textContent).toContain(
     "Only you use these, with your own agent accounts. An admin adds them.",
@@ -599,7 +613,11 @@ test("a member sees their runners, the hosts and their allowance, without add or
     grant: { limit: 5 },
   });
   const sections = [...root.querySelectorAll<HTMLElement>("[data-runners-section]")];
-  expect(sections.map((section) => section.dataset.runnersSection)).toEqual(["yours", "hosts"]);
+  expect(sections.map((section) => section.dataset.runnersSection)).toEqual([
+    "yours",
+    "hosts",
+    "issue-vms",
+  ]);
   expect(sections[0]!.querySelectorAll("[data-runner-row]")).toHaveLength(1);
   expect(sections[0]!.querySelector(`[data-runner-row="${RUNNER}"]`)).not.toBeNull();
   expect(root.querySelector("[data-vm-allowance]")?.textContent).toBe(
@@ -617,6 +635,58 @@ test("a member sees their runners, the hosts and their allowance, without add or
   ])
     expect(root.querySelector(selector)).toBeNull();
   expect(root.textContent).not.toContain("dana-box");
+});
+
+test("Issue VMs shows creating time, linked issues, capacity and the first failure line", async () => {
+  const creating: IssueVmRow = {
+    state: "creating",
+    stateSince: Date.now() - 80_000,
+    identifier: "PAS-1",
+    title: "Build the index",
+    memberName: "Dana",
+    provider: "host",
+    hostRunnerName: "vm-host-1",
+    spec: { vcpus: 2, memoryGb: 4 },
+    failure: null,
+  };
+  const root = await mountSections("admin", {
+    runners: [runner, hostRunner],
+    vms: [
+      creating,
+      {
+        ...creating,
+        state: "failed",
+        identifier: "PAS-2",
+        failure: "Capacity exhausted\nProvider trace",
+      },
+    ],
+  });
+  const [first, second] = root.querySelectorAll("#issue-vms-heading + ul li");
+  expect(first!.querySelector(".tag")?.textContent).toMatch(/^Creating · 1m \d+s$/);
+  expect(first!.querySelector(".ds-glyph-running")).not.toBeNull();
+  expect(first!.querySelector("a")?.getAttribute("href")).toBe("/dashboard/issues/PAS-1");
+  expect(first!.textContent).toContain("Build the index");
+  expect(first!.textContent).toContain("Dana · VM host · vm-host-1 · 2 vCPU / 4 GB");
+  expect(second!.querySelector(".tag.text-state-failed")?.textContent).toBe("Failed");
+  expect(second!.querySelector("p.text-state-failed")?.textContent).toBe("Capacity exhausted");
+  expect(second!.textContent).not.toContain("Provider trace");
+});
+
+test.each([true, false])("empty Issue VMs with provider configured: %s", async (providerSet) => {
+  const root = await mountSections("admin", { runners: [], noHosts: true, providerSet });
+  const section = root.querySelector('[data-runners-section="issue-vms"]')!;
+  if (providerSet) {
+    expect(section.querySelector("p")?.textContent).toBe("No issue VMs right now.");
+    return;
+  }
+  expect(section.querySelector("p")?.textContent).toBe(
+    "Issue VMs aren't set up. Add a provider in Workspace › Issue VMs or add a VM host.",
+  );
+  expect(section.querySelector("a")?.getAttribute("href")).toBe("/dashboard/workspace/issue-vms");
+  section.querySelector<HTMLElement>("[data-add-vm-host]")!.click();
+  expect(root.querySelector<HTMLInputElement>('[data-runner-add-choice="vm_host"]')?.checked).toBe(
+    true,
+  );
 });
 
 test("a member with no runner of their own sees the empty state and the default allowance", async () => {
