@@ -222,7 +222,6 @@ interface HostToolBridgeOptions {
   closeoutWaitMs?: number;
   commandGuard?: GuardContext;
   allowCloseoutRun?: boolean;
-  closeoutChecks?: RunAgentOptions["closeoutChecks"];
   closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
@@ -320,16 +319,11 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
   const entry = askTeamMcpEntry();
   const worktreePath = options.context.worktreePath;
   const allowCloseoutRun = options.allowCloseoutRun !== false;
-  const checksTurn = allowCloseoutRun && options.closeoutChecks !== undefined;
   const closeoutSignal = options.closeoutSignal ?? options.signal;
   const closeout = worktreePath
     ? createCloseoutSession(worktreePath, {
-        policy:
-          options.closeoutChecks === "rulecheck"
-            ? async () => ({ ok: true, absent: true })
-            : (options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath))),
+        policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
         signal: closeoutSignal,
-        builtinRulecheck: checksTurn && options.closeoutChecks !== "policy",
         ...(options.runtimeBinPaths?.length ? { runtimeBinPaths: options.runtimeBinPaths } : {}),
         ...(options.closeoutBasePath !== undefined ? { basePath: options.closeoutBasePath } : {}),
         ...(options.closeoutRulesFirst ? { rulesFirst: true } : {}),
@@ -416,7 +410,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     async closeoutReport() {
       if (!closeout) return undefined;
       await closeout.settled();
-      return checksTurn ? closeout.runRemaining() : closeout.report({ probes: true });
+      return closeout.report({ probes: true });
     },
     async close() {
       options.signal.removeEventListener("abort", onAbort);

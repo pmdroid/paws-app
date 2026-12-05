@@ -334,7 +334,7 @@ for (const failure of ["hung", "rejected"] as const)
     }
   });
 
-test("a command for a repository the runner does not allow is reported once", async () => {
+test("command rejections are reported once", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-denied-"));
   const now = Date.now();
   const paired = {
@@ -366,7 +366,7 @@ test("a command for a repository the runner does not allow is reported once", as
       async pollCommands() {
         return {
           commands: [],
-          rejected: ["repository_denied" as const],
+          rejected: ["repository_denied" as const, "unsupported_closeout_checks" as const],
           deniedRepositories: ["fixture/denied"],
         };
       },
@@ -405,6 +405,7 @@ test("a command for a repository the runner does not allow is reported once", as
     await runtime.tick();
     await runtime.tick();
     expect(errors).toEqual([
+      'Runner refused a run command. closeoutChecks only accepts "full".',
       "Runner refused a run for fixture/denied. Add it to allowedRepositories in the runner config.",
     ]);
   } finally {

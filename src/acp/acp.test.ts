@@ -2980,7 +2980,7 @@ test("a timed-out turn reports the time limit it reached", async () => {
   expect(result.durationMs).toBeGreaterThanOrEqual(300);
 }, 20_000);
 
-test("failed Closeout checks turns do not run pending checks at turn end", async () => {
+test("failed work turns skip the final Closeout report", async () => {
   const layout = await layoutRepo();
   const marker = join(layout.root, "ran-on-error");
   await mkdir(join(layout.worktree, ".agents"), { recursive: true });
@@ -3021,7 +3021,6 @@ test("failed Closeout checks turns do not run pending checks at turn end", async
     args: fakeAgentArgs(files),
     env: agentEnv(),
     checkpoint: false,
-    closeoutChecks: "policy",
     updatePlan: { update: async () => undefined },
     onAgentProcessState: (state) => states.push(state),
   });

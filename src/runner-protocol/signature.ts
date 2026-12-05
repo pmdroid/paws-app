@@ -14,6 +14,7 @@ export type RunnerCommandRejection =
   | "untrusted_key"
   | "invalid_signature"
   | "invalid_payload"
+  | "unsupported_closeout_checks"
   | "noncanonical_payload"
   | "identity_mismatch"
   | "not_yet_valid"
@@ -107,7 +108,15 @@ export function verifyRunnerCommand(
   if (!opened.ok) return opened;
   const { bytes, payload } = opened;
   const result = RunnerCommandSchema.safeParse(payload);
-  if (!result.success) return { ok: false, reason: "invalid_payload" };
+  if (!result.success) {
+    const unsupportedCloseoutChecks = result.error.issues.some(
+      (issue) => issue.path.length === 1 && issue.path[0] === "closeoutChecks",
+    );
+    return {
+      ok: false,
+      reason: unsupportedCloseoutChecks ? "unsupported_closeout_checks" : "invalid_payload",
+    };
+  }
   const command = result.data;
   if (!Buffer.from(canonicalJson(command), "utf8").equals(bytes)) {
     return { ok: false, reason: "noncanonical_payload" };

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { generateKeyPairSync, sign } from "node:crypto";
 import {
   RunnerCommandSchema,
@@ -13,6 +13,7 @@ import {
   type RunnerCommand,
   type RunnerCommandVerifier,
 } from "./index";
+import { signPayload } from "./signature";
 
 const first = generateKeyPairSync("ed25519");
 const second = generateKeyPairSync("ed25519");
@@ -102,6 +103,7 @@ test("checks are accountless and their repository must be allowed", () => {
 
 test.each<RunnerCommand>([
   run,
+  { ...run, closeoutChecks: "full" },
   { ...run, closeoutStopLimits: { refusals: 1, unavailable: 5 } },
   checks,
   { ...run, type: "review" },
@@ -149,6 +151,19 @@ test.each<RunnerCommand>([
 ])("signed $type commands verify with their complete typed payload", (command) => {
   expect(verifyRunnerCommand(signed(command), context())).toEqual({ ok: true, command });
 });
+
+test.each(["policy", "rulecheck"])(
+  "a signed run with closeoutChecks %s is rejected before admission",
+  (closeoutChecks) => {
+    const envelope = signPayload("first", first.privateKey, { ...run, closeoutChecks });
+    const claimCommand = mock(() => true);
+    expect(verifyRunnerCommand(envelope, context({ claimCommand }))).toEqual({
+      ok: false,
+      reason: "unsupported_closeout_checks",
+    });
+    expect(claimCommand).not.toHaveBeenCalled();
+  },
+);
 
 test("signed bot-only commit policies preserve an explicit absent credit", () => {
   const commitPolicy = {

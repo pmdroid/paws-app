@@ -1884,7 +1884,6 @@ export async function executeRunnerCommand(
           ? command.purpose !== "artifact"
           : command.type !== "run" && !probeWrite,
       checkpoint: command.type === "run" && command.checkpoint !== false,
-      closeoutChecks: command.type === "run" ? command.closeoutChecks : undefined,
       closeoutStopLimits: command.type === "run" ? command.closeoutStopLimits : undefined,
       ...(command.type === "run" && command.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
       ...(command.type === "run" ? { fromCi: command.fromCi, carried: command.carried } : {}),

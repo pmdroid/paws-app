@@ -271,7 +271,7 @@ export const RunnerCommandSchema = z
             .regex(/^paws\/[A-Za-z0-9][A-Za-z0-9._/-]*$/),
         })
         .optional(),
-      closeoutChecks: z.enum(["full", "policy", "rulecheck"]).optional(),
+      closeoutChecks: z.literal("full").optional(),
       closeoutStopLimits: z
         .strictObject({
           refusals: z.number().int().min(1).max(10).optional(),

@@ -8,19 +8,16 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { startAskTeamBridge } from "../src/acp/ask-team";
-import { workspacePolicyFiles } from "../src/closeout-spec";
+import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import * as probes from "../src/closeout-spec/run/probe";
 import { ulid } from "../src/core";
 import { RunnerJobSchema } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
-import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -78,65 +75,21 @@ exit ${exit}
     chmodSync(join(dir, "rulecheck"), 0o755);
     return dir;
   };
-  const report = async (options: {
-    mise?: string[];
-    system?: string;
-    requestCheck?: boolean;
-    finishAgent?: boolean;
-    cancel?: AbortController;
-  }) => {
+  const report = async (options: { mise?: string[]; system?: string }) => {
     const gitDir = dirname(Bun.which("git")!);
-    const agent = new AbortController();
-    const bridge = await startAskTeamBridge({
-      socketPath: join(root, "ask.sock"),
-      closeoutChecks: "full",
-      context: {
-        itemId: "ENG-1",
-        runId: "checks-ENG-1-head-1",
-        role: "implementer",
-        worktreePath: repo,
-      },
-      commandGuard: {
-        worktree: repo,
-        home: join(root, "home"),
-        pawsRoot: join(root, "paws"),
-        hostAccess: true,
-      },
-      ...(options.mise ? { runtimeBinPaths: options.mise } : {}),
-      closeoutBasePath: [options.system ?? join(root, "none"), gitDir, "/bin"].join(delimiter),
-      signal: agent.signal,
-      closeoutSignal: options.cancel?.signal ?? new AbortController().signal,
+    const session = createCloseoutSession(repo, {
+      policy: async () => workspacePolicyFiles(repo),
+      builtinRulecheck: true,
+      runtimeBinPaths: options.mise,
+      basePath: [options.system ?? join(root, "none"), gitDir, "/bin"].join(delimiter),
     });
-    try {
-      if (options.requestCheck) {
-        const socket = connect(join(root, "ask.sock"));
-        socket.once("connect", () =>
-          socket.write(
-            JSON.stringify({ id: 1, tool: "run_closeout", arguments: { id: "test" } }) + "\n",
-          ),
-        );
-        if (options.cancel) {
-          await waitFor(() => Bun.file(log).exists());
-          options.cancel.abort();
-        }
-        let response = "";
-        for await (const chunk of socket) response += chunk;
-        if (!options.cancel) {
-          expect(JSON.parse(response).answer).toBeDefined();
-          expect(order()[1]).toBe("test");
-        }
-      }
-      if (options.finishAgent) agent.abort();
-      return JSON.parse((await bridge.closeoutReport())!);
-    } finally {
-      await bridge.close();
-    }
+    return JSON.parse(await session.runRemaining("shadow"));
   };
   const order = () => readFileSync(log, "utf8").trim().split("\n");
   return { root, repo, git, bin, report, order };
 }
 
-test("the runner's checks turn runs no Rulecheck when main has no rules", async () => {
+test("the Closeout session runs no Rulecheck when main has no rules", async () => {
   const { bin, report, order, git, repo } = setup(undefined);
   mkdirSync(join(repo, ".rulecheck", "rules"), { recursive: true });
   writeFileSync(join(repo, ".rulecheck", "rules", "rule"), "head-rule");
@@ -147,13 +100,13 @@ test("the runner's checks turn runs no Rulecheck when main has no rules", async 
   expect(order()).toEqual(["test"]);
 });
 
-test("the runner's checks turn runs Rulecheck first and reports clean", async () => {
+test("the Closeout session runs Rulecheck first and reports clean", async () => {
   const { bin, report, order, git, repo } = setup("base-rule");
   writeFileSync(join(repo, "README.md"), "change\n");
   git("add", "-A");
   git("commit", "-m", "change");
   const probe = spyOn(probes, "executeProbe");
-  const result = await report({ system: bin("system", "0.2.1"), requestCheck: true }).finally(() =>
+  const result = await report({ system: bin("system", "0.2.1") }).finally(() =>
     probe.mockRestore(),
   );
   expect(probe).not.toHaveBeenCalled();
@@ -226,38 +179,23 @@ test("no Rulecheck anywhere says it isn't installed", async () => {
   expect(result.rulecheck.version).toBeNull();
 });
 
-test("the final report includes Rulecheck after the agent exits even without a policy", async () => {
+test("the final report includes Rulecheck even without a policy", async () => {
   const { bin, report, git } = setup("base-rule");
   git("rm", ".agents/closeout.yaml");
   git("commit", "-m", "remove policy");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const result = await report({ system: bin("system", "0.2.1"), finishAgent: true });
+  const result = await report({ system: bin("system", "0.2.1") });
   expect(result.required).toEqual([]);
   expect(result.rulecheck.outcome).toBe("clean");
 });
 
-test("cancelling an active Rulecheck request settles it and removes the worktree", async () => {
-  const { bin, report, order } = setup("base-rule");
-  const system = bin("system", "0.2.1");
-  const path = join(system, "rulecheck");
-  writeFileSync(path, readFileSync(path, "utf8").replace("exit 0\n", "exec /bin/sleep 600\n"));
-  await expect(
-    report({ system, requestCheck: true, cancel: new AbortController() }),
-  ).rejects.toThrow();
-  const worktree = order()[0]!.split(" --root ")[1]!.split(" --format ")[0]!;
-  expect(await Bun.file(join(worktree, ".git")).exists()).toBe(false);
-  expect(order()).toHaveLength(1);
-});
-
-test.each(["rulecheck", "full"] as const)("worker reports %s", async (closeoutChecks) => {
-  const { root, repo, git, bin, order } = setup("base-rule");
-  const baseSha = (await Bun.$`git -C ${repo} rev-parse HEAD`.text()).trim();
-  if (closeoutChecks === "full") {
-    writeFileSync(join(repo, "change.txt"), "candidate");
-    git("add", "change.txt");
-    git("commit", "-m", "candidate");
-  }
-  const head = (await Bun.$`git -C ${repo} rev-parse HEAD`.text()).trim();
+test('a runner work turn with closeoutChecks "full" keeps the Stop hook and tools', async () => {
+  const { root, repo, git } = setup(undefined);
+  const mainSha = git("rev-parse", "HEAD");
+  writeFileSync(join(repo, "change.txt"), "candidate");
+  git("add", "change.txt");
+  git("commit", "-m", "candidate");
+  const baseSha = git("rev-parse", "HEAD");
   const repositoryBundle = join(root, "repo.bundle");
   git("bundle", "create", repositoryBundle, "--all");
   chmodSync(repositoryBundle, 0o600);
@@ -266,22 +204,29 @@ test.each(["rulecheck", "full"] as const)("worker reports %s", async (closeoutCh
   const workRoot = join(root, "work");
   for (const dir of [home, outputDirectory, workRoot]) mkdirSync(dir);
   signInRunnerAccount(home, "claude");
-  const runtime = join(root, "runtime");
-  mkdirSync(runtime);
-  bin("runtime/bin", "0.2.1");
-  const mise = join(root, "mise");
+  const executionId = ulid();
+  const scriptPath = join(root, "agent.json");
+  const tracePath = join(root, "trace.json");
+  const stop = {
+    type: "closeout_stop",
+    scriptPath: join(workRoot, ".paws", "runs", executionId, "closeout-stop.ts"),
+  };
   writeFileSync(
-    mise,
-    `#!/bin/sh
-if [ "$1" = where ]; then printf '%s' '${runtime}'; fi
-`,
-    { mode: 0o755 },
+    scriptPath,
+    JSON.stringify({
+      model: "fixture-model",
+      steps: [
+        { type: "get_closeout" },
+        { type: "run_closeout", id: "test" },
+        stop,
+        stop,
+        { type: "end" },
+      ],
+    }),
   );
-  const script = join(root, "agent.json");
-  writeFileSync(script, JSON.stringify({ model: "fixture-model", steps: [{ type: "end" }] }));
   const issuedAt = Date.now();
   const job = RunnerJobSchema.parse({
-    executionId: ulid(),
+    executionId,
     command: {
       type: "run",
       id: "cmd",
@@ -298,14 +243,13 @@ if [ "$1" = where ]; then printf '%s' '${runtime}'; fi
         owner: "acme",
         repo: "repo",
         remoteUrl: "https://github.com/acme/repo.git",
-        baseSha: head,
-        mainSha: baseSha,
+        baseSha,
+        mainSha,
       },
       checkpoint: false,
-      closeoutChecks,
-      ...(closeoutChecks === "full" ? { fromCi: ["test"], carried: ["lint"] } : {}),
-      prompt: "Collect Rulecheck",
-      runtimes: [{ tool: "rulecheck", version: "0.2.1" }],
+      closeoutChecks: "full",
+      fromCi: ["test"],
+      prompt: "Work on the issue.",
     },
   });
   const result = await executeRunnerCommand({
@@ -315,20 +259,29 @@ if [ "$1" = where ]; then printf '%s' '${runtime}'; fi
     workRoot,
     home,
     resultsGid: process.getgid!(),
-    mise: { path: mise },
     launch: {
       command: process.execPath,
-      args: [new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname, "", script],
+      args: [
+        new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname,
+        tracePath,
+        scriptPath,
+      ],
     },
   });
-  expect(result.run.stopReason).toBe("end_turn");
+  expect(result.run).toMatchObject({ stopReason: "end_turn" });
   const delivered = JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8"));
   expect(JSON.parse(delivered.run.closeoutReport)).toMatchObject({
-    required: closeoutChecks === "full" ? [{ id: "test", status: "from_ci" }] : [],
-    rulecheck: { outcome: "clean", findings: [], version: "0.2.1" },
+    required: [{ id: "test", status: "from_ci" }],
   });
-  expect(order()).toHaveLength(1);
-  expect(order()[0]).toStartWith("rulecheck base-rule ");
+  const trace = JSON.parse(readFileSync(tracePath, "utf8"));
+  expect(JSON.parse(trace.closeouts[0])).toMatchObject({
+    required: [{ id: "test", status: "from_ci" }],
+  });
+  expect(trace.closeouts[1]).toContain("taken from CI");
+  expect(trace.stopDecisions).toEqual([
+    { decision: "block", reason: expect.stringContaining("call open_pull_request") },
+    {},
+  ]);
 });
 
 test.each([

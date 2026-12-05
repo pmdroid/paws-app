@@ -688,7 +688,6 @@ rules:
     socketPath,
     fromCi: ["test"],
     carried: ["lint"],
-    closeoutChecks: "policy",
     closeoutWaitMs: 5000,
     context: { itemId: "ENG-1", runId: "checks", role: "implementer", worktreePath: repo },
     commandGuard: { hostAccess: true, worktree: repo, home: root, pawsRoot: root },
@@ -721,7 +720,7 @@ rules:
   }
 });
 
-test("run_closeout resets stop refusals and turn-end Closeout runs the remaining check", async () => {
+test("run_closeout resets Stop hook refusals on a work turn", async () => {
   const root = temp();
   const repo = join(root, "repo");
   initRepo(repo);
@@ -735,7 +734,6 @@ test("run_closeout resets stop refusals and turn-end Closeout runs the remaining
   const socketPath = join(root, "run", "ask-team.sock");
   const bridge = await startAskTeamBridge({
     socketPath,
-    closeoutChecks: "policy",
     context: { itemId: "ENG-1", runId: "stop-loop", role: "implementer", worktreePath: repo },
     commandGuard: { hostAccess: true, worktree: repo, home: root, pawsRoot: root },
     signal: new AbortController().signal,
@@ -772,10 +770,9 @@ test("run_closeout resets stop refusals and turn-end Closeout runs the remaining
       pending: string[];
       required: { id: string }[];
     };
-    expect(report.pending).toEqual([]);
+    expect(report.pending).toEqual(["other"]);
     expect(report.required.find(({ id }) => id === "other")).toMatchObject({
-      status: "passed",
-      result: { exitCode: 0 },
+      status: "missing",
     });
   } finally {
     restore();
