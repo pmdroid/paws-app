@@ -23,8 +23,9 @@ type Host = {
   slots: { slots: number; reason: string };
 };
 type Note = { text: string; failed: boolean };
-type Provider = "boat" | "instabox";
-type VmProvider = "exe-dev" | Provider;
+type SnapshotProvider = "boat" | "instabox";
+type VmProvider = "exe-dev" | SnapshotProvider;
+type ProviderKeys = Record<VmProvider, { set: boolean }>;
 type VmSize = { cpu?: number; memoryGb?: number; diskGb?: number; image?: string; pool?: string };
 type VmSizes = {
   offProviders?: VmProvider[];
@@ -34,8 +35,8 @@ type Spend = {
   month: string;
   spentUsd: number;
   monthlyLimitUsd: number;
-  prices: Record<Provider, number | null>;
-  snapshots?: Record<Provider, string | null>;
+  prices: Record<VmProvider, number | null>;
+  snapshots?: Record<SnapshotProvider, string | null>;
 };
 
 const LIMITS: [keyof Limits, string, number, number][] = [
@@ -59,11 +60,11 @@ const REASON: Record<string, string> = {
   unknown: "the runner has not reported its CPUs and memory yet",
 };
 const DAY = 86_400_000;
-const PROVIDERS: [Provider, string][] = [
+const SNAPSHOT_PROVIDERS: [SnapshotProvider, string][] = [
   ["boat", "boat"],
   ["instabox", "InstaBox"],
 ];
-const VM_PROVIDERS: [VmProvider, string][] = [["exe-dev", "exe.dev"], ...PROVIDERS];
+const VM_PROVIDERS: [VmProvider, string][] = [["exe-dev", "exe.dev"], ...SNAPSHOT_PROVIDERS];
 const EXE_FIELDS: [keyof VmSize, string][] = [
   ["cpu", "CPUs"],
   ["memoryGb", "Memory (GB)"],
@@ -71,7 +72,8 @@ const EXE_FIELDS: [keyof VmSize, string][] = [
   ["image", "Image"],
   ["pool", "Default pool"],
 ];
-const NO_PRICE = "No cloud issue VMs until a price is set";
+const EXE_SIZE_HINT =
+  '<p class="sub">This size applies to Create VM runners and exe.dev issue VMs.</p>';
 const SNAPSHOT_HINT =
   "Optional: issue VMs start faster from a snapshot; without one each VM installs the runner first, which takes a few minutes.";
 const usd = (value: number) => `$${value.toFixed(2)}`;
@@ -110,6 +112,7 @@ export function createIssueVmSettings() {
   let engine: string | null = null;
   let limits: Limits | null = null;
   let spend: Spend | null = null;
+  let providerKeys: ProviderKeys | null = null;
   let members: Member[] = [];
   let failingDeletes: FailingDelete[] = [];
   let runners: { id: string; name: string; ownerUserId?: string }[] = [];
@@ -160,23 +163,33 @@ export function createIssueVmSettings() {
       share >= 1
         ? '<p class="settings-message err" data-spend-exhausted>The monthly limit is reached: no new cloud issue VMs start this month.</p>'
         : "";
-    const price = (value: number | null) => (value === null ? NO_PRICE : `${usd(value)} an hour`);
-    const list = `<ul class="opts" aria-label="Hourly prices">${PROVIDERS.map(([key, label]) => `<li data-price="${key}">${label}: ${price(prices[key])}</li>`).join("")}</ul>`;
+    const keys = providerKeys;
+    const priced = VM_PROVIDERS.filter(([key]) => (prices[key] ?? null) !== null);
+    const unavailable =
+      !priced.length || (keys && !priced.some(([key]) => keys[key].set))
+        ? '<p class="settings-message err" data-spend-unavailable>No issue VM can start: set an hourly price for a provider with a saved key.</p>'
+        : "";
+    const price = (value: number | null) =>
+      value === null ? "No hourly price set" : `${usd(value)} an hour`;
+    const list = `<ul class="opts" aria-label="Hourly prices">${VM_PROVIDERS.map(([key, label]) => `<li data-price="${key}">${label}: ${price(prices[key] ?? null)}</li>`).join("")}</ul>`;
     const form = admin()
       ? editor(
           "issue-vm-spend-edit",
           "Edit spend",
-          `<form data-spend class="col" novalidate>${money("issue-vm-spend-limit", "monthlyLimitUsd", "Monthly limit (US dollars)", limit, "Cloud issue VMs stop starting once this month's spend reaches it. VMs on your own hosts aren't counted.")}${PROVIDERS.map(([key, label]) => money(`issue-vm-price-${key}`, key, `${label} price per VM hour (US dollars)`, prices[key], "0 to 1000000")).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save spend</button></div></form>`,
+          `<form data-spend class="col" novalidate>${money("issue-vm-spend-limit", "monthlyLimitUsd", "Monthly limit (US dollars)", limit, "Cloud issue VMs stop starting once this month's spend reaches it. VMs on your own hosts aren't counted.")}${VM_PROVIDERS.map(([key, label]) => money(`issue-vm-price-${key}`, key, `${label} price per VM hour (US dollars)`, prices[key] ?? null, "0 to 1000000")).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save spend</button></div></form>`,
         )
       : "";
-    return section("Cost", `${bar}${exhausted}${list}${form}${note("spend")}`);
+    return section(
+      "Cost",
+      `${unavailable}${bar}${exhausted}${list}${form}${note("spend")}${note("keys")}`,
+    );
   };
   const snapshotsEditor = () => {
     if (!spend || !admin()) return "";
     const names = spend.snapshots ?? { boat: null, instabox: null };
-    const input = ([key, label]: [Provider, string]) =>
+    const input = ([key, label]: [SnapshotProvider, string]) =>
       `<div class="settings-field"><label for="issue-vm-snapshot-${key}">${label} snapshot</label><input id="issue-vm-snapshot-${key}" name="${key}" type="text" spellcheck="false" autocomplete="off" value="${esc(names[key] ?? "")}"><p class="sub">${names[key] === null ? SNAPSHOT_HINT : "Each new issue VM starts from this snapshot."}</p></div>`;
-    return `${editor("issue-vm-snapshots-edit", "Edit snapshots", `<form data-snapshots class="col" novalidate>${PROVIDERS.map(input).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save snapshots</button></div></form>`)}${note("snapshots")}`;
+    return `${editor("issue-vm-snapshots-edit", "Edit snapshots", `<form data-snapshots class="col" novalidate>${SNAPSHOT_PROVIDERS.map(input).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save snapshots</button></div></form>`)}${note("snapshots")}`;
   };
   const grant = (member: Member) =>
     member.grant ? `${member.grant.limit} until ${day(member.grant.endsAt)}` : "None";
@@ -263,8 +276,9 @@ export function createIssueVmSettings() {
             .map(([name, text]) => ` · ${text} ${esc(String(size[name]))}`)
             .join("")
         : "";
+    const sizeHint = key === "exe-dev" ? EXE_SIZE_HINT : "";
     if (!admin())
-      return `<li data-vm-row="${key}">${label}: ${esc(sizeText(size))}${extra}, ${on ? "on" : "off"}</li>`;
+      return `<li data-vm-row="${key}">${label}: ${esc(sizeText(size))}${extra}, ${on ? "on" : "off"}${sizeHint}</li>`;
     const snapshot = key === "exe-dev" ? null : (spend?.snapshots?.[key] ?? null);
     const summary = `<span class="sub" data-vm-summary="${key}">${esc(sizeText(size))}${extra}${snapshot ? ` · snapshot ${esc(snapshot)}` : ""}</span>`;
     const toggle = `<label class="settings-inherit"><input type="checkbox" role="switch" data-vm-on="${key}" aria-label="Make new VMs on ${label}"${on ? " checked" : ""}${off()}><span class="min-w-0 flex-1"><strong>${label}</strong> ${summary}</span></label>`;
@@ -287,7 +301,7 @@ export function createIssueVmSettings() {
             `<form data-vm-size="${key}" class="col" novalidate>${fields}<div class="row"><button class="btn" type="submit"${off()}>Save ${label} size</button></div></form>`,
           )
         : `<p class="sub" data-vm-note="${key}">${esc(hint ?? "")}</p>`;
-    return `<div class="opts" data-vm-row="${key}">${toggle}${form}</div>`;
+    return `<div class="opts" data-vm-row="${key}">${toggle}${sizeHint}${form}</div>`;
   };
   const vmSection = () => {
     if (!vm)
@@ -391,6 +405,9 @@ export function createIssueVmSettings() {
             vmLoad(),
             limitsLoad().then((next) => (limits = next ?? limits)),
             spendLoad(),
+            attempt("keys", async () => {
+              providerKeys = await request<ProviderKeys>(engine!, "/api/settings/vm-providers");
+            }),
             loadMembers(),
             loadHosts(),
           ]
@@ -546,6 +563,7 @@ export function createIssueVmSettings() {
       engine = nextEngine;
       limits = null;
       spend = null;
+      providerKeys = null;
       vm = null;
       members = [];
       failingDeletes = [];

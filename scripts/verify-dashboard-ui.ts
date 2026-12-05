@@ -1343,6 +1343,27 @@ async function verifyDashboard() {
       if (body) issueVmLimits = body;
       await route.fulfill({ json: issueVmLimits });
     });
+    await admin.route("**/api/settings/vm-providers", (route) =>
+      route.fulfill({
+        json: { "exe-dev": { set: true }, boat: { set: false }, instabox: { set: false } },
+      }),
+    );
+    let exeDevPrice: number | null = null;
+    await admin.route("**/api/settings/issue-vm/spend", async (route) => {
+      if (route.request().method() === "PUT") {
+        const body = route.request().postDataJSON();
+        expect(body).toEqual({ monthlyLimitUsd: 50, prices: { "exe-dev": 0.34 } });
+        exeDevPrice = body.prices["exe-dev"];
+      }
+      await route.fulfill({
+        json: {
+          month: "2026-12",
+          spentUsd: 0,
+          monthlyLimitUsd: 50,
+          prices: { "exe-dev": exeDevPrice, boat: null, instabox: null },
+        },
+      });
+    });
     await admin.route("**/api/settings/issue-vm/members", (route) => {
       const limit = (vmGrant?.limit as number | undefined) ?? issueVmLimits.perMember;
       const robin = { userId: "user-2", name: "Robin Example", role: "member", limit };
@@ -1365,7 +1386,18 @@ async function verifyDashboard() {
     });
     await visit(admin, width, "issue-vms", "/dashboard/workspace/issue-vms", "Issue VMs");
     await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
+    await expect(admin.locator("[data-spend-unavailable]")).toHaveText(
+      "No issue VM can start: set an hourly price for a provider with a saved key.",
+    );
     await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
+    await admin.getByText("Edit spend", { exact: true }).click();
+    await admin.getByLabel("exe.dev price per VM hour (US dollars)").fill("0.34");
+    await admin.screenshot({ path: join(out, `issue-vms-prices-${width}.png`) });
+    await admin.getByRole("button", { name: "Save spend", exact: true }).click();
+    await expect(admin.getByRole("list", { name: "Hourly prices" })).toContainText(
+      "exe.dev: $0.34 an hour",
+    );
+    await expect(admin.locator("[data-spend-unavailable]")).toHaveCount(0);
     await admin.locator("#issue-vm-limits-edit > summary").click();
     await admin.locator("#issue-vm-workspaceMax").fill("900");
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
@@ -1422,6 +1454,8 @@ async function verifyDashboard() {
     await expect(admin.locator("#content")).toContainText("Grant revoked.");
     await expect(admin.getByRole("button", { name: "Revoke", exact: true })).toHaveCount(0);
     await admin.unroute("**/api/runners", vmRunners);
+    await admin.unroute("**/api/settings/vm-providers");
+    await admin.unroute("**/api/settings/issue-vm/spend");
     let splits = { enabled: true, maxSubIssues: 2, approvalsBeforeAuto: 2 };
     const splitRoute = async (route: Route) => {
       const body = route.request().method() === "PUT" ? route.request().postDataJSON() : null;

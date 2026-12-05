@@ -60,7 +60,7 @@ beforeEach(() => {
     month: "2026-11",
     spentUsd: 40,
     monthlyLimitUsd: 50,
-    prices: { boat: 0.12, instabox: null },
+    prices: { "exe-dev": null, boat: 0.12, instabox: null },
   };
   failing = new Set();
   others = [];
@@ -99,6 +99,12 @@ beforeEach(() => {
       }
       return Response.json(limits);
     }
+    if (path === "/api/settings/vm-providers")
+      return Response.json({
+        "exe-dev": { set: true },
+        boat: { set: true },
+        instabox: { set: false },
+      });
     if (path === "/api/settings/issue-vm/spend") {
       if (method === "PUT")
         spend = {
@@ -317,22 +323,41 @@ test("an admin sees spend against the limit and saves the limit and prices", asy
   expect([bar.getAttribute("value"), bar.getAttribute("max")]).toEqual(["40", "50"]);
   expect(bar.className).toContain("high");
   expect(root.textContent).toContain("$40.00 of $50.00 spent in 2026-11");
-  expect(root.textContent).toContain("No cloud issue VMs until a price is set");
+  expect(
+    root.querySelector('[aria-label="Hourly prices"] [data-price="exe-dev"]')?.textContent,
+  ).toBe("exe.dev: No hourly price set");
   type(root, "#issue-vm-spend-limit", "80");
   type(root, "#issue-vm-price-instabox", "0.25");
+  type(root, "#issue-vm-price-exe-dev", "0.34");
   await submit(root, "[data-spend]");
   expect(calls.find((call) => call.path.endsWith("/spend") && call.method === "PUT")?.body).toEqual(
-    { monthlyLimitUsd: 80, prices: { boat: 0.12, instabox: 0.25 } },
+    { monthlyLimitUsd: 80, prices: { "exe-dev": 0.34, boat: 0.12, instabox: 0.25 } },
   );
   expect(root.textContent).toContain("Spend settings saved.");
   expect(root.textContent).toContain("$40.00 of $80.00");
   expect(root.querySelector<HTMLInputElement>("#issue-vm-price-instabox")!.value).toBe("0.25");
-  expect(root.textContent).not.toContain("No cloud issue VMs until a price is set");
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-price-exe-dev")!.value).toBe("0.34");
+  expect(root.querySelector('[data-price="exe-dev"]')?.textContent).toBe("exe.dev: $0.34 an hour");
   type(root, "#issue-vm-spend-limit", "");
   await submit(root, "[data-spend]");
   expect(root.querySelector('[role="alert"]')?.textContent).toBe(
     "Enter the monthly limit and each price in US dollars.",
   );
+});
+
+test("the Cost section requires a saved key and price for the same provider", async () => {
+  spend.prices = { "exe-dev": null, boat: null, instabox: null };
+  const root = await mount();
+  const warning = () => root.querySelector("[data-spend-unavailable]");
+  expect(warning()?.textContent).toBe(
+    "No issue VM can start: set an hourly price for a provider with a saved key.",
+  );
+  type(root, "#issue-vm-price-instabox", "0.25");
+  await submit(root, "[data-spend]");
+  expect(warning()).not.toBeNull();
+  type(root, "#issue-vm-price-exe-dev", "0");
+  await submit(root, "[data-spend]");
+  expect(warning()).toBeNull();
 });
 
 test("an admin saves the snapshot each cloud provider starts issue VMs from", async () => {
@@ -368,7 +393,7 @@ test("a member sees the spend and prices without a form", async () => {
   expect(root.textContent).toContain("$40.00 of $50.00 spent in 2026-11");
   expect(root.querySelector('[data-price="boat"]')?.textContent).toBe("boat: $0.12 an hour");
   expect(root.querySelector('[data-price="instabox"]')?.textContent).toBe(
-    "InstaBox: No cloud issue VMs until a price is set",
+    "InstaBox: No hourly price set",
   );
   expect(root.querySelector("[data-spend]")).toBeNull();
   expect(root.querySelector("[data-snapshots]")).toBeNull();
@@ -538,11 +563,16 @@ test("a member sees each provider's VM size without a form", async () => {
   sizes = { "exe-dev": { cpu: 6, memoryGb: 12, pool: "main" }, boat: {}, instabox: {} };
   offProviders = ["instabox"];
   const root = await mount(false);
-  expect([...root.querySelectorAll("[data-vm-row]")].map((row) => row.textContent)).toEqual([
+  expect(
+    [...root.querySelectorAll("[data-vm-row]")].map((row) => row.firstChild?.textContent),
+  ).toEqual([
     "exe.dev: 6 vCPUs · 12 GB · Default pool main, on",
     "boat: Provider default, on",
     "InstaBox: Provider default, off",
   ]);
+  expect(root.querySelector('[data-vm-row="exe-dev"] p')?.textContent).toBe(
+    "This size applies to Create VM runners and exe.dev issue VMs.",
+  );
 });
 
 test("the old Member VMs page opens the VM sizes section", () => {
