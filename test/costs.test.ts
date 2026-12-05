@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ulid } from "../src/core";
 import { syncWorkspaceMember } from "../src/db";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { seed } from "./pglite-fixtures";
@@ -17,11 +18,16 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
   const fixture = await startDashboardFixture();
   try {
     const { db, cookie, adminCookie, origin } = fixture;
+    const itemId = ulid();
+    const earlierItemId = ulid();
+    const otherMemberItemId = ulid();
+    const otherProjectItemId = ulid();
+    const foreignItemId = ulid();
     const turn = {
       workspaceId: "workspace",
       ownerUserId: "member",
       linearProjectId: project,
-      itemId: "PAS-1",
+      itemId,
       agent: "codex",
       repository,
       reported: true,
@@ -41,7 +47,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       kind: "runner" as const,
       linearProjectId: project,
       repository,
-      itemId: "PAS-1",
+      itemId,
       ownerUserId: "member",
       seconds: 10n,
       amountMicros: 500n,
@@ -65,8 +71,37 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
     await seed(
       db,
       (q) =>
+        q.orm.insert(q.t.workItem).values(
+          [
+            { id: itemId, identifier: "PAS-1", issueId: "issue-1" },
+            { id: earlierItemId, identifier: "PAS-1", issueId: "issue-1" },
+            { id: otherMemberItemId, identifier: "PAS-2", issueId: "issue-2" },
+            { id: otherProjectItemId, identifier: "PAS-3", issueId: "issue-3" },
+            { id: foreignItemId, identifier: "PAS-1", issueId: "foreign-issue-1" },
+          ].map(({ id, identifier, issueId }) => ({
+            id,
+            delegationId: id,
+            linearIssueId: issueId,
+            linearIdentifier: identifier,
+            title: identifier,
+            state: id === earlierItemId ? "completed" : "queued",
+            branchName: `paws/${id}`,
+            position: 0,
+            createdAt: id === earlierItemId ? observedAt - 86_400_000 : observedAt,
+          })),
+        ),
+      (q) =>
         q.orm.insert(q.t.agentUsage).values([
           { ...turn, id: "a", commandId: "a", currency: "USD", costMicros: 20n, inputTokens: 10 },
+          {
+            ...turn,
+            id: "earlier",
+            commandId: "earlier",
+            itemId: earlierItemId,
+            currency: "USD",
+            costMicros: 5n,
+            inputTokens: 7,
+          },
           {
             ...turn,
             id: "b",
@@ -75,7 +110,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
             costMicros: 30n,
             outputTokens: 12,
             ownerUserId: "admin",
-            itemId: "PAS-2",
+            itemId: otherMemberItemId,
           },
           {
             ...turn,
@@ -83,10 +118,17 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
             commandId: "c",
             reported: false,
             ownerUserId: "admin",
-            itemId: "PAS-3",
+            itemId: otherProjectItemId,
             linearProjectId: "other",
           },
-          { ...turn, id: "d", commandId: "d", workspaceId: "foreign", inputTokens: 900 },
+          {
+            ...turn,
+            id: "d",
+            commandId: "d",
+            workspaceId: "foreign",
+            itemId: foreignItemId,
+            inputTokens: 900,
+          },
           {
             ...turn,
             id: "e",
@@ -102,7 +144,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       (q) =>
         q.orm.insert(q.t.issueVm).values({
           id: "vm",
-          itemId: "PAS-1",
+          itemId,
           workspaceId: "workspace",
           memberUserId: "member",
           provider: "boat",
@@ -114,6 +156,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       (q) =>
         q.orm.insert(q.t.infraCost).values([
           infra,
+          { ...infra, itemId: earlierItemId, seconds: 2n, amountMicros: 100n },
           { ...infra, kind: "issue_vm", sourceId: "vm", seconds: 20n, amountMicros: 600n },
           {
             ...infra,
@@ -123,7 +166,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
             repository: null,
             amountMicros: 700n,
           },
-          { ...infra, sourceId: "foreign-runner", amountMicros: 900n },
+          { ...infra, itemId: foreignItemId, sourceId: "foreign-runner", amountMicros: 900n },
         ]),
     );
 
@@ -135,39 +178,66 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
     const repos = (await byRepo.json()) as CostsResponse;
     expect(repos.entries.find((entry) => entry.key === repository)).toMatchObject({
       agent: {
-        inputTokens: 10,
+        inputTokens: 17,
         outputTokens: 12,
-        turns: 3,
+        turns: 4,
         unreported: 1,
         costs: [
           { currency: "EUR", micros: 30 },
-          { currency: "USD", micros: 20 },
+          { currency: "USD", micros: 25 },
         ],
       },
-      runner: { micros: 500, seconds: 10 },
+      runner: { micros: 600, seconds: 12 },
       vm: { micros: 600, seconds: 20 },
     });
-    expect(repos.total.runner.micros).toBe(1200);
-    expect(repos.total.agent.turns).toBe(3);
+    expect(repos.total.runner.micros).toBe(1300);
+    expect(repos.total.agent.turns).toBe(4);
 
     const items = (await (
       await request("group=item&member=admin", cookie)
     ).json()) as CostsResponse;
     expect(items.entries.map((entry) => entry.key)).toEqual(["PAS-1"]);
 
+    const byItem = (await (await request("group=item")).json()) as CostsResponse;
+    expect(byItem.entries.map(({ key }) => key)).toEqual([
+      "PAS-1",
+      "PAS-2",
+      "PAS-3",
+      "unused runner time",
+    ]);
+
+    const issue = (await (await request("group=item&item=PAS-1", cookie)).json()) as CostsResponse;
+    expect(issue.entries).toMatchObject([
+      {
+        key: "PAS-1",
+        agent: { inputTokens: 17, turns: 2, costs: [{ currency: "USD", micros: 25 }] },
+        runner: { micros: 600, seconds: 12 },
+        vm: { micros: 600, seconds: 20 },
+      },
+    ]);
+    expect(issue.total.agent.turns).toBe(2);
+    expect(issue.total.runner.micros).toBe(600);
+
+    const byUlid = (await (await request(`group=item&item=${itemId}`)).json()) as CostsResponse;
+    expect(byUlid.entries).toMatchObject([{ key: "PAS-1", agent: { turns: 1 } }]);
+
+    const unknown = (await (await request("group=item&item=PAS-404")).json()) as CostsResponse;
+    expect(unknown.entries).toEqual([]);
+    expect(unknown.total.agent.turns).toBe(0);
+
     const projects = (await (
       await request("group=project&item=PAS-1", cookie)
     ).json()) as CostsResponse;
-    expect(projects.total.agent.turns).toBe(1);
+    expect(projects.total.agent.turns).toBe(2);
     expect(projects.entries).toMatchObject([
-      { key: project, agent: { turns: 1 } },
-      { key: project, scope: "project", agent: { turns: 2 } },
+      { key: project, agent: { turns: 2 } },
+      { key: project, scope: "project", agent: { turns: 3 } },
     ]);
 
     const kinds = (await (await request("group=kind")).json()) as CostsResponse;
     expect(kinds.entries).toMatchObject([
-      { key: "agent", agent: { turns: 3 } },
-      { key: "runner", runner: { micros: 500 } },
+      { key: "agent", agent: { turns: 4 } },
+      { key: "runner", runner: { micros: 600 } },
       { key: "unused runner time", runner: { micros: 700 } },
       { key: "vm", vm: { micros: 600 } },
     ]);

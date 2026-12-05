@@ -72,11 +72,12 @@ export async function readCosts(db: Db, query: CostQuery, memberId?: string) {
     const { project } = query.filters;
     const eligible = yield* aggregate(q, {
       ...query,
+      itemIds: undefined,
       filters: project === undefined ? { member: memberId } : { project, member: memberId },
     });
     const projects = eligible.entries.flatMap(({ key }) => (key === null ? [] : [key]));
     if (projects.length === 0) return result;
-    const shared = yield* aggregate(q, { ...query, filters: {}, projects });
+    const shared = yield* aggregate(q, { ...query, filters: {}, itemIds: undefined, projects });
     return {
       total: result.total,
       entries: [

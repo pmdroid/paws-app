@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { ulid } from "../core";
-import { costConditions, costGrouping, costSum, type CostQuery } from "./cost-query";
+import { costConditions, costGrouping, costItemKey, costSum, type CostQuery } from "./cost-query";
 import type { Q, Steps } from "./db";
 
 const COUNTERS = ["input", "output", "thought", "cachedRead", "cachedWrite", "total"] as const;
@@ -131,7 +131,7 @@ export function* recordAgentUsageSteps(q: Q, turn: AgentTurnUsage): Steps<void> 
 }
 
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
-  const { agentUsage: u, runnerExecutionUsage: execution, runner } = q.t;
+  const { agentUsage: u, runnerExecutionUsage: execution, runner, workItem } = q.t;
   const dimensions = {
     day: sql`to_char(to_timestamp(${u.observedAt} / 1000.0) at time zone 'UTC', 'YYYY-MM-DD')`,
     member: u.ownerUserId,
@@ -144,7 +144,11 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
     item: u.itemId,
     kind: sql`'agent'::text`,
   };
-  const grouping = costGrouping(dimensions[query.group], u.currency);
+  const key =
+    query.group === "item"
+      ? costItemKey(workItem.linearIdentifier, u.itemId)
+      : dimensions[query.group];
+  const grouping = costGrouping(key, u.currency);
   return yield* q.all(
     q.orm
       .select({
@@ -161,6 +165,7 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
         unreported: sql`count(*) filter (where not ${u.reported})`.mapWith(Number),
       })
       .from(u)
+      .leftJoin(workItem, eq(workItem.id, u.itemId))
       .leftJoin(execution, eq(execution.commandId, u.commandId))
       .leftJoin(
         runner,

@@ -2,6 +2,7 @@ import { and, eq, gte, lte, gt, inArray, isNull, lt, or, sql } from "drizzle-orm
 import {
   costConditions,
   costGrouping,
+  costItemKey,
   costSum,
   noCostDimension,
   type CostQuery,
@@ -183,10 +184,10 @@ export function* replaceInfraCostsSteps(
 }
 
 export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
-  const { infraCost: cost, runner, issueVm: vm } = q.t;
+  const { infraCost: cost, runner, issueVm: vm, workItem } = q.t;
   const unused = sql`(${cost.kind} = 'runner' and ${cost.itemId} is null)`;
   const runnerId = sql`coalesce(${runner.id}, ${vm.runnerId}, ${vm.hostRunnerId})`;
-  const unusedKey = (key: typeof runnerId | typeof cost.itemId) =>
+  const unusedKey = (key: typeof runnerId) =>
     sql`case when ${unused} then 'unused runner time' else ${key} end`;
   const dimensions = {
     day: sql`${cost.day}::text`,
@@ -202,9 +203,11 @@ export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
       when ${cost.kind} = 'runner' then 'runner' else 'vm' end`,
   };
   const key =
-    query.group === "runner" || query.group === "item"
-      ? unusedKey(dimensions[query.group])
-      : dimensions[query.group];
+    query.group === "item"
+      ? unusedKey(costItemKey(workItem.linearIdentifier, cost.itemId))
+      : query.group === "runner"
+        ? unusedKey(runnerId)
+        : dimensions[query.group];
   const grouping = costGrouping(key, cost.kind);
   return yield* q.all(
     q.orm
@@ -215,6 +218,7 @@ export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
         seconds: costSum(cost.seconds),
       })
       .from(cost)
+      .leftJoin(workItem, eq(workItem.id, cost.itemId))
       .leftJoin(runner, and(sql`${cost.kind} = 'runner'`, eq(runner.id, cost.sourceId)))
       .leftJoin(vm, and(sql`${cost.kind} = 'issue_vm'`, eq(vm.id, cost.sourceId)))
       .where(
