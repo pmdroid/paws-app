@@ -309,6 +309,13 @@ const QUESTION_TOOL_GRACE_MS = 2_000;
 export const RESUME_PROMPT =
   "The agent process stopped unexpectedly. Check git status and the workspace, then continue where you left off.";
 
+/** A follow-up source that never delivers: only the turn's check results continue it. */
+function noFollowUp(_sequence: number, signal: AbortSignal): Promise<string> {
+  return new Promise((_, reject) =>
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+  );
+}
+
 export async function runWithFollowUps(
   agent: RunAgentOptions,
   next: (sequence: number, signal: AbortSignal) => Promise<string>,
@@ -338,9 +345,17 @@ export async function runWithFollowUps(
     const first = await Promise.race([turn.then((result) => ({ result })), message]);
     if (first === null || "result" in first) {
       waiting.abort();
-      const result = first?.result ?? (await turn);
+      const { checkResults, ...result } = first?.result ?? (await turn);
       if (result.interrupted && result.stopReason !== "cancelled" && !agent.signal?.aborted)
         continue;
+      // Results of checks the turn started go into the same session once the turn has ended.
+      if (checkResults && !agent.signal?.aborted) {
+        writeJournal(
+          `item ${agent.itemId} run ${agent.runId} follow_up source=check_results bytes=${Buffer.byteLength(checkResults)}`,
+        );
+        prompt = checkResults;
+        continue;
+      }
       return result;
     }
     writeJournal(
@@ -1888,6 +1903,9 @@ export async function executeRunnerCommand(
           : command.type !== "run" && !probeWrite,
       checkpoint: command.type === "run" && command.checkpoint !== false,
       closeoutStopLimits: command.type === "run" ? command.closeoutStopLimits : undefined,
+      ...(command.type === "run" && command.closeoutCheckResults
+        ? { closeoutCheckResults: command.closeoutCheckResults }
+        : {}),
       ...(command.type === "run" && command.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
       ...(command.type === "run" ? { fromCi: command.fromCi, carried: command.carried } : {}),
       ...(command.type === "run" && command.closeoutFocus
@@ -2631,8 +2649,8 @@ export async function executeRunnerCommand(
             authRequired: false,
             agentExited: false,
           }
-        : runCommand && options.followUp
-          ? await runWithFollowUps(current, options.followUp, runner).finally(endTurn)
+        : runCommand && (options.followUp || runCommand.closeoutCheckResults)
+          ? await runWithFollowUps(current, options.followUp ?? noFollowUp, runner).finally(endTurn)
           : await runner(current).finally(endTurn);
     const { usage: promptUsage, ...initialRun } = turn;
     let run = initialRun;

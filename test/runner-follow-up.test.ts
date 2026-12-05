@@ -135,3 +135,38 @@ test("an unsolicited cancelled stop leaves retry decisions to the backend", asyn
   expect(calls).toBe(1);
   expect(result).toMatchObject({ stopReason: "cancelled", cancelled: true, interrupted: true });
 });
+
+test("check results that finished by the turn's end go into one follow-up prompt", async () => {
+  const prompts: string[] = [];
+  let interrupted = false;
+  const result = await runWithFollowUps(
+    {
+      role: "implementer",
+      itemId: "item",
+      runId: "run",
+      prompt: "Build the gallery",
+      worktreePath: "/work/tree",
+      pawsRoot: "/nonexistent-follow-up",
+    },
+    (_sequence, signal) =>
+      new Promise<string>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+      ),
+    async (options: RunAgentOptions) => {
+      prompts.push(options.prompt);
+      options.signal?.addEventListener("abort", () => (interrupted = true), { once: true });
+      return prompts.length === 1
+        ? {
+            ...finished(false),
+            checkResults:
+              'test passed.\nlint failed: lint failed (exit 1).\n\nlist_checks:\n{"pending":[]}',
+          }
+        : finished(false);
+    },
+  );
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain("test passed.\nlint failed: lint failed (exit 1).");
+  expect(interrupted).toBe(false);
+  expect(result.stopReason).toBe("end_turn");
+  expect(result.checkResults).toBeUndefined();
+});

@@ -349,6 +349,29 @@ const ADD_REPOSITORY_TOOL = {
 
 const enabledTools = new Set((process.env.PAWS_HOST_TOOLS ?? "ask_team").split(","));
 
+/** With `notify`, Paws sends a started check's result as the next prompt, so nothing polls. */
+const notify = process.env.PAWS_CLOSEOUT_CHECK_RESULTS === "notify";
+
+const LIST_CHECKS = notify
+  ? {
+      ...LIST_CHECKS_TOOL,
+      description: LIST_CHECKS_TOOL.description.replace(
+        " While running is nonempty, poll this tool for completion.",
+        "",
+      ),
+    }
+  : LIST_CHECKS_TOOL;
+
+const RUN_CHECK = notify
+  ? {
+      ...RUN_CHECK_TOOL,
+      description: RUN_CHECK_TOOL.description.replace(
+        "Waits up to 240 seconds, then returns running with check and started_at while execution continues; poll list_checks until it finishes.",
+        "Returns at once while the check runs; Paws sends you the result when it finishes, so do not poll.",
+      ),
+    }
+  : RUN_CHECK_TOOL;
+
 const BUILT_IN_TOOLS = [
   TOOL,
   PLAN_TOOL,
@@ -357,10 +380,10 @@ const BUILT_IN_TOOLS = [
   POST_UPDATE_TOOL,
   REPLY_TOOL,
   START_WORK_TOOL,
-  LIST_CHECKS_TOOL,
-  { ...LIST_CHECKS_TOOL, name: "get_closeout" },
-  RUN_CHECK_TOOL,
-  { ...RUN_CHECK_TOOL, name: "run_closeout" },
+  LIST_CHECKS,
+  { ...LIST_CHECKS, name: "get_closeout" },
+  RUN_CHECK,
+  { ...RUN_CHECK, name: "run_closeout" },
   RERUN_CI_TOOL,
   REMEMBER_TOOL,
   RECALL_TOOL,

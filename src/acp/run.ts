@@ -481,6 +481,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           : {}),
         allowCloseoutRun: options.readOnly !== true,
         closeoutStopLimits: options.closeoutStopLimits,
+        ...(options.closeoutCheckResults
+          ? { closeoutCheckResults: options.closeoutCheckResults }
+          : {}),
         ...(options.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
         fromCi: options.fromCi,
         carried: options.carried,
@@ -803,6 +806,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         const report = await bridge.closeoutReport();
         if (report !== undefined && Buffer.byteLength(report) <= 65_536)
           result.closeoutReport = report;
+        const checkResults = bridge.checkResults(report);
+        if (checkResults !== undefined) result.checkResults = checkResults;
       } catch (caughtError3) {
         journalCaught(caughtError3, "run.runAgent.closeoutReport", options.itemId);
         result.closeoutReport = undefined;

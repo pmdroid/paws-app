@@ -166,6 +166,11 @@ export interface AskTeamBridge {
   mcpServer: McpServerStdio;
   finish(): Promise<string>;
   closeoutReport(): Promise<string | undefined>;
+  /**
+   * In notify mode, the next prompt: results of checks the turn started that the agent has not
+   * seen, then the turn-end report. Undefined when there is nothing to send.
+   */
+  checkResults(report: string | undefined): string | undefined;
   close(): Promise<void>;
 }
 
@@ -195,6 +200,17 @@ type BridgeFinish = {
 
 type RunningCheck = { status: "running"; check: string; started_at: string };
 
+type CheckState = {
+  running: Map<string, RunningCheck>;
+  /** Results of checks started in notify mode, in finishing order, not yet sent to the agent. */
+  finished: string[];
+  /** Notify-mode checks whose result is not in `finished` yet. */
+  pending: Set<Promise<unknown>>;
+};
+
+export const CHECK_STARTED_NOTIFY = (id: string) =>
+  `Started ${id}. Paws will send you the result when it finishes; don't poll. If you have nothing else to do, end your turn.`;
+
 interface HostToolBridgeOptions {
   socketPath: string;
   hook?: AskTeamHook;
@@ -223,6 +239,7 @@ interface HostToolBridgeOptions {
   commandGuard?: GuardContext;
   allowCloseoutRun?: boolean;
   closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
+  closeoutCheckResults?: RunAgentOptions["closeoutCheckResults"];
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
@@ -341,7 +358,8 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
       })
     : undefined;
   const runningChecks = new Map<string, RunningCheck>();
-  const bridge = { ...options, runningChecks, ...(closeout ? { closeout } : {}) };
+  const checks: CheckState = { running: runningChecks, finished: [], pending: new Set() };
+  const bridge = { ...options, runningChecks, checks, ...(closeout ? { closeout } : {}) };
   const server = createServer((socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
@@ -375,6 +393,9 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
       args: entry.args,
       env: [
         { name: "PAWS_ASK_TEAM_SOCKET", value: options.socketPath },
+        ...(options.closeoutCheckResults === "notify"
+          ? [{ name: "PAWS_CLOSEOUT_CHECK_RESULTS", value: "notify" }]
+          : []),
         {
           name: "PAWS_HOST_TOOLS",
           value: [
@@ -413,7 +434,24 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     async closeoutReport() {
       if (!closeout) return undefined;
       await closeout.settled();
+      await Promise.all(checks.pending);
       return closeout.report({ probes: true });
+    },
+    checkResults(report) {
+      if (checks.finished.length === 0) return undefined;
+      const lines = checks.finished.splice(0);
+      if (report === undefined) return lines.join("\n");
+      let summary = report;
+      try {
+        summary = JSON.stringify({ ...JSON.parse(report), running: [...runningChecks.values()] });
+      } catch (error) {
+        journalCaught(error, "ask-team.checkResults.parse", options.context.itemId);
+      }
+      summary = withSuggested(
+        withReviewFindings(summary, options.reviewFindings),
+        options.suggestedFindings,
+      );
+      return `${lines.join("\n")}\n\nlist_checks:\n${summary}`;
     },
     async close() {
       options.signal.removeEventListener("abort", onAbort);
@@ -427,9 +465,14 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
   };
 }
 
+type BridgeState = HostToolBridgeOptions & {
+  runningChecks: Map<string, RunningCheck>;
+  checks?: CheckState;
+};
+
 async function handleConnection(
   socket: Socket,
-  options: HostToolBridgeOptions & { runningChecks: Map<string, RunningCheck> },
+  options: BridgeState,
   finish: BridgeFinish,
 ): Promise<void> {
   socket.setEncoding("utf8");
@@ -786,7 +829,7 @@ async function finishReport(
   return last;
 }
 
-async function handleFinish(options: HostToolBridgeOptions, finish: BridgeFinish): Promise<string> {
+async function handleFinish(options: BridgeState, finish: BridgeFinish): Promise<string> {
   options.onHookStart?.();
   try {
     const answer =
@@ -797,6 +840,7 @@ async function handleFinish(options: HostToolBridgeOptions, finish: BridgeFinish
             options.signal,
             finish,
             options.closeoutStopLimits,
+            options.closeoutCheckResults === "notify" ? options.runningChecks : undefined,
           )
         : CLOSEOUT_FINISH_UNAVAILABLE;
     const needsDraft = options.pullRequest && !finish.pullRequestOpened && !finish.nudged;
@@ -822,8 +866,10 @@ export async function finishAnswer(
   signal: AbortSignal,
   state: Pick<BridgeFinish, "unavailable" | "refusals" | "refusedPending">,
   limits?: RunAgentOptions["closeoutStopLimits"],
+  /** Notify mode: checks this turn started that are still running; they don't hold the turn. */
+  started?: ReadonlyMap<string, unknown>,
 ): Promise<string> {
-  const report = await finishReport(closeout, itemId);
+  const report = withoutStarted(await finishReport(closeout, itemId), started);
   const answer = report === undefined ? CLOSEOUT_FINISH_UNAVAILABLE : closeoutFinishLine(report);
   if (report !== undefined && answer !== CLOSEOUT_FINISH_UNAVAILABLE) {
     delete state.unavailable;
@@ -857,6 +903,24 @@ export async function finishAnswer(
     );
   }
   return count >= maxUnavailable ? CLOSEOUT_FINISH_ALLOW : CLOSEOUT_FINISH_UNAVAILABLE;
+}
+
+function withoutStarted(
+  report: string | undefined,
+  started: ReadonlyMap<string, unknown> | undefined,
+): string | undefined {
+  if (report === undefined || !started?.size) return report;
+  try {
+    const parsed = JSON.parse(report) as { pending?: unknown };
+    if (!Array.isArray(parsed.pending)) return report;
+    return JSON.stringify({
+      ...parsed,
+      pending: parsed.pending.filter((id) => typeof id !== "string" || !started.has(id)),
+    });
+  } catch (error) {
+    journalCaught(error, "ask-team.withoutStarted.parse", null);
+    return report;
+  }
 }
 
 /** The value of `work`, or undefined when it takes longer than `ms`. */
@@ -1017,7 +1081,7 @@ function authorizeCloseout(
 
 /** The session records completion even after the tool has returned running. */
 async function runCloseoutWithinWait(
-  options: HostToolBridgeOptions & { runningChecks: Map<string, RunningCheck> },
+  options: BridgeState,
   id: string,
   model: string | undefined,
 ): Promise<string> {
@@ -1036,6 +1100,24 @@ async function runCloseoutWithinWait(
     .finally(() => options.runningChecks.delete(id));
   // Observe errors even when the caller has stopped waiting.
   void result.catch((error) => journalCaught(error, "ask-team.runCloseoutWithinWait", null));
+  const checks = options.checks;
+  if (options.closeoutCheckResults === "notify" && checks) {
+    const recorded = result.then(
+      (text) => {
+        checks.finished.push(
+          text.startsWith(`${id} passed.`) ? `${id} passed.` : `${id} failed: ${text}`,
+        );
+      },
+      (error: unknown) => {
+        checks.finished.push(
+          `${id} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      },
+    );
+    checks.pending.add(recorded);
+    void recorded.finally(() => checks.pending.delete(recorded));
+    return CHECK_STARTED_NOTIFY(id);
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

@@ -121,6 +121,7 @@ export interface RunAgentOptions {
   checksCommand?: { rulecheckMode: "shadow" | "enforce" };
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
+  closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
@@ -236,6 +237,8 @@ export interface RunAgentResult {
   authRequired: boolean;
   errorMessage?: string;
   closeoutReport?: string;
+  /** With `closeoutCheckResults: "notify"`: results of checks the turn started, for the next prompt. */
+  checkResults?: string;
   tokens?: number;
   usage?: {
     inputTokens?: number;

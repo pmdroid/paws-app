@@ -19,7 +19,13 @@ import {
   workspacePolicyFiles,
   type CloseoutSession,
 } from "../closeout-spec";
-import { finishAnswer, getCloseoutReport, startAskTeamBridge } from "./ask-team";
+import { waitFor } from "../../test/wait-for";
+import {
+  CHECK_STARTED_NOTIFY,
+  finishAnswer,
+  getCloseoutReport,
+  startAskTeamBridge,
+} from "./ask-team";
 import {
   CLOSEOUT_FINISH_UNAVAILABLE,
   CLOSEOUT_STOP_TIMEOUT_SECONDS,
@@ -878,6 +884,67 @@ for (const exitCode of [0, 1]) {
         failed_attempts: exitCode,
       });
       expect(readFileSync(marker, "utf8")).toBe("run");
+    } finally {
+      writeFileSync(release, "done");
+      await bridge.close();
+    }
+  });
+}
+
+for (const exitCode of [0, 1]) {
+  test(`notify mode returns at once and hands exit ${exitCode} to the next prompt`, async () => {
+    const root = temp();
+    const repo = join(root, "repo");
+    initRepo(repo);
+    const release = join(root, "release");
+    writeTestPolicy(repo, [
+      process.execPath,
+      "-e",
+      `const timer = setInterval(() => { if (require("fs").existsSync(${JSON.stringify(release)})) { clearInterval(timer); console.log("detail ${exitCode}"); process.exit(${exitCode}); } }, 5)`,
+    ]);
+    spawnSync("git", ["add", "."], { cwd: repo });
+    spawnSync("git", ["commit", "-m", "policy"], { cwd: repo });
+    writeFileSync(join(repo, "src.txt"), "change");
+    const socketPath = join(root, "run", "ask-team.sock");
+    const bridge = await startAskTeamBridge({
+      socketPath,
+      closeoutCheckResults: "notify",
+      context: { itemId: "ENG-1", runId: "notify", role: "implementer", worktreePath: repo },
+      commandGuard: { hostAccess: true, worktree: repo, home: root, pawsRoot: root },
+      signal: new AbortController().signal,
+    });
+    expect(bridge.mcpServer.env).toContainEqual({
+      name: "PAWS_CLOSEOUT_CHECK_RESULTS",
+      value: "notify",
+    });
+    const call = async (tool: string, args = {}) =>
+      JSON.parse(await callTool(socketPath, tool, args)).answer as string;
+    try {
+      // A pending check nobody started still holds the turn.
+      expect(JSON.parse(await call("closeout_finish"))).toMatchObject({
+        decision: "block",
+        reason: expect.stringContaining("Check test is not finished."),
+      });
+      expect(await call("run_check", { id: "test" })).toBe(CHECK_STARTED_NOTIFY("test"));
+      expect(JSON.parse(await call("list_checks")).running).toMatchObject([{ check: "test" }]);
+      for (let attempt = 0; attempt < 5; attempt++)
+        expect(await call("closeout_finish")).toBe("{}");
+      expect(bridge.checkResults("{}")).toBeUndefined();
+      // The check finishes while the turn still runs; the result waits for the turn's end.
+      writeFileSync(release, "done");
+      await waitFor(async () => JSON.parse(await call("list_checks")).running.length === 0);
+      const report = await bridge.closeoutReport();
+      const prompt = bridge.checkResults(report) ?? "";
+      expect(prompt.split("\n")[0]).toBe(
+        exitCode === 0
+          ? "test passed."
+          : "test failed: test failed (exit 1). Full output: .paws-closeout/test.log",
+      );
+      if (exitCode === 1) expect(prompt).toContain("detail 1");
+      const summary = JSON.parse(prompt.slice(prompt.indexOf("list_checks:\n") + 13));
+      expect(summary.running).toEqual([]);
+      expect(summary.required[0]).toMatchObject({ id: "test" });
+      expect(bridge.checkResults(report)).toBeUndefined();
     } finally {
       writeFileSync(release, "done");
       await bridge.close();
