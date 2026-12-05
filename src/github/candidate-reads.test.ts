@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import {
   gitHubCommitPatchIds,
   readGitHubCandidateRange,
+  readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
 } from "./candidate-reads";
@@ -139,6 +140,33 @@ test("API patch comparison allows offset changes only when changed file contents
   expect(await sameGitHubCandidatePatch(changed.repository, before, after, base)).toBe(false);
   const binary = fixture([{ files: [{ filename: "image.png" }] }, files("+new")]);
   expect(await sameGitHubCandidatePatch(binary.repository, before, after, base)).toBe(false);
+});
+
+test("stored candidate paths at head omit removals and rename sources", async () => {
+  const file = (filename: string, status: string) => ({ filename, status });
+  const compare = (files: unknown[]) => ({ merge_base_commit: { sha: base }, files });
+  const changed = fixture([
+    compare([
+      file("deleted", "removed"),
+      file("edited", "modified"),
+      { ...file("renamed", "renamed"), previous_filename: "old-name" },
+    ]),
+  ]);
+  expect(await readGitHubChangedPathsAtHead(changed.repository, base, after)).toEqual([
+    "edited",
+    "renamed",
+  ]);
+
+  const entry = (path: string, sha: string) => ({ type: "blob", mode: "100644", path, sha });
+  const capped = fixture([
+    compare(Array.from({ length: 300 }, (_, i) => file(String(i), "modified"))),
+    { tree: [entry("deleted", before), entry("edited", before)] },
+    { tree: [entry("added", after), entry("edited", after)] },
+  ]);
+  expect(await readGitHubChangedPathsAtHead(capped.repository, base, after)).toEqual([
+    "added",
+    "edited",
+  ]);
 });
 
 test("stored candidate summaries come from compare without a mirror", async () => {

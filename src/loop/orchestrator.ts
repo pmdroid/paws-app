@@ -561,6 +561,7 @@ import {
   readOpenPullHead,
   createGitHubGitReader,
   readGitHubCandidateRange,
+  readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
   gitHubCommitPatchIds,
@@ -869,7 +870,7 @@ import {
   type MainPolicyError,
 } from "./policy-outage";
 import { policyBlockedRepositories, retryPolicyBlocks } from "./policy-block";
-import { changedPaths, classifyPathsRisk, gitHubRiskInputs } from "./candidate-risk";
+import { classifyPathsRisk, gitHubRiskInputs } from "./candidate-risk";
 import {
   askRiskApproval,
   postRiskActivitySteps,
@@ -5130,7 +5131,7 @@ export class Orchestrator {
       const base =
         range?.base ?? (await git(["-C", at.repo, "merge-base", at.ref, "origin/main"])).trim();
       if (!this.options.remoteExecution && this.mirrorsOff()) {
-        if (await this.refusedLinearInputs(finished, at.repo, base, head)) return;
+        if (await this.refusedLinearInputs(finished, repository, at.repo, base, head)) return;
         await this.assertPublicationReady(item, "publish", controller.signal, {
           sha: head,
           baseSha: base,
@@ -8249,7 +8250,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 { cwd: worktree },
               )
             ).trim();
-    if (await this.refusedLinearInputs(item, worktree, base, candidateHead))
+    if (await this.refusedLinearInputs(item, repository, worktree, base, candidateHead))
       return { kind: "returned" };
     run.publicationCandidate = { sha: candidateHead, baseSha: base };
     const risk = await this.classifyRisk(
@@ -9861,22 +9862,38 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async refusedLinearInputs(
     item: WorkItemRecord,
+    repository: RepositoryBinding,
     repo: string,
     base: string,
     head: string,
   ) {
-    const changed = this.storedCandidates()
-      ? await trustedChangedPaths(repo, base, head)
-      : {
-          ok: true as const,
-          paths: await changedPaths(
-            (args) => git(["--no-replace-objects", ...args], { cwd: repo }),
-            base,
-            head,
-          ),
-        };
-    if (!changed.ok) throw new Error(changed.message);
-    if (!changed.paths.some((path) => path.startsWith(`${LINEAR_INPUT_DIRECTORY}/`))) return false;
+    const github = this.storedCandidates() ? this.githubForRepository(repository) : null;
+    if (this.storedCandidates() && !github)
+      throw new Error("Candidate GitHub access is unavailable");
+    const paths = github
+      ? await readGitHubChangedPathsAtHead(
+          { ...repository, client: github.client, ...this.gitHubCredentials(github) },
+          base,
+          head,
+        )
+      : (
+          await git(
+            [
+              "--no-replace-objects",
+              "diff",
+              "--diff-filter=d",
+              "--no-renames",
+              "--name-only",
+              "-z",
+              base,
+              head,
+              "--",
+              LINEAR_INPUT_DIRECTORY,
+            ],
+            { cwd: repo },
+          )
+        ).split("\0");
+    if (!paths.some((path) => path.startsWith(`${LINEAR_INPUT_DIRECTORY}/`))) return false;
     await restart(this.store, item, {
       reason: "follow_up",
       body: `${LINEAR_INPUT_DIRECTORY}/ is Paws' attachment folder and can't be committed`,

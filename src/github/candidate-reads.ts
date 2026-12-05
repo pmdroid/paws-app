@@ -13,7 +13,7 @@ import { runGitHubGit } from "./auth";
 import { acquireOperationToken } from "./auth/provider";
 import { githubHttpsUrl } from "./branch";
 import { repoApiPath } from "./client";
-import { readTree, repositoryGet } from "./compare";
+import { compareChangedPaths, readTree, repositoryGet } from "./compare";
 import { gitEnv } from "./git";
 import type { GitHubGitRepository } from "./git-reader";
 
@@ -219,6 +219,19 @@ export async function sameGitHubCandidatePatch(
     if (oldObject !== newObject || (status !== "removed" && oldObject === undefined)) return false;
   }
   return true;
+}
+
+export async function readGitHubChangedPathsAtHead(
+  repository: GitHubGitRepository,
+  base: string,
+  head: string,
+): Promise<string[]> {
+  const get = repositoryGet({
+    ...repository,
+    token: await acquireOperationToken(repository, "pr"),
+    signal: AbortSignal.timeout(60_000),
+  });
+  return (await compareChangedPaths(get, base, head, undefined, false)).paths;
 }
 
 export async function readGitHubCandidateRange(

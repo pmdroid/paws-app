@@ -221,6 +221,7 @@ export {
   validateGitHubCandidateAttribution,
   gitHubCommitPatchIds,
   readGitHubCandidateRange,
+  readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
 } from "./candidate-reads";
 export { createFakeSnapshotReader, createGitHubSnapshotReader } from "./snapshot";

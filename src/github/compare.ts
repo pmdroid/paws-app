@@ -26,7 +26,7 @@ export function repositoryGet(input: {
 }
 
 type TreeEntry = { mode: string; object: string; path: string };
-type CompareFile = { filename?: unknown; previous_filename?: unknown };
+type CompareFile = { filename?: unknown; previous_filename?: unknown; status?: unknown };
 
 export async function readTree(get: RepositoryGet, commit: string): Promise<TreeEntry[]> {
   const body = await get(`/git/trees/${commit}?recursive=1`);
@@ -43,6 +43,7 @@ export async function compareChangedPaths(
   base: string,
   head: string,
   tree: (commit: string) => Promise<TreeEntry[]> = (commit) => readTree(get, commit),
+  includeDeleted = true,
 ): Promise<{ mergeBase: string; paths: string[] }> {
   const body = await get(`/compare/${base}...${head}?per_page=1`);
   const mergeBase = (body.merge_base_commit as { sha?: unknown } | undefined)?.sha;
@@ -58,15 +59,19 @@ export async function compareChangedPaths(
     const paths = [...new Set([...atBase!.keys(), ...atHead!.keys()])].filter((path) => {
       const left = atBase!.get(path);
       const right = atHead!.get(path);
-      return left?.object !== right?.object || left?.mode !== right?.mode;
+      return (
+        (includeDeleted || right !== undefined) &&
+        (left?.object !== right?.object || left?.mode !== right?.mode)
+      );
     });
     return { mergeBase: mergeBase.toLowerCase(), paths: paths.sort() };
   }
   const paths = new Set<string>();
   for (const file of files) {
     if (typeof file.filename !== "string") throw new Error("a compared file has no name");
-    paths.add(file.filename);
-    if (typeof file.previous_filename === "string") paths.add(file.previous_filename);
+    if (includeDeleted || file.status !== "removed") paths.add(file.filename);
+    if (includeDeleted && typeof file.previous_filename === "string")
+      paths.add(file.previous_filename);
   }
   return { mergeBase: mergeBase.toLowerCase(), paths: [...paths].sort() };
 }
