@@ -16,6 +16,7 @@ import {
   isRunnerToken,
   agentCredentialReturnContext,
   sealForRunner,
+  type RunnerResult,
 } from "../runner-protocol";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import {
@@ -680,7 +681,7 @@ export type RunnerWorkerEvent =
 export interface RunnerWorkerResult {
   executionId: string;
   commandId: string;
-  run: RunAgentResult & { agentLimits?: AgentLimit[] };
+  run: Omit<RunAgentResult, "usage"> & Pick<RunnerResult, "usage"> & { agentLimits?: AgentLimit[] };
   candidateSha?: string;
   reviewText?: string;
   text?: string;
@@ -691,6 +692,31 @@ export interface RunnerWorkerResult {
     agent: "claude" | "codex" | "grok" | "opencode";
     authenticated: boolean;
     method: "subscription" | "api_key" | "other" | "none";
+  };
+}
+
+const usageSchema = RunnerResultSchema.shape.usage.unwrap().shape;
+
+function reportedUsage(
+  usage: RunAgentResult["usage"],
+  sessionCost: unknown,
+  sessionId: string | undefined,
+): RunnerResult["usage"] {
+  const tokens = usageSchema.tokens.safeParse({
+    input: usage?.inputTokens,
+    output: usage?.outputTokens,
+    total: usage?.totalTokens,
+    ...(usage?.thoughtTokens !== undefined ? { thought: usage.thoughtTokens } : {}),
+    ...(usage?.cachedReadTokens !== undefined ? { cachedRead: usage.cachedReadTokens } : {}),
+    ...(usage?.cachedWriteTokens !== undefined ? { cachedWrite: usage.cachedWriteTokens } : {}),
+  });
+  const cost = usageSchema.cost.unwrap().strip().safeParse(sessionCost);
+  if (!tokens.success && !cost.success) return undefined;
+  const session = usageSchema.sessionId.safeParse(sessionId);
+  return {
+    ...(tokens.success ? { tokens: tokens.data } : {}),
+    ...(cost.success ? { cost: cost.data } : {}),
+    ...(session.success && session.data !== undefined ? { sessionId: session.data } : {}),
   };
 }
 
@@ -1665,6 +1691,7 @@ export async function executeRunnerCommand(
     let reviewText = "";
     let agentLimits: AgentLimit[] = [];
     let tokens = 0;
+    let sessionCost: unknown;
     let eventFailure: Error | undefined;
     let artifactsPublished = 0;
     const remotePolicy =
@@ -1973,6 +2000,7 @@ export async function executeRunnerCommand(
             const limits = claudeLimits(event.update["_meta"]?.["_claude/rateLimit"]);
             if (limits.length) agentLimits = limits;
             tokens = Math.max(tokens, event.update.used ?? 0);
+            if (event.update.cost != null) sessionCost = event.update.cost;
           }
           emit({ type: "acp", event: compactAcpEvent(event) });
           waits.observe(event);
@@ -2578,7 +2606,7 @@ export async function executeRunnerCommand(
       await options.answer(requestId, options.signal ?? new AbortController().signal);
     }
     enterPhase("agent");
-    let run: RunAgentResult = options.preserveStalled
+    const turn: RunAgentResult = options.preserveStalled
       ? {
           role: "implementer",
           stopReason: "error",
@@ -2601,6 +2629,8 @@ export async function executeRunnerCommand(
         : runCommand && options.followUp
           ? await runWithFollowUps(current, options.followUp, runner).finally(endTurn)
           : await runner(current).finally(endTurn);
+    const { usage: promptUsage, ...initialRun } = turn;
+    let run = initialRun;
     endTurn();
     turnFinished = true;
     waits.stop();
@@ -2715,7 +2745,16 @@ export async function executeRunnerCommand(
       );
     }
     enterPhase("verify");
-    const result: RunnerWorkerResult = { executionId: job.executionId, commandId: command.id, run };
+    const usage =
+      command.type === "probe" || command.type === "login_check"
+        ? undefined
+        : reportedUsage(promptUsage, sessionCost, run.sessionId);
+    const reportedRun = usage ? { ...run, usage } : run;
+    const result: RunnerWorkerResult = {
+      executionId: job.executionId,
+      commandId: command.id,
+      run: reportedRun,
+    };
     if (command.type === "helper") result.text = reviewText;
     if (probeWrite && !run.errorMessage)
       try {
@@ -2936,7 +2975,7 @@ export async function executeRunnerCommand(
               probe: true,
             })
               .strip()
-              .parse(run),
+              .parse(reportedRun),
           }
         : result,
     );

@@ -63,6 +63,15 @@ for (const purpose of ["answer", "artifact"] as const) {
           model: "fixture-model",
           steps: [
             {
+              type: "update",
+              update: {
+                sessionUpdate: "usage_update",
+                used: 30,
+                size: 1000,
+                cost: { amount: 0.42, currency: "USD" },
+              },
+            },
+            {
               type: "permission",
               toolCall: {
                 toolCallId: "write-note",
@@ -121,7 +130,11 @@ for (const purpose of ["answer", "artifact"] as const) {
           return { answer: "Yes" };
         },
       });
-      expect(result.run.stopReason).toBe("end_turn");
+      expect(result.run.stopReason, result.run.errorMessage).toBe("end_turn");
+      expect(result.run.usage).toEqual({
+        cost: { amount: 0.42, currency: "USD" },
+        sessionId: result.run.sessionId,
+      });
       expect(result.candidateSha).toBeUndefined();
       expect(result.reviewText).toBeUndefined();
       expect(result.text).toBeUndefined();
