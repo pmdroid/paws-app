@@ -330,3 +330,98 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
     await fixture.close();
   }
 });
+
+test("costs filter agent usage to paid billing on request", async () => {
+  const fixture = await startDashboardFixture();
+  try {
+    const { db, adminCookie, origin } = fixture;
+    const turn = { workspaceId: "workspace", agent: "codex", reported: true, observedAt };
+    const rows = [
+      ["included", 1n],
+      ["extra_usage", 10n],
+      ["pay_per_use", 100n],
+      [null, 1000n],
+    ] as const;
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.agentUsage).values(
+          rows.map(([billing, costMicros], index) => ({
+            ...turn,
+            id: `turn-${index}`,
+            commandId: `turn-${index}`,
+            billing,
+            currency: "USD",
+            costMicros,
+            inputTokens: Number(costMicros),
+          })),
+        ),
+      (q) =>
+        q.orm.insert(q.t.runner).values({
+          id: "runner",
+          name: "Runner",
+          workspaceId: "workspace",
+          ownerUserId: "admin",
+          status: "active",
+          createdAt: 0,
+        }),
+      (q) => q.orm.insert(q.t.infraCostDay).values({ day }),
+      (q) =>
+        q.orm.insert(q.t.infraCost).values({
+          day,
+          sourceId: "runner",
+          kind: "runner",
+          seconds: 10n,
+          amountMicros: 500n,
+        }),
+    );
+    const request = (query: string) =>
+      fetch(`${origin}/api/costs?from=${day}&to=${day}&group=kind${query}`, {
+        headers: { cookie: adminCookie },
+      });
+    type Totals = {
+      billing: string;
+      total: {
+        agent: { inputTokens: number; turns: number; costs: Record<string, unknown>[] };
+        runner: { micros: number };
+      };
+    };
+    const read = async (query: string) => (await (await request(query)).json()) as Totals;
+
+    const all = await read("");
+    expect(all.billing).toBe("all");
+    expect(all.total.agent).toMatchObject({ inputTokens: 1111, turns: 4 });
+    expect(all.total.agent.costs).toEqual([
+      {
+        currency: "USD",
+        micros: 1111,
+        estimatedMicros: 0,
+        paidMicros: 110,
+        includedMicros: 1,
+        unknownMicros: 1000,
+      },
+    ]);
+    expect(await read("&billing=all")).toEqual(all);
+
+    const paid = await read("&billing=paid");
+    expect(paid.billing).toBe("paid");
+    expect(paid.total.agent).toMatchObject({ inputTokens: 110, turns: 2 });
+    expect(paid.total.agent.costs).toEqual([
+      {
+        currency: "USD",
+        micros: 110,
+        estimatedMicros: 0,
+        paidMicros: 110,
+        includedMicros: 0,
+        unknownMicros: 0,
+      },
+    ]);
+    expect(paid.total.runner).toEqual(all.total.runner);
+    expect(paid.total.runner.micros).toBe(500);
+
+    expect((await request("&billing=foo")).status).toBe(400);
+    expect((await request("&billing=paid&billing=all")).status).toBe(400);
+  } finally {
+    await fixture.close();
+  }
+});

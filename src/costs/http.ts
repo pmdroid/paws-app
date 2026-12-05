@@ -1,4 +1,5 @@
 import {
+  COST_BILLING,
   COST_FILTERS,
   COST_GROUPS,
   COST_KINDS,
@@ -29,7 +30,8 @@ function parseQuery(params: URLSearchParams, workspaceId: string, now: number) {
   const group = COST_GROUPS.find((value) => value === (params.get("group") ?? "day"));
   const to = params.get("to") ?? utcDay(now);
   const end = parseDay(to);
-  if (group === undefined || end === null) return null;
+  const billing = COST_BILLING.find((value) => value === (params.get("billing") ?? "all"));
+  if (group === undefined || billing === undefined || end === null) return null;
   const from = params.get("from") ?? utcDay(end - 29 * DAY_MS);
   const start = parseDay(from);
   if (start === null || start > end || end - start >= 400 * DAY_MS) return null;
@@ -38,7 +40,7 @@ function parseQuery(params: URLSearchParams, workspaceId: string, now: number) {
   for (const [key, value] of params) {
     const filter = COST_FILTERS.find((name) => name === key);
     if (filter === undefined) {
-      if (!["from", "to", "group", "workspaceId"].includes(key)) return null;
+      if (!["from", "to", "group", "billing", "workspaceId"].includes(key)) return null;
       continue;
     }
     if (!value.trim() || parsedFilters[filter] !== undefined) return null;
@@ -47,7 +49,8 @@ function parseQuery(params: URLSearchParams, workspaceId: string, now: number) {
     parsedFilters[filter] = value;
   }
   const { item, ...filters } = parsedFilters;
-  return { workspaceId, group, from, to, filters, item };
+  if (params.getAll("billing").length > 1) return null;
+  return { workspaceId, group, from, to, billing, filters, item };
 }
 
 export function createCostsHandler(db: Db, now = Date.now) {
@@ -69,7 +72,7 @@ export function createCostsHandler(db: Db, now = Date.now) {
     }
     const result = await readCosts(db, { ...query, itemIds }, admin ? undefined : principal.userId);
     return Response.json(
-      { from: query.from, to: query.to, group: query.group, ...result },
+      { from: query.from, to: query.to, group: query.group, billing: query.billing, ...result },
       { headers: { "cache-control": "no-store" } },
     );
   };

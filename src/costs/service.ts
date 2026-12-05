@@ -22,7 +22,14 @@ function emptyTotals() {
   return {
     agent: {
       ...agentCounts,
-      costs: [] as { currency: string; micros: number; estimatedMicros: number }[],
+      costs: [] as {
+        currency: string;
+        micros: number;
+        estimatedMicros: number;
+        paidMicros: number;
+        includedMicros: number;
+        unknownMicros: number;
+      }[],
     },
     runner: { micros: 0, seconds: 0 },
     vm: { micros: 0, seconds: 0 },
@@ -56,6 +63,9 @@ function* aggregate(q: Q, query: CostQuery) {
         currency: row.currency,
         micros: row.micros,
         estimatedMicros: row.estimatedMicros,
+        paidMicros: row.paidMicros,
+        includedMicros: row.includedMicros,
+        unknownMicros: row.unknownMicros,
       });
   }
   for (const row of infra) {
