@@ -1,0 +1,118 @@
+import { posix } from "node:path";
+import { ciPattern, type PolicyDigests } from "../closeout-spec";
+import {
+  carriedAcceptForSteps,
+  getCloseoutProgressSteps,
+  getWorkItemSteps,
+  listItemCiRunsSteps,
+  type CloseoutStepRecord,
+  type Db,
+} from "../db";
+import type { PullFacts } from "../github";
+
+export async function proveFailedCi(
+  store: Db,
+  itemId: string,
+  { head, readiness }: PullFacts,
+  repository: { owner: string; repo: string },
+  policy: PolicyDigests | null,
+) {
+  if (!policy?.ci?.length || readiness.waitingChecks?.length) return null;
+  const failures = readiness.checks?.filter((check) => check.state === "failed");
+  if (!failures?.length || readiness.checks?.some((check) => check.state === "running"))
+    return null;
+
+  const { accepted, ciRun } = await store.run(function* (q) {
+    const acceptedHead = (yield* getWorkItemSteps(q, itemId))?.acceptedHead;
+    if (
+      !acceptedHead ||
+      (acceptedHead !== head && (yield* carriedAcceptForSteps(q, itemId, head)) !== acceptedHead)
+    )
+      return {};
+    return {
+      accepted: yield* getCloseoutProgressSteps(q, itemId, acceptedHead),
+      ciRun: (yield* listItemCiRunsSteps(q, [itemId])).find(
+        (run) => run.head === head && run.kind === "pull_request" && run.completedAt !== null,
+      ),
+    };
+  });
+  if (
+    accepted?.decision !== "accepted" ||
+    accepted.finishedAt === null ||
+    accepted.policyDigest !== policy.digest
+  )
+    return null;
+
+  const runIds = new Set<number>();
+  const checkIds = new Set<string>();
+  const seenJobs = new Set<number>();
+  const steps = new Map(accepted.steps.map((step) => [step.id, step]));
+  const mappings = policy.ci.map((mapping) => ({ ...mapping, pattern: ciPattern(mapping.ci) }));
+  const urlPrefix = `https://github.com/${repository.owner}/${repository.repo}/actions/runs/`;
+  for (const failure of failures) {
+    if (!readiness.failedActions?.includes(failure.name)) return null;
+    const action = failure.url?.toLowerCase().startsWith(urlPrefix.toLowerCase())
+      ? /^(\d+)(?:\/job\/(\d+))?\/?$/.exec(failure.url.slice(urlPrefix.length))
+      : null;
+    if (!action) return null;
+    const runId = Number(action[1]);
+    if (!Number.isSafeInteger(runId) || runId <= 0) return null;
+    const jobs = ciRun?.runId === runId ? (ciRun.failedJobs ?? []) : [];
+    for (const job of jobs)
+      if (job.name === failure.name && (action[2] === undefined || job.id === Number(action[2])))
+        seenJobs.add(job.id);
+    const matched = mappings.filter(({ pattern }) => pattern.test(failure.name));
+    if (!matched.length) return null;
+    for (const { id, selectsTests } of matched) {
+      const step = steps.get(id);
+      if (
+        step?.kind !== "command" ||
+        step.state !== "passed" ||
+        step.exitCode !== 0 ||
+        step.detail?.split("\n", 1)[0] !== "exited 0"
+      )
+        return null;
+      if (id === "test" || selectsTests) {
+        const job = jobs.find(
+          (entry) => entry.id === Number(action[2]) && entry.name === failure.name,
+        );
+        if (
+          step.testSelection?.head !== accepted.head ||
+          !testFilesProven(step, job?.tests, repository.repo)
+        )
+          return null;
+      }
+      checkIds.add(id);
+    }
+    runIds.add(runId);
+  }
+  if (ciRun && runIds.has(ciRun.runId) && ciRun.failedJobs?.some((job) => !seenJobs.has(job.id)))
+    return null;
+  return { runIds: [...runIds], checks: [...checkIds].sort() };
+}
+
+const RECORDED_TEST_LIMIT = 5;
+
+function testFilesProven(
+  step: CloseoutStepRecord,
+  tests: { location: string | null }[] | null | undefined,
+  repository: string,
+) {
+  const selection = step.testSelection;
+  if (!selection || !tests?.length || tests.length >= RECORDED_TEST_LIMIT) return false;
+  return tests.every(({ location }) => {
+    if (!location) return false;
+    const file = location.replace(/:\d+$/, "");
+    const checkout = `/home/runner/work/${repository}/${repository}/`;
+    const relative = posix.normalize(
+      file.startsWith(checkout) ? file.slice(checkout.length) : file,
+    );
+    return (
+      relative !== "." &&
+      relative !== ".." &&
+      !relative.startsWith("../") &&
+      !posix.isAbsolute(relative) &&
+      (selection.mode === "full" || selection.targets?.includes(relative) === true)
+    );
+  });
+}

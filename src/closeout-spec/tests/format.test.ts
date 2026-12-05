@@ -29,6 +29,7 @@ test("a stored selection keeps 10 reasons, the head and whether the graph or dir
     mode: "selected",
     reasons: reasons.slice(0, 10),
     selected: 2,
+    targets,
     base: "b",
     head: "h",
     selectedBy: "graph",

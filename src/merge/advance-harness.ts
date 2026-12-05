@@ -193,6 +193,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
      * {@link CLOSEOUT_RECHECK_DIGEST}.
      */
     recheckDigest: CLOSEOUT_RECHECK_DIGEST,
+    ciMappings: [] as { id: string; ci: string; selectsTests?: boolean }[],
     mainPolicy: null as MainPolicyUnreadable | null,
     policyHolds: [] as { id: string; repository: string; message: string }[],
     policyLoads: [] as string[],
@@ -672,7 +673,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         state.mainPolicy ??
         (state.policyDigest === null
           ? null
-          : { digest: state.policyDigest, recheck: state.recheckDigest }),
+          : { digest: state.policyDigest, recheck: state.recheckDigest, ci: state.ciMappings }),
       holdForPolicy: async (current, repository, unreadable) => {
         const message = `held: ${unreadable.message} (${unreadable.commit ?? "unknown"})`;
         state.policyHolds.push({ id: current.id, repository, message });

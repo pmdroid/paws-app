@@ -1,4 +1,4 @@
-import type { CiResult } from "../closeout-spec";
+import { ciPattern, type CiResult } from "../closeout-spec";
 import { isTransient } from "../core";
 import {
   CI_TEST_SHARDS,
@@ -172,16 +172,6 @@ export function fromGreenCi(
       },
     ];
   });
-}
-
-/** A `ci:` value as a whole-name match, where `*` is any text. */
-export function ciPattern(ci: string): RegExp {
-  const escaped = ci
-    .trim()
-    .split("*")
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${escaped}$`);
 }
 
 /** The Actions workflow run of a job's page, or the page itself. */

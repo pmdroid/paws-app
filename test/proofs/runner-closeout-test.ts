@@ -2,7 +2,12 @@ import { ulid } from "../../src/core";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { getItemCandidate, getWorkItemRepository, listWorkItems } from "../../src/db";
+import {
+  getCloseoutProgress,
+  getItemCandidate,
+  getWorkItemRepository,
+  listWorkItems,
+} from "../../src/db";
 import { createRunnerResults } from "../../src/runner-results";
 import { createRunnerWork } from "../../src/runner-work";
 import { workspaceWithRunners } from "../runner-slot-fixture";
@@ -21,11 +26,12 @@ export default {
     "src/runner-runtime/**",
     "src/runner-work/**",
     "src/runner-worker/**",
+    "src/closeout/session-report.ts",
   ],
   summary:
     "Closeout accepts a checks command that takes longer than one lease before pull request CI.",
   closeoutChecksCommand: true,
-  policy: candidateCi.policy,
+  policy: candidateCi.policy.replace('full_on: ["widgets.txt"]', 'always: ["widgets.test.ts"]'),
   agent: candidateCi.agent,
   remoteExecution(db) {
     const remote = candidateCi.remoteExecution(db);
@@ -176,6 +182,17 @@ export default {
         runnerChecks,
         body,
       },
+    );
+    const [item] = await listWorkItems(proof.store);
+    const progress = item?.acceptedHead
+      ? await getCloseoutProgress(proof.store, item.id, item.acceptedHead)
+      : null;
+    const selection = progress?.steps.find(({ id }) => id === "test")?.testSelection;
+    proof.expect(
+      "Closeout saved the runner's selected test file as evidence for the accepted head",
+      selection?.head === item?.acceptedHead &&
+        selection?.targets?.includes("widgets.test.ts") === true,
+      selection,
     );
     proof.github.ci.pending = false;
     proof.expect(

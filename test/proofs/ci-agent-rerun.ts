@@ -1,5 +1,6 @@
 import { JOB_KIND } from "../../src/core";
 import { fixRounds, listCiReruns, listJobs, listWorkItems } from "../../src/db";
+import { fakeMergeReadiness } from "../../src/github";
 import { acceptGitHubDelivery } from "../../src/loop";
 import close from "./unchanged-pull-close";
 import type { Proof, ProofContext } from "./harness";
@@ -29,6 +30,11 @@ async function failRerun(proof: ProofContext, deliveryId: string) {
 export async function startWithFailedCi(proof: ProofContext) {
   const { github } = proof;
   const request = github.client.request.bind(github.client);
+  const action = {
+    databaseId: 1,
+    checkSuite: { app: { slug: "github-actions" } },
+    detailsUrl: "https://github.com/acme/widgets/actions/runs/42/job/1",
+  };
   let reruns = 0;
   github.client.request = async (call) => {
     if (call.path.includes("/check-runs?"))
@@ -40,8 +46,8 @@ export async function startWithFailedCi(proof: ProofContext) {
               name: "acme failure",
               status: "completed",
               conclusion: "failure",
-              app: { slug: "github-actions" },
-              html_url: "https://github.com/acme/widgets/actions/runs/42/job/1",
+              app: action.checkSuite.app,
+              html_url: action.detailsUrl,
             },
           ],
         },
@@ -51,7 +57,13 @@ export async function startWithFailedCi(proof: ProofContext) {
       github.ci.pending = true;
       return { status: 201, body: {} };
     }
-    return request(call);
+    const result = await request(call);
+    if (call.path === "/graphql") {
+      const body = result.body as ReturnType<typeof fakeMergeReadiness>;
+      const failed = body.data?.repository.object?.statusCheckRollup.contexts.nodes.at(-1);
+      if (failed?.name === "acme failure") Object.assign(failed, action);
+    }
+    return result;
   };
   github.ci.failed = true;
   await proof.delegate();
@@ -84,7 +96,8 @@ export default {
 retry:
   fix_rounds_per_item: 1
 items:
-  - id: test
+  - id: lint
+    ci: "acme failure"
     kind: command
     gate: beforePR
     exec: ["true"]
