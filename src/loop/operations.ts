@@ -1,3 +1,4 @@
+import { assertQuestionOwner } from "../core";
 import {
   type Db,
   applyWorkItemEventSteps,
@@ -32,15 +33,7 @@ type AskArgs =
 export function* askSteps(q: Q, asker: Asker, ...args: AskArgs): Steps<Asked> {
   const { pending, workspace, ...owner } = asker;
   const item = yield* getWorkItemSteps(q, owner.itemId);
-  if (
-    !item ||
-    item.cancelRequested ||
-    owner.sessionId !== item.sessionKey ||
-    (owner.runId !== null && owner.runId !== item.currentRunId) ||
-    (owner.version !== undefined && owner.version !== item.version) ||
-    (pending && item.state !== "verifying")
-  )
-    throw new Error("Question owner is stale");
+  assertQuestionOwner(owner, item, pending);
   const result = yield* openQuestionSteps(q, owner, ...args);
   if (!pending && !workspace && item.state !== "queued")
     yield* awaitQuestionSteps(q, item, result.question, args[2]?.now ?? Date.now());

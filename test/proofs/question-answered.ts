@@ -70,7 +70,7 @@ export default {
         "test/question-lifecycle.test.ts",
         "--timeout=20000",
         "--test-name-pattern",
-        "^a (handed-over session continues|session whose question was answered still moves)|^replayed questions attach to the open answer without asking or cancelling again$|^cancellation cleans link asks",
+        "^a (handed-over session continues|session whose question was answered still moves)|^replayed questions attach to the open answer without asking or cancelling again$|^cancellation cleans link asks|^a stale question|^a replay fails as stale",
       ],
       { stdout: "pipe", stderr: "pipe" },
     );
