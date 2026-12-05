@@ -67,5 +67,5 @@ export const NAVIGATION = [
       "improvements",
     ],
   },
-  { label: "Manage", views: ["runners", "costs"] },
+  { label: "Manage", views: ["costs", "runners"] },
 ] as const;
