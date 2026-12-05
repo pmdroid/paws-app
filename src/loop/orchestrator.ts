@@ -5227,6 +5227,17 @@ export class Orchestrator {
         await this.flush();
         return;
       }
+      if (
+        returned?.reason === "ci" &&
+        (await mergeAcceptedWork(this.store, item.id, {
+          now: this.now(),
+          exceptJobId: this.leasedJobs.get(item.id)?.id,
+          ciRerun: { head, runId: run.id, turnVersion: item.version },
+        }))
+      ) {
+        await this.flush();
+        return;
+      }
       if (await this.askUnchangedPull(finished, head, activity.resultBody())) return;
       await this.verify(
         finished,
@@ -8005,7 +8016,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       },
       now: () => this.now(),
       journal: this.options.journal,
-      requestedBy: "Paws",
     });
   }
 
@@ -14125,6 +14135,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 store: this.store,
                 itemId: item.id,
                 label: item.linearIdentifier,
+                agentTurnVersion: item.version,
                 reason,
                 github: {
                   client: github.client,

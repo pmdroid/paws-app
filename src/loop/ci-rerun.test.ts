@@ -54,7 +54,7 @@ function rerun(
   client: GitHubClient,
   journal: string[],
   reason: string,
-  requestedBy?: string,
+  agentTurnVersion: number | null = 7,
 ) {
   return rerunItemCi({
     store: db,
@@ -70,7 +70,7 @@ function rerun(
     },
     now: () => 1_000,
     journal: (line) => journal.push(line),
-    ...(requestedBy ? { requestedBy } : {}),
+    ...(agentTurnVersion !== null ? { agentTurnVersion } : {}),
   }).then(({ answer }) => answer);
 }
 
@@ -84,7 +84,15 @@ test("the item records the agent's reason and refuses a second re-run of the sam
   expect(await rerun(db, github.client, journal, "again")).toBe(CI_ALREADY_RERUN);
   expect(github.posts).toEqual(["/repos/owner/repo/actions/runs/41545628595/rerun-failed-jobs"]);
   expect(await listCiReruns(db, "item")).toEqual([
-    { itemId: "item", head, runIds: [41545628595], reason, at: 1_000 },
+    {
+      itemId: "item",
+      head,
+      source: "agent",
+      agentTurnVersion: 7,
+      runIds: [41545628595],
+      reason,
+      at: 1_000,
+    },
   ]);
   expect(journal).toEqual([
     `item PAS-1 CI re-run requested by the agent on ccccccc, workflow run 41545628595: ${JSON.stringify(reason)}`,
@@ -105,12 +113,27 @@ test("a 403 from GitHub answers with the permission message and leaves the item 
   expect(after?.version).toBe(before.version);
 });
 
-test("Paws's own re-run names Paws in the journal", async () => {
+test("Paws and the agent can each re-run the same head once", async () => {
   const db = await database();
   await insertQueuedItem(db, { id: "item" });
   const journal: string[] = [];
-  await rerun(db, fakeGitHub().client, journal, "cancelled or timed-out CI job", "Paws");
+  const github = fakeGitHub();
+  expect(await rerun(db, github.client, journal, "cancelled or timed-out CI job", null)).toContain(
+    "41545628595",
+  );
+  expect(await rerun(db, github.client, journal, "again", null)).toBe(CI_ALREADY_RERUN);
   expect(journal).toEqual([
     'item PAS-1 CI re-run requested by Paws on ccccccc, workflow run 41545628595: "cancelled or timed-out CI job"',
+  ]);
+  const attempts = await Promise.all([
+    rerun(db, github.client, journal, "unrelated failure"),
+    rerun(db, github.client, journal, "second agent call"),
+  ]);
+  expect(attempts.filter((answer) => answer === CI_ALREADY_RERUN)).toHaveLength(1);
+  expect(attempts.some((answer) => answer.includes("41545628595"))).toBe(true);
+  expect(github.posts).toHaveLength(2);
+  expect(await listCiReruns(db, "item")).toMatchObject([
+    { head, source: "agent", agentTurnVersion: 7 },
+    { head, source: "automatic" },
   ]);
 });

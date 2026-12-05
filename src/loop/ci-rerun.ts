@@ -1,5 +1,5 @@
-import { hasCiRerun, recordCiRerunSteps, type Db } from "../db";
-import { CI_ALREADY_RERUN, rerunFailedCi, type CiRerunRequest } from "../github";
+import { finishCiRerunSteps, hasCiRerun, recordCiRerun, type CiRerun, type Db } from "../db";
+import { rerunFailedCi, type CiRerunRequest } from "../github";
 
 export async function rerunItemCi(options: {
   store: Db;
@@ -9,24 +9,40 @@ export async function rerunItemCi(options: {
   github: CiRerunRequest;
   now: () => number;
   journal?: ((line: string) => void) | undefined;
-  requestedBy?: string;
+  agentTurnVersion?: number;
 }) {
+  const { store, itemId, agentTurnVersion } = options;
+  const source = agentTurnVersion === undefined ? "automatic" : "agent";
+  const claimed = { head: "" };
   const result = await rerunFailedCi({
     ...options.github,
-    alreadyRerun: (head) => hasCiRerun(options.store, options.itemId, head),
+    alreadyRerun: (head) => hasCiRerun(store, itemId, head, source),
+    claimRerun: async (head) => {
+      const row: CiRerun = {
+        itemId,
+        head,
+        source,
+        ...(agentTurnVersion === undefined ? {} : { agentTurnVersion }),
+        runIds: [],
+        reason: options.reason,
+        at: options.now(),
+      };
+      if (!(await recordCiRerun(store, row))) return false;
+      claimed.head = head;
+      return true;
+    },
+  }).catch(async (error: unknown) => {
+    if (claimed.head)
+      await store.run((q) => finishCiRerunSteps(q, { itemId, head: claimed.head, source }, []));
+    throw error;
   });
-  if (!result.rerun) return result;
-  const rerun = {
-    itemId: options.itemId,
-    head: result.rerun.head,
-    runIds: result.rerun.runIds,
-    reason: options.reason,
-    at: options.now(),
-  };
-  const recorded = await options.store.run((q) => recordCiRerunSteps(q, rerun));
-  if (!recorded) return { answer: CI_ALREADY_RERUN, rerun: undefined };
-  options.journal?.(
-    `item ${options.label} CI re-run requested by ${options.requestedBy ?? "the agent"} on ${result.rerun.head.slice(0, 7)}, workflow run ${result.rerun.runIds.join(", ")}: ${JSON.stringify(options.reason)}`,
-  );
+  if (claimed.head)
+    await store.run((q) =>
+      finishCiRerunSteps(q, { itemId, head: claimed.head, source }, result.rerun?.runIds ?? []),
+    );
+  if (result.rerun)
+    options.journal?.(
+      `item ${options.label} CI re-run requested by ${source === "agent" ? "the agent" : "Paws"} on ${result.rerun.head.slice(0, 7)}, workflow run ${result.rerun.runIds.join(", ")}: ${JSON.stringify(options.reason)}`,
+    );
   return result;
 }

@@ -271,7 +271,7 @@ test("a CI fix brief names the failed CI checks and asks for the failing tests",
     ["test (ubuntu)"],
   );
   expect(prompt).toContain(
-    `CI failed on ${head.slice(0, 12)} in test (ubuntu). Run the failing tests yourself before you end your turn.`,
+    `CI failed on ${head.slice(0, 12)} in test (ubuntu). Run the failing tests related to your change before you end your turn.`,
   );
   expect(prompt).toContain(`Closeout runs test only for what changed after ${head.slice(0, 12)}`);
 });

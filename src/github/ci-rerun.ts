@@ -41,7 +41,10 @@ export type CiRerunRequest = {
   signal?: AbortSignal;
 } & CiRerunTarget;
 
-export type CiRerunInput = CiRerunRequest & { alreadyRerun: (head: string) => Promise<boolean> };
+export type CiRerunInput = CiRerunRequest & {
+  alreadyRerun: (head: string) => Promise<boolean>;
+  claimRerun?: (head: string) => Promise<boolean>;
+};
 
 export type CiRerunResult = { answer: string; rerun?: { head: string; runIds: number[] } };
 
@@ -121,7 +124,7 @@ async function rerunOnce(input: CiRerunInput): Promise<CiRerunResult> {
   return rerunJobs(input, head, runIds);
 }
 
-async function rerunJobs(input: CiRerunRequest, head: string, runIds: number[]) {
+async function rerunJobs(input: CiRerunInput, head: string, runIds: number[]) {
   let refused: string | null = null;
   const rerunToken = await acquireOperationToken(input, "ci_rerun").catch((error: unknown) => {
     if (error instanceof GitHubTokenError && (error.status === 403 || error.status === 422)) {
@@ -131,14 +134,22 @@ async function rerunJobs(input: CiRerunRequest, head: string, runIds: number[]) 
     throw error;
   });
   if (rerunToken === null) return { answer: refused ?? CI_RERUN_PERMISSION_MISSING };
+  if (input.claimRerun && !(await input.claimRerun(head))) return { answer: CI_ALREADY_RERUN };
   const accepted: number[] = [];
   for (const runId of runIds) {
-    const response = await input.client.request({
-      method: "POST",
-      path: repoApiPath(input.owner, input.repo, `/actions/runs/${runId}/rerun-failed-jobs`),
-      token: rerunToken,
-      signal: input.signal ?? AbortSignal.timeout(30_000),
-    });
+    const response = await input.client
+      .request({
+        method: "POST",
+        path: repoApiPath(input.owner, input.repo, `/actions/runs/${runId}/rerun-failed-jobs`),
+        token: rerunToken,
+        signal: input.signal ?? AbortSignal.timeout(30_000),
+      })
+      .catch((error: unknown) => {
+        if (accepted.length === 0) throw error;
+        journalCaught(error, "ci-rerun.rerunJobs", null);
+        return null;
+      });
+    if (response === null) break;
     if (response.status === 403 && accepted.length === 0)
       return {
         answer: permissionRefusal(`the re-run of workflow run ${runId}`, 403, response.body),

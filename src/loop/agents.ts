@@ -82,7 +82,7 @@ export function closeoutPrompt(): string {
     "If you cannot fix it, call ask_team with the error and what you tried.",
     "Reviews stay in required and are not pending. An independent reviewer runs those.",
     "When CI failed and `gh` is signed in, read the failed jobs' logs with `gh run view <run-id> --log-failed` before changing code.",
-    "If a failed job is outside your change and looks flaky, call rerun_ci once with your evidence instead of asking.",
+    "Decide per failed job: if it is unrelated to your change, call rerun_ci once with your evidence; otherwise fix it. If you only re-run CI, don't change any file; Paws waits for CI without another Closeout.",
   ].join(" ");
 }
 
@@ -98,13 +98,13 @@ export function closeoutFocusPrompt(
     return `This restart only resolves a merge conflict with main. get_closeout lists only ${conflictRun.join(", ")} as pending. The other checks passed on ${head} and Paws does not run them again for this fix. Resolve the conflict and change nothing else.`;
   if (ciFailed?.length)
     return [
-      `CI failed on ${head} in ${ciFailed.join(", ")}. Run the failing tests yourself before you end your turn.`,
+      `CI failed on ${head} in ${ciFailed.join(", ")}. Run the failing tests related to your change before you end your turn.`,
       ...(focus.since?.length
         ? [
             `Closeout runs ${focus.since.join(", ")} only for what changed after ${head}; GitHub CI runs the full suite before the merge.`,
           ]
         : []),
-      `get_closeout lists as pending the checks CI failed and those whose paths include files you change after ${head}. The others passed on ${head}, and Paws keeps them.`,
+      `If you change files, get_closeout lists as pending the checks CI failed and those whose paths include files you change after ${head}. The others passed on ${head}, and Paws keeps them.`,
     ].join("\n");
   return focus.scope === "failed"
     ? `Closeout failed on ${head}. get_closeout lists only the checks that did not pass there as pending; fix them and rerun only those. The others passed on ${head}, and Closeout reruns them at the end.`
