@@ -18,6 +18,7 @@ import {
   getRun,
   getWorkItem,
   insertQueuedItem,
+  insertRun,
   jobVersionCurrent,
   joinMergeQueue,
   listJobs,
@@ -27,6 +28,7 @@ import {
   recoverOnStartup,
   pgSchema,
   saveCheckpoint,
+  setCurrentRun,
   type Db,
 } from "../src/db";
 import {
@@ -77,6 +79,44 @@ async function fixture() {
 }
 
 describe("restart and ask", () => {
+  test.each(["superseded", "cancelled", "queued", "different session"] as const)(
+    "ask_team rejects a question with a %s owner",
+    async (stale) => {
+      const { db, item } = await fixture();
+      const clock = new FakeClock(2);
+      const paws = attachOrchestrator({
+        store: db,
+        jobs: new JobLoop(db, clock),
+        outbox: new OutboxDispatcher(db, clock),
+        pawsRoot: tempHome(),
+        admission: workspaceAdmission(db),
+      });
+      const runId = item.currentRunId!;
+      const hook = paws["askHook"](item, runId);
+      try {
+        if (stale === "superseded") {
+          const next = await insertRun(db, { itemId: item.id, now: clock.now(), status: "active" });
+          await setCurrentRun(db, item.id, next.id);
+        } else if (stale === "cancelled") {
+          await applyWorkItemEvent(db, item.id, "cancel");
+        } else if (stale === "queued") {
+          await restart(db, item, { reason: "answer", body: "Try again.", now: clock.now() });
+        } else {
+          await setItem(db, { sessionKey: "new-session" });
+        }
+        await expect(
+          hook.ask(
+            { question: "Include archived widgets?" },
+            { itemId: item.id, runId, role: "implementer", signal: new AbortController().signal },
+          ),
+        ).rejects.toThrow("Question owner is stale");
+        expect(await questions(db)).toEqual([]);
+      } finally {
+        await paws.shutdown();
+      }
+    },
+  );
+
   test("a durable merge marker fences restart until the lane settles the merge call", async () => {
     const { db } = await fixture();
     await setItem(db, { state: "merge_queue" });
