@@ -5227,6 +5227,17 @@ export class Orchestrator {
         await this.flush();
         return;
       }
+      if (
+        returned?.reason === "ci" &&
+        (await mergeAcceptedWork(this.store, item.id, {
+          now: this.now(),
+          exceptJobId: this.leasedJobs.get(item.id)?.id,
+          ciRerun: { head, runId: run.id, turnVersion: finished.version },
+        }))
+      ) {
+        await this.flush();
+        return;
+      }
       if (await this.askUnchangedPull(finished, head, activity.resultBody())) return;
       await this.verify(
         finished,
@@ -8005,7 +8016,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       },
       now: () => this.now(),
       journal: this.options.journal,
-      requestedBy: "Paws",
     });
   }
 
@@ -14120,11 +14130,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : {}),
       ...(pull && github && !input.readOnly
         ? {
-            ciRerun: (reason: string) =>
-              rerunItemCi({
+            ciRerun: async (reason: string) => {
+              await this.assertJobCurrent(item.id);
+              const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+              if (current?.state !== "running" || current.currentRunId !== input.runId)
+                return "This agent turn is no longer running.";
+              return rerunItemCi({
                 store: this.store,
                 itemId: item.id,
                 label: item.linearIdentifier,
+                agentTurnVersion: current.version,
                 reason,
                 github: {
                   client: github.client,
@@ -14135,7 +14150,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 },
                 now: () => this.now(),
                 journal: this.options.journal,
-              }).then(({ answer }) => answer),
+              }).then(({ answer }) => answer);
+            },
           }
         : {}),
       closeoutPolicy: async () => {

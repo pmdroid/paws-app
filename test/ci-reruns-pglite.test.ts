@@ -23,8 +23,8 @@ describePglite((open) => {
       expect(await db.run((q) => recordCiRerunSteps(q, rerun("a", 10)))).toBe(true);
       expect(await db.run((q) => hasCiRerunSteps(q, "item", "b"))).toBe(true);
       expect(await db.run((q) => listCiRerunsSteps(q, "item"))).toEqual([
-        rerun("a", 10),
-        rerun("b", 20),
+        { ...rerun("a", 10), source: "automatic" },
+        { ...rerun("b", 20), source: "automatic" },
       ]);
       expect(await db.run((q) => listCiRerunsSteps(q, "other"))).toEqual([]);
     } finally {

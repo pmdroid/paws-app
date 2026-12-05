@@ -7,6 +7,7 @@ import {
   enqueueJobOnceSteps,
   getRunSteps,
   getWorkItemSteps,
+  hasCiRerunSteps,
   latestMergeJobSummarySteps,
   leaveMergeQueueSteps,
   markRunSteps,
@@ -59,13 +60,28 @@ export function acceptedResumeNeedsTurn(input: {
  * a later Closeout run on that head did not accept it. Automatic callers check for pending agent
  * input first; a person's Merge answer does not wait for it.
  */
-type MergeInput = { now: number; exceptJobId?: number };
+type MergeInput = {
+  now: number;
+  exceptJobId?: number | undefined;
+  ciRerun?: { head: string; runId: string; turnVersion: number };
+};
 
 export function* mergeAcceptedWorkSteps(q: Q, itemId: string, input: MergeInput): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || item.cancelRequested || item.acceptedHead === null) return false;
   if (!ACCEPTS_FROM.has(item.state)) return false;
   const head = item.acceptedHead;
+  if (input.ciRerun) {
+    const rerun = input.ciRerun;
+    if (
+      item.state !== "running" ||
+      item.currentRunId !== rerun.runId ||
+      item.version !== rerun.turnVersion ||
+      head !== rerun.head ||
+      !(yield* hasCiRerunSteps(q, itemId, head, "agent", rerun.turnVersion))
+    )
+      return false;
+  }
   const verdict = yield* closeoutPolicyDigestsSteps(q, itemId, head);
   if (verdict !== null && verdict.decision !== "accepted") return false;
   yield* cancelAcceptedWorkJobsSteps(q, itemId, input.now, input.exceptJobId);

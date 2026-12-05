@@ -11,6 +11,7 @@ import {
   insertQueuedItem,
   listJobs,
   markCloseoutAccepted,
+  recordCiRerun,
   restart,
   saveCheckpoint,
 } from "../db";
@@ -78,6 +79,27 @@ test("an accepted head that is the pull request head goes to the merge queue wit
   expect((await mergeJobs(db)).map((job) => job.payload)).toEqual([
     { itemId, summary: "Closeout accepted.", head: ACCEPTED },
   ]);
+});
+
+test("an agent rerun only reuses accepted work on the turn that requested it", async () => {
+  const { db, itemId, runId } = await acceptedItem();
+  const turnVersion = (await getWorkItem(db, itemId))!.version;
+  await recordCiRerun(db, {
+    itemId,
+    head: ACCEPTED,
+    source: "agent",
+    agentTurnVersion: turnVersion - 2,
+    runIds: [42],
+    reason: "Flaky check",
+    at: 2_000,
+  });
+  expect(
+    await mergeAcceptedWork(db, itemId, {
+      now: 3_000,
+      ciRerun: { head: ACCEPTED, runId, turnVersion },
+    }),
+  ).toBe(false);
+  expect((await getWorkItem(db, itemId))?.state).toBe("running");
 });
 
 test("new input or a different pull request head still gets an implement turn", () => {

@@ -20,7 +20,7 @@ export function ciFixHandoff(
     ),
     ...checks.flatMap(logSection),
     "When `gh` is signed in, `gh run view <run-id> --log-failed` prints a failed job's whole log.",
-    "Run the same checks in this repository to reproduce the failures, fix the code so the change still does what the issue asks, and run the checks again.",
+    "For failures related to your change, reproduce them with the same checks, fix the code, and run the checks again.",
   ].join("\n");
 }
 

@@ -552,12 +552,19 @@ export const ciRerun = pgTable(
       .notNull()
       .references(() => workItem.id, { onDelete: "cascade" }),
     headSha: text("head_sha").notNull(),
+    source: text({ enum: ["automatic", "agent"] })
+      .notNull()
+      .default("automatic"),
+    agentTurnVersion: integer("agent_turn_version"),
     runIds: jsonb("run_ids").notNull(),
     reason: text().notNull(),
     at: bigint({ mode: "number" }).notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.itemId, table.headSha], name: "ci_rerun_item_id_head_sha_pk" }),
+    primaryKey({
+      columns: [table.itemId, table.headSha, table.source],
+      name: "ci_rerun_item_id_head_sha_source_pk",
+    }),
     check("ci_rerun_check_2", sql`length(reason) BETWEEN 1 AND 2000`),
   ],
 );
