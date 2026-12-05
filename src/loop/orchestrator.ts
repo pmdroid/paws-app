@@ -847,6 +847,7 @@ import { createLinearInputLoader, createReviewMarkLoader } from "./input-files";
 import { createTaskPlanner } from "./task-planner";
 import { classifyTask } from "./task-classifier";
 import { boundRunnerError, type PromptPart } from "./prompt-fit";
+import { withPullRequestTemplate } from "./pull-request-template";
 import { PLAN_PROMPT, parsePlanResult, planOptions, planProposalBody } from "./plan-proposal";
 import type { LinearTaskAccess } from "./linear-task-access";
 import { guardGitHubPublication } from "./publication";
@@ -4957,7 +4958,13 @@ export class Orchestrator {
         await this.askCloseoutHelp(item, undefined, summary, undefined, true);
         return;
       }
-      await this.refreshMain(item, "orchestrator.runItem.fetchUpstreamMain");
+      const main = await this.refreshMain(item, "orchestrator.runItem.fetchUpstreamMain");
+      prompt = await withPullRequestTemplate(
+        prompt,
+        mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
+        this.mirrorsOff() ? main : null,
+        (line) => (this.options.journal ?? journal)(`item ${item.linearIdentifier}: ${line}`),
+      );
       const launched = this.launchAgent({
         role: "implementer",
         profile: profiles.implementer,

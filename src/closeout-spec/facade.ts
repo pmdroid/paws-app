@@ -234,12 +234,12 @@ const localGitReader: Pick<GitReader, "listBlobs" | "readBlob"> = {
   async listBlobs(repo, commit, prefix) {
     const listed = await git(
       repo,
-      ["-c", "core.quotepath=false", "ls-tree", "-r", "-z", commit, "--", prefix],
+      ["-c", "core.quotepath=false", "ls-tree", "-r", "-z", commit, "--", prefix || "."],
       definedEnv(process.env),
       DIFF_OUTPUT_BYTES,
     );
     if (!listed.ok) return { ok: false, stderr: listed.stderr };
-    const blobs = parseLsTree(listed.stdout);
+    const blobs = parseLsTree(listed.stdout, prefix === "");
     if (blobs === undefined) return { ok: false, stderr: "could not read the policy file" };
     return { ok: true, blobs };
   },
@@ -345,6 +345,42 @@ export function trustedRootFilesAt(
 ): Promise<RootFilesLoad> {
   const input = { repo, git: gitReader };
   return filled(input, () => loadRootFilesAt(input, commit, names));
+}
+
+export async function trustedFirstFileAt(
+  repo: string,
+  commit: string,
+  paths: readonly string[],
+  maxBytes: number,
+): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
+  const reader = gitReader;
+  const input = { repo, git: reader };
+  const listed = await filled(input, () => reader.listBlobs(repo, commit, ""));
+  if (!listed.ok) return { ok: false, message: "could not list files on origin/main" };
+  for (const path of paths) {
+    const matches = listed.blobs.filter(
+      (blob) => blob.path.toLowerCase() === path.toLowerCase() && /^100(644|755)$/.test(blob.mode),
+    );
+    const blob = matches.find((entry) => entry.path === path) ?? matches[0];
+    if (!blob) continue;
+    const tooLarge = { ok: false as const, message: `${blob.path} exceeds ${maxBytes} bytes` };
+    if (blob.size !== undefined && blob.size > maxBytes) return tooLarge;
+    if (reader === mirrorReader) {
+      const read = await git(
+        repo,
+        ["cat-file", "blob", blob.object],
+        definedEnv(process.env),
+        maxBytes,
+      );
+      if (read.truncated) return tooLarge;
+      if (read.ok) return { ok: true, bytes: read.stdout };
+      return { ok: false, message: `could not read ${blob.path} on origin/main` };
+    }
+    const read = await filled(input, () => reader.readBlob(repo, blob.object));
+    if (!read.ok) return { ok: false, message: `could not read ${blob.path} on origin/main` };
+    return read.bytes.byteLength > maxBytes ? tooLarge : read;
+  }
+  return { ok: true, bytes: null };
 }
 
 const UPSTREAM_MAIN = "refs/paws/upstream-main";
@@ -1507,15 +1543,17 @@ function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   );
 }
 
-function parseLsTree(bytes: Buffer): GitBlob[] | undefined {
+function parseLsTree(bytes: Buffer, wholeTree = false): GitBlob[] | undefined {
   const blobs: GitBlob[] = [];
   for (const record of splitNul(bytes)) {
     const tab = record.indexOf(0x09);
     if (tab < 0) return undefined;
     const meta = utf8(record.subarray(0, tab));
     const path = utf8(record.subarray(tab + 1));
+    if (wholeTree && path === undefined) continue;
     if (meta === undefined || path === undefined || path.length === 0) return undefined;
     const [mode, kind, object] = meta.split(" ");
+    if (wholeTree && kind === "commit") continue;
     if (kind !== "blob" || mode === undefined || object === undefined || !isBlobSha(object)) {
       return undefined;
     }

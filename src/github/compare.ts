@@ -25,16 +25,21 @@ export function repositoryGet(input: {
   };
 }
 
-type TreeEntry = { mode: string; object: string; path: string };
+type TreeEntry = { mode: string; object: string; path: string; size?: number };
 type CompareFile = { filename?: unknown; previous_filename?: unknown; status?: unknown };
 
 export async function readTree(get: RepositoryGet, commit: string): Promise<TreeEntry[]> {
   const body = await get(`/git/trees/${commit}?recursive=1`);
   if (body.truncated === true || !Array.isArray(body.tree))
     throw new Error(`the tree at ${commit.slice(0, 7)} is too large to read`);
-  return (body.tree as { mode?: unknown; type?: unknown; sha?: unknown; path?: unknown }[])
+  return (body.tree as Record<string, unknown>[])
     .filter((item) => item.type !== "tree")
-    .map((item) => ({ mode: String(item.mode), object: String(item.sha), path: String(item.path) }))
+    .map((item) => ({
+      mode: String(item.mode),
+      object: String(item.sha),
+      path: String(item.path),
+      ...(typeof item.size === "number" ? { size: item.size } : {}),
+    }))
     .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
 }
 
