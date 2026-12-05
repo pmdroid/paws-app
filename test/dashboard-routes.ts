@@ -93,6 +93,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   spa("/settings/workspace", "settings", "alias", "PAS-2399"),
   spa("/workspace/member-vm", "workspace", "alias", "PAS-2473"),
   spa("/settings/member-vm", "settings", "alias", "PAS-2473"),
+  spa("/costs", "costs", "canonical", "PAS-3098"),
   spa("/merge-queue", "mergeQueue", "canonical", "PAS-905"),
   spa("/evidence", "evidence", "canonical", "PAS-906"),
   spa("/evidence/:id", "evidence", "canonical", "PAS-906"),

@@ -17,6 +17,7 @@ export const PAGES = {
     title: "Merge queue",
     description: "Every issue Closeout accepted that is waiting to merge, per repository.",
   },
+  costs: { title: "Costs", description: "Agent, runner and VM costs." },
   findings: {
     title: "Findings",
     description: "Review findings that did not block a merge and are still open, across issues.",
@@ -66,5 +67,5 @@ export const NAVIGATION = [
       "improvements",
     ],
   },
-  { label: "Manage", views: ["runners"] },
+  { label: "Manage", views: ["costs", "runners"] },
 ] as const;

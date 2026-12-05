@@ -21,6 +21,7 @@ import {
   Settings,
   Building2,
   BookOpen,
+  ChartColumn,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
 import { NAVIGATION, PAGES } from "./navigation";
@@ -64,6 +65,7 @@ const ICONS = {
   questions: CircleHelp,
   runners: Server,
   notebooks: BookOpen,
+  costs: ChartColumn,
 };
 const ControllerRegions = memo(function ControllerRegions() {
   return (

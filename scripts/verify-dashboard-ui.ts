@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { IssueListItem } from "../src/dashboard/src/contract";
 import { fullStatusFixture, issueCiFixture, issueList } from "../src/dashboard/test/fixtures";
 import { startDashboardFixture } from "../test/dashboard-fixture";
+import { seed } from "../test/pglite-fixtures";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -577,7 +578,8 @@ try {
       now: Date.now(),
     });
     await verifyAlerts();
-  } else if (issueCiOnly) {
+  } else if (args.includes("--costs")) await verifyCosts();
+  else if (issueCiOnly) {
     await prepareDashboard();
     await verifyIssueCi();
   } else if (args.includes("--failover-context")) await verifyFailoverContext();
@@ -596,6 +598,171 @@ try {
 } finally {
   await browser.close();
   await f.close();
+}
+
+async function verifyCosts() {
+  await replaceWorkspaceRepositories(f.db, {
+    workspaceId: "workspace",
+    actorId: "admin",
+    repositories: [{ repository: "acme/app", teamId: "team" }],
+    now: Date.now(),
+  });
+  const itemId = "01KABCDEF00000000000003098";
+  const issueId = "PAS-3098";
+  await insertQueuedItem(f.db, {
+    id: itemId,
+    sessionKey: "session-mine",
+    title: "Add cost totals",
+    now: Date.now() - 3_600_000,
+  });
+  await seed(
+    f.db,
+    (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ linearIdentifier: issueId })
+        .where(eq(q.t.workItem.id, itemId)),
+    (q) =>
+      q.orm.insert(q.t.agentUsage).values({
+        id: itemId,
+        commandId: itemId,
+        workspaceId: "workspace",
+        itemId,
+        ownerUserId: "member",
+        agent: "codex",
+        reported: true,
+        observedAt: Date.now(),
+        currency: "USD",
+        costMicros: 3_200_000n,
+        totalTokens: 1_400_000,
+      }),
+  );
+  for (const width of [1440, 390]) {
+    const admin = width === 1440;
+    const page = await open(width, admin ? f.adminCookie : f.cookie);
+    await page.route("**/api/workspaces/github-connect", (route) =>
+      route.fulfill({
+        json: { status: "connected", canManage: admin, requiresSignIn: false, repositoryCount: 1 },
+      }),
+    );
+    await page.route("**/api/costs?**", (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.has("item")) return route.continue();
+      const total = {
+        agent: {
+          costs: [
+            { currency: "USD", micros: 12_400_000 },
+            { currency: "EUR", micros: 2_500_000 },
+          ],
+          totalTokens: 1_400_000,
+          turns: 4,
+          unreported: 1,
+        },
+        runner: { micros: 3_500_000 },
+        vm: { micros: 1_100_000 },
+      };
+      if (params.has("kind"))
+        return route.fulfill({ json: { total: { runner: { micros: 750_000 } }, entries: [] } });
+      const day = Date.parse(params.get("to")!);
+      const daily = [0, 1, 3, 5, 6, 9, 12, 16, 20, 25].map((offset) => {
+        const factor = ((offset % 5) + 2) / 8;
+        return {
+          key: new Date(day - offset * 86_400_000).toISOString().slice(0, 10),
+          agent: {
+            ...total.agent,
+            costs: total.agent.costs.map(({ currency, micros }) => ({
+              currency,
+              micros: micros * factor,
+            })),
+            totalTokens: 140_000,
+          },
+          runner: { micros: total.runner.micros * factor },
+          vm: { micros: total.vm.micros * factor },
+        };
+      });
+      const entries =
+        params.get("group") === "day"
+          ? daily.filter(({ key }) => key >= params.get("from")!)
+          : [
+              {
+                key: "Maintenance",
+                agent: { costs: [], turns: 1, unreported: 1, totalTokens: 0 },
+                runner: { micros: 0 },
+                vm: { micros: 0 },
+              },
+              { ...total, key: "Release", ...(!admin ? { scope: "project" } : {}) },
+            ];
+      return route.fulfill({ json: { total, entries } });
+    });
+    const requestFor = (group: string, days: number) =>
+      page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        const from = Date.parse(url.searchParams.get("from") ?? "");
+        const to = Date.parse(url.searchParams.get("to") ?? "");
+        return (
+          url.pathname === "/api/costs" &&
+          url.searchParams.get("group") === group &&
+          !url.searchParams.has("kind") &&
+          to - from === (days - 1) * 86_400_000
+        );
+      });
+    await page.goto(`${f.origin}/dashboard`);
+    if (!admin) await page.getByRole("button", { name: "Open navigation" }).click();
+    const first = requestFor("day", 30);
+    await page.getByRole("link", { name: "Costs", exact: true }).click();
+    await first;
+    await expect(page).toHaveURL(/\/dashboard\/costs$/);
+    const group = page.getByRole("combobox", { name: "Group by" });
+    await expect(group.locator("option")).toHaveText([
+      "Day",
+      "Project",
+      "Repository",
+      "Agent",
+      "Model",
+      "Issue",
+      "Kind",
+      ...(admin ? ["Member", "Account", "Runner"] : []),
+    ]);
+    const totals = page.locator('dl[aria-label="Cost totals"]');
+    await expect(totals).toContainText("$12.40");
+    await expect(totals).toContainText("EUR 2.50");
+    await expect(totals).toContainText("1.4M");
+    await expect(page.getByText("Unused runner time · $0.75")).toHaveCount(admin ? 1 : 0);
+    for (const currency of ["USD", "EUR"])
+      await expect(
+        page.getByRole("img", { name: new RegExp(`stacked cost bars in ${currency}`) }),
+      ).toBeVisible();
+    const table = page.getByRole("table", { name: "Cost breakdown" });
+    await expect(table).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await page.screenshot({ path: join(out, `costs-${width}.png`), animations: "disabled" });
+    const project = requestFor("project", 30);
+    await group.selectOption("project");
+    await project;
+    await expect(table.getByRole("rowheader").first()).toContainText("Release");
+    await expect(table.getByText("Project total")).toHaveCount(admin ? 0 : 1);
+    await expect(table.getByRole("cell", { name: "Not reported", exact: true })).toHaveCount(2);
+    await expect(page.getByRole("heading", { name: "Daily costs" })).toHaveCount(0);
+    const short = requestFor("project", 7);
+    await page.getByRole("combobox", { name: "Date range" }).selectOption("7");
+    await short;
+
+    await page.goto(`${f.origin}/dashboard/issues/${issueId}`);
+    await expect(page.locator("#issue-costs")).toHaveText(
+      "Costs: agent $3.20 · runner $0.00 · VM $0.00 · 1.4M tokens",
+    );
+    await expect(page.locator("#issue-costs")).toBeVisible();
+    await page.screenshot({ path: join(out, `issue-costs-${width}.png`) });
+    const empty = page.waitForResponse(
+      (response) => new URL(response.url()).searchParams.get("item") === "PAS-1",
+    );
+    await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
+    expect((await (await empty).json()).entries).toEqual([]);
+    await expect(page.locator("#issue-costs")).toBeHidden();
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
+  console.log(`Costs and issue summary verified at 1440px and 390px. Screenshots in ${out}`);
 }
 
 async function verifyIssueCi() {

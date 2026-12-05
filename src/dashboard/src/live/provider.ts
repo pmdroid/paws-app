@@ -353,6 +353,7 @@ type IssueScope = {
 type ItemDetail = IssueScope &
   Pick<IssueDetailResponse, "followUps" | "filedFrom" | "ciRuns"> & {
     id: string;
+    costItemId: string;
     blocks: string[];
     risk: StatusItemRisk | null;
   };
@@ -549,6 +550,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     generatedAt: detail.generatedAt,
     project: detail.project,
     issue: current,
+    costItemId: detail.costItemId,
     earlierSessions: detail.items.filter((item) => item !== current),
     blocks: detail.blocks,
     risk: detail.risk,
@@ -637,6 +639,7 @@ async function readItemDetail(
   }));
   const detail = {
     ...withoutOutputs({ ...scope, items }),
+    costItemId: current.record.id,
     ciRuns: ciRuns.map(({ itemId: _, failedJobs, ...run }) => ({
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],

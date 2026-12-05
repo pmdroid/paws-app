@@ -849,6 +849,7 @@ export interface IssueDetailResponse {
   generatedAt: string;
   project: StatusProject;
   issue: StatusItem;
+  costItemId?: string;
   earlierSessions: StatusItem[];
   blocks: string[];
   risk: StatusItemRisk | null;
@@ -998,6 +999,7 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
       return {
         ...head,
         issue: readItem(body.issue, 0),
+        ...(body.costItemId === undefined ? {} : { costItemId: string(body, "costItemId", path) }),
         earlierSessions: array(body, "earlierSessions", path).map((entry, index) =>
           readItem(entry, index + 1),
         ),
