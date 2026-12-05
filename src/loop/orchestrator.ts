@@ -358,6 +358,7 @@ import {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
+  StaleQuestionOwner,
   ReviewerModelConflict,
   RunnerSetupRequired,
   RunnerRepositoryRefused,
@@ -4676,6 +4677,7 @@ export class Orchestrator {
       }
       await this.dispatch();
     } catch (error) {
+      if (error instanceof StaleQuestionOwner) return;
       if (recoveryBudgetIn(error)) throw error;
       if (
         !this.askedRuns.has(run.id) &&
@@ -5241,6 +5243,7 @@ export class Orchestrator {
         ci,
       );
     } catch (error) {
+      if (error instanceof StaleQuestionOwner) return;
       if (recoveryBudgetIn(error)) {
         deferred = true;
         throw error;
@@ -9211,9 +9214,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           github: repository ? this.githubForRepository(repository) : null,
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         });
-        await this.store.transaction((q) =>
-          this.recordAgentQuestionSteps(q, item, runId, sessionId, request, toolchain),
-        );
+        try {
+          await this.store.transaction((q) =>
+            this.recordAgentQuestionSteps(q, item, runId, sessionId, request, toolchain),
+          );
+        } catch (error) {
+          if (error instanceof StaleQuestionOwner && error.currentVersion !== undefined)
+            item = { ...item, version: error.currentVersion };
+          throw error;
+        }
         this.askedRuns.add(runId);
         await this.flush();
         return {

@@ -26,6 +26,8 @@ import {
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   getWorkItem,
+  getRun,
+  insertRun,
   finishCloseoutProgress,
   insertQueuedItem,
   listAgentBindings,
@@ -36,6 +38,7 @@ import {
   type Db,
   type Q,
 } from "../src/db";
+import { askSteps } from "../src/loop";
 import { createRunnerControl, createRunnerSessionMoves } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
@@ -1360,6 +1363,42 @@ test("a tool event on a run without a handler is answered as not available", asy
   expect(await plain.running).toMatchObject({ stopReason: "end_turn" });
 });
 
+test.each(["version", "run"])("a stale question %s keeps item running", async (comparison) => {
+  const { db, runners, results } = context;
+  const record = await context.item();
+  await setRunner(db, runners.b, { status: "paused" });
+  const { id: itemId, runId, sessionKey: sessionId } = record;
+  const { version } = (await getWorkItem(db, itemId))!;
+  const owner = { itemId, runId, sessionId, version };
+  let before!: Awaited<ReturnType<typeof getWorkItem>>;
+  const turn = context.turn(record, [], async (request) => {
+    const change =
+      comparison === "version"
+        ? { version: version + 1 }
+        : { currentRunId: (await insertRun(db, { itemId, now: context.now })).id };
+    await setWorkItem(db, itemId, change);
+    before = await getWorkItem(db, itemId);
+    await db.transaction((q) => askSteps(q, owner, "agent", request.question));
+    return { answer: "Question posted" };
+  });
+  const command = (await context.next(runners.a, 1000)) as RunCommand;
+  await context.events(command, runners.a, [{ type: "question", text: "Which?", options: [] }]);
+  if (comparison !== "version") {
+    expect(await context.next(runners.a)).toMatchObject({ type: "cancel", runId: record.runId });
+    await turn.running;
+    expect((await getRun(db, runId))?.status).toBe("lost");
+  } else {
+    const answer = await until(() => results.answered(runId, command.generation, 1));
+    expect(answer).toBe("Question not delivered. Ask again.");
+  }
+  expect(await getWorkItem(db, itemId)).toEqual({ ...before!, state: "running" });
+  expect(await openedQuestion(db, record.runId)).toBeUndefined();
+  if (comparison === "version") {
+    await context.submit(command, runners.a, { candidateSha: context.base });
+    expect(await turn.running).toMatchObject({ stopReason: "end_turn" });
+  }
+});
+
 test("replayed questions attach to the open answer without asking or cancelling again", async () => {
   const { db, runners } = context;
   const record = await context.item();
@@ -1552,6 +1591,7 @@ test("a replay fails as stale when the open question belongs to an earlier sessi
   ]);
   expect(await context.next(runners.a)).toMatchObject({ type: "cancel" });
   expect(await turn.running).toMatchObject({ message: "Question owner is stale" });
+  expect((await getWorkItem(db, record.id))?.state).toBe("running");
   expect(asks).toBe(0);
   expect(await questionAnswers(db, record.runId)).toEqual([]);
 });

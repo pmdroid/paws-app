@@ -28,6 +28,8 @@ import {
   questionRowByIdSteps,
   anyActiveRunnerSteps,
   endLostRunnerWorkSteps,
+  getRunSteps,
+  markRunSteps,
   applyWorkItemEventSteps,
   finishRunnerWorkSteps,
   deleteRunnerWorkGrantsSteps,
@@ -178,6 +180,8 @@ import {
   RUNNER_MOVE,
   RUNNER_OVERLOADED_REASON,
   RunnerCapacityWait,
+  StaleQuestionOwner,
+  assertQuestionOwner,
   RunnerSetupRequired,
   RunnerRepositoryRefused,
   RunnerSlotsBusyError,
@@ -993,6 +997,7 @@ export function createRemoteAgentRunner(options: {
         let questionText: string | undefined;
         let questionAnswer: string | undefined;
         let questionError: unknown;
+        let questionSession: string | null = null;
         let timedOut = false;
         let publishedEffects = false;
         let asked = false;
@@ -2638,30 +2643,29 @@ export function createRemoteAgentRunner(options: {
                 const stored = await store.run((q) =>
                   askedQuestionRowSteps(q, selected.runId, "agent"),
                 );
-                if (stored && stored.body !== event.text)
-                  throw new Error("Remote runner sent overlapping questions");
                 if (!input.askTeam) throw new Error("Remote question channel is unavailable");
                 publishedEffects = true;
+                const alreadyAsked = asked;
                 asked = true;
                 await emit({ type: "ask_team", question: event.text, phase: "asked" });
                 const currentCommand = assigned;
+                questionSession = stored?.sessionId ?? scoped.item.sessionKey;
                 questionText = event.text;
                 questionAnswer = undefined;
                 question = (async () => {
                   await check();
-                  const answer = stored
-                    ? await (async () => {
+                  const response = stored
+                    ? (async () => {
+                        const { itemId: questionItemId, sessionId } = stored;
+                        const owner = { itemId: questionItemId, sessionId, runId: selected.runId };
                         for (;;) {
                           signal.throwIfAborted();
-                          if (
-                            !(await ownsAskedQuestion(
-                              store,
-                              stored.itemId,
-                              selected.runId,
-                              stored.sessionId,
-                            ))
-                          )
-                            throw new Error("Question owner is stale");
+                          assertQuestionOwner(
+                            owner,
+                            await store.run((q) => getWorkItemSteps(q, questionItemId)),
+                          );
+                          if (stored.body !== event.text)
+                            throw new Error("Remote runner sent overlapping questions");
                           const current = await store.run((q) =>
                             questionRowByIdSteps(q, stored.id),
                           );
@@ -2676,10 +2680,20 @@ export function createRemoteAgentRunner(options: {
                           await delay(interval, undefined, { signal });
                         }
                       })()
-                    : await input.askTeam!.ask(
+                    : input.askTeam!.ask(
                         { question: event.text, options: event.options, context: event.context },
                         { itemId: input.itemId, runId: selected.runId, role: input.role, signal },
                       );
+                  const answer = await response.catch((error: unknown) => {
+                    if (
+                      !(error instanceof StaleQuestionOwner) ||
+                      (error.reason !== "version" && error.reason !== "pending")
+                    )
+                      throw error;
+                    journalStaleQuestion(error, selected.runId);
+                    asked = alreadyAsked;
+                    return { answer: "Question not delivered. Ask again." };
+                  });
                   signal.throwIfAborted();
                   questionAnswer = answer.answer;
                   // Replays have distinct journal sequences. Answer every outstanding copy,
@@ -2705,7 +2719,8 @@ export function createRemoteAgentRunner(options: {
                   });
                 })()
                   .catch((error) => {
-                    journalCaught(error, "runner-backend.forItem.ask", itemId);
+                    if (!(error instanceof StaleQuestionOwner))
+                      journalCaught(error, "runner-backend.forItem.ask", itemId);
                     questionError = error;
                   })
                   .finally(() => {
@@ -3119,7 +3134,31 @@ export function createRemoteAgentRunner(options: {
           command = undefined;
           await emit({ type: "prompt_complete", stopReason: complete.stopReason });
           return { ...scrub(complete), transcriptPath: transcript };
-        } catch (error) {
+        } catch (caught) {
+          let error = questionError instanceof StaleQuestionOwner ? questionError : caught;
+          if (question && questionSession !== null && !(error instanceof StaleQuestionOwner)) {
+            const owner = { itemId, runId: selected.runId, sessionId: questionSession };
+            const current = await store.run((q) => getWorkItemSteps(q, itemId));
+            try {
+              assertQuestionOwner(owner, current);
+            } catch (stale) {
+              error = stale;
+            }
+          }
+          if (error instanceof StaleQuestionOwner) {
+            questionError = error;
+            journalStaleQuestion(error, selected.runId);
+            if (command && error.reason === "run" && !claimLost) {
+              const { runId: supersededRun, generation } = command;
+              await owned(function* (q) {
+                const at = now();
+                yield* endLostRunnerWorkSteps(q, supersededRun, generation, at);
+                if ((yield* getRunSteps(q, supersededRun))?.status === "active")
+                  yield* markRunSteps(q, supersededRun, "lost", at);
+              });
+            }
+            throw error;
+          }
           if (claimLost) throw ownershipLost;
           retrying = error instanceof RetryableRunnerError;
           if (!(error instanceof Error) || error.message !== "cancelled" || !signal.aborted) {
@@ -3155,7 +3194,7 @@ export function createRemoteAgentRunner(options: {
                   : ((command.type === "run" && command.checkpoint !== false) ||
                       command.type === "task") &&
                     state === "running"));
-            if (!detached)
+            if (!detached && !(questionError instanceof StaleQuestionOwner))
               try {
                 if (command)
                   await endAgentWait(
@@ -3175,7 +3214,7 @@ export function createRemoteAgentRunner(options: {
                 command.checkpoint !== false &&
                 !detached &&
                 !claimLost &&
-                (questionError !== undefined ||
+                ((questionError !== undefined && !(questionError instanceof StaleQuestionOwner)) ||
                   timedOut ||
                   (signal.aborted &&
                     (!(signal.reason instanceof PawsShutdown) ||
@@ -3318,22 +3357,9 @@ const HANDOVER_FAILURE_STEP = {
 /** A run's handover within one failover call: the runner it left, and whether Linear heard why it waits. */
 type HandoverMove = { from?: string; repository?: string; waiting?: boolean; exclude?: string[] };
 
-/**
- * The owner checks of `ask()` for a question this run already opened. The item version is left
- * out because opening the question bumped it.
- */
-async function ownsAskedQuestion(
-  store: Db,
-  itemId: string,
-  runId: string,
-  sessionId: string,
-): Promise<boolean> {
-  const item = await store.run((q) => getWorkItemSteps(q, itemId));
-  return (
-    item !== null &&
-    !item.cancelRequested &&
-    item.sessionKey === sessionId &&
-    item.currentRunId === runId
+function journalStaleQuestion(error: StaleQuestionOwner, runId: string) {
+  journal(
+    `Question owner is stale item=${error.owner.itemId} run=${runId} comparison=${error.reason} owner=${JSON.stringify(error.owner)}`,
   );
 }
 
