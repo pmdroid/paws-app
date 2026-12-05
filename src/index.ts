@@ -1997,6 +1997,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         updates: skillUpdates,
       },
       agentSettings: {
+        readRunValues: async (identifier, workspaceId) =>
+          (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
         applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,
         runnerReadiness: (agent) => activeRunnerReadiness(store, agent),
         fleet: () => activeAgentFleet(store),

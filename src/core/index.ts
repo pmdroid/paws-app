@@ -224,12 +224,14 @@ export {
 export {
   BRIEF_PLACEHOLDERS,
   BRIEF_RUN_SAMPLES,
+  briefValues,
   briefSectionSizes,
   briefTemplateProblem,
   defaultBriefTemplate,
   previewBriefValues,
   renderBriefTemplate,
   renderWorkContext,
+  type WorkContextInput,
 } from "./brief-template";
 export { renderWorkBrief } from "./render-brief";
 
