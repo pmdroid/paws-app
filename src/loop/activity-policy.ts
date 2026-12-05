@@ -31,10 +31,12 @@ export const AFTER_PULL_REQUEST_THOUGHT =
   /^(pull-request-opened:|risk-approval:|pull-feedback:|linear-feedback-seen:|merge-conflict:|turn:ack:|fresh-budget:)/;
 
 const QUIET_THOUGHT = /^(turn:ack:|understood:|fresh-budget:)|:wait:|:keep:/;
+export const CLOSEOUT_KEEPALIVE_PREFIX = "closeout-keepalive:";
 
 export function activityDetail(kind: string, idempotencyKey: string): LinearSessionDetail {
   if (kind === "elicitation" || kind === "error" || kind === "response") return "quiet";
   if (kind !== "thought") return "standard";
+  if (idempotencyKey.startsWith(CLOSEOUT_KEEPALIVE_PREFIX)) return "standard";
   if (QUIET_THOUGHT.test(idempotencyKey)) return "quiet";
   return idempotencyKey.startsWith("update:") ? "detailed" : "standard";
 }
@@ -65,9 +67,9 @@ export function* canReportProgressSteps(
   sessionId: string,
   generation: number,
   rowId?: number,
+  closeoutKeepalive = false,
 ): Steps<boolean> {
-  return (
-    !(yield* sessionHasFinalResponseSteps(q, sessionId, generation, rowId)) &&
-    !(yield* sessionPullRequestOpenSteps(q, sessionId, generation, rowId))
-  );
+  const open = yield* sessionPullRequestOpenSteps(q, sessionId, generation, rowId);
+  if (open) return closeoutKeepalive;
+  return !(yield* sessionHasFinalResponseSteps(q, sessionId, generation, rowId));
 }

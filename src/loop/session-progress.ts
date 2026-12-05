@@ -2,7 +2,10 @@ import { hasPublishedPullRequestSteps } from "./activity-policy";
 import type { TaskMode } from "../core";
 import { randomUUID } from "node:crypto";
 import {
+  activeCloseoutChecksSteps,
   enqueueOutboxOnceSteps,
+  getWorkItemSteps,
+  listAgentCloseoutSteps,
   listOutboxSteps,
   publishSessionMetadataSteps,
   sessionFenceGenerationSteps,
@@ -26,6 +29,60 @@ type Phase =
 const METADATA_INTERVAL_MS = 120_000;
 
 const HOST_STEPS = ["Verify changes", "Open pull request", "Merge verified changes"];
+
+export const CLOSEOUT_KEEPALIVE_MS = 10 * 60_000;
+
+type RunningCloseout = {
+  id: string;
+  attempt: number;
+  startedAt: number;
+  passed: number;
+  total: number;
+};
+
+export function* runningCloseoutSteps(q: Q, itemId: string): Steps<RunningCloseout | null> {
+  const item = yield* getWorkItemSteps(q, itemId);
+  if (item?.state === "verifying") {
+    const checks = yield* activeCloseoutChecksSteps(q, itemId);
+    const running = checks.find((check) => check.state === "running");
+    if (running?.startedAt != null)
+      return {
+        ...running,
+        startedAt: running.startedAt,
+        passed: checks.filter((check) => check.state === "passed").length,
+        total: checks.length,
+      };
+  }
+  if (item?.state !== "running" || !item.currentRunId) return null;
+  const events = yield* listAgentCloseoutSteps(q, [item.currentRunId]);
+  const head = events.at(-1)?.progress.head;
+  const checks = new Map<string, string>();
+  const active = new Map<string, { id: string; attempt: number; startedAt: number }>();
+  for (const { at, progress } of events) {
+    if (progress.head !== head) continue;
+    if (progress.type === "report") {
+      for (const check of progress.checks) checks.set(check.id, check.status);
+    } else if (progress.type === "started") {
+      checks.set(progress.id, "running");
+      active.set(progress.id, { id: progress.id, attempt: progress.attempt, startedAt: at });
+    } else {
+      checks.set(progress.id, progress.state);
+      if (active.get(progress.id)?.attempt === progress.attempt) active.delete(progress.id);
+    }
+  }
+  const running = active.values().next().value;
+  return running
+    ? {
+        ...running,
+        passed: [...checks.values()].filter((state) => state === "passed").length,
+        total: checks.size,
+      }
+    : null;
+}
+
+export function closeoutKeepaliveLine(check: RunningCloseout, now: number): string {
+  return `${check.id} still running, ${Math.floor((now - check.startedAt) / 60_000)} min (attempt ${check.attempt}). ${check.passed} of ${check.total} checks passed.`;
+}
 
 const PHASE_LINES: Record<Phase, string> = {
   working: "Creating files for",
@@ -199,12 +256,31 @@ export function* linearSessionProgressSteps(
         status: desired === "pending" && step.status === "inProgress" ? "inProgress" : desired,
       };
     });
-    const plan = [...waits, ...agentSteps, ...milestones];
+    const running = itemId && phase !== "completed" ? yield* runningCloseoutSteps(q, itemId) : null;
+    const reverify = milestones.findLastIndex(
+      (step) =>
+        step.status === "inProgress" &&
+        /^(Verify fixes|Re-verify after rebase)$/.test(step.content),
+    );
+    const verification = reverify >= 0 ? reverify : 0;
+    const plan = [
+      ...waits,
+      ...agentSteps,
+      ...milestones.map((step, index): SessionPlanStep =>
+        running && index === verification
+          ? {
+              content: `Closeout: ${running.id} running since ${new Date(running.startedAt).toISOString().slice(11, 16)} UTC`,
+              status: "inProgress",
+            }
+          : step,
+      ),
+    ];
     if (plan.length === 0) return;
     yield* publish(q, "linear.session.plan", { sessionId, plan }, final || phase === "completed");
   }
 
   return {
+    refreshCloseout: publishPlan,
     *plan(q: Q, plan: readonly SessionPlanStep[]): Steps<void> {
       started = true;
       steps = plan;

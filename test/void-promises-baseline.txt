@@ -15,7 +15,7 @@ src/issue-vm/lifecycle.ts 3
 src/linear/intake-queue.ts 1
 src/linear/webhook.ts 1
 src/live-preview/runtime.ts 3
-src/loop/orchestrator.ts 12
+src/loop/orchestrator.ts 11
 src/merge/advance-harness.ts 1
 src/runner-daemon/daemon.ts 1
 src/runner-identity/listener.ts 1

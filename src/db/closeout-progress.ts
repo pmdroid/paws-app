@@ -610,6 +610,32 @@ export function* getCloseoutProgressSteps(q: Q, itemId: string, head?: string) {
   return progressRecord(run, steps);
 }
 
+export function* activeCloseoutChecksSteps(q: Q, itemId: string) {
+  const { closeoutProgress, closeoutStep: step } = q.t;
+  const latest = latestOf(q, itemId);
+  const run = yield* q.one(
+    q.orm
+      .select({ id: closeoutProgress.id })
+      .from(closeoutProgress)
+      .where(and(latest.where, isNull(closeoutProgress.finishedAt)))
+      .orderBy(...latest.order)
+      .limit(1),
+  );
+  if (!run) return [];
+  return yield* q.all(
+    q.orm
+      .select({
+        id: step.stepId,
+        attempt: step.attempt,
+        state: step.state,
+        startedAt: step.startedAt,
+      })
+      .from(step)
+      .where(eq(step.progressId, run.id))
+      .orderBy(step.ordinal, step.stepId),
+  );
+}
+
 export async function listCloseoutProgress(store: Db): Promise<CloseoutProgressRecord[]> {
   return store.run((q) => listCloseoutProgressSteps(q));
 }
