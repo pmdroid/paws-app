@@ -120,6 +120,7 @@ export {
   run,
   setAsideUnreadableReviews,
   trustedPolicyFiles,
+  checkoutPolicyFiles,
   trustedMirrorMain,
   readMainPolicy,
   useGitReader,

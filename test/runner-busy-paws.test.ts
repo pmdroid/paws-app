@@ -15,7 +15,7 @@ import {
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import type { RunnerCommand } from "../src/runner-protocol";
+import { RUNNER_LEASE_GRACE_MS, RUNNER_LEASE_MS, type RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork, createRunnerWorkHttp, type RunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
@@ -30,7 +30,7 @@ const repository = {
 };
 
 /** One run leased to a runner whose only slot is full, at a clock the test moves. */
-async function fixture() {
+async function fixture(checks = false) {
   const root = mkdtempSync(join(tmpdir(), "paws-busy-"));
   const clock = { at: Date.now() };
   const now = () => clock.at;
@@ -108,13 +108,28 @@ async function fixture() {
     profile: { agent: "codex", model: "scripted" },
     prompt: "Fixture",
   };
-  await work.assign(command);
-  await work.acknowledge(runnerId, command.id);
+  if (checks) {
+    await work.assign(command);
+    await work.finish(run.id, command.generation);
+  }
+  const { prompt, profile, ...identity } = command;
+  const assigned = checks
+    ? {
+        ...identity,
+        type: "checks" as const,
+        id: workspaceId(),
+        generation: 2,
+        closeoutRulesFirst: true as const,
+        rulecheckMode: "shadow" as const,
+      }
+    : { ...identity, prompt, profile };
+  await work.assign(assigned);
+  await work.acknowledge(runnerId, assigned.id);
   const grant = await work.issueGrant({
     runnerId,
     runId: run.id,
-    commandId: command.id,
-    generation: 1,
+    commandId: assigned.id,
+    generation: assigned.generation,
   });
   // A helper holds the runner's only slot, so the runner has no capacity left.
   await seed(db, (q) =>
@@ -145,7 +160,7 @@ async function fixture() {
     clock,
     runnerId,
     run,
-    command,
+    command: assigned,
     work,
     grant,
     grants,
@@ -158,6 +173,29 @@ async function fixture() {
 }
 
 const running = (runId: string) => [{ runId, generation: 1 }];
+
+test("checks renew after the old turn is fenced and are fenced when they disappear", async () => {
+  const f = await fixture(true);
+  try {
+    const { runId, generation } = f.command;
+    const named = [{ runId, generation }];
+    const beat = (live: typeof named) =>
+      f.work.heartbeat(f.runnerId, 1, {}, undefined, undefined, undefined, undefined, live);
+    await expect(f.work.currentAsync(runId, generation - 1)).rejects.toThrow("fenced");
+    for (let period = 0; period < 3; period++) {
+      f.clock.at += RUNNER_LEASE_MS;
+      expect((await beat(named)).leases).toEqual([
+        { runId, generation, expiresAt: f.clock.at + RUNNER_LEASE_MS },
+      ]);
+      expect((await f.work.currentAsync(runId, generation)).command.type).toBe("checks");
+    }
+    f.clock.at += RUNNER_LEASE_MS + RUNNER_LEASE_GRACE_MS;
+    expect((await beat([])).fenced).toEqual(named);
+    await expect(f.work.currentAsync(runId, generation)).rejects.toThrow("fenced");
+  } finally {
+    await f.close();
+  }
+}, 30_000);
 
 test("a heartbeat 70 s late for a run the runner reports, on a full runner, renews the lease and keeps the grant", async () => {
   const f = await fixture();

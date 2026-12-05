@@ -21,7 +21,7 @@ import { workspaceAdmission } from "./fake-workspace";
 export const REPOSITORY = "pmdroid/paws-app";
 export const NOW = 1_800_000_000_000;
 
-export async function workspaceWithRunners(db: Db) {
+export async function workspaceWithRunners(db: Db, repoName = REPOSITORY) {
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "owner",
@@ -39,7 +39,7 @@ export async function workspaceWithRunners(db: Db) {
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspaceRepository)
-      .values({ workspaceId: workspace.id, repository: REPOSITORY, teamId: "team" }),
+      .values({ workspaceId: workspace.id, repository: repoName, teamId: "team" }),
   );
   const pair = async (name: string, slots: number, repositories: string[] | null) => {
     const id = workspaceId();
@@ -63,13 +63,13 @@ export async function workspaceWithRunners(db: Db) {
     return id;
   };
   const queue = async (id: string) => {
-    const [owner, repo] = REPOSITORY.split("/") as [string, string];
+    const [owner, repo] = repoName.split("/") as [string, string];
     const sessionKey = `session-${id}`;
     await insertQueuedItem(db, { id, now: NOW, sessionKey });
     await bindWorkItemRepository(db, id, {
       owner,
       repo,
-      remoteUrl: `https://github.com/${REPOSITORY}.git`,
+      remoteUrl: `https://github.com/${repoName}.git`,
     });
     await recordLinearInstallation(db, {
       organizationId: "org",

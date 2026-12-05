@@ -86,6 +86,25 @@ export function closeoutPrompt(): string {
   ].join(" ");
 }
 
+export function closeoutChecksPrompt(
+  head: string,
+  fromCi: readonly string[] = [],
+  carried: readonly string[] = [],
+): string {
+  return [
+    `Run Paws Closeout on commit ${head}. Main moved or the commit is new, so its checks have not run yet.`,
+    "Do not edit, create, or delete files, and do not commit. Do not try to fix anything.",
+    "Call get_closeout, run only the pending ids listed, in order, with run_closeout, then call get_closeout again. Closeout reruns every check after this run.",
+    fromCi.length ? `Skip these checks already passed in CI: ${fromCi.join(", ")}.` : "",
+    carried.length
+      ? `Skip these checks already passed before this fix: ${carried.join(", ")}.`
+      : "",
+    "Keep going when a check fails. Leave the reviews. Finish with one line per check giving its id and status.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export { GITHUB_READ_PROMPT } from "../acp";
 
 export function closeoutFocusPrompt(

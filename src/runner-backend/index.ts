@@ -2218,7 +2218,7 @@ export function createRemoteAgentRunner(options: {
                     }))
                   );
                 });
-                if (!recovered?.retryable) throw error;
+                if (!recovered?.retryable || isChecks) throw error;
                 throw await lostRun("the runner no longer reports the command");
               }
               const interrupted = await owned(function* (q) {
@@ -2234,6 +2234,7 @@ export function createRemoteAgentRunner(options: {
                 );
               });
               if (!interrupted?.retryable) throw error;
+              if (isChecks) throw error;
               if (await heartbeatLost())
                 throw new RetryableRunnerError(
                   selected.id,
@@ -3237,6 +3238,7 @@ export function createRemoteAgentRunner(options: {
               throw error;
             }
           };
+          if (input.checksCommand) return await moving(input, [], undefined, () => {});
           const callId = failoverCallId(input);
           const ledger: FailoverLedger | undefined = runId
             ? {

@@ -56,7 +56,8 @@ items:
   return bare;
 }
 
-async function runScenario(noReport: boolean) {
+async function runScenario(noReport: boolean, lostCommand = false) {
+  const checks: boolean[] = [];
   const root = await mkdtemp(path.join(tmpdir(), "paws-closeout-metrics-"));
   const bare = await originRepo(root);
   const pawsRoot = path.join(root, "paws");
@@ -81,6 +82,8 @@ async function runScenario(noReport: boolean) {
     repository,
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
       if (options.checkpoint !== false) return runAgent(options);
+      checks.push(Boolean(options.checksCommand));
+      if (options.checksCommand && lostCommand) throw new Error("Runner work is fenced.");
       if (noReport)
         return {
           role: "implementer",
@@ -143,6 +146,7 @@ async function runScenario(noReport: boolean) {
       client: githubClient(bare, github),
     }),
     launch,
+    closeoutChecksCommand: lostCommand,
     remoteCloseoutRetry: { attempts: 1, delayMs: 1 },
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
   });
@@ -156,7 +160,10 @@ async function runScenario(noReport: boolean) {
       payload: "{}",
     } as AcceptedLinearEvent);
     await jobs.tick();
-    expect((await listWorkItems(db)).length).toBe(1);
+    const items = await listWorkItems(db);
+    expect(items.length).toBe(1);
+    expect(checks).toEqual(lostCommand ? [true, false] : [false]);
+    expect(Boolean(items[0]?.acceptedHead)).toBe(!noReport);
     return defaultRecorder.drain(Number.POSITIVE_INFINITY);
   } finally {
     await orchestrator.shutdown();
@@ -176,4 +183,7 @@ test("Closeout records agent turns per verification and checks runs without resu
   expect(emptyTurns?.count).toBe(1);
   const withoutResults = emptyRows.find((row) => row.name === "closeout.checks_without_results");
   expect(withoutResults?.count).toBe(1);
+
+  const fallback = await runScenario(false, true);
+  expect(fallback.find((row) => row.name === "closeout.checks_without_results")?.count).toBe(1);
 }, 60_000);

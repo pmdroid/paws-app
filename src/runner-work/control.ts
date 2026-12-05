@@ -87,6 +87,7 @@ import type { KeyObject } from "node:crypto";
 import {
   executionAuthorityUntil,
   RUNNER_LEASE_GRACE_MS,
+  isLeasedRunnerCommand,
   RUNNER_LEASE_MS,
   RUNNER_LIVE_GRACE_MS,
   RUNNER_OFFLINE_BUDGET_MS,
@@ -563,13 +564,7 @@ export function createRunnerWork(options: {
   }
   function parseEnqueued(input: RunnerCommand) {
     const command = RunnerCommandSchema.parse(input);
-    if (
-      command.type === "run" ||
-      command.type === "checks" ||
-      command.type === "review" ||
-      command.type === "task"
-    )
-      throw new Error("Use work assignment for run commands.");
+    if (isLeasedRunnerCommand(command)) throw new Error("Use work assignment for run commands.");
     if (command.type === "helper") throw new Error("Use session assignment for helper commands.");
     if (command.type === "rebase")
       throw new Error("Use enqueueRepositoryCommand for repository commands.");

@@ -64,6 +64,7 @@ import {
   PAWS_ALIVE_LEASE_SKEW_MS,
   RUNNER_AUTHORITY_STOP_MS,
   RUNNER_LEASE_GRACE_MS,
+  isLeasedRunnerCommand,
   RUNNER_HANDOVER_LIMIT_MS,
   GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
@@ -807,7 +808,13 @@ export async function openRunnerRuntime(options: {
   ) {
     const first = !entry.abort.signal.aborted;
     entry.abort.abort();
-    if (first)
+    if (first && entry.execution.command.type === "checks")
+      journalCaught(
+        new Error(reason),
+        "runner-runtime.interrupt.checks",
+        entry.execution.command.itemId,
+      );
+    else if (first)
       report(
         new Error(
           `Runner interrupted execution ${entry.execution.id} for run ${entry.execution.command.runId}: ${reason}`,
@@ -1098,9 +1105,11 @@ export async function openRunnerRuntime(options: {
         journal.phase(execution.id, "interrupted");
         resultRetries.delete(execution.id);
         report(
-          new Error(
-            `Paws refused the stored result for execution ${execution.id}: ${error.message}`,
-          ),
+          command.type === "checks"
+            ? error
+            : new Error(
+                `Paws refused the stored result for execution ${execution.id}: ${error.message}`,
+              ),
         );
       } else if ((granting || publishing || posting) && permanentRefusal(error)) {
         const reason = `HTTP ${error.status}${error.reason ? `: ${error.reason}` : ""}`;
@@ -1141,6 +1150,7 @@ export async function openRunnerRuntime(options: {
     request: AuthorizedRequest,
   ) {
     const { command } = execution;
+    if (command.type === "checks") return;
     try {
       if (!journal.transcriptSealed(execution.id)) {
         let raw: Buffer = Buffer.alloc(0);
@@ -1765,6 +1775,7 @@ export async function openRunnerRuntime(options: {
     let { offset, consumed } = journal.transcriptCursor(entry.execution.id);
     if (offset > consumed || (final && consumed !== raw.length))
       throw new Error("Runner transcript is incomplete");
+    if (entry.execution.command.type === "checks") return;
     const end = final
       ? raw.length
       : Math.floor(consumed / RUNNER_TRANSCRIPT_CHUNK_BYTES) * RUNNER_TRANSCRIPT_CHUNK_BYTES;
@@ -1904,6 +1915,7 @@ export async function openRunnerRuntime(options: {
       journal.sent(entry.execution.id, delivery.sequence);
       entry.lastEventAt = monotonic();
     }
+    if (entry.execution.command.type === "checks") return;
     const answers = await withGrant(entry, (token) =>
       options.daemon.answers(
         entry.execution.command.runId,
@@ -2302,13 +2314,7 @@ export async function openRunnerRuntime(options: {
     }
     if (admit && !unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
       for (const command of commands) {
-        if (
-          command.type !== "run" &&
-          command.type !== "review" &&
-          command.type !== "task" &&
-          command.type !== "checks"
-        )
-          continue;
+        if (!isLeasedRunnerCommand(command)) continue;
         if (active.has(key(command))) continue;
         if (command.expiresAt <= now()) {
           await options.daemon.acknowledgeCommand(command.id);
@@ -2486,7 +2492,11 @@ export async function openRunnerRuntime(options: {
       const refused = journal.publication(entry.execution.id) !== undefined && fencedRefusal(error);
       await interrupt(
         entry,
-        error instanceof Error ? error.message : "runner error",
+        error instanceof RunnerRequestError && entry.execution.command.type === "checks"
+          ? `${error.message} ${error.reason ?? ""}`.trim()
+          : error instanceof Error
+            ? error.message
+            : "runner error",
         !refused,
         undefined,
         false,

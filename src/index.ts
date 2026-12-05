@@ -2315,6 +2315,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
+        closeoutChecksCommand: runtime.closeoutChecksCommand,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
         repositoryProfile: function* (q, itemId, role, profile, repository, limits) {
           if (!placement) return "no usable agent account";

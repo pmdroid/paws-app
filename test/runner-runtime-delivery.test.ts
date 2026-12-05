@@ -1,17 +1,33 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { readRunnerJob } from "../src/runner-execution";
 import { openRunnerRuntime } from "../src/runner-runtime";
-import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
+import { RunnerRequestError } from "../src/runner-daemon";
+import {
+  isLeasedRunnerCommand,
+  RUNNER_LEASE_MS,
+  RunnerCommandSchema,
+  type RunnerCommand,
+  type RunnerResult,
+} from "../src/runner-protocol";
 import { waitFor } from "./wait-for";
 
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
   "a queued checks command takes an available slot while another execution waits for an answer",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-runtime-delivery-"));
-    const now = Date.now();
+    let now = Date.now();
+    const startedAt = now;
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
@@ -91,6 +107,15 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     let pending: RunnerCommand[] = [task("run-a"), checks];
     let limit = 1;
     const closeoutReport = '{"required":[],"pending":[],"blocked":null}';
+    const checksReported: number[] = [];
+    const progress = {
+      type: "report",
+      head: checks.repository.baseSha,
+      maxAttempts: null,
+      checks: [],
+      blocked: null,
+    };
+    const reportedProgress: unknown[] = [];
     const executions = new Map<string, string>();
     const held = Promise.withResolvers<{ answers: [] }>();
     const answered: string[] = [];
@@ -103,6 +128,9 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       spool,
       results,
       concurrency: () => limit,
+      now: () => now,
+      monotonic: () => now - startedAt,
+      deliveryWaitMs: 20,
       networkGit: async (input) => {
         git("clone", "--mirror", source, input.dest!);
       },
@@ -121,9 +149,14 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           mkdirSync(directory);
           chmodSync(directory, 0o750);
           for (const [name, body] of [
-            ["events.jsonl", ""],
             [
-              "result.json",
+              "events.jsonl",
+              command.type === "checks"
+                ? JSON.stringify({ type: "closeout", progress }) + "\n"
+                : "",
+            ],
+            [
+              command.type === "checks" ? "held-result.json" : "result.json",
               JSON.stringify({
                 executionId: id,
                 commandId: command.id,
@@ -154,13 +187,20 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       },
       daemon: {
         status: () => paired,
-        async heartbeat() {
+        async heartbeat(_skills, _runtimes, _agents, live) {
+          const named = live?.some(
+            ({ runId, generation, renew }) =>
+              runId === checks.runId && generation === checks.generation && renew !== false,
+          );
+          if (named) checksReported.push(now);
           return {
-            leases: ["run-a", "run-b"].map((runId) => ({
-              runId,
-              generation: 1,
-              expiresAt: now + 60_000,
-            })),
+            leases: ["run-a", ...(named || pending.includes(checks) ? ["run-b"] : [])].map(
+              (runId) => ({
+                runId,
+                generation: 1,
+                expiresAt: now + RUNNER_LEASE_MS,
+              }),
+            ),
             fenced: [],
           };
         },
@@ -175,12 +215,14 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         async issueRunGrant() {
           return { token: "token", expiresAt: now + 60_000 };
         },
-        async sendEvent() {
+        async sendEvent(event) {
+          if (event.runId === checks.runId) reportedProgress.push(event.event);
           return { duplicate: false };
         },
         async answers(runId) {
           answered.push(runId);
-          return runId === "run-a" ? held.promise : { answers: [] };
+          if (runId === checks.runId) throw new RunnerRequestError(409);
+          return held.promise;
         },
         async postResult(runId, _generation, result) {
           posted.push({ runId, result });
@@ -202,10 +244,12 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         async uploadArtifact() {
           return { ok: true };
         },
-        async uploadTranscript(_runId, chunk) {
+        async uploadTranscript(runId, chunk) {
+          if (runId === checks.runId) throw new RunnerRequestError(409);
           return { offset: chunk.offset, duplicate: false };
         },
-        async finishTranscript() {
+        async finishTranscript(runId) {
+          if (runId === checks.runId) throw new RunnerRequestError(409);
           return { uri: "transcript" };
         },
       },
@@ -220,7 +264,18 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       expect(acknowledged).toEqual(["command-run-a"]);
       expect(executions.has("run-b")).toBe(false);
       limit = 2;
-      await tickUntil(() => posted.length > 0 && answered.includes("run-a"));
+      await tickUntil(() => executions.has("run-b"));
+      for (let beat = 0; beat < 6; beat++) {
+        now += RUNNER_LEASE_MS / 2;
+        await runtime.tick();
+        expect(runtime.holds()).toContain(checks.runId);
+        expect(checksReported.at(-1)).toBe(now);
+      }
+      const directory = join(results.root, executions.get("run-b")!);
+      renameSync(join(directory, "held-result.json"), join(directory, "result.json"));
+      await tickUntil(() => posted.length > 0);
+      expect(posted[0]?.result.closeoutReport).toBe(closeoutReport);
+      expect(reportedProgress).toEqual([{ type: "closeout", progress }]);
       expect(posted.map((entry) => entry.runId)).toEqual(["run-b"]);
       expect(answered.filter((runId) => runId === "run-a")).toEqual(["run-a"]);
       await tickUntil(() => !existsSync(join(spool.root, executions.get("run-b")!)));
@@ -257,3 +312,11 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     }
   },
 );
+
+test("every leased command enters the runtime that reports active work in heartbeats", () => {
+  for (const { shape } of RunnerCommandSchema.options) {
+    expect(isLeasedRunnerCommand({ type: shape.type.value })).toBe(
+      "runId" in shape && "generation" in shape && "itemId" in shape,
+    );
+  }
+});
