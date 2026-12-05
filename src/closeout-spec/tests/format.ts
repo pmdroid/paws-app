@@ -58,14 +58,17 @@ export function storedTestSelection(
     base,
     head,
     ...(selection.mode === "selected"
-      ? { selectedBy: selection.direct ? ("direct" as const) : ("graph" as const) }
+      ? {
+          targets: selection.targets,
+          selectedBy: selection.direct ? ("direct" as const) : ("graph" as const),
+        }
       : {}),
   };
 }
 
 export function fittedTests(
   failedTests: StoredFailedTests,
-  testSelection: StoredTestSelection,
+  { targets: _targets, ...testSelection }: StoredTestSelection,
   room: number,
 ): { failedTests: StoredFailedTests; testSelection: StoredTestSelection } {
   const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) + 1;

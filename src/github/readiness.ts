@@ -158,6 +158,7 @@ export type Readiness = {
   /** Every check on the head, set when CI failed. */
   checks?: CiCheck[];
   onlyCancelled?: true;
+  failedActions?: string[];
   /** Set when CI is green and only unresolved review threads hold the merge. */
   unresolvedThreads?: number;
   /** Every check on the head with its conclusion, set when CI is green. */
@@ -831,6 +832,11 @@ async function withLogTails(
       logSource: log?.source ?? null,
     });
   }
+  const failedActions = checks.flatMap((check) =>
+    FAILED.has(check.result ?? "") && (check.actionsJob !== null || check.workflow !== null)
+      ? [check.name]
+      : [],
+  );
   const tails = new Map(read.map((check) => [check.name, check.logTail]));
   return {
     ...ci,
@@ -839,6 +845,7 @@ async function withLogTails(
       logTail: tails.get(check.name) ?? null,
     })),
     checks: read,
+    ...(failedActions.length > 0 ? { failedActions } : {}),
   };
 }
 

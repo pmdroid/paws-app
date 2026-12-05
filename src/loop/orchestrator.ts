@@ -296,6 +296,7 @@ import {
   candidatePolicyDigests,
   readMainPolicy,
   ciMappings,
+  ciPattern,
   trustedMergeResultPolicyError,
   mainTestChecks,
   POLICY_SCHEMA_SUMMARY,
@@ -751,13 +752,7 @@ import {
   waitingSuggestions,
   withDecisions,
 } from "./suggested-findings";
-import {
-  ciForRecheck,
-  ciPattern,
-  conflictsAt,
-  testFromCandidateCi,
-  type CiRecheck,
-} from "./ci-recheck";
+import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";

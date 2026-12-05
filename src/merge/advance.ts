@@ -1,3 +1,4 @@
+import type { PolicyDigests } from "../closeout-spec";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEventSteps,
@@ -18,6 +19,7 @@ import {
   MERGE_DENIED_REASON,
   mergeCallInFlightSteps,
   recordCarriedAcceptSteps,
+  recordCiRerunSteps,
   recordConfirmedRemoteMergeSteps,
   recordRebaseReturnSteps,
   syncSteps,
@@ -34,6 +36,7 @@ import {
   leaveGitHubMergeQueue,
   readPullFacts,
   rebaseOntoMain,
+  rerunFailedCi,
   squashPull,
   SquashServerError,
   githubRateLimitResetAt,
@@ -45,6 +48,7 @@ import {
   type SerialMergeInput,
 } from "../github";
 import { journal, journalCaught } from "../journal";
+import { proveFailedCi } from "./ci-proof";
 import { ciFixHandoff, ciFixQuestion, ciFixRoundLine } from "./ci-fix";
 import {
   MERGE_DENIAL_LIMIT,
@@ -119,7 +123,7 @@ export type MainPolicyUnreadable = {
 
 export type MergeResultPolicyError = { error: string; reference: string };
 
-export type PolicyRead = { digest: string; recheck: string } | MainPolicyUnreadable | null;
+export type PolicyRead = PolicyDigests | MainPolicyUnreadable | null;
 
 export type MergeCapabilities = OrderCapabilities & {
   sleep?(ms: number): Promise<void>;
@@ -188,29 +192,65 @@ async function reviewBeforePublish(
 }
 
 const CANCELLED_CI_RERUN = "cancelled or timed-out CI job";
-const FAILED_CI_RERUN = "failed CI job on a head Closeout accepted";
 
 async function rerunFailedCiOnce(
   store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
   turn: LaneTurn,
-  pullNumber: number,
+  publication: MergePublication,
+  policy: PolicyRead,
 ): Promise<MergeStep | null> {
   if (turn.kind !== "blocked" || turn.block !== "ci_failed") return null;
   const { readiness, head, base } = turn.pull;
-  if (!caps.rerunCi || (await store.run((q) => hasCiRerunSteps(q, item.id, head)))) return null;
-  const cancelled = readiness.onlyCancelled === true;
-  await caps
-    .rerunCi(item, pullNumber, cancelled ? CANCELLED_CI_RERUN : FAILED_CI_RERUN)
-    .catch((error: unknown) => {
+  const { github, pull, repository, signal } = publication;
+  if (await store.run((q) => hasCiRerunSteps(q, item.id, head))) return null;
+
+  let message: string;
+  if (readiness.onlyCancelled) {
+    if (!caps.rerunCi) return null;
+    await caps.rerunCi(item, pull.number, CANCELLED_CI_RERUN).catch((error: unknown) => {
       journalCaught(error, "advance.rerunFailedCiOnce", item.id);
     });
+    message = `Re-ran cancelled CI jobs on ${head.slice(0, 7)}.`;
+  } else {
+    const proof = await proveFailedCi(
+      store,
+      item.id,
+      turn.pull,
+      repository,
+      policy && !("ok" in policy) ? policy : null,
+    );
+    if (!proof || (await caps.stopped())) return null;
+    const checks = new Intl.ListFormat("en").format(proof.checks);
+    const runIds: number[] = [];
+    for (const run of proof.runIds) {
+      const result = await rerunFailedCi({
+        ...github,
+        ...repository,
+        candidate: { head, run },
+        signal,
+        alreadyRerun: () => store.run((q) => hasCiRerunSteps(q, item.id, head)),
+      }).catch((error: unknown) => {
+        journalCaught(error, "advance.rerunFailedCiOnce", item.id);
+        return null;
+      });
+      if (result?.rerun) runIds.push(run);
+    }
+    if (runIds.length > 0)
+      await store.run((q) =>
+        recordCiRerunSteps(q, {
+          itemId: item.id,
+          head,
+          runIds,
+          reason: `${checks} passed locally`,
+          at: caps.now(),
+        }),
+      );
+    message = `Re-ran failed CI jobs on ${head.slice(0, 7)} once: ${checks} passed locally.`;
+  }
   if (await caps.stopped()) return { kind: "obsolete" };
   if (!(await store.run((q) => hasCiRerunSteps(q, item.id, head)))) return null;
-  const message = cancelled
-    ? `Re-ran cancelled CI jobs on ${head.slice(0, 7)}.`
-    : `Re-ran failed CI jobs on ${head.slice(0, 7)} once before sending it back to the agent.`;
   await store.run((q) => caps.voice.status(q, item, message, `${item.id}:ci-rerun:${head}`));
   await caps.voice.flush();
   return { kind: "wait", reason: "ci", message, base, head };
@@ -428,7 +468,7 @@ export async function advanceMerge(
     const late = await reviewHold(store, item.id, caps.now(), caps.feedbackWait());
     if (late) return late;
   }
-  const rerun = await rerunFailedCiOnce(store, item, caps, turn, pull.number);
+  const rerun = await rerunFailedCiOnce(store, item, caps, turn, published, mainPolicy ?? null);
   if (rerun) return rerun;
   const ciFixLimit = await caps.ciFixAttempts(item);
   const result = turn.kind === "merged" || turn.kind === "stopped" ? turn.result : null;

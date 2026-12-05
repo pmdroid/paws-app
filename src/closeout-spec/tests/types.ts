@@ -64,4 +64,5 @@ export type StoredTestSelection = {
   base: string;
   head?: string;
   selectedBy?: "graph" | "direct";
+  targets?: string[];
 };

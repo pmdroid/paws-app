@@ -1,4 +1,5 @@
 import {
+  ciPattern,
   coversAnyPath,
   type CarriedPass,
   type RerunCommand,
@@ -12,7 +13,6 @@ import {
   openFixRecordsSteps,
   type Db,
 } from "../db";
-import { ciPattern } from "./ci-recheck";
 
 export type CiSince = SinceRun & { policyDigest: string };
 

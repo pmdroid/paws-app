@@ -1,3 +1,4 @@
+import { ciPattern } from "../closeout-spec";
 import { expect, test } from "bun:test";
 import { isTransient } from "../core";
 import {
@@ -16,7 +17,6 @@ import {
   CI_RECHECK_BACKSTOP_MS,
   CI_RECHECK_WAIT_MS,
   ciForRecheck,
-  ciPattern,
   conflictsAt,
   fromGreenCi,
   testFromCandidateCi,

@@ -31,6 +31,7 @@ export type CloseoutTestSelection = {
   base: string;
   head?: string;
   selectedBy?: "graph" | "direct";
+  targets?: string[];
 };
 
 export type CloseoutStepWrite = {

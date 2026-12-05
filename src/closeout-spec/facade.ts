@@ -491,9 +491,13 @@ export async function reviewRequirements(
 export async function ciMappings(repo: string): Promise<Array<{ id: string; ci: string }>> {
   const loaded = await loadOrigin(repo);
   if (!loaded.ok) return [];
-  return loaded.policy.items.flatMap((item) =>
+  return commandCiMappings(loaded.policy);
+}
+
+function commandCiMappings(policy: ResolvedPolicy) {
+  return policy.items.flatMap((item) =>
     item.kind === "command" && !("supported" in item) && item.ci !== undefined
-      ? [{ id: item.id, ci: item.ci }]
+      ? [{ id: item.id, ci: item.ci, selectsTests: item.select !== undefined }]
       : [],
   );
 }
@@ -797,11 +801,17 @@ export async function candidatePolicyDigests(
     digest: loaded.policy.digest,
     recheck: recheckDigest(loaded.policy),
     paths: loaded.policy.files.map((file) => file.path),
+    ci: commandCiMappings(loaded.policy),
   };
 }
 
 /** A policy's digest and the digest of its checks marked `recheck: true`. */
-export type PolicyDigests = { digest: string; recheck: string; paths?: readonly string[] };
+export type PolicyDigests = {
+  digest: string;
+  recheck: string;
+  paths?: readonly string[];
+  ci?: readonly { id: string; ci: string; selectsTests?: boolean }[];
+};
 
 export type PolicyUnreadable = {
   ok: false;

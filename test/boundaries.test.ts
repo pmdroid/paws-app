@@ -159,7 +159,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   closeout: ["journal", "core", "closeout-spec", "metrics"],
   "closeout-spec": ["journal", "core", "worktree-checkout"],
   github: ["journal", "core", "process", "webhook-body", "host-operation", "metrics"],
-  merge: ["journal", "core", "db", "github", "questions"],
+  merge: ["journal", "core", "db", "github", "questions", "closeout-spec"],
   questions: ["core", "db", "workspace"],
   decisions: ["db", "scheduler"],
   dashboard: ["assets", "db", "core", "dashboard-links"],

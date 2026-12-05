@@ -912,6 +912,11 @@ function boundedReport(listing: Record<string, unknown>): string {
     largest.result.truncated = true;
     text = JSON.stringify(report);
   }
+  if (Buffer.byteLength(text) > 60_000) {
+    for (const { result } of (report.required ?? []) as { result?: SessionCommandResult }[])
+      delete result?.testSelection?.targets;
+    text = JSON.stringify(report);
+  }
   return text;
 }
 
