@@ -191,7 +191,7 @@ import {
   createUpdateLimiter,
   REPLIES_PER_TURN,
   validateCandidateAttribution,
-  linearInputRefusal,
+  LINEAR_INPUT_DIRECTORY,
   commitPatchIds,
   git,
   removeWorktree,
@@ -869,7 +869,7 @@ import {
   type MainPolicyError,
 } from "./policy-outage";
 import { policyBlockedRepositories, retryPolicyBlocks } from "./policy-block";
-import { classifyPathsRisk, gitHubRiskInputs } from "./candidate-risk";
+import { changedPaths, classifyPathsRisk, gitHubRiskInputs } from "./candidate-risk";
 import {
   askRiskApproval,
   postRiskActivitySteps,
@@ -5129,9 +5129,8 @@ export class Orchestrator {
       const head = range?.head ?? (await git(["-C", at.repo, "rev-parse", at.ref])).trim();
       const base =
         range?.base ?? (await git(["-C", at.repo, "merge-base", at.ref, "origin/main"])).trim();
-      // Mirrors-off local heads publish right after the turn, before Closeout.
-      if (range === null && (await this.refusedLinearInputs(finished, at.repo, base, head))) return;
       if (!this.options.remoteExecution && this.mirrorsOff()) {
+        if (await this.refusedLinearInputs(finished, at.repo, base, head)) return;
         await this.assertPublicationReady(item, "publish", controller.signal, {
           sha: head,
           baseSha: base,
@@ -5477,10 +5476,6 @@ export class Orchestrator {
     assertOwned: () => Promise<void>,
   ): Promise<void> {
     if (await this.askEmptyAtBase(item, base, head)) return;
-    if (await this.refusedLinearInputs(item, worktree, base, head)) {
-      await this.flush();
-      return;
-    }
     if (options.startRound) await this.startCloseoutRound(item, head);
     if (
       (await closeLinkAsksOnHead(
@@ -5720,42 +5715,6 @@ export class Orchestrator {
       ),
       await this.signalForItem(item.id),
     );
-    return true;
-  }
-
-  /** Sends a candidate that commits Paws' attachment folder back to the agent. */
-  private async refusedLinearInputs(
-    item: WorkItemRecord,
-    worktree: string,
-    base: string,
-    head: string,
-  ): Promise<boolean> {
-    let changed: string[];
-    if (this.storedCandidates()) {
-      const repository = await this.repositoryForItem(item);
-      if (!repository) return false;
-      try {
-        changed = (await this.riskPaths(worktree, repository, base, head, true)).changed;
-      } catch (error) {
-        journalCaught(
-          error,
-          "orchestrator.refusedLinearInputs.riskPaths",
-          item.id,
-          "stored candidate paths may be unreadable",
-          this.options.journal,
-        );
-        return false;
-      }
-    } else
-      changed = (
-        await git(["-C", worktree, "diff", "--no-renames", "--name-only", "-z", base, head])
-      )
-        .split("\0")
-        .filter(Boolean);
-    const body = linearInputRefusal(changed);
-    if (body === null) return false;
-    const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-    if (current) await restart(this.store, current, { reason: "follow_up", body, now: this.now() });
     return true;
   }
 
@@ -8274,6 +8233,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         reason: "artifact_upload",
         message: "A requested artifact has not been uploaded successfully.",
       };
+    const storedCandidate = this.storedCandidates();
+    const candidateHead = storedCandidate
+      ? ref
+      : (await git(["-C", worktree, "rev-parse", ref])).trim();
+    const range = run.publicationCandidate;
+    const base =
+      range?.sha === candidateHead
+        ? range.baseSha
+        : storedCandidate
+          ? (await this.storedCandidateRange(item, candidateHead)).base
+          : (
+              await git(
+                ["merge-base", candidateHead, await this.upstreamMainRef(worktree, item.id)],
+                { cwd: worktree },
+              )
+            ).trim();
+    if (await this.refusedLinearInputs(item, worktree, base, candidateHead))
+      return { kind: "returned" };
+    run.publicationCandidate = { sha: candidateHead, baseSha: base };
     const risk = await this.classifyRisk(
       item,
       worktree,
@@ -8309,20 +8287,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       link: pawsIssueUrl(publicUrl, item),
     };
     const openLine = openFindingsLine(open);
-    const candidateHead = await (
-      this.storedCandidates() ? Promise.resolve(ref) : git(["-C", worktree, "rev-parse", ref])
-    )
-      .then((head) => head.trim())
-      .catch((caughtError: unknown) => {
-        journalCaught(
-          caughtError,
-          "orchestrator.publishForMerge.candidateHead",
-          item.id,
-          undefined,
-          this.options.journal,
-        );
-        return null;
-      });
     const facts = await this.store.run(function* (q) {
       if (yield* stoppedSteps(q)) return null;
       return {
@@ -8333,8 +8297,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
     });
     if (facts === null) return { kind: "obsolete" };
-    const newPublication =
-      candidateHead === null || facts.pull === null || facts.head !== candidateHead;
+    const newPublication = facts.pull === null || facts.head !== candidateHead;
     if (newPublication) await (await this.sessionProgress(item))?.phase("publishing");
     const draft = facts.draft;
     const screenshots = await pullRequestScreenshots({
@@ -8385,7 +8348,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       evidence,
       worktree,
       expected: lease.expected,
-      ...(ref === "HEAD" ? {} : this.storedCandidates() ? { candidate: ref } : { ref }),
+      ...(storedCandidate ? { candidate: candidateHead } : { ref: candidateHead }),
       issue: item.linearIdentifier,
       branchKey: taskBranchKey(item),
       owner: repository.owner,
@@ -9889,6 +9852,32 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       signal.throwIfAborted();
     }
     await this.assertReconciled(item);
+  }
+
+  private async refusedLinearInputs(
+    item: WorkItemRecord,
+    repo: string,
+    base: string,
+    head: string,
+  ) {
+    const changed = this.storedCandidates()
+      ? await trustedChangedPaths(repo, base, head)
+      : {
+          ok: true as const,
+          paths: await changedPaths(
+            (args) => git(["--no-replace-objects", ...args], { cwd: repo }),
+            base,
+            head,
+          ),
+        };
+    if (!changed.ok) throw new Error(changed.message);
+    if (!changed.paths.some((path) => path.startsWith(`${LINEAR_INPUT_DIRECTORY}/`))) return false;
+    await restart(this.store, item, {
+      reason: "follow_up",
+      body: `${LINEAR_INPUT_DIRECTORY}/ is Paws' attachment folder and can't be committed`,
+      now: this.now(),
+    });
+    return true;
   }
 
   private async assertPublicationReady(

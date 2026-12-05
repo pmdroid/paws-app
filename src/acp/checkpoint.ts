@@ -83,28 +83,39 @@ export async function commitCheckpoint(
       );
     const status = (await git(["-C", tree, "status", "--porcelain"], { env })).trim();
     if (!status || signal?.aborted) return unchanged;
-    await git(
-      [
-        "-C",
-        tree,
-        "add",
-        "-A",
-        "--",
-        ".",
-        ...excludePaths.map((path) => `:(exclude,literal)${path}`),
-      ],
-      { env },
-    );
-    // Paws' attachment folder stays as HEAD has it, even when tracked or force-added.
-    await git(["-C", tree, "reset", "-q", head, "--", `:(literal)${LINEAR_INPUT_DIRECTORY}`], {
-      env,
-    });
+    const inputs = `:(literal)${LINEAR_INPUT_DIRECTORY}`;
+    const paths = (await git(["-C", tree, "ls-files", "-z", "-mo", "--exclude-standard"], { env }))
+      .split("\0")
+      .filter(
+        (path) =>
+          path &&
+          ![LINEAR_INPUT_DIRECTORY, ...excludePaths].some(
+            (excluded) => path === excluded || path.startsWith(`${excluded}/`),
+          ),
+      );
+    if (paths.length) {
+      const pathspec = join(temporary, "paths");
+      writeFileSync(pathspec, `${paths.join("\0")}\0`, { mode: 0o600 });
+      await git(
+        [
+          "-C",
+          tree,
+          "--literal-pathspecs",
+          "add",
+          "-A",
+          `--pathspec-from-file=${pathspec}`,
+          "--pathspec-file-nul",
+        ],
+        { env },
+      );
+    }
+    await git(["-C", tree, "reset", "-q", head, "--", inputs], { env });
     if (signal?.aborted) return unchanged;
     const snapshot = (await git(["-C", tree, "write-tree"], { env })).trim();
     if (signal?.aborted) return unchanged;
     if (snapshot === (await git(["-C", tree, "rev-parse", `${head}^{tree}`], { env })).trim()) {
       // Nothing else to save: the attachment folder still leaves the real index unstaged.
-      await git(["-C", tree, "reset", "-q", head, "--", `:(literal)${LINEAR_INPUT_DIRECTORY}`], {
+      await git(["-C", tree, "reset", "-q", "HEAD", "--", inputs], {
         env: baseEnv,
       });
       return unchanged;

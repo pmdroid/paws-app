@@ -7,16 +7,6 @@ import { git } from "./git";
 /** Paws' folder for Linear attachments in a task worktree. It is never committed. */
 export const LINEAR_INPUT_DIRECTORY = ".paws-linear-inputs";
 
-export const LINEAR_INPUT_REFUSAL = `${LINEAR_INPUT_DIRECTORY}/ is Paws' attachment folder and can't be committed`;
-
-/** The refusal when a candidate's changed paths include the attachment folder, else null. */
-export function linearInputRefusal(changed: readonly string[]): string | null {
-  return changed.some((path) => path.startsWith(`${LINEAR_INPUT_DIRECTORY}/`))
-    ? `${LINEAR_INPUT_REFUSAL}. Remove everything under ${LINEAR_INPUT_DIRECTORY}/ from your commits (keep the files on disk if you need them), then run the checks again.`
-    : null;
-}
-
-/** Adds `/<name>/` to the worktree's `info/exclude`. A folder without Git metadata is left alone. */
 export async function excludeInputs(workspace: string, name: string): Promise<void> {
   let info;
   try {
