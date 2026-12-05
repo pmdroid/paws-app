@@ -9,6 +9,7 @@ import {
   writeRepositoryDescriptionSteps,
 } from "../db";
 import { createFakeSnapshotReader, type FakeSnapshotRepository } from "../github";
+import { createFakeRepositoryConfigReader } from "../repository-config";
 import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../workspace";
 import { createRunnerHelpers } from "../runner-helpers";
@@ -87,6 +88,8 @@ async function fixture(names: string[], options: { runner?: boolean } = {}) {
   const summaries = createRepositorySummaries({
     store: db,
     reader,
+    readConfig: createFakeRepositoryConfigReader({ "acme/file": "version: 1\ndescription: Main." })
+      .read,
     helpers: async () => helpers,
     placement: createRunnerPlacement({ store: db }),
     profile: () => ({ agent: "codex", model: null }),
@@ -169,8 +172,9 @@ test("a repository with a README gets a paws description, and an unchanged hash 
   expect(f.prompts).toHaveLength(1);
 });
 
-test("a changed README rewrites a paws row and leaves an admin row untouched", async () => {
-  const f = await fixture(["acme/paws", "acme/admin"]);
+test("a changed README rewrites a paws row and respects admin and YAML descriptions", async () => {
+  const f = await fixture(["acme/paws", "acme/admin", "acme/file"]);
+  f.reader.repositories["acme/file"] = repository({ "README.md": "new" }, "From GitHub.");
   f.reader.repositories["acme/paws"] = repository({ "README.md": "new" });
   f.reader.repositories["acme/admin"] = repository({ "README.md": "new" });
   await f.write("acme/paws", "Old.", "paws", "old");

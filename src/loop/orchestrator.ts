@@ -1041,6 +1041,7 @@ export type OrchestratorOptions = {
    */
   ownerHasRunner?: (q: Q, itemId: string, agent: string, now: number) => Steps<boolean | null>;
   readRepositoryConfig?: RepositoryConfigReader;
+  readDescriptionConfig?: RepositoryConfigReader;
   repositoryProfile?: (
     q: Q,
     itemId: string,
@@ -12841,7 +12842,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const context = await this.store.run((q) => this.workContextSteps(q, item, overview, memory));
     if (!work) return context;
     const linear = !!(await linearToolScope(this.store, this.tracker, item));
-    const repositories = await repositoryNote(this.store, item);
+    const repositories = await repositoryNote(this.store, item, this.options.readDescriptionConfig);
     return [context, linear ? LINEAR_TOOLS_NOTE : null, repositories].filter(Boolean).join("\n\n");
   }
 
@@ -14127,7 +14128,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (input.role !== "implementer") return runtimes;
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
-    const repositories = working ? await repositoryTools(this.store, item) : undefined;
+    const repositories = working
+      ? await repositoryTools(this.store, item, this.options.readDescriptionConfig)
+      : undefined;
     const hostTools = joinHostTools(
       working
         ? await linearToolsFor({

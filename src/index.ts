@@ -854,6 +854,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const repositorySummaries = createRepositorySummaries({
     store,
     reader: snapshotReader,
+    readConfig: readRepositoryAgentConfig,
     helpers: async () => (await runnerReady)?.helpers,
     placement: createRunnerPlacement({ store, ...signInChecks }),
     profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
@@ -2237,6 +2238,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       const slackThreads = createSlackThreads({
         store,
+        readRepositoryConfig: readRepositoryAgentConfig,
         home: paths.home,
         env: envSource,
         origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
@@ -2325,6 +2327,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         remoteExecution,
         closeoutChecksCommand: runtime.closeoutChecksCommand,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
+        readDescriptionConfig: readRepositoryAgentConfig,
         repositoryProfile: function* (q, itemId, role, profile, repository, limits) {
           if (!placement) return "no usable agent account";
           try {

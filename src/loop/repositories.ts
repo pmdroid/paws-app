@@ -12,6 +12,7 @@ import {
 import type { GitHubSnapshotReader } from "../github";
 import { memberRepositoriesSteps } from "../improvements";
 import { journal, journalCaught } from "../journal";
+import { repositoryDescriptionLine, type RepositoryConfigReader } from "../repository-config";
 import { delegatorSteps, type HostTools } from "./linear-tools";
 
 export const REPOSITORY_PAGE = 100;
@@ -34,8 +35,13 @@ function* otherRepositoriesSteps(
   return { workspaceId: member.workspaceId, names };
 }
 
-async function repositoryPage(store: Db, item: WorkItemRecord, after?: string) {
-  return store.run(function* (q) {
+async function repositoryPage(
+  store: Db,
+  item: WorkItemRecord,
+  readConfig?: RepositoryConfigReader,
+  after?: string,
+) {
+  const page = await store.run(function* (q) {
     const found = yield* otherRepositoriesSteps(q, item);
     if (!found) return null;
     const start = after ? found.names.findIndex((name) => lower(name) > lower(after)) : 0;
@@ -46,13 +52,16 @@ async function repositoryPage(store: Db, item: WorkItemRecord, after?: string) {
         row.text,
       ]),
     );
-    const lines = names.map((name) => {
-      const text = described.get(lower(name));
-      return text ? `${name}: ${text}` : name;
-    });
     const more = start >= 0 && start + REPOSITORY_PAGE < found.names.length;
-    return { lines, next: more ? names.at(-1)! : null };
+    return { names, described, next: more ? names.at(-1)! : null };
   });
+  if (!page) return null;
+  const lines = await Promise.all(
+    page.names.map((name) =>
+      repositoryDescriptionLine(name, page.described.get(lower(name)), readConfig),
+    ),
+  );
+  return { lines, next: page.next };
 }
 
 const nextLine = (next: string | null) =>
@@ -60,8 +69,12 @@ const nextLine = (next: string | null) =>
     ? [`More: list_repositories with after: "${next}" returns the next ${REPOSITORY_PAGE}.`]
     : [];
 
-export async function repositoryNote(store: Db, item: WorkItemRecord): Promise<string | null> {
-  const page = await repositoryPage(store, item);
+export async function repositoryNote(
+  store: Db,
+  item: WorkItemRecord,
+  readConfig?: RepositoryConfigReader,
+): Promise<string | null> {
+  const page = await repositoryPage(store, item, readConfig);
   if (!page?.lines.length) return null;
   return [
     "Other repositories you may read, from the person who delegated this issue:",
@@ -74,6 +87,7 @@ export async function repositoryNote(store: Db, item: WorkItemRecord): Promise<s
 export async function repositoryTools(
   store: Db,
   item: WorkItemRecord,
+  readConfig?: RepositoryConfigReader,
 ): Promise<HostTools | undefined> {
   const first = await repositoryPage(store, item);
   if (!first?.lines.length) return undefined;
@@ -98,7 +112,7 @@ export async function repositoryTools(
     async call(name, args) {
       if (name !== "list_repositories") return { text: `Unknown tool ${name}.`, isError: true };
       const after = typeof args["after"] === "string" ? args["after"] : undefined;
-      const page = await repositoryPage(store, item, after).catch(() => null);
+      const page = await repositoryPage(store, item, readConfig, after).catch(() => null);
       if (!page) return { text: "Paws could not list repositories.", isError: true };
       return {
         text: [...page.lines, ...nextLine(page.next)].join("\n") || "No more repositories.",

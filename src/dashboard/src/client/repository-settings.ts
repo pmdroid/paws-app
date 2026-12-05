@@ -18,7 +18,7 @@ type Access = {
 type Description = {
   repository: string;
   text: string | null;
-  source: "paws" | "admin" | "github" | null;
+  source: keyof typeof SOURCES | "paws.yaml" | null;
 };
 const SOURCES = { paws: "Written by Paws", admin: "Written by an admin", github: "From GitHub" };
 type RuleMode = "shadow" | "enforce";
@@ -127,7 +127,11 @@ export function mountRepositorySettings(engine: string | null): void {
   };
   const describe = (entry: Description, i: number) => {
     const editable = settingsAreEditable();
-    const label = entry.source ? `<p class="sub">${SOURCES[entry.source]}</p>` : "";
+    const source =
+      entry.source === "paws.yaml"
+        ? "From .agents/paws.yaml"
+        : entry.source && SOURCES[entry.source];
+    const label = source ? `<p class="sub">${source}</p>` : "";
     const current = entry.text ? `<p>${esc(entry.text)}</p>` : "";
     const name = `<h3>${esc(entry.repository)}</h3>`;
     const vmIndex = vmSettings?.repositories.findIndex(
@@ -147,7 +151,7 @@ export function mountRepositorySettings(engine: string | null): void {
           );
     const rules = rulesMarkup(entry.repository, i);
     const disabled = describing ? "disabled" : "";
-    if (!editable || !descriptions)
+    if (!editable || !descriptions || entry.source === "paws.yaml")
       return `<li class="repository-description">${name}${current}${label}${vm}${rules}</li>`;
     if (!editing.has(entry.repository))
       return `<li class="repository-description">${name}<button class="btn" type="button" data-description-edit="${i}" ${disabled}>${entry.text ? "Edit" : "Add description"}</button>${current}${label}${vm}${rules}</li>`;

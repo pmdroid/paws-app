@@ -124,6 +124,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   config: ["journal", "core", "credentials", "worktree-checkout"],
   credentials: ["journal", "db"],
   slack: [
+    "repository-config",
     "journal",
     "config",
     "credentials",
@@ -413,6 +414,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "webhook-body",
   ],
   "runner-backend": [
+    "repository-config",
     "scheduler",
     "finding-groups",
     "github",

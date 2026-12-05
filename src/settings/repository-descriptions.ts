@@ -6,6 +6,7 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
+import { resolveRepositoryDescription, type RepositoryConfigReader } from "../repository-config";
 import { isWorkspaceAdmin } from "../workspace";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
 
@@ -17,6 +18,7 @@ export type RepositoryDescriptionSettingsOptions = {
   workspaceId: string;
   trustedOrigin?: string;
   role?: string;
+  readConfig?: RepositoryConfigReader | undefined;
   audit: (action: string, subject: string) => Promise<void>;
   now?: () => number;
 };
@@ -48,7 +50,7 @@ export async function handleRepositoryDescriptionSettingsRequest(
 }
 
 async function listing(options: RepositoryDescriptionSettingsOptions) {
-  return options.store.run(function* (q) {
+  const saved = await options.store.run(function* (q) {
     const names = yield* listWorkspaceRepositoryNamesSteps(q, options.workspaceId);
     const stored = new Map(
       (yield* repositoryDescriptionsSteps(q, options.workspaceId, names)).map((row) => [
@@ -66,6 +68,11 @@ async function listing(options: RepositoryDescriptionSettingsOptions) {
       };
     });
   });
+  return Promise.all(
+    saved.map(async (row) =>
+      Object.assign(row, resolveRepositoryDescription(await options.readConfig?.(row.repository))),
+    ),
+  );
 }
 
 async function change(
@@ -100,6 +107,8 @@ async function change(
     );
     return json({ repositories: await listing(options) });
   }
+  if (resolveRepositoryDescription(await options.readConfig?.(repository)))
+    return json({ error: "Edit the description in .agents/paws.yaml on main." }, 409);
   if (typeof body.text !== "string") return json({ error: "Send the description as text." }, 400);
   const text = body.text;
   try {

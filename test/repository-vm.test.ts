@@ -37,6 +37,13 @@ test("Rulecheck mode resolves from the file, the dashboard, then the default", (
 });
 
 describe("parseRepositoryConfig", () => {
+  test("trims repository descriptions and enforces the 2,000-character limit", () => {
+    const text = "a".repeat(2000);
+    expect(parseRepositoryConfig(`version: 1\ndescription: " ${text} "`).description).toBe(text);
+    const invalid = parseRepositoryConfig(`version: 1\ndescription: "${text}a"`);
+    expect(invalid.error).toContain("/description");
+  });
+
   test.each(["runner", "ci"] as const)("accepts closeout.test %s", (mode) => {
     const config = parseRepositoryConfig(`version: 1\ncloseout: { test: ${mode} }\n`);
     expect(config.error).toBeUndefined();

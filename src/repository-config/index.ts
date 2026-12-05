@@ -13,3 +13,4 @@ export {
 } from "./read";
 export { createFakeRepositoryConfigReader, type FakeRepositoryConfigReader } from "./fake";
 export { resolveRepositorySettings, resolveRepositoryVmSettings } from "./resolve";
+export { repositoryDescriptionLine, resolveRepositoryDescription } from "./resolve";
