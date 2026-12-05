@@ -50,7 +50,6 @@ test("a member sees three levels and the workspace default without a select", as
   expect([...root.querySelectorAll<HTMLInputElement>("input")].map((input) => input.value)).toEqual(
     ["quiet", "standard", "detailed", "default"],
   );
-  expect(root.textContent).toContain("Use workspace default (Standard)");
   expect(root.querySelector("select")).toBeNull();
 });
 

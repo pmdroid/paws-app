@@ -10,6 +10,7 @@ import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createPerformance } from "./performance";
 import { createQueueSettings } from "./queue-settings";
+import { unmountReactRoots } from "./react-roots";
 import { mountRepositorySettings } from "./repository-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
 import { settingsPageShown } from "./settings-loads";
@@ -42,6 +43,7 @@ const RESPONSES: Record<string, unknown> = {
   "/api/settings/brief": { template: "", defaultTemplate: "", placeholders: [], projects: [] },
   "/api/settings/skills": { agents: [], limitBytes: 1024, skills: [] },
   "/api/settings/hooks": { events: [], agents: [], skills: [], limit: 20, hooks: [] },
+  "/api/settings/linear-session": { detail: null, workspaceDefault: "standard" },
   "/api/workspaces/github-app": { configured: true },
   "/api/settings/merging": {
     default: { order: "queue", mainMoved: "overlap" },
@@ -182,6 +184,7 @@ test("no settings page repeats its title in a visible section heading", async ()
     await settleReactWork();
     expect(document.querySelector("h1")?.textContent).toBe(page.name);
     repeats.push(...repeatedHeadings(document));
+    await unmountReactRoots();
     settingsPageShown(null);
   }
   expect(repeats).toEqual([]);

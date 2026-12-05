@@ -613,7 +613,6 @@ async function verifyLinearUpdates() {
     await expect(section.getByRole("status")).toHaveText("Linear updates saved.");
     await section.evaluate((element) => element.scrollIntoView({ block: "center" }));
     await admin.screenshot({ path: join(out, `linear-updates-admin-${width}.png`) });
-    await admin.context().close();
 
     const member = await open(width);
     await member.goto(`${f.origin}/dashboard/settings/account`);
@@ -631,7 +630,6 @@ async function verifyLinearUpdates() {
     await expect(personal.getByRole("status")).toHaveText("Linear updates saved.");
     await member.reload();
     await expect(inherit).toBeChecked();
-    await member.context().close();
   }
   expect(errors).toEqual([]);
 }
