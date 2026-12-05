@@ -8,7 +8,6 @@ import {
   lastAgentModelProbeAtSteps,
   pendingAgentModelProbesSteps,
   recentAgentModelsSteps,
-  repositoryReviewerProfilesSteps,
   runnerHealthCommandOutstandingSteps,
   runnerAgentCurrentVersionSteps,
   runnerOccupancySteps,
@@ -17,13 +16,13 @@ import {
   workspaceMemberSteps,
   workspaceMemberUsable,
   type AgentModelSource,
-  type RepositoryAgentSettings,
   type Q,
   type Steps,
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
+import type { RepositoryAgentLimits } from "../repository-config";
 import type { RunnerWork } from "../runner-work";
 import {
   openRouterModel,
@@ -104,7 +103,7 @@ export function* repositoryProfileSteps(
   role: "implementer" | "reviewer",
   profile: AgentProfile,
   repository?: { owner: string; repo: string },
-  limits?: RepositoryAgentSettings,
+  limits?: RepositoryAgentLimits,
 ): Steps<AgentProfile | string> {
   const { agent, model, effort } = profile;
   const allowedModels = limits?.allowedModels?.[agent];
@@ -309,10 +308,8 @@ export function createRunnerModels(options: {
       if (cached) return cached;
       const defaults = options.defaultProfiles?.();
       const profiles = defaults ? [defaults.implementer, defaults.reviewer] : [];
-      const overrides = yield* repositoryReviewerProfilesSteps(q, workspaceId);
       const models = [
         ...profiles,
-        ...overrides.flatMap(({ reviewer }) => (reviewer ? [reviewer] : [])),
         ...(yield* recentAgentModelsSteps(q, workspaceId, now() - recentUsageMs)),
       ];
       byWorkspace.set(workspaceId, models);

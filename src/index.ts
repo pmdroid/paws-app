@@ -782,7 +782,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     blobs: githubBlobCache(store),
   });
-  const readRepositoryAgentConfig = (name: string) => {
+  const readRepositoryConfig = (name: string) => {
     const [owner, repo] = name.split("/");
     return readMirrorRepositoryConfig(
       mirrorPath(paths.home, owner ?? "", repo ?? ""),
@@ -790,7 +790,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
   };
   const readRepositoryVm = async (name: string) => {
-    const { vm, error } = await readRepositoryAgentConfig(name);
+    const { vm, error } = await readRepositoryConfig(name);
     return { ...vm, ...(error === undefined ? {} : { error }) };
   };
   const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
@@ -854,7 +854,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const repositorySummaries = createRepositorySummaries({
     store,
     reader: snapshotReader,
-    readConfig: readRepositoryAgentConfig,
+    readConfig: readRepositoryConfig,
     helpers: async () => (await runnerReady)?.helpers,
     placement: createRunnerPlacement({ store, ...signInChecks }),
     profile: () => resolveAgentProfiles(loadSettings(paths.home)).implementer,
@@ -2014,7 +2014,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ? null
             : (await memberVmInstaBox.listSizes()).map((spec) => [spec.vcpus, spec.memMiB / 1024]),
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
-        readRepositoryAgentConfig,
+        readRepositoryConfig,
         readRepositoryVm,
         highRiskFile: async (name: string) => {
           const [owner, repo] = name.split("/");
@@ -2240,7 +2240,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       const slackThreads = createSlackThreads({
         store,
-        readRepositoryConfig: readRepositoryAgentConfig,
+        readRepositoryConfig,
         home: paths.home,
         env: envSource,
         origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
@@ -2328,7 +2328,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
-        readDescriptionConfig: readRepositoryAgentConfig,
+        readDescriptionConfig: readRepositoryConfig,
         repositoryProfile: function* (q, itemId, role, profile, repository, limits) {
           if (!placement) return "no usable agent account";
           try {

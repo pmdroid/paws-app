@@ -1,4 +1,4 @@
-import { profileSchema, type AgentProfile } from "../config";
+import { profileSchema } from "../config";
 import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
 import type { RepositoryConfigReader } from "./read";
 
@@ -18,13 +18,6 @@ export async function repositoryDescriptionLine(
   const text = (await readConfig?.(repository))?.description ?? saved;
   return text ? `${repository}: ${text.replace(/\s*[\r\n]+\s*/g, " ")}` : repository;
 }
-
-type AgentSettings = {
-  allowedAgents: string[] | null;
-  allowedModels: Record<string, string[]> | null;
-  maxEffort: Record<string, string> | null;
-  reviewer: AgentProfile | null;
-};
 
 function resolve<T>(
   file: T | undefined,
@@ -69,15 +62,10 @@ const forEachAgent = <T>(value: T | undefined): Record<string, T> | undefined =>
 
 export function resolveRepositorySettings(
   file: RepositoryConfig | undefined,
-  stored: { ruleMode?: RuleMode; agents?: AgentSettings | null },
+  stored: { ruleMode?: RuleMode } = {},
 ) {
   const config = file?.error === undefined ? file : undefined;
   const agents = config?.agents;
-  const saved = stored.agents;
-  const allowedAgents = resolve(agents?.allowed, saved?.allowedAgents, null);
-  const allowedModels = resolve(forEachAgent(agents?.models), saved?.allowedModels, null);
-  const maxEffort = resolve(forEachAgent(agents?.max_effort), saved?.maxEffort, null);
-  const reviewer = resolve(agents?.reviewer, saved?.reviewer, null);
   return {
     ruleMode: resolve<RuleMode>(
       config?.rulecheck?.mode ?? config?.rules?.mode,
@@ -86,16 +74,15 @@ export function resolveRepositorySettings(
     ),
     closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, undefined, "runner"),
     agents: {
-      allowedAgents: allowedAgents.value,
-      allowedModels: allowedModels.value,
-      maxEffort: maxEffort.value,
-      reviewer: reviewer.value,
-    },
-    agentSources: {
-      allowedAgents: allowedAgents.source,
-      allowedModels: allowedModels.source,
-      maxEffort: maxEffort.source,
-      reviewer: reviewer.source,
+      allowedAgents: agents?.allowed ?? null,
+      allowedModels: forEachAgent(agents?.models) ?? null,
+      maxEffort: forEachAgent(agents?.max_effort) ?? null,
+      reviewer: agents?.reviewer ?? null,
     },
   };
 }
+
+export type RepositoryAgentLimits = Omit<
+  ReturnType<typeof resolveRepositorySettings>["agents"],
+  "reviewer"
+>;
