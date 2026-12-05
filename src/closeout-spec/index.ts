@@ -216,4 +216,4 @@ export type { RulecheckResult } from "./run/rulecheck";
 export { parseJunit } from "./tests";
 
 export { ciPattern } from "./ci-pattern";
-export { createFakeGitReader } from "./policy";
+export { createFakeGitReader } from "./policy/git";
