@@ -213,6 +213,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const transcript = `${directory}/acp.jsonl`;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const socketPath = `${directory}/ask-team.sock`;
+  const codexNetworkAccess = options.hostAccess === true && options.readOnly !== true;
   const stopHook =
     (options.askTeam ||
       options.updatePlan ||
@@ -226,6 +227,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           runDirectory: directory,
           socketPath,
           sourceEnv,
+          codexNetworkAccess,
           ...(options.workspaceHooks ? { workspaceHooks: options.workspaceHooks } : {}),
           ...(options.agentSkills && (profile.agent === "claude" || profile.agent === "codex")
             ? { skillRoot: options.agentSkills[profile.agent] }
@@ -239,6 +241,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           runDirectory: directory,
           sourceEnv,
           codexSkills: options.agentSkills?.codex,
+          codexNetworkAccess,
         })
       : undefined;
   let sessionMeta =

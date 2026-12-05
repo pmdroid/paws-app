@@ -2671,6 +2671,48 @@ test("Codex uses Paws permissions and trusted stop hooks in its run home", async
   expect(await readFile(join(source, "auth.json"), "utf8")).toBe('{"token":"keep"}\n');
 });
 
+test.each([
+  { name: "normal turn with a stop hook", hostAccess: true, readOnly: false, stopHook: true },
+  { name: "normal turn without a stop hook", hostAccess: true, readOnly: false, stopHook: false },
+  { name: "restricted helper", hostAccess: false, readOnly: false, stopHook: true },
+  { name: "read-only review", hostAccess: true, readOnly: true, stopHook: false },
+])("Codex configures workspace-write network access for a $name", async (turn) => {
+  const layout = await layoutRepo();
+  const source = join(layout.root, "codex-source");
+  await mkdir(source);
+  const networkAccess = turn.hostAccess && !turn.readOnly;
+  await writeFile(
+    join(source, "config.toml"),
+    `[sandbox_workspace_write]\nexclude_tmpdir_env_var = true\nnetwork_access = ${!networkAccess}\n`,
+  );
+  const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
+  const result = await runAgent({
+    role: turn.readOnly ? "reviewer" : "implementer",
+    profile: { agent: "codex", model: null },
+    itemId: "ENG-1",
+    runId: "codex-network",
+    prompt: "test",
+    hostAccess: turn.hostAccess,
+    readOnly: turn.readOnly,
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    env: { ...agentEnv(), CODEX_HOME: source },
+    checkpoint: false,
+    ...(turn.stopHook ? { updatePlan: { update: async () => undefined } } : {}),
+  });
+  expect(result.stopReason).toBe("end_turn");
+  const trace = await readResult(files.resultPath);
+  expect(trace.initialAgentMode).toBe("workspace-write");
+  expect(
+    Bun.TOML.parse(await readFile(join(trace.codexHome!, "config.toml"), "utf8")),
+  ).toMatchObject({
+    approvals_reviewer: "user",
+    sandbox_workspace_write: { exclude_tmpdir_env_var: true, network_access: networkAccess },
+  });
+});
+
 async function versionedSkills(root: string) {
   const claude = join(root, "skill-set");
   const codex = join(claude, ".codex/skills");
