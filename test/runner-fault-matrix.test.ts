@@ -15,6 +15,7 @@ import {
   bindLinearSessionTask,
   consumeWorkspaceBootstrap,
   getWorkItem,
+  insertRunSteps,
   listJobs,
   listRuns,
   listWorkItems,
@@ -44,7 +45,7 @@ import { restoredCheckpointNote } from "../src/runner-backend";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
-import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, insertWorkItemSteps } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
 type Fault =
@@ -540,22 +541,22 @@ async function runRemoteFault(fault: Fault) {
     async checkpointBot() {
       if (fault === "busy" && runner.faulty) {
         runner.faultedAttempts++;
-        await db.run((q) =>
-          q.exec(
-            q.orm.insert(q.t.runnerHelper).values({
-              id: `helper-${runner.faultedAttempts}`,
+        await db.transaction(function* (q) {
+          const now = clockNow();
+          yield* insertWorkItemSteps(q, "busy", now);
+          const run = yield* insertRunSteps(q, { itemId: "busy", now });
+          yield* q.exec(
+            q.orm.insert(q.t.runnerWork).values({
+              runId: run.id,
               runnerId,
               workspaceId: workspace.id,
-              sessionId: "session",
-              sessionGeneration: 0,
+              generation: 1,
               runnerFence: 0,
-              envelope: {},
-              // Held until `recover` sees the deferred start, so a slow machine cannot free the slot
-              // before placement looks at it.
-              expiresAt: Date.now() + 60_000,
+              commandId: "busy",
+              leaseUntil: now + 60_000,
             }),
-          ),
-        );
+          );
+        });
       }
       if (fault === "linear-503" && runner.faulty) {
         runner.faultedAttempts++;
@@ -685,14 +686,11 @@ async function runRemoteFault(fault: Fault) {
       (deferred.payload as { itemId: string }).itemId,
     ))!.state;
     if (fault === "busy")
-      await db.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.runnerHelper)
-            .set({ endedAt: Date.now() })
-            .where(isNull(q.t.runnerHelper.endedAt)),
-        ),
-      );
+      await db.transaction(function* (q) {
+        yield* q.exec(q.orm.delete(q.t.runnerWork).where(eq(q.t.runnerWork.commandId, "busy")));
+        yield* q.exec(q.orm.delete(q.t.run).where(eq(q.t.run.itemId, "busy")));
+        yield* q.exec(q.orm.delete(q.t.workItem).where(eq(q.t.workItem.id, "busy")));
+      });
     runner.heldSlots = (await db.run((q) =>
       q.one(
         q.orm

@@ -213,7 +213,7 @@ async function fixture(
   };
 }
 
-test("a Slack reply answers through the helper lane with every work slot full", async () => {
+test("a Slack reply and classification use the helper lane without taking work slots", async () => {
   const f = await fixture();
   await f.helpers.dispatch({
     runnerId: "runner",
@@ -222,7 +222,7 @@ test("a Slack reply answers through the helper lane with every work slot full", 
     profile: { agent: "codex", model: null },
     prompt: "Classify this request",
   });
-  expect(await runnerOccupancy(f.db, "runner", f.now)).toEqual({ capacity: 1, occupied: 1 });
+  expect(await runnerOccupancy(f.db, "runner", f.now)).toEqual({ capacity: 1, occupied: 0 });
 
   const reply = f.ask();
   const command = await f.answer();
@@ -238,7 +238,7 @@ test("a Slack reply answers through the helper lane with every work slot full", 
   expect(command.expiresAt - command.issuedAt).toBe(RUNNER_SLACK_REPLY_MS);
   expect(command.conversation).toBeUndefined();
   expect(command.account).toBeDefined();
-  expect(await runnerOccupancy(f.db, "runner", f.now)).toEqual({ capacity: 1, occupied: 1 });
+  expect(await runnerOccupancy(f.db, "runner", f.now)).toEqual({ capacity: 1, occupied: 0 });
   expect(await sqlRows(f.db, "SELECT id FROM work_item")).toEqual([]);
   expect(await sqlRows(f.db, "SELECT id FROM run")).toEqual([]);
   expect(

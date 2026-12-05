@@ -11,6 +11,7 @@ import {
   bindLinearSessionTask,
   ensureLinearSessionSteps,
   listOutboxSteps,
+  insertRunSteps,
   JobLoop,
   OutboxDispatcher,
   putWorkspaceUser,
@@ -873,21 +874,7 @@ test("a direct message Slack refuses falls back to the ephemeral notice, and oth
 
 test("a linked member's mentions get one reply each, in the thread, with full implementation slots", async () => {
   const f = await linked();
-  await recordLinearInstallation(f.db, {
-    organizationId: "ORG1",
-    oauthClientId: "app",
-    appUserId: "app-user",
-    sessionId: "session-1",
-    teamId: "team",
-    observedAtMs: Date.now(),
-  });
-  const profile = { agent: "codex" as const, model: null };
-  const classify = { runnerId: "runner-ua", sessionId: "session-1", purpose: "classify" as const };
-  await f.helpers.dispatch({ ...classify, profile, prompt: "Classify this" });
-  expect(await runnerOccupancy(f.db, "runner-ua", Date.now())).toEqual({
-    capacity: 1,
-    occupied: 1,
-  });
+  await occupy(f, "runner-ua");
   const first = f.mention("SADMIN", "what is a monad?");
   await Promise.all([
     f.deliver(first, { eventId: "EvDUP001" }),
@@ -907,7 +894,7 @@ test("a linked member's mentions get one reply each, in the thread, with full im
     capacity: 1,
     occupied: 1,
   });
-  expect(await f.sideEffects()).toEqual(NONE);
+  expect(await f.sideEffects()).toEqual({ ...NONE, workItems: 1 });
 });
 
 test("only an explicit, signed, fresh mention from a linked member in the channel starts a turn", async () => {
@@ -1371,26 +1358,7 @@ test("a Stop click on Paws's reply stops the thread once while runners are full;
     }),
   );
   const message = { ts: (await f.replies())[0]!.externalId!, threadTs: root.ts };
-  await recordLinearInstallation(f.db, {
-    organizationId: "ORG1",
-    oauthClientId: "app",
-    appUserId: "app-user",
-    sessionId: "session-1",
-    teamId: "team",
-    observedAtMs: Date.now(),
-  });
-  const profile = { agent: "codex" as const, model: null };
-  await f.helpers.dispatch({
-    runnerId: "runner-ua",
-    sessionId: "session-1",
-    purpose: "classify",
-    profile,
-    prompt: "Classify this",
-  });
-  expect(await runnerOccupancy(f.db, "runner-ua", Date.now())).toEqual({
-    capacity: 1,
-    occupied: 1,
-  });
+  await occupy(f, "runner-ua");
   f.runner.hold = true;
   await f.deliver(f.mention("SADMIN", "second, long", { thread_ts: root.ts }));
   const running = f.settle();
@@ -1431,7 +1399,7 @@ test("a Stop click on Paws's reply stops the thread once while runners are full;
   expect(f.posts("chat.postMessage")).toHaveLength(2);
   await f.click("SADMIN", { ts: message.ts, threadTs: root.ts }, { value: "other" });
   expect((await conversations(f, root.ts))[0]!.stoppedTs).not.toBe(conversation!.stoppedTs);
-  expect(await f.sideEffects()).toEqual(NONE);
+  expect(await f.sideEffects()).toEqual({ ...NONE, workItems: 1 });
 });
 
 const OWN = "/api/workspaces/slack/link";
@@ -2900,22 +2868,30 @@ const statuses = (f: Fixture) => f.posts(STATUS).map((post) => post.body.status)
 const stateOf = (f: Fixture, state: string) =>
   sqlRun(f.db, "UPDATE work_item SET state = ? WHERE id = 'item-1'", [state]);
 async function occupy(f: Fixture, runner: string) {
-  const installation = { organizationId: "ORG1", oauthClientId: "app", appUserId: "app-user" };
-  const observedAtMs = Date.now();
-  await recordLinearInstallation(f.db, {
-    ...installation,
-    sessionId: "busy",
-    teamId: "team",
-    observedAtMs,
-  });
-  const profile = { agent: "codex" as const, model: null };
-  const purpose = "classify" as const;
-  await f.helpers.dispatch({
-    runnerId: runner,
-    sessionId: "busy",
-    purpose,
-    profile,
-    prompt: "Busy",
+  const now = Date.now();
+  await f.db.transaction(function* (q) {
+    yield* insertWorkItemSteps(q, "busy", now);
+    const run = yield* insertRunSteps(q, { itemId: "busy", now });
+    const command = { id: "busy", runnerId: runner, runId: run.id, generation: 1 };
+    yield* q.exec(
+      q.orm.insert(q.t.runnerCommand).values({
+        ...command,
+        kind: "run",
+        envelope: {},
+        expiresAt: now + 60_000,
+      }),
+    );
+    yield* q.exec(
+      q.orm.insert(q.t.runnerWork).values({
+        runnerId: runner,
+        runId: run.id,
+        generation: 1,
+        commandId: command.id,
+        workspaceId: "W1",
+        runnerFence: 0,
+        leaseUntil: now + 60_000,
+      }),
+    );
   });
   expect(await runnerOccupancy(f.db, runner, Date.now())).toEqual({ capacity: 1, occupied: 1 });
 }
