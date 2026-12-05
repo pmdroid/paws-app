@@ -1,6 +1,7 @@
 import { repositoryDescriptionsSteps, type Db } from "../db";
 import type { GitHubSnapshotReader } from "../github";
 import { memberRepositoriesSteps } from "../improvements";
+import { repositoryDescriptionLine, type RepositoryConfigReader } from "../repository-config";
 import { readsSteps, type SlackSourceRef } from "./source";
 import type { SlackSyncToolProvider } from "./tools";
 
@@ -22,6 +23,7 @@ export type SlackRunRepositories = {
 export async function slackRunRepositories(input: {
   store: Db;
   reader: GitHubSnapshotReader | null;
+  readConfig?: RepositoryConfigReader | undefined;
   workspaceId: string;
   userId: string;
   attached: string | null;
@@ -42,15 +44,14 @@ export async function slackRunRepositories(input: {
   });
   const stored = await store.run((q) => repositoryDescriptionsSteps(q, workspaceId, names));
   const descriptions = new Map(stored.map((row) => [row.repository, row.text]));
-  const line = (name: string) => {
-    const text = descriptions.get(lower(name));
-    return text ? `${name}: ${text}` : name;
-  };
-  const page = (start: number, bytes: number) => {
+  const line = (name: string) =>
+    repositoryDescriptionLine(name, descriptions.get(lower(name)), input.readConfig);
+  const page = async (start: number, bytes: number) => {
     const lines: string[] = [];
     let used = 0;
-    for (const name of names.slice(start, start + SLACK_REPOSITORY_PAGE)) {
-      const next = line(name);
+    for (const next of await Promise.all(
+      names.slice(start, start + SLACK_REPOSITORY_PAGE).map(line),
+    )) {
       used += Buffer.byteLength(next) + 1;
       if (used > bytes) break;
       lines.push(next);
@@ -59,7 +60,7 @@ export async function slackRunRepositories(input: {
     const more = end < names.length ? names[end - 1] : null;
     return { lines, more };
   };
-  const listed = page(0, Infinity);
+  const listed = await page(0, Infinity);
   const attached = first !== null && unique.has(first) ? [unique.get(first)!] : [];
   const instructions = [
     "You are Paws, answering in a Slack channel thread from a working folder.",
@@ -111,7 +112,7 @@ export async function slackRunRepositories(input: {
       if (after !== null && start === 0)
         return { text: "That repository isn't in this run's list.", isError: true };
       const tail = 200;
-      const found = page(start, SLACK_REPOSITORY_LIST_BYTES - tail);
+      const found = await page(start, SLACK_REPOSITORY_LIST_BYTES - tail);
       const more = found.more ? `\nMore after ${found.more}.` : "";
       return { text: found.lines.length ? `${found.lines.join("\n")}${more}` : "No more." };
     },

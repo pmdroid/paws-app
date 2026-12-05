@@ -1,8 +1,23 @@
 import { profileSchema, type AgentProfile } from "../config";
 import type { RepositoryConfig, RepositoryRules, RepositoryVm } from "./parse";
+import type { RepositoryConfigReader } from "./read";
 
 type RuleMode = NonNullable<RepositoryRules["mode"]>;
 type SettingSource = "paws.yaml" | "dashboard" | "default";
+
+export function resolveRepositoryDescription(config?: RepositoryConfig) {
+  const text = config?.description;
+  return text === undefined ? undefined : { text, source: "paws.yaml" as const, updatedAt: null };
+}
+
+export async function repositoryDescriptionLine(
+  repository: string,
+  saved?: string,
+  readConfig?: RepositoryConfigReader,
+) {
+  const text = (await readConfig?.(repository))?.description ?? saved;
+  return text ? `${repository}: ${text.replace(/\s*[\r\n]+\s*/g, " ")}` : repository;
+}
 
 type AgentSettings = {
   allowedAgents: string[] | null;

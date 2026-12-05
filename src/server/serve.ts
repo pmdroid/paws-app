@@ -924,6 +924,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       store,
       csrfToken,
       workspaceId,
+      readConfig: secrets.agentSettings?.readRepositoryAgentConfig,
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {

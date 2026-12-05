@@ -10,6 +10,7 @@ import {
   type Db,
 } from "../db";
 import { createFakeSnapshotReader } from "../github";
+import { createFakeRepositoryConfigReader } from "../repository-config";
 import { repositoryGrant, repositoryNote, repositoryTools } from "./repositories";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { validHostToolDefinitions } from "../../test/host-tool-definitions";
@@ -103,6 +104,10 @@ test("a code-mode item's brief lists the delegator's other repositories with des
     "acme/web: The website.",
     "ops/infra",
   ]);
+  const { read } = createFakeRepositoryConfigReader({
+    "acme/web": "version: 1\ndescription: Site.",
+  });
+  expect(await repositoryNote(db, item, read)).toContain("acme/web: Site.");
   expect(note).not.toContain("acme/app");
   expect(note).not.toContain("other/secret");
   expect(note).toContain("add_repository, at most 5 per run");

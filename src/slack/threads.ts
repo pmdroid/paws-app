@@ -53,6 +53,7 @@ import {
   type Steps,
 } from "../db";
 import { journal } from "../journal";
+import type { RepositoryConfigReader } from "../repository-config";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
   canAnswer,
@@ -826,6 +827,7 @@ export function createSlackThreads<Profile>(options: {
   fetch?: SlackFetch;
   now?: () => number;
   source?: GitHubSnapshotReader;
+  readRepositoryConfig?: RepositoryConfigReader;
   work?: () => SlackWorkTracker | null;
   answer?: QuestionAnswer;
   stop?: () => SlackTaskStop | null;
@@ -1308,6 +1310,7 @@ export function createSlackThreads<Profile>(options: {
       : await slackRunRepositories({
           store,
           reader: options.source ?? null,
+          readConfig: options.readRepositoryConfig,
           workspaceId,
           userId: gate.userId,
           attached: earlier.attached?.repository ?? null,

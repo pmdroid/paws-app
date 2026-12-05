@@ -24,6 +24,7 @@ type RepositoryCloseout = { test?: "runner" | "ci" };
 
 export type RepositoryConfig = {
   vm: RepositoryVm;
+  description?: string;
   agents?: z.infer<typeof agentsSchema>;
   rules?: RepositoryRules;
   closeout?: RepositoryCloseout;
@@ -33,6 +34,7 @@ export type RepositoryConfig = {
 
 type ConfigDocument = {
   version: 1;
+  description?: string;
   vm?: Partial<RepositoryVm>;
   agents?: unknown;
   rules?: RepositoryRules;
@@ -56,6 +58,13 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
   } catch (error) {
     return invalidRepositoryConfig(`invalid YAML: ${firstLine(error)}`);
   }
+  if (
+    value &&
+    typeof value === "object" &&
+    "description" in value &&
+    typeof value.description === "string"
+  )
+    value.description = value.description.trim();
   if (!validate(value)) return invalidRepositoryConfig(schemaMessage(validate.errors?.[0]));
   const { max, pinned, packages = [] } = value.vm ?? {};
   for (const key of ["cpus", "memory_gb"] as const) {
@@ -82,6 +91,7 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
       return invalidRepositoryConfig(`/agents/${role}/model is outside /agents/models`);
   }
   return {
+    ...(value.description === undefined ? {} : { description: value.description }),
     ...(value.rules === undefined ? {} : { rules: value.rules }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
     vm: { ...value.vm, packages },

@@ -17,6 +17,7 @@ import {
 import type { GitHubSnapshotReader, RepositorySnapshot } from "../github";
 import { memberRepositoriesSteps } from "../improvements";
 import { journalCaught } from "../journal";
+import type { RepositoryConfigReader } from "../repository-config";
 import type { RunnerCodingAgent, RunnerHelperResult } from "../runner-protocol";
 import {
   RUNNER_ONLINE_MS,
@@ -65,6 +66,7 @@ function summaryPrompt(repository: string, files: { path: string; text: string }
 export function createRepositorySummaries(options: {
   store: Db;
   reader: GitHubSnapshotReader;
+  readConfig?: RepositoryConfigReader;
   helpers: () => Promise<RunnerHelpers | null | undefined>;
   placement: Pick<RunnerPlacement, "finishedSteps">;
   profile: () => Profile;
@@ -234,6 +236,7 @@ export function createRepositorySummaries(options: {
     const key = `${workspaceId}\0${repository.toLowerCase()}`;
     const snapshot = await reader.resolve(repository, null, signal);
     if (!snapshot || (row && settled.get(key) === snapshot.commit)) return "skipped";
+    if ((await options.readConfig?.(repository))?.description !== undefined) return "skipped";
     const github = repositoryDescriptionText(snapshot.description ?? "");
     if (github && (!row || row.source === "github"))
       await write({ workspaceId, repository, text: github, source: "github", contentHash: null });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeRepositoryDescriptionSteps, type Db } from "../src/db";
+import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import {
   REPOSITORY_DESCRIPTIONS_PATH,
   handleRepositoryDescriptionSettingsRequest,
@@ -11,6 +12,7 @@ import { tempStore } from "./pglite";
 let db: Db;
 let close: () => Promise<void>;
 let audits: [string, string][];
+const config = createFakeRepositoryConfigReader();
 
 beforeEach(async () => {
   ({ db, close } = await tempStore());
@@ -35,6 +37,7 @@ function options(role?: string): RepositoryDescriptionSettingsOptions {
     store: db,
     csrfToken: "csrf",
     workspaceId: "ws",
+    readConfig: config.read,
     now: () => 50,
     ...(role ? { role } : {}),
     audit: async (action, subject) => {
@@ -92,6 +95,11 @@ test("an admin description is listed, survives a paws write and is cleared", asy
     source: "admin",
     updatedAt: 50,
   });
+  config.files.set("acme/api", "version: 1\ndescription: From main.");
+  expect((await listed())[0]).toMatchObject({ text: "From main.", source: "paws.yaml" });
+  expect((await call("PUT", { repository: "Acme/API", text: "Replace it." })).status).toBe(409);
+  config.files.clear();
+  expect((await listed())[0]).toMatchObject({ text: "The public API.", source: "admin" });
 
   expect((await call("DELETE", { repository: "acme/api" })).status).toBe(200);
   expect((await listed())[0]).toEqual({
