@@ -10,8 +10,11 @@ import {
   PROBE_TIMEOUT_SECONDS,
   probeArgv,
   trustedPolicyFiles,
+  trustedProbePassIds,
   workspacePolicyFiles,
   type CloseoutCommandPort,
+  type CloseoutSessionEvent,
+  type TurnPass,
   type CloseoutProgress,
   type ResolvedRule,
 } from "../closeout-spec";
@@ -205,6 +208,92 @@ describe("rule probes", () => {
     expect(seen.home).not.toBe(process.env.HOME);
     expect(seen.paws).toBeNull();
   });
+
+  test.each(["same head", "new head", "new script", "different hash", "dirty", "long id"] as const)(
+    "Closeout decides whether to rerun an in-turn probe for %s",
+    async (change) => {
+      const source = probe(
+        "if (await Bun.file(arg('--repo') + '/src/a.ts').text() !== 'b\\n') process.exit(1);",
+      );
+      const ruleId = change === "long id" ? "x".repeat(195) : "probe-rule";
+      const id = `probe:${ruleId}`;
+      const repo = await candidateRepo(
+        source,
+        { [PROBE]: "process.exit(1);\n" },
+        POLICY.replace("probe-rule", ruleId),
+      );
+      if (change === "dirty") await writeFile(path.join(repo.dir, "src/a.ts"), "dirty\n");
+      const events: CloseoutSessionEvent[] = [];
+      const session = createCloseoutSession(repo.dir, {
+        policy: () => trustedPolicyFiles(repo.dir),
+        probeChecks: true,
+        onProgress: (event) => events.push(event),
+      });
+
+      expect(await session.run(id)).toBe(`${id} passed.`);
+      const finished = events.find((event) => event.type === "finished")!;
+      expect(finished).toMatchObject({
+        id,
+        state: "passed",
+        command: sha256(source),
+        base: repo.base,
+        head: repo.head,
+        clean: change !== "dirty",
+      });
+      const seen = JSON.parse(finished.stdout);
+      expect(seen.head).toBe(repo.head);
+      expect(seen.repo).not.toBe(repo.dir);
+      const pass: TurnPass = {
+        ...finished,
+        at: Date.now(),
+        base: finished.base!,
+        policyDigest: finished.policyDigest!,
+        ...(finished.clean ? {} : { rejected: "dirty" }),
+      };
+      if (change === "new head") {
+        await exec("git", ["-C", repo.dir, "commit", "--allow-empty", "-qm", "next"]);
+        repo.head = (await exec("git", ["-C", repo.dir, "rev-parse", "HEAD"])).stdout.trim();
+        expect(JSON.parse((await session.recorded())!).pending).toContain(pass.id);
+      }
+      if (change === "new script") {
+        await exec("git", ["-C", repo.dir, "switch", "--detach", repo.base]);
+        await writeFile(path.join(repo.dir, PROBE), probe("console.log('new probe');"));
+        await exec("git", ["-C", repo.dir, "commit", "-qam", "replace probe"]);
+        await exec("git", ["-C", repo.dir, "push", "-q", "origin", "HEAD:main"]);
+        await exec("git", ["-C", repo.dir, "switch", "--detach", repo.head]);
+        expect(JSON.parse(await session.report()).pending).toContain(pass.id);
+      }
+      if (change === "different hash") pass.command = sha256("other bytes");
+
+      const carried = await trustedProbePassIds(repo.dir, [pass], repo.base, repo.head);
+      expect(carried).toEqual(change === "same head" ? [pass.id] : []);
+      if (carried.length > 0) {
+        const checks = createCloseoutSession(repo.dir, {
+          policy: () => trustedPolicyFiles(repo.dir),
+          rulesFirst: true,
+          carried,
+        });
+        expect(JSON.parse(await checks.runRemaining()).rules).toEqual([
+          {
+            id: ruleId,
+            summary: "The probe's rule holds.",
+            matched_paths: [PROBE, "src/a.ts"],
+          },
+        ]);
+      }
+      const output = captured();
+      const result = await evaluateRepo(repo, output.progress, undefined, [pass]);
+      expect(result.outcome).toBe("accepted");
+      const message = result.decision?.items.find((item) => item.id === ruleId)?.message;
+      if (change === "same head" || change === "long id") {
+        expect(message).toContain("passed in the agent's turn");
+        expect(output.stdout()).toBe("");
+      } else {
+        expect(message).toBe("exited 0");
+        expect(output.stdout()).toContain(`"head":"${repo.head}"`);
+      }
+    },
+  );
 
   test("a probe that exits 1 fails its rule and the finding carries the output", async () => {
     const repo = await candidateRepo(
@@ -471,8 +560,10 @@ function evaluateRepo(
   repo: Repo,
   progress?: CloseoutProgress,
   commandRunner?: CloseoutCommandPort,
+  fromTurn?: readonly TurnPass[],
 ) {
   return evaluateCandidate({
+    ...(fromTurn ? { fromTurn } : {}),
     ...(commandRunner ? { commandRunner } : {}),
     worktree: repo.dir,
     taskId: TASK,

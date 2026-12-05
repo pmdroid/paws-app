@@ -2,7 +2,17 @@ import { allowsParallel, runCommandBatches } from "./run/batches";
 import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { checkoutPatterns } from "../worktree-checkout";
 import { delimiter, join } from "node:path";
 import { anyPathMatches, pathsMatch } from "./policy/paths";
 import { loadMemoryPolicy, type TreePolicy } from "./policy/resolve";
@@ -21,6 +31,7 @@ import {
 import { scrubText } from "./run/scrub";
 import { git, readHead, resolveCommit } from "./run/exec";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
+import { probeArgv, probeCheckId } from "./rule-result";
 import { runRulecheck, type RulecheckResult } from "./run/rulecheck";
 import {
   countEvidence,
@@ -131,6 +142,7 @@ export type CloseoutSessionOptions = {
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
   rulesFirst?: boolean;
+  probeChecks?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
   builtinRulecheck?: boolean;
@@ -222,6 +234,7 @@ type Listed = {
   evidence?: ResolvedEvidence;
   select?: TestSelect;
   dir?: string;
+  probe?: { rule: ResolvedRule; bytes: Uint8Array };
 };
 
 type Prepared =
@@ -341,12 +354,12 @@ export function createCloseoutSession(
           await comparisonBase(workspace),
         )
       : [];
-    const required = select(policy, paths);
+    const required = select(policy, paths, options.probeChecks);
     return {
       kind: "ready",
       policy,
       required,
-      rules: selectRules(policy.rules, paths),
+      rules: options.probeChecks ? [] : selectRules(policy.rules, paths),
       published,
       deferred: await deferredOf(workspace, policy, required, options.focus),
       skipped,
@@ -362,7 +375,9 @@ export function createCloseoutSession(
       probed = new Map();
       probedKey = probeKey;
     }
-    const unprobed = prepared.rules.filter((rule) => !probed.has(rule.id));
+    const unprobed = prepared.rules.filter(
+      (rule) => !probed.has(rule.id) && !prepared.skipped.has(probeCheckId(rule.id)),
+    );
     for (const rule of prepared.rules) {
       const result = probed.get(rule.id);
       if (result) rule.result = result;
@@ -516,11 +531,11 @@ export function createCloseoutSession(
           );
           // Select again for the files as they are now; published evidence and rule results
           // belong to the old candidate.
-          const required = select(prepared.policy, current.paths);
+          const required = select(policy, current.paths, options.probeChecks);
           prepared = {
             ...prepared,
             required,
-            rules: selectRules(prepared.policy.rules, current.paths),
+            rules: options.probeChecks ? [] : selectRules(policy.rules, current.paths),
             published: [],
             deferred: await deferredOf(workspace, prepared.policy, required, options.focus),
             policyChanged: changesPolicyInput(prepared.policy, current.paths),
@@ -632,6 +647,13 @@ function linkTarget(workspace: string, path: string): Buffer | string {
 }
 
 function staleDraftChecks(policy: TreePolicy, memory: Map<string, ItemMemory>): void {
+  for (const rule of policy.rules) {
+    const state = memory.get(probeCheckId(rule.id));
+    if (state?.passed) {
+      state.passed = false;
+      state.stale = true;
+    }
+  }
   for (const item of [...policy.setup, ...policy.items]) {
     const state = memory.get(item.id);
     if (!state?.passed || !("exec" in item) || !usesPullRequestDraft(item.exec)) continue;
@@ -660,7 +682,7 @@ async function candidateOf(
     ok: true,
     head,
     paths: changes.paths,
-    fingerprint: `${head}:${policy.digest}:${fingerprintOf(workspace, changes.paths)}`,
+    fingerprint: `${head}:${changes.base}:${policy.digest}:${fingerprintOf(workspace, changes.paths)}`,
   };
 }
 
@@ -878,6 +900,65 @@ async function runProbes(
   }
 }
 
+async function runDetachedProbe(
+  workspace: string,
+  { rule, bytes }: NonNullable<Listed["probe"]>,
+  base: string,
+  head: string,
+  options: CloseoutSessionOptions,
+  draft: PullRequestDraft | undefined,
+): Promise<CommandOutcome> {
+  const env = commandEnv({ runtimeBinPaths: options.runtimeBinPaths, basePath: options.basePath });
+  const checkout = mkdtempSync(join(tmpdir(), "paws-probe-checkout-"));
+  try {
+    const added = await git(
+      workspace,
+      ["worktree", "add", "--no-checkout", "--detach", checkout, head],
+      env,
+    );
+    if (!added.ok) throw new Error(added.stderr);
+    await checkoutPatterns(checkout, [], env);
+    const ran = await executeProbe({
+      rule,
+      bytes,
+      base,
+      head,
+      checkout,
+      timeoutSeconds: PROBE_TIMEOUT_SECONDS,
+      env,
+      signal: options.signal,
+      pullRequest: draft,
+    });
+    const output = ran.stderr || ran.stdout;
+    const problem = ran.headMoved
+      ? "Probe moved HEAD."
+      : ran.dirty
+        ? "Probe left the checkout dirty."
+        : "";
+    return {
+      ...ran,
+      code: ran.exitCode === 0 && problem ? 1 : (ran.exitCode ?? 1),
+      cancelled: options.signal?.aborted === true,
+      output: problem || output.slice(-6000),
+      full: [ran.stdout, ran.stderr, problem].filter(Boolean).join("\n"),
+    };
+  } catch (error) {
+    journalCaught(error, "session.runDetachedProbe", rule.id);
+    const message = error instanceof Error ? error.message : String(error);
+    const output = scrubText(message, credentialSecrets());
+    return {
+      ...NOT_STARTED,
+      cancelled: options.signal?.aborted === true,
+      output,
+      full: output,
+      stderr: output,
+    };
+  } finally {
+    await git(workspace, ["worktree", "remove", "--force", checkout], env);
+    rmSync(checkout, { recursive: true, force: true });
+  }
+}
+
 function ruleBroke(result: SessionRuleResult): boolean {
   return !result.timedOut && result.exitCode !== null && result.exitCode !== 0;
 }
@@ -1006,7 +1087,7 @@ function runOrder(
   memory: Map<string, ItemMemory>,
 ): string[] {
   return [
-    ...prepared.required.filter((item) => item.kind === "setup"),
+    ...prepared.required.filter((item) => item.kind === "rule" || item.kind === "setup"),
     ...commandPhases(prepared, memory).flat(),
   ].map((item) => item.id);
 }
@@ -1023,6 +1104,7 @@ function failingCheck(
   const max = maxAttempts(prepared.policy);
   return runOrder(prepared, memory).find((id) => {
     const item = prepared.required.find((entry) => entry.id === id);
+    if (item?.kind === "rule") return false;
     const status = statusOf(memory.get(id), item?.kind === "setup" ? 2 : max);
     return status === "failed" || status === "exhausted";
   });
@@ -1063,10 +1145,14 @@ async function runId(
 ): Promise<string> {
   const { policy, required } = prepared;
   if (policy.rules.some((rule) => rule.id === id)) {
-    return `Rule ${id} is not a check this session runs. Paws runs its probe from the Closeout policy after this turn.`;
+    return options.probeChecks
+      ? `Run this probe with id ${probeCheckId(id)}.`
+      : `Rule ${id} is not a check this session runs. Paws runs its probe from the Closeout policy after this turn.`;
   }
-  const known = [...policy.setup, ...policy.items].find((item) => item.id === id);
-  if (known === undefined) return `No closeout check ${id}. Call get_closeout.`;
+  const known =
+    [...policy.setup, ...policy.items].some((item) => item.id === id) ||
+    (options.probeChecks && policy.rules.some((rule) => probeCheckId(rule.id) === id));
+  if (!known) return `No closeout check ${id}. Call list_checks.`;
   const item = required.find((entry) => entry.id === id);
   if (item === undefined) return `Check ${id} is not required for the current changes.`;
   if (item.kind === "review") {
@@ -1097,6 +1183,7 @@ async function runId(
     const failure = failedOn.get(step.id);
     return failure?.fingerprint === fingerprint && !busy(step.id) ? failure.text : undefined;
   };
+  if (item.probe) return (await tracked(item, max)).text;
   if (item.kind === "command" || item.kind === "setup") {
     const before = item.kind === "setup" ? required.indexOf(item) : required.length;
     for (const step of required.slice(0, before)) {
@@ -1152,8 +1239,14 @@ async function execute(
   policyDigest: string,
   halt?: Halt,
 ): Promise<Outcome> {
-  const argv = item.exec ?? [];
   const stop = halt?.controller.signal;
+  const gitEnv = commandEnv();
+  const head = await readHead(workspace, gitEnv);
+  const base = await comparisonBase(workspace);
+  const probe = item.probe;
+  const argv = probe && base && head ? probeArgv(probe.rule, base, head) : (item.exec ?? []);
+  if (probe && (!base || !head))
+    return { ok: false, text: "The probe base or head is unavailable." };
   try {
     options.allowCommand?.(argv);
   } catch (error) {
@@ -1161,15 +1254,13 @@ async function execute(
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, text: message };
   }
-  const before = await git(workspace, ["rev-parse", "HEAD"], commandEnv());
-  const base = await comparisonBase(workspace);
   const cleanBefore = await clean(workspace);
   const covered = await coveredOf(workspace, item, policyDigest);
   const progress = {
-    head: before.ok ? before.stdout.toString("utf8").trim() : "",
+    head: head ?? "",
     id: item.id,
     kind: item.kind,
-    command: argv.join(" "),
+    command: probe?.rule.probeSha256 ?? argv.join(" "),
     attempt: (memory.get(item.id)?.failures ?? 0) + 1,
     maxAttempts: max,
   };
@@ -1192,8 +1283,12 @@ async function execute(
       ? options.focus.head
       : base) ?? "";
   const missing = missingDir(workspace, item.dir, progress.head);
+  const ranProbe =
+    probe && base && head
+      ? await runDetachedProbe(workspace, probe, base, head, options, draft)
+      : undefined;
   const tests =
-    item.select !== undefined && before.ok && missing === undefined
+    item.select !== undefined && head !== null && missing === undefined
       ? await runTestCheck({
           item: {
             ...item,
@@ -1204,13 +1299,14 @@ async function execute(
             select: item.select,
           },
           cwd: workspace,
-          head: before.stdout.toString("utf8").trim(),
+          head,
           base: testBase,
           env: commandEnv({ runtimeBinPaths: options.runtimeBinPaths, basePath: options.basePath }),
           execute: (invocation, seconds) => spawnIn(invocation.cwd, invocation.argv, seconds),
         })
       : undefined;
   const result =
+    ranProbe ??
     tests?.results.at(-1) ??
     (tests !== undefined
       ? { ...NOT_STARTED, timedOut: tests.problem === undefined }
@@ -1229,7 +1325,7 @@ async function execute(
   const reported: FailedTest[] = refused
     ? [{ message: refused, kind: "error" }, ...failedTests]
     : failedTests;
-  const after = await git(workspace, ["rev-parse", "HEAD"], commandEnv());
+  const after = await readHead(workspace, gitEnv);
   const cleanAfter = await clean(workspace);
   if (result.cancelled) {
     notify(options, {
@@ -1255,10 +1351,7 @@ async function execute(
   };
   state.result = {
     argv: [...argv],
-    head:
-      before.ok && after.ok && before.stdout.equals(after.stdout)
-        ? after.stdout.toString("utf8").trim()
-        : "",
+    head: head === after ? (head ?? "") : "",
     exitCode: code,
     timedOut: result.timedOut,
     durationMs: Math.max(1, Date.now() - started),
@@ -1269,11 +1362,7 @@ async function execute(
     ...(reported.length > 0 ? { failedTests: reported } : {}),
     ...(tests
       ? {
-          testSelection: storedTestSelection(
-            tests.selection,
-            testBase,
-            before.stdout.toString("utf8").trim(),
-          ),
+          testSelection: storedTestSelection(tests.selection, testBase, progress.head),
         }
       : {}),
   };
@@ -1369,14 +1458,34 @@ async function deferredOf(
   return { head: focus.head, ids: new Set(ids), failed: new Set(failed) };
 }
 
-function select(policy: TreePolicy, paths: readonly string[]): Listed[] {
-  if (paths.length === 0) return [];
+function select(policy: TreePolicy, paths: readonly string[], probeChecks = false): Listed[] {
+  const probes = probeChecks
+    ? policy.rules
+        .filter((rule) => matches(rule, paths))
+        .flatMap((rule): Listed[] => {
+          const bytes = policy.probeFiles.get(rule.probe);
+          return bytes
+            ? [
+                {
+                  id: probeCheckId(rule.id),
+                  kind: "rule",
+                  hint: rule.summary,
+                  differentModel: false,
+                  matched: matchedPaths(rule, paths),
+                  timeoutSeconds: PROBE_TIMEOUT_SECONDS,
+                  probe: { rule, bytes },
+                },
+              ]
+            : [];
+        })
+    : [];
+  if (paths.length === 0) return probes;
   const items = policy.items.filter(
     (item) => item.gate === "beforePR" && matches(item, paths) && !("supported" in item),
   );
-  if (items.length === 0) return [];
+  if (items.length === 0) return probes;
   const setup = policy.setup.filter((step) => step.gate === "beforePR" && matches(step, paths));
-  return [...setup, ...items].map((item) => describeItem(item, paths));
+  return [...probes, ...[...setup, ...items].map((item) => describeItem(item, paths))];
 }
 
 function selectRules(rules: readonly ResolvedRule[], paths: readonly string[]): ListedRule[] {
@@ -1471,12 +1580,12 @@ function matchedPaths(
 async function changedPaths(
   workspace: string,
   needed: boolean,
-): Promise<{ ok: true; paths: string[] } | { ok: false }> {
+): Promise<{ ok: true; paths: string[]; base: string } | { ok: false }> {
   const base = await comparisonBase(workspace);
   if (base === undefined) return { ok: false };
   const listed = await listChanges(workspace, base);
-  if (listed === undefined) return needed ? { ok: false } : { ok: true, paths: ["."] };
-  return listed;
+  if (listed === undefined) return needed ? { ok: false } : { ok: true, paths: ["."], base };
+  return { ...listed, base };
 }
 
 async function comparisonBase(workspace: string): Promise<string | undefined> {

@@ -16,6 +16,7 @@ import type {
   Gate,
   ResolvedCommand,
   ResolvedPolicy,
+  ResolvedPolicyPresent,
   ResolvedReview,
   ResolvedRule,
   ResolvedSetup,
@@ -34,6 +35,7 @@ import {
   type RuleRequirement,
   type EvaluateRequest,
 } from "../evaluate/evaluate";
+import { probeCheckId } from "../rule-result";
 import { recheckDigest } from "../policy/canonical";
 import { SPEC_VERSION } from "../types";
 import {
@@ -229,10 +231,11 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           records,
           identity,
           ordinalOf(actions, action.item.id),
+          action.rule,
         );
         taken.push({
           id: action.item.id,
-          kind: action.item.kind,
+          kind: action.rule ? "rule" : action.item.kind,
           state: "ran",
           message: turnMessage(action.pass.at),
         });
@@ -450,7 +453,12 @@ type Action =
   | { kind: "run"; item: Runnable }
   | { kind: "ci"; item: Runnable; ci: CiResult }
   | { kind: "later"; item: Runnable; later: () => Promise<CiResult | null> }
-  | { kind: "turn"; item: Runnable; pass: TurnPass }
+  | {
+      kind: "turn";
+      item: Runnable;
+      pass: TurnPass;
+      rule?: ResolvedRule;
+    }
   | { kind: "carried"; item: Runnable; pass: CarriedPass }
   | { kind: "rule"; item: Runnable; rule: ResolvedRule }
   | { kind: "skip"; item: Runnable; disposition: CommandDisposition };
@@ -468,11 +476,22 @@ function classifyRules(
   records: EvidenceRecord[],
 ): Action[] {
   if (gate !== "beforePR" || input.policy.source === "none") return [];
+  const { digest, probeFiles } = input.policy;
   return (input.policy.rules ?? []).map((rule) => {
     const item = ruleStep(rule, base, head);
     const decision = classify(ruleRequirement(rule), changed, false, input, base, head, records);
     if (decision.kind === "skip")
       return { kind: "skip", item, disposition: { ...decision.disposition, kind: "rule" } };
+    const id = probeCheckId(rule.id);
+    const candidates = input.fromTurn?.filter((pass) => pass.id === id) ?? [];
+    const bytes = probeFiles?.get(rule.probe);
+    const matches = (pass: TurnPass) => reuseRejection(pass, base, head, digest, rule.probeSha256);
+    if (!input.checkoutExclusions?.length && bytes && probeSha256(bytes) === rule.probeSha256) {
+      const pass = candidates.find((candidate) => matches(candidate) === undefined);
+      if (pass) return { kind: "turn", item, pass, rule };
+    }
+    const candidate = candidates[0];
+    if (candidate) rejectReuse(input, id, matches(candidate) ?? "other");
     return { kind: "rule", item, rule };
   });
 }
@@ -536,14 +555,8 @@ function fromTurn(
 ): Action[] {
   if (!input.fromTurn?.length || input.policy.source === "none") return actions;
   const digest = input.policy.digest ?? "";
-  const reasonOf = (item: Runnable, pass: TurnPass): keyof typeof REUSE_REJECTION | undefined => {
-    if (pass.rejected) return pass.rejected;
-    if (pass.head !== head) return "head";
-    if (pass.base !== base) return "base";
-    if (pass.policyDigest !== digest) return "policy";
-    if (pass.command !== item.exec.join(" ")) return "command";
-    return undefined;
-  };
+  const reasonOf = (item: Runnable, pass: TurnPass) =>
+    reuseRejection(pass, base, head, digest, item.exec.join(" "));
   const passOf = (item: Runnable) =>
     input.fromTurn!.find((pass) => pass.id === item.id && reasonOf(item, pass) === undefined);
   const setups = actions.filter((action) => action.item.kind === "setup" && action.kind === "run");
@@ -566,10 +579,51 @@ function fromTurn(
     if (!pass) return action;
     const reason =
       reasonOf(item, pass) ?? (setupMissing && action.kind === "run" ? "setup_missing" : "other");
-    journal(`closeout reuse rejected ${item.id} ${reason}`);
-    input.onReuseRejected?.(item.id, reason, REUSE_REJECTION[reason]);
+    rejectReuse(input, item.id, reason);
     return action;
   });
+}
+
+function reuseRejection(
+  pass: TurnPass,
+  base: string,
+  head: string,
+  digest: string,
+  command: string,
+): keyof typeof REUSE_REJECTION | undefined {
+  if (pass.rejected) return pass.rejected;
+  if (pass.head !== head) return "head";
+  if (pass.base !== base) return "base";
+  if (pass.policyDigest !== digest) return "policy";
+  if (pass.command !== command) return "command";
+}
+
+function rejectReuse(
+  input: CloseoutRunInput,
+  id: string,
+  reason: keyof typeof REUSE_REJECTION,
+): void {
+  journal(`closeout reuse rejected ${id} ${reason}`);
+  input.onReuseRejected?.(id, reason, REUSE_REJECTION[reason]);
+}
+
+export function reusableProbeChecks(
+  policy: Pick<ResolvedPolicyPresent, "rules" | "digest">,
+  passes: readonly TurnPass[],
+  base: string,
+  head: string,
+): string[] {
+  return (policy.rules ?? [])
+    .map((rule) => {
+      const id = probeCheckId(rule.id);
+      return passes.some(
+        (pass) =>
+          pass.id === id && !reuseRejection(pass, base, head, policy.digest, rule.probeSha256),
+      )
+        ? id
+        : undefined;
+    })
+    .filter((id) => id !== undefined);
 }
 
 function skips(actions: readonly Action[]): CommandDisposition[] {
@@ -937,6 +991,7 @@ async function recordFromTurn(
   records: EvidenceRecord[],
   identity: CloseoutProgressIdentity,
   ordinal: number,
+  rule?: ResolvedRule,
 ): Promise<void> {
   const digest = input.policy.digest ?? "";
   const attempt = nextAttempt(records, item.id, head, digest);
@@ -949,6 +1004,7 @@ async function recordFromTurn(
   const logFile = join(input.evidenceDir, ...relative.split("/"));
   mkdirSync(dirname(logFile), { recursive: true, mode: 0o700 });
   writeFileSync(logFile, bytes, { mode: 0o600 });
+  const probeArtifact = rule && storeProbe(input, rule, rule.probeSha256);
   const task = input.candidate.task;
   const record: CommandRecord = {
     specVersion: SPEC_VERSION,
@@ -970,7 +1026,10 @@ async function recordFromTurn(
       durationMs: Math.max(0, Math.round(pass.durationMs)),
       truncated: pass.truncated,
     },
-    artifacts: [{ path: relative, sha256: createHash("sha256").update(bytes).digest("hex") }],
+    artifacts: [
+      { path: relative, sha256: createHash("sha256").update(bytes).digest("hex") },
+      ...(probeArtifact ? [probeArtifact] : []),
+    ],
     turn: { at: pass.at },
   };
   await input.evidence.add(record);
@@ -1059,12 +1118,7 @@ async function runRule(
     });
     return detail;
   }
-  const probe = probeArtifactPath(ran.probeSha256, rule.probe);
-  if (bytes !== undefined && probeSha256(bytes) === ran.probeSha256) {
-    const file = join(input.evidenceDir, ...probe.split("/"));
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, bytes, { mode: 0o600 });
-  }
+  const probe = storeProbe(input, rule, ran.probeSha256);
   const task = input.candidate.task;
   const record: CommandRecord = {
     specVersion: SPEC_VERSION,
@@ -1086,7 +1140,7 @@ async function runRule(
       durationMs: ran.durationMs,
       truncated: ran.truncated,
     },
-    artifacts: [...ran.artifacts.slice(0, 15), { path: probe, sha256: ran.probeSha256 }],
+    artifacts: [...ran.artifacts.slice(0, 15), probe],
   };
   await input.evidence.add(record);
   records.push(record);
@@ -1113,6 +1167,18 @@ function needsChangedPaths(policy: ResolvedPolicy, gate: Gate): boolean {
   const rules =
     gate === "beforePR" && policy.source !== "none" && (policy.rules ?? []).some(hasPaths);
   return setup || items || rules;
+}
+
+function storeProbe(input: CloseoutRunInput, rule: ResolvedRule, sha256: string) {
+  const path = probeArtifactPath(sha256, rule.probe);
+  const bytes =
+    input.policy.source === "none" ? undefined : input.policy.probeFiles?.get(rule.probe);
+  if (bytes && probeSha256(bytes) === sha256) {
+    const file = join(input.evidenceDir, ...path.split("/"));
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, bytes, { mode: 0o600 });
+  }
+  return { path, sha256 };
 }
 
 function inScope(

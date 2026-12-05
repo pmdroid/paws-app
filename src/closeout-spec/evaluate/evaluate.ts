@@ -664,6 +664,8 @@ function judgeRule(
     return row(item, "invalid", "rule result does not match the policy probe hash", attempt);
   }
   const judged = applyExec(item, record.exec, false, attempt);
+  if (judged.state === "passed" && record.turn)
+    return row(item, "passed", turnMessage(record.turn.at), attempt);
   if (judged.state !== "failed") return judged;
   const message = judged.message.replace(/^command /, "probe ");
   // A probe that never finished judged nothing, so its failure is not a finding.

@@ -278,6 +278,7 @@ import {
   samePatch,
   reviewRequirements,
   trustedPolicyFiles,
+  trustedProbePassIds,
   trustedOriginMain,
   trustedRootFilesAt,
   trustedKnownMain,
@@ -6077,34 +6078,46 @@ export class Orchestrator {
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
     const runnerChecks = new Map<string, Promise<string | undefined>>();
+    let carriedProbes: Promise<string[]> | undefined;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
       const key = `${commit}${later ? `:${stepId}` : ""}`;
       let checks = runnerChecks.get(key);
       if (!checks) {
-        checks = this.runRunnerCloseout(item, deps, {
-          worktree,
-          base,
-          head: commit,
-          verified: head,
-          stepId,
-          sessionPath,
-          policy,
-          assertCurrent,
-          report: (body) => report(body),
-          rulesFirst,
-          rulecheckScheduled,
-          rulecheckMode,
-          ...(heldCheck === undefined || reverifyJobId === undefined
-            ? {}
-            : { probeJobId: reverifyJobId }),
-          fromCi:
-            commit === head && allowFromCi
-              ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
-              : [],
-          carried: commit === head ? carried.map((entry) => entry.id) : [],
-          ...(commit === head && since ? { since } : {}),
-        });
+        const probes =
+          commit === head && checkoutExclusions.length === 0
+            ? (carriedProbes ??= trustedProbePassIds(
+                mirror?.path ?? worktree,
+                fromTurn,
+                base,
+                head,
+              ))
+            : Promise.resolve([]);
+        checks = probes.then((ids) =>
+          this.runRunnerCloseout(item, deps, {
+            worktree,
+            base,
+            head: commit,
+            verified: head,
+            stepId,
+            sessionPath,
+            policy,
+            assertCurrent,
+            report: (body) => report(body),
+            rulesFirst,
+            rulecheckScheduled,
+            rulecheckMode,
+            ...(heldCheck === undefined || reverifyJobId === undefined
+              ? {}
+              : { probeJobId: reverifyJobId }),
+            fromCi:
+              commit === head && allowFromCi
+                ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
+                : [],
+            carried: commit === head ? [...carried.map((entry) => entry.id), ...ids] : [],
+            ...(commit === head && since ? { since } : {}),
+          }),
+        );
         runnerChecks.set(key, checks);
       }
       return checks;

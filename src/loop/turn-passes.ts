@@ -33,7 +33,7 @@ export function turnPasses(
             !progress.head ||
             (draftSavedAt !== null &&
               began <= draftSavedAt &&
-              usesPullRequestDraft([progress.command]))
+              (progress.id.startsWith("probe:") || usesPullRequestDraft([progress.command])))
           ? "other"
           : undefined;
     if (rejected && !includeRejected) continue;
