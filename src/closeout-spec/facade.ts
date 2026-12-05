@@ -276,10 +276,6 @@ export async function hasRulecheckRules(repo: string, commit: string): Promise<b
   return !listed.ok || listed.blobs.some((entry) => entry.path.startsWith(path + "/"));
 }
 
-/**
- * The agent's own Rulecheck run Closeout can reuse: one on `head` with main's rules at `base`,
- * whose `.rulecheck` tree still has the digest it recorded. Its stdout is the `RulecheckResult`.
- */
 export async function trustedRulecheckPass(
   repo: string,
   passes: readonly TurnPass[],

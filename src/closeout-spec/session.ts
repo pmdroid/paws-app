@@ -241,7 +241,6 @@ type Listed = {
   select?: TestSelect;
   dir?: string;
   probe?: { rule: ResolvedRule; bytes: Uint8Array };
-  /** Rulecheck with main's rules at `base`, whose `.rulecheck` tree has `digest`. */
   rulecheck?: { base: string; digest: string; mode: "shadow" | "enforce" };
 };
 

@@ -288,11 +288,10 @@ export async function probeRunnerWorker(
             readFileSync(join(firstOutput, "events.jsonl"), "utf8")
               .trim()
               .split("\n")
-              .some(
-                (line) =>
-                  JSON.stringify(withoutJournalTime(JSON.parse(line))) ===
-                  JSON.stringify({ type: "closeout_policy", requestId, offset: 0 }),
-              )
+              .some((line) => {
+                const event = JSON.parse(line);
+                return event.type === "closeout_policy" && event.requestId === requestId;
+              })
           )
             return {
               answer: encodePolicyFiles(workspacePolicyFiles(runCheckout(first))),

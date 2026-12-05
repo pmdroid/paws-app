@@ -30,7 +30,6 @@ export const RULECHECK_CHECK_ID = "rulecheck";
  */
 export const RULECHECK_REUSED = "paws:rulecheck";
 
-/** The digest of main's `.rulecheck` tree a recorded Rulecheck result was judged with. */
 export function rulecheckTreeDigest(
   blobs: readonly { mode: string; object: string; path: string }[],
 ): string | undefined {
@@ -41,7 +40,6 @@ export function rulecheckTreeDigest(
   return createHash("sha256").update(lines.join("")).digest("hex");
 }
 
-/** The `.rulecheck` tree digest at `commit` in a local repository; undefined without rules. */
 export async function localRulecheckDigest(
   repo: string,
   commit: string,

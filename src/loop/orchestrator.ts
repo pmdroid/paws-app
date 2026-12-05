@@ -6094,7 +6094,6 @@ export class Orchestrator {
                 head,
               ))
             : Promise.resolve([]);
-        // The agent's own Rulecheck run on this head, with main's rules unchanged since.
         const rulecheck =
           commit === head && rulecheckScheduled && mirror
             ? (carriedRulecheck ??= trustedRulecheckPass(mirror.path, fromTurn, base, head).then(
@@ -6341,7 +6340,6 @@ export class Orchestrator {
       probeJobId?: number;
       rulecheckScheduled?: boolean;
       rulecheckMode: "shadow" | "enforce";
-      /** The agent's Rulecheck result this run reuses; the runner skips Rulecheck. */
       rulecheck?: RulecheckResult;
     },
   ): Promise<string | undefined> {
