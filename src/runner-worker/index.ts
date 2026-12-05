@@ -3217,6 +3217,7 @@ export async function runRunnerWorker(options: {
               spool,
               options.executionId,
               runnerGitHubReadId(sequence),
+              { logMissing: false },
             );
             if (!published) return null;
             const value = JSON.parse(published.answer) as { token?: unknown; expiresAt?: unknown };

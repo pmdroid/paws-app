@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { parseDocument } from "yaml";
 import type { FakeResult, FakeScript, FakeStep } from "./script";
 
 /**
@@ -66,11 +67,16 @@ const spawnSteps = (() => {
 function ghConfig(directory: string) {
   const hosts = join(directory, "hosts.yml");
   if (!existsSync(hosts)) return { directory, directoryMode: statSync(directory).mode & 0o777 };
+  const document = parseDocument(readFileSync(hosts, "utf8"));
   return {
     directory,
     directoryMode: statSync(directory).mode & 0o777,
     hostsMode: statSync(hosts).mode & 0o777,
-    hosts: readFileSync(hosts, "utf8"),
+    hosts: document.errors.length
+      ? null
+      : (document.toJS({
+          reviver: (key, value: unknown) => (key === "oauth_token" ? typeof value : value),
+        }) as unknown),
   };
 }
 

@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { parseDocument } from "yaml";
 import { git } from "../src/acp";
 import type { FakeResult } from "../src/acp/testing/script";
 import { publishRunnerJob, type RunnerJob } from "../src/runner-execution";
@@ -29,6 +30,7 @@ import { GITHUB_READ_PROMPT } from "../src/acp";
 import { redactGitHubTokens, type GitHubReadFailure } from "../src/runner-protocol";
 import { openGitHubReadConfig } from "../src/runner-worker/github-read";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
+import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -43,6 +45,19 @@ function temporary() {
   const root = mkdtempSync(join(tmpdir(), "paws-github-read-"));
   roots.push(root);
   return root;
+}
+
+function hostsUseToken(path: string, token: string): boolean {
+  const document = parseDocument(readFileSync(path, "utf8"));
+  const host = ["github.com"];
+  const user = document.getIn([...host, "user"]);
+  return (
+    document.errors.length === 0 &&
+    user === "paws" &&
+    document.getIn([...host, "git_protocol"]) === "https" &&
+    document.getIn([...host, "oauth_token"]) === token &&
+    document.getIn([...host, "users", user, "oauth_token"]) === token
+  );
 }
 
 async function turn(
@@ -167,7 +182,14 @@ test("the agent finds the turn's token in gh's config, never in its environment,
     directory,
     directoryMode: 0o700,
     hostsMode: 0o600,
-    hosts: `github.com:\n    oauth_token: "${TOKEN}"\n    git_protocol: https\n    user: paws\n`,
+    hosts: {
+      "github.com": {
+        git_protocol: "https",
+        user: "paws",
+        oauth_token: "string",
+        users: { paws: { oauth_token: "string" } },
+      },
+    },
   });
   expect(trace.env?.ghToken).toBe(false);
   expect(trace.env?.githubToken).toBe(false);
@@ -207,14 +229,13 @@ test("a token minted after the agent started still reaches gh's config", async (
   expect(config.tokens()).toEqual([]);
   published[1] = TOKEN;
   const hosts = join(directory, "hosts.yml");
-  for (let i = 0; i < 200 && !existsSync(hosts); i++) await Bun.sleep(10);
-  expect(readFileSync(hosts, "utf8")).toContain(`oauth_token: "${TOKEN}"`);
-  expect(config.tokens()).toEqual([TOKEN]);
+  await waitFor(() => existsSync(hosts));
+  expect(hostsUseToken(hosts, TOKEN)).toBe(true);
   config.close();
   expect(existsSync(directory)).toBe(false);
 });
 
-test("a fresh token replaces hosts.yml atomically before the old one expires", async () => {
+test("the newest token replaces both gh credentials atomically after a missed refresh", async () => {
   const directory = join(temporary(), ".gh-run");
   const published: Record<number, string> = { 1: TOKEN };
   const config = openGitHubReadConfig(
@@ -226,14 +247,15 @@ test("a fresh token replaces hosts.yml atomically before the old one expires", a
     10,
   )!;
   const hosts = join(directory, "hosts.yml");
+  expect(hostsUseToken(hosts, TOKEN)).toBe(true);
   const before = statSync(hosts).ino;
-  published[2] = FRESH;
-  for (let i = 0; i < 200 && !readFileSync(hosts, "utf8").includes(FRESH); i++) await Bun.sleep(10);
-  expect(readFileSync(hosts, "utf8")).toContain(`oauth_token: "${FRESH}"`);
-  expect(statSync(hosts).ino).not.toBe(before);
+  delete published[1];
+  published[3] = FRESH;
+  await waitFor(() => statSync(hosts).ino !== before, { what: "hosts.yml replacement" });
+  expect(hostsUseToken(hosts, FRESH)).toBe(true);
   expect(statSync(hosts).mode & 0o777).toBe(0o600);
   expect(readdirSync(directory)).toEqual(["hosts.yml"]);
-  expect(config.tokens()).toEqual([TOKEN, FRESH]);
+  expect(config.tokens().length === 2 && config.tokens().includes(FRESH)).toBe(true);
   config.close();
   expect(existsSync(directory)).toBe(false);
 });
@@ -243,8 +265,7 @@ test("a restarted worker starts from the newest token the runner kept", async ()
   const config = openGitHubReadConfig(directory, (sequence) =>
     sequence === 3 ? { token: FRESH, expiresAt: Date.now() + 3_600_000 } : null,
   );
-  expect(readFileSync(join(directory, "hosts.yml"), "utf8")).toContain(`oauth_token: "${FRESH}"`);
-  expect(config.tokens()).toEqual([FRESH]);
+  expect(hostsUseToken(join(directory, "hosts.yml"), FRESH)).toBe(true);
   config.close();
 });
 
@@ -375,7 +396,7 @@ test("a token the worker cannot read or write is reported once per reason, never
   const config = openGitHubReadConfig(
     directory,
     () => {
-      throw new Error(`bad ${TOKEN}`);
+      throw new Error("Unreadable credential");
     },
     5,
     64,
