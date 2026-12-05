@@ -58,6 +58,7 @@ Repository rules live in `.rulecheck/rules`. Run `rulecheck test --strict-fixtur
 | `src/host-operation`                                     | Tracking which host operation runs, for the event-loop lag watchdog   |
 | `src/improvements`                                       | Improvement inbox: daily findings, retros, review and delivery        |
 | `src/infra-costs`                                        | Runner prices and the daily runner and issue VM cost ledger           |
+| `src/cost-export`                                        | Daily Parquet cost exports, S3 settings and run history               |
 | `src/install`                                            | Agent adapter installation, login and usage probes                    |
 | `src/installer`                                          | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                                             | Delegation intake, dependencies, ordering and repository readiness    |

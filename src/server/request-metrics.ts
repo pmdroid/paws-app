@@ -14,7 +14,7 @@ const ROUTES = `
 /api/settings/agents /api/settings/brief /api/settings/brief/preview
 /api/settings/agent-updates /api/settings/alerts /api/settings/alerts/slack-channels /api/settings/alerts/test /api/settings/findings /api/settings/hooks /api/settings/issue-vm /api/settings/splits
 /api/settings/linear-session
-/api/settings/runner-prices /api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
+/api/settings/runner-prices /api/settings/cost-export /api/settings/cost-export/check /api/settings/cost-export/run /api/settings/cost-export/runs /api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
 /api/settings/github-access /api/settings/storage /api/settings/closeout-summary
 /api/settings/repository-descriptions /api/settings/repository-vm /api/settings/repository-agents /api/settings/repository-rules
 /api/settings/runner-packages /api/settings/issue-vm/members
