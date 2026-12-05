@@ -5,7 +5,6 @@ import {
   listWorkItems,
   latestModelCatalogSteps,
   saveAgentModelCatalog,
-  saveRepositoryAgentSettingsSteps,
   syncSteps,
 } from "../../src/db";
 import { repositoryProfileSteps } from "../../src/runner-models";
@@ -21,17 +20,10 @@ const implementer: AgentProfile = { agent: "codex", model: "gpt-6.1-sol", effort
 const reviewer: AgentProfile = { agent: "claude", model: "opus" };
 const presetImplementer: AgentProfile = { agent: "opencode", model: null };
 const override: AgentProfile = { agent: "grok", model: null };
-const limits = {
-  allowedAgents: ["claude"],
-  allowedModels: { codex: ["gpt-6.1-sol"] },
-  maxEffort: { codex: "high" },
-  reviewer: null,
-};
-
 export default {
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary:
-    "File agent limits override saved limits and clamp the implementer. The saved model limit rejects the reviewer. A file reviewer replaces the saved override on the next issue.",
+    "YAML limits clamp the implementer and reject a reviewer outside the model allowlist. A YAML reviewer without a model allowlist takes precedence over the preset reviewer.",
   secondIssue: true,
   delegatePayload: { organizationId: "org" },
   ownerHasRunner: () => syncSteps(() => true),
@@ -74,18 +66,14 @@ export default {
         ],
       }),
     });
-    const save = (settings: Parameters<typeof saveRepositoryAgentSettingsSteps>[3]) =>
-      proof.store.run((q) =>
-        saveRepositoryAgentSettingsSteps(q, workspace.id, ACME.repository, settings),
-      );
     await writeAgentSettings(process.env.PAWS_HOME!, {
       defaults: { implementer: override, reviewer },
       presets: { preset: { implementer: presetImplementer, reviewer } },
     });
-    await save(limits);
     file = parseRepositoryConfig(`version: 1
 agents:
   allowed: [codex]
+  models: [sol]
   max_effort: medium
   implementer: { agent: codex, model: sol, effort: high }
   reviewer: { agent: codex, model: gpt-6.2-sol }
@@ -113,11 +101,9 @@ agents:
       }) && proof.launches.some(({ profile }) => profile?.effort === "medium"),
       first,
     );
-    await save({ ...limits, maxEffort: null, reviewer: override });
     file = parseRepositoryConfig(`version: 1
 agents:
   allowed: [codex]
-  models: [sol]
   reviewer: { agent: codex, model: gpt-6.2-sol }
 `);
     proof.linear.repositoryHints.set(ACME_B.issueId, {
@@ -131,7 +117,7 @@ agents:
     await proof.waitFor("preset issue starts", async () => !!(await snapshot(ACME_B.issueId)));
     const second = await snapshot(ACME_B.issueId);
     proof.expect(
-      "the file reviewer replaces the saved override and the preset reviewer",
+      "the YAML reviewer takes precedence over the preset reviewer",
       Bun.deepEquals((second as { profiles: unknown }).profiles, {
         implementer: presetImplementer,
         reviewer: { agent: "codex", model: "gpt-6.2-sol" },

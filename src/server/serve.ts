@@ -80,8 +80,7 @@ import {
   REPOSITORY_DESCRIPTIONS_PATH,
   handleRepositoryDescriptionSettingsRequest,
   REPOSITORY_VM_SETTINGS_PATH,
-  REPOSITORY_AGENT_SETTINGS_PATH,
-  handleRepositoryAgentSettingsRequest,
+  type RepositoryDescriptionSettingsOptions,
   handleRepositoryVmSettingsRequest,
   REPOSITORY_RULES_SETTINGS_PATH,
   handleRepositoryRulesSettingsRequest,
@@ -314,9 +313,7 @@ export type ServerOptions = {
     /** A repository's `.paws/high-risk-paths` in its local mirror, for Settings → Merging. */
     highRiskFile?: (repo: string) => Promise<HighRiskFile | null>;
     instaBoxSizes?: MemberVmSettingsOptions["instaBoxSizes"];
-    readRepositoryAgentConfig?: Parameters<
-      typeof handleRepositoryAgentSettingsRequest
-    >[1]["readConfig"];
+    readRepositoryConfig?: RepositoryDescriptionSettingsOptions["readConfig"];
     readRepositoryVm?: RepositoryVmSettingsOptions["readVm"];
   };
   /** Registered agent skills: bundles under `root` (`~/.paws/skills`), pins in `db`. */
@@ -924,7 +921,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       store,
       csrfToken,
       workspaceId,
-      readConfig: secrets.agentSettings?.readRepositoryAgentConfig,
+      readConfig: secrets.agentSettings?.readRepositoryConfig,
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
@@ -1163,7 +1160,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       workspaceId,
       pawsHome: loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      readConfig: secrets.agentSettings.readRepositoryAgentConfig,
+      readConfig: secrets.agentSettings.readRepositoryConfig,
       ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
@@ -1175,31 +1172,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
-  }
-  if (
-    path === REPOSITORY_AGENT_SETTINGS_PATH &&
-    secrets.agentSettings?.readRepositoryAgentConfig &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return handleRepositoryAgentSettingsRequest(request, {
-      store,
-      csrfToken,
-      workspaceId,
-      readConfig: secrets.agentSettings.readRepositoryAgentConfig,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-    });
   }
   if (
     path === REPOSITORY_VM_SETTINGS_PATH &&

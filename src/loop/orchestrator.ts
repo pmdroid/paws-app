@@ -239,6 +239,7 @@ import {
 import {
   readMirrorRepositoryConfig,
   resolveRepositorySettings,
+  type RepositoryAgentLimits,
   type RepositoryConfig,
   type RepositoryConfigReader,
 } from "../repository-config";
@@ -490,9 +491,7 @@ import {
   afterCommit,
   getWorkItemRepositorySteps,
   itemOwnerScopeRowSteps,
-  repositoryAgentSettingsSteps,
   repositoryRuleModesSteps,
-  type RepositoryAgentSettings,
   acceptLinearStopSteps,
   advanceLinearSessionGenerationSteps,
   applyLinearCommandSteps,
@@ -1051,7 +1050,7 @@ export type OrchestratorOptions = {
     role: ProfileRole,
     profile: AgentProfile,
     repository?: RepositoryBinding,
-    limits?: RepositoryAgentSettings,
+    limits?: RepositoryAgentLimits,
   ) => Steps<AgentProfile | string>;
   modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
   itemRunners?: (
@@ -11030,27 +11029,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     binding?: RepositoryBinding,
     keepRepository = false,
   ): Steps<ProfileSnapshot> {
-    const bound = binding ?? (yield* getWorkItemRepositorySteps(q, itemId));
-    const scope = bound && (yield* itemOwnerScopeRowSteps(q, itemId));
-    const savedLimits =
-      bound && scope?.workspaceId
-        ? yield* repositoryAgentSettingsSteps(q, scope.workspaceId, `${bound.owner}/${bound.repo}`)
-        : null;
-    const { agents: limits, agentSources } = resolveRepositorySettings(repository, {
-      agents: savedLimits,
-    });
+    const { agents: limits } = resolveRepositorySettings(repository);
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
     const preset = !problems && Boolean(labels?.implementer || labels?.reviewer);
     const source = preset ? "label" : "workspace";
     const thoughts: string[] = [];
-    const override = agentSources.reviewer === "dashboard" ? limits.reviewer : null;
-    if (override) {
-      resolved.reviewer = override;
-      const fallback = readAgentSettings(config).defaults.reviewerFallback;
-      if (fallback) resolved.reviewerFallback = fallback;
-      else delete resolved.reviewerFallback;
-    }
     const selection = yield* this.resolveProfileModelSteps(
       q,
       itemId,
@@ -11062,7 +11046,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!problems) {
       const requests = {
         implementer: preset ? undefined : repository?.agents?.implementer,
-        reviewer: agentSources.reviewer === "paws.yaml" ? limits.reviewer : undefined,
+        reviewer: limits.reviewer,
       };
       for (const role of ["implementer", "reviewer"] as const) {
         const profile = requests[role];
@@ -11113,7 +11097,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const { implementer, reviewer, reviewerFallback } = selection.profiles;
     if (
-      (repository || override) &&
+      repository &&
       reviewerFallback &&
       (reviewerFallback.agent === reviewer.agent ||
         (reviewerFallback.agent === implementer.agent &&
@@ -11126,7 +11110,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...selection,
       sources: {
         implementer: accepted.implementer ? "repository" : source,
-        reviewer: override ? "override" : accepted.reviewer ? "repository" : source,
+        reviewer: accepted.reviewer ? "repository" : source,
       },
       mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
       profileThoughts: repository?.error
@@ -11255,7 +11239,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.fail(
         item,
         "reviewer_profile_conflict",
-        "The repository reviewer override matches the implementer. Choose a different reviewer in repository settings, then retry.",
+        "The saved repository reviewer matches the implementer. Retry to resolve the reviewer again.",
       );
       return false;
     }
