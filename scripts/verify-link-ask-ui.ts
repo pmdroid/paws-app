@@ -262,8 +262,8 @@ try {
       await card.getByRole("button", { name: "Confirm stop" }).click();
       await expect(card.getByRole("status")).toHaveText("Item stopped.");
       expect(posts[2]).toEqual({
-        path: "/api/execution-controls",
-        body: { itemId: "ENG-103", action: "stop" },
+        path: "/api/link-asks",
+        body: { questionId: "Q-50", decision: "stop" },
       });
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

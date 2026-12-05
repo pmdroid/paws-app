@@ -346,7 +346,18 @@ export async function decideLinkAsk(
       if (result.applied) return "answered";
     }
     if (input.decision === "stop") {
-      yield* stopAfterRoundsSteps(q, current, linkAsk, input.actor.name, now);
+      if (linkAsk.kind === "bypass")
+        yield* failWorkItemSteps(
+          q,
+          current,
+          "closeout",
+          "Stopped while Closeout was blocked.",
+          now,
+          {
+            stoppedByAnswer: true,
+          },
+        );
+      else yield* stopAfterRoundsSteps(q, current, linkAsk, input.actor.name, now);
       return "answered";
     }
     yield* handBackSteps(

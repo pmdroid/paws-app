@@ -75,6 +75,7 @@ export async function askCloseoutHelp(
     reason?: string;
     version?: number;
     publicUrl?: string | null;
+    unfinished?: string;
     checks?: readonly CloseoutHelpCheck[];
     rules?: readonly RuleApproval[];
     policyBlock?: { repository: string; unreadable: MainPolicyError; cause?: PolicyBlock["cause"] };
@@ -85,12 +86,15 @@ export async function askCloseoutHelp(
     const item = yield* getWorkItemSteps(q, help.itemId);
     if (!item || item.state === "cancelled") return false;
     const review = input.reason === "reviewer_fault";
-    const retry = !review && retryCloseoutOffered(help, input);
+    const retry = !review && !input.unfinished && retryCloseoutOffered(help, input);
     const block = retry ? input.policyBlock : undefined;
     const unjudged = input.checks?.some(
       (check) => check.kind === "rulecheck" && check.state === "missing",
     );
-    const body = recoveryQuestion(help, input.error);
+    const unfinished = input.unfinished
+      ? `The required check ${help.failedChecks[0]} is still unfinished on ${shortCommit(help.head)} after two agent turns.\n\n${input.unfinished}`
+      : undefined;
+    const body = recoveryQuestion(help, unfinished ?? input.error);
     const retryNote = `Choose ${RETRY_CLOSEOUT}, or reply retry, to run Closeout again on this head without the agent.`;
     // Without a session model there is nothing for Closeout to retry: only a fresh implementation helps.
     const fresh = help.summary.startsWith(NO_SESSION_MODEL);
@@ -107,7 +111,11 @@ export async function askCloseoutHelp(
           runId: item.currentRunId,
           kind: rules.length > 0 ? "rule" : "bypass",
           head: help.head,
-          detail: rules.length > 0 ? ruleDetail(rules) : bypassDetail(help, input.error),
+          detail: unfinished
+            ? `${unfinished}\n\nApprove a bypass for this commit with a reason, send the agent guidance, or stop.`
+            : rules.length > 0
+              ? ruleDetail(rules)
+              : bypassDetail(help, input.error),
           publicUrl: input.publicUrl ?? null,
           now: input.now,
           ...(input.version !== undefined ? { version: input.version } : {}),
@@ -130,7 +138,7 @@ export async function askCloseoutHelp(
                 : body,
           {
             now: input.now,
-            reason: input.reason ?? "closeout_help",
+            reason: unfinished ? "blocked_check" : (input.reason ?? "closeout_help"),
             ...(review
               ? { options: [RETRY_REVIEW, "Stop"] }
               : rewritten
@@ -139,7 +147,9 @@ export async function askCloseoutHelp(
                   ? { options: unjudged ? [RETRY_CLOSEOUT, "Stop"] : [RETRY_CLOSEOUT] }
                   : fresh
                     ? { options: [RESTART_IMPLEMENTATION] }
-                    : {}),
+                    : unfinished
+                      ? { options: ["Stop"] }
+                      : {}),
           },
         )).question;
     yield* saveCloseoutRecoverySteps(q, { ...help, questionId: question.id });

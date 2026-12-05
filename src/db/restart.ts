@@ -19,6 +19,7 @@ export type RestartHandoff = {
   fixRound?: boolean;
   freshRun?: boolean;
   fix?: FixRound;
+  unfinishedCloseout?: string;
   carried?: Record<string, unknown>;
 };
 
@@ -75,6 +76,7 @@ export function* restartSteps(
     ...(handoff.limit !== undefined ? { limit: handoff.limit } : {}),
     ...(handoff.fixRound ? { fixRound: true } : {}),
     ...(handoff.freshRun ? { freshRun: true } : {}),
+    ...(handoff.unfinishedCloseout ? { unfinishedCloseout: handoff.unfinishedCloseout } : {}),
     ...(handoff.carried ? { ...handoff.carried, fixRounds: 0 } : {}),
   };
   const job = yield* reenqueueJobSteps(
