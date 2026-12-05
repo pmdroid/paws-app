@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { journalCaught } from "../journal";
+import { CostsSettings } from "./costs-settings";
 import {
   agentMoney,
   allUnreported,
@@ -13,6 +14,7 @@ import {
 import { Button } from "./ui/button";
 import { NativeSelect, NativeSelectOption } from "./ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 const groups = [
   ["day", "Day"],
@@ -192,6 +194,25 @@ type LoadedCosts = Awaited<ReturnType<typeof fetchCosts>> & { from: string; unus
 type Result = { key: string; data: LoadedCosts | null };
 
 export function CostsPage({ admin }: { admin: boolean }) {
+  if (!admin) return <CostsOverview admin={false} />;
+  return (
+    <Tabs defaultValue="overview">
+      <h1 className="mb-2 text-[length:var(--t-title)] font-semibold">Costs</h1>
+      <TabsList aria-label="Costs">
+        <TabsTrigger value="overview">Overview</TabsTrigger>
+        <TabsTrigger value="settings">Settings</TabsTrigger>
+      </TabsList>
+      <TabsContent value="overview" keepMounted>
+        <CostsOverview admin />
+      </TabsContent>
+      <TabsContent value="settings">
+        <CostsSettings />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function CostsOverview({ admin }: { admin: boolean }) {
   const [days, setDays] = useState(30);
   const [group, setGroup] = useState("day");
   const [retry, setRetry] = useState(0);
@@ -238,7 +259,7 @@ export function CostsPage({ admin }: { admin: boolean }) {
   return (
     <section className="grid min-w-0 gap-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[length:var(--t-title)] font-semibold">Costs</h1>
+        {!admin && <h1 className="text-[length:var(--t-title)] font-semibold">Costs</h1>}
         <div className="flex flex-wrap gap-2 [&>[data-slot=native-select-wrapper]]:w-auto">
           <NativeSelect
             aria-label="Date range"

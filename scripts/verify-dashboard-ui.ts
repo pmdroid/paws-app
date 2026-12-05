@@ -718,6 +718,7 @@ try {
     });
     await verifyAlerts();
   } else if (args.includes("--costs")) await verifyCosts();
+  else if (args.includes("--costs-settings")) await verifyCostsSettings();
   else if (issueCiOnly) {
     await prepareDashboard();
     await verifyIssueCi();
@@ -855,6 +856,7 @@ async function verifyCosts() {
     await page.getByRole("link", { name: "Costs", exact: true }).click();
     await first;
     await expect(page).toHaveURL(/\/dashboard\/costs$/);
+    await expect(page.getByRole("tab", { name: "Settings" })).toHaveCount(admin ? 1 : 0);
     const group = page.getByRole("combobox", { name: "Group by" });
     await expect(group.locator("option")).toHaveText([
       "Day",
@@ -906,6 +908,133 @@ async function verifyCosts() {
   }
   expect(errors).toEqual([]);
   console.log(`Costs and issue summary verified at 1440px and 390px. Screenshots in ${out}`);
+}
+
+async function verifyCostsSettings() {
+  await replaceWorkspaceRepositories(f.db, {
+    workspaceId: "workspace",
+    actorId: "admin",
+    repositories: [{ repository: "acme/app", teamId: "team" }],
+    now: Date.now(),
+  });
+  for (const width of [1440, 390]) {
+    const page = await open(width, f.adminCookie);
+    await page.route("**/api/workspaces/github-connect", (route) =>
+      route.fulfill({
+        json: { status: "connected", canManage: true, requiresSignIn: false, repositoryCount: 1 },
+      }),
+    );
+    const prices = "/api/settings/runner-prices";
+    const s3 = "/api/settings/cost-export";
+    const runner = { runnerId: "r1", name: "Build runner", monthlyUsd: 99 };
+    const settings = {
+      endpoint: "https://s3.example.test",
+      region: "us-east-1",
+      bucket: "paws-exports",
+      prefix: "paws/costs",
+      accessKeyId: "paws-export",
+      enabled: true,
+      hasSecretAccessKey: true,
+    };
+    let csrfToken: string | null = null;
+    const expectWrite = (route: Route, method: string) => {
+      expect(route.request().method()).toBe(method);
+      expect(route.request().headers()["x-paws-csrf"] === csrfToken).toBe(true);
+      return route.request().postDataJSON();
+    };
+    let monthlyUsd: number | null = 125.5;
+    await page.route(`**${prices}`, (route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: { runners: [runner] } });
+      const saved = { runnerId: runner.runnerId, monthlyUsd };
+      expect(expectWrite(route, "PUT")).toEqual(saved);
+      return route.fulfill({ json: saved });
+    });
+    let replacement: object = {};
+    await page.route(`**${s3}`, (route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: settings });
+      const { hasSecretAccessKey, ...publicFields } = settings;
+      expect(expectWrite(route, "PUT")).toEqual({ ...publicFields, ...replacement });
+      return route.fulfill({ json: { ...publicFields, hasSecretAccessKey } });
+    });
+    const from = "2026-10-01";
+    const to = "2026-10-14";
+    const run = {
+      id: "run",
+      trigger: "manual",
+      fromDay: from,
+      toDay: to,
+      status: "ok",
+      rows: 24,
+      files: 28,
+      error: null,
+    };
+    await page.route(`**${s3}/runs`, (route) =>
+      route.fulfill({
+        json: {
+          runs: [
+            { ...run, id: "prior", trigger: "schedule", status: "failed", error: "Access denied" },
+          ],
+        },
+      }),
+    );
+    await page.route(`**${s3}/check`, (route) => {
+      expectWrite(route, "POST");
+      return route.fulfill({
+        status: 502,
+        json: { ok: false, error: "S3 denied the connection check." },
+      });
+    });
+    await page.route(`**${s3}/run`, (route) => {
+      expect(expectWrite(route, "POST")).toEqual({ from, to });
+      return route.fulfill({ json: run });
+    });
+
+    await page.goto(`${f.origin}/dashboard/costs`);
+    csrfToken = await page.locator('meta[name="paws-csrf"]').getAttribute("content");
+    await page.getByRole("tab", { name: "Settings" }).click();
+    const price = page.getByRole("spinbutton", { name: "Build runner" });
+    const savePrice = page
+      .getByRole("form", { name: "Build runner" })
+      .getByRole("button", { name: "Save" });
+    await expect(price).toHaveValue("99");
+    await price.fill("125.50");
+    await savePrice.click();
+    await expect(price).toHaveValue("125.5");
+    monthlyUsd = null;
+    await price.fill("");
+    await savePrice.click();
+    await expect(savePrice).toBeEnabled();
+
+    const save = page.getByRole("button", { name: "Save export settings" });
+    await expect(page.getByText("Set", { exact: true })).toBeVisible();
+    await expect(page.locator('input[type="password"]')).toHaveCount(0);
+    await save.click();
+    await expect(page.getByText("Export settings saved.")).toBeVisible();
+    await page.getByRole("button", { name: "Replace", exact: true }).click();
+    replacement = { secretAccessKey: "fake-replacement" };
+    await page.getByLabel("Secret access key", { exact: true }).fill("fake-replacement");
+    await save.click();
+    await expect(page.getByText("Set", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Check connection" }).click();
+    await expect(page.getByRole("alert")).toHaveText("S3 denied the connection check.");
+
+    await page.getByLabel("From day").fill(from);
+    await page.getByLabel("To day").fill("2027-01-01");
+    const submit = page.getByRole("button", { name: "Export now" });
+    await submit.click();
+    await expect(page.getByText("Choose a range of 1 to 92 days in UTC.")).toBeVisible();
+    await page.getByLabel("To day").fill(to);
+    await submit.click();
+    const history = page.getByRole("table", { name: "Latest export runs" });
+    await expect(history.getByRole("row").nth(1)).toContainText("Manual");
+    await expect(history.getByRole("row").nth(1)).toContainText("Succeeded");
+    await page.getByRole("tab", { name: "Settings" }).scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await page.screenshot({ path: join(out, `costs-settings-${width}.png`), fullPage: true });
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
+  console.log(`Costs settings verified at 1440px and 390px. Screenshots in ${out}`);
 }
 
 async function verifyIssueCi() {
