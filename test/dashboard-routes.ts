@@ -400,6 +400,16 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     sample: "/api/settings/runner-prices",
     member: 403,
   }),
+  ...(
+    [
+      ["GET PUT", "/api/settings/cost-export"],
+      ["POST", "/api/settings/cost-export/check"],
+      ["POST", "/api/settings/cost-export/run"],
+      ["GET", "/api/settings/cost-export/runs"],
+    ] as const
+  ).map(([method, path]) =>
+    api(method, path, "canonical", "src/cost-export", { sample: path, member: 403 }),
+  ),
   api("GET", "/api/settings/storage-cleanup", "preserved", "src/settings", {
     sample: "/api/settings/storage-cleanup",
   }),

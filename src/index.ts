@@ -1,3 +1,4 @@
+import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { checkApiKey, checkClaudeToken, createAccountUsage, createAgentAuth } from "./agent-auth";
@@ -2991,6 +2992,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
+      await registerCostExport(store, created.jobs, paths.home);
       if (agentCatalog) {
         const agentUpdates = createAgentUpdates({ store, catalog: agentCatalog, journal });
         created.jobs.register(AGENT_UPDATES_JOB, (_job, context) =>
