@@ -44,7 +44,8 @@ import {
 } from "../closeout-spec";
 import {
   CLOSEOUT_FINISH_ALLOW,
-  MAX_FINISH_REFUSALS,
+  DEFAULT_CLOSEOUT_UNAVAILABLE,
+  DEFAULT_STOP_HOOK_REFUSALS,
   CLOSEOUT_FINISH_UNAVAILABLE,
   CLOSEOUT_UNAVAILABLE_MESSAGE,
   closeoutFinishLine,
@@ -222,6 +223,7 @@ interface HostToolBridgeOptions {
   commandGuard?: GuardContext;
   allowCloseoutRun?: boolean;
   closeoutChecks?: RunAgentOptions["closeoutChecks"];
+  closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
@@ -791,10 +793,17 @@ async function handleFinish(options: HostToolBridgeOptions, finish: BridgeFinish
   try {
     const answer =
       options.closeout && options.allowCloseoutRun !== false
-        ? await finishAnswer(options.closeout, options.context, options.signal, finish)
+        ? await finishAnswer(
+            options.closeout,
+            options.context,
+            options.signal,
+            finish,
+            options.closeoutStopLimits,
+          )
         : CLOSEOUT_FINISH_UNAVAILABLE;
     const needsDraft = options.pullRequest && !finish.pullRequestOpened && !finish.nudged;
-    const endedLoop = (finish.refusals ?? 0) > MAX_FINISH_REFUSALS;
+    const endedLoop =
+      (finish.refusals ?? 0) > (options.closeoutStopLimits?.refusals ?? DEFAULT_STOP_HOOK_REFUSALS);
     if (answer === CLOSEOUT_FINISH_ALLOW && !finish.unavailable && !endedLoop && needsDraft) {
       finish.nudged = true;
       return OPEN_PULL_REQUEST_FIRST;
@@ -814,6 +823,7 @@ export async function finishAnswer(
   { itemId, worktreePath }: { itemId: string; worktreePath?: string },
   signal: AbortSignal,
   state: Pick<BridgeFinish, "unavailable" | "refusals" | "refusedPending">,
+  limits?: RunAgentOptions["closeoutStopLimits"],
 ): Promise<string> {
   const report = await finishReport(closeout, itemId);
   const answer = report === undefined ? CLOSEOUT_FINISH_UNAVAILABLE : closeoutFinishLine(report);
@@ -828,12 +838,13 @@ export async function finishAnswer(
     } else {
       const refusals = (state.refusals ?? 0) + 1;
       state.refusals = refusals;
-      if (refusals === MAX_FINISH_REFUSALS + 1) {
+      const maxRefusals = limits?.refusals ?? DEFAULT_STOP_HOOK_REFUSALS;
+      if (refusals === maxRefusals + 1) {
         journal(
-          `item ${itemId} stop hook loop ended after ${MAX_FINISH_REFUSALS} refusals (pending checks: ${pending.join(", ")})`,
+          `item ${itemId} stop hook loop ended after ${maxRefusals} refusals (pending checks: ${pending.join(", ")})`,
         );
       }
-      if (refusals > MAX_FINISH_REFUSALS) return CLOSEOUT_FINISH_ALLOW;
+      if (refusals > maxRefusals) return CLOSEOUT_FINISH_ALLOW;
     }
     return answer;
   }
@@ -841,12 +852,13 @@ export async function finishAnswer(
   const head = (await git(["rev-parse", "--verify", "HEAD"], { cwd: worktreePath, signal })).trim();
   const count = state.unavailable?.head === head ? state.unavailable.count + 1 : 1;
   state.unavailable = { head, count };
-  if (count === 3) {
+  const maxUnavailable = limits?.unavailable ?? DEFAULT_CLOSEOUT_UNAVAILABLE;
+  if (count === maxUnavailable) {
     journal(
-      `item ${itemId} closeout_finish unavailable 3 times at ${head}: letting the turn end; Closeout runs after the turn`,
+      `item ${itemId} closeout_finish unavailable ${maxUnavailable} times at ${head}: letting the turn end; Closeout runs after the turn`,
     );
   }
-  return count >= 3 ? CLOSEOUT_FINISH_ALLOW : CLOSEOUT_FINISH_UNAVAILABLE;
+  return count >= maxUnavailable ? CLOSEOUT_FINISH_ALLOW : CLOSEOUT_FINISH_UNAVAILABLE;
 }
 
 /** The value of `work`, or undefined when it takes longer than `ms`. */

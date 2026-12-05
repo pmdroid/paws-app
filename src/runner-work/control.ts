@@ -664,7 +664,10 @@ export function createRunnerWork(options: {
     enqueueSteps(q: Q, input: RunnerCommand) {
       return enqueuedSteps(q, parseEnqueued(input));
     },
-    async commands(runnerId: string): Promise<SignedRunnerCommand[]> {
+    async commands(
+      runnerId: string,
+      supportsCloseoutStopLimits = false,
+    ): Promise<SignedRunnerCommand[]> {
       const result = await store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
         const signed: SignedRunnerCommand[] = [];
@@ -702,7 +705,22 @@ export function createRunnerWork(options: {
                 continue;
               }
             }
-            signed.push(envelope);
+            if (
+              !supportsCloseoutStopLimits &&
+              payload.type === "run" &&
+              payload.closeoutStopLimits
+            ) {
+              delete payload.closeoutStopLimits;
+              signed.push(
+                signRunnerCommand({
+                  keyId: options.keyId,
+                  privateKey: options.privateKey,
+                  command: payload,
+                }),
+              );
+            } else {
+              signed.push(envelope);
+            }
             if (signed.length === 16) break;
           }
           if (rows.length < 64) break;

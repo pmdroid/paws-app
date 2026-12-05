@@ -37,12 +37,14 @@ test("Rulecheck mode resolves from the file, the dashboard, then the default", (
 });
 
 describe("parseRepositoryConfig", () => {
-  test("reads all four retry limits and leaves omitted limits to their defaults", () => {
+  test("reads retry and stop-hook limits and leaves omitted limits to their defaults", () => {
     const limits = {
       ci_fix_attempts: 1,
       ci_reruns: 2,
       closeout_stall_retries: 0,
       turn_recoveries: 5,
+      stop_hook_refusals: 1,
+      closeout_unavailable: 10,
     };
     expect(parseRepositoryConfig(`version: 1\nlimits: ${JSON.stringify(limits)}`).limits).toEqual(
       limits,
@@ -60,6 +62,12 @@ describe("parseRepositoryConfig", () => {
     "turn_recoveries: -1",
     "turn_recoveries: 6",
     "turn_recoveries: 1.5",
+    "stop_hook_refusals: 0",
+    "stop_hook_refusals: 11",
+    "stop_hook_refusals: 1.5",
+    "closeout_unavailable: 0",
+    "closeout_unavailable: 11",
+    "closeout_unavailable: 1.5",
     "unknown: 1",
   ])("rejects invalid limits entry %s", (entry) => {
     expect(parseRepositoryConfig(`version: 1\nlimits: { ${entry} }`).error).toContain("/limits");

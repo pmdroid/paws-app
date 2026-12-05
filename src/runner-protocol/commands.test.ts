@@ -102,6 +102,7 @@ test("checks are accountless and their repository must be allowed", () => {
 
 test.each<RunnerCommand>([
   run,
+  { ...run, closeoutStopLimits: { refusals: 1, unavailable: 5 } },
   checks,
   { ...run, type: "review" },
   {

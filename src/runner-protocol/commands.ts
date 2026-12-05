@@ -272,6 +272,12 @@ export const RunnerCommandSchema = z
         })
         .optional(),
       closeoutChecks: z.enum(["full", "policy", "rulecheck"]).optional(),
+      closeoutStopLimits: z
+        .strictObject({
+          refusals: z.number().int().min(1).max(10).optional(),
+          unavailable: z.number().int().min(1).max(10).optional(),
+        })
+        .optional(),
       ...closeoutFields,
       suggestedFindings: z
         .array(

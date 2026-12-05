@@ -27,6 +27,8 @@ type RepositoryLimits = {
   ci_reruns?: number;
   closeout_stall_retries?: number;
   turn_recoveries?: number;
+  stop_hook_refusals?: number;
+  closeout_unavailable?: number;
 };
 
 export type RepositoryConfig = {

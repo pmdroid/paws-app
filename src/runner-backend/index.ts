@@ -1905,6 +1905,9 @@ export function createRemoteAgentRunner(options: {
                         ...(input.role !== "reviewer" && input.closeoutRulesFirst
                           ? { closeoutRulesFirst: true as const }
                           : {}),
+                        ...(input.role !== "reviewer" && input.closeoutStopLimits
+                          ? { closeoutStopLimits: input.closeoutStopLimits }
+                          : {}),
                         ...(input.role !== "reviewer" && input.closeoutFocus
                           ? {
                               closeoutFocus: {

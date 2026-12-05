@@ -228,6 +228,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           socketPath,
           sourceEnv,
           codexNetworkAccess,
+          closeoutStopLimits: options.closeoutStopLimits,
           ...(options.workspaceHooks ? { workspaceHooks: options.workspaceHooks } : {}),
           ...(options.agentSkills && (profile.agent === "claude" || profile.agent === "codex")
             ? { skillRoot: options.agentSkills[profile.agent] }
@@ -480,6 +481,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           : {}),
         allowCloseoutRun: options.readOnly !== true,
         closeoutChecks: options.closeoutChecks,
+        closeoutStopLimits: options.closeoutStopLimits,
         ...(options.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
         fromCi: options.fromCi,
         carried: options.carried,

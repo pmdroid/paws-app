@@ -74,10 +74,12 @@ export function createRunnerWorkHttp(
   const warned = new Set<string>();
   const log = options.log ?? console.warn;
   return async (request: Request, runnerId: string, runnerName = runnerId) => {
-    const path = new URL(request.url).pathname;
+    const { pathname: path, searchParams } = new URL(request.url);
     try {
       if (path === "/v1/commands" && request.method === "GET")
-        return jsonResponse({ commands: await work.commands(runnerId) });
+        return jsonResponse({
+          commands: await work.commands(runnerId, searchParams.get("closeoutStopLimits") === "1"),
+        });
       if (path === "/v1/heartbeat" && request.method === "POST") {
         const raw = await readBoundedJson(request, WORK_BODY_LIMIT);
         const parsed = heartbeat.parse(raw);

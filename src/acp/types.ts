@@ -119,6 +119,7 @@ export interface RunAgentOptions {
   sandbox?: { writable?: string };
   checksCommand?: { rulecheckMode: "shadow" | "enforce" };
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
+  closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
