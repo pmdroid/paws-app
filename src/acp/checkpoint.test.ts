@@ -60,6 +60,42 @@ test("checkpoint excludes exact private paths despite ignore negation and force-
   expect(await git(["-C", tree, "ls-files", "--", `:(literal)${privatePath}`])).toBe("");
 });
 
+test("checkout excludes Linear inputs and save leaves force-added inputs unstaged", async () => {
+  const {
+    worktree: { path: tree },
+  } = await itemWorktree("ENG-21");
+  const run = (...args: string[]) => git(["-C", tree, ...args]);
+  const folder = ".paws-linear-inputs";
+  const exclude = await run("rev-parse", "--path-format=absolute", "--git-path", "info/exclude");
+  expect((await readFile(exclude.trim(), "utf8")).split("\n")).toContain(`/${folder}/`);
+  await mkdir(join(tree, folder));
+  await writeFile(join(tree, folder, "x.png"), "png");
+  await run("add", "-f", `${folder}/x.png`);
+  await writeFile(join(tree, "code.ts"), "code");
+  expect((await commitCheckpoint(tree)).committed).toBe(true);
+  expect(await run("show", "--name-only", "--format=", "HEAD")).toBe("code.ts\n");
+  await run("add", "-f", `${folder}/x.png`);
+  expect((await commitCheckpoint(tree)).committed).toBe(false);
+  expect(await run("diff", "--cached", "--name-only")).toBe("");
+  expect(await readFile(join(tree, folder, "x.png"), "utf8")).toBe("png");
+  await run("add", "-f", `${folder}/x.png`);
+  await run(
+    "-c",
+    "user.name=Paws",
+    "-c",
+    "user.email=paws@example.test",
+    "commit",
+    "-qm",
+    "Legacy input",
+  );
+  await writeFile(join(tree, folder, "x.png"), "updated");
+  await run("add", "-f", `${folder}/x.png`);
+  expect((await commitCheckpoint(tree)).committed).toBe(false);
+  expect(await run("diff", "--cached", "--name-only")).toBe("");
+  expect(await run("show", `HEAD:${folder}/x.png`)).toBe("png");
+  expect(await readFile(join(tree, folder, "x.png"), "utf8")).toBe("updated");
+});
+
 test("only excluded private inputs do not create an empty checkpoint", async () => {
   const layout = await itemWorktree("ENG-21");
   const tree = layout.worktree.path;

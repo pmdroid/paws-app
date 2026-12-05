@@ -191,6 +191,7 @@ import {
   createUpdateLimiter,
   REPLIES_PER_TURN,
   validateCandidateAttribution,
+  LINEAR_INPUT_DIRECTORY,
   commitPatchIds,
   git,
   removeWorktree,
@@ -563,6 +564,7 @@ import {
   readOpenPullHead,
   createGitHubGitReader,
   readGitHubCandidateRange,
+  readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
   gitHubCommitPatchIds,
@@ -5127,6 +5129,7 @@ export class Orchestrator {
       const base =
         range?.base ?? (await git(["-C", at.repo, "merge-base", at.ref, "origin/main"])).trim();
       if (!this.options.remoteExecution && this.mirrorsOff()) {
+        if (await this.refusedLinearInputs(finished, repository, at.repo, base, head)) return;
         await this.assertPublicationReady(item, "publish", controller.signal, {
           sha: head,
           baseSha: base,
@@ -8276,6 +8279,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         reason: "artifact_upload",
         message: "A requested artifact has not been uploaded successfully.",
       };
+    const storedCandidate = this.storedCandidates();
+    const candidateHead = storedCandidate
+      ? ref
+      : (await git(["-C", worktree, "rev-parse", ref])).trim();
+    const range = run.publicationCandidate;
+    const base =
+      range?.sha === candidateHead
+        ? range.baseSha
+        : storedCandidate
+          ? (await this.storedCandidateRange(item, candidateHead)).base
+          : (
+              await git(
+                ["merge-base", candidateHead, await this.upstreamMainRef(worktree, item.id)],
+                { cwd: worktree },
+              )
+            ).trim();
+    if (await this.refusedLinearInputs(item, repository, worktree, base, candidateHead))
+      return { kind: "returned" };
+    run.publicationCandidate = { sha: candidateHead, baseSha: base };
     const risk = await this.classifyRisk(
       item,
       worktree,
@@ -8311,20 +8333,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       link: pawsIssueUrl(publicUrl, item),
     };
     const openLine = openFindingsLine(open);
-    const candidateHead = await (
-      this.storedCandidates() ? Promise.resolve(ref) : git(["-C", worktree, "rev-parse", ref])
-    )
-      .then((head) => head.trim())
-      .catch((caughtError: unknown) => {
-        journalCaught(
-          caughtError,
-          "orchestrator.publishForMerge.candidateHead",
-          item.id,
-          undefined,
-          this.options.journal,
-        );
-        return null;
-      });
     const facts = await this.store.run(function* (q) {
       if (yield* stoppedSteps(q)) return null;
       return {
@@ -8335,8 +8343,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
     });
     if (facts === null) return { kind: "obsolete" };
-    const newPublication =
-      candidateHead === null || facts.pull === null || facts.head !== candidateHead;
+    const newPublication = facts.pull === null || facts.head !== candidateHead;
     if (newPublication) await (await this.sessionProgress(item))?.phase("publishing");
     const draft = facts.draft;
     const screenshots = await pullRequestScreenshots({
@@ -8381,12 +8388,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         });
     const lease = await this.lease(item, candidateHead, live.controller.signal);
     if (!lease) return { kind: "returned" };
+    if (
+      !storedCandidate &&
+      (await git(["-C", worktree, "rev-parse", ref])).trim() !== candidateHead
+    )
+      throw new Error("The candidate head changed before publication.");
     const published = await publishAccepted({
       accepted: true,
       evidence,
       worktree,
       expected: lease.expected,
-      ...(ref === "HEAD" ? {} : this.storedCandidates() ? { candidate: ref } : { ref }),
+      ...(storedCandidate ? { candidate: candidateHead } : ref === "HEAD" ? {} : { ref }),
       issue: item.linearIdentifier,
       branchKey: taskBranchKey(item),
       owner: repository.owner,
@@ -9888,6 +9900,48 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       signal.throwIfAborted();
     }
     await this.assertReconciled(item);
+  }
+
+  private async refusedLinearInputs(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    repo: string,
+    base: string,
+    head: string,
+  ) {
+    const github = this.storedCandidates() ? this.githubForRepository(repository) : null;
+    if (this.storedCandidates() && !github)
+      throw new Error("Candidate GitHub access is unavailable");
+    const paths = github
+      ? await readGitHubChangedPathsAtHead(
+          { ...repository, client: github.client, ...this.gitHubCredentials(github) },
+          base,
+          head,
+        )
+      : (
+          await git(
+            [
+              "--no-replace-objects",
+              "diff",
+              "--diff-filter=d",
+              "--no-renames",
+              "--name-only",
+              "-z",
+              base,
+              head,
+              "--",
+              LINEAR_INPUT_DIRECTORY,
+            ],
+            { cwd: repo },
+          )
+        ).split("\0");
+    if (!paths.some((path) => path.startsWith(`${LINEAR_INPUT_DIRECTORY}/`))) return false;
+    await restart(this.store, item, {
+      reason: "follow_up",
+      body: `${LINEAR_INPUT_DIRECTORY}/ is Paws' attachment folder and can't be committed`,
+      now: this.now(),
+    });
+    return true;
   }
 
   private async assertPublicationReady(

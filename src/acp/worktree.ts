@@ -5,6 +5,7 @@ import { copyFile, lstat, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promi
 import { dirname, isAbsolute } from "node:path";
 import { assertDescendsFromAny } from "../core";
 import { git } from "./git";
+import { excludeInputs, LINEAR_INPUT_DIRECTORY } from "./input-exclude";
 import { branchName, candidateRef, mirrorPath, worktreePath } from "./paths";
 
 const TRACKING_REF = "+refs/heads/*:refs/remotes/origin/*";
@@ -224,6 +225,7 @@ export async function createItemCheckout(options: {
       }
       await checkoutPatterns(path, exclusionPatterns(options.checkoutExclusions ?? []));
       if (fresh) await git(["-C", path, "checkout", "-b", branch, startRef]);
+      await excludeInputs(path, LINEAR_INPUT_DIRECTORY);
     } catch (error) {
       if (fresh) await rm(path, { recursive: true, force: true });
       throw error;
@@ -322,6 +324,7 @@ async function addWorktree(
 
   if (await isRegisteredWorktree(gitDir, path)) {
     await checkoutPatterns(path, patterns);
+    await excludeInputs(path, LINEAR_INPUT_DIRECTORY);
     const startRef = (await resolveStartRef(gitDir, options.startRef)) ?? "HEAD";
     return { path, branch, mirrorPath: gitDir, itemId: options.itemId, startRef };
   }
@@ -357,6 +360,7 @@ async function addWorktree(
 
   try {
     await checkoutPatterns(path, patterns);
+    await excludeInputs(path, LINEAR_INPUT_DIRECTORY);
   } catch (error) {
     await git(["--git-dir", gitDir, "worktree", "remove", "--force", path]).catch(
       (caughtError4) => {

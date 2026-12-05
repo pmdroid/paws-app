@@ -65,6 +65,8 @@ import {
   REPLIES_PER_TURN,
   REPLY_MAX_LENGTH,
   validateCandidateAttribution,
+  excludeInputs,
+  LINEAR_INPUT_DIRECTORY,
   assertDescendsFromAny,
   candidateBases,
   checkpointStart,
@@ -1500,6 +1502,7 @@ export async function executeRunnerCommand(
     } else if (!task) {
       mkdirSync(worktree, { mode: 0o700 });
     }
+    if (repository) await excludeInputs(worktree, LINEAR_INPUT_DIRECTORY);
     const repositories = commandRepositories(
       command,
       emit,
