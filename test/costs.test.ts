@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { ulid } from "../src/core";
 import { syncWorkspaceMember } from "../src/db";
 import { startDashboardFixture } from "./dashboard-fixture";
@@ -8,9 +9,10 @@ const day = "2026-12-02";
 const observedAt = Date.parse(day);
 const repository = "acme/paws";
 const project = "shared";
+const projectName = "Shared project";
 
 type CostsResponse = {
-  entries: { key: string | null }[];
+  entries: { key: string | null; label: string | null }[];
   total: { agent: { turns: number }; runner: { micros: number } };
 };
 
@@ -27,6 +29,8 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       workspaceId: "workspace",
       ownerUserId: "member",
       linearProjectId: project,
+      linearProjectName: projectName,
+      accountId: "account",
       itemId,
       agent: "codex",
       repository,
@@ -46,6 +50,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       sourceId: "runner",
       kind: "runner" as const,
       linearProjectId: project,
+      linearProjectName: projectName,
       repository,
       itemId,
       ownerUserId: "member",
@@ -71,6 +76,22 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
     await seed(
       db,
       (q) =>
+        q.orm
+          .update(q.t.workspaceUser)
+          .set({ name: "Ada" })
+          .where(eq(q.t.workspaceUser.id, "member")),
+      (q) =>
+        q.orm.update(q.t.workspaceUser).set({ name: "" }).where(eq(q.t.workspaceUser.id, "admin")),
+      (q) =>
+        q.orm.insert(q.t.agentAccount).values({
+          id: "account",
+          label: "Codex team",
+          agent: "codex",
+          workspaceId: "workspace",
+          createdAt: 0,
+          updatedAt: 0,
+        }),
+      (q) =>
         q.orm.insert(q.t.workItem).values(
           [
             { id: itemId, identifier: "PAS-1", issueId: "issue-1" },
@@ -83,11 +104,16 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
             delegationId: id,
             linearIssueId: issueId,
             linearIdentifier: identifier,
-            title: identifier,
+            title:
+              id === earlierItemId
+                ? "Old title"
+                : id === foreignItemId
+                  ? "Foreign title"
+                  : `Issue ${identifier}`,
             state: id === earlierItemId ? "completed" : "queued",
             branchName: `paws/${id}`,
             position: 0,
-            createdAt: id === earlierItemId ? observedAt - 86_400_000 : observedAt,
+            createdAt: observedAt + (id === earlierItemId ? -1 : id === foreignItemId ? 1 : 0),
           })),
         ),
       (q) =>
@@ -117,9 +143,20 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
             id: "c",
             commandId: "c",
             reported: false,
-            ownerUserId: "admin",
+            ownerUserId: null,
             itemId: otherProjectItemId,
-            linearProjectId: "other",
+            linearProjectId: null,
+            linearProjectName: null,
+          },
+          {
+            ...turn,
+            id: "helper",
+            commandId: "helper",
+            itemId: null,
+            ownerUserId: null,
+            linearProjectId: null,
+            linearProjectName: null,
+            repository: null,
           },
           {
             ...turn,
@@ -163,6 +200,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
             itemId: null,
             ownerUserId: null,
             linearProjectId: null,
+            linearProjectName: null,
             repository: null,
             amountMicros: 700n,
           },
@@ -177,6 +215,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
     expect(byRepo.status).toBe(200);
     const repos = (await byRepo.json()) as CostsResponse;
     expect(repos.entries.find((entry) => entry.key === repository)).toMatchObject({
+      label: null,
       agent: {
         inputTokens: 17,
         outputTokens: 12,
@@ -191,7 +230,19 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       vm: { micros: 600, seconds: 20 },
     });
     expect(repos.total.runner.micros).toBe(1300);
-    expect(repos.total.agent.turns).toBe(4);
+    expect(repos.total.agent.turns).toBe(5);
+
+    const members = (await (await request("group=member")).json()) as CostsResponse;
+    expect(members.entries).toMatchObject([
+      { key: null, label: null, agent: { turns: 1 } },
+      { key: "admin", label: "a@x.test" },
+      { key: "member", label: "Ada" },
+      { key: "system", label: "System", agent: { turns: 1 } },
+    ]);
+    const accounts = (await (
+      await request("group=account&account=account")
+    ).json()) as CostsResponse;
+    expect(accounts.entries).toMatchObject([{ key: "account", label: "Codex team" }]);
 
     const items = (await (
       await request("group=item&member=admin", cookie)
@@ -203,6 +254,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       "PAS-1",
       "PAS-2",
       "PAS-3",
+      "system",
       "unused runner time",
     ]);
 
@@ -210,6 +262,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
     expect(issue.entries).toMatchObject([
       {
         key: "PAS-1",
+        label: "Issue PAS-1",
         agent: { inputTokens: 17, turns: 2, costs: [{ currency: "USD", micros: 25 }] },
         runner: { micros: 600, seconds: 12 },
         vm: { micros: 600, seconds: 20 },
@@ -218,31 +271,46 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
     expect(issue.total.agent.turns).toBe(2);
     expect(issue.total.runner.micros).toBe(600);
 
-    const byUlid = (await (await request(`group=item&item=${itemId}`)).json()) as CostsResponse;
-    expect(byUlid.entries).toMatchObject([{ key: "PAS-1", agent: { turns: 1 } }]);
+    const byUlid = (await (
+      await request(`group=item&item=${earlierItemId}`)
+    ).json()) as CostsResponse;
+    expect(byUlid.entries).toMatchObject([
+      { key: "PAS-1", label: "Issue PAS-1", agent: { turns: 1 } },
+    ]);
+    const system = (await (await request("group=item&item=system")).json()) as CostsResponse;
+    expect(system.entries).toMatchObject([{ key: "system", label: "System", agent: { turns: 1 } }]);
 
     const unknown = (await (await request("group=item&item=PAS-404")).json()) as CostsResponse;
     expect(unknown.entries).toEqual([]);
     expect(unknown.total.agent.turns).toBe(0);
 
-    const projects = (await (
-      await request("group=project&item=PAS-1", cookie)
-    ).json()) as CostsResponse;
+    const allProjects = (await (await request("group=project")).json()) as CostsResponse;
+    expect(allProjects.entries).toMatchObject([
+      { key: null, label: null, agent: { turns: 1 } },
+      { key: project, label: projectName, agent: { turns: 3 } },
+      { key: "system", label: "System", agent: { turns: 1 } },
+    ]);
+    const vmProjects = (await (await request("group=project&kind=vm")).json()) as CostsResponse;
+    expect(vmProjects.entries).toMatchObject([{ key: project, label: projectName }]);
+    const projects = (await (await request("group=project", cookie)).json()) as CostsResponse;
     expect(projects.total.agent.turns).toBe(2);
     expect(projects.entries).toMatchObject([
-      { key: project, agent: { turns: 2 } },
-      { key: project, scope: "project", agent: { turns: 3 } },
+      { key: project, label: projectName, agent: { turns: 2 } },
+      { key: project, label: projectName, scope: "project", agent: { turns: 3 } },
     ]);
 
     const kinds = (await (await request("group=kind")).json()) as CostsResponse;
     expect(kinds.entries).toMatchObject([
-      { key: "agent", agent: { turns: 4 } },
+      { key: "agent", agent: { turns: 5 } },
       { key: "runner", runner: { micros: 600 } },
       { key: "unused runner time", runner: { micros: 700 } },
       { key: "vm", vm: { micros: 600 } },
     ]);
     const runners = (await (await request("group=runner&runner=runner")).json()) as CostsResponse;
-    expect(runners.entries.map((entry) => entry.key)).toEqual(["runner", "unused runner time"]);
+    expect(runners.entries).toMatchObject([
+      { key: "runner", label: "Runner" },
+      { key: "unused runner time", label: null },
+    ]);
     const days = (await (await request("")).json()) as CostsResponse;
     expect(days.entries.map((entry) => entry.key)).toEqual([day]);
 
