@@ -357,6 +357,7 @@ export function remoteCloseoutPolicy(
     requestId: string;
     offset?: number;
     hash?: string;
+    includeRulecheckMode: true;
   }) => void,
   answer: (requestId: string, signal: AbortSignal) => Promise<{ answer: string }>,
   signal: AbortSignal,
@@ -396,6 +397,7 @@ export function remoteCloseoutPolicy(
           type: "closeout_policy",
           requestId,
           offset: content.length,
+          includeRulecheckMode: true,
           ...(hash ? { hash } : {}),
         });
         const response = (await answer(requestId, signal)).answer;
@@ -642,7 +644,13 @@ function decodeHostAnswer(response: string, what: string): string {
 }
 
 export type RunnerWorkerEvent =
-  | { type: "closeout_policy"; requestId: string; offset?: number; hash?: string }
+  | {
+      type: "closeout_policy";
+      requestId: string;
+      offset?: number;
+      hash?: string;
+      includeRulecheckMode?: true;
+    }
   | { type: "ci_rerun"; requestId: string; reason: string }
   | { type: "remember"; requestId: string; operations: readonly RunnerRememberOperation[] }
   | ({ type: "recall"; requestId: string } & RunnerRecallRequest)
@@ -1889,9 +1897,6 @@ export async function executeRunnerCommand(
       checkpoint: command.type === "run" && command.checkpoint !== false,
       closeoutStopLimits: command.type === "run" ? command.closeoutStopLimits : undefined,
       ...(command.type === "run" && command.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
-      ...(command.type === "run" && command.rulecheckMode
-        ? { closeoutRulecheckMode: command.rulecheckMode }
-        : {}),
       ...(command.type === "run" ? { fromCi: command.fromCi, carried: command.carried } : {}),
       ...(command.type === "run" && command.closeoutFocus
         ? { closeoutFocus: command.closeoutFocus }

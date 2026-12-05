@@ -152,8 +152,6 @@ export type CloseoutSessionOptions = {
   fromCi?: readonly string[];
   carried?: readonly string[];
   builtinRulecheck?: boolean;
-  /** The repository's Rulecheck mode. The agent's `rulecheck` check is listed only with it. */
-  rulecheckMode?: "shadow" | "enforce";
   focus?: CloseoutFocus;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
 };
@@ -244,7 +242,7 @@ type Listed = {
   dir?: string;
   probe?: { rule: ResolvedRule; bytes: Uint8Array };
   /** Rulecheck with main's rules at `base`, whose `.rulecheck` tree has `digest`. */
-  rulecheck?: { base: string; digest: string };
+  rulecheck?: { base: string; digest: string; mode: "shadow" | "enforce" };
 };
 
 type Prepared =
@@ -365,8 +363,8 @@ export function createCloseoutSession(
         )
       : [];
     const rulecheck =
-      options.probeChecks && options.rulecheckMode
-        ? await listedRulecheck(workspace, policy)
+      options.probeChecks && source.rulecheckMode
+        ? await listedRulecheck(workspace, policy, source.rulecheckMode)
         : undefined;
     const required = [
       ...(rulecheck ? [rulecheck] : []),
@@ -979,8 +977,11 @@ async function runDetachedProbe(
   }
 }
 
-async function listedRulecheck(workspace: string, policy: TreePolicy): Promise<Listed | undefined> {
-  // A policy check named `rulecheck` keeps its id; the built-in one is not listed beside it.
+async function listedRulecheck(
+  workspace: string,
+  policy: TreePolicy,
+  mode: "shadow" | "enforce",
+): Promise<Listed | undefined> {
   if ([...policy.setup, ...policy.items].some((item) => item.id === RULECHECK_CHECK_ID))
     return undefined;
   const env = commandEnv();
@@ -994,17 +995,13 @@ async function listedRulecheck(workspace: string, policy: TreePolicy): Promise<L
     differentModel: false,
     matched: [],
     timeoutSeconds: 600,
-    rulecheck: { base, digest },
+    rulecheck: { base, digest, mode },
   };
 }
 
-/**
- * The `RulecheckResult` as stdout. The repository's mode decides the exit, as in Closeout: `shadow`
- * passes with findings or without a judgement, `enforce` passes only clean.
- */
 async function runRulecheckCheck(
   workspace: string,
-  base: string,
+  { base, mode }: NonNullable<Listed["rulecheck"]>,
   head: string,
   options: CloseoutSessionOptions,
 ): Promise<CommandOutcome> {
@@ -1014,15 +1011,10 @@ async function runRulecheckCheck(
     const output = options.signal?.aborted ? "" : "Main has no Rulecheck rules.";
     return { ...NOT_STARTED, cancelled: options.signal?.aborted === true, output, full: output };
   }
-  const enforce = options.rulecheckMode !== "shadow";
   const output = [
     result.outcome === "unjudged"
       ? `Rulecheck couldn't judge this head (${result.reason}).`
-      : result.outcome === "findings" && enforce
-        ? "Rulecheck has findings. This repository enforces Rulecheck: fix them."
-        : result.outcome === "findings"
-          ? "Rulecheck has findings. This repository records them without failing."
-          : undefined,
+      : undefined,
     ...result.findings.map(
       (finding) =>
         `${finding.path}:${finding.line}:${finding.column} ${finding.ruleId}: ${finding.remediation}`,
@@ -1032,7 +1024,7 @@ async function runRulecheckCheck(
     .filter(Boolean)
     .join("\n");
   return {
-    code: result.outcome === "clean" || !enforce ? 0 : 1,
+    code: result.outcome === "clean" || mode === "shadow" ? 0 : 1,
     timedOut: false,
     cancelled: false,
     output,
@@ -1228,17 +1220,17 @@ async function runId(
   },
 ): Promise<string> {
   const { policy, required } = prepared;
-  if (policy.rules.some((rule) => rule.id === id)) {
+  const item = required.find((entry) => entry.id === id);
+  if (!item && policy.rules.some((rule) => rule.id === id)) {
     return options.probeChecks
       ? `Run this probe with id ${probeCheckId(id)}.`
       : `Rule ${id} is not a check this session runs. Paws runs its probe from the Closeout policy after this turn.`;
   }
   const known =
-    [...policy.setup, ...policy.items].some((item) => item.id === id) ||
+    [...policy.setup, ...policy.items].some((entry) => entry.id === id) ||
     (options.probeChecks && policy.rules.some((rule) => probeCheckId(rule.id) === id)) ||
-    required.some((entry) => entry.id === id && entry.rulecheck);
+    item !== undefined;
   if (!known) return `No closeout check ${id}. Call list_checks.`;
-  const item = required.find((entry) => entry.id === id);
   if (item === undefined) return `Check ${id} is not required for the current changes.`;
   if (item.kind === "review") {
     return `Review ${id} requires a different model. An independent reviewer runs it after this turn.`;
@@ -1330,23 +1322,16 @@ async function execute(
   const base = await comparisonBase(workspace);
   const probe = item.probe;
   const checked = item.rulecheck;
-  const argv = checked
-    ? ["rulecheck", "check"]
-    : probe && base && head
-      ? probeArgv(probe.rule, base, head)
-      : (item.exec ?? []);
+  const argv = probe && base && head ? probeArgv(probe.rule, base, head) : (item.exec ?? []);
   if (probe && (!base || !head))
     return { ok: false, text: "The probe base or head is unavailable." };
   if (checked && !head) return { ok: false, text: "The Rulecheck head is unavailable." };
-  // Rulecheck is Paws' own check, not a command from the policy.
-  if (!checked) {
-    try {
-      options.allowCommand?.(argv);
-    } catch (error) {
-      journalCaught(error, "session.execute.allowCommand", item?.id);
-      const message = error instanceof Error ? error.message : String(error);
-      return { ok: false, text: message };
-    }
+  try {
+    if (!checked) options.allowCommand?.(argv);
+  } catch (error) {
+    journalCaught(error, "session.execute.allowCommand", item?.id);
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, text: message };
   }
   const cleanBefore = await clean(workspace);
   const covered = await coveredOf(workspace, item, policyDigest);
@@ -1382,7 +1367,7 @@ async function execute(
       ? await runDetachedProbe(workspace, probe, base, head, options, draft)
       : undefined;
   const ranRulecheck =
-    checked && head ? await runRulecheckCheck(workspace, checked.base, head, options) : undefined;
+    checked && head ? await runRulecheckCheck(workspace, checked, head, options) : undefined;
   const tests =
     item.select !== undefined && head !== null && missing === undefined
       ? await runTestCheck({

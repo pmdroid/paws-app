@@ -58,6 +58,7 @@ const question = z.strictObject({
 const policyRequest = z.strictObject({
   type: z.literal("closeout_policy"),
   requestId: z.uuid(),
+  includeRulecheckMode: z.literal(true).optional(),
   offset: z
     .number()
     .int()
@@ -672,6 +673,7 @@ export function openExecutionJournal(root: string) {
           } else if (policy.success) {
             event = {
               type: "closeout_policy",
+              ...(policy.data.includeRulecheckMode ? { includeRulecheckMode: true } : {}),
               ...(policy.data.offset === undefined ? {} : { offset: policy.data.offset }),
               ...(policy.data.hash === undefined ? {} : { hash: policy.data.hash }),
             };

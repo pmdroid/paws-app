@@ -22,7 +22,6 @@ export type RulecheckResult = {
   reason?: string;
 };
 
-/** The check id the agent's session lists Rulecheck under, and Paws carries when it reuses it. */
 export const RULECHECK_CHECK_ID = "rulecheck";
 
 /**

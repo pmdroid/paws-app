@@ -6073,16 +6073,7 @@ export class Orchestrator {
     let stoppedOnRule: string | undefined;
     const rulecheckScheduled = mirror && (await hasRulecheckRules(mirror.path, base));
     const repoSettings = repository
-      ? await (async () => {
-          const storedMode = await this.store.run(function* (q) {
-            const scope = yield* itemOwnerScopeRowSteps(q, item.id);
-            if (!scope?.workspaceId) return undefined;
-            const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
-            return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
-          });
-          const file = await this.readRepositoryFile(item.id, repository);
-          return resolveRepositorySettings(file, { ruleMode: storedMode });
-        })()
+      ? await this.repositorySettings(item.id, repository)
       : undefined;
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
@@ -10930,6 +10921,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       : this.readRepositoryFile(item.id, repository);
   }
 
+  private async repositorySettings(
+    itemId: string,
+    repository: RepositoryBinding,
+    file?: RepositoryConfig,
+  ) {
+    const storedMode = await this.store.run(function* (q) {
+      const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+      if (!scope?.workspaceId) return undefined;
+      const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
+      return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
+    });
+    return resolveRepositorySettings(file ?? (await this.readRepositoryFile(itemId, repository)), {
+      ruleMode: storedMode,
+    });
+  }
+
   private async repositoryLimits(itemId: string) {
     const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, itemId));
     if (repository) return (await this.readRepositoryFile(itemId, repository)).limits;
@@ -14200,14 +14207,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       runtimes: () => this.runtimeList(item, repo, mirror ? "mirror" : "checkout"),
     };
     if (input.role !== "implementer") return runtimes;
-    const limits =
-      input.readOnly || !this.options.readRepositoryConfig
-        ? undefined
-        : (await this.readRepositoryFile(item.id, repository)).limits;
-    const refusals = limits?.stop_hook_refusals;
-    const unavailable = limits?.closeout_unavailable;
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
+    const file =
+      !input.readOnly && (working || this.options.readRepositoryConfig)
+        ? await this.readRepositoryFile(item.id, repository)
+        : undefined;
+    const refusals = file?.limits?.stop_hook_refusals;
+    const unavailable = file?.limits?.closeout_unavailable;
+    const rulecheckMode = working
+      ? (await this.repositorySettings(item.id, repository, file)).ruleMode.value
+      : undefined;
     const repositories = working
       ? await repositoryTools(this.store, item, this.options.readDescriptionConfig)
       : undefined;
@@ -14285,6 +14295,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return load.ok && !load.absent
           ? {
               ...load,
+              ...(rulecheckMode ? { rulecheckMode } : {}),
               published: await this.store.run((q) => publishedEvidenceSteps(q, item.id)),
             }
           : load;

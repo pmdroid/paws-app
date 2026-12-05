@@ -78,6 +78,7 @@ export type PolicyFilesLoad =
       digest: string;
       files: ReadonlyMap<string, Uint8Array>;
       published?: readonly PublishedEvidence[];
+      rulecheckMode?: "shadow" | "enforce";
     }
   | { ok: false; message: string; unavailable?: true };
 
