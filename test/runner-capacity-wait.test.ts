@@ -40,6 +40,7 @@ import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
@@ -271,6 +272,7 @@ async function capacity(mixed: boolean) {
   });
 
   const started = new Set<string>();
+  const fifthStarted = Promise.withResolvers<void>();
   const sim = { stopped: false };
   const handled = new Set<string>();
   const runner = (async () => {
@@ -294,11 +296,13 @@ async function capacity(mixed: boolean) {
             ...receipt(command),
             models: [{ id: "fixture-implement-model", name: "Fixture" }],
           });
-        if (command.type === "run")
-          started.add(
-            (await listWorkItems(db)).find((item) => item.currentRunId === command.runId)!
-              .linearIdentifier,
-          );
+        if (command.type === "run") {
+          const identifier = (await listWorkItems(db)).find(
+            (item) => item.currentRunId === command.runId,
+          )!.linearIdentifier;
+          started.add(identifier);
+          if (identifier === "ENG-5") fifthStarted.resolve();
+        }
       }
       await Bun.sleep(5);
     }
@@ -384,15 +388,17 @@ async function capacity(mixed: boolean) {
       ),
     ).toHaveLength(5);
     loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
-    const deadline = Date.now() + 20_000;
+    await fifthStarted.promise;
     const parked = async () =>
       (await listJobs(db)).filter(
         (job) =>
           job.status === "pending" &&
           (job.payload as { capacityWait?: unknown }).capacityWait !== undefined,
       ).length;
-    while (Date.now() < deadline && !(started.has("ENG-5") && (await parked()) === 4))
-      await Bun.sleep(10);
+    await waitFor(async () => (await parked()) === 4, {
+      what: "four jobs parked waiting for runner capacity",
+      observe: parked,
+    });
     const items = await listWorkItems(db);
     const identifierOf = new Map(items.map((item) => [item.id, item.linearIdentifier]));
     const itemJob = (job: Job) =>
