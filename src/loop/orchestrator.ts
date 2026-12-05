@@ -7342,6 +7342,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const unfinished =
       fromTurn &&
       !rulecheckUnjudged &&
+      !awaitsVisualReview(result) &&
       held.length === 0 &&
       result?.outcome !== "invalid" &&
       decision?.policy.digest &&
