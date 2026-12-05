@@ -14,7 +14,7 @@ import { delimiter, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { startAskTeamBridge } from "../src/acp/ask-team";
-import { encodePolicyFiles, workspacePolicyFiles } from "../src/closeout-spec";
+import { workspacePolicyFiles } from "../src/closeout-spec";
 import * as probes from "../src/closeout-spec/run/probe";
 import { ulid } from "../src/core";
 import { RunnerJobSchema } from "../src/runner-execution";
@@ -431,9 +431,6 @@ test.each([
     home,
     resultsGid: process.getgid!(),
     mise: { path: mise },
-    async answer() {
-      return { answer: encodePolicyFiles(policy) };
-    },
     async runAgent() {
       throw new Error("Checks started an agent");
     },
@@ -465,7 +462,7 @@ test.each([
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  expect(events.filter((event) => event.type === "closeout_policy")).toHaveLength(1);
+  expect(events.every((event) => event.type === "closeout")).toBe(true);
   expect(
     events
       .filter((event) => event.type === "closeout" && event.progress.type === "started")

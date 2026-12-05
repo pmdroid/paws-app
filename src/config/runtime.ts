@@ -18,6 +18,7 @@ const PAWS_ROLES: readonly PawsRole[] = ["all", "web", "worker"];
 export type RuntimeConfig = {
   env: PawsEnv;
   role: PawsRole;
+  closeoutChecksCommand: boolean;
   file: PawsConfigFile;
   configError: string | null;
   linearTeam: string | null;
@@ -98,6 +99,7 @@ export function loadRuntime(source: EnvSource = process.env): RuntimeConfig {
   return {
     env,
     role: readRole(optional(source, "PAWS_ROLE")),
+    closeoutChecksCommand: optional(source, "PAWS_CLOSEOUT_CHECKS_COMMAND") === "on",
     file,
     configError,
     linearTeam: optional(source, "LINEAR_TEAM"),

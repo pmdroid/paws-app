@@ -19,6 +19,7 @@ import {
 } from "../runner-protocol";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import {
+  checkoutPolicyFiles,
   createCloseoutSession,
   createReviewCommandRunner,
   type CloseoutSessionEvent,
@@ -1623,10 +1624,10 @@ export async function executeRunnerCommand(
     if (installed.failure !== undefined) throw new RuntimeInstallFailure(installed.failure);
     if (checks) {
       enterPhase("closeout");
-      if (!options.answer) throw new Error("Runner Closeout policy transport is unavailable");
       const signal = options.signal!;
       const closeout = createCloseoutSession(worktree, {
-        policy: remoteCloseoutPolicy(emit, options.answer, signal),
+        policy: () =>
+          checkoutPolicyFiles(worktree, command.repository.mainSha ?? command.repository.baseSha),
         signal,
         builtinRulecheck: true,
         rulesFirst: command.closeoutRulesFirst,

@@ -537,7 +537,10 @@ export async function probeRunnerOrchestration(
               if (reverifying) laterDispatches++;
               const item = (await getWorkItem(db, itemId))!;
               assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
-              const checks = options.checksCommand !== undefined;
+              const checks =
+                options.checksCommand !== undefined ||
+                options.closeoutChecks === "policy" ||
+                options.closeoutChecks === "rulecheck";
               calls.push({
                 role: options.role,
                 prepare: !!options.prepareOnly,

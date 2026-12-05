@@ -1,12 +1,30 @@
+import { ulid } from "../../src/core";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { getItemCandidate, getWorkItemRepository, listWorkItems } from "../../src/db";
+import { createRunnerResults } from "../../src/runner-results";
+import { createRunnerWork } from "../../src/runner-work";
+import { workspaceWithRunners } from "../runner-slot-fixture";
+import { seed } from "../pglite-fixtures";
+import { RUNNER_LEASE_MS, RunnerResultSchema } from "../../src/runner-protocol";
 import candidateCi, { checks } from "./candidate-ci-shards";
-import type { Proof } from "./harness";
+import { ACME, type Proof } from "./harness";
 
 let pendingAtTurnEnd = false;
-let checksCommandDispatched = false;
+let checksElapsed = 0;
+let paired: { runnerId: string; workspaceId: string };
 
 export default {
-  covers: [...candidateCi.covers, "src/acp/run.ts", "src/acp/ask-team.ts"],
-  summary: "OpenCode ends its turn and the runner checks command runs test before pull request CI.",
+  covers: [
+    ...candidateCi.covers,
+    "src/runner-runtime/**",
+    "src/runner-work/**",
+    "src/runner-worker/**",
+  ],
+  summary:
+    "Closeout accepts a checks command that takes longer than one lease before pull request CI.",
+  closeoutChecksCommand: true,
   policy: candidateCi.policy,
   agent: candidateCi.agent,
   remoteExecution(db) {
@@ -16,7 +34,94 @@ export default {
       agentForItem() {
         const run = remote.agentForItem();
         return async (options) => {
-          if (options.checksCommand) checksCommandDispatched = true;
+          if (options.checksCommand) {
+            const [item] = await listWorkItems(db);
+            const runId = item!.currentRunId!;
+            const repo = (await getWorkItemRepository(db, item!.id))!;
+            const setRemote = (remoteUrl: string) =>
+              seed(db, (q) =>
+                q.orm
+                  .update(q.t.workItemRepository)
+                  .set({ remoteUrl })
+                  .where(eq(q.t.workItemRepository.itemId, item!.id)),
+              );
+            const remoteUrl = `https://github.com/${ACME.repository}.git`;
+            const repository = {
+              ...repo,
+              remoteUrl,
+              baseSha: (await getItemCandidate(db, item!.id))!.sha,
+            };
+            const start = Date.now();
+            let now = start;
+            const work = createRunnerWork({
+              store: db,
+              keyId: "proof",
+              privateKey: generateKeyPairSync("ed25519").privateKey,
+              eventKey: Buffer.alloc(32),
+              now: () => now,
+            });
+            const identity = {
+              ...paired,
+              itemId: item!.id,
+              runId,
+              repository,
+              issuedAt: start,
+              expiresAt: start + 10 * RUNNER_LEASE_MS,
+            };
+            await setRemote(remoteUrl);
+            try {
+              await work.assign({
+                ...identity,
+                type: "run",
+                id: "agent",
+                generation: 1,
+                prompt: "Implement",
+                profile: { agent: "opencode", model: null },
+              });
+              await work.finish(runId, 1);
+              await work.assign({
+                ...identity,
+                type: "checks",
+                id: "checks",
+                generation: 2,
+                closeoutRulesFirst: true,
+                rulecheckMode: options.checksCommand.rulecheckMode,
+              });
+              await work.acknowledge(paired.runnerId, "checks");
+              await assert.rejects(work.currentAsync(runId, 1), /fenced/);
+              for (let beat = 0; beat < 3; beat++) {
+                now += RUNNER_LEASE_MS;
+                const reply = await work.heartbeat(
+                  paired.runnerId,
+                  1,
+                  {},
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  [{ runId, generation: 2 }],
+                );
+                assert.equal(reply.leases[0]?.expiresAt, now + RUNNER_LEASE_MS);
+              }
+              const result = await run(options);
+              const key = { ...paired, runId, generation: 2, commandId: "checks" };
+              const { token } = await work.issueGrant(key);
+              await createRunnerResults({ store: db, work, now: () => now }).submit({
+                ...key,
+                token,
+                result: RunnerResultSchema.parse({
+                  ...result,
+                  commandId: key.commandId,
+                  executionId: ulid(now),
+                }),
+              });
+              await work.finish(runId, 2);
+              checksElapsed = now - start;
+              return result;
+            } finally {
+              await setRemote(repo.remoteUrl);
+            }
+          }
           if (options.checkpoint === false || options.role !== "implementer") return run(options);
           const result = await run({ ...options, profile: { agent: "opencode", model: null } });
           const report = JSON.parse(result.closeoutReport ?? "{}") as { pending?: string[] };
@@ -33,6 +138,8 @@ export default {
       'import { test, expect } from "bun:test";\nimport { readFileSync } from "node:fs";\ntest("widget count", () => expect(readFileSync("widgets.txt", "utf8")).toBe("12\\n"));\n',
   },
   async run(proof) {
+    const { workspace, pair } = await workspaceWithRunners(proof.store, ACME.repository);
+    paired = { workspaceId: workspace.id, runnerId: await pair("checks-proof", 1, null) };
     await proof.delegate();
     const opened = await proof.waitFor(
       "Closeout accepts the candidate and opens the pull request while CI is pending",
@@ -50,7 +157,7 @@ export default {
     proof.expect(
       "OpenCode leaves test pending, the checks command passes it, and pull request CI is still pending",
       pendingAtTurnEnd &&
-        checksCommandDispatched &&
+        checksElapsed >= 3 * RUNNER_LEASE_MS &&
         opened &&
         state === "merge_queue" &&
         body.includes("- test (command): passed attempt") &&
@@ -62,7 +169,7 @@ export default {
         proof.github.merged.size === 0,
       {
         pendingAtTurnEnd,
-        checksCommandDispatched,
+        checksElapsed,
         state,
         candidatePushes,
         candidateRequests,

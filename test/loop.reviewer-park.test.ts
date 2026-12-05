@@ -141,6 +141,7 @@ async function verified(
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
+      closeoutChecksCommand: Boolean(rulecheck),
       ...(itemRunners
         ? {
             // oxlint-disable-next-line require-yield
@@ -171,7 +172,9 @@ async function verified(
     verification,
     async rulecheckReport() {
       const file = sessionCloseoutPath(layout.pawsRoot, itemPathId(await state()));
-      return JSON.parse(readSessionCloseout(file)!.report);
+      return JSON.parse(
+        (readSessionCloseout(file + ".rulecheck") ?? readSessionCloseout(file))!.report,
+      );
     },
     async verdict() {
       const task = itemPathId(await state());

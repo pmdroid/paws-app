@@ -2223,7 +2223,7 @@ export function createRemoteAgentRunner(options: {
                     }))
                   );
                 });
-                if (!recovered?.retryable) throw error;
+                if (!recovered?.retryable || isChecks) throw error;
                 throw await lostRun("the runner no longer reports the command");
               }
               const interrupted = await owned(function* (q) {
@@ -2239,6 +2239,7 @@ export function createRemoteAgentRunner(options: {
                 );
               });
               if (!interrupted?.retryable) throw error;
+              if (isChecks) throw error;
               if (await heartbeatLost())
                 throw new RetryableRunnerError(
                   selected.id,
@@ -2838,7 +2839,7 @@ export function createRemoteAgentRunner(options: {
           }
           if (assigned.type === "task" && (complete.candidateSha || complete.reviewText))
             throw new Error("Remote response task returned code work");
-          if (options.transcripts) {
+          if (assigned.type !== "checks" && options.transcripts) {
             await work.currentAsync(assigned.runId, assigned.generation);
             const bytes = await options.transcripts.download(
               assigned.runId,
@@ -3265,6 +3266,8 @@ export function createRemoteAgentRunner(options: {
         try {
           const move: HandoverMove = {};
           const interruption = { retried: false, unidentified: [] as string[] };
+          if (input.checksCommand)
+            return await attempt(input, [], undefined, () => {}, move, interruption, undefined);
           const moving: FailoverAttempt = async (next, excluded, limit, placed, recovery) => {
             try {
               return await attempt(next, excluded, limit, placed, move, interruption, recovery);

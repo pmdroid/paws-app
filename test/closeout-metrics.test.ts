@@ -56,7 +56,8 @@ items:
   return bare;
 }
 
-async function runScenario(noReport: boolean) {
+async function runScenario(noReport: boolean, commandFailure?: "lost" | "empty") {
+  const checks: boolean[] = [];
   const root = await mkdtemp(path.join(tmpdir(), "paws-closeout-metrics-"));
   const bare = await originRepo(root);
   const pawsRoot = path.join(root, "paws");
@@ -81,7 +82,10 @@ async function runScenario(noReport: boolean) {
     repository,
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
       if (options.checkpoint !== false) return runAgent(options);
-      if (noReport)
+      checks.push(Boolean(options.checksCommand));
+      if (options.checksCommand && commandFailure === "lost")
+        throw new Error("Runner work is fenced.");
+      if (noReport || (options.checksCommand && commandFailure === "empty"))
         return {
           role: "implementer",
           stopReason: "end_turn",
@@ -143,6 +147,7 @@ async function runScenario(noReport: boolean) {
       client: githubClient(bare, github),
     }),
     launch,
+    closeoutChecksCommand: commandFailure !== undefined,
     remoteCloseoutRetry: { attempts: 1, delayMs: 1 },
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
   });
@@ -156,7 +161,10 @@ async function runScenario(noReport: boolean) {
       payload: "{}",
     } as AcceptedLinearEvent);
     await jobs.tick();
-    expect((await listWorkItems(db)).length).toBe(1);
+    const items = await listWorkItems(db);
+    expect(items.length).toBe(1);
+    expect(checks).toEqual(commandFailure ? [true, false] : [false]);
+    expect(Boolean(items[0]?.acceptedHead)).toBe(!noReport);
     return defaultRecorder.drain(Number.POSITIVE_INFINITY);
   } finally {
     await orchestrator.shutdown();
@@ -176,4 +184,9 @@ test("Closeout records agent turns per verification and checks runs without resu
   expect(emptyTurns?.count).toBe(1);
   const withoutResults = emptyRows.find((row) => row.name === "closeout.checks_without_results");
   expect(withoutResults?.count).toBe(1);
+
+  for (const failure of ["lost", "empty"] as const) {
+    const fallback = await runScenario(false, failure);
+    expect(fallback.find((row) => row.name === "closeout.checks_without_results")?.count).toBe(1);
+  }
 }, 60_000);

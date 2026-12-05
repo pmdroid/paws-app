@@ -283,6 +283,17 @@ export async function trustedChangedPaths(
     : { ok: false, message: `changed paths are unavailable: ${read.stderr.split("\n")[0]}` };
 }
 
+export function checkoutPolicyFiles(repo: string, commit: string): Promise<PolicyFilesLoad> {
+  return loadPolicyFiles({
+    repo,
+    git: {
+      ...localGitReader,
+      fetchOriginMain: async () => ({ ok: true, commit }),
+      lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
+    },
+  });
+}
+
 export async function trustedPolicyFiles(repo: string): Promise<PolicyFilesLoad> {
   return loadPolicyFiles({
     repo,

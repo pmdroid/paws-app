@@ -582,6 +582,12 @@ export const SignedRunnerCommandSchema = z.strictObject({
 });
 
 export type RunnerCommand = z.infer<typeof RunnerCommandSchema>;
+
+export function isLeasedRunnerCommand(
+  command: Pick<RunnerCommand, "type">,
+): command is Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }> {
+  return ["run", "review", "task", "checks"].includes(command.type);
+}
 export type RunnerRepository = z.infer<typeof RunnerRepositorySchema>;
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
 export type RunnerSlackReplyScope = z.infer<typeof RunnerSlackReplyScopeSchema>;
