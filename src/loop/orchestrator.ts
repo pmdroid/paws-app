@@ -8343,12 +8343,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         });
     const lease = await this.lease(item, candidateHead, live.controller.signal);
     if (!lease) return { kind: "returned" };
+    if (
+      !storedCandidate &&
+      (await git(["-C", worktree, "rev-parse", ref])).trim() !== candidateHead
+    )
+      throw new Error("The candidate head changed before publication.");
     const published = await publishAccepted({
       accepted: true,
       evidence,
       worktree,
       expected: lease.expected,
-      ...(storedCandidate ? { candidate: candidateHead } : { ref: candidateHead }),
+      ...(storedCandidate ? { candidate: candidateHead } : ref === "HEAD" ? {} : { ref }),
       issue: item.linearIdentifier,
       branchKey: taskBranchKey(item),
       owner: repository.owner,
