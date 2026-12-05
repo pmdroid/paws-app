@@ -62,13 +62,10 @@ test("repository agent settings scope member reads and require admin access to w
       "version: 1\nagents:\n  allowed: [codex]\n  implementer: { agent: codex, model: gpt-6.2-sol, effort: high }\n  reviewer: { agent: codex }\n",
     );
     const requested = { implementer, reviewer: { agent: "codex", model: null } };
-    const member = await (await call("member", "GET")).json();
-    expect(member).toEqual({
-      repository: REPOSITORY,
-      mainCommit,
-      requested,
-      effective: expect.any(Object),
-    });
+    const member = await call("member", "GET");
+    const { effective, ...fields } = (await member.json()) as Record<string, unknown>;
+    expect(fields).toEqual({ repository: REPOSITORY, mainCommit, requested });
+    expect(effective).toEqual(expect.any(Object));
     expect(await (await call("admin", "GET")).json()).toEqual({
       repository: REPOSITORY,
       ...settings,
@@ -82,7 +79,7 @@ test("repository agent settings scope member reads and require admin access to w
       },
       mainCommit,
       requested,
-      effective: member.effective,
+      effective,
     });
     expect((await call("admin", "PUT", { allowedAgents: null })).status).toBe(409);
     expect((await call("admin", "PUT", { reviewer })).status).toBe(409);
