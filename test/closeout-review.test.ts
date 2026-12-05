@@ -7,6 +7,7 @@ import {
   createFakeReviewCommandRunner,
   createReviewCommandRunner,
   findingsJsonSchema,
+  parseReviewEvents,
   reaskArgv,
   reviewArgv,
   runReviewCommand,
@@ -45,6 +46,54 @@ const claudeEvents = (session: string, model: string, result: Record<string, unk
   );
 
 const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: "" });
+
+test("reads Codex review usage without counting cache reads or reasoning twice", () => {
+  const stdout = [
+    '{"type":"thread.started","thread_id":"thread-1"}',
+    '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"[]"}}',
+    '{"type":"turn.completed","usage":{"input_tokens":1234,"cached_input_tokens":1000,"output_tokens":80,"reasoning_output_tokens":30}}',
+  ].join("\n");
+  expect(parseReviewEvents("codex", stdout).usage).toEqual({
+    tokens: {
+      inputTokens: 234,
+      cachedReadTokens: 1000,
+      outputTokens: 80,
+      thoughtTokens: 30,
+      totalTokens: 1314,
+    },
+  });
+});
+
+test("reads Claude review usage and USD cost from the result event", () => {
+  const stdout = [
+    '{"type":"system","subtype":"init","session_id":"session-1","model":"claude-sonnet"}',
+    '{"type":"result","subtype":"success","session_id":"session-1","structured_output":[],"usage":{"input_tokens":12,"cache_read_input_tokens":1000,"cache_creation_input_tokens":80,"output_tokens":50},"total_cost_usd":0.0123}',
+  ].join("\n");
+  expect(parseReviewEvents("claude", stdout).usage).toEqual({
+    tokens: {
+      inputTokens: 12,
+      cachedReadTokens: 1000,
+      cachedWriteTokens: 80,
+      outputTokens: 50,
+      totalTokens: 1142,
+    },
+    cost: { amount: 0.0123, currency: "USD" },
+  });
+});
+
+test("leaves usage absent when the result events report none", () => {
+  expect(parseReviewEvents("codex", '{"type":"turn.completed"}')).not.toHaveProperty("usage");
+  expect(parseReviewEvents("claude", '{"type":"result","result":"[]"}')).not.toHaveProperty(
+    "usage",
+  );
+});
+
+test("keeps unknown counts absent and preserves reported zeroes", () => {
+  const stdout = '{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":0}}';
+  expect(parseReviewEvents("codex", stdout).usage).toEqual({
+    tokens: { outputTokens: 0, totalTokens: 100 },
+  });
+});
 
 describe("runReviewCommand runs the agent's review command", () => {
   let cwd: string;
@@ -95,6 +144,7 @@ describe("runReviewCommand runs the agent's review command", () => {
       ok: true,
       producer: { session: "thread-codex", model: "gpt-5-codex", provider: "openai" },
       findings: [finding("P1", "The constant changed.")],
+      usage: { tokens: { outputTokens: 5, totalTokens: 15 } },
     });
   });
 
@@ -183,12 +233,35 @@ describe("runReviewCommand runs the agent's review command", () => {
     if (!outcome.ok) return;
     expect(outcome.producer.session).toBe("thread-1");
     expect(outcome.findings).toEqual([finding("P2", "Dropped caller.")]);
+    expect(outcome.usage).toBeUndefined();
   });
 
   test("re-asks once in the same Claude session, then parses", async () => {
     const runner = createFakeReviewCommandRunner([
-      ok(claudeEvents("claude-1", "claude-model", { result: "No issues found." })),
-      ok(claudeEvents("claude-1", "claude-model", { result: "[]" })),
+      ok(
+        claudeEvents("claude-1", "claude-model", {
+          result: "No issues found.",
+          usage: {
+            input_tokens: 10,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 200,
+            output_tokens: 5,
+          },
+          total_cost_usd: 0.125,
+        }),
+      ),
+      ok(
+        claudeEvents("claude-1", "claude-model", {
+          result: "[]",
+          usage: {
+            input_tokens: 20,
+            cache_read_input_tokens: 200,
+            cache_creation_input_tokens: 0,
+            output_tokens: 6,
+          },
+          total_cost_usd: 0.25,
+        }),
+      ),
     ]);
     const outcome = await review(runner, "claude", "claude-model");
     expect(runner.calls).toHaveLength(2);
@@ -199,6 +272,16 @@ describe("runReviewCommand runs the agent's review command", () => {
       ok: true,
       producer: { session: "claude-1", model: "claude-model", provider: "anthropic" },
       findings: [],
+      usage: {
+        tokens: {
+          inputTokens: 30,
+          cachedReadTokens: 200,
+          cachedWriteTokens: 200,
+          outputTokens: 11,
+          totalTokens: 441,
+        },
+        cost: { amount: 0.375, currency: "USD" },
+      },
     });
   });
 

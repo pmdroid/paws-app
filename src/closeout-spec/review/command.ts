@@ -24,7 +24,21 @@ export interface ReviewCommandRunner {
   run(request: ReviewCommandRequest): Promise<ReviewCommandResult>;
 }
 
-/** Final message and identity read from a review command's JSON events. */
+type ReviewTokenUsage = {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  thoughtTokens?: number;
+  cachedReadTokens?: number;
+  cachedWriteTokens?: number;
+};
+
+export type ReviewCommandUsage = {
+  tokens?: ReviewTokenUsage;
+  cost?: { amount: number; currency: "USD" };
+};
+
+/** Final message, identity and usage read from a review command's JSON events. */
 export type ReviewCommandReply = {
   session: string;
   model?: string;
@@ -33,6 +47,7 @@ export type ReviewCommandReply = {
   text: string;
   /** Set when the events report a failed turn. */
   error?: string;
+  usage?: ReviewCommandUsage;
 };
 
 const PROVIDERS: Record<ReviewCommandAgent, string> = { codex: "openai", claude: "anthropic" };
@@ -218,7 +233,7 @@ export function reaskArgv(input: {
   ];
 }
 
-/** Reads session, model, provider, and the final message from JSON Lines events. */
+/** Reads the review result from JSON Lines events. */
 export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): ReviewCommandReply {
   const reply: ReviewCommandReply = { session: "", text: "" };
   for (const line of stdout.split("\n")) {
@@ -228,10 +243,67 @@ export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): Re
     if (model) reply.model = model;
     const provider = stringField(event, "model_provider") ?? stringField(event, "provider");
     if (provider) reply.provider = provider;
+    if (event.type === (agent === "codex" ? "turn.completed" : "result")) {
+      const usage = readReviewUsage(agent, event);
+      if (usage) reply.usage = usage;
+    }
     if (agent === "codex") readCodexEvent(event, reply);
     else readClaudeEvent(event, reply);
   }
   return reply;
+}
+
+function readReviewUsage(
+  agent: ReviewCommandAgent,
+  event: Record<string, unknown>,
+): ReviewCommandUsage | undefined {
+  const codex = agent === "codex";
+  const raw = isRecord(event.usage) ? event.usage : {};
+  const input = tokenCount(raw.input_tokens);
+  const output = tokenCount(raw.output_tokens);
+  const cachedRead = tokenCount(codex ? raw.cached_input_tokens : raw.cache_read_input_tokens);
+  const cachedWrite = codex ? undefined : tokenCount(raw.cache_creation_input_tokens);
+  const thought = codex ? tokenCount(raw.reasoning_output_tokens) : undefined;
+  let uncachedInput = input;
+  if (codex)
+    uncachedInput =
+      input !== undefined && cachedRead !== undefined ? tokenCount(input - cachedRead) : undefined;
+
+  // Codex input already includes cache reads. Claude reports both cache counters separately.
+  const total = codex
+    ? sumTokenCounts(input, output)
+    : sumTokenCounts(input, cachedRead, cachedWrite, output);
+  const tokens: ReviewTokenUsage = Object.fromEntries(
+    Object.entries({
+      inputTokens: uncachedInput,
+      outputTokens: output,
+      totalTokens: total,
+      thoughtTokens: thought,
+      cachedReadTokens: cachedRead,
+      cachedWriteTokens: cachedWrite,
+    }).filter(([, value]) => value !== undefined),
+  );
+  const amount = event.total_cost_usd;
+  const cost =
+    !codex && typeof amount === "number" && Number.isFinite(amount) && amount >= 0
+      ? { amount, currency: "USD" as const }
+      : undefined;
+  const hasTokens = Object.keys(tokens).length > 0;
+  if (!hasTokens && !cost) return undefined;
+  return { ...(hasTokens ? { tokens } : {}), ...(cost ? { cost } : {}) };
+}
+
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function sumTokenCounts(...counts: (number | undefined)[]): number | undefined {
+  let total = 0;
+  for (const count of counts) {
+    if (count === undefined) return undefined;
+    total += count;
+  }
+  return tokenCount(total);
 }
 
 function readCodexEvent(event: Record<string, unknown>, reply: ReviewCommandReply): void {
