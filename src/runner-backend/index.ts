@@ -2824,7 +2824,7 @@ export function createRemoteAgentRunner(options: {
           }
           if (assigned.type === "task" && (complete.candidateSha || complete.reviewText))
             throw new Error("Remote response task returned code work");
-          if (options.transcripts) {
+          if (assigned.type !== "checks" && options.transcripts) {
             await work.currentAsync(assigned.runId, assigned.generation);
             const bytes = await options.transcripts.download(
               assigned.runId,

@@ -42,6 +42,10 @@ import {
   type RunnerResult,
 } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
+import {
+  createFakeRunnerTranscriptObjects,
+  createRunnerTranscripts,
+} from "../src/runner-transcripts";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seedCandidate } from "./helpers";
@@ -57,7 +61,7 @@ type CloseoutCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review
 
 type AgentRead = NonNullable<Parameters<typeof createRemoteAgentRunner>[0]["agentRead"]>;
 
-async function fixture(agentRead?: AgentRead) {
+async function fixture(agentRead?: AgentRead, withTranscripts = false) {
   const root = mkdtempSync(join(tmpdir(), "paws-closeout-restart-"));
   const worktree = join(root, "worktree");
   const env = {
@@ -177,6 +181,14 @@ async function fixture(agentRead?: AgentRead) {
       placement: createRunnerPlacement({ store: db }),
       pollIntervalMs: 5,
       ...(agentRead ? { agentRead } : {}),
+      ...(withTranscripts && {
+        transcripts: createRunnerTranscripts({
+          store: db,
+          work,
+          objects: createFakeRunnerTranscriptObjects(),
+          key: Buffer.alloc(32, 7),
+        }),
+      }),
       // The check run reports the head the worktree already holds.
       async fetchCandidate() {},
     });
@@ -699,9 +711,9 @@ test("a review command carries the brief and earlier findings", async () => {
 }, 60_000);
 
 test.each(["shadow", "enforce"] as const)(
-  "a %s checks run sends an accountless checks command on the wire",
+  "a %s checks run sends an accountless command and returns its report without a transcript",
   async (rulecheckMode) => {
-    const f = await fixture();
+    const f = await fixture(undefined, true);
     try {
       const checks = f.checks(new AbortController().signal);
       const { profile: _, ...accountless } = checks;
@@ -724,7 +736,7 @@ test.each(["shadow", "enforce"] as const)(
       expect("account" in command).toBe(false);
       expect("prompt" in command).toBe(false);
       await f.finish(command, { closeoutReport: REPORT });
-      expect(await running).toMatchObject({ stopReason: "end_turn" });
+      expect(await running).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
     } finally {
       await f.close();
     }
