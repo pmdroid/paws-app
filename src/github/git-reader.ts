@@ -20,7 +20,7 @@ export type GitHubBlobCache = {
   put(sha: string, bytes: Uint8Array): Promise<void>;
 };
 
-type Entry = { mode: string; object: string; path: string };
+type Entry = Awaited<ReturnType<typeof readTree>>[number];
 type Failure = { ok: false; stderr: string };
 
 export type GitHubGitReader = {
@@ -123,7 +123,9 @@ export function createGitHubGitReader(options: {
       }
       return {
         ok: true,
-        blobs: tree.filter((entry) => entry.path === prefix || entry.path.startsWith(`${prefix}/`)),
+        blobs: prefix
+          ? tree.filter((entry) => entry.path === prefix || entry.path.startsWith(`${prefix}/`))
+          : tree,
       };
     },
     async readBlob(repo, object) {

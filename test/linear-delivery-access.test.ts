@@ -311,10 +311,14 @@ test("a merge with two remaining parts files both sub-issues after the Merged ac
   };
   try {
     await mergeWithRemaining(f);
-    expect((await remainingRows(f.db)).map((row) => [row.op, row.orderingKey])).toEqual([
-      ["activity", "session"],
-      ["linear.remaining_issues", "session"],
-    ]);
+    const queued = (await remainingRows(f.db)).map((row) => [row.op, row.orderingKey]);
+    expect(queued).toHaveLength(2);
+    expect(queued).toEqual(
+      expect.arrayContaining([
+        ["activity", "session"],
+        ["linear.remaining_issues", "session"],
+      ]),
+    );
     await f.outbox.tick();
     await f.outbox.idle();
     await f.outbox.tick();

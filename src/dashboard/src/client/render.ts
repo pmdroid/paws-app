@@ -56,6 +56,7 @@ import {
 } from "./format";
 import { routeHref, type Route } from "./route";
 import { itemLabel, parseEngineUrl } from "./format";
+import { issueVmLabel, issueVmProviderLabel } from "./issue-vms";
 import {
   attemptsOf,
   checkFailed,
@@ -562,7 +563,14 @@ function issueProperties(
         "Agent",
         esc(run?.agent ?? item.agent) + (run?.reviewer ? ` · reviewer ${esc(run.reviewer)}` : ""),
       ],
-      ["Runner", esc(run?.runner ?? "Not placed yet")],
+      [
+        "Runner",
+        esc(
+          snapshot.issueVm
+            ? `Issue VM (${issueVmProviderLabel(snapshot.issueVm.provider)}) · ${issueVmLabel(snapshot.issueVm.state)}`
+            : (run?.runner ?? "Not placed yet"),
+        ),
+      ],
       ...(run ? [["Started", esc(ago(run.startedAt, snapshot.generatedAt))] as const] : []),
       ...(time
         ? [["Time budget", `<span class="muted" data-item-now>${esc(time)}</span>`] as const]

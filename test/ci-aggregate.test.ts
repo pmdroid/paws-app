@@ -45,6 +45,7 @@ test("the tooling checks run in a parallel job instead of after every test shard
     "bun run graphql",
     "bun run knip",
     "bun run knip:production",
+    'python3 -I -B deploy/linux/package.py --source "$GITHUB_WORKSPACE" --bun "$(command -v bun)" --version 0.0.0 --platform linux-x64 --output "$RUNNER_TEMP/runner-archive"\n',
     "bun scripts/check-runner-versions.ts --since-latest-release",
   ]);
   expect(aggregate.steps.map((step) => step.run)).toEqual([gate.run!]);

@@ -360,7 +360,8 @@ export function createRemoteSessionAgentRunner(options: {
                     content: { type: "text", text: result.text },
                   },
                 });
-                return { ...result, transcriptPath: "" };
+                const { usage: _usage, ...run } = result;
+                return { ...run, transcriptPath: "" };
               }
               const transcriptRunId = command.purpose === "classify" ? input.runId : command.id;
               const transcript = `${runDir(input.pawsRoot, transcriptRunId)}/acp.jsonl`;
@@ -388,7 +389,8 @@ export function createRemoteSessionAgentRunner(options: {
               }
               input.signal?.throwIfAborted();
               await options.helpers.current(command.id);
-              return { ...result, transcriptPath: transcript };
+              const { usage: _usage, ...run } = result;
+              return { ...run, transcriptPath: transcript };
             }
             await delay(options.pollIntervalMs ?? 250, undefined, { signal: input.signal });
           }

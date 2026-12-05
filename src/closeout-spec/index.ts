@@ -130,6 +130,7 @@ export {
   trustedRootFilesAt,
   upstreamMainFile,
   trustedKnownMain,
+  trustedFirstFileAt,
   trustedMainFile,
   validate,
   validateTree,
@@ -215,3 +216,4 @@ export type { RulecheckResult } from "./run/rulecheck";
 export { parseJunit } from "./tests";
 
 export { ciPattern } from "./ci-pattern";
+export { createFakeGitReader } from "./policy/git";

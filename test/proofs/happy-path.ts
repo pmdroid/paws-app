@@ -2,6 +2,8 @@ import { widgetAgent } from "./fixtures/widget-agent";
 import { getItemCandidate, latestMergeJobSummarySteps, listWorkItemsByStates } from "../../src/db";
 import { ACME, type Proof } from "./harness";
 
+const template = "## Summary\n\n<!-- Describe this change -->\n\n- [ ] Verified";
+
 export default {
   covers: [
     "src/loop/**",
@@ -16,6 +18,7 @@ export default {
   ],
   summary:
     "A delegated issue is implemented, passes Closeout, gets a pull request, merges into main and is marked done in Linear.",
+  files: { ".github/pull_request_template.md": template },
   policy: `specVersion: "0.1"
 items:
   - { id: test, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }
@@ -35,6 +38,14 @@ items:
     proof.expect("the implement turn ran once", turns.length === 1, {
       purposes: proof.launches.map((launch) => launch.purpose),
     });
+    const prompt = turns[0]?.prompt ?? "";
+    proof.expect(
+      "the implementer receives the repository's pull request template",
+      prompt.includes("## Pull request description") &&
+        prompt.includes("Write the `open_pull_request` body in this repository's template.") &&
+        prompt.includes(template),
+      { hasTemplate: prompt.includes(template) },
+    );
     const branch = await proof.itemBranch();
     const pulls = proof.github.calls.filter(
       (call) => call.method === "POST" && call.path.endsWith("/pulls"),
