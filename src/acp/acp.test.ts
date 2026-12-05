@@ -294,7 +294,13 @@ test.each([
   expect(result.acpStopReason).toBe("end_turn");
   const trace = await readResult(files.resultPath);
   expect(trace.askTeam).toEqual({ ok: true, text: "yes" });
-  expect(trace.tools).toEqual(["ask_team", "get_closeout", "run_closeout"]);
+  expect(trace.tools).toEqual([
+    "ask_team",
+    "list_checks",
+    "get_closeout",
+    "run_check",
+    "run_closeout",
+  ]);
   expect(trace.mcpServers[0]?.name).toBe("paws");
   expect(trace.methods).not.toContain("authenticate");
 });
@@ -458,7 +464,13 @@ test("publish_artifact publishes a snapshot through MCP without an ask_team hook
   expect(context?.worktreePath).toBe(layout.worktree);
   expect(context?.role).toBe("implementer");
   const trace = await readResult(files.resultPath);
-  expect(trace.tools).toEqual(["publish_artifact", "get_closeout", "run_closeout"]);
+  expect(trace.tools).toEqual([
+    "publish_artifact",
+    "list_checks",
+    "get_closeout",
+    "run_check",
+    "run_closeout",
+  ]);
   expect(trace.artifact).toEqual({
     ok: true,
     text: "![shot\\[1\\].png](<https://uploads.example/asset.png>)",
@@ -616,7 +628,13 @@ test("update_plan replaces the working checklist through the host tool", async (
     },
   });
   const trace = await readResult(files.resultPath);
-  expect(trace.tools).toEqual(["update_plan", "get_closeout", "run_closeout"]);
+  expect(trace.tools).toEqual([
+    "update_plan",
+    "list_checks",
+    "get_closeout",
+    "run_check",
+    "run_closeout",
+  ]);
   expect(trace.plan).toEqual({ ok: true, text: "Plan updated." });
   expect(plans).toEqual([
     [
@@ -689,7 +707,13 @@ test("post_update posts once and answers a second call within a minute with the 
     },
   });
   const trace = await readResult(files.resultPath);
-  expect(trace.tools).toEqual(["post_update", "get_closeout", "run_closeout"]);
+  expect(trace.tools).toEqual([
+    "post_update",
+    "list_checks",
+    "get_closeout",
+    "run_check",
+    "run_closeout",
+  ]);
   expect(trace.updates).toEqual([
     { ok: true, text: "Posted." },
     { ok: true, text: "Too soon. The next update is allowed in 60 seconds." },
@@ -730,7 +754,13 @@ test("reply posts the trimmed text through its hook and refuses empty text", asy
     },
   });
   const trace = await readResult(files.resultPath);
-  expect(trace.tools).toEqual(["reply", "get_closeout", "run_closeout"]);
+  expect(trace.tools).toEqual([
+    "reply",
+    "list_checks",
+    "get_closeout",
+    "run_check",
+    "run_closeout",
+  ]);
   expect(trace.updates).toEqual([
     { ok: true, text: "Posted in the Linear conversation." },
     { ok: true, text: "Not posted: at most 1 replies per turn" },
@@ -779,7 +809,14 @@ test("ask_team and publish_artifact share one MCP server", async () => {
   });
   const trace = await readResult(files.resultPath);
   expect(trace.mcpServers).toHaveLength(1);
-  expect(trace.tools).toEqual(["ask_team", "publish_artifact", "get_closeout", "run_closeout"]);
+  expect(trace.tools).toEqual([
+    "ask_team",
+    "publish_artifact",
+    "list_checks",
+    "get_closeout",
+    "run_check",
+    "run_closeout",
+  ]);
   expect(trace.askTeam?.text).toBe("yes");
   expect(trace.artifact?.ok).toBe(true);
 });
@@ -884,7 +921,10 @@ test("a read-only run starts the tool bridge for the tools Paws defined", async 
   ).toEqual([{ name: "linear_issue", description: "Read an issue.", inputSchema: {} }]);
 });
 
-test("get_closeout lists the pending check and run_closeout runs it", async () => {
+test.each([
+  ["list_checks", "run_check"],
+  ["get_closeout", "run_closeout"],
+] as const)("%s lists the pending check and %s runs it", async (list, run) => {
   const layout = await layoutRepo();
   await mkdir(join(layout.worktree, ".agents"), { recursive: true });
   await writeFile(
@@ -902,9 +942,9 @@ test("get_closeout lists the pending check and run_closeout runs it", async () =
   );
   const files = await writeScript(layout.root, {
     steps: [
-      { type: "get_closeout" },
-      { type: "run_closeout", id: "check" },
-      { type: "get_closeout" },
+      { type: list },
+      { type: run, id: "check", model: "unused" },
+      { type: list },
       { type: "end" },
     ],
   });
@@ -923,7 +963,13 @@ test("get_closeout lists the pending check and run_closeout runs it", async () =
     updatePlan: { update: async () => undefined },
   });
   const trace = await readResult(files.resultPath);
-  expect(trace.tools).toEqual(["update_plan", "get_closeout", "run_closeout"]);
+  expect(trace.tools).toEqual([
+    "update_plan",
+    "list_checks",
+    "get_closeout",
+    "run_check",
+    "run_closeout",
+  ]);
   const first = JSON.parse(trace.closeouts?.[0] ?? "{}") as { pending?: string[] };
   const second = JSON.parse(trace.closeouts?.[2] ?? "{}") as {
     pending?: string[];
@@ -939,7 +985,7 @@ test("get_closeout lists the pending check and run_closeout runs it", async () =
   });
 });
 
-test("get_closeout lists a failed review's blocking findings under it", async () => {
+test("list_checks lists a failed review's blocking findings under it", async () => {
   const layout = await layoutRepo();
   await mkdir(join(layout.worktree, ".agents", "skills", "review"), { recursive: true });
   await writeFile(join(layout.worktree, ".agents", "skills", "review", "SKILL.md"), "# Review\n");
@@ -960,7 +1006,7 @@ test("get_closeout lists a failed review's blocking findings under it", async ()
     ].join("\n"),
   );
   const files = await writeScript(layout.root, {
-    steps: [{ type: "get_closeout" }, { type: "end" }],
+    steps: [{ type: "list_checks" }, { type: "end" }],
   });
   const line =
     "P1 at src/auth/session.ts:42: unchecked null: the handler reads the user before the check. (session.ts:42 reads user.id)";
@@ -989,10 +1035,10 @@ test("get_closeout lists a failed review's blocking findings under it", async ()
   expect(review?.findings?.[0]).toContain("the handler reads the user before the check");
 });
 
-test("a read-only session lists get_closeout and not run_closeout", async () => {
+test("a read-only session offers both listing names and neither execution name", async () => {
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, {
-    steps: [{ type: "get_closeout" }, { type: "end" }],
+    steps: [{ type: "list_checks" }, { type: "end" }],
   });
   await runAgent({
     role: "implementer",
@@ -1010,10 +1056,10 @@ test("a read-only session lists get_closeout and not run_closeout", async () => 
     askTeam: { ask: async () => ({ answer: "yes" }) },
   });
   const trace = await readResult(files.resultPath);
-  expect(trace.tools).toEqual(["ask_team", "get_closeout"]);
+  expect(trace.tools).toEqual(["ask_team", "list_checks", "get_closeout"]);
 });
 
-test("run_closeout refuses a command the terminal guard denies", async () => {
+test("run_check refuses a command the terminal guard denies", async () => {
   const layout = await layoutRepo();
   const secret = join(layout.home, ".ssh", "id_rsa");
   await writeFile(secret, "secret-key\n");
@@ -1033,9 +1079,9 @@ test("run_closeout refuses a command the terminal guard denies", async () => {
   );
   const files = await writeScript(layout.root, {
     steps: [
-      { type: "get_closeout" },
-      { type: "run_closeout", id: "leak" },
-      { type: "get_closeout" },
+      { type: "list_checks" },
+      { type: "run_check", id: "leak" },
+      { type: "list_checks" },
       { type: "end" },
     ],
   });
@@ -2492,6 +2538,7 @@ for (const agent of ["claude", "codex", "grok"] as const) {
       agent === "grok" ? { type: "closeout_stop" } : { type: "closeout_stop", scriptPath };
     const steps: FakeStep[] = [];
     for (let attempt = 0; attempt < 3; attempt++) {
+      const tool = attempt % 2 === 0 ? "list_checks" : "get_closeout";
       steps.push(
         stop,
         {
@@ -2499,10 +2546,10 @@ for (const agent of ["claude", "codex", "grok"] as const) {
           update: {
             sessionUpdate: "tool_call",
             toolCallId: `status-${attempt}`,
-            title: "get_closeout",
+            title: tool,
           },
         },
-        { type: "get_closeout" },
+        { type: tool },
       );
     }
     const files = await writeScript(root, {
@@ -2534,7 +2581,8 @@ for (const agent of ["claude", "codex", "grok"] as const) {
     expect(trace.closeouts).toHaveLength(3);
     const refusal = {
       decision: "block",
-      reason: "Cannot finish yet. Check test is not finished. Call get_closeout.",
+      reason:
+        "Cannot finish yet. Check test is not finished. Call list_checks before using run_check.",
     };
     expect(trace.stopDecisions).toEqual([refusal, refusal, refusal, {}]);
   });
@@ -3052,7 +3100,7 @@ test("turn-end Closeout marks agent state as closeout and evaluates unprobed rul
   await git(["add", "change.txt"], { cwd: layout.worktree });
   await git(["commit", "-m", "Change"], { cwd: layout.worktree });
   const files = await writeScript(layout.root, {
-    steps: [{ type: "run_closeout", id: "check" }, { type: "end" }],
+    steps: [{ type: "run_check", id: "check" }, { type: "end" }],
   });
   const states: string[] = [];
   const result = await runAgent({

@@ -56,8 +56,8 @@ export type FakeStep =
       checkId?: string;
     }
   | { type: "closeout_stop"; scriptPath?: string }
-  | { type: "get_closeout" }
-  | { type: "run_closeout"; id: string; model?: string }
+  | { type: "list_checks" | "get_closeout" }
+  | { type: "run_check" | "run_closeout"; id: string; model?: string }
   | { type: "opencode_reply"; chunks: string[] }
   | { type: "hang" }
   | { type: "auth_error" }

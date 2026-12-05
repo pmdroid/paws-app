@@ -92,14 +92,14 @@ export function closeoutFinishLine(report: string): string {
     const extra =
       ids.length === 0
         ? ""
-        : `${lead.endsWith(".") ? "" : "."} Pending checks: ${ids.join(", ")}. Call get_closeout.`;
+        : `${lead.endsWith(".") ? "" : "."} Pending checks: ${ids.join(", ")}. Call list_checks before using run_check.`;
     return block(`${lead}${extra}`);
   }
   if (ids.length > 0) {
     const joined = ids.join(", ");
     const sentence =
       ids.length === 1 ? `Check ${joined} is not finished.` : `Checks ${joined} are not finished.`;
-    return block(`Cannot finish yet. ${sentence} Call get_closeout.`);
+    return block(`Cannot finish yet. ${sentence} Call list_checks before using run_check.`);
   }
   return CLOSEOUT_FINISH_ALLOW;
 }
