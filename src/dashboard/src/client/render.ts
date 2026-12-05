@@ -67,6 +67,7 @@ import {
   type CloseoutView,
 } from "./closeout";
 import { renderRuleResults } from "./rules";
+import { ciWaitLine } from "./closeout-activity";
 import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
 import { issueCi, resultsSection } from "./results";
@@ -454,6 +455,13 @@ function closeoutSection(
     verdict && attempt
       ? closeoutSummary(verdict, attemptsOf(verdict), attempt)
       : "Closeout hasn't run yet.";
+  const candidateWait = verdict?.checks.find((check) => check.waiting?.kind === "ci")?.waiting;
+  const currentWait =
+    attempt === verdict?.attempts?.at(-1) &&
+    candidateWait?.kind === "ci" &&
+    !attempt?.checks.some((check) => check.waiting?.kind === "ci")
+      ? candidateWait
+      : null;
   const pr = item.pr && safeHref(item.pr.url);
   const ruleCount =
     attempt?.checks.filter(
@@ -493,7 +501,8 @@ function closeoutSection(
   return `<section id="issue-closeout" class="issue-line-section" aria-label="Closeout"${verdict ? ` data-closeout-item="${esc(verdict.itemId)}"` : ""}>
     <div class="issue-section-heading"><h2>Closeout</h2><span class="issue-meta" data-closeout-summary>${summary}</span>${pr ? `<a class="issue-text-action" href="${esc(pr)}">PR #${item.pr!.number}</a>` : ""}</div>
     ${decisionHref ? `<a class="issue-text-action closeout-decision-link" href="${esc(decisionHref)}">Review decision</a>` : ""}
-    ${verdict ? renderCloseoutChecks(verdict, view, engineUrl) : ""}
+    ${verdict ? renderCloseoutChecks(verdict, view, engineUrl, Date.parse(snapshot.generatedAt)) : ""}
+    ${currentWait ? `<p class="issue-meta">${ciWaitLine(currentWait)}</p>` : ""}
     ${ciFailedWhilePending(snapshot.ciRuns, attempt) ? '<p class="issue-meta">CI already failed on this head, see CI below.</p>' : ""}
     <p class="issue-meta closeout-footer">${disclosures.map(({ label }) => label).join(" · ")}</p>
     ${verdict && run ? evidenceSlot(snapshot, run.id) : ""}

@@ -22,7 +22,8 @@ import {
   parseCheckHash,
   type CheckLogView,
 } from "./closeout";
-import { captureLogs, restoreLogs } from "./log-scroll";
+import { tickCloseoutTimes } from "./closeout-activity";
+import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { readCsrfToken } from "./csrf";
 import {
@@ -107,6 +108,7 @@ const regions = ["#top", "#banner", "#page-content"] as const;
 const painted = new Map<string, string | ReactElement>();
 
 const closeout = emptyCloseoutView();
+const logRequests = new Map<string, symbol>();
 let linkedHash = "";
 /** The path and hash of the link ask card last scrolled to, so a repaint does not scroll again. */
 let linkedCard = "";
@@ -122,6 +124,16 @@ let currentIssueId: string | undefined;
 let showAllDone = false;
 
 document.addEventListener("click", onClick);
+document.addEventListener(
+  "toggle",
+  (event) => {
+    const log = event.target;
+    if (log instanceof HTMLDetailsElement && log.open && log.hasAttribute("data-live-log")) {
+      if (loadOpenLogs()) paint();
+    }
+  },
+  true,
+);
 document.addEventListener("submit", (event) => {
   if (submitVisualReviewAsk(event, reload) || submitQuestionAnswer(event, reload)) return;
   submitLinkAsk(event, reload);
@@ -296,6 +308,7 @@ function readerChanged(): void {
   if (document.getElementById("repositories-settings")) painted.delete("#page-content");
   loader.reset();
   closeout.logs = {};
+  logRequests.clear();
   closeout.filing = {};
   improvementCount.resetCount();
   phase = "loading";
@@ -375,7 +388,15 @@ function schedule(): void {
   if (routeResource(route) === null) return;
   // Stored evidence does not change, and a repaint would interrupt the video.
   if (route.view === "evidence") return;
-  stopPolling = livePoll(() => void reload(), PAGE_POLL_MS);
+  const stopReload = livePoll(() => void reload(), PAGE_POLL_MS);
+  const stopClock =
+    openIssue(route) || route.view === "mergeQueue"
+      ? livePoll(() => tickCloseoutTimes(document), 1000)
+      : null;
+  stopPolling = () => {
+    stopReload();
+    stopClock?.();
+  };
 }
 
 /**
@@ -940,9 +961,24 @@ function loadOpenLogs(): boolean {
     // Evidence rows show no output, and a pending check has none yet.
     if (!check || check.kind === "evidence" || check.state === "pending") continue;
     const revision = checkLogRevision(check.state, page.issue?.generatedAt);
-    if (closeout.logs?.[checkKey(itemId, attempt, checkId)]?.checkState === revision) continue;
-    void loadLog(itemId, attempt, checkId, revision);
-    started = true;
+    const key = checkKey(itemId, attempt, checkId);
+    const previous = closeout.logs?.[key];
+    if (previous?.checkState === revision || logRequests.has(key)) continue;
+    if (check.state === "running") {
+      const log = document.getElementById(`${row.id}-log`);
+      if (!(log instanceof HTMLDetailsElement) || !log.open) continue;
+      if (!previous)
+        for (const stream of log.querySelectorAll<HTMLElement>("[data-follow]:not([hidden])"))
+          followLog(stream);
+    }
+    void loadLog(
+      itemId,
+      attempt,
+      checkId,
+      revision,
+      previous?.status === "loaded" && previous.full,
+    );
+    started ||= closeout.logs?.[key]?.status === "loading";
   }
   return started;
 }
@@ -956,32 +992,39 @@ async function loadLog(
 ): Promise<void> {
   const key = checkKey(itemId, attempt, checkId);
   const logs = (closeout.logs ??= {});
-  const loading: CheckLogView = { status: "loading", checkState };
-  logs[key] = loading;
-  let next: CheckLogView;
+  const previous = logs[key];
+  const runningLog =
+    previous?.status === "loaded" && previous.checkState.startsWith("running:") ? previous : null;
+  const request = Symbol();
+  logRequests.set(key, request);
+  if (!runningLog) logs[key] = { status: "loading", checkState };
+  let next: CheckLogView | undefined;
   try {
     const log = await fetchLog(attempt, checkId, full);
-    if (log === null) return;
-    next = {
-      status: "loaded",
-      checkState,
-      findings: log.findings,
-      detail: log.detail,
-      stdout: log.stdout,
-      stderr: log.stderr,
-      truncated: log.truncated,
-      full,
-    };
+    if (log !== null)
+      next = {
+        status: "loaded",
+        checkState,
+        findings: log.findings,
+        detail: log.detail,
+        stdout: log.stdout,
+        stderr: log.stderr,
+        truncated: log.truncated,
+        full,
+      };
   } catch (caught) {
     journalCaught(caught, "main.loadLog.fetch", itemId);
-    next = {
-      status: "error",
-      checkState,
-      error: caught instanceof Error ? caught.message : "Could not load the log",
-    };
+    const logError = caught instanceof Error ? caught.message : "Could not load the log";
+    next = runningLog
+      ? { ...runningLog, checkState, error: logError }
+      : { status: "error", checkState, error: logError };
   }
-  // A later load of the same row replaced this one.
-  if (closeout.logs?.[key] !== loading) return;
+  if (logRequests.get(key) !== request) return;
+  logRequests.delete(key);
+  if (!next) {
+    if (logs[key]?.status === "loading") delete logs[key];
+    return;
+  }
   logs[key] = next;
   paint();
 }

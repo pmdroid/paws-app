@@ -1,4 +1,6 @@
 import { checkLogRevision } from "./closeout";
+import { tickCloseoutTimes } from "./closeout-activity";
+import { Window } from "happy-dom";
 import {
   openedView,
   fullStatusFixture,
@@ -9,7 +11,7 @@ import {
 import { describe, expect, test } from "bun:test";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { parseIssueDetailResponse } from "../contract";
+import { parseIssueDetailResponse, type StatusCheck, type StatusCheckWait } from "../contract";
 import {
   checkHash,
   checkKey,
@@ -361,4 +363,74 @@ test("running check logs refresh with each detail snapshot while finished logs s
   expect(checkLogRevision("running", "first")).not.toBe(checkLogRevision("running", "second"));
   expect(checkLogRevision("running", "first")).toBe(checkLogRevision("running", "first"));
   expect(checkLogRevision("passed", "first")).toBe(checkLogRevision("passed", "second"));
+});
+
+describe("live Closeout details", () => {
+  const snapshot = Date.parse("2026-12-03T16:27:00Z");
+  const ago = (seconds: number) => new Date(snapshot - seconds * 1000).toISOString();
+  const runUrl = "https://github.com/acme/app/actions/runs/47381783526";
+  const check: StatusCheck = {
+    id: "test",
+    kind: "command",
+    state: "running",
+    command: "bun test",
+    detail: null,
+    runner: "runner-east",
+    elapsedMs: 120_000,
+    lastActivityAt: ago(40),
+    lastAction: "Bash",
+  };
+
+  function show(overrides: Partial<StatusCheck> = {}) {
+    const row = {
+      ...verdict("ENG-101"),
+      attempts: undefined,
+      checks: [{ ...check, ...overrides }],
+    };
+    const { document } = new Window();
+    document.body.innerHTML = renderCloseoutChecks(row, openedView(), null, snapshot, snapshot);
+    return document.body as unknown as HTMLElement;
+  }
+
+  test("a collapsed command shows its runner and clocks, which tick into the quiet state", () => {
+    const body = show();
+    expect(body.textContent).toContain("runner-east · 2m · active 40 s ago");
+    expect(body.textContent).not.toContain("last: Bash");
+    tickCloseoutTimes(body, snapshot + 1000);
+    expect(body.textContent).toContain("2m 1s · active 41 s ago");
+    tickCloseoutTimes(body, snapshot + 560_000);
+    expect(body.querySelector(".closeout-quiet")?.textContent).toBe("quiet for 10 min");
+    expect(show({ lastActivityAt: ago(660) }).querySelector(".closeout-quiet")?.textContent).toBe(
+      "quiet for 11 min",
+    );
+  });
+
+  test("only a live review shows its last tool", () => {
+    expect(show({ kind: "review" }).textContent).toContain("last: Bash");
+    expect(show({ kind: "review", state: "passed" }).textContent).not.toContain("last: Bash");
+  });
+
+  test.each<[StatusCheckWait, string]>([
+    [{ kind: "slot" }, "waiting for a free runner slot"],
+    [
+      { kind: "usage_limit", agent: "codex", resetsAt: "2026-12-03T16:39:00Z" },
+      "waiting: Codex usage limit until Thu 16:39 UTC",
+    ],
+    [{ kind: "usage_limit", agent: "codex", resetsAt: null }, "waiting: Codex usage limit"],
+    [{ kind: "sign_in", agent: "codex" }, "waiting: Codex not signed in on its runner"],
+    [
+      { kind: "ci", check: "test", head: "abcdef123", runUrl: null, since: ago(720) },
+      "waiting for GitHub CI to start · 12 min",
+    ],
+    [
+      { kind: "ci", check: "test", head: "abcdef123", runUrl, since: ago(720) },
+      "waiting for GitHub CI to finish test on abcdef1 · 12 min · run #47381783526",
+    ],
+  ])("pending wait %j replaces elapsed time", (waiting, label) => {
+    const body = show({ state: "pending", waiting });
+    expect(body.textContent).toContain(label);
+    expect(body.querySelector('[data-closeout-clock="elapsed"]')).toBeNull();
+    if (waiting.kind === "ci" && waiting.runUrl)
+      expect(body.querySelector("a")?.getAttribute("href")).toBe(runUrl);
+  });
 });
