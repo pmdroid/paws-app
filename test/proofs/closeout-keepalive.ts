@@ -83,7 +83,7 @@ export default {
           "one ephemeral line at ten minutes after the PR response",
           lines().length === 1 &&
             lines()[0]?.ephemeral === true &&
-            lines()[0].body === "test still running, 10 min (attempt 1). 0 of 1 checks passed.",
+            lines()[0]?.body === "test still running, 10 min (attempt 1). 0 of 1 checks passed.",
           lines(),
         );
 
@@ -96,7 +96,7 @@ export default {
           "two ephemeral lines by minute 22 at standard and detailed",
           lines().length === 2 &&
             lines()[1]?.ephemeral === true &&
-            lines()[1].body.includes("20 min (attempt 1)"),
+            lines()[1]?.body.includes("20 min (attempt 1)"),
           lines(),
         );
 
