@@ -125,6 +125,7 @@ export function readRunnerAnswer(
   spool: RunnerSpool,
   executionId: string,
   requestId: string,
+  options: { logMissing?: boolean } = {},
 ): RunnerAnswer | null {
   z.uuid().parse(requestId);
   let directory: number | undefined;
@@ -162,12 +163,13 @@ export function readRunnerAnswer(
     return answer;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      journalCaught(
-        error,
-        "runner-answers.readRunnerAnswer.openAnswers",
-        null,
-        "optional file may be absent",
-      );
+      if (options.logMissing !== false)
+        journalCaught(
+          error,
+          "runner-answers.readRunnerAnswer.openAnswers",
+          null,
+          "optional file may be absent",
+        );
       return null;
     }
     throw error;
