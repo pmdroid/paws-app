@@ -6001,6 +6001,7 @@ export class Orchestrator {
           agentTurns += 1;
         const result = await runner({
           ...options,
+          ...(options.role === "reviewer" ? await this.trustedRunInputs(item, options) : {}),
           checkoutExclusions,
           ...(networkGit && options.role === "implementer" ? { networkGit } : {}),
         });

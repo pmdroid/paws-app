@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { git } from "../src/acp";
 import { REVIEW_COMMAND_RULE } from "../src/closeout-spec";
 import type { RunnerJob } from "../src/runner-execution";
+import { RUNNER_BIN_DIR, runnerMiseDirectories } from "../src/runner-mise";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -33,6 +34,7 @@ async function reviewOnRunner(input: {
   firstRound?: boolean;
   oauthToken?: string;
   requireToken?: boolean;
+  withRuntime?: boolean;
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-review-"));
   roots.push(root);
@@ -70,14 +72,38 @@ async function reviewOnRunner(input: {
     );
   const record = join(root, "record.json");
   const cli = join(root, input.agent);
+  const mise = join(root, "mise");
+  const runtime = join(runnerMiseDirectories(home).dataDir, "installs", "bun", "1.4.4");
+  if (input.withRuntime) {
+    mkdirSync(join(runtime, "bin"), { recursive: true });
+    writeFileSync(join(runtime, "bin", "bun"), "#!/bin/sh\n", { mode: 0o700 });
+    writeFileSync(
+      mise,
+      `#!/bin/sh
+case "$1" in
+  install) exit 0 ;;
+  where) printf '%s\\n' "$MISE_DATA_DIR/installs/bun/1.4.4" ;;
+  bin-paths) printf '%s\\n' "$MISE_DATA_DIR/installs/bun/1.4.4/bin" ;;
+  *) exit 1 ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+  }
   writeFileSync(
     cli,
     `#!${process.execPath}\n` +
-      `const { execSync } = require("node:child_process");\n` +
+      `const { execSync, execFileSync } = require("node:child_process");\n` +
       `require("node:fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify({\n` +
       `  argv: process.argv.slice(2), cwd: process.cwd(), home: process.env.HOME,\n` +
       `  codexHome: process.env.CODEX_HOME, token: process.env.CLAUDE_CODE_OAUTH_TOKEN,\n` +
       `  head: execSync("git rev-parse HEAD", { encoding: "utf8" }).trim(),\n` +
+      (input.withRuntime
+        ? `  path: process.env.PATH,
+  bunInBash: execFileSync("bash", ["-lc", "command -v bun"], { encoding: "utf8" }).trim(),
+  bunInSh: execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim(),
+`
+        : "") +
       `}));\n` +
       (input.requireToken
         ? `if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) {\n` +
@@ -113,6 +139,7 @@ async function reviewOnRunner(input: {
         baseSha: head,
       },
       prompt: "Review the change with the agent's review command.",
+      ...(input.withRuntime ? { runtimes: [{ tool: "bun", version: "1.4.4" }] } : {}),
       reviewCommand: {
         base: input.base ?? base,
         ...(input.brief ? { brief: input.brief } : {}),
@@ -139,7 +166,8 @@ async function reviewOnRunner(input: {
     workRoot,
     home,
     resultsGid: process.getgid!(),
-    launch: { command: "/forbidden-acp-agent" },
+    launch: { command: "/forbidden-acp-agent", env: { PATH: `${RUNNER_BIN_DIR}:/usr/bin:/bin` } },
+    ...(input.withRuntime ? { mise: { path: mise } } : {}),
     providerCli: () => cli,
   });
   const ran = (() => {
@@ -151,13 +179,41 @@ async function reviewOnRunner(input: {
         codexHome: string;
         token?: string;
         head: string;
+        path?: string;
+        bunInBash?: string;
+        bunInSh?: string;
       };
     } catch {
       return undefined;
     }
   })();
-  return { result, ran, base, head, home, accountHome, worktree: join(workRoot, job.executionId) };
+  return {
+    result,
+    ran,
+    base,
+    head,
+    home,
+    accountHome,
+    runtime,
+    worktree: join(workRoot, job.executionId),
+  };
 }
+
+test("a Codex review finds pinned bun in login and non-login shells", async () => {
+  const { result, ran, runtime } = await reviewOnRunner({
+    agent: "codex",
+    withRuntime: true,
+    events: [
+      { type: "thread.started", thread_id: "thread-1" },
+      { type: "item.completed", item: { type: "agent_message", text: "[]" } },
+    ],
+  });
+  expect(result.run.stopReason).toBe("end_turn");
+  expect(ran?.path?.split(":")[0]).toBe(join(runtime, "bin"));
+  expect(ran?.path?.split(":")).not.toContain(RUNNER_BIN_DIR);
+  expect(ran?.bunInBash).toBe(join(runtime, "bin", "bun"));
+  expect(ran?.bunInSh).toBe(ran?.bunInBash);
+}, 20_000);
 
 test("a Codex review command runs codex exec review of base..head in the run's checkout at head", async () => {
   const { result, ran, base, head, accountHome, worktree } = await reviewOnRunner({
