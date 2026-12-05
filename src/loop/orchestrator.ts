@@ -6456,6 +6456,7 @@ export class Orchestrator {
           incomplete += 1;
           if (input.head === input.base && listsNoChecks(result.closeoutReport)) {
             writeSessionCloseout(input.sessionPath, head, result.closeoutReport);
+            if (command) return;
             break;
           }
           if (incomplete >= 2) break;
