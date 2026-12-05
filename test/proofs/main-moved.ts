@@ -50,7 +50,8 @@ export default {
       queued && (await proof.transitions()).some((row) => row.event === "closeout_accepted"),
       await proof.transitions(),
     );
-    const accepted = /^Head: (\w+)$/m.exec(proof.github.opened[0]?.body ?? "")?.[1] ?? null;
+    const accepted =
+      /\*\*Closeout: accepted\*\* at `(\w+)`/.exec(proof.github.opened[0]?.body ?? "")?.[1] ?? null;
     await proof.pushToMain("SHELVES.md", "# Shelves\n\nShelf a and shelf b.\n", THEIRS);
     proof.github.ci.pending = false;
     const merged = await proof.waitFor(

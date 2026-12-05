@@ -246,6 +246,7 @@ import { resolveModelFamily, type AgentModelCatalog } from "../runner-models";
 import {
   awaitsVisualReview,
   createCloseoutGate,
+  formatStoredPullRequestCloseout,
   PolicyFetchError,
   bypassable,
   readReviewRounds,
@@ -8309,8 +8310,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     if (await this.stopped(item.id)) return { kind: "obsolete" };
     const evidence = [
-      summary,
-      riskLine(risk),
+      formatStoredPullRequestCloseout(summary, riskLine(risk)),
       await visualReviewPullRequestNote(
         this.store,
         item,

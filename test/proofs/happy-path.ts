@@ -1,5 +1,5 @@
 import { widgetAgent } from "./fixtures/widget-agent";
-import { getItemCandidate, listWorkItemsByStates } from "../../src/db";
+import { getItemCandidate, latestMergeJobSummarySteps, listWorkItemsByStates } from "../../src/db";
 import { ACME, type Proof } from "./harness";
 
 export default {
@@ -16,6 +16,11 @@ export default {
   ],
   summary:
     "A delegated issue is implemented, passes Closeout, gets a pull request, merges into main and is marked done in Linear.",
+  policy: `specVersion: "0.1"
+items:
+  - { id: test, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }
+  - { id: docs, kind: command, gate: beforePR, paths: ["docs/**"], exec: ["false"], timeoutSeconds: 10 }
+`,
   agent: widgetAgent,
   async run(proof) {
     await proof.delegate();
@@ -65,6 +70,16 @@ export default {
       await proof.itemState(),
     );
     const [item] = await listWorkItemsByStates(proof.store, ["merged"]);
+    const summary = item && (await proof.store.run((q) => latestMergeJobSummarySteps(q, item.id)));
+    const body = opened[0]?.body ?? "";
+    proof.expect(
+      "the pull request collapses passed and skipped checks and the stored summary stays plain text",
+      body.includes("**Closeout: accepted**") &&
+        body.includes("<details><summary>1 checks passed</summary>") &&
+        body.includes("<details><summary>1 skipped</summary>\n\n- No changed path matches: docs") &&
+        summary?.startsWith("Closeout: accepted") === true,
+      { body, summary },
+    );
     const candidate = item && (await getItemCandidate(proof.store, item.id));
     proof.expect(
       "the merged item has a recorded candidate in the current layout",

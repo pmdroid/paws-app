@@ -35,6 +35,8 @@ export type { EvaluateInput, Evaluation, GateInput } from "./run";
 export {
   formatEvidenceSummary,
   formatFixFeedback,
+  formatPullRequestCloseout,
+  formatStoredPullRequestCloseout,
   omittedFindings,
   reviewFindingLines,
   reviewFindingText,

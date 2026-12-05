@@ -34,6 +34,115 @@ export function formatEvidenceSummary(
   return lines.join("\n");
 }
 
+type SummaryItem = Omit<DecisionDocument["items"][number], "state"> & { state: string };
+type SummaryInput = Parameters<typeof formatEvidenceSummary>[0];
+type PullRequestSummary = Omit<SummaryInput, "decision" | "taskId" | "exitCode"> &
+  Partial<Pick<SummaryInput, "taskId" | "exitCode">> & {
+    decision: { items: readonly SummaryItem[]; message?: string } | null;
+  };
+
+export function formatStoredPullRequestCloseout(summary: string, riskLine: string): string {
+  const header =
+    /^Closeout: accepted\nTask: [^\n]*\nBase: ([^\n]*)\nHead: ([^\n]*)\nFix attempts: (\d+)\nEvaluations: (\d+)\nExit: (?:none|-?\d+)(?:\n|$)/.exec(
+      summary,
+    );
+  if (!header) return `${summary}\n\n${riskLine}`;
+  const [, base = "", head = "", fixAttempts, evaluations] = header;
+  const [verdict = "", ...bypasses] = summary.slice(header[0].length).split(/^Bypassed checks:$/m);
+  const [notes = "", rows = ""] = verdict.split(/^Items:\n/m, 2);
+  const items: SummaryItem[] = [];
+  let current: SummaryItem | undefined;
+  for (const line of rows.trimEnd().split("\n")) {
+    const item = /^- (.+?) \(([^)]+)\): (\w+)(?: attempt (\d+))? — ([\s\S]*)$/.exec(line);
+    if (item) {
+      const [, id = "", kind = "", state = "", attempt, message = ""] = item;
+      current = { id, kind, state, message };
+      if (attempt) current.attempt = Number(attempt);
+      items.push(current);
+    } else if (line.startsWith("rulecheck: ")) {
+      current = { id: "rulecheck", kind: "rulecheck", state: "passed", message: line };
+      items.push(current);
+    } else if (current) {
+      current.message += `\n${line}`;
+    }
+  }
+  return formatPullRequestCloseout(
+    {
+      outcome: "accepted",
+      base,
+      head,
+      fixAttempts: Number(fixAttempts),
+      evaluations: Number(evaluations),
+      decision: {
+        items,
+        message: [notes, ...bypasses.map((text) => `Bypassed checks:${text}`)].join("\n").trim(),
+      },
+    },
+    riskLine,
+  );
+}
+
+export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: string): string {
+  const { outcome, head, base, fixAttempts, evaluations } = result;
+  const sections = [
+    `**Closeout: ${outcome}** at \`${head}\` (base \`${base}\`) · ${fixAttempts} fix attempts · ${evaluations} evaluations · ${riskLine.replace(/^Risk: /, "")}`,
+  ];
+  const visible: string[] = [];
+  const passed: string[] = [];
+  const skipped = new Map<string, string[]>();
+  let skippedCount = 0;
+  for (const { id, kind, state, attempt, message } of result.decision?.items ?? []) {
+    if (state === "passed") {
+      passed.push(`| ${tableCell(id)} | ${tableCell(compactCiMessage(message))} |`);
+    } else if (state === "skipped") {
+      const group = skipped.get(message) ?? [];
+      group.push(id);
+      skipped.set(message, group);
+      skippedCount++;
+    } else {
+      const attemptText = attempt === undefined ? "" : ` attempt ${attempt}`;
+      visible.push(
+        `- ${id} (${kind}): ${state}${attemptText} — ${message.replace(/\r?\n/g, "\n  ")}`,
+      );
+    }
+  }
+  if (visible.length) sections.push(visible.join("\n"));
+  if (result.decision?.message) sections.push(result.decision.message);
+  if (passed.length)
+    sections.push(
+      `<details><summary>${passed.length} checks passed</summary>\n\n| Check | Result |\n| --- | --- |\n${passed.join("\n")}\n\n</details>`,
+    );
+  if (skippedCount) {
+    const groups = Array.from(skipped, ([message, ids]) => {
+      const label = message.charAt(0).toUpperCase() + message.slice(1);
+      return `- ${label.replace(/\r?\n/g, " ")}: ${ids.join(", ")}`;
+    });
+    sections.push(
+      `<details><summary>${skippedCount} skipped</summary>\n\n${groups.join("\n")}\n\n</details>`,
+    );
+  }
+  return sections.join("\n\n");
+}
+
+function tableCell(text: string): string {
+  return text
+    .replaceAll("\\", "\\\\")
+    .replaceAll("<", "&lt;")
+    .replaceAll("|", "\\|")
+    .replace(/\r\n?|\n/g, "<br>");
+}
+
+function compactCiMessage(message: string): string {
+  const ci = /^from CI run (https?:\/\/[^\s]+|\(no link\)): ([\s\S]*)$/.exec(message);
+  if (!ci) return message;
+  const [, url = "", jobs = ""] = ci;
+  const count = [...jobs.matchAll(/(?:^|, )`[\s\S]*?` [^,]+/g)].length;
+  const runId = /\/actions\/runs\/(\d+)(?=\/|[?#]|$)/.exec(url)?.[1];
+  const destination = url.replaceAll("(", "%28").replaceAll(")", "%29");
+  const run = url === "(no link)" ? url : `[${runId ?? "details"}](${destination})`;
+  return `from CI run ${run} (${count} ${count === 1 ? "job" : "jobs"})`;
+}
+
 export function formatFixFeedback(
   decision: DecisionDocument,
   reviewFindings: ReviewFindings[],

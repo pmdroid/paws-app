@@ -804,7 +804,7 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
       "Fixes ENG-3",
     ]);
     expect(github.opened[0]?.body).toContain("Closeout:");
-    expect(github.opened[1]?.body).toContain("Fix attempts: 0");
+    expect(github.opened[1]?.body).toContain(" · 0 fix attempts · ");
     expect(github.merged).toHaveLength(2);
     expect(implementationLaunches).toEqual(["ENG-2", "ENG-2", "ENG-3"]);
     expect(uploadedDuringCode).toBe(true);
@@ -983,7 +983,7 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
       "Fixes ENG-3",
       "Fixes ENG-4",
     ]);
-    expect(github.opened[0]?.body).toContain("Fix attempts: 0");
+    expect(github.opened[0]?.body).toContain(" · 0 fix attempts · ");
     expect(fixPrompts.some((prompt) => prompt.includes("P1") && prompt.includes("failOn"))).toBe(
       true,
     );
@@ -1772,7 +1772,7 @@ test("grok implementer runs the demo delegation with ask_team and one Closeout f
     expect(await delegationMerged(db), await debug(layout, db)).toBe(true);
     expect(await stateOf(db, "ENG-2"), await debug(layout, db)).toBe("merged");
     expect(await stateOf(db, "ENG-3"), await debug(layout, db)).toBe("merged");
-    expect(github.opened[1]?.body).toContain("Fix attempts: 0");
+    expect(github.opened[1]?.body).toContain(" · 0 fix attempts · ");
     expect(tracker.progress.some((update) => update.body.includes("Epic complete"))).toBe(false);
   } finally {
     stop = true;

@@ -27,7 +27,7 @@ export default {
     await mainMoved.run(proof);
     proof.expect(
       "Publication includes a known risk classification",
-      proof.github.opened[0]?.body.includes("Risk: normal") === true,
+      proof.github.opened[0]?.body.includes(" · normal — no high-risk path changed") === true,
     );
     const paths = proof.github.calls.map((call) => call.path);
     proof.expect(
@@ -37,7 +37,8 @@ export default {
         paths.some((path) => path.includes("/compare/")),
       paths,
     );
-    const accepted = /^Head: (\w+)$/m.exec(proof.github.opened[0]?.body ?? "")?.[1] ?? null;
+    const accepted =
+      /\*\*Closeout: accepted\*\* at `(\w+)`/.exec(proof.github.opened[0]?.body ?? "")?.[1] ?? null;
     const updates = proof.github.branchUpdates;
     const merged = [...proof.github.merged.values()];
     proof.expect(
