@@ -6,7 +6,7 @@ export const USER_SETTINGS_PAGES = [
     name: "Your account",
     description: "Manage your sign-in and public GitHub credit.",
 
-    sections: ["Linear account", "Sign out", "GitHub credit"],
+    sections: ["Linear account", "Sign out", "Linear updates", "GitHub credit"],
   },
   {
     id: "agent-accounts",

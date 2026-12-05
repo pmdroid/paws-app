@@ -7,6 +7,7 @@ import { initializeWorkspaceGitHub } from "./workspace-github";
 import { initializeWorkspaceSlack } from "./workspace-slack";
 import { initializeWorkspaceSlackLink } from "./workspace-slack-link";
 import { initializeWorkspaceAttribution } from "./workspace-attribution";
+import { initializeLinearSettings } from "./linear-settings";
 import { initializeWorkspaceMembers } from "./workspace-members";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
@@ -222,6 +223,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       }),
   );
   initializeWorkspaceMembers(root, session);
+  initializeLinearSettings(root, session.csrfToken, session.role === "admin");
   initializeWorkspaceAttribution(root, session.csrfToken);
   initializeWorkspaceSlackLink(root, session.csrfToken);
   if (session.role === "admin") {
