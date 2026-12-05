@@ -96,7 +96,7 @@ export default {
           "two ephemeral lines by minute 22 at standard and detailed",
           lines().length === 2 &&
             lines()[1]?.ephemeral === true &&
-            lines()[1]?.body.includes("20 min (attempt 1)"),
+            lines()[1]?.body.includes("20 min (attempt 1)") === true,
           lines(),
         );
 
