@@ -5,9 +5,10 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { and, count, eq, gt, isNull } from "drizzle-orm";
-import { runAgent, type RunAgentOptions } from "../src/acp";
+import { mirrorPath, providerFor, type RunAgentOptions, type RunAgentResult } from "../src/acp";
+import { useGitReader } from "../src/closeout-spec";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
   JobLoop,
@@ -27,6 +28,7 @@ import {
   type Q,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
+import { createGitHubGitReader, type GitHubClient } from "../src/github";
 import {
   createFakeLinearIssueLifecycle,
   createFakeTracker,
@@ -76,18 +78,6 @@ const HUNG_RUN_MS = 900;
 const RUN_HUNG = "The agent sent nothing for ";
 const BELOW_MINIMUM = "Runner below minimum version ";
 const GITHUB_URL = "https://github.com/acme/fixture.git";
-const fakeAgent = join(import.meta.dir, "../src/acp/testing/fake-agent.ts");
-const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
-const previousGitConfig = gitConfig.map((key) => process.env[key]);
-
-afterAll(() => {
-  gitConfig.forEach((key, index) => {
-    const value = previousGitConfig[index];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  });
-});
-
 test.each([
   [
     "no paired runner",
@@ -337,6 +327,7 @@ async function runRemoteFault(fault: Fault) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-faults-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
+  const mirror = mirrorPath(root, "acme", "fixture");
   const env = {
     PATH: "/usr/bin:/bin",
     HOME: root,
@@ -346,13 +337,6 @@ async function runRemoteFault(fault: Fault) {
     GIT_AUTHOR_EMAIL: "fixture@example.invalid",
     GIT_COMMITTER_NAME: "Fixture",
     GIT_COMMITTER_EMAIL: "fixture@example.invalid",
-    ...(fault === "silent-hung-checkpoint"
-      ? {
-          GIT_CONFIG_COUNT: "1",
-          GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
-          GIT_CONFIG_VALUE_0: GITHUB_URL,
-        }
-      : {}),
   };
   async function git(args: string[]) {
     const child = Bun.spawn(["/usr/bin/git", ...args], { env, stdout: "pipe", stderr: "pipe" });
@@ -372,16 +356,57 @@ async function runRemoteFault(fault: Fault) {
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture policy"]);
   await git(["clone", "--bare", source, origin]);
+  const main = await git(["--git-dir", origin, "rev-parse", "refs/heads/main"]);
   writeFileSync(join(source, "result.txt"), "candidate\n");
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Candidate"]);
   const candidateSha = await git(["-C", source, "rev-parse", "HEAD"]);
   await git(["-C", source, "push", origin, "HEAD:refs/heads/candidate"]);
-  Object.assign(process.env, {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
-    GIT_CONFIG_VALUE_0: GITHUB_URL,
-  });
+  await git(["clone", "--bare", origin, mirror]);
+  const gitRef = (name: string) =>
+    git(["--git-dir", origin, "rev-parse", "--verify", "--quiet", name]).catch(() => null);
+  const github: GitHubClient = {
+    async request({ path }) {
+      const resource = path.replace("/repos/acme/fixture/", "");
+      const comparison = /^compare\/(\w+)\.\.\.([\da-f]{40})\?per_page=1$/.exec(resource);
+      if (comparison) {
+        const files =
+          comparison[1] === comparison[2] ? [] : [{ filename: "result.txt", status: "added" }];
+        return {
+          status: 200,
+          body: { merge_base_commit: { sha: main }, ahead_by: files.length, files },
+        };
+      }
+      const tree = /^git\/trees\/([\da-f]{40})\?recursive=1$/.exec(resource);
+      if (tree) {
+        const entries = await git(["--git-dir", origin, "ls-tree", "-r", tree[1]!]);
+        const files = entries.split("\n").map((entry) => {
+          const [mode, type, sha, filePath] = entry.split(/\s+/);
+          return { mode, type, sha, path: filePath };
+        });
+        return { status: 200, body: { tree: files } };
+      }
+      const blob = /^git\/blobs\/([\da-f]{40})$/.exec(resource);
+      if (blob) {
+        const bytes = await git(["--git-dir", origin, "cat-file", "blob", blob[1]!]);
+        return {
+          status: 200,
+          body: { encoding: "base64", content: Buffer.from(bytes).toString("base64") },
+        };
+      }
+      const ref = resource.startsWith("git/ref/") && (await gitRef(`refs/${resource.slice(8)}`));
+      return ref
+        ? { status: 200, body: { object: { sha: ref, type: "commit" } } }
+        : { status: 404, body: { message: "Not Found" } };
+    },
+  };
+  const binding = {
+    appId: "1",
+    installationId: "2",
+    privateKeyPem: "unused",
+    client: github,
+    tokenProvider: { mode: "app" as const, tokenFor: async () => "ghs_fixture" },
+  };
 
   const { db, close } = await tempStore();
   const now = Date.now();
@@ -435,7 +460,7 @@ async function runRemoteFault(fault: Fault) {
       yield* q.exec(q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent }));
   });
   const hung = fault.startsWith("silent-hung");
-  const clock = { held: hung || fault === "silent-live" ? Date.now() : null };
+  const clock = { held: fault.startsWith("silent") ? Date.now() : null };
   const clockNow = () => clock.held ?? Date.now();
   await boundPlacementAccounts(db);
   const work = createRunnerWork({
@@ -485,6 +510,7 @@ async function runRemoteFault(fault: Fault) {
       command: Extract<RunnerCommand, { type: "run" }>;
       at: number;
       hung?: boolean;
+      unconfirmed?: boolean;
       stuck?: boolean;
       events?: number;
       confirmed?: boolean;
@@ -536,9 +562,23 @@ async function runRemoteFault(fault: Fault) {
     pollIntervalMs: 5,
     ...(fault.startsWith("silent") ? { silentRunMs: SILENT_RUN_MS } : {}),
     ...(hung ? { hungRunMs: HUNG_RUN_MS } : {}),
-    async fetchCandidate(candidate) {
-      await git(["-C", candidate.mirror, "fetch", origin, candidate.candidateSha]);
-      await git(["-C", candidate.mirror, "update-ref", candidate.ref, candidate.candidateSha]);
+    storedCandidates: () => ({
+      ref: gitRef,
+      async contains(tip, sha) {
+        return git(["--git-dir", origin, "merge-base", "--is-ancestor", sha, tip]).then(
+          () => true,
+          () => false,
+        );
+      },
+      async commit(sha) {
+        const [subject, parents] = (
+          await git(["--git-dir", origin, "show", "-s", "--format=%s%n%P", sha])
+        ).split("\n");
+        return { subject: subject!, parents: parents?.split(" ") ?? [] };
+      },
+    }),
+    async fetchCandidate() {
+      throw new Error("Runner faults use stored candidates");
     },
     async checkpointBot() {
       if (fault === "busy" && runner.faulty) {
@@ -581,6 +621,8 @@ async function runRemoteFault(fault: Fault) {
     home: root,
     tracker,
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
+    githubMirrors: false,
+    githubForRepository: () => binding,
     retryBaseMs: 10,
     placementPollMs: 5,
     launch() {
@@ -591,40 +633,42 @@ async function runRemoteFault(fault: Fault) {
         throw new Error("This fixture does not request a routing helper");
       },
       agentForItem(itemId) {
-        return async (options: RunAgentOptions) => {
+        return async (options: RunAgentOptions): Promise<RunAgentResult> => {
           if (options.role === "implementer")
             return backend.forItem(itemId)({
               ...options,
-              networkGit: git,
+              async networkGit() {
+                throw new Error("Runner faults use the fixture GitHub API");
+              },
               ...((fault === "below-minimum-expired" || fault === "deadline") &&
               runner.faultedAttempts === 0
                 ? { timeoutMs: 1_500 }
                 : {}),
             });
-          const script = join(root, `review-${++reviews}.json`);
-          writeFileSync(
-            script,
-            JSON.stringify({
-              sessionId: `review-${reviews}`,
+          const sessionId = `review-${++reviews}`;
+          if (!options.prepareOnly)
+            await options.onEvent?.({
+              type: "session_update",
+              sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "[]" },
+              },
+            });
+          return {
+            role: options.role,
+            sessionId,
+            identity: {
+              session: sessionId,
               model: "fixture-review-model",
-              steps: [
-                {
-                  type: "update",
-                  update: {
-                    sessionUpdate: "agent_message_chunk",
-                    content: { type: "text", text: "[]" },
-                  },
-                },
-                { type: "end" },
-              ],
-            }),
-          );
-          return runAgent({
-            ...options,
-            command: process.execPath,
-            args: [fakeAgent, "", script],
-            env: { PATH: process.env.PATH!, HOME: root },
-          });
+              provider: providerFor(options.profile!.agent),
+            },
+            stopReason: "end_turn",
+            timedOut: false,
+            cancelled: false,
+            authRequired: false,
+            agentExited: true,
+          };
         };
       },
     },
@@ -715,6 +759,10 @@ async function runRemoteFault(fault: Fault) {
       runner.faultedAttempts++;
       runner.faulty = false;
     }
+    if (!limited && !outage) {
+      const { branchName } = (await getWorkItem(db, command.itemId))!;
+      await git(["--git-dir", origin, "update-ref", `refs/heads/${branchName}`, candidateSha]);
+    }
     await results.submit({
       runnerId,
       runId: command.runId,
@@ -775,7 +823,7 @@ async function runRemoteFault(fault: Fault) {
       for (const [key, entry] of live)
         if (!entry.hung && !entry.stuck && entry.checked) {
           live.delete(key);
-          await deliver(entry.command);
+          if (!entry.unconfirmed) await deliver(entry.command);
         }
       if (!runner.stale) {
         const lostBefore =
@@ -950,6 +998,7 @@ async function runRemoteFault(fault: Fault) {
           // A runner that does not name its work keeps renewing the lease while it is silent.
           runner.faultedAttempts++;
           runner.faulty = false;
+          live.set(command.id, { command, at: command.issuedAt, unconfirmed: true });
           continue;
         }
         if (fault === "outage" && runner.faulty) {
@@ -994,6 +1043,11 @@ async function runRemoteFault(fault: Fault) {
   })();
 
   try {
+    useGitReader(
+      createGitHubGitReader({
+        locate: (path) => (path === mirror ? { ...binding, owner: "acme", repo: "fixture" } : null),
+      }),
+    );
     await orchestrator.onLinearEvent({
       dedupeKey: "created:issue",
       deliveryId: null,
@@ -1100,6 +1154,7 @@ async function runRemoteFault(fault: Fault) {
     runner.stopped = true;
     await loop;
     await orchestrator.shutdown().catch(() => undefined);
+    useGitReader(null);
     await close();
     rmSync(root, { recursive: true, force: true });
   }
