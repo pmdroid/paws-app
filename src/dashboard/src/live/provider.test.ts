@@ -9,6 +9,8 @@ import {
   beginImplementRun,
   bindWorkItemRepository,
   enqueueJob,
+  endRunnerWorkSteps,
+  startUsagePause,
   enqueueOutbox,
   enterMergeQueue,
   finishCloseoutProgress,
@@ -36,7 +38,8 @@ import {
   type Q,
   saveRunProfileSteps,
 } from "../../../db";
-import { seed } from "../../../../test/pglite-fixtures";
+import { seedCommand, seedRunner, seedWork } from "../../../../test/runner-rows";
+import { seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import {
   type IssueCheckLogResponse,
@@ -1664,12 +1667,12 @@ describe("live status provider", () => {
       sessionKey: "ses_7",
       now,
     });
-    await beginImplementRun(db, item.id, now);
-    await enterMergeQueue(db, item.id, {
-      phase: "merge_queue",
-      baseSha: "d".repeat(40),
-      wipCommit: "c".repeat(40),
-    });
+    const { run } = await beginImplementRun(db, item.id, now);
+    await applyWorkItemEvent(db, item.id, "turn_ended");
+    await withoutForeignKeys(db);
+    await seedRunner(db, "box");
+    await seedCommand(db, `command-${run.id}`, { runnerId: "box", runId: run.id, kind: "review" });
+    await seedWork(db, run.id, "box");
     const identity = {
       taskId: item.id,
       base: "d".repeat(40),
@@ -1705,6 +1708,54 @@ describe("live status provider", () => {
         at,
       );
     await review("running", now);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.runnerEvent).values({
+        runId: run.id,
+        generation: 1,
+        sequence: 1,
+        receivedAt: now,
+        payload: {},
+      }),
+    );
+    const data = { rawInput: "private args", rawOutput: "private output" };
+    const update = { sessionUpdate: "tool_call", title: "Bash", ...data };
+    const provider = createLiveStatusProvider(db, {
+      now: () => new Date(now + 180_000),
+      checkActivity: { openEvent: async () => ({ type: "activity", update }) },
+    });
+    const read = async () => (await provider.issue(item.id))!.verdicts[0]!.checks[0]!;
+    const detail = await provider.issue(item.id);
+    const active = detail?.verdicts[0]?.checks[0];
+    const lastActivityAt = new Date(now).toISOString();
+    expect(active).toMatchObject({
+      runner: "box",
+      lastActivityAt,
+      lastAction: "Bash",
+      waiting: null,
+    });
+    expect(JSON.stringify(detail)).not.toContain("private");
+    await db.run((q) => endRunnerWorkSteps(q, run.id, 1, now));
+    await enqueueJob(db, {
+      queue: "run.reverify",
+      payload: { itemId: item.id, capacityWait: { since: now, attempt: 0, runnerIds: ["box"] } },
+    });
+    expect((await read()).waiting).toEqual({ kind: "slot" });
+    const resetsAt = now + 240_000;
+    await startUsagePause(db, {
+      runId: run.id,
+      itemId: item.id,
+      runnerId: "box",
+      agent: "codex",
+      pausedAt: now,
+      resetsAt,
+      resumeAt: resetsAt,
+    });
+    const reset = new Date(resetsAt).toISOString();
+    expect((await read()).waiting).toEqual({
+      kind: "usage_limit",
+      agent: "codex",
+      resetsAt: reset,
+    });
     await review("passed", now + 200_000, { durationMs: 180_000, tokens: 52_000 });
     await review("passed", now + 900_000);
     await finishCloseoutProgress(db, item.id, identity, "accepted", now + 900_000);
@@ -1713,6 +1764,8 @@ describe("live status provider", () => {
         now: () => new Date(now + 900_000),
       }).issue("ENG-7")
     )?.verdicts[0]?.checks[0];
+    for (const field of ["runner", "lastActivityAt", "waiting", "lastAction"])
+      expect(check).not.toHaveProperty(field);
     expect(check?.elapsedMs).toBe(180_000);
     expect(check?.tokens).toBe(52_000);
     await review("running", now + 950_000);
