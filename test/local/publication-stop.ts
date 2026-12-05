@@ -28,7 +28,7 @@ import { createFakeTracker, createFakeLinearIssueLifecycle } from "../../src/lin
 import { readyItemsSteps, syncItemDependencies } from "../../src/intake";
 import { Orchestrator, type OrchestratorOptions } from "../../src/loop";
 import { confirmFakeMergePg, workspaceAdmission } from "../fake-workspace";
-import { runDir } from "../../src/acp";
+import { candidateRef, git, mirrorPath, runDir } from "../../src/acp";
 import { guardGitHubPublication } from "../../src/loop/publication";
 import { tempStore } from "../pglite";
 
@@ -122,6 +122,8 @@ export async function probePublicationStop(
         body: request.method === "PATCH" ? await request.json() : null,
       });
       if (request.method === "GET") {
+        if (url.pathname === "/repos/owner/repo/git/ref/heads/paws/own-1")
+          return new Response(null, { status: 404 });
         const pull = {
           number: 7,
           state: "open",
@@ -598,10 +600,27 @@ export async function probePublicationStop(
       now: clock.now(),
     });
     await setCurrentRun(db, "owned-refresh-item", ownedRun.id);
+    const mirror = mirrorPath(root, repository.owner, repository.repo);
+    await git(["init", "--bare", mirror]);
+    const mirrorGit = async (...args: string[]) => (await git(["-C", mirror, ...args])).trim();
+    const tree = await mirrorGit("write-tree");
+    const commit = (...args: string[]) =>
+      mirrorGit(
+        "-c",
+        "user.name=Paws test",
+        "-c",
+        "user.email=paws@example.test",
+        "commit-tree",
+        tree,
+        ...args,
+      );
+    const base = await commit("-m", "Base");
+    const head = await commit("-p", base, "-m", "Candidate");
+    await mirrorGit("update-ref", candidateRef("OWN-1"), head);
     await saveCheckpoint(db, "owned-refresh-item", {
       phase: "merge_queue",
-      wipCommit: "a".repeat(40),
-      baseSha: "b".repeat(40),
+      wipCommit: head,
+      baseSha: base,
     });
     mkdirSync(runDir(root, ownedRun.id), { recursive: true });
     writeFileSync(
@@ -667,7 +686,7 @@ export async function probePublicationStop(
     freshness = async (itemId, phase, signal, candidate) => {
       assert.equal(itemId, "owned-refresh-item");
       assert.equal(phase, "publish");
-      assert.equal(candidate?.sha, "a".repeat(40));
+      assert.equal(candidate?.sha, head);
       assert(signal);
       const waiter = new Promise<never>((_resolve, reject) =>
         signal.addEventListener(
@@ -719,7 +738,12 @@ export async function probePublicationStop(
       callerAborted &&
         joinedRefresh &&
         (await getWorkItem(db, "owned-refresh-item"))?.state === "queued" &&
-        calls.length === beforeOwned,
+        calls
+          .slice(beforeOwned)
+          .every(
+            ({ method, path }) =>
+              method === "GET" && path === "/repos/owner/repo/git/ref/heads/paws/own-1",
+          ),
       {
         callerAborted,
         joinedRefresh,
