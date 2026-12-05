@@ -1982,19 +1982,11 @@ export function createRemoteAgentRunner(options: {
                   yield* assertOwner(q);
                   signal.throwIfAborted();
                   if (!isChecks) {
-                    const others =
-                      (yield* unassignedSteps(q, selected.runId)).get(selected.id) ?? 0;
-                    if (
-                      !(yield* runnerHasCapacitySteps(
-                        q,
-                        selected.id,
-                        now(),
-                        selected.runId,
-                        others,
-                      ))
-                    )
+                    const { id, runId } = selected;
+                    const others = (yield* unassignedSteps(q, runId)).get(id) ?? 0;
+                    if (!(yield* runnerHasCapacitySteps(q, id, now(), runId, others)))
                       throw new RetryableRunnerError(
-                        selected.id,
+                        id,
                         "Runner became busy before assignment",
                         undefined,
                         false,

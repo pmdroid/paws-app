@@ -871,7 +871,7 @@ test("a direct message Slack refuses falls back to the ephemeral notice, and oth
   expect(await f.audit("slack.member_linked")).toEqual([]);
 });
 
-test("a linked member's mentions get one reply each, in the thread, with full implementation slots", async () => {
+test("a linked member's mentions get one reply each while a classification helper is open", async () => {
   const f = await linked();
   await recordLinearInstallation(f.db, {
     organizationId: "ORG1",
