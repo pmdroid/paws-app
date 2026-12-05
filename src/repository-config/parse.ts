@@ -18,7 +18,8 @@ export type RepositoryVm = {
   packages: string[];
 };
 
-export type RepositoryRules = { mode?: "shadow" | "enforce" };
+export type RepositoryRulecheck = { mode?: "shadow" | "enforce" };
+export type RepositoryProbe = Record<string, unknown>;
 
 type RepositoryCloseout = { test?: "runner" | "ci" };
 
@@ -35,7 +36,9 @@ export type RepositoryConfig = {
   vm: RepositoryVm;
   description?: string;
   agents?: z.infer<typeof agentsSchema>;
-  rules?: RepositoryRules;
+  rules?: RepositoryRulecheck;
+  rulecheck?: RepositoryRulecheck;
+  probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
   limits?: RepositoryLimits;
   mainCommit?: string;
@@ -47,7 +50,9 @@ type ConfigDocument = {
   description?: string;
   vm?: Partial<RepositoryVm>;
   agents?: unknown;
-  rules?: RepositoryRules;
+  rules?: RepositoryRulecheck;
+  rulecheck?: RepositoryRulecheck;
+  probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
   limits?: RepositoryLimits;
 };
@@ -104,6 +109,8 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
     ...(value.rules === undefined ? {} : { rules: value.rules }),
+    ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
+    ...(value.probes === undefined ? {} : { probes: value.probes }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
     ...(value.limits === undefined ? {} : { limits: value.limits }),
     vm: { ...value.vm, packages },
