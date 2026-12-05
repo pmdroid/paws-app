@@ -24,6 +24,7 @@ const repositoriesOnly = args.includes("--repository-vm");
 const screenshotsOnly = args.includes("--screenshots");
 const issueCiOnly = args.includes("--issue-ci");
 const agentUpdatesOnly = args.includes("--agent-updates");
+const linearUpdatesOnly = args.includes("--linear-updates");
 const out =
   args.find((arg) => !arg.startsWith("--")) ??
   join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
@@ -39,7 +40,7 @@ const f = await startDashboardFixture(
               }
             : { packages: [] },
       }
-    : { agentSettings: args.includes("--failover-context") },
+    : { agentSettings: args.includes("--failover-context") || linearUpdatesOnly },
 );
 
 const browser = await chromium.launch({
@@ -570,14 +571,14 @@ async function verifyRepositoryRules() {
 }
 
 try {
-  if (args.includes("--alerts")) {
+  if (args.includes("--alerts") || linearUpdatesOnly) {
     await replaceWorkspaceRepositories(f.db, {
       workspaceId: "workspace",
       actorId: "admin",
       repositories: [{ repository: "acme/app", teamId: "team" }],
       now: Date.now(),
     });
-    await verifyAlerts();
+    await (linearUpdatesOnly ? verifyLinearUpdates() : verifyAlerts());
   } else if (args.includes("--costs")) await verifyCosts();
   else if (issueCiOnly) {
     await prepareDashboard();
@@ -598,6 +599,41 @@ try {
 } finally {
   await browser.close();
   await f.close();
+}
+
+async function verifyLinearUpdates() {
+  for (const width of [1440, 390]) {
+    const admin = await open(width, f.adminCookie);
+    await admin.goto(`${f.origin}/dashboard/settings/account`);
+    const section = admin.getByRole("region", { name: "Linear updates" });
+    await section
+      .getByRole("combobox", { name: "Workspace default" })
+      .selectOption(width === 1440 ? "detailed" : "standard");
+    await section.getByRole("button", { name: "Save Linear updates" }).click();
+    await expect(section.getByRole("status")).toHaveText("Linear updates saved.");
+    await section.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await admin.screenshot({ path: join(out, `linear-updates-admin-${width}.png`) });
+    await admin.context().close();
+
+    const member = await open(width);
+    await member.goto(`${f.origin}/dashboard/settings/account`);
+    const personal = member.getByRole("region", { name: "Linear updates" });
+    const level = width === 1440 ? "Detailed" : "Standard";
+    const inherit = personal.getByRole("radio", { name: `Use workspace default (${level})` });
+    const quiet = personal.getByRole("radio", { name: "Quiet", exact: true });
+    await quiet.check();
+    await personal.getByRole("button", { name: "Save Linear updates" }).click();
+    await expect(personal.getByRole("status")).toHaveText("Linear updates saved.");
+    await member.reload();
+    await expect(quiet).toBeChecked();
+    await inherit.check();
+    await personal.getByRole("button", { name: "Save Linear updates" }).click();
+    await expect(personal.getByRole("status")).toHaveText("Linear updates saved.");
+    await member.reload();
+    await expect(inherit).toBeChecked();
+    await member.context().close();
+  }
+  expect(errors).toEqual([]);
 }
 
 async function verifyCosts() {
