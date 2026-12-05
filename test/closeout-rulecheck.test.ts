@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   createCloseoutSession,
+  RULECHECK_REUSED,
   trustedRulecheckPass,
   workspacePolicyFiles,
 } from "../src/closeout-spec";
@@ -108,11 +109,17 @@ test("the Closeout session runs no Rulecheck when main has no rules", async () =
   expect(order()).toEqual(["test"]);
 });
 
-function agentSession(repo: string, system: string, root: string) {
+function agentSession(
+  repo: string,
+  system: string,
+  root: string,
+  rulecheckMode: "shadow" | "enforce" = "enforce",
+) {
   const events: AgentCloseoutEvent[] = [];
   const session = createCloseoutSession(repo, {
     policy: async () => workspacePolicyFiles(repo),
     probeChecks: true,
+    rulecheckMode,
     basePath: [system, dirname(Bun.which("git")!), "/bin", join(root, "none")].join(delimiter),
     onProgress: (progress) =>
       events.push({
@@ -157,7 +164,7 @@ test("the agent runs Rulecheck with run_check and Closeout reuses its clean resu
   const checks = createCloseoutSession(repo, {
     policy: async () => workspacePolicyFiles(repo),
     builtinRulecheck: true,
-    carried: ["rulecheck"],
+    carried: [RULECHECK_REUSED],
     basePath: [bin("other", "0.2.1"), dirname(Bun.which("git")!), "/bin"].join(delimiter),
   });
   const report = await checks.runRemaining("enforce");
@@ -176,18 +183,26 @@ test.each(["shadow", "enforce"] as const)(
     const base = git("rev-parse", "origin/main");
     const head = git("rev-parse", "HEAD");
     const system = bin("system", "0.2.1", 1, FINDINGS);
-    const { session, events } = agentSession(repo, system, root);
+    const { session, events } = agentSession(repo, system, root, mode);
     const answer = await session.run("rulecheck");
-    expect(answer).toContain("Closeout fails on them when the repository enforces Rulecheck.");
     expect(answer).toContain("src/a.ts:3:1 R: Use waitFor.");
     expect(answer).toContain("src/b.ts:9:5 R: Use waitFor.");
+    if (mode === "enforce") {
+      // The check fails with the findings and records no pass Closeout could reuse.
+      expect(answer).toStartWith("rulecheck failed (exit 1).");
+      expect(answer).toContain("This repository enforces Rulecheck: fix them.");
+      expect(turnPasses(events)).toEqual([]);
+    } else {
+      expect(answer).toStartWith("rulecheck passed.");
+      expect(answer).toContain("This repository records them without failing.");
+    }
     const pass = await trustedRulecheckPass(repo, turnPasses(events), base, head);
-    const reused = reusableRulecheck(pass!.stdout, mode);
+    const reused = pass ? reusableRulecheck(pass.stdout, mode) : undefined;
     rmSync(log);
     const checks = createCloseoutSession(repo, {
       policy: async () => workspacePolicyFiles(repo),
       builtinRulecheck: true,
-      carried: reused ? ["rulecheck"] : [],
+      carried: reused ? [RULECHECK_REUSED] : [],
       basePath: [system, dirname(Bun.which("git")!), "/bin"].join(delimiter),
     });
     const ran = await checks.runRemaining(mode);
@@ -223,16 +238,49 @@ test("a changed .rulecheck tree on main rejects the agent's Rulecheck run", asyn
   git("checkout", "main");
   writeFileSync(join(repo, ".rulecheck", "rules", "rule"), "new-rule");
   git("commit", "-am", "new rule on main");
-  // The same base commit with another rules tree never matches the recorded digest.
-  expect(
-    await trustedRulecheckPass(
-      repo,
-      [{ ...pass!, base: git("rev-parse", "HEAD") }],
-      git("rev-parse", "HEAD"),
-      head,
-    ),
-  ).toBeUndefined();
+  // A main with another rules tree never matches the recorded digest.
+  const main = git("rev-parse", "HEAD");
+  expect(await trustedRulecheckPass(repo, [{ ...pass!, base: main }], main, head)).toBeUndefined();
   expect(await trustedRulecheckPass(repo, [pass!], base, head)).toBeDefined();
+});
+
+test("a policy check named rulecheck is not shadowed by the built-in one", async () => {
+  const { root, repo, git, bin, order, log } = setup("base-rule");
+  writeFileSync(
+    join(repo, ".agents", "closeout.yaml"),
+    `specVersion: "0.1"
+items:
+  - { id: rulecheck, kind: command, gate: beforePR, exec: ["sh", "-c", "echo policy >> ${log}"], timeoutSeconds: 30 }
+`,
+  );
+  git("add", "-A");
+  git("commit", "-m", "policy check named rulecheck");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  writeFileSync(join(repo, "README.md"), "change\n");
+  git("add", "-A");
+  git("commit", "-m", "change");
+  const { session, events, listed } = agentSession(repo, bin("system", "0.2.1"), root);
+  expect(await listed()).toEqual(["rulecheck"]);
+  expect(await session.run("rulecheck")).toBe("rulecheck passed.");
+  expect(order()).toEqual(["policy"]);
+  const passes = turnPasses(events);
+  const forged = passes.map((pass) => ({ ...pass, command: "x" }));
+  const base = git("rev-parse", "origin/main");
+  const head = git("rev-parse", "HEAD");
+  expect(await trustedRulecheckPass(repo, [...passes, ...forged], base, head)).toBeUndefined();
+});
+
+test("without the repository's mode the agent's session lists no rulecheck check", async () => {
+  const { repo, git } = setup("base-rule");
+  writeFileSync(join(repo, "README.md"), "change\n");
+  git("add", "-A");
+  git("commit", "-m", "change");
+  const session = createCloseoutSession(repo, {
+    policy: async () => workspacePolicyFiles(repo),
+    probeChecks: true,
+  });
+  const required = JSON.parse(await session.report()).required as { id: string }[];
+  expect(required.map(({ id }) => id)).not.toContain("rulecheck");
 });
 
 test("without rules on main the agent's session lists no rulecheck check", async () => {

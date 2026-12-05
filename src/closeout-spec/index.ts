@@ -214,7 +214,7 @@ export {
 export { createEvidenceStore, useEvidenceRecordObjects } from "./evidence/index";
 export type { EvidenceRecordObjects } from "./evidence/index";
 export { runTestCheck, type FailedTest, type TestAdapter, type TestPlan } from "./tests";
-export { RULECHECK_CHECK_ID, type RulecheckResult } from "./run/rulecheck";
+export { RULECHECK_REUSED, type RulecheckResult } from "./run/rulecheck";
 export { parseJunit } from "./tests";
 
 export { ciPattern } from "./ci-pattern";

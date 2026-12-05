@@ -35,6 +35,7 @@ import { probeArgv, probeCheckId } from "./rule-result";
 import {
   localRulecheckDigest,
   RULECHECK_CHECK_ID,
+  RULECHECK_REUSED,
   runRulecheck,
   type RulecheckResult,
 } from "./run/rulecheck";
@@ -151,6 +152,8 @@ export type CloseoutSessionOptions = {
   fromCi?: readonly string[];
   carried?: readonly string[];
   builtinRulecheck?: boolean;
+  /** The repository's Rulecheck mode. The agent's `rulecheck` check is listed only with it. */
+  rulecheckMode?: "shadow" | "enforce";
   focus?: CloseoutFocus;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
 };
@@ -361,7 +364,10 @@ export function createCloseoutSession(
           await comparisonBase(workspace),
         )
       : [];
-    const rulecheck = options.probeChecks ? await listedRulecheck(workspace) : undefined;
+    const rulecheck =
+      options.probeChecks && options.rulecheckMode
+        ? await listedRulecheck(workspace, policy)
+        : undefined;
     const required = [
       ...(rulecheck ? [rulecheck] : []),
       ...select(policy, paths, options.probeChecks),
@@ -406,7 +412,7 @@ export function createCloseoutSession(
   };
 
   const rulecheck = async () => {
-    if (!options.builtinRulecheck || skipped.has(RULECHECK_CHECK_ID)) return;
+    if (!options.builtinRulecheck || options.carried?.includes(RULECHECK_REUSED)) return;
     options.signal?.throwIfAborted();
     const gitEnv = commandEnv();
     const base = await resolveCommit(workspace, "refs/remotes/origin/main", gitEnv);
@@ -973,7 +979,10 @@ async function runDetachedProbe(
   }
 }
 
-async function listedRulecheck(workspace: string): Promise<Listed | undefined> {
+async function listedRulecheck(workspace: string, policy: TreePolicy): Promise<Listed | undefined> {
+  // A policy check named `rulecheck` keeps its id; the built-in one is not listed beside it.
+  if ([...policy.setup, ...policy.items].some((item) => item.id === RULECHECK_CHECK_ID))
+    return undefined;
   const env = commandEnv();
   const base = await resolveCommit(workspace, "refs/remotes/origin/main", env);
   const digest = base === null ? undefined : await localRulecheckDigest(workspace, base, env);
@@ -990,8 +999,8 @@ async function listedRulecheck(workspace: string): Promise<Listed | undefined> {
 }
 
 /**
- * Exit 0 whenever Rulecheck gave a result, with the `RulecheckResult` as stdout: the repository's
- * Rulecheck mode, which Paws applies in Closeout, decides what findings mean.
+ * The `RulecheckResult` as stdout. The repository's mode decides the exit, as in Closeout: `shadow`
+ * passes with findings or without a judgement, `enforce` passes only clean.
  */
 async function runRulecheckCheck(
   workspace: string,
@@ -1005,12 +1014,15 @@ async function runRulecheckCheck(
     const output = options.signal?.aborted ? "" : "Main has no Rulecheck rules.";
     return { ...NOT_STARTED, cancelled: options.signal?.aborted === true, output, full: output };
   }
+  const enforce = options.rulecheckMode !== "shadow";
   const output = [
     result.outcome === "unjudged"
-      ? `Rulecheck couldn't judge this head (${result.reason}); Closeout runs it again.`
-      : result.outcome === "findings"
-        ? "Rulecheck has findings. Closeout fails on them when the repository enforces Rulecheck."
-        : undefined,
+      ? `Rulecheck couldn't judge this head (${result.reason}).`
+      : result.outcome === "findings" && enforce
+        ? "Rulecheck has findings. This repository enforces Rulecheck: fix them."
+        : result.outcome === "findings"
+          ? "Rulecheck has findings. This repository records them without failing."
+          : undefined,
     ...result.findings.map(
       (finding) =>
         `${finding.path}:${finding.line}:${finding.column} ${finding.ruleId}: ${finding.remediation}`,
@@ -1020,7 +1032,7 @@ async function runRulecheckCheck(
     .filter(Boolean)
     .join("\n");
   return {
-    code: 0,
+    code: result.outcome === "clean" || !enforce ? 0 : 1,
     timedOut: false,
     cancelled: false,
     output,

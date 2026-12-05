@@ -307,6 +307,8 @@ export const RunnerCommandSchema = z
       tools: HostToolDefinitionsSchema.optional(),
       addRepositories: z.boolean().optional(),
       questionEndsTurn: z.literal(true).optional(),
+      /** The repository's Rulecheck mode; the agent's `rulecheck` check is listed only with it. */
+      rulecheckMode: z.enum(["shadow", "enforce"]).optional(),
       resumeSessionId: id.optional(),
       livePreview: RunnerLivePreviewSchema.optional(),
       /** The sealed session snapshot to unpack before the agent starts, when the run moved. */

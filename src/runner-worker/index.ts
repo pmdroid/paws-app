@@ -1889,6 +1889,9 @@ export async function executeRunnerCommand(
       checkpoint: command.type === "run" && command.checkpoint !== false,
       closeoutStopLimits: command.type === "run" ? command.closeoutStopLimits : undefined,
       ...(command.type === "run" && command.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
+      ...(command.type === "run" && command.rulecheckMode
+        ? { closeoutRulecheckMode: command.rulecheckMode }
+        : {}),
       ...(command.type === "run" ? { fromCi: command.fromCi, carried: command.carried } : {}),
       ...(command.type === "run" && command.closeoutFocus
         ? { closeoutFocus: command.closeoutFocus }

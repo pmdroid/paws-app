@@ -295,6 +295,16 @@ export async function trustedRulecheckPass(
       pass.base === base,
   );
   if (candidates.length === 0) return undefined;
+  // A policy check named `rulecheck` is that check, not the built-in one.
+  const input = { repo, git: gitReader };
+  const loaded = await filled(input, () => loadCommitPolicy(input, base));
+  if (
+    !loaded.ok ||
+    [...(loaded.policy?.setup ?? []), ...(loaded.policy?.items ?? [])].some(
+      (item) => item.id === RULECHECK_CHECK_ID,
+    )
+  )
+    return undefined;
   const listed = await filled({ repo, git: gitReader }, () =>
     gitReader.listBlobs(repo, base, ".rulecheck"),
   );

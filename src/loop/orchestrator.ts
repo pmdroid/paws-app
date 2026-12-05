@@ -280,7 +280,7 @@ import {
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
-  RULECHECK_CHECK_ID,
+  RULECHECK_REUSED,
   type RulecheckResult,
   trustedOriginMain,
   trustedRootFilesAt,
@@ -6136,7 +6136,7 @@ export class Orchestrator {
                 ? [
                     ...carried.map((entry) => entry.id),
                     ...ids,
-                    ...(reused ? [RULECHECK_CHECK_ID] : []),
+                    ...(reused ? [RULECHECK_REUSED] : []),
                   ]
                 : [],
             ...(reused ? { rulecheck: reused } : {}),

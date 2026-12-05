@@ -224,6 +224,7 @@ interface HostToolBridgeOptions {
   allowCloseoutRun?: boolean;
   closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
   closeoutRulesFirst?: boolean;
+  closeoutRulecheckMode?: "shadow" | "enforce";
   fromCi?: readonly string[];
   carried?: readonly string[];
   closeoutFocus?: CloseoutFocus;
@@ -328,6 +329,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
         ...(options.runtimeBinPaths?.length ? { runtimeBinPaths: options.runtimeBinPaths } : {}),
         ...(options.closeoutBasePath !== undefined ? { basePath: options.closeoutBasePath } : {}),
         ...(options.closeoutRulesFirst ? { rulesFirst: true } : {}),
+        ...(options.closeoutRulecheckMode ? { rulecheckMode: options.closeoutRulecheckMode } : {}),
         fromCi: options.fromCi,
         carried: options.carried,
         ...(options.closeoutFocus ? { focus: options.closeoutFocus } : {}),
