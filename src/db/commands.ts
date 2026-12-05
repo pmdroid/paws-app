@@ -3,6 +3,7 @@ import { and, eq, inArray, isNull, like, or, sql } from "drizzle-orm";
 import {
   CommandBus,
   JOB_KIND,
+  isTerminalWorkItemState,
   OUTBOX_ACTIVITY,
   parseLinearCommand,
   transition,
@@ -113,7 +114,7 @@ export function* applyCommandRowsSteps(
     const { workItem, question, job: jobTable } = tx0.t;
     const item = yield* getWorkItemSteps(tx0, command.itemId);
     if (item === null) return { applied: false };
-    if (yield* mergeCallInFlightSteps(tx0, item.id)) {
+    if (!isTerminalWorkItemState(item.state) && (yield* mergeCallInFlightSteps(tx0, item.id))) {
       // The command row is the durable request. Do not fence the lane before it records GitHub's fact.
       const enqueued = yield* enqueueJobOnceSteps(tx0, {
         queue: JOB_KIND.command,
@@ -127,7 +128,7 @@ export function* applyCommandRowsSteps(
     }
     if (item.state === "merged") {
       const fact = yield* getConfirmedRemoteMergeSteps(tx0, item.id);
-      if (fact)
+      if (fact && (command.type !== "stop" || command.requestedAt <= fact.confirmedAt))
         yield* enqueueOutboxOnceSteps(tx0, {
           target: OUTBOX_ACTIVITY.target,
           op: OUTBOX_ACTIVITY.op,

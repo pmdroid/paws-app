@@ -1,10 +1,18 @@
 import { join } from "node:path";
-import { ensureCloseoutProgress, listCloseoutProgress, listWorkItems } from "../../src/db";
+import {
+  commandDeliveryQueue,
+  enqueueJob,
+  ensureCloseoutProgress,
+  getJobSteps,
+  listCloseoutProgress,
+  listWorkItems,
+} from "../../src/db";
 import type { Proof } from "./harness";
 
 export default {
   covers: [
     "src/db/commands.ts",
+    "src/db/command-delivery.ts",
     "src/db/closeout-progress.ts",
     "src/db/items.ts",
     "src/github/stopped.ts",
@@ -31,14 +39,22 @@ export default {
       queued,
       await proof.itemState(),
     );
+    const itemId = (await listWorkItems(proof.store))[0]!.id;
+    const delivery = await enqueueJob(proof.store, {
+      queue: commandDeliveryQueue("old-owner"),
+      payload: { command: { type: "stop", itemId, source: "linear", requestedAt: 1 } },
+      now: 1,
+    });
     const orphan = await ensureCloseoutProgress(
       proof.store,
-      (await listWorkItems(proof.store))[0]!.id,
+      itemId,
       { taskId: "orphan", base: "b", head: "h", policyDigest: "d", policyPath: null },
       1,
       false,
     );
     await proof.cancelInLinear();
+    const job = await proof.store.run((q) => getJobSteps(q, delivery));
+    proof.expect("cancellation finishes the pending stop delivery", job?.status === "done", job);
     const progress = (await listCloseoutProgress(proof.store)).find((row) => row.id === orphan);
     proof.expect(
       "cancellation supersedes open Closeout progress",

@@ -1,9 +1,15 @@
-import { and, eq, gt, ne } from "drizzle-orm";
-import { JOB_KIND, parseLinearCommand, type LinearCommand } from "../core";
+import { and, eq, gt, inArray, isNull, like, ne, notInArray, sql, type SQL } from "drizzle-orm";
+import {
+  JOB_KIND,
+  parseLinearCommand,
+  TERMINAL_WORK_ITEM_STATES,
+  type LinearCommand,
+} from "../core";
 import { journalCaught } from "../journal";
 import { type Db, type Q, type Steps } from "./db";
 import { INSTANCE_DEAD_MS } from "./instances";
 import { getWorkItemSteps } from "./items";
+import { jsonField } from "./json-text";
 import {
   claimNextJobSteps,
   completeJobSteps,
@@ -14,6 +20,38 @@ import {
 
 export function commandDeliveryQueue(instanceId: string): string {
   return `${JOB_KIND.command}.deliver:${instanceId}`;
+}
+
+function* finishPendingDeliveriesSteps(q: Q, now: number, condition: SQL) {
+  const { job, workItem } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ status: "done", finishedAt: now })
+      .from(workItem)
+      .where(
+        and(
+          eq(job.status, "pending"),
+          like(job.queue, commandDeliveryQueue("%")),
+          eq(workItem.id, jsonField(job.payload, "command", "itemId")),
+          inArray(workItem.state, TERMINAL_WORK_ITEM_STATES),
+          condition,
+        ),
+      ),
+  );
+}
+
+export function* finishItemCommandDeliveriesSteps(q: Q, itemId: string, now: number) {
+  yield* finishPendingDeliveriesSteps(q, now, eq(q.t.workItem.id, itemId));
+}
+
+export function* finishOrphanedCommandDeliveriesSteps(q: Q, now: number) {
+  const { job, instance } = q.t;
+  const liveQueues = q.orm
+    .select({ queue: sql`${commandDeliveryQueue("")} || ${instance.id}` })
+    .from(instance)
+    .where(and(gt(instance.heartbeatAt, now - INSTANCE_DEAD_MS), isNull(instance.stoppedAt)));
+  yield* finishPendingDeliveriesSteps(q, now, notInArray(job.queue, liveQueues));
 }
 
 export const COMMAND_DELIVERY_MS = 1_000;
