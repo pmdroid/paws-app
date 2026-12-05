@@ -265,7 +265,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       expect(executions.has("run-b")).toBe(false);
       limit = 2;
       await tickUntil(() => executions.has("run-b"));
-      for (let beat = 0; beat < 6; beat++) {
+      for (let beat = 0; beat < 14; beat++) {
         now += RUNNER_LEASE_MS / 2;
         await runtime.tick();
         expect(runtime.holds()).toContain(checks.runId);

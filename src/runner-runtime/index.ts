@@ -2479,20 +2479,21 @@ export async function openRunnerRuntime(options: {
       entry.deliveryRetry = undefined;
     } catch (error) {
       journalCaught(error, "runner-runtime.advance.deliver", entry.execution.command.itemId);
-      if (error instanceof GitHubFailure) return report(error);
+      const checks = entry.execution.command.type === "checks";
+      if (error instanceof GitHubFailure) return checks ? undefined : report(error);
       if (error instanceof RemoteFailure) {
         const tries = (entry.deliveryRetry?.tries ?? 0) + 1;
         entry.deliveryRetry = {
           tries,
           at: monotonic() + Math.min(60_000, 1000 * 2 ** Math.min(tries - 1, 6)),
         };
-        return report(error);
+        return checks ? undefined : report(error);
       }
       if (error instanceof RunnerRequestError) report(error);
       const refused = journal.publication(entry.execution.id) !== undefined && fencedRefusal(error);
       await interrupt(
         entry,
-        error instanceof RunnerRequestError && entry.execution.command.type === "checks"
+        error instanceof RunnerRequestError && checks
           ? `${error.message} ${error.reason ?? ""}`.trim()
           : error instanceof Error
             ? error.message

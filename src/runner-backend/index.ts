@@ -3227,6 +3227,8 @@ export function createRemoteAgentRunner(options: {
         try {
           const move: HandoverMove = {};
           const interruption = { retried: false, unidentified: [] as string[] };
+          if (input.checksCommand)
+            return await attempt(input, [], undefined, () => {}, move, interruption);
           const moving: FailoverAttempt = async (next, excluded, limit, placed, recovery) => {
             try {
               return await attempt(next, excluded, limit, placed, move, interruption, recovery);
@@ -3238,7 +3240,6 @@ export function createRemoteAgentRunner(options: {
               throw error;
             }
           };
-          if (input.checksCommand) return await moving(input, [], undefined, () => {});
           const callId = failoverCallId(input);
           const ledger: FailoverLedger | undefined = runId
             ? {
