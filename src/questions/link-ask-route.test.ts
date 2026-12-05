@@ -237,7 +237,7 @@ test("a rounds ask takes Stop without a note and refuses Approve", async () => {
   ]);
 });
 
-test("Stop on the Risk card goes to the loop without a note; it does not fit other kinds", async () => {
+test("Stop on risk and bypass cards goes to the loop without a note", async () => {
   const principal = { workspaceId: "ws", userId: "user-1" };
   const risk = await setup();
   const response = await handleLinkAskAnswer(
@@ -252,7 +252,7 @@ test("Stop on the Risk card goes to the loop without a note; it does not fit oth
   expect(response?.status).toBe(200);
   expect(risk.calls).toMatchObject([{ decision: "stop", note: null, answeredBy: "linear-1" }]);
   const bypass = await setup(true, "bypass");
-  const refused = await handleLinkAskAnswer(
+  const stopped = await handleLinkAskAnswer(
     post({ questionId: bypass.questionId, decision: "stop" }),
     {
       store: bypass.db,
@@ -261,8 +261,8 @@ test("Stop on the Risk card goes to the loop without a note; it does not fit oth
       submit: async (input) => (bypass.calls.push(input), "answered"),
     },
   );
-  expect(refused?.status).toBe(400);
-  expect(bypass.calls).toEqual([]);
+  expect(stopped?.status).toBe(200);
+  expect(bypass.calls).toMatchObject([{ decision: "stop", note: null, answeredBy: "linear-1" }]);
 });
 
 test("approving a rule break needs a reason, which goes to the loop as the note", async () => {

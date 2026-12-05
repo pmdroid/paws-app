@@ -34,7 +34,7 @@ export type LinkAskDecision =
 
 /** The decisions each kind takes on the item page. */
 export const LINK_ASK_DECISIONS: Record<LinkAskKind, readonly LinkAskDecision[]> = {
-  bypass: ["approve", "changes"],
+  bypass: ["approve", "changes", "stop"],
   screenshots: ["approve", "changes"],
   risk: ["approve", "changes", "stop"],
   question: ["answer"],

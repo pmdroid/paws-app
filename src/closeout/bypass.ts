@@ -40,7 +40,7 @@ export function applyBypasses(
         decision.items.some(
           (item) =>
             item.id === id &&
-            (bypassable(item) || item.state === "passed" || item.state === "skipped"),
+            (bypassable(item) || ["missing", "passed", "skipped"].includes(item.state)),
         ),
       ),
   );

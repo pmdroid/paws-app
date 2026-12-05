@@ -143,7 +143,6 @@ export function submitLinkAsk(event: SubmitEvent, reload: () => Promise<void>): 
   return true;
 }
 
-/** Stop in a link ask card stops the item, as the item's execution controls do. */
 export function stopFromLinkAsk(event: MouseEvent, reload: () => Promise<void>): boolean {
   const target = event.target;
   if (!(target instanceof Element)) return false;
@@ -158,10 +157,10 @@ export function stopFromLinkAsk(event: MouseEvent, reload: () => Promise<void>):
   if (status) status.textContent = "Stopping…";
   void (async () => {
     try {
-      const response = await fetch("/api/execution-controls", {
+      const response = await fetch("/api/link-asks", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-        body: JSON.stringify({ itemId, action: "stop" }),
+        body: JSON.stringify({ questionId, decision: "stop" }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok)

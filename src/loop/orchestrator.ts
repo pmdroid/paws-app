@@ -5612,7 +5612,14 @@ export class Orchestrator {
           `${item.id}:verdict-after-visual-review:${verdict.result?.head ?? head}`,
         );
       if (await this.askEmptyAtBase(after, base, head)) return;
-      await this.askCloseoutHelp(after, verdict.result, verdict.summary);
+      await this.askCloseoutHelp(
+        after,
+        verdict.result,
+        verdict.summary,
+        undefined,
+        false,
+        options.fromTurn !== undefined,
+      );
       return;
     }
   }
@@ -7259,6 +7266,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       limit: number;
       attempts: ReturnType<typeof fixAttemptLimit>;
       fix: FixRound;
+      unfinishedCloseout?: string;
       narrow?: boolean;
     },
   ): Steps<boolean> {
@@ -7274,6 +7282,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       now: this.now(),
       limit: input.attempts,
       fix: input.fix,
+      ...(input.unfinishedCloseout ? { unfinishedCloseout: input.unfinishedCloseout } : {}),
     });
     return restarted?.armed ?? false;
   }
@@ -7311,6 +7320,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     summary: string,
     reviewerFault?: { base: string; head: string },
     preparation = false,
+    fromTurn = false,
   ): Promise<void> {
     if ((await this.closeoutStopped(item.id, preparation)) !== null) return;
     await this.assertJobCurrent(item.id);
@@ -7325,9 +7335,41 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const failed = free.some((check) => check.state === "failed");
     const exhausted = free.some((check) => check.state === "exhausted");
     const setupFailed = checks.some((check) => check.kind === "setup" && check.state === "failed");
+    const remaining = free.filter(
+      (check) =>
+        check.state !== "passed" && (check.state !== "skipped" || check.message === "setup failed"),
+    );
+    const only = remaining.length === 1 ? remaining[0] : undefined;
+    const decision = result?.decision;
+    const unfinished =
+      fromTurn &&
+      !rulecheckUnjudged &&
+      !awaitsVisualReview(result) &&
+      held.length === 0 &&
+      result?.outcome !== "invalid" &&
+      decision?.policy.digest &&
+      only &&
+      (only.state === "missing" ||
+        (only.kind === "evidence" && only.state === "failed" && only.attempt === undefined))
+        ? JSON.stringify([decision.base, decision.head, decision.policy.digest, only])
+        : undefined;
+    const stalled =
+      unfinished !== undefined &&
+      readString(this.leasedJobs.get(item.id)?.payload, "unfinishedCloseout") === unfinished
+        ? only
+        : undefined;
+    const run =
+      stalled && current.currentRunId
+        ? await this.store.run((q) => getRunSteps(q, current.currentRunId!))
+        : null;
+    const unfinishedReason = stalled
+      ? publicToolText(run?.checkpoint?.resultBody ?? "")
+          .trim()
+          .slice(0, 2000) || stalled.message
+      : undefined;
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
-    if (failed && !exhausted && !setupFailed && rounds < limit) {
+    if (!stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit) {
       if (await this.askOverloadedTimeout(current, free)) return;
       const reviews = result?.reviewFindings ?? [];
       const repository = await this.repositoryForItem(item);
@@ -7372,9 +7414,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           reads,
           limit,
           attempts: fixAttemptLimit(limit, rounds + 1, result?.fixesLeft ?? null),
+          ...(unfinished ? { unfinishedCloseout: unfinished } : {}),
           fix: {
             triggers: {
-              closeoutChecks: free.filter((check) => check.state === "failed").map(({ id }) => id),
+              closeoutChecks: free
+                .filter((check) => check.state === "failed" || (check === only && unfinished))
+                .map(({ id }) => id),
               findings: reviews.flatMap((review) =>
                 review.findings.map((finding) => `${review.itemId}:${finding.location}`),
               ),
@@ -7415,7 +7460,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         result?.decision?.items
           .filter(
             (check) =>
-              bypassable(check) &&
+              (bypassable(check) || check === stalled) &&
               !result.bypasses?.some((approval) => approval.checkIds.includes(check.id)),
           )
           .map((check) => check.id) ?? [],
@@ -7474,12 +7519,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       version: current.version,
       publicUrl: this.options.publicUrl ?? null,
       ...(rules.length > 0 ? { rules } : {}),
+      ...(unfinishedReason ? { unfinished: unfinishedReason } : {}),
       checks: checks.map((check) => ({
         id: check.id,
         kind: check.kind,
         state: check.state,
         ...(check.attempt === undefined ? {} : { attempt: check.attempt }),
-        message: check.message,
+        message: check === stalled ? (unfinishedReason ?? check.message) : check.message,
       })),
       reason: reviewerFault
         ? "reviewer_fault"

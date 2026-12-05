@@ -520,6 +520,7 @@ export type ProofContext = {
   ageCandidate(): Promise<boolean>;
   delegate(issue?: ProofIssue): Promise<void>;
   answerInLinear(answer: string, issue?: ProofIssue): Promise<void>;
+  decideLinkAsk: ReturnType<typeof attachOrchestrator>["decideLinkAsk"];
   restart(): Promise<void>;
   stopInLinear(): Promise<void>;
   cancelInLinear(): Promise<void>;
@@ -888,6 +889,10 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         },
         issue,
       );
+    },
+    decideLinkAsk(input, effects) {
+      act(`Choose ${input.decision} on the item page`);
+      return orchestrator.decideLinkAsk(input, effects);
     },
     async restart() {
       act("Restart Paws against the same database");
