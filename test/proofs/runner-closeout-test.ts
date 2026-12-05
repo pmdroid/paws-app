@@ -30,7 +30,6 @@ export default {
   ],
   summary:
     "Closeout accepts a checks command that takes longer than one lease before pull request CI.",
-  closeoutChecksCommand: true,
   policy: candidateCi.policy.replace('full_on: ["widgets.txt"]', 'always: ["widgets.test.ts"]'),
   agent: candidateCi.agent,
   remoteExecution(db) {
@@ -128,7 +127,8 @@ export default {
               await setRemote(repo.remoteUrl);
             }
           }
-          if (options.checkpoint === false || options.role !== "implementer") return run(options);
+          assert(options.checkpoint !== false || options.role !== "implementer");
+          if (options.role !== "implementer") return run(options);
           const result = await run({ ...options, profile: { agent: "opencode", model: null } });
           const report = JSON.parse(result.closeoutReport ?? "{}") as { pending?: string[] };
           pendingAtTurnEnd =
@@ -168,7 +168,7 @@ export default {
         state === "merge_queue" &&
         body.includes("| test |") &&
         !body.includes("from CI run") &&
-        runnerChecks.length > 0 &&
+        runnerChecks.length === 1 &&
         runnerChecks.every((fromCi) => !fromCi.includes("test")) &&
         candidatePushes.length === 0 &&
         candidateRequests.length === 0 &&

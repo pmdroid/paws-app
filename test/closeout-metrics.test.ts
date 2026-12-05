@@ -56,7 +56,7 @@ items:
   return bare;
 }
 
-async function runScenario(noReport: boolean, commandFailure?: "lost" | "empty") {
+async function runScenario(commandFailure?: "lost" | "empty") {
   const checks: boolean[] = [];
   const root = await mkdtemp(path.join(tmpdir(), "paws-closeout-metrics-"));
   const bare = await originRepo(root);
@@ -83,9 +83,8 @@ async function runScenario(noReport: boolean, commandFailure?: "lost" | "empty")
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
       if (options.checkpoint !== false) return runAgent(options);
       checks.push(Boolean(options.checksCommand));
-      if (options.checksCommand && commandFailure === "lost")
-        throw new Error("Runner work is fenced.");
-      if (noReport || (options.checksCommand && commandFailure === "empty"))
+      if (commandFailure === "lost") throw new Error("Runner work is fenced.");
+      if (commandFailure === "empty")
         return {
           role: "implementer",
           stopReason: "end_turn",
@@ -147,8 +146,6 @@ async function runScenario(noReport: boolean, commandFailure?: "lost" | "empty")
       client: githubClient(bare, github),
     }),
     launch,
-    closeoutChecksCommand: commandFailure !== undefined,
-    remoteCloseoutRetry: { attempts: 1, delayMs: 1 },
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
   });
   defaultRecorder.drain(Number.POSITIVE_INFINITY);
@@ -163,8 +160,9 @@ async function runScenario(noReport: boolean, commandFailure?: "lost" | "empty")
     await jobs.tick();
     const items = await listWorkItems(db);
     expect(items.length).toBe(1);
-    expect(checks).toEqual(commandFailure ? [true, false] : [false]);
-    expect(Boolean(items[0]?.acceptedHead)).toBe(!noReport);
+    expect(checks).toEqual([true]);
+    expect(Boolean(items[0]?.acceptedHead)).toBe(commandFailure === undefined);
+    if (commandFailure) expect(items[0]?.state).toBe("awaiting_input");
     return defaultRecorder.drain(Number.POSITIVE_INFINITY);
   } finally {
     await orchestrator.shutdown();
@@ -174,19 +172,13 @@ async function runScenario(noReport: boolean, commandFailure?: "lost" | "empty")
 }
 
 test("Closeout records agent turns per verification and checks runs without results", async () => {
-  const passedRows = await runScenario(false);
-  const passedTurns = passedRows.find((row) => row.name === "closeout.agent_turns");
-  expect(passedTurns?.count).toBe(1);
+  const passedRows = await runScenario();
+  expect(passedRows.find((row) => row.name === "closeout.agent_turns")?.sum).toBe(0);
   expect(passedRows.find((row) => row.name === "closeout.checks_without_results")).toBeUndefined();
 
-  const emptyRows = await runScenario(true);
-  const emptyTurns = emptyRows.find((row) => row.name === "closeout.agent_turns");
-  expect(emptyTurns?.count).toBe(1);
-  const withoutResults = emptyRows.find((row) => row.name === "closeout.checks_without_results");
-  expect(withoutResults?.count).toBe(1);
-
   for (const failure of ["lost", "empty"] as const) {
-    const fallback = await runScenario(false, failure);
-    expect(fallback.find((row) => row.name === "closeout.checks_without_results")?.count).toBe(1);
+    const rows = await runScenario(failure);
+    expect(rows.find((row) => row.name === "closeout.agent_turns")?.sum).toBe(0);
+    expect(rows.find((row) => row.name === "closeout.checks_without_results")?.count).toBe(1);
   }
 }, 60_000);

@@ -9,8 +9,7 @@ const checks: { item: string; command: boolean; atBase: boolean }[] = [];
 export default {
   covers: ["src/loop/orchestrator.ts", "src/loop/incomplete-report.ts"],
   summary:
-    "An empty checks command report asks about an unchanged head and falls back on a changed head.",
-  closeoutChecksCommand: true,
+    "An empty checks command report asks about an unchanged head and asks for a Closeout retry on a changed head.",
   secondIssue: true,
   agent: (input) => (input.itemId.startsWith(ACME_B.identifier) ? candidateCi.agent(input) : []),
   remoteExecution: (db) => ({
@@ -28,7 +27,7 @@ export default {
           const atBase = head === options.mainSha;
           checks.push({ item: options.itemId, command, atBase });
           let closeoutReport = JSON.stringify({ required: [], pending: [] });
-          if (!command && !atBase) {
+          if (checks.filter((check) => check.item === options.itemId).length === 2) {
             const session = createCloseoutSession(options.worktreePath, {
               policy: async () => workspacePolicyFiles(options.worktreePath),
             });
@@ -77,19 +76,33 @@ export default {
     );
 
     await proof.delegate(ACME_B);
-    const opened = await proof.waitFor(
-      "Paws publishes the changed head after an agent check turn",
-      () => proof.github.opened.length === 1,
+    const blocked = await proof.waitFor(
+      "Paws asks how to proceed after the changed head gets an empty report",
+      async () => (await proof.itemState(ACME_B)) === "awaiting_input",
     );
-    const changedChecks = checks.filter(({ item }) => item.startsWith(ACME_B.identifier));
+    const changedChecks = () => checks.filter(({ item }) => item.startsWith(ACME_B.identifier));
+    const retry = proof.linear.questions.find(({ sessionId }) => sessionId === ACME_B.sessionId);
     proof.expect(
-      "An empty report on a changed head falls back to the agent check turn",
-      opened &&
-        changedChecks.length === 2 &&
-        changedChecks[0]!.command &&
-        !changedChecks[1]!.command &&
-        changedChecks.every(({ atBase }) => !atBase),
-      { changedChecks, state: await proof.itemState(ACME_B) },
+      "The changed head has no check result and Paws offers a Closeout retry",
+      blocked &&
+        changedChecks().length === 1 &&
+        changedChecks().every(({ command, atBase }) => command && !atBase) &&
+        retry?.body.includes("the runner's Closeout listed no checks") === true &&
+        retry.options?.includes("Retry Closeout") === true &&
+        proof.github.opened.length === 0,
+      { checks: changedChecks(), retry },
+    );
+
+    await proof.answerInLinear("Retry Closeout", ACME_B);
+    proof.expect(
+      "Retry Closeout runs another checks command and publishes the changed head",
+      (await proof.waitFor(
+        "Paws opens the pull request",
+        () => proof.github.opened.length === 1,
+      )) &&
+        changedChecks().length === 2 &&
+        changedChecks().every(({ command, atBase }) => command && !atBase),
+      { checks: changedChecks(), state: await proof.itemState(ACME_B) },
     );
   },
 } satisfies Proof;

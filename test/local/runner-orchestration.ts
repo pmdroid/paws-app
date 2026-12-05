@@ -34,7 +34,7 @@ import {
   syncSteps,
   getRunProfileSteps,
 } from "../../src/db";
-import { createFakeTracker, LinearRateLimitError } from "../../src/linear";
+import { createFakeTracker } from "../../src/linear";
 import { findOpenQuestion } from "../../src/questions";
 import { intakeDelegatedIssue } from "../../src/intake";
 import { fakeMergeReadiness, fakeRequiredChecks } from "../../src/github";
@@ -62,9 +62,7 @@ export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "rebase-failing",
   "rebase-unreachable",
   "rebase-empty-report",
-  "rebase-rate-limited",
-  "rebase-missing-result",
-  "rebase-missing-twice",
+  "rebase-missing-check",
 ] as const;
 
 export async function probeRunnerOrchestration(
@@ -136,7 +134,6 @@ export async function probeRunnerOrchestration(
   for (const scenario of mergeDependencyYield ? ["merge"] : scenarios) {
     const unavailable = scenario === "unavailable";
     const rebase = scenario.startsWith("rebase");
-    let rateLimited = 0;
     const merging = scenario === "merge" || rebase;
     const home = join(root, scenario);
     mkdirSync(home, { mode: 0o700 });
@@ -448,7 +445,6 @@ export async function probeRunnerOrchestration(
             },
           }
         : {}),
-      remoteCloseoutRetry: { attempts: 2, delayMs: 0 },
       ...(runnerWait
         ? { runnerWait: { pollMs: 20, askAfterMs: 300, sleep: runnerWaitSleep } }
         : {}),
@@ -537,10 +533,9 @@ export async function probeRunnerOrchestration(
               if (reverifying) laterDispatches++;
               const item = (await getWorkItem(db, itemId))!;
               assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
-              const checks =
-                options.checksCommand !== undefined ||
-                options.closeoutChecks === "policy" ||
-                options.closeoutChecks === "rulecheck";
+              assert.notEqual(options.closeoutChecks, "policy");
+              assert.notEqual(options.closeoutChecks, "rulecheck");
+              const checks = options.checksCommand !== undefined;
               calls.push({
                 role: options.role,
                 prepare: !!options.prepareOnly,
@@ -557,35 +552,16 @@ export async function probeRunnerOrchestration(
                 assert(options.closeoutPolicy);
                 if (scenario === "rebase-unreachable" && reverifying)
                   throw new Error("fixture runner is offline");
-                if (scenario === "rebase-rate-limited" && reverifying && rateLimited < 2) {
-                  rateLimited += 1;
-                  throw new LinearRateLimitError(0, {
-                    requestsRemaining: 0,
-                    requestsLimit: 5000,
-                    requestsResetMs: null,
-                    complexityRemaining: null,
-                    complexityLimit: null,
-                    complexityResetMs: null,
-                    complexity: null,
-                  });
-                }
                 const head = await git(["-C", options.worktreePath, "rev-parse", "HEAD"]);
                 checkedHeads.push(head);
-                const script = join(home, `agent-${calls.length}.json`);
-                writeFileSync(
-                  script,
-                  JSON.stringify({
-                    sessionId: `session-${calls.length}`,
-                    model: "fixture-implement-model",
-                    steps: [{ type: "end" }],
-                  }),
-                );
-                const result = await runAgent({
-                  ...options,
-                  command: process.execPath,
-                  args: [join(import.meta.dir, "../../src/acp/testing/fake-agent.ts"), "", script],
-                  env: { PATH: process.env.PATH!, HOME: home },
-                });
+                const result = {
+                  role: options.role,
+                  stopReason: "end_turn" as const,
+                  timedOut: false,
+                  cancelled: false,
+                  authRequired: false,
+                  agentExited: true,
+                };
                 if (scenario === "rebase-empty-report" && reverifying)
                   return {
                     ...result,
@@ -600,11 +576,7 @@ export async function probeRunnerOrchestration(
                   !reverifying ||
                   (scenario === "rebase-failing" &&
                     calls.filter((call) => call.checks && call.reverifying).length === 1);
-                const missing =
-                  reverifying &&
-                  (scenario === "rebase-missing-twice" ||
-                    (scenario === "rebase-missing-result" &&
-                      calls.filter((call) => call.checks && call.reverifying).length === 1));
+                const missing = reverifying && scenario === "rebase-missing-check";
                 return {
                   ...result,
                   closeoutReport: JSON.stringify({
@@ -1085,7 +1057,7 @@ export async function probeRunnerOrchestration(
           const rebased = checkedHeads.at(-1);
           if (scenario === "rebase-unreachable" || scenario === "rebase-empty-report") {
             assert.equal(verified.state, "awaiting_input");
-            assert.equal(reverifyChecks.length, 2);
+            assert.equal(reverifyChecks.length, 1);
             assert.equal(reviewRunId, "");
             assert(question);
             assert(question.body.includes("The Closeout checks could not run on the runner"));
@@ -1099,9 +1071,9 @@ export async function probeRunnerOrchestration(
             );
             assert(!question.body.includes("Checks you can bypass"), question.body);
             assert(!question.body.includes("output is missing"), question.body);
-          } else if (scenario === "rebase-missing-twice") {
+          } else if (scenario === "rebase-missing-check") {
             assert.equal(verified.state, "awaiting_input");
-            assert.equal(reverifyChecks.length, 2);
+            assert.equal(reverifyChecks.length, 1);
             assert(question);
             assert(question.body.includes("no result for check (it never started)"), question.body);
           } else {
@@ -1109,16 +1081,7 @@ export async function probeRunnerOrchestration(
             assert.equal(question, null);
             assert(rebased && rebased !== accepted);
             await git(["-C", source, "merge-base", "--is-ancestor", movedMain, rebased]);
-            assert.equal(
-              reverifyChecks.length,
-              scenario === "rebase-rate-limited" ? 3 : scenario === "rebase-missing-result" ? 2 : 1,
-            );
-            assert.deepEqual(
-              (await listOutbox(db)).filter((row) =>
-                JSON.stringify(row.payload).includes("rate-limiting"),
-              ),
-              [],
-            );
+            assert.equal(reverifyChecks.length, 1);
             assert.equal(reverifyChecks.at(-1)!.mainSha, movedMain);
             assert.notEqual(reviewRunId, "");
             if (scenario === "rebase-failing") {

@@ -556,7 +556,6 @@ export type Proof = {
   secondIssue?: boolean;
   secondRepository?: string;
   modelCatalogs?: OrchestratorOptions["modelCatalogs"];
-  closeoutChecksCommand?: boolean;
   remoteExecution?: (db: Db) => OrchestratorOptions["remoteExecution"];
   readRepositoryConfig?: OrchestratorOptions["readRepositoryConfig"];
   repositoryProfile?: OrchestratorOptions["repositoryProfile"];
@@ -689,7 +688,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       store: db,
       modelCatalogs: proof.modelCatalogs,
       remoteExecution: proof.remoteExecution?.(db),
-      closeoutChecksCommand: proof.closeoutChecksCommand,
       readRepositoryConfig: proof.readRepositoryConfig,
       repositoryProfile: proof.repositoryProfile,
       itemRunners: proof.itemRunners,
