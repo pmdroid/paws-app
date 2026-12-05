@@ -15,6 +15,7 @@ import type { AgentRole } from "./adapters";
 import type { AuthCheckResult } from "./auth";
 import type {
   AskTeamHook,
+  CloseoutCarry,
   CloseoutProgressHook,
   PostUpdateHook,
   PullRequestHook,
@@ -122,6 +123,8 @@ export interface RunAgentOptions {
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];
+  /** Set by `runWithFollowUps` in notify mode: the Closeout session check-result prompts share. */
+  closeoutCarry?: CloseoutCarry;
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];

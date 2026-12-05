@@ -484,6 +484,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         ...(options.closeoutCheckResults
           ? { closeoutCheckResults: options.closeoutCheckResults }
           : {}),
+        ...(options.closeoutCarry ? { closeoutCarry: options.closeoutCarry } : {}),
         ...(options.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
         fromCi: options.fromCi,
         carried: options.carried,

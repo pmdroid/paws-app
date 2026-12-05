@@ -198,6 +198,16 @@ type BridgeFinish = {
   refusedPending?: string;
 };
 
+/**
+ * Carries one Closeout session and its stop-hook state from a turn to the prompt that delivers
+ * its check results, so results, failed attempts and refusals are not reset between them.
+ */
+export type CloseoutCarry = {
+  session?: CloseoutSession;
+  abort?: AbortController;
+  finish?: BridgeFinish;
+};
+
 type RunningCheck = { status: "running"; check: string; started_at: string };
 
 type CheckState = {
@@ -240,6 +250,7 @@ interface HostToolBridgeOptions {
   allowCloseoutRun?: boolean;
   closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
   closeoutCheckResults?: RunAgentOptions["closeoutCheckResults"];
+  closeoutCarry?: CloseoutCarry;
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
@@ -321,7 +332,10 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     return undefined;
   });
   const lifetime = new AbortController();
-  const finish: BridgeFinish = {
+  const carry = options.closeoutCarry;
+  // A carried session lives on only while no turn that used it was stopped.
+  const reused = carry?.session && carry.abort && !carry.abort.signal.aborted ? carry : undefined;
+  const finish: BridgeFinish = reused?.finish ?? {
     pullRequestOpened: false,
     nudged: false,
     ...(options.pullRequestDraft ? { draft: options.pullRequestDraft } : {}),
@@ -337,26 +351,40 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
   const worktreePath = options.context.worktreePath;
   const allowCloseoutRun = options.allowCloseoutRun !== false;
   const closeoutSignal = options.closeoutSignal ?? options.signal;
-  const closeout = worktreePath
-    ? createCloseoutSession(worktreePath, {
-        policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
-        signal: closeoutSignal,
-        probeChecks: allowCloseoutRun && options.closeoutPolicy !== undefined,
-        ...(options.runtimeBinPaths?.length ? { runtimeBinPaths: options.runtimeBinPaths } : {}),
-        ...(options.closeoutBasePath !== undefined ? { basePath: options.closeoutBasePath } : {}),
-        ...(options.closeoutRulesFirst ? { rulesFirst: true } : {}),
-        fromCi: options.fromCi,
-        carried: options.carried,
-        ...(options.closeoutFocus ? { focus: options.closeoutFocus } : {}),
-        pullRequest: async () => finish.draft,
-        allowCommand(argv) {
-          authorizeCloseout(argv, worktreePath, options.commandGuard);
-        },
-        ...(options.closeoutProgress
-          ? { onProgress: progressListener(options.closeoutProgress) }
-          : {}),
-      })
-    : undefined;
+  const sessionAbort = carry ? (reused?.abort ?? new AbortController()) : undefined;
+  if (sessionAbort) {
+    const stop = () => sessionAbort.abort();
+    if (closeoutSignal.aborted) stop();
+    else closeoutSignal.addEventListener("abort", stop, { once: true });
+  }
+  const closeout = reused
+    ? reused.session
+    : worktreePath
+      ? createCloseoutSession(worktreePath, {
+          policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
+          signal: sessionAbort?.signal ?? closeoutSignal,
+          probeChecks: allowCloseoutRun && options.closeoutPolicy !== undefined,
+          ...(options.runtimeBinPaths?.length ? { runtimeBinPaths: options.runtimeBinPaths } : {}),
+          ...(options.closeoutBasePath !== undefined ? { basePath: options.closeoutBasePath } : {}),
+          ...(options.closeoutRulesFirst ? { rulesFirst: true } : {}),
+          fromCi: options.fromCi,
+          carried: options.carried,
+          ...(options.closeoutFocus ? { focus: options.closeoutFocus } : {}),
+          pullRequest: async () => finish.draft,
+          allowCommand(argv) {
+            authorizeCloseout(argv, worktreePath, options.commandGuard);
+          },
+          ...(options.closeoutProgress
+            ? { onProgress: progressListener(options.closeoutProgress) }
+            : {}),
+        })
+      : undefined;
+  if (carry && !reused) {
+    if (closeout) carry.session = closeout;
+    else delete carry.session;
+    carry.abort = sessionAbort;
+    carry.finish = finish;
+  }
   const runningChecks = new Map<string, RunningCheck>();
   const checks: CheckState = { running: runningChecks, finished: [], pending: new Set() };
   const bridge = { ...options, runningChecks, checks, ...(closeout ? { closeout } : {}) };

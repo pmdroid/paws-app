@@ -89,6 +89,7 @@ import {
   recoverAcpConversation,
   materializeImplementationSkills,
   type AcpEvent,
+  type CloseoutCarry,
   type RunAgentOptions,
   type RunAgentResult,
   decodePolicyFiles,
@@ -323,11 +324,13 @@ export async function runWithFollowUps(
 ): Promise<RunAgentResult> {
   const lifecycle = createAcpPromptLifecycle([], runner);
   let prompt = agent.prompt;
+  const notify = agent.closeoutCheckResults === "notify";
+  let carry: CloseoutCarry | undefined = notify ? {} : undefined;
   let sequence = 1;
   for (;;) {
     const waiting = new AbortController();
     const signal = agent.signal ? AbortSignal.any([waiting.signal, agent.signal]) : waiting.signal;
-    const turn = lifecycle.prompt({ ...agent, prompt });
+    const turn = lifecycle.prompt({ ...agent, prompt, ...(carry ? { closeoutCarry: carry } : {}) });
     const delivery = async () => {
       for (;;) {
         const text = await next(sequence, signal);
@@ -346,8 +349,10 @@ export async function runWithFollowUps(
     if (first === null || "result" in first) {
       waiting.abort();
       const { checkResults, ...result } = first?.result ?? (await turn);
-      if (result.interrupted && result.stopReason !== "cancelled" && !agent.signal?.aborted)
+      if (result.interrupted && result.stopReason !== "cancelled" && !agent.signal?.aborted) {
+        if (notify) carry = {};
         continue;
+      }
       // Results of checks the turn started go into the same session once the turn has ended.
       if (checkResults && !agent.signal?.aborted) {
         writeJournal(
@@ -362,6 +367,7 @@ export async function runWithFollowUps(
       `item ${agent.itemId} run ${agent.runId} interrupt source=follow_up sequence=${sequence - 1} followUpBytes=${Buffer.byteLength(first.text)}`,
     );
     await lifecycle.interrupt(first.text);
+    if (notify) carry = {};
     prompt = first.text;
   }
 }
