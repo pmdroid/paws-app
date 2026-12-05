@@ -652,6 +652,7 @@ export function createRemoteAgentRunner(options: {
         continue;
       }
       function* full(q: Q): Steps<Omit<PlacementRefusal, "runnerId"> | null> {
+        if (placement.slotless) return null;
         const runId = item!.currentRunId!;
         const { capacity, occupied } = yield* runnerOccupancySteps(q, runner.id, now(), runId);
         const pending = (yield* unassignedSteps(q, runId)).get(runner.id) ?? 0;
@@ -909,6 +910,7 @@ export function createRemoteAgentRunner(options: {
           ...(profile ? { profile } : {}),
           role: input.role,
           purpose: input.prepareOnly ? "prepare" : "work",
+          ...(isChecks ? { slotless: true } : {}),
           excludeRunnerIds: move.exclude ? [...excluded, ...move.exclude] : excluded,
           ...(pinnedRunnerId ? { pinnedRunnerId } : {}),
           ...(preferRunnerId ? { preferRunnerId } : {}),
@@ -1973,9 +1975,15 @@ export function createRemoteAgentRunner(options: {
                   yield* work.identitySteps(q, selected.id, true);
                   yield* assertOwner(q);
                   signal.throwIfAborted();
-                  const others = (yield* unassignedSteps(q, selected.runId)).get(selected.id) ?? 0;
                   if (
-                    !(yield* runnerHasCapacitySteps(q, selected.id, now(), selected.runId, others))
+                    !isChecks &&
+                    !(yield* runnerHasCapacitySteps(
+                      q,
+                      selected.id,
+                      now(),
+                      selected.runId,
+                      (yield* unassignedSteps(q, selected.runId)).get(selected.id) ?? 0,
+                    ))
                   )
                     throw new RetryableRunnerError(
                       selected.id,

@@ -11,7 +11,6 @@ import {
   repositoryReviewerProfilesSteps,
   runnerHealthCommandOutstandingSteps,
   runnerAgentCurrentVersionSteps,
-  runnerOccupancySteps,
   runnerStandingSteps,
   saveAgentModelCatalogSteps,
   workspaceMemberSteps,
@@ -326,8 +325,6 @@ export function createRunnerModels(options: {
         standing.lastSeenAt <= now() - 60_000
       )
         continue;
-      const { capacity, occupied } = yield* runnerOccupancySteps(q, source.runnerId, now());
-      if (occupied >= capacity) continue;
       if (yield* runnerHealthCommandOutstandingSteps(q, source.runnerId, now())) continue;
       const due = yield* dueSteps(q, source, () => modelsInUse(source.workspaceId));
       if (due === undefined) continue;

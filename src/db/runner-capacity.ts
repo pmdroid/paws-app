@@ -28,7 +28,7 @@ import { runnerLeaseCutoff } from "./runner-lease";
 import { runnerUpgradingToSteps } from "./runners";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
-export const ciWaitingSql = (q: Q, run: string): SQL =>
+const ciWaitingSql = (q: Q, run: string): SQL =>
   sql.raw(
     `EXISTS(SELECT 1 FROM job ci WHERE ci.status='running' AND (ci.payload->>'itemId')=${run}.item_id
     AND (ci.payload->'awakeWait'->>'kind')='ci')`,
@@ -124,22 +124,30 @@ export async function runnerHasCapacity(
   );
 }
 
-/** The slots Paws may fill on a runner and the slots leased work, helpers and retros fill now. */
+const leasedWorkSql = (now: number) =>
+  sql`w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}`;
+
+const agentWorkSql = sql`COALESCE((SELECT kind FROM runner_command WHERE id=w.command_id),'run')
+  IN ('run','review','task')`;
+
+const openRetroSql = sql`released_at IS NULL`;
+
+export function runnerOccupancyColumns(runnerId: SQL, now: number, excludeRunId = "") {
+  return {
+    capacity: num(
+      sql`COALESCE((SELECT LEAST(capacity,COALESCE(desired,16)) FROM runner_capacity WHERE runner_id=${runnerId}),1)`,
+    ),
+    occupied: num(sql`(SELECT count(*) FROM runner_work w WHERE w.runner_id=${runnerId}
+      AND ${agentWorkSql} AND ((${leasedWorkSql(now)} AND w.run_id<>${excludeRunId})
+        OR ${teardownUnresolved})) +
+      (SELECT count(*) FROM retro_dispatch WHERE runner_id=${runnerId} AND ${openRetroSql})`),
+  };
+}
+
 export function* runnerOccupancySteps(q: Q, runnerId: string, now: number, excludeRunId = "") {
-  const least = sql.raw("LEAST");
   const row = yield* q.one(
     q.orm
-      .select({
-        capacity: num(
-          sql`COALESCE((SELECT ${least}(capacity,COALESCE(desired,16)) FROM runner_capacity WHERE runner_id=${runnerId}),1)`,
-        ),
-        occupied:
-          num(sql`(SELECT count(*) FROM runner_work w WHERE w.runner_id=${runnerId} AND ((w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)} AND w.run_id<>${excludeRunId})
-            OR ${teardownUnresolved})) +
-          (SELECT count(*) FROM runner_helper h WHERE h.runner_id=${runnerId} AND h.ended_at IS NULL AND h.expires_at>${now}
-            AND ${laneHelperSql(q, "h", now)}) +
-          (SELECT count(*) FROM retro_dispatch WHERE runner_id=${runnerId} AND released_at IS NULL)`),
-      })
+      .select(runnerOccupancyColumns(sql`${runnerId}`, now, excludeRunId))
       .from(sql`(SELECT 1) AS occupancy`),
   );
   return row!;
@@ -240,7 +248,7 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
     runnerIds.map((id) => [id, { capacity: 1, occupied: 0, leasedRunIds: [], holderRunIds: [] }]),
   );
   if (!runnerIds.length) return fleet;
-  const { runnerCapacity: c, runnerHelper: h, retroDispatch: retro } = q.t;
+  const { runnerCapacity: c, retroDispatch: retro } = q.t;
   const w = alias(q.t.runnerWork, "w");
   const least = sql.raw("LEAST");
   for (const row of yield* q.all(
@@ -260,7 +268,8 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
       .where(
         and(
           inArray(w.runnerId, runnerIds),
-          sql`((w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}) OR ${teardownUnresolved})`,
+          agentWorkSql,
+          sql`((${leasedWorkSql(now)}) OR ${teardownUnresolved})`,
         ),
       ),
   )) {
@@ -268,28 +277,14 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
     runner.occupied += 1;
     if (row.endedAt === null) runner.leasedRunIds.push(row.runId);
   }
-  const counts = [
-    q.orm
-      .select({ runnerId: h.runnerId, count: num(sql`count(*)`) })
-      .from(h)
-      .where(
-        and(
-          inArray(h.runnerId, runnerIds),
-          isNull(h.endedAt),
-          gt(h.expiresAt, now),
-          laneHelperSql(q, "runner_helper", now),
-        ),
-      )
-      .groupBy(h.runnerId),
+  for (const row of yield* q.all(
     q.orm
       .select({ runnerId: retro.runnerId, count: num(sql`count(*)`) })
       .from(retro)
-      .where(and(inArray(retro.runnerId, runnerIds), isNull(retro.releasedAt)))
+      .where(and(inArray(retro.runnerId, runnerIds), openRetroSql))
       .groupBy(retro.runnerId),
-  ];
-  for (const query of counts)
-    for (const row of yield* q.all(query))
-      if (row.runnerId) fleet.get(row.runnerId)!.occupied += row.count;
+  ))
+    if (row.runnerId) fleet.get(row.runnerId)!.occupied += row.count;
   for (const row of yield* betweenCommandHoldersSteps(q, runnerIds, now))
     fleet.get(row.runnerId)!.holderRunIds.push(row.runId);
   return fleet;
@@ -832,10 +827,9 @@ export function* runnerHelperAvailabilitySteps(
       command.purpose === "finding_groups"
     );
   }).length;
-  const { occupied, capacity } = yield* runnerOccupancySteps(q, runnerId, now);
   const held = rows.length > maintenance || (yield* runnerSignInWaitingSteps(q, runnerId, now));
   return {
-    available: !held && occupied - maintenance < capacity,
+    available: !held,
     preempts: maintenance > 0,
     held,
   };

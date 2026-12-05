@@ -231,7 +231,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     });
   }
   /**
-   * Load per runner, both as a share of its slots. `current` counts leased work, helpers, slots
+   * Load per runner, both as a share of its slots. `current` counts leased agent work, slots
    * held between commands, and the caller's unassigned reservations. `recent` is the busy time of
    * executions that finished within LOAD_HISTORY_MS, decayed by age. `slots` is the runner's
    * slot count.
@@ -698,7 +698,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         a.runner.id.localeCompare(b.runner.id)
       );
     });
-    if (admissionRunner) {
+    if (admissionRunner && !input.slotless) {
       const runId = current.item?.currentRunId ?? "";
       function* freeSteps(id: string) {
         return yield* runnerHasCapacitySteps(

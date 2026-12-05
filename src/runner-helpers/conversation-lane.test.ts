@@ -94,17 +94,17 @@ async function fixture(conversations?: number, agent: "claude" | "codex" = "clau
   return { db, now, workspace: workspace.id, dispatch };
 }
 
-test("a conversation starts with every work slot busy and fills no work slot", async () => {
+test("a conversation and a work helper use their own lanes without filling work slots", async () => {
   const { db, now, workspace, dispatch } = await fixture(2);
   await dispatch("session-1", "classify");
-  expect(await runnerOccupancy(db, "runner", now)).toEqual({ capacity: 1, occupied: 1 });
+  expect(await runnerOccupancy(db, "runner", now)).toEqual({ capacity: 1, occupied: 0 });
   expect((await runnerHelperAvailability(db, "runner", now, true)).available).toBe(false);
 
   const command = await dispatch("session-2", "conversation");
   expect(command.expiresAt - command.issuedAt).toBe(RUNNER_CONVERSATION_MS);
-  expect(await runnerOccupancy(db, "runner", now)).toEqual({ capacity: 1, occupied: 1 });
+  expect(await runnerOccupancy(db, "runner", now)).toEqual({ capacity: 1, occupied: 0 });
   const [runner] = await listRunnerOverview(db, workspace, now);
-  expect(runner!.slots).toEqual({ used: 1, total: 1 });
+  expect(runner!.slots).toEqual({ used: 0, total: 1 });
   expect(runner!.conversations).toEqual({ used: 1, total: 2 });
 });
 

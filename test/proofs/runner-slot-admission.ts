@@ -8,6 +8,7 @@ import {
   insertRun,
   openRunnerWorkCommandSteps,
   listItemHolds,
+  listRunnerOverview,
   recordRunnerRepositories,
   schedulerRunnerSlots,
 } from "../../src/db";
@@ -30,7 +31,7 @@ export default {
     "src/runner-work/control.ts",
   ],
   summary:
-    "Two items can start on the two-slot runner that allows their repository; the third remains queued with placement's refusal until another runner allows the repository.",
+    "Two items can start on a two-slot runner during Closeout checks. The third waits until another runner allows its repository.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -56,6 +57,27 @@ export default {
       (await claimNextJob(db, { now: NOW, queues: [JOB_KIND.start] })) === null,
     );
     const agentbox = await pair("agentbox", 2, [REPOSITORY]);
+    const checking = await insertRun(db, { itemId: "stopped", now: NOW, status: "active" });
+    const check = { runnerId: agentbox, runId: checking.id, generation: 1 };
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.runnerWork).values({
+          ...check,
+          workspaceId: workspace.id,
+          runnerFence: 0,
+          commandId: "checking",
+          leaseUntil: NOW + 60_000,
+        }),
+      (q) =>
+        q.orm.insert(q.t.runnerCommand).values({
+          ...check,
+          id: "checking",
+          kind: "check",
+          envelope: {},
+          expiresAt: NOW + 60_000,
+        }),
+    );
     const admitted = await pass();
     proof.expect("only two items are admitted", admitted.length === 2, admitted);
     proof.expect(
@@ -160,6 +182,11 @@ export default {
       "assignment commits the run command, lease and running state",
       (await getWorkItem(db, "a"))?.state === "running" &&
         (await db.run((q) => openRunnerWorkCommandSteps(q, run.id)))?.runnerId === agentbox,
+    );
+    const overview = await listRunnerOverview(db, workspace.id, NOW);
+    proof.expect(
+      "the dashboard counts the active run while checks are open",
+      overview.find(({ id }) => id === agentbox)?.slots.used === 1,
     );
     await recordRunnerRepositories(db, goldbox, [REPOSITORY], NOW + 1);
     proof.expect("newly allowed capacity admits the held item", (await pass()).includes("c"));

@@ -279,41 +279,13 @@ async function fillRunner(f: Awaited<ReturnType<typeof fixture>>) {
   );
 }
 
-test("a helper waits while task work fills the runner and starts once a slot frees", async () => {
-  const f = await fixture();
-  await fillRunner(f);
-  let settled = false;
-  const pending = f.backend.forSession("session", "classify")(f.input);
-  void pending.then(
-    () => (settled = true),
-    () => (settled = true),
-  );
-  await Bun.sleep(30);
-  expect(settled).toBe(false);
-  await sqlRun(
-    f.db,
-    "UPDATE runner_work SET ended_at=?,teardown_confirmed_at=? WHERE command_id='busy'",
-    [Date.now(), Date.now()],
-  );
-  for (let attempt = 0; attempt < 200; attempt++) {
-    if (settled || ((await sqlRows(f.db, "SELECT 1 FROM runner_helper"))[0] ?? null)) break;
-    await Bun.sleep(2);
-  }
-  expect((await f.current()).runnerId).toBe("runner");
-  await f.helpers.acknowledge("runner", (await f.current()).id);
-  f.advance(60_000);
-  await expect(pending).rejects.toThrow(/timed out/);
-});
-
-test("a helper still blocked by task work at its deadline reports the runner slots as busy", async () => {
+test("a helper starts while task work fills the runner", async () => {
   const f = await fixture();
   await fillRunner(f);
   const pending = f.backend.forSession("session", "classify")(f.input);
-  await Bun.sleep(10);
-  // The runner stays online for the whole wait; only its slots are taken.
-  await sqlRun(f.db, "UPDATE runner SET last_seen_at=last_seen_at+60000");
-  f.advance(60_000);
-  await expect(pending).rejects.toBeInstanceOf(RunnerSlotsBusyError);
+  expect((await f.dispatched()).runnerId).toBe("runner");
+  await f.reply();
+  expect((await pending).stopReason).toBe("end_turn");
 });
 
 const HELPER_SLOT_TAKEN: PlacementRefusal = {
@@ -1320,8 +1292,6 @@ test("a sign-in goes first: no new helper goes out while one waits", async () =>
   expect((await dispatch()).command.purpose).toBe("classify");
 });
 
-const HELPER_LANE_BUSY = "Queued: the runner's helper lane is busy. Paws retries when it frees.";
-
 /** The answer task's own placement over two runners: agentbox and goldbox, two slots each. */
 async function answerTask() {
   const f = await fixture(async (db, now) => {
@@ -1367,25 +1337,6 @@ test("an answer task's helper goes to the idle runner while the other runner is 
   expect((await f.dispatched()).runnerId).toBe("runner");
   await f.reply();
   expect((await pending).stopReason).toBe("end_turn");
-});
-
-test("capacity-only rejections wait in the helper lane instead of failing", async () => {
-  const f = await answerTask();
-  await f.fill("runner");
-  await f.fill("goldbox");
-  const pending = f.backend
-    .forSession(
-      "session",
-      "classify",
-    )(f.input)
-    .catch((error: unknown) => error);
-  await Bun.sleep(20);
-  await sqlRun(f.db, "UPDATE runner SET last_seen_at=last_seen_at+60000");
-  f.advance(60_000);
-  const error = await pending;
-  expect(error).toBeInstanceOf(RunnerSlotsBusyError);
-  expect((error as Error).message).toBe(HELPER_LANE_BUSY);
-  expect((await sqlRows(f.db, "SELECT 1 FROM runner_helper"))[0] ?? null).toBeNull();
 });
 
 test("a helper no runner can take names each runner's reason", async () => {

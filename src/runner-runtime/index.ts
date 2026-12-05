@@ -2300,7 +2300,10 @@ export async function openRunnerRuntime(options: {
         if (!entry.task) prepare(entry);
       }
     }
-    if (admit && !unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
+    if (admit && !unreachable && !options.daemon.belowMinimum?.()) {
+      let occupied = [...active.values()].filter(
+        ({ execution }) => execution.command.type !== "checks",
+      ).length;
       for (const command of commands) {
         if (
           command.type !== "run" &&
@@ -2310,6 +2313,7 @@ export async function openRunnerRuntime(options: {
         )
           continue;
         if (active.has(key(command))) continue;
+        if (command.type !== "checks" && occupied >= concurrency()) continue;
         if (command.expiresAt <= now()) {
           await options.daemon.acknowledgeCommand(command.id);
           continue;
@@ -2353,13 +2357,13 @@ export async function openRunnerRuntime(options: {
               }),
         };
         active.set(key(command), entry);
+        if (command.type !== "checks") occupied++;
         prepare(entry);
         await options.daemon
           .acknowledgeCommand(command.id)
           .catch(
             journalRejection("runner-runtime.step.acknowledgeCommand", report, command.itemId),
           );
-        if (active.size >= concurrency()) break;
       }
     }
     for (const entry of active.values()) {

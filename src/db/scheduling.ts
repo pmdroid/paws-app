@@ -17,7 +17,7 @@ import { type Q, type Db } from "./db";
 import { clearAbandonedRunnerReservationsSteps } from "./runner-reservations";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
-import { ciWaitingSql, laneHelperSql } from "./runner-capacity";
+import { runnerOccupancyColumns } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 
 export type SchedulerItem = {
@@ -283,20 +283,14 @@ export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
   yield* clearAbandonedRunnerReservationsSteps(q, now);
   const r = alias(q.t.runner, "r");
   const { vmHost } = q.t;
-  const least = sql.raw("LEAST");
+  const slots = runnerOccupancyColumns(sql`${r.id}`, now);
   return yield* q.all(
     q.orm
       .select({
         id: r.id,
         fixSlots: r.fixSlots,
-        capacity: num(
-          sql`COALESCE((SELECT ${least}(c.capacity,COALESCE(c.desired,16)) FROM runner_capacity c WHERE c.runner_id=r.id),1)`,
-        ),
-        used: num(sql`(SELECT count(*) FROM runner_work w WHERE w.runner_id=r.id AND ((w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}) OR EXISTS(SELECT 1 FROM run held WHERE held.id=w.run_id AND held.status IN ('active','provisioning') AND NOT ${ciWaitingSql(q, "held")}))) +
-          (SELECT count(*) FROM runner_helper x WHERE x.runner_id=r.id AND x.ended_at IS NULL AND x.expires_at>${now}
-            AND ${laneHelperSql(q, "x", now)}) +
-          (SELECT count(*) FROM runner_reservation v WHERE v.runner_id=r.id AND v.expires_at>${now}
-            AND NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=v.run_id AND w.runner_id=v.runner_id))`),
+        capacity: slots.capacity,
+        used: slots.occupied,
       })
       .from(r)
       .where(

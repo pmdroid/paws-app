@@ -336,7 +336,8 @@ export function createRunnerWork(options: {
         (work.leaseUntil + RUNNER_LEASE_GRACE_MS <= at ||
           // Whether the runner's latest heartbeat named this run among the work it still runs.
           (!(reported ?? (yield* runnerWorkStillReportedSteps(q, runnerId, runId))) &&
-            !(yield* runnerHasCapacitySteps(q, runnerId, at, runId)))))
+            !(yield* runnerHasCapacitySteps(q, runnerId, at, runId)) &&
+            (yield* workCommandSteps(q, work)).type !== "checks")))
     )
       throw new RunnerWorkFencedError("Runner work is fenced or its lease expired.");
     const command = yield* workCommandSteps(q, work);
@@ -485,12 +486,13 @@ export function createRunnerWork(options: {
     )
       throw new Error("Runner is not accepting this assignment.");
     if (
-      (yield* runnerCancelPendingSteps(q, command.runnerId)) &&
+      command.type !== "checks" &&
       !(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId))
-    )
-      throw new RunnerTeardownPending([command.runnerId]);
-    if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId)))
+    ) {
+      if (yield* runnerCancelPendingSteps(q, command.runnerId))
+        throw new RunnerTeardownPending([command.runnerId]);
       throw new Error("Runner is occupied by active work.");
+    }
     let item;
     if (command.type === "task") {
       const scoped = yield* responseTaskSteps(

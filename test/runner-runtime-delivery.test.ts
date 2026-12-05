@@ -8,7 +8,7 @@ import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 import { waitFor } from "./wait-for";
 
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
-  "a queued checks command takes an available slot while another execution waits for an answer",
+  "checks finish while an agent holds the only work slot",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-runtime-delivery-"));
     const now = Date.now();
@@ -57,6 +57,8 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       return result.stdout.toString().trim();
     };
     git("init", "-b", "main", source);
+    writeFileSync(join(source, "fixture.txt"), "fixture");
+    git("-C", source, "add", "fixture.txt");
     git(
       "-C",
       source,
@@ -65,7 +67,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       "-c",
       "user.email=fixture@example.invalid",
       "commit",
-      "--allow-empty",
       "-m",
       "fixture",
     );
@@ -88,8 +89,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       closeoutRulesFirst: true,
       rulecheckMode: "shadow",
     };
-    let pending: RunnerCommand[] = [task("run-a"), checks];
-    let limit = 1;
+    let pending: RunnerCommand[] = [task("run-a")];
     const closeoutReport = '{"required":[],"pending":[],"blocked":null}';
     const executions = new Map<string, string>();
     const held = Promise.withResolvers<{ answers: [] }>();
@@ -102,7 +102,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       root,
       spool,
       results,
-      concurrency: () => limit,
+      concurrency: 1,
       networkGit: async (input) => {
         git("clone", "--mirror", source, input.dest!);
       },
@@ -217,10 +217,8 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           return done();
         });
       await tickUntil(() => answered.includes("run-a"));
-      expect(acknowledged).toEqual(["command-run-a"]);
-      expect(executions.has("run-b")).toBe(false);
-      limit = 2;
-      await tickUntil(() => posted.length > 0 && answered.includes("run-a"));
+      pending = [checks];
+      await tickUntil(() => posted.length > 0);
       expect(posted.map((entry) => entry.runId)).toEqual(["run-b"]);
       expect(answered.filter((runId) => runId === "run-a")).toEqual(["run-a"]);
       await tickUntil(() => !existsSync(join(spool.root, executions.get("run-b")!)));

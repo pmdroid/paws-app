@@ -103,6 +103,7 @@ export type PlacementRequest = {
   profile?: PlacementProfile;
   role: "implementer" | "reviewer";
   purpose: PlacementPurpose;
+  slotless?: boolean;
   /** Failed hosts to avoid for new placement; an online pin retries a fresh session there. */
   excludeRunnerIds?: readonly string[];
   /** Runner assigned to this run. Work moves only when unavailable; preparation is unpinned. */
