@@ -15,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { parse, stringify } from "smol-toml";
+import { parse, stringify, type TomlTable } from "smol-toml";
 import type { WorkspaceHook } from "../core";
 import {
   codexHookTrust,
@@ -263,6 +263,7 @@ export async function installCloseoutStopHook(input: {
   workspaceHooks?: readonly WorkspaceHook[];
   skillRoot?: string;
   codexSkills?: string;
+  codexNetworkAccess?: boolean;
 }): Promise<InstalledCloseoutStopHook | undefined> {
   if (input.agent === "grok" || input.agent === "opencode") return undefined;
   const bunPath = process.execPath;
@@ -308,6 +309,7 @@ export async function installCloseoutStopHook(input: {
       sourceConfig ?? "",
       codexHookTrust(hooksPath, document.hooks, codexHookHash),
     ),
+    input.codexNetworkAccess,
   );
   await chmod(overlay, 0o700);
   return { scriptPath, env: { CODEX_HOME: overlay } };
@@ -373,23 +375,31 @@ export async function installCodexRunHome(input: {
   runDirectory: string;
   sourceEnv: NodeJS.ProcessEnv;
   codexSkills?: string;
+  codexNetworkAccess?: boolean;
 }): Promise<Record<string, string>> {
   await mkdir(input.runDirectory, { recursive: true, mode: 0o700 });
   const overlay = join(input.runDirectory, "codex-home");
   const source = await linkCodexHome(codexSourceHome(input.sourceEnv), overlay, input.codexSkills, [
     "config.toml",
   ]);
-  await writeCodexRunConfig(overlay, source ?? "");
+  await writeCodexRunConfig(overlay, source ?? "", input.codexNetworkAccess);
   await chmod(overlay, 0o700);
   return { CODEX_HOME: overlay };
 }
 
-async function writeCodexRunConfig(overlay: string, source: string): Promise<void> {
+async function writeCodexRunConfig(
+  overlay: string,
+  source: string,
+  networkAccess = false,
+): Promise<void> {
   const config = parse(source, { integersAsBigInt: true });
-  const reviewer = 'approvals_reviewer = "user"';
-  const content = Object.hasOwn(config, "approvals_reviewer")
-    ? stringify({ ...config, approvals_reviewer: "user" })
-    : `${reviewer}\n${source}`;
+  const sandbox = config.sandbox_workspace_write as TomlTable | undefined;
+  const updateNetwork = networkAccess || sandbox?.network_access === true;
+  if (updateNetwork) config.sandbox_workspace_write = { ...sandbox, network_access: networkAccess };
+  const content =
+    updateNetwork || Object.hasOwn(config, "approvals_reviewer")
+      ? stringify({ ...config, approvals_reviewer: "user" })
+      : `approvals_reviewer = "user"\n${source}`;
   const temporary = join(overlay, `config-${randomUUID()}.toml`);
   try {
     await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
