@@ -34,10 +34,11 @@ export type ParsedPolicy =
       document: PolicyDocument;
       /** JSON pointers of the keys the schema does not know, dropped before validation. */
       unknownKeys: string[];
+      replacedRules?: true;
     }
   | { ok: false; message: string };
 
-export type PolicyParser = (text: string) => ParsedPolicy;
+export type PolicyParser = (text: string, probes?: readonly unknown[]) => ParsedPolicy;
 
 /**
  * A parser for one edition of `policy.schema.json`. A key the schema does not know is dropped
@@ -56,7 +57,7 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
     evidence: ajv.compile({ $ref: "urn:closeout:policy:0.1#/$defs/evidence" }),
     preview: ajv.compile({ $ref: "urn:closeout:policy:0.1#/$defs/preview" }),
   };
-  return (text) => {
+  return (text, probes) => {
     let value: unknown;
     try {
       value = parse(text, YAML_OPTIONS);
@@ -66,6 +67,11 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
         return { ok: false, message: "duplicated mapping key" };
       }
       return { ok: false, message: "invalid YAML" };
+    }
+    const replacedRules = probes !== undefined && isRecord(value) && "rules" in value;
+    if (probes !== undefined && isRecord(value)) {
+      if (probes.length === 0) delete value.rules;
+      else value.rules = probes;
     }
     const unknownKeys: string[] = [];
     const known = knownKeys(value, schema, schema, "", unknownKeys);
@@ -78,7 +84,12 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
     const schemaError = schemaMessage(validators, known);
     if (schemaError !== undefined) return { ok: false, message: schemaError };
     try {
-      return { ok: true, document: decodeDocument(known), unknownKeys };
+      return {
+        ok: true,
+        document: decodeDocument(known),
+        unknownKeys,
+        ...(replacedRules ? { replacedRules: true } : {}),
+      };
     } catch (error) {
       journalCaught(error, "document.parsePolicy.decodeDocument", null);
       const message = error instanceof Error ? error.message : "document does not match the schema";
