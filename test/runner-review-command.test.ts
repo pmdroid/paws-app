@@ -32,6 +32,7 @@ async function reviewOnRunner(input: {
   effort?: string;
   brief?: string;
   firstRound?: boolean;
+  fallback?: true;
   oauthToken?: string;
   requireToken?: boolean;
   withRuntime?: boolean;
@@ -118,6 +119,7 @@ esac
     executionId: "01J00000000000000000000009",
     command: {
       type: "review",
+      ...(input.fallback ? { fallback: input.fallback } : {}),
       id: "review-cmd",
       runnerId: "runner",
       workspaceId: "workspace",
@@ -219,6 +221,7 @@ test("a Codex review finds pinned bun in login and non-login shells", async () =
 test("a Codex review command runs codex exec review of base..head in the run's checkout at head", async () => {
   const { result, ran, base, head, accountHome, worktree } = await reviewOnRunner({
     agent: "codex",
+    fallback: true,
     events: [
       { type: "thread.started", thread_id: "thread-1" },
       { type: "item.completed", item: { type: "agent_message", text: JSON.stringify([finding]) } },
@@ -247,7 +250,7 @@ test("a Codex review command runs codex exec review of base..head in the run's c
     role: "reviewer",
     stopReason: "end_turn",
     sessionId: "thread-1",
-    identity: { session: "thread-1", model: "review-model", provider: "openai" },
+    identity: { session: "thread-1", model: "review-model", provider: "openai", fallback: true },
   });
   expect(JSON.parse(result.reviewText!)).toEqual([finding]);
   expect(result.run.usage).toEqual({
@@ -294,7 +297,11 @@ test("a Claude review command runs /code-review at the profile's level with five
   expect(ran?.argv.at(-1)).toBe(`/code-review low --max-findings 5 ${base}..${head}`);
   expect(result.run).toMatchObject({
     stopReason: "end_turn",
-    identity: { session: "session-1", model: "claude-review", provider: "anthropic" },
+  });
+  expect(result.run.identity).toEqual({
+    session: "session-1",
+    model: "claude-review",
+    provider: "anthropic",
   });
   expect(result.reviewText).toBe("[]");
   expect(result.run.usage).toEqual({

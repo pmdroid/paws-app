@@ -123,6 +123,7 @@ export async function runWithFailover(
   };
   let profile = input.profile;
   let fallback = input.fallbackProfile;
+  let reviewFallback: true | undefined;
   const profileKey = (profiles: {
     profile?: RunAgentOptions["profile"];
     fallbackProfile?: RunAgentOptions["fallbackProfile"];
@@ -173,6 +174,7 @@ export async function runWithFailover(
           ...input,
           profile,
           fallbackProfile: fallback,
+          reviewFallback,
           prompt,
           timeoutMs: remaining,
         },
@@ -209,6 +211,7 @@ export async function runWithFailover(
         );
         profile = fallback;
         fallback = undefined;
+        if (input.role === "reviewer") reviewFallback = true;
         limit = undefined;
         continue;
       }
@@ -223,6 +226,7 @@ export async function runWithFailover(
           if (latestKey !== configuredProfilesKey) {
             profile = latest.profile;
             fallback = latest.fallbackProfile;
+            reviewFallback = undefined;
             configuredProfilesKey = latestKey;
             excluded.length = 0;
             await resume();

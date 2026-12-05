@@ -146,7 +146,8 @@
           "properties": {
             "session": { "type": "string", "maxLength": 256 },
             "model": { "type": "string", "maxLength": 256 },
-            "provider": { "type": "string", "maxLength": 256 }
+            "provider": { "type": "string", "maxLength": 256 },
+            "fallback": { "const": true }
           }
         },
         "findings": {

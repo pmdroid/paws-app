@@ -112,7 +112,7 @@ export type GateInput = {
   base: string;
   /** Defaults to `git rev-parse HEAD` in the worktree. */
   head?: string;
-  /** Implementer identity. The Codex hook must use a different session and model. */
+  /** Implementer identity for the review independence checks. */
   candidate: CandidateIdentity;
   reviewer: CodexReviewer;
   recorder?: VerdictRecorder;
@@ -899,6 +899,7 @@ async function addReviewEvidence(
                 session: result.session,
                 model: result.model,
                 provider: result.provider,
+                ...(result.fallback === true ? { fallback: true } : {}),
               },
               findings: result.findings,
               artifacts: [],

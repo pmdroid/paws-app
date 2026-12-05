@@ -666,7 +666,7 @@ export function createRunnerWork(options: {
     },
     async commands(
       runnerId: string,
-      supportsCloseoutStopLimits = false,
+      supports: { closeoutStopLimits?: boolean; reviewFallback?: boolean } = {},
     ): Promise<SignedRunnerCommand[]> {
       const result = await store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
@@ -705,12 +705,13 @@ export function createRunnerWork(options: {
                 continue;
               }
             }
-            if (
-              !supportsCloseoutStopLimits &&
-              payload.type === "run" &&
-              payload.closeoutStopLimits
-            ) {
-              delete payload.closeoutStopLimits;
+            const omitStopLimits =
+              payload.type === "run" && payload.closeoutStopLimits && !supports.closeoutStopLimits;
+            const omitFallback =
+              payload.type === "review" && payload.fallback && !supports.reviewFallback;
+            if (omitStopLimits || omitFallback) {
+              if (omitStopLimits) delete payload.closeoutStopLimits;
+              if (omitFallback) delete payload.fallback;
               signed.push(
                 signRunnerCommand({
                   keyId: options.keyId,

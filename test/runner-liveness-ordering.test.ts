@@ -141,35 +141,43 @@ async function fixture() {
   };
 }
 
-test("command polling delivers stop limits only to compatible runners", async () => {
-  const f = await fixture();
-  try {
-    await f.heartbeat([], 0);
-    const command = f.command(1);
-    const closeoutStopLimits = { refusals: 1, unavailable: 5 };
-    await f.work.assign({ ...command, closeoutStopLimits });
-    const http = createRunnerWorkHttp(f.work);
-    for (const supported of [false, true]) {
-      const url = new URL("https://paws.invalid/v1/commands");
-      if (supported) url.searchParams.set("closeoutStopLimits", "1");
-      const response = await http(new Request(url.href), "box");
-      expect(response!.status).toBe(200);
-      const { commands } = (await response!.json()) as { commands: unknown[] };
-      expect(commands).toHaveLength(1);
-      expect(
-        verifyRunnerCommand(commands[0], {
-          trustedKeys: new Map([["fixture", f.publicKey]]),
-          runnerId: "box",
-          workspaceId: command.workspaceId,
-          now: f.clock.now,
-          claimCommand: () => true,
-        }),
-      ).toEqual({ ok: true, command: supported ? { ...command, closeoutStopLimits } : command });
+test.each(["closeoutStopLimits", "reviewFallback"] as const)(
+  "command polling delivers %s only to compatible runners",
+  async (capability) => {
+    const f = await fixture();
+    try {
+      await f.heartbeat([], 0);
+      const run = f.command(1);
+      const command =
+        capability === "closeoutStopLimits" ? run : { ...run, type: "review" as const };
+      const extended =
+        command.type === "run"
+          ? { ...command, closeoutStopLimits: { refusals: 1, unavailable: 5 } }
+          : { ...command, fallback: true as const };
+      await f.work.assign(extended);
+      const http = createRunnerWorkHttp(f.work);
+      for (const supported of [false, true]) {
+        const url = new URL("https://paws.invalid/v1/commands");
+        if (supported) url.searchParams.set(capability, "1");
+        const response = await http(new Request(url.href), "box");
+        expect(response!.status).toBe(200);
+        const { commands } = (await response!.json()) as { commands: unknown[] };
+        expect(commands).toHaveLength(1);
+        expect(
+          verifyRunnerCommand(commands[0], {
+            trustedKeys: new Map([["fixture", f.publicKey]]),
+            runnerId: "box",
+            workspaceId: command.workspaceId,
+            now: f.clock.now,
+            claimCommand: () => true,
+          }),
+        ).toEqual({ ok: true, command: supported ? extended : command });
+      }
+    } finally {
+      await f.close();
     }
-  } finally {
-    await f.close();
-  }
-});
+  },
+);
 
 test("a delayed heartbeat sampled before the acknowledgement cannot fence the work as lost", async () => {
   const f = await fixture();

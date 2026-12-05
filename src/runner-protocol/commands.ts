@@ -333,6 +333,7 @@ export const RunnerCommandSchema = z
       ...common,
       type: z.literal("review"),
       ...agentWork,
+      fallback: z.literal(true).optional(),
       /**
        * Run the agent's own review command of `base..HEAD` in the checkout instead of an ACP
        * turn: `codex exec review --base` or Claude `/code-review`. HEAD is `repository.baseSha`.

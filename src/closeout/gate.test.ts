@@ -14,7 +14,12 @@ import {
   snapshotRetryBaseline,
 } from "./run";
 import type { CodexReviewer, ReviewRequest } from "./reviewer";
-import { addReview, reviewRequirements, type CloseoutProgressStep } from "../closeout-spec";
+import {
+  addReview,
+  reviewRecordsSince,
+  reviewRequirements,
+  type CloseoutProgressStep,
+} from "../closeout-spec";
 
 const exec = promisify(execFile);
 const TASK = "ENG-123";
@@ -158,6 +163,71 @@ describe("closeout gate", () => {
       await repo.cleanup();
     }
   });
+
+  test.each([
+    { fallback: undefined, sameSession: false, failure: "differentModel" },
+    { fallback: true, sameSession: true, failure: "differentSession" },
+    { fallback: true, sameSession: false, failure: undefined },
+  ] as const)(
+    "checks independence and persists a same-model review ($fallback, $sameSession)",
+    async ({ fallback, sameSession, failure }) => {
+      const repo = await originRepo({
+        ".agents/closeout.yaml": policy([reviewItem("review")]),
+        ".agents/skills/adversarial-review/SKILL.md": SKILL,
+      });
+      try {
+        const producer = {
+          ...candidate(),
+          session: sameSession ? candidate().session : "fallback-session",
+          ...(fallback ? { fallback } : {}),
+        };
+        const input = {
+          worktree: repo.dir,
+          taskId: TASK,
+          base: repo.base,
+          head: repo.head,
+          candidate: candidate(),
+          pawsHome: repo.pawsHome,
+          reviewer: {
+            async review() {
+              return { ...producer, findings: [] };
+            },
+          },
+        };
+        const evaluation = await evaluateCandidate(input);
+        const item = evaluation.decision?.items[0];
+        if (failure) {
+          expect(item?.message).toBe(`reviewer does not satisfy ${failure}`);
+        } else {
+          expect(evaluation.outcome).toBe("accepted");
+          await exec("git", ["-C", repo.dir, "commit", "--allow-empty", "-m", "New head"]);
+          const head = (await exec("git", ["-C", repo.dir, "rev-parse", "HEAD"])).stdout.trim();
+          const carried = await evaluateCandidate({
+            ...input,
+            head,
+            carried: [{ id: "review", head: repo.head }],
+            reviewer: throwingReviewer(),
+          });
+          expect(carried.outcome).toBe("accepted");
+          const records = await reviewRecordsSince(
+            path.join(repo.pawsHome, "closeout/evidence", TASK),
+            [],
+          );
+          expect(records.find((record) => record.head === head)).toMatchObject({
+            carried: { head: repo.head },
+            producer,
+          });
+        }
+        const records = await reviewRecordsSince(
+          path.join(repo.pawsHome, "closeout/evidence", TASK),
+          [],
+        );
+        expect(records.find((record) => record.head === repo.head)?.producer).toEqual(producer);
+      } finally {
+        await repo.cleanup();
+      }
+    },
+  );
 
   test("the review step records how long the reviewer took and the tokens it reported", async () => {
     const repo = await originRepo({
