@@ -1912,6 +1912,11 @@ export function createRemoteAgentRunner(options: {
                         ...(input.role !== "reviewer" && input.closeoutStopLimits
                           ? { closeoutStopLimits: input.closeoutStopLimits }
                           : {}),
+                        ...(input.role === "implementer" &&
+                        !input.readOnly &&
+                        input.closeoutCheckResults === "notify"
+                          ? { closeoutCheckResults: "notify" as const }
+                          : {}),
                         ...(input.role !== "reviewer" && input.closeoutFocus
                           ? {
                               closeoutFocus: {

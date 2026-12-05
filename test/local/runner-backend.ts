@@ -599,6 +599,7 @@ export async function probeRunnerBackend(
     const replies: { text: string; sequence?: number }[] = [];
     const running = backend.forItem(first.id)(
       input(first, {
+        closeoutCheckResults: "notify",
         onEvent: (e) => {
           events.push(e);
         },
@@ -643,6 +644,7 @@ export async function probeRunnerBackend(
     const assigned = await next();
     assert.equal(assigned.type, "run");
     if (assigned.type !== "run") throw new Error("Unexpected command");
+    assert.equal(assigned.closeoutCheckResults, "notify");
     assert.deepEqual(assigned.checkpointBot, bot);
     assert.equal(assigned.itemId, first.id);
     assert.equal(assigned.runId, first.run.id);
@@ -813,6 +815,7 @@ export async function probeRunnerBackend(
     const early = stoppedAgent(input(stopped));
     const earlyCommand = await next();
     if (earlyCommand.type !== "run") throw new Error("Expected an implementation run");
+    assert(!Object.hasOwn(earlyCommand, "closeoutCheckResults"));
     const earlyToken = await work.issueGrant({
       runnerId,
       runId: earlyCommand.runId,
@@ -1376,6 +1379,7 @@ export async function probeRunnerBackend(
     const reviewed = backend.forItem(reviewer.id)(
       input(reviewer, {
         role: "reviewer",
+        closeoutCheckResults: "notify",
         checkoutExclusions: ["captured"],
         readOnly: true,
         resume: { sessionId: "earlier-review", replayPrompt: "Replayed review" },
@@ -1392,6 +1396,7 @@ export async function probeRunnerBackend(
     const review = await next();
     assert.equal(review.type, "review");
     if (review.type !== "review") throw new Error("Unexpected command");
+    assert(!Object.hasOwn(review, "closeoutCheckResults"));
     assert.deepEqual(review.repository.checkoutExclusions, ["captured"]);
     assert.equal(review.prompt, "Replayed review");
     const reviewGrant = await work.issueGrant({
@@ -1608,6 +1613,7 @@ export async function probeRunnerBackend(
           input(task, {
             worktreePath: directory,
             readOnly: purpose === "answer",
+            closeoutCheckResults: "notify",
             networkGit: undefined,
             onEvent(event) {
               taskEvents.push(event);
@@ -1636,6 +1642,7 @@ export async function probeRunnerBackend(
         const command = await next();
         assert.equal(command.type, "task");
         if (command.type !== "task") throw new Error("Expected response task");
+        assert(!Object.hasOwn(command, "closeoutCheckResults"));
         assert.equal(command.purpose, purpose);
         assert.equal(command.repository !== undefined, withRepository);
         if (withRepository) {
@@ -2196,12 +2203,14 @@ export async function probeRunnerBackend(
       input(prepared, {
         prepareOnly: true,
         role: "reviewer",
+        closeoutCheckResults: "notify",
         profile: { agent: "codex" as const, model: null },
       }),
     );
     const probe = await next();
     assert.equal(probe.type, "probe");
     if (probe.type !== "probe") throw new Error("Unexpected preparation command");
+    assert(!Object.hasOwn(probe, "closeoutCheckResults"));
     assert.equal(probe.profile.model, null);
     await health.submit(runnerId, { ...result(probe), models: [{ id: "model", name: "Model" }] });
     const ready = await preparation;

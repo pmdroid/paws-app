@@ -126,6 +126,19 @@ describe("parseRepositoryConfig", () => {
     expect(resolveRepositorySettings(config, {}).closeoutTest.value).toBe("runner");
   });
 
+  test.each(["poll", "notify"] as const)("accepts closeout.check_results %s", (mode) => {
+    const config = parseRepositoryConfig(
+      `version: 1\ncloseout: { test: ci, check_results: ${mode} }\n`,
+    );
+    expect(config.error).toBeUndefined();
+    expect(config.closeout).toEqual({ test: "ci", check_results: mode });
+  });
+
+  test("invalid closeout.check_results reports the schema error", () => {
+    const config = parseRepositoryConfig("version: 1\ncloseout: { check_results: push }\n");
+    expect(config.error).toContain("`.agents/paws.yaml` is invalid: /closeout/check_results");
+  });
+
   test("reads VM caps and pins including fractional values", () => {
     expect(
       parseRepositoryConfig(

@@ -21,7 +21,10 @@ export type RepositoryVm = {
 export type RepositoryRulecheck = { mode?: "shadow" | "enforce" };
 export type RepositoryProbe = Record<string, unknown>;
 
-type RepositoryCloseout = { test?: "runner" | "ci" };
+type RepositoryCloseout = {
+  test?: "runner" | "ci";
+  check_results?: "poll" | "notify";
+};
 
 type RepositoryLimits = {
   ci_fix_attempts?: number;
