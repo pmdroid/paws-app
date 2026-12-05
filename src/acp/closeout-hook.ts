@@ -17,6 +17,7 @@ import {
 import { join, resolve } from "node:path";
 import { parse, stringify, type TomlTable } from "smol-toml";
 import type { WorkspaceHook } from "../core";
+import type { RunAgentOptions } from "./types";
 import {
   codexHookTrust,
   installWorkspaceHooks,
@@ -25,7 +26,8 @@ import {
   type InstalledWorkspaceHook,
 } from "./workspace-hooks";
 
-export const MAX_FINISH_REFUSALS = 3;
+export const DEFAULT_STOP_HOOK_REFUSALS = 3;
+export const DEFAULT_CLOSEOUT_UNAVAILABLE = 3;
 
 export const CLOSEOUT_STOP_TIMEOUT_SECONDS = 30;
 /** How long the stop hook waits for `closeout_finish`, inside the agent's own limit. */
@@ -266,6 +268,7 @@ export async function installCloseoutStopHook(input: {
   skillRoot?: string;
   codexSkills?: string;
   codexNetworkAccess?: boolean;
+  closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
 }): Promise<InstalledCloseoutStopHook | undefined> {
   if (input.agent === "grok" || input.agent === "opencode") return undefined;
   const bunPath = process.execPath;
@@ -290,7 +293,7 @@ export async function installCloseoutStopHook(input: {
     return {
       scriptPath,
       env: {},
-      sessionMeta: claudeStopMeta(bunPath, scriptPath, workspace),
+      sessionMeta: claudeStopMeta(bunPath, scriptPath, workspace, input.closeoutStopLimits),
     };
   }
   const overlay = join(input.runDirectory, "codex-home");
@@ -321,6 +324,7 @@ function claudeStopMeta(
   bunPath: string,
   scriptPath: string,
   workspace: readonly InstalledWorkspaceHook[],
+  limits: RunAgentOptions["closeoutStopLimits"],
 ): Record<string, unknown> {
   return {
     claudeCode: {
@@ -343,7 +347,12 @@ function claudeStopMeta(
           ),
         },
         env: {
-          CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(MAX_FINISH_REFUSALS + 1),
+          CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(
+            Math.max(
+              (limits?.refusals ?? DEFAULT_STOP_HOOK_REFUSALS) + 1,
+              limits?.unavailable ?? DEFAULT_CLOSEOUT_UNAVAILABLE,
+            ),
+          ),
         },
       },
     },

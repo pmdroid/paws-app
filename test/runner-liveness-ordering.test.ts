@@ -10,7 +10,11 @@ import {
   recordLinearInstallation,
 } from "../src/db";
 import { createRunnerWork, createRunnerWorkHttp, RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
-import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../src/runner-protocol";
+import {
+  MINIMUM_RUNNER_VERSION,
+  verifyRunnerCommand,
+  type RunnerCommand,
+} from "../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -95,6 +99,7 @@ async function fixture() {
     db,
     clock,
     work,
+    publicKey: keys.publicKey,
     runId: run.id,
     command,
     async heartbeat(
@@ -135,6 +140,36 @@ async function fixture() {
     close,
   };
 }
+
+test("command polling delivers stop limits only to compatible runners", async () => {
+  const f = await fixture();
+  try {
+    await f.heartbeat([], 0);
+    const command = f.command(1);
+    const closeoutStopLimits = { refusals: 1, unavailable: 5 };
+    await f.work.assign({ ...command, closeoutStopLimits });
+    const http = createRunnerWorkHttp(f.work);
+    for (const supported of [false, true]) {
+      const url = new URL("https://paws.invalid/v1/commands");
+      if (supported) url.searchParams.set("closeoutStopLimits", "1");
+      const response = await http(new Request(url.href), "box");
+      expect(response!.status).toBe(200);
+      const { commands } = (await response!.json()) as { commands: unknown[] };
+      expect(commands).toHaveLength(1);
+      expect(
+        verifyRunnerCommand(commands[0], {
+          trustedKeys: new Map([["fixture", f.publicKey]]),
+          runnerId: "box",
+          workspaceId: command.workspaceId,
+          now: f.clock.now,
+          claimCommand: () => true,
+        }),
+      ).toEqual({ ok: true, command: supported ? { ...command, closeoutStopLimits } : command });
+    }
+  } finally {
+    await f.close();
+  }
+});
 
 test("a delayed heartbeat sampled before the acknowledgement cannot fence the work as lost", async () => {
   const f = await fixture();

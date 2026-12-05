@@ -48,7 +48,9 @@
         "ci_fix_attempts": { "type": "integer", "minimum": 1, "maximum": 10 },
         "ci_reruns": { "type": "integer", "minimum": 0, "maximum": 3 },
         "closeout_stall_retries": { "type": "integer", "minimum": 0, "maximum": 3 },
-        "turn_recoveries": { "type": "integer", "minimum": 0, "maximum": 5 }
+        "turn_recoveries": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "stop_hook_refusals": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "closeout_unavailable": { "type": "integer", "minimum": 1, "maximum": 10 }
       }
     },
     "vm": {

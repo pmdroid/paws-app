@@ -156,6 +156,39 @@ test("the stop hook allows an empty policy and refuses a pending check", async (
   });
 });
 
+test("closeout_finish honours repository limits for pending and unavailable reports", async () => {
+  const root = temp();
+  const repo = join(root, "repo");
+  initRepo(repo);
+  writeTestPolicy(repo);
+  writeFileSync(join(repo, "src.txt"), "change\n");
+  const socketPath = join(root, "ask-team.sock");
+  let unavailable = true;
+  const bridge = await startAskTeamBridge({
+    socketPath,
+    closeoutStopLimits: { refusals: 1, unavailable: 5 },
+    context: { itemId: "ENG-1", runId: "stop-limits", role: "implementer", worktreePath: repo },
+    closeoutPolicy: async () =>
+      unavailable
+        ? { ok: false, unavailable: true, message: "Policy read failed" }
+        : workspacePolicyFiles(repo),
+    pullRequest: { async update() {} },
+    signal: new AbortController().signal,
+  });
+  const finish = async () => JSON.parse(await callTool(socketPath, "closeout_finish", {})).answer;
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      expect(await finish()).toBe(CLOSEOUT_FINISH_UNAVAILABLE);
+    }
+    expect(await finish()).toBe("{}");
+    unavailable = false;
+    expect(await finish()).toBe(closeoutFinishLine('{"pending":["test"],"blocked":null}'));
+    expect(await finish()).toBe("{}");
+  } finally {
+    await bridge.close();
+  }
+});
+
 test("finish answers from recorded results while a new report would take a minute", async () => {
   const root = temp();
   const repo = join(root, "repo");

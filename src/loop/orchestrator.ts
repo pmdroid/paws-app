@@ -14231,6 +14231,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     Pick<
       RunAgentOptions,
       | "closeoutPolicy"
+      | "closeoutStopLimits"
       | "runtimes"
       | "githubRead"
       | "ciRerun"
@@ -14248,6 +14249,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       runtimes: () => this.runtimeList(item, repo, mirror ? "mirror" : "checkout"),
     };
     if (input.role !== "implementer") return runtimes;
+    const limits =
+      input.readOnly || !this.options.readRepositoryConfig
+        ? undefined
+        : (await this.readRepositoryFile(item.id, repository)).limits;
+    const refusals = limits?.stop_hook_refusals;
+    const unavailable = limits?.closeout_unavailable;
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
     const repositories = working
@@ -14285,6 +14292,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const failed = input.readOnly ? [] : reviewFindingGroups(await this.failedReviewFindings(item));
     return {
       ...runtimes,
+      ...(refusals !== undefined || unavailable !== undefined
+        ? { closeoutStopLimits: { refusals, unavailable } }
+        : {}),
       ...(hostTools ? { hostTools } : {}),
       ...(repositories ? { addRepositories: true as const } : {}),
       ...(suggested.length ? { suggestedFindings: suggested } : {}),
