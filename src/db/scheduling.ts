@@ -17,7 +17,7 @@ import { type Q, type Db } from "./db";
 import { clearAbandonedRunnerReservationsSteps } from "./runner-reservations";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
-import { ciWaitingSql, laneHelperSql } from "./runner-capacity";
+import { runnerSlotOccupancySql } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 
 export type SchedulerItem = {
@@ -292,9 +292,7 @@ export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
         capacity: num(
           sql`COALESCE((SELECT ${least}(c.capacity,COALESCE(c.desired,16)) FROM runner_capacity c WHERE c.runner_id=r.id),1)`,
         ),
-        used: num(sql`(SELECT count(*) FROM runner_work w WHERE w.runner_id=r.id AND ((w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}) OR EXISTS(SELECT 1 FROM run held WHERE held.id=w.run_id AND held.status IN ('active','provisioning') AND NOT ${ciWaitingSql(q, "held")}))) +
-          (SELECT count(*) FROM runner_helper x WHERE x.runner_id=r.id AND x.ended_at IS NULL AND x.expires_at>${now}
-            AND ${laneHelperSql(q, "x", now)}) +
+        used: num(sql`${runnerSlotOccupancySql(sql`r.id`, now)} +
           (SELECT count(*) FROM runner_reservation v WHERE v.runner_id=r.id AND v.expires_at>${now}
             AND NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=v.run_id AND w.runner_id=v.runner_id))`),
       })

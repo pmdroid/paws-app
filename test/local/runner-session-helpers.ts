@@ -275,13 +275,12 @@ export async function probeRunnerSessionHelpers(
       profile: input.profile,
       prompt: "Implement task",
     };
-    await assert.rejects(coordinator.work.assign(workCommand), /occupied by active work/);
-    await coordinator.helpers.finish(selected.command.id);
     await coordinator.work.assign(workCommand);
+    await coordinator.helpers.finish(selected.command.id);
     await assert.rejects(coordinator.helpers.dispatch(input), /busy/);
     await coordinator.work.finish(run.id, 1);
-    observe("helper and repository execution cannot claim the same runner simultaneously", true, {
-      helperThenRunDenied: true,
+    observe("an open helper leaves the agent slot free", true, {
+      helperThenRunAccepted: true,
       runThenHelperDenied: true,
     });
     const stopped = await coordinator.helpers.dispatch(input);

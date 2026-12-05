@@ -21,6 +21,8 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   recordRunnerHostStatus,
+  releaseRunnerReservationSteps,
+  reserveRunnerSlot,
   resumeUsagePauseNow,
   type Q,
 } from "../src/db";
@@ -46,6 +48,7 @@ import { tempStore } from "./pglite";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
+import { seedRun } from "./runner-rows";
 
 type Fault =
   | "fenced"
@@ -540,22 +543,8 @@ async function runRemoteFault(fault: Fault) {
     async checkpointBot() {
       if (fault === "busy" && runner.faulty) {
         runner.faultedAttempts++;
-        await db.run((q) =>
-          q.exec(
-            q.orm.insert(q.t.runnerHelper).values({
-              id: `helper-${runner.faultedAttempts}`,
-              runnerId,
-              workspaceId: workspace.id,
-              sessionId: "session",
-              sessionGeneration: 0,
-              runnerFence: 0,
-              envelope: {},
-              // Held until `recover` sees the deferred start, so a slow machine cannot free the slot
-              // before placement looks at it.
-              expiresAt: Date.now() + 60_000,
-            }),
-          ),
-        );
+        await seedRun(db, "occupant", (await listWorkItems(db))[0]!.id);
+        await reserveRunnerSlot(db, { runId: "occupant", runnerId, instanceId, now: clockNow() });
       }
       if (fault === "linear-503" && runner.faulty) {
         runner.faultedAttempts++;
@@ -685,14 +674,10 @@ async function runRemoteFault(fault: Fault) {
       (deferred.payload as { itemId: string }).itemId,
     ))!.state;
     if (fault === "busy")
-      await db.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.runnerHelper)
-            .set({ endedAt: Date.now() })
-            .where(isNull(q.t.runnerHelper.endedAt)),
-        ),
-      );
+      await db.transaction(function* (q) {
+        yield* releaseRunnerReservationSteps(q, "occupant", instanceId);
+        yield* q.exec(q.orm.delete(q.t.run).where(eq(q.t.run.id, "occupant")));
+      });
     runner.heldSlots = (await db.run((q) =>
       q.one(
         q.orm

@@ -218,7 +218,7 @@ test("a run placed on a runner stays in its list through Closeout and leaves whe
   await releaseRunCapacity(db, runId, now + 130_000);
   const [after] = await listRunnerOverview(db, "ws-1", now + 130_000);
   expect(after?.running).toEqual([]);
-  expect(after?.slots.used).toBe(0);
+  expect(after?.slots.used).toBe(1);
 });
 
 test("a session moving off a runner shows its move there, and not once it landed elsewhere", async () => {

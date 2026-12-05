@@ -19,8 +19,9 @@ import { RUNNER_LEASE_GRACE_MS, RUNNER_LEASE_MS, type RunnerCommand } from "../s
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork, createRunnerWorkHttp, type RunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
-import { jsonValue, seed } from "./pglite-fixtures";
+import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { seedSlotOccupant } from "./runner-rows";
 
 const repository = {
   owner: "fixture",
@@ -131,18 +132,9 @@ async function fixture(checks = false) {
     commandId: assigned.id,
     generation: assigned.generation,
   });
-  // A helper holds the runner's only slot, so the runner has no capacity left.
+  const occupant = await seedSlotOccupant(db, runnerId, workspace.id, now());
   await seed(db, (q) =>
-    q.orm.insert(q.t.runnerHelper).values({
-      id: "busy",
-      runnerId,
-      workspaceId: workspace.id,
-      sessionId: "session",
-      sessionGeneration: 0,
-      runnerFence: 0,
-      envelope: jsonValue(q, {}),
-      expiresAt: now() + 3_600_000,
-    }),
+    q.orm.update(q.t.runnerWork).set({ endedAt: now() }).where(eq(q.t.runnerWork.runId, occupant)),
   );
   const grants = async () => {
     const [row] = await db.run((q) =>
