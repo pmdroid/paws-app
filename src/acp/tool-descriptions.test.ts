@@ -62,10 +62,39 @@ function described(tool: Tool): Record<string, string> {
   return texts;
 }
 
-test("the built-in tools list their descriptions and parameter descriptions", async () => {
+const notified = {
+  ...expected,
+  ...Object.fromEntries(
+    (["list_checks", "get_closeout"] as const).map((name) => [
+      name,
+      {
+        description: descriptions.list_checks.description.replace(
+          " While running is nonempty, poll this tool for completion.",
+          "",
+        ),
+      },
+    ]),
+  ),
+  ...Object.fromEntries(
+    (["run_check", "run_closeout"] as const).map((name) => [
+      name,
+      {
+        ...descriptions.run_check,
+        description:
+          "Execute a pending probe on the committed head or a command check with its matching setup steps. Call list_checks first and run the first pending id; run checks one at a time, not as a batch. While a check is failing, a request for another check answers `not run: fix <id> first` without running anything: fix the failure, then run the failed check again. Each failed execution uses one of that check's attempts. Returns at once while the check runs; Paws sends you the result when it finishes, so do not poll. Duplicate calls during execution return the running status. Refresh list_checks after edits. Reviews run independently and cannot be started here.",
+      },
+    ]),
+  ),
+};
+
+test.each([
+  ["polling", {}, expected],
+  ["notify", { PAWS_CLOSEOUT_CHECK_RESULTS: "notify" }, notified],
+] as const)("the built-in tools list their %s descriptions", async (_mode, env, want) => {
   const child = Bun.spawn(["bun", join(import.meta.dir, "ask-team-mcp.ts")], {
     env: {
       ...process.env,
+      ...env,
       PAWS_ASK_TEAM_SOCKET: "/nonexistent.sock",
       PAWS_HOST_TOOLS: Object.keys(expected).join(","),
     },
@@ -92,7 +121,7 @@ test("the built-in tools list their descriptions and parameter descriptions", as
         tools.find((tool) => tool.name === name)?.inputSchema,
       );
     }
-    expect(Object.fromEntries(tools.map((tool) => [tool.name, described(tool)]))).toEqual(expected);
+    expect(Object.fromEntries(tools.map((tool) => [tool.name, described(tool)]))).toEqual(want);
   } finally {
     child.kill();
   }

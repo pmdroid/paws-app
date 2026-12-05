@@ -42,6 +42,7 @@ export {
   type AskTeamOption,
   type AskTeamRequest,
   type AskTeamResponse,
+  type CloseoutCarry,
   type CloseoutProgressHook,
   type PlanStep,
   type PlanStepStatus,

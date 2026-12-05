@@ -272,6 +272,8 @@ export const RunnerCommandSchema = z
         })
         .optional(),
       closeoutChecks: z.literal("full").optional(),
+      /** `notify`: `run_check` returns at once and the result arrives as the next prompt. */
+      closeoutCheckResults: z.literal("notify").optional(),
       closeoutStopLimits: z
         .strictObject({
           refusals: z.number().int().min(1).max(10).optional(),
