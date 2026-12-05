@@ -253,7 +253,6 @@ test("the newest token replaces both gh credentials atomically after a missed re
   published[3] = FRESH;
   await waitFor(() => statSync(hosts).ino !== before, { what: "hosts.yml replacement" });
   expect(hostsUseToken(hosts, FRESH)).toBe(true);
-  expect(statSync(hosts).ino).not.toBe(before);
   expect(statSync(hosts).mode & 0o777).toBe(0o600);
   expect(readdirSync(directory)).toEqual(["hosts.yml"]);
   expect(config.tokens().length === 2 && config.tokens().includes(FRESH)).toBe(true);

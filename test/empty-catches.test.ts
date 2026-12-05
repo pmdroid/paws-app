@@ -143,7 +143,6 @@ const SLEEPING_TESTS = new Set([
   "runner-closeout-restart.test.ts",
   "runner-fault-matrix.test.ts",
   "runner-follow-up.test.ts",
-  "runner-github-read.test.ts",
   "runner-host-status.test.ts",
   "runner-offline-authority.test.ts",
   "runner-phantom-reservation.test.ts",

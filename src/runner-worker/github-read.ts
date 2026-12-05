@@ -63,7 +63,6 @@ export function openGitHubReadConfig(
   chmodSync(directory, 0o700);
   const tokens: string[] = [];
   const refresh = () => {
-    poll();
     try {
       for (let candidate = maxTokens; candidate > sequence; candidate--) {
         const next = take(candidate);
@@ -71,11 +70,12 @@ export function openGitHubReadConfig(
         store(next.token);
         tokens.push(next.token);
         sequence = candidate;
-        return;
+        break;
       }
     } catch (error) {
       journalCaught(error, "runner-worker.githubRead.refresh", null);
     }
+    poll();
   };
   refresh();
   const timer = setInterval(refresh, intervalMs);
