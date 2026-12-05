@@ -200,6 +200,7 @@ async function handle(message: {
           mcpCapabilities: { http: false, sse: false },
           promptCapabilities: script.promptCapabilities,
           loadSession: script.loadSession === true,
+          ...(script.grokStopHook ? { _meta: { "x.ai/hooks": { blockingEvents: ["stop"] } } } : {}),
         },
         authMethods: script.authMethods ?? [],
       },
@@ -444,6 +445,21 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
           error: error instanceof Error ? error.message : String(error),
         });
       }
+      persist();
+      continue;
+    }
+    if (step.type === "closeout_stop") {
+      const stop = (
+        state.sessionMeta as { "x.ai/hooks"?: { Stop: { hookCallbackIds: string[] }[] } }
+      )?.["x.ai/hooks"]?.Stop[0];
+      const decision = step.scriptPath
+        ? JSON.parse(await Bun.$`${process.execPath} ${step.scriptPath}`.quiet().text())
+        : await request("_x.ai/hooks/run", {
+            hookEventName: "stop",
+            hookCallbackId: stop?.hookCallbackIds[0],
+            sessionId,
+          });
+      state.stopDecisions = [...(state.stopDecisions ?? []), decision];
       persist();
       continue;
     }
