@@ -16,8 +16,8 @@ import {
   createCloseoutSession,
   trustedRulecheckPass,
   workspacePolicyFiles,
-  type CloseoutSessionEvent,
 } from "../src/closeout-spec";
+import type { AgentCloseoutEvent } from "../src/db";
 import { reusableRulecheck, withRulecheck } from "../src/loop/incomplete-report";
 import { turnPasses } from "../src/loop/turn-passes";
 import * as probes from "../src/closeout-spec/run/probe";
@@ -109,12 +109,19 @@ test("the Closeout session runs no Rulecheck when main has no rules", async () =
 });
 
 function agentSession(repo: string, system: string, root: string) {
-  const events: { at: number; progress: CloseoutSessionEvent }[] = [];
+  const events: AgentCloseoutEvent[] = [];
   const session = createCloseoutSession(repo, {
     policy: async () => workspacePolicyFiles(repo),
     probeChecks: true,
     basePath: [system, dirname(Bun.which("git")!), "/bin", join(root, "none")].join(delimiter),
-    onProgress: (progress) => events.push({ at: Date.now(), progress }),
+    onProgress: (progress) =>
+      events.push({
+        runId: "run",
+        itemId: "item",
+        sequence: events.length,
+        at: Date.now(),
+        progress,
+      }),
   });
   const listed = async () =>
     (JSON.parse(await session.report()).required as { id: string }[]).map(({ id }) => id);
