@@ -1,6 +1,14 @@
-import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lt, sql, type SQLWrapper } from "drizzle-orm";
 import { ulid } from "../core";
-import { costConditions, costGrouping, costItemKey, costSum, type CostQuery } from "./cost-query";
+import {
+  costConditions,
+  costGrouping,
+  costItemKey,
+  costItemLabel,
+  costSum,
+  noCostDimension,
+  type CostQuery,
+} from "./cost-query";
 import type { Q, Steps } from "./db";
 
 const COUNTERS = ["input", "output", "thought", "cachedRead", "cachedWrite", "total"] as const;
@@ -131,24 +139,47 @@ export function* recordAgentUsageSteps(q: Q, turn: AgentTurnUsage): Steps<void> 
 }
 
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
-  const { agentUsage: u, runnerExecutionUsage: execution, runner, workItem } = q.t;
+  const {
+    agentUsage: u,
+    runnerExecutionUsage: execution,
+    runner,
+    workItem,
+    workspaceUser,
+    agentAccount,
+  } = q.t;
+  const systemKey = (key: SQLWrapper) =>
+    sql`case when ${u.itemId} is null then 'system' else ${key} end`;
   const dimensions = {
     day: sql`to_char(to_timestamp(${u.observedAt} / 1000.0) at time zone 'UTC', 'YYYY-MM-DD')`,
-    member: u.ownerUserId,
-    project: u.linearProjectId,
+    member: systemKey(u.ownerUserId),
+    project: systemKey(u.linearProjectId),
     repository: u.repository,
     account: u.accountId,
     agent: u.agent,
     model: u.model,
     runner: runner.id,
-    item: u.itemId,
+    item: sql`coalesce(${u.itemId}, 'system')`,
     kind: sql`'agent'::text`,
   };
   const key =
     query.group === "item"
-      ? costItemKey(workItem.linearIdentifier, u.itemId)
+      ? systemKey(costItemKey(workItem.linearIdentifier, u.itemId))
       : dimensions[query.group];
-  const grouping = costGrouping(key, u.currency);
+  const labels: Partial<Record<CostQuery["group"], SQLWrapper>> = {
+    member: sql`coalesce(nullif(btrim(${workspaceUser.name}), ''), ${workspaceUser.email})`,
+    project: u.linearProjectName,
+    account: agentAccount.label,
+    runner: runner.name,
+    item: query.group === "item" ? costItemLabel(q) : noCostDimension,
+  };
+  const label = labels[query.group] ?? noCostDimension;
+  const grouping = costGrouping(
+    key,
+    u.currency,
+    query.group === "member" || query.group === "project" || query.group === "item"
+      ? sql`case when ${u.itemId} is null then 'System' else ${label} end`
+      : label,
+  );
   return yield* q.all(
     q.orm
       .select({
@@ -166,6 +197,11 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
       })
       .from(u)
       .leftJoin(workItem, eq(workItem.id, u.itemId))
+      .leftJoin(workspaceUser, eq(workspaceUser.id, u.ownerUserId))
+      .leftJoin(
+        agentAccount,
+        and(eq(agentAccount.id, u.accountId), eq(agentAccount.workspaceId, u.workspaceId)),
+      )
       .leftJoin(execution, eq(execution.commandId, u.commandId))
       .leftJoin(
         runner,
@@ -176,6 +212,7 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
           eq(u.workspaceId, query.workspaceId),
           gte(u.observedAt, Date.parse(query.from)),
           lt(u.observedAt, Date.parse(query.to) + 86_400_000),
+          query.excludeSystem ? isNotNull(u.itemId) : undefined,
           ...costConditions(query, dimensions),
         ),
       )

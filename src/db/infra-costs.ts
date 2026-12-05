@@ -1,8 +1,10 @@
-import { and, eq, gte, lte, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gte, lte, gt, inArray, isNull, lt, or, sql, type SQLWrapper } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
   costConditions,
   costGrouping,
   costItemKey,
+  costItemLabel,
   costSum,
   noCostDimension,
   type CostQuery,
@@ -184,7 +186,8 @@ export function* replaceInfraCostsSteps(
 }
 
 export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
-  const { infraCost: cost, runner, issueVm: vm, workItem } = q.t;
+  const { infraCost: cost, runner, issueVm: vm, workItem, workspaceUser } = q.t;
+  const vmRunner = alias(runner, "cost_vm_runner");
   const unused = sql`(${cost.kind} = 'runner' and ${cost.itemId} is null)`;
   const runnerId = sql`coalesce(${runner.id}, ${vm.runnerId}, ${vm.hostRunnerId})`;
   const unusedKey = (key: typeof runnerId) =>
@@ -208,7 +211,13 @@ export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
       : query.group === "runner"
         ? unusedKey(runnerId)
         : dimensions[query.group];
-  const grouping = costGrouping(key, cost.kind);
+  const labels: Partial<Record<CostQuery["group"], SQLWrapper>> = {
+    member: sql`coalesce(nullif(btrim(${workspaceUser.name}), ''), ${workspaceUser.email})`,
+    project: cost.linearProjectName,
+    runner: sql`case when not ${unused} then coalesce(${runner.name}, ${vmRunner.name}) end`,
+    item: query.group === "item" ? costItemLabel(q) : noCostDimension,
+  };
+  const grouping = costGrouping(key, cost.kind, labels[query.group] ?? noCostDimension);
   return yield* q.all(
     q.orm
       .select({
@@ -219,8 +228,10 @@ export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
       })
       .from(cost)
       .leftJoin(workItem, eq(workItem.id, cost.itemId))
+      .leftJoin(workspaceUser, eq(workspaceUser.id, cost.ownerUserId))
       .leftJoin(runner, and(sql`${cost.kind} = 'runner'`, eq(runner.id, cost.sourceId)))
       .leftJoin(vm, and(sql`${cost.kind} = 'issue_vm'`, eq(vm.id, cost.sourceId)))
+      .leftJoin(vmRunner, and(eq(vmRunner.id, runnerId), eq(vmRunner.workspaceId, vm.workspaceId)))
       .where(
         and(
           or(eq(runner.workspaceId, query.workspaceId), eq(vm.workspaceId, query.workspaceId)),

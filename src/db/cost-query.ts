@@ -1,4 +1,6 @@
-import { inArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import type { Q } from "./db";
 
 export const COST_GROUPS = [
   "day",
@@ -33,6 +35,7 @@ export type CostQuery = {
   filters: Partial<Record<Exclude<(typeof COST_FILTERS)[number], "item">, string>>;
   itemIds?: readonly string[];
   projects?: string[];
+  excludeSystem?: boolean;
 };
 
 export type CostDimensions = Record<Group, SQLWrapper>;
@@ -55,14 +58,34 @@ export function costItemKey(identifier: SQLWrapper, itemId: SQLWrapper) {
   return sql`coalesce(nullif(btrim(${identifier}), ''), ${itemId})`;
 }
 
+export function costItemLabel(q: Q) {
+  const { workItem } = q.t;
+  const latest = alias(workItem, "latest_cost_item");
+  return sql`(${q.orm
+    .select({ title: latest.title })
+    .from(latest)
+    .where(
+      and(
+        eq(latest.linearIssueId, workItem.linearIssueId),
+        eq(
+          costItemKey(latest.linearIdentifier, latest.id),
+          costItemKey(workItem.linearIdentifier, workItem.id),
+        ),
+      ),
+    )
+    .orderBy(desc(latest.createdAt), desc(latest.id))
+    .limit(1)})`;
+}
+
 export function costSum(column: SQLWrapper) {
   return sql`sum(${column})`.mapWith(Number);
 }
 
-export function costGrouping(key: SQLWrapper, secondary: SQLWrapper) {
+export function costGrouping(key: SQLWrapper, secondary: SQLWrapper, label: SQLWrapper) {
   return {
     selection: {
       key: sql<string | null>`${key}`,
+      label: sql<string | null>`min(${label})`,
       total: sql`grouping(${key})`.mapWith(Boolean),
     },
     sets: sql`grouping sets ((${key}, ${secondary}), (${secondary}))`,

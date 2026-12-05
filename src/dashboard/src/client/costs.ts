@@ -13,6 +13,7 @@ export interface CostTotals {
 
 export interface CostRow extends CostTotals {
   key: string | null;
+  label?: string | null;
   scope?: "project";
 }
 

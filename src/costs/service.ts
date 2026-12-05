@@ -30,12 +30,18 @@ function* aggregate(q: Q, query: CostQuery) {
   const agent = yield* aggregateAgentCostsSteps(q, query);
   const infra = yield* aggregateInfraCostsSteps(q, query);
   const total = emptyTotals();
-  const groups = new Map<string | null, ReturnType<typeof emptyTotals>>();
-  const totalsFor = (row: { total: boolean; key: string | null }) => {
+  const groups = new Map<
+    string | null,
+    ReturnType<typeof emptyTotals> & { label: string | null }
+  >();
+  const totalsFor = (row: { total: boolean; key: string | null; label: string | null }) => {
     if (row.total) return total;
     const existing = groups.get(row.key);
-    if (existing) return existing;
-    const created = emptyTotals();
+    if (existing) {
+      existing.label ??= row.label;
+      return existing;
+    }
+    const created = { label: row.key === null ? null : row.label, ...emptyTotals() };
     groups.set(row.key, created);
     return created;
   };
@@ -65,19 +71,25 @@ export async function readCosts(db: Db, query: CostQuery, memberId?: string) {
     const ownQuery =
       memberId === undefined
         ? query
-        : { ...query, filters: { ...query.filters, member: memberId } };
+        : { ...query, excludeSystem: true, filters: { ...query.filters, member: memberId } };
     const result = yield* aggregate(q, ownQuery);
     if (memberId === undefined || query.group !== "project") return result;
 
     const { project } = query.filters;
     const eligible = yield* aggregate(q, {
-      ...query,
+      ...ownQuery,
       itemIds: undefined,
       filters: project === undefined ? { member: memberId } : { project, member: memberId },
     });
     const projects = eligible.entries.flatMap(({ key }) => (key === null ? [] : [key]));
     if (projects.length === 0) return result;
-    const shared = yield* aggregate(q, { ...query, filters: {}, itemIds: undefined, projects });
+    const shared = yield* aggregate(q, {
+      ...query,
+      filters: {},
+      itemIds: undefined,
+      projects,
+      excludeSystem: true,
+    });
     return {
       total: result.total,
       entries: [
