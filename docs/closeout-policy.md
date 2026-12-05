@@ -99,7 +99,7 @@ Runners need version 0.1.102 or newer for these keys; Paws places work only on s
 
 ## Configure a repository in `.agents/paws.yaml`
 
-The optional `.agents/paws.yaml` file lets a repository configure agent profiles, VM requirements and Rulecheck mode. Paws reads the file from trusted `main`. Changes to the file in a pull request take effect after they merge.
+The optional `.agents/paws.yaml` file lets a repository configure agent profiles, VM requirements, Rulecheck mode and retry limits. Paws reads the file from trusted `main`. Changes to the file in a pull request take effect after they merge.
 
 ```yaml
 version: 1
@@ -116,6 +116,11 @@ vm:
   packages: [libc6-dev, binutils, libstdc++-15-dev]
 rules:
   mode: enforce
+limits:
+  ci_fix_attempts: 3
+  ci_reruns: 1
+  closeout_stall_retries: 1
+  turn_recoveries: 2
 ```
 
 - `version` is required and must be the number `1`.
@@ -126,6 +131,15 @@ rules:
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs and requests them automatically on runners assigned the repository's work in the last 30 days. Work can start before the packages finish installing. A runner can receive up to 200 distinct packages, with its admin list taking priority.
 
 Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and falls back as if the file were missing.
+
+Every key in `limits` is optional and accepts a whole number.
+
+| Key                      | Range | When omitted                                                                                                                      |
+| ------------------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `ci_fix_attempts`        | 1–10  | Uses workspace `[merge] ci_fix_attempts` when set. Otherwise uses the Closeout fix-round budget, which defaults to 3.             |
+| `ci_reruns`              | 0–3   | Paws and the agent can each re-run failed or cancelled CI once per commit. Setting this key gives them a shared limit per commit. |
+| `closeout_stall_retries` | 0–3   | Automatically retries a stalled Closeout once per head before asking.                                                             |
+| `turn_recoveries`        | 0–5   | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                        |
 
 The repository VM settings API reports the source of each cap and pin. To change a field set in the file, edit it on `main`. A PUT that includes that field returns HTTP 409.
 

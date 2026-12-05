@@ -111,13 +111,14 @@ export async function runWithFailover(
   let recovery: Parameters<FailoverAttempt>[4];
   let deadline = performance.now() + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
   let limit: UsageLimit | undefined;
+  const recoveryLimit = input.turnRecoveries ?? MAX_RECOVERIES;
   let recoveries = 0;
   let pendingUsage: string | undefined;
   let place: string | undefined;
   let previous: { category: string; where: string } | undefined;
   const stops: RecoveryStop[] = [];
   const spend = (cause: Error, repeated = false) => {
-    if (repeated || ++recoveries > MAX_RECOVERIES)
+    if (repeated || ++recoveries > recoveryLimit)
       throw new RecoveryBudgetExhausted(stops.length, [...stops], repeated, cause);
   };
   let profile = input.profile;
@@ -153,7 +154,7 @@ export async function runWithFailover(
       !!latest?.category &&
       penultimate?.category === latest.category &&
       penultimate.where !== latest.where;
-    if (repeated || recoveries > MAX_RECOVERIES)
+    if (repeated || recoveries > recoveryLimit)
       throw new RecoveryBudgetExhausted(
         stops.length,
         [...stops],
@@ -279,7 +280,7 @@ export async function runWithFailover(
               : usageLimit.resetsAt + USAGE_LIMIT_RESUME_SLACK_MS,
         };
         pendingUsage = place ?? error.runnerId;
-        if (recoveries >= MAX_RECOVERIES) {
+        if (recoveries >= recoveryLimit) {
           const waitingAt = performance.now();
           const pause = new UsageLimitPause(
             profile?.agent ?? "agent",

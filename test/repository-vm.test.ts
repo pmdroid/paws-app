@@ -37,6 +37,34 @@ test("Rulecheck mode resolves from the file, the dashboard, then the default", (
 });
 
 describe("parseRepositoryConfig", () => {
+  test("reads all four retry limits and leaves omitted limits to their defaults", () => {
+    const limits = {
+      ci_fix_attempts: 1,
+      ci_reruns: 2,
+      closeout_stall_retries: 0,
+      turn_recoveries: 5,
+    };
+    expect(parseRepositoryConfig(`version: 1\nlimits: ${JSON.stringify(limits)}`).limits).toEqual(
+      limits,
+    );
+    expect(parseRepositoryConfig("version: 1").limits).toBeUndefined();
+  });
+
+  test.each([
+    "ci_fix_attempts: 0",
+    "ci_fix_attempts: 11",
+    "ci_reruns: -1",
+    "ci_reruns: 4",
+    "closeout_stall_retries: -1",
+    "closeout_stall_retries: 4",
+    "turn_recoveries: -1",
+    "turn_recoveries: 6",
+    "turn_recoveries: 1.5",
+    "unknown: 1",
+  ])("rejects invalid limits entry %s", (entry) => {
+    expect(parseRepositoryConfig(`version: 1\nlimits: { ${entry} }`).error).toContain("/limits");
+  });
+
   test("trims repository descriptions and enforces the 2,000-character limit", () => {
     const text = "a".repeat(2000);
     expect(parseRepositoryConfig(`version: 1\ndescription: " ${text} "`).description).toBe(text);

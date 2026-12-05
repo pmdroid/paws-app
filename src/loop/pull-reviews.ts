@@ -146,7 +146,7 @@ export type PullReviewCapabilities = {
   /** Unresolved review threads on the pull request. Throws when GitHub cannot be read. */
   threads(item: WorkItemRecord, pullNumber: number): Promise<ReviewThread[]>;
   pullConflict?(item: WorkItemRecord, pullNumber: number): Promise<PullConflict | null>;
-  fixRoundLimit(q: Q, item: WorkItemRecord): Steps<number>;
+  fixRoundLimit(q: Q, item: WorkItemRecord, ci?: boolean): Steps<number>;
   /** The item's stored Closeout review findings. Empty when none can be read. */
   closeoutFindings(item: WorkItemRecord): Promise<readonly StoredReviewFinding[]>;
   session(item: WorkItemRecord): string | null;

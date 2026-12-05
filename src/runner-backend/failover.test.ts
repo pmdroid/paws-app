@@ -147,6 +147,15 @@ describe("usage limits pause the task instead of failing it", () => {
     },
   );
 
+  test("zero turn recoveries asks after the first runner failure", async () => {
+    const runners = fleet(() => "agentbox");
+    runners.outcomes.push(new RetryableRunnerError("agentbox", "Interrupted"));
+    await expect(
+      runWithFailover({ ...input(), turnRecoveries: 0 }, runners.attempt, async () => {}),
+    ).rejects.toMatchObject({ name: "RecoveryBudgetExhausted", attempts: 1 });
+    expect(runners.calls).toHaveLength(1);
+  });
+
   test("placement pauses that would not wait stop instead of spinning", async () => {
     let attempts = 0;
     const runners = fleet(() => {

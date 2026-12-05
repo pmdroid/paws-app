@@ -12,11 +12,9 @@ import {
   finishCloseoutProgressSteps,
   getConfirmedRemoteMergeSteps,
   getWorkItemSteps,
-  hasCiRerun,
   insertQueuedItem,
   markCloseoutAcceptedSteps,
   markRunSteps,
-  recordCiRerunSteps,
   getItemCandidate,
   recordItemCandidate,
   recordItemPullRequestSteps,
@@ -35,7 +33,6 @@ import {
   fakeWorkflowReads,
   readPullCi,
   readPullMergeable,
-  rerunFailedCi,
   type FakeMergeQueue,
   type FakeWorkflows,
   type GitHubClient,
@@ -703,22 +700,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
           pullUrl: `https://github.com/acme/app/pull/${item.pull}`,
           mergeSha: sha,
         };
-      },
-      rerunCi: async (current, prNumber, reason) => {
-        const result = await rerunFailedCi({
-          client,
-          owner: "acme",
-          repo: "app",
-          prNumber,
-          alreadyRerun: (head) => hasCiRerun(store, current.id, head),
-          tokenProvider: { mode: "app", tokenFor: async () => "ghs_test" },
-        });
-        const { rerun } = result;
-        if (rerun)
-          await store.run((q) =>
-            recordCiRerunSteps(q, { itemId: current.id, ...rerun, reason, at: clock.now() }),
-          );
-        return result.answer;
       },
       completed: () => completed.push(id),
       ...(state.runnerRebase

@@ -165,7 +165,6 @@ import {
   workItemForSessionSteps,
 } from "../db";
 import { journal, journalCaught } from "../journal";
-import { rerunItemCi } from "./ci-rerun";
 import { LINEAR_TOOLS_NOTE, linearToolScope, linearToolsFor } from "./linear-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
@@ -764,6 +763,7 @@ import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks
 import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
 import { PULL_REVIEW_POLL_MS, handlePullReview, type PullReviewCapabilities } from "./pull-reviews";
 import {
+  rerunItemCi,
   MERGE_REVIEW_REASON,
   REBASE_CONFLICT_INSTRUCTION,
   advanceMerge,
@@ -2841,7 +2841,7 @@ export class Orchestrator {
           ...(signal ? { signal } : {}),
         });
       },
-      fixRoundLimit: (q, item) => this.fixRoundLimitSteps(q, item),
+      fixRoundLimit: (q, item, ci) => this.fixAttemptLimitSteps(q, item, ci ? "ci" : "review"),
       closeoutFindings: async (item) => {
         await this.pullCloseoutEvidence(item);
         const started = await this.store.run((q) => closeoutHeadsStartedSteps(q, item.id));
@@ -7234,7 +7234,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     )
       return null;
     const rounds = yield* fixRoundsSteps(q, item.id);
-    const limit = yield* this.fixRoundLimitSteps(q, current);
+    const limit = yield* this.ciFixLimitSteps(q, current);
     if (rounds >= limit) return null;
     const restarted = yield* restartWithFeedbackSteps(q, current, {
       reason: "ci",
@@ -7302,7 +7302,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       lead: [handoff.body],
       reads: yield* storedFeedbackReadsSteps(q, item, handoff.now),
       ci: false,
-      fixRoundLimit: yield* this.fixRoundLimitSteps(q, item),
+      fixRoundLimit: yield* handoff.reason === "ci"
+        ? this.ciFixLimitSteps(q, item)
+        : this.fixRoundLimitSteps(q, item),
       sessionId: this.activitySession(item),
     });
   }
@@ -8073,8 +8075,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           return { kind: "asked" };
         },
         mergedOutsideLane: (item) => this.mergedOutsideLane(item, run),
-        rerunCi: (item, prNumber, reason) =>
-          this.rerunCi(item, { prNumber }, reason).then(({ answer }) => answer),
+        policyFixAttempts: (item) => this.fixRoundLimit(item),
+        ciRerunLimit: async (item) => (await this.repositoryLimits(item.id))?.ci_reruns,
         completed: () => this.dispatch(),
       },
     );
@@ -8095,6 +8097,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       itemId: item.id,
       label: item.linearIdentifier,
       reason,
+      limit: (await this.readRepositoryFile(item.id, repository)).limits?.ci_reruns,
       github: {
         client: github.client,
         owner: repository.owner,
@@ -9005,7 +9008,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       stoppedSteps: (q) => this.stoppedSteps(q, itemId),
       session: (item) => this.activitySession(item),
       fetchMain: (item) => this.fetchUpstreamMain(item),
-      ciFixAttempts: (item) => this.fixRoundLimit(item),
+      ciFixAttempts: (item) => this.store.run((q) => this.ciFixLimitSteps(q, item)),
       feedbackWait: () => this.feedbackWait(),
       feedbackNoticed: feedbackNoticeSteps,
       readPullCi: (item, pull) => this.readItemPullCi(item, pull),
@@ -9112,6 +9115,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   }
 
+  private *ciFixLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
+    const repository = yield* getWorkItemRepositorySteps(q, item.id);
+    const limit = repository
+      ? yield* q.one(this.readRepositoryFile(item.id, repository).then((file) => [file.limits]))
+      : undefined;
+    if (limit?.ci_fix_attempts !== undefined) return limit.ci_fix_attempts;
+    const settings = loadSettings(this.options.pawsRoot);
+    if (settings.ciFixAttempts !== undefined) return readMergeSettings(settings).ciFixAttempts;
+    return yield* this.fixRoundLimitSteps(q, item);
+  }
+
   private fixRoundLimit(item: WorkItemRecord): Promise<number> {
     return this.store.run((q) => this.fixRoundLimitSteps(q, item));
   }
@@ -9131,6 +9145,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private *fixAttemptLimitSteps(q: Q, item: WorkItemRecord, reason: string): Steps<number> {
+    if (reason === "ci") return yield* this.ciFixLimitSteps(q, item);
     const rounds = yield* this.fixRoundLimitSteps(q, item);
     if (reason !== "findings") return rounds;
     return Math.min(rounds, (yield* restartLimitSteps(q, item.id)) ?? rounds);
@@ -10213,6 +10228,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     await recoverStalledCloseout(this.store, {
       now: this.now(),
       candidateCiMaxWaitMs: this.options.ciRecheckWait?.maxWaitMs,
+      retryLimit: async (item) => (await this.repositoryLimits(item.id))?.closeout_stall_retries,
       checksActivity: (id) => {
         const activity = this.checksActivity.get(id);
         return activity && { since: activity.since, running: activity.commands.size > 0 };
@@ -10894,6 +10910,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return admission?.repository && sameRepository(admission.repository, repository)
       ? admission.file
       : this.readRepositoryFile(item.id, repository);
+  }
+
+  private async repositoryLimits(itemId: string) {
+    const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, itemId));
+    if (repository) return (await this.readRepositoryFile(itemId, repository)).limits;
   }
 
   private async readRepositoryFile(
@@ -11762,6 +11783,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const result = await runner({
         ...options,
         ...(await resolveProfiles()),
+        turnRecoveries: (await this.repositoryLimits(itemId))?.turn_recoveries,
         resolveProfiles,
         onEvent: async (event, origin) => {
           const profile = (await resolveProfiles()).profile;
@@ -14228,6 +14250,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 itemId: item.id,
                 label: item.linearIdentifier,
                 agentTurnVersion: current.version,
+                limit: (await this.readRepositoryFile(item.id, repository)).limits?.ci_reruns,
                 reason,
                 github: {
                   client: github.client,
