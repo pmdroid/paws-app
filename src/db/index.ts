@@ -180,6 +180,7 @@ export * from "./runner-transcripts";
 export * from "./work-item-fields";
 export * from "./runner-results";
 export * from "./agent-usage";
+export * from "./model-prices";
 export * from "./runner-helpers";
 export * from "./session-progress-rows";
 export * from "./github-integration-holds";

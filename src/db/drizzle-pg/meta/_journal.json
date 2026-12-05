@@ -736,6 +736,13 @@
       "when": 1796450118781,
       "tag": "0104_cost_export",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1796499889751,
+      "tag": "0105_model_prices",
+      "breakpoints": true
     }
   ]
 }

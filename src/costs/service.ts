@@ -20,7 +20,10 @@ const counters = Object.keys(agentCounts) as (keyof typeof agentCounts)[];
 
 function emptyTotals() {
   return {
-    agent: { ...agentCounts, costs: [] as { currency: string; micros: number }[] },
+    agent: {
+      ...agentCounts,
+      costs: [] as { currency: string; micros: number; estimatedMicros: number }[],
+    },
     runner: { micros: 0, seconds: 0 },
     vm: { micros: 0, seconds: 0 },
   };
@@ -49,7 +52,11 @@ function* aggregate(q: Q, query: CostQuery) {
     const usage = totalsFor(row).agent;
     for (const counter of counters) usage[counter] += row[counter] ?? 0;
     if (row.currency !== null && row.micros !== null)
-      usage.costs.push({ currency: row.currency, micros: row.micros });
+      usage.costs.push({
+        currency: row.currency,
+        micros: row.micros,
+        estimatedMicros: row.estimatedMicros,
+      });
   }
   for (const row of infra) {
     const usage = totalsFor(row)[row.kind === "runner" ? "runner" : "vm"];
