@@ -333,6 +333,7 @@ import {
   type RepositoryBinding,
   PawsShutdown,
   RunnerSlotsBusyError,
+  assertQuestionOwner,
   AgentServiceError,
   isAgentServiceError,
   USAGE_LIMIT_RETRY_MS,
@@ -9269,15 +9270,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           github: repository ? this.githubForRepository(repository) : null,
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         });
-        try {
-          await this.store.transaction((q) =>
-            this.recordAgentQuestionSteps(q, item, runId, sessionId, request, toolchain),
-          );
-        } catch (error) {
-          if (error instanceof StaleQuestionOwner && error.currentVersion !== undefined)
-            item = { ...item, version: error.currentVersion };
-          throw error;
-        }
+        await this.store.transaction((q) =>
+          this.recordAgentQuestionSteps(q, item.id, runId, sessionId, request, toolchain),
+        );
         this.askedRuns.add(runId);
         await this.flush();
         return {
@@ -9290,15 +9285,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private *recordAgentQuestionSteps(
     q: Q,
-    item: WorkItemRecord,
+    itemId: string,
     runId: string,
     sessionId: string,
     request: Parameters<AskTeamHook["ask"]>[0],
     toolchain: string | null = null,
   ): Steps<void> {
+    const owner = { itemId, runId, sessionId };
+    const item = yield* getWorkItemSteps(q, itemId, true);
+    assertQuestionOwner(owner, item);
+    if (item.state !== "running") throw new StaleQuestionOwner(owner, "item");
     yield* askSteps(
       q,
-      { itemId: item.id, runId, sessionId, version: item.version },
+      { ...owner, version: item.version },
       "agent",
       [request.question.trim(), request.context?.trim()].filter(Boolean).join("\n\n"),
       {
