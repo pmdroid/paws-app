@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Window, type HTMLSelectElement } from "happy-dom";
+import { Window, type HTMLInputElement, type HTMLSelectElement } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { CostsPage } from "./costs-page";
@@ -11,41 +11,56 @@ const total = {
   vm: { micros: 0 },
 };
 
-async function checkRows(
-  group: string,
-  entries: CostRow[],
-  check: (rows: ReturnType<Window["document"]["querySelectorAll"]>) => void,
+async function withCostsPage(
+  admin: boolean,
+  fetch: (url: string, init?: RequestInit) => Promise<Response>,
+  check: (window: Window) => Promise<void>,
 ) {
   const window = new Window({ url: "http://localhost/dashboard/costs" });
   const globals = {
     window,
     document: window.document,
     HTMLElement: window.HTMLElement,
+    MutationObserver: window.MutationObserver,
     requestAnimationFrame: window.requestAnimationFrame.bind(window),
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: async (url: string) => {
-      const params = new URL(url, window.location.href).searchParams;
-      return Response.json({ total, entries: params.get("group") === group ? entries : [] });
-    },
+    fetch,
   };
   const saved = Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)] as const);
   Object.assign(globalThis, globals);
   const root = createRoot(window.document.body as unknown as HTMLElement);
   try {
-    await act(async () => root.render(<CostsPage admin />));
-    const select = window.document.querySelector<HTMLSelectElement>(
-      'select[aria-label="Group by"]',
-    );
-    await act(async () => {
-      select!.value = group;
-      select!.dispatchEvent(new window.Event("change", { bubbles: true }));
-    });
-    check(window.document.querySelectorAll('th[scope="row"]'));
+    await act(async () => root.render(<CostsPage admin={admin} />));
+    await check(window);
   } finally {
     await act(async () => root.unmount());
     for (const [key, value] of saved) Reflect.set(globalThis, key, value);
   }
+}
+
+async function checkRows(
+  group: string,
+  entries: CostRow[],
+  check: (rows: ReturnType<Window["document"]["querySelectorAll"]>) => void,
+) {
+  await withCostsPage(
+    true,
+    async (url) => {
+      const params = new URL(url, "http://localhost").searchParams;
+      return Response.json({ total, entries: params.get("group") === group ? entries : [] });
+    },
+    async (window) => {
+      const select = window.document.querySelector<HTMLSelectElement>(
+        'select[aria-label="Group by"]',
+      );
+      await act(async () => {
+        select!.value = group;
+        select!.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      check(window.document.querySelectorAll('th[scope="row"]'));
+    },
+  );
 }
 
 test("member costs use labels and keys, with System after Unassigned even at the highest cost", async () => {
@@ -74,4 +89,111 @@ test("issue costs show the key and title and link the key to the issue", async (
     expect(link?.textContent).toBe("PAS-1");
     expect(link?.getAttribute("href")).toBe("/dashboard/issues/PAS-1");
   });
+});
+
+test("the total and affected model show the combined amount and estimated portion", async () => {
+  const cost = { currency: "USD", micros: 5_250_000, estimatedMicros: 1_250_000 };
+  const agent = { ...total.agent, costs: [cost] };
+  const entries = [
+    { ...total, agent, key: "Codex" },
+    {
+      ...total,
+      agent: { ...agent, costs: [{ currency: "USD", micros: 3_000_000 }] },
+      key: "Claude",
+    },
+  ];
+  await withCostsPage(
+    false,
+    async () =>
+      Response.json({
+        total: { ...total, agent: { ...agent, costs: [{ ...cost, micros: 8_250_000 }] } },
+        entries,
+      }),
+    async ({ document }) => {
+      const tooltip = "Includes $1.25 estimated from token counts and model prices";
+      const [estimated, reported] = document.querySelectorAll("tbody tr");
+      expect(estimated?.querySelector("td")?.textContent).toBe("$5.25 estimated");
+      expect(estimated?.querySelector(`[title="${tooltip}"]`)?.textContent).toBe("estimated");
+      expect(reported?.querySelector("td")?.textContent).toBe("$3.00");
+      expect(reported?.querySelector("[title]")).toBeNull();
+      const summary = document.querySelector('[aria-label="Cost totals"]');
+      expect(summary?.querySelector("dd")?.textContent).toBe("$8.25 estimated");
+      expect(summary?.querySelector(`[title="${tooltip}"]`)?.textContent).toBe("estimated");
+    },
+  );
+});
+
+const model = { agent: "codex", model: "gpt-6.2-sol" };
+const pricesPath = "/api/settings/model-prices";
+
+async function openSettings(window: Window) {
+  const tab = [...window.document.querySelectorAll('[role="tab"]')].find(
+    (element) => element.textContent === "Settings",
+  );
+  await act(async () => tab!.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  return window.document.querySelector('section[aria-label="Model prices"]');
+}
+
+test("an admin edits a Codex model price and saves USD rates as integer micros", async () => {
+  const price = {
+    ...model,
+    inputMicros: 1_000_000,
+    cachedReadMicros: 125_000,
+    cachedWriteMicros: null,
+    outputMicros: 8_000_000,
+  };
+  const writes: unknown[] = [];
+  await withCostsPage(
+    true,
+    async (url, init) => {
+      if (url === pricesPath && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        return Response.json(body);
+      }
+      if (url === pricesPath)
+        return Response.json({
+          seenModels: [model, { ...model, model: "unpriced" }],
+          prices: [price],
+        });
+      if (url.startsWith("/api/settings/")) return Response.json({ runners: [], runs: [] });
+      return Response.json({ total, entries: [] });
+    },
+    async (window) => {
+      const section = await openSettings(window);
+      const [form, unpriced] = section!.querySelectorAll("form");
+      expect(unpriced?.querySelector("input")?.getAttribute("value")).toBe("");
+      const input = form!.querySelector<HTMLInputElement>("input")!;
+      expect(input.value).toBe("1");
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          "2.123456",
+        );
+        input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      await act(async () =>
+        form!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })),
+      );
+      expect(writes).toEqual([{ ...price, inputMicros: 2_123_456 }]);
+      expect(section?.textContent).toContain("Model prices saved.");
+    },
+  );
+});
+
+test("members see the read-only Model prices section without loading settings data", async () => {
+  const urls: string[] = [];
+  await withCostsPage(
+    false,
+    async (url) => {
+      urls.push(url);
+      return Response.json({ total, entries: [] });
+    },
+    async (window) => {
+      const section = await openSettings(window);
+      expect(section?.textContent).toContain("Model prices are visible to workspace admins.");
+      expect(section?.querySelector("input, button, form")).toBeNull();
+      expect(urls.filter((url) => url.startsWith("/api/settings/"))).toEqual([]);
+    },
+  );
 });

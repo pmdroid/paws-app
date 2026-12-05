@@ -2,7 +2,7 @@ import { journalCaught } from "../journal";
 
 export interface CostTotals {
   agent: {
-    costs: { currency: string; micros: number }[];
+    costs: { currency: string; micros: number; estimatedMicros?: number }[];
     totalTokens: number;
     turns: number;
     unreported: number;
