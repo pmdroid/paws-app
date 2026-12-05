@@ -1,4 +1,4 @@
-import type { IssueBrief } from "../core";
+import type { IssueBrief, WorkContextInput } from "../core";
 import { journalCaught } from "../journal";
 import { loadSettings, writeBriefTemplates, type BriefTemplates } from "../config";
 import {
@@ -6,9 +6,11 @@ import {
   BRIEF_RUN_SAMPLES,
   briefSectionSizes,
   briefTemplateProblem,
+  briefValues,
   defaultBriefTemplate,
   previewBriefValues,
   renderBriefTemplate,
+  renderWorkContext,
 } from "../core";
 import type { AgentSettingsOptions } from "./handler";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
@@ -25,6 +27,7 @@ export type BriefIssuePreview = {
 export type BriefSettingsOptions = AgentSettingsOptions & {
   /** One Linear read of an issue and its parent. Absent when Linear is not connected. */
   readIssue?: (identifier: string, signal: AbortSignal) => Promise<BriefIssuePreview | null>;
+  readRunValues?: (identifier: string) => Promise<WorkContextInput | null>;
 };
 
 export async function handleBriefSettingsRequest(
@@ -110,20 +113,24 @@ async function previewBrief(request: Request, options: BriefSettingsOptions): Pr
   if (problem) return json({ error: problem }, 400);
   if (typeof body.identifier !== "string" || !/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(body.identifier))
     return json({ error: "Enter a Linear issue identifier such as PAS-864." }, 400);
-  if (!options.readIssue) return json({ error: "Linear is not connected." }, 503);
-  let read: BriefIssuePreview | null;
+  let run: WorkContextInput | null;
+  let read: BriefIssuePreview | null = null;
   try {
-    read = await options.readIssue(body.identifier, request.signal);
+    run = (await options.readRunValues?.(body.identifier)) ?? null;
+    if (run === null) {
+      if (!options.readIssue) return json({ error: "Linear is not connected." }, 503);
+      read = await options.readIssue(body.identifier, request.signal);
+    }
   } catch (error) {
     if (request.signal.aborted) return json({ error: "The preview was cancelled." }, 400);
     journalCaught(error, "brief.preview.readIssue", null);
     return json({ error: "The Linear issue could not be read." }, 502);
   }
-  if (read === null) return json({ error: `No Linear issue is named ${body.identifier}.` }, 404);
-  const values = previewBriefValues(read);
+  const values = run ? briefValues(run) : read ? previewBriefValues(read) : null;
+  if (!values) return json({ error: `No Linear issue is named ${body.identifier}.` }, 404);
   let text: string;
   try {
-    text = renderBriefTemplate(body.template, values);
+    text = run ? renderWorkContext(body.template, run) : renderBriefTemplate(body.template, values);
   } catch (error) {
     const message = error instanceof Error ? error.message : "The brief template is invalid.";
     return json({ error: message }, 400);
@@ -133,7 +140,8 @@ async function previewBrief(request: Request, options: BriefSettingsOptions): Pr
     text,
     total: text.length,
     sections: briefSectionSizes(body.template, values),
-    samples: BRIEF_RUN_SAMPLES,
+    live: run !== null,
+    samples: run ? {} : BRIEF_RUN_SAMPLES,
   });
 }
 
