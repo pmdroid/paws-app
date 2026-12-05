@@ -9,6 +9,7 @@ import type {
   StepState,
 } from "../contract";
 import { clock24, esc, itemLabel, mergeQueueLine, safeHref, statePill } from "./format";
+import { ciWaitLine } from "./closeout-activity";
 import { detailGlyph, detailLine } from "./issue-detail";
 import { routeHref } from "./route";
 
@@ -111,7 +112,9 @@ const STEP_MARKS = {
 
 function mergeSteps(snapshot: IssueDetailResponse, item: StatusItem): string {
   const entry = snapshot.mergeQueue.find((candidate) => candidate.itemId === item.id);
-  if (!entry?.steps.length) return "";
+  if (!entry) return "";
+  const waiting = entry.waiting ? `<p class="issue-meta">${ciWaitLine(entry.waiting)}</p>` : "";
+  if (!entry.steps.length) return waiting;
   return `<div class="merge-steps" role="list" aria-label="Merge steps">${entry.steps
     .map((step) => {
       const [glyph, label] = STEP_MARKS[step.state];
@@ -120,7 +123,7 @@ function mergeSteps(snapshot: IssueDetailResponse, item: StatusItem): string {
         ' role="listitem"',
       );
     })
-    .join("")}</div>`;
+    .join("")}</div>${waiting}`;
 }
 
 function mergeQueueNotice(item: StatusItem): string {

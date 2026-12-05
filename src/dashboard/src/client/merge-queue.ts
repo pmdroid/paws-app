@@ -9,6 +9,7 @@ import type {
   StepState,
 } from "../contract";
 import { ago, esc, safeHref, statePill } from "./format";
+import { ciWaitLine } from "./closeout-activity";
 import { routeHref } from "./route";
 
 export type LaneFilter = "all" | "mine";
@@ -200,7 +201,7 @@ function headCard(queue: MergeQueueResponse, group: Group, entry: StatusMergeEnt
     ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${entry.steps.map(tile).join("")}</div>`
     : "";
   const sentence = detail(group, entry, item);
-  return `<section class="card merge-head" data-merge-head="${esc(entry.itemId)}" aria-label="${esc(`Head of the queue: ${entry.itemId}`)}"><div class="col"><div class="between"><span>${issueLink(item, entry.itemId)}</span><span class="row min-w-0">${pullLink(item)}${stepPill(group, entry)}</span></div><div class="font-mono text-base break-words">mergeable(${esc(entry.itemId)}) ${verdict}</div>${tiles}<div class="row">${settingsTags(entry.settings)}</div>${sentence ? `<p class="muted">${esc(sentence)}.</p>` : ""}</div></section>`;
+  return `<section class="card merge-head" data-merge-head="${esc(entry.itemId)}" aria-label="${esc(`Head of the queue: ${entry.itemId}`)}"><div class="col"><div class="between"><span>${issueLink(item, entry.itemId)}</span><span class="row min-w-0">${pullLink(item)}${stepPill(group, entry)}</span></div><div class="font-mono text-base break-words">mergeable(${esc(entry.itemId)}) ${verdict}</div>${tiles}<div class="row">${settingsTags(entry.settings)}</div>${entry.waiting ? `<p class="muted">${ciWaitLine(entry.waiting)}</p>` : sentence ? `<p class="muted">${esc(sentence)}.</p>` : ""}</div></section>`;
 }
 
 function tile(step: StatusMergeStep): string {
@@ -214,7 +215,7 @@ function row(queue: MergeQueueResponse, group: Group, entry: StatusMergeEntry): 
   const position = queued
     ? `<td class="run-cell">${entry.position === null ? `<span class="muted" aria-label="No place yet">–</span>` : String(entry.position)}</td>`
     : "";
-  return `<tr data-merge-item="${esc(entry.itemId)}">${position}<td class="run-cell">${issueLink(item, entry.itemId)}</td><td class="run-cell">${pullLink(item)}</td><td class="run-cell hide-phone"><span class="muted" title="Closeout accepted ${esc(entry.acceptedAt)}">${esc(waited(entry.acceptedAt, queue.generatedAt))}</span></td><td class="run-cell">${stepPill(group, entry)}</td><td class="run-cell hide-phone">${esc(detail(group, entry, item))}</td></tr>`;
+  return `<tr data-merge-item="${esc(entry.itemId)}">${position}<td class="run-cell">${issueLink(item, entry.itemId)}</td><td class="run-cell">${pullLink(item)}</td><td class="run-cell hide-phone"><span class="muted" title="Closeout accepted ${esc(entry.acceptedAt)}">${esc(waited(entry.acceptedAt, queue.generatedAt))}</span></td><td class="run-cell">${stepPill(group, entry)}${entry.waiting ? `<p class="muted">${ciWaitLine(entry.waiting)}</p>` : ""}</td><td class="run-cell hide-phone">${entry.waiting ? "" : esc(detail(group, entry, item))}</td></tr>`;
 }
 
 function isMerging(entry: StatusMergeEntry): boolean {

@@ -455,3 +455,17 @@ describe("merge queue page", () => {
     expect(empty).toContain("data-merge-search");
   });
 });
+
+test("PR CI waits show how long the queue has waited and link to the run", () => {
+  const snapshot = twoRepositories();
+  const runUrl = "https://github.com/acme/platform/actions/runs/47381783526";
+  snapshot.mergeQueue![0]!.waiting = {
+    kind: "pr_ci",
+    runUrl,
+    since: new Date(Date.now() - 8 * 60_000).toISOString(),
+  };
+  const html = page(snapshot);
+  expect(html).toContain("waiting for PR CI ·");
+  expect(html).toContain(`href="${runUrl}">run #47381783526</a>`);
+  expect(html).toContain(">8 min</span>");
+});

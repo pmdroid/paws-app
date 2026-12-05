@@ -8,6 +8,7 @@ import type {
 } from "../contract";
 import { parseEngineUrl } from "./format";
 import { detailGlyph } from "./issue-detail";
+import { liveCheckDetails } from "./closeout-activity";
 import { ansiToHtml } from "./ansi";
 import { durationLabel, esc } from "./format";
 
@@ -41,6 +42,7 @@ export type CheckLogView =
   | { status: "error"; checkState: string; error: string }
   | {
       status: "loaded";
+      error?: string;
       findings?: string;
       detail?: string;
       checkState: string;
@@ -98,7 +100,9 @@ function startsOpen(check: StatusCheck): boolean {
   if (check.approval?.state === "approved" || check.approval?.state === "bypassed") return false;
   return (
     checkFailed(check) ||
-    (check.kind === "rule" ? check.active === true : check.state === "pending")
+    (check.kind === "rule"
+      ? check.active === true
+      : check.state === "pending" && (!check.waiting || Boolean(check.detail)))
   );
 }
 
@@ -135,6 +139,8 @@ export function renderCloseoutChecks(
   verdict: StatusVerdict,
   view: CloseoutView,
   engineUrl: string | null,
+  snapshotTime = Date.now(),
+  now = Date.now(),
 ): string {
   const attempts = attemptsOf(verdict);
   const attempt = shownAttempt(verdict, view);
@@ -176,14 +182,19 @@ export function renderCloseoutChecks(
               : check.state === "skipped" || check.state === "stopped"
                 ? "stopped"
                 : "queued";
-      return `<button class="closeout-chip" id="${anchor}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" aria-expanded="${open}"${open ? ` aria-controls="${anchor}-out"` : ""}><span aria-hidden="true">${detailGlyph(glyph)}</span><span class="sr-only">${esc(state)}: </span>${esc(check.id)}</button>`;
+      const chip = `<button class="closeout-chip" id="${anchor}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" aria-expanded="${open}"${open ? ` aria-controls="${anchor}-out"` : ""}><span aria-hidden="true">${detailGlyph(glyph)}</span><span class="sr-only">${esc(state)}: </span>${esc(check.id)}</button>`;
+      if (check.state !== "running" && check.state !== "pending") return chip;
+      const activity = liveCheckDetails(check, snapshotTime, now);
+      return activity
+        ? `<div class="closeout-live-check">${chip}<span class="issue-meta">${activity}</span></div>`
+        : chip;
     })
     .join("");
   const panels = checks
     .filter((check) => isOpen(view, verdict.itemId, attempt.number, check))
     .map((check) => {
       const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
-      return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}"><div class="between"><strong class="mono">${esc(check.id)}</strong><span class="issue-meta">${checkMeta(check)}</span></div>${checkBody(verdict, attempt, check, view, engineUrl)}</section>`;
+      return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}"><div class="between"><strong class="mono">${esc(check.id)}</strong><span class="issue-meta">${checkMeta(check, check.state !== "running" && check.state !== "pending")}</span></div>${checkBody(verdict, attempt, check, view, engineUrl)}</section>`;
     })
     .join("");
   return `${timeline}<div class="closeout-chips" role="group" aria-label="Closeout checks">${chips}</div>${panels}`;
@@ -254,10 +265,10 @@ export function checkBody(
     log?.status === "loaded" && log.truncated && !log.full
       ? `<p class="muted" role="note">Showing the last 64 KB of each stream. <button class="btn sm ghost" type="button" data-action="check-log-full" ${data}>Load the full log</button></p>`
       : "";
-  const failed =
-    log?.status === "error"
-      ? `<p class="muted" role="alert">Could not load the log: ${esc(log.error)}</p>`
-      : "";
+  const error = log?.status === "loading" ? undefined : log?.error;
+  const failed = error
+    ? `<p class="muted" role="alert">Could not load the log: ${esc(error)}</p>`
+    : "";
   const findingText = log?.status === "loaded" ? (log.findings ?? check.findings) : check.findings;
   const findings = findingText
     ? `<div class="stream"><span>Findings</span><pre class="out ${wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"}" tabindex="0" data-log="${logKey(verdict.itemId, attempt.number, check.id, "findings")}">${esc(findingText)}</pre></div>`
@@ -279,7 +290,7 @@ export function checkBody(
   const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
   const detail = check.detail ? `<p class="closeout-check-reason">${esc(check.detail)}</p>` : "";
   const command = check.kind === "review" ? "closeout review --independent" : check.command;
-  return `${detail}${command ? `<p class="mono check-command">$ ${esc(command)}</p>` : ""}${testSelectionLine(check.testSelection)}${failedTestList(check)}<details class="closeout-log" id="${anchor}-log"><summary>Logs${empty ? ` · ${logStatus}` : ""}</summary><div class="check-terminal"><div class="between terminal-toolbar"><div class="row" role="group" aria-label="Output stream">${tabs}</div></div>${output(verdict.itemId, attempt.number, check, streams, wrap, selectedStream, logStatus)}${tailOnly}${truncated}</div>${tools}${findings}</details>${failed}`;
+  return `${detail}${command ? `<p class="mono check-command">$ ${esc(command)}</p>` : ""}${testSelectionLine(check.testSelection)}${failedTestList(check)}<details class="closeout-log" id="${anchor}-log"${finished ? "" : " data-live-log"}><summary>Logs${empty ? ` · ${logStatus}` : ""}</summary><div class="check-terminal"><div class="between terminal-toolbar"><div class="row" role="group" aria-label="Output stream">${tabs}</div></div>${output(verdict.itemId, attempt.number, check, streams, wrap, selectedStream, logStatus)}${tailOnly}${truncated}</div>${tools}${findings}</details>${failed}`;
 }
 
 const FAILED_TESTS_SHOWN = 20;
@@ -355,7 +366,7 @@ function output(
       const hidden = selected === stream ? "" : " hidden";
       const text = streams[stream];
       return text
-        ? `<pre class="out ${lines}" tabindex="0" aria-label="${stream}" data-log="${logKey(itemId, attempt, check.id, stream)}"${hidden}>${ansiToHtml(text)}</pre>`
+        ? `<pre class="out ${lines}" tabindex="0" aria-label="${stream}" data-log="${logKey(itemId, attempt, check.id, stream)}"${check.state === "running" ? " data-follow" : ""}${hidden}>${ansiToHtml(text)}</pre>`
         : `<p class="issue-meta"${hidden}>${emptyMessage}</p>`;
     })
     .join("");
@@ -387,9 +398,10 @@ function logKey(itemId: string, attempt: number, checkId: string, stream: string
   return `${encodeURIComponent(itemId)}:${attempt}:${encodeURIComponent(checkId)}:${stream}`;
 }
 
-function checkMeta(check: StatusCheck): string {
+function checkMeta(check: StatusCheck, showElapsed: boolean): string {
   const parts: string[] = [];
-  if (typeof check.elapsedMs === "number") parts.push(durationLabel(check.elapsedMs));
+  if (showElapsed && typeof check.elapsedMs === "number")
+    parts.push(durationLabel(check.elapsedMs));
   if (typeof check.tokens === "number") parts.push(tokenLabel(check.tokens));
 
   if (typeof check.exitCode === "number") parts.push(`exit ${check.exitCode}`);
