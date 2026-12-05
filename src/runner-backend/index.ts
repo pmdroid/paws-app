@@ -1227,7 +1227,8 @@ export function createRemoteAgentRunner(options: {
                   if (interruption.unidentified.length > 1) throw new Error(missed);
                   throw new RetryableRunnerError(selected.id, missed);
                 }
-                return { ...result, role: input.role, transcriptPath: transcript };
+                const { usage: _usage, ...run } = result;
+                return { ...run, role: input.role, transcriptPath: transcript };
               }
               await delay(interval, undefined, { signal });
             }
@@ -3141,7 +3142,8 @@ export function createRemoteAgentRunner(options: {
           await work.finish(assigned.runId, assigned.generation, ownedStore);
           command = undefined;
           await emit({ type: "prompt_complete", stopReason: complete.stopReason });
-          return { ...scrub(complete), transcriptPath: transcript };
+          const { usage: _usage, ...run } = scrub(complete);
+          return { ...run, transcriptPath: transcript };
         } catch (caught) {
           let error = questionError instanceof StaleQuestionOwner ? questionError : caught;
           if (question && questionSession !== null && !(error instanceof StaleQuestionOwner)) {

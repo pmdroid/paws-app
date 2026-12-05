@@ -64,6 +64,7 @@ export type FakeStep =
   | { type: "turn_error"; message: string; data: Record<string, unknown> }
   | {
       type: "end";
+      usage?: Record<string, unknown>;
       updatesAfterResponse?: Record<string, unknown>[];
       stopReason?: "end_turn" | "max_tokens" | "max_turn_requests" | "refusal" | "cancelled";
     };

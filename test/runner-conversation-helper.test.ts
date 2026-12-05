@@ -214,12 +214,26 @@ test(
           },
           chunk("The acme checkout page "),
           chunk("takes card payments."),
-          { type: "end" },
+          {
+            type: "update",
+            update: {
+              sessionUpdate: "usage_update",
+              used: 50,
+              size: 1000,
+              cost: { amount: 0.42, currency: "USD" },
+            },
+          },
+          { type: "end", usage: { inputTokens: 10, outputTokens: 7, totalTokens: 17 } },
         ],
       });
 
       expect(published.replies).toBeUndefined();
       expect(published.text).toBe("The acme checkout page takes card payments.");
+      expect(published.usage).toEqual({
+        tokens: { input: 10, output: 7, total: 17 },
+        cost: { amount: 0.42, currency: "USD" },
+        sessionId: "session-acme",
+      });
     }),
   15_000,
 );

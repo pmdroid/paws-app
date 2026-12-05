@@ -22,7 +22,11 @@ import {
   type RunnerSpool,
 } from "../../src/runner-execution";
 import { executeRunnerCommand } from "../../src/runner-worker";
-import { RunnerArtifactSchema, withoutJournalTime } from "../../src/runner-protocol";
+import {
+  RunnerArtifactSchema,
+  RunnerResultSchema,
+  withoutJournalTime,
+} from "../../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "../runner-account-home";
 
 export async function probeRunnerWorker(
@@ -145,6 +149,24 @@ export async function probeRunnerWorker(
     mkdirSync(path, { mode: 0o750 });
     return path;
   }
+  function usageUpdate(amount: number, currency: string) {
+    return {
+      type: "update",
+      update: { sessionUpdate: "usage_update", used: 80, size: 1000, cost: { amount, currency } },
+    };
+  }
+  function readTurnResult(directory: string) {
+    const { run, executionId, commandId, candidateSha, reviewText } = JSON.parse(
+      readFileSync(join(directory, "result.json"), "utf8"),
+    );
+    return RunnerResultSchema.strip().parse({
+      ...run,
+      executionId,
+      commandId,
+      candidateSha,
+      reviewText,
+    });
+  }
   const first = job(1);
   if (first.command.type === "run")
     first.command.checkpointBot = { appId: "99", login: "paws-test[bot]", id: 88 };
@@ -211,7 +233,20 @@ export async function probeRunnerWorker(
     { type: "post_update", text: "Tests pass." },
     { type: "reply", text: "Archived rows stay out unless you ask for them." },
     { type: "ask_team", question: "Include archived rows?", options: ["Yes", "No"] },
-    { type: "end" },
+    usageUpdate(0.1, "USD"),
+    usageUpdate(0.42, "USD"),
+    {
+      type: "end",
+      usage: {
+        inputTokens: 10,
+        outputTokens: 2,
+        totalTokens: 13,
+        thoughtTokens: 1,
+        cachedReadTokens: 3,
+        cachedWriteTokens: 0,
+        _meta: { private: "metadata" },
+      },
+    },
   ]);
   let answeredRequest = "";
   const snapshots: { id: string; path: string; attachToIssue: boolean }[] = [];
@@ -286,6 +321,12 @@ export async function probeRunnerWorker(
   })();
   assert.equal(JSON.parse(readFileSync(checkpointEnvironment, "utf8")).github, false);
   assert.equal(candidate.run.stopReason, "end_turn");
+  assert.deepEqual(readTurnResult(firstOutput).usage, {
+    tokens: { input: 10, output: 2, total: 13, thought: 1, cachedRead: 3, cachedWrite: 0 },
+    cost: { amount: 0.42, currency: "USD" },
+    sessionId: candidate.run.sessionId,
+  });
+  assert.equal(candidate.run.tokens, 80);
   assert(candidate.candidateSha && candidate.candidateSha !== baseSha);
   const acquired = join(root, "acquired");
   await invoke(["clone", repository, acquired]);
@@ -537,7 +578,19 @@ export async function probeRunnerWorker(
       type: "update",
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "[]" } },
     },
-    { type: "end" },
+    usageUpdate(0.42, "USD"),
+    usageUpdate(-1, "usd"),
+    {
+      type: "end",
+      usage: {
+        inputTokens: 4,
+        outputTokens: 2,
+        totalTokens: 6,
+        thoughtTokens: 0.5,
+        cachedReadTokens: -1,
+        cachedWriteTokens: Number.MAX_SAFE_INTEGER + 1,
+      },
+    },
   ]);
   const reviewed = await execute({
     job: review,
@@ -554,6 +607,10 @@ export async function probeRunnerWorker(
     },
   });
   assert.equal(reviewed.reviewText, "[]");
+  assert.deepEqual(readTurnResult(reviewOutput).usage, {
+    tokens: { input: 4, output: 2, total: 6 },
+    sessionId: reviewed.run.sessionId,
+  });
   assert.equal(JSON.parse(readFileSync(reviewAgent.result, "utf8")).artifact.ok, true);
   assert.equal(snapshots[1]?.path, "base.txt");
   assert.equal(snapshots[1]?.attachToIssue, false);
@@ -689,6 +746,7 @@ export async function probeRunnerWorker(
     launch: lateAgent.launch,
   });
   assert.equal(late.run.stopReason, "end_turn");
+  assert.equal(Object.hasOwn(readTurnResult(lateOutput), "usage"), false);
   assert.equal(
     readFileSync(join(lateOutput, "events.jsonl"), "utf8")
       .split("\n")
@@ -925,6 +983,7 @@ export async function probeRunnerWorker(
     launch: probeAgent.launch,
   });
   assert.equal(probed.run.stopReason, "end_turn");
+  assert.equal(Object.hasOwn(readTurnResult(join(root, "output-5")), "usage"), false);
   assert.equal(probed.run.identity?.model, "fixture-model");
   const probeCalls = JSON.parse(readFileSync(probeAgent.result, "utf8")).methods as string[];
   assert(probeCalls.includes("initialize") && probeCalls.includes("session/new"));

@@ -663,7 +663,11 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       return true;
     }
     if (step.type === "end") {
-      send({ jsonrpc: "2.0", id: prompt, result: { stopReason: step.stopReason ?? "end_turn" } });
+      send({
+        jsonrpc: "2.0",
+        id: prompt,
+        result: { stopReason: step.stopReason ?? "end_turn", usage: step.usage },
+      });
       for (const update of step.updatesAfterResponse ?? [])
         send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
       return true;

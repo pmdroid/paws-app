@@ -906,6 +906,15 @@ interface PromptState {
   kind: "timeout" | "cancel" | typeof FOLLOW_UP_INTERRUPTION | undefined;
 }
 
+const usageFields = [
+  "inputTokens",
+  "outputTokens",
+  "totalTokens",
+  "thoughtTokens",
+  "cachedReadTokens",
+  "cachedWriteTokens",
+] as const;
+
 async function runPrompt(options: {
   ctx: ClientContext;
   child: OwnedProcess;
@@ -944,6 +953,7 @@ async function runPrompt(options: {
   };
 
   let acpStopReason: StopReason | undefined;
+  const usage: NonNullable<RunAgentResult["usage"]> = {};
   let errorMessage: string | undefined;
   let authRequired = false;
   try {
@@ -952,6 +962,11 @@ async function runPrompt(options: {
       prompt: options.prompt,
     });
     acpStopReason = response.stopReason;
+    for (const field of usageFields) {
+      const count = response.usage?.[field];
+      if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0)
+        usage[field] = count;
+    }
   } catch (error) {
     journalCaught(error, "run.runPrompt.request", null);
     if (isAuthRequired(error)) {
@@ -984,6 +999,7 @@ async function runPrompt(options: {
   return {
     stopReason,
     ...(acpStopReason ? { acpStopReason } : {}),
+    ...(Object.keys(usage).length ? { usage } : {}),
     timedOut,
     cancelled,
     interrupted: state.kind === FOLLOW_UP_INTERRUPTION,

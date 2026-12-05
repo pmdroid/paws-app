@@ -236,6 +236,14 @@ export interface RunAgentResult {
   errorMessage?: string;
   closeoutReport?: string;
   tokens?: number;
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+    thoughtTokens?: number;
+    cachedReadTokens?: number;
+    cachedWriteTokens?: number;
+  };
   pid?: number;
   agentExited: boolean;
   exitCode?: number;
