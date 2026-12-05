@@ -36,7 +36,41 @@ test("Rulecheck mode resolves from the file, the dashboard, then the default", (
   });
 });
 
+test.each([
+  ["rulecheck: { mode: enforce }", "enforce"],
+  ["rulecheck: { mode: shadow }\nrules: { mode: enforce }", "shadow"],
+  ["rulecheck: {}\nrules: { mode: enforce }", "enforce"],
+] as const)("resolves Rulecheck mode for %s", (fields, mode) => {
+  const config = parseRepositoryConfig(`version: 1\n${fields}\n`);
+  expect(resolveRepositorySettings(config, { ruleMode: "shadow" }).ruleMode).toEqual({
+    value: mode,
+    source: "paws.yaml",
+  });
+});
+
 describe("parseRepositoryConfig", () => {
+  test("rejects an invalid rulecheck.mode", () => {
+    const config = parseRepositoryConfig("version: 1\nrulecheck: { mode: off }\n");
+    expect(config.error).toContain("/rulecheck/mode");
+  });
+
+  test("preserves probe fields and order at the array limit", () => {
+    const probes = Array.from({ length: 64 }, (_, index) => ({
+      futureField: { index, values: ["x", false, null] },
+    }));
+    const config = parseRepositoryConfig(`version: 1\nprobes: ${JSON.stringify(probes)}\n`);
+    expect(config.probes).toEqual(probes);
+  });
+
+  test.each([
+    ["{}", "/probes must be array"],
+    ["[[]]", "/probes/0 must be object"],
+    [`[${Array(65).fill("{}").join(", ")}]`, "/probes must NOT have more than 64 items"],
+  ])("rejects invalid probes %s", (probes, error) => {
+    const config = parseRepositoryConfig(`version: 1\nprobes: ${probes}\n`);
+    expect(config.error).toContain(`\`.agents/paws.yaml\` is invalid: ${error}`);
+  });
+
   test("reads retry and stop-hook limits and leaves omitted limits to their defaults", () => {
     const limits = {
       ci_fix_attempts: 1,

@@ -1,8 +1,8 @@
 import { profileSchema, type AgentProfile } from "../config";
-import type { RepositoryConfig, RepositoryRules, RepositoryVm } from "./parse";
+import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
 import type { RepositoryConfigReader } from "./read";
 
-type RuleMode = NonNullable<RepositoryRules["mode"]>;
+type RuleMode = NonNullable<RepositoryRulecheck["mode"]>;
 type SettingSource = "paws.yaml" | "dashboard" | "default";
 
 export function resolveRepositoryDescription(config?: RepositoryConfig) {
@@ -79,7 +79,11 @@ export function resolveRepositorySettings(
   const maxEffort = resolve(forEachAgent(agents?.max_effort), saved?.maxEffort, null);
   const reviewer = resolve(agents?.reviewer, saved?.reviewer, null);
   return {
-    ruleMode: resolve<RuleMode>(config?.rules?.mode, stored.ruleMode, "shadow"),
+    ruleMode: resolve<RuleMode>(
+      config?.rulecheck?.mode ?? config?.rules?.mode,
+      stored.ruleMode,
+      "shadow",
+    ),
     closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, undefined, "runner"),
     agents: {
       allowedAgents: allowedAgents.value,

@@ -8,6 +8,11 @@
   "$defs": {
     "cpus": { "type": "number", "exclusiveMinimum": 0, "maximum": 64 },
     "memoryGb": { "type": "number", "exclusiveMinimum": 0, "maximum": 256 },
+    "rulecheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "mode": { "enum": ["shadow", "enforce"] } }
+    },
     "vmSize": {
       "type": "object",
       "additionalProperties": false,
@@ -31,10 +36,12 @@
         "max_effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
       }
     },
-    "rules": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": { "mode": { "enum": ["shadow", "enforce"] } }
+    "rules": { "$ref": "#/$defs/rulecheck" },
+    "rulecheck": { "$ref": "#/$defs/rulecheck" },
+    "probes": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "type": "object" }
     },
     "closeout": {
       "type": "object",
