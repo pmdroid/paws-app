@@ -52,20 +52,24 @@ export default {
     workspaceId = workspace.id;
     await offerFixtureModels(proof.store, runnerId, "codex", [implementer.model!, "gpt-6.2-sol"]);
     const catalog = await proof.store.run((q) => latestModelCatalogSteps(q, runnerId, "codex"));
-    await saveAgentModelCatalog(proof.store, {
-      runnerId,
-      userId,
-      agent: "codex",
-      model: implementer.model!,
-      updatedAt: Date.now(),
-      resultJson: JSON.stringify({
-        ...JSON.parse(catalog!),
-        efforts: [
-          { id: "medium", name: "Medium" },
-          { id: "high", name: "High" },
-        ],
-      }),
+    const resultJson = JSON.stringify({
+      ...JSON.parse(catalog!),
+      identity: { session: "probe", model: "gpt-6.2-sol", provider: "openai" },
+      efforts: [
+        { id: "medium", name: "Medium" },
+        { id: "high", name: "High" },
+      ],
     });
+    for (const model of ["", implementer.model!]) {
+      await saveAgentModelCatalog(proof.store, {
+        runnerId,
+        userId,
+        agent: "codex",
+        model,
+        updatedAt: Date.now(),
+        resultJson,
+      });
+    }
     await writeAgentSettings(process.env.PAWS_HOME!, {
       defaults: { implementer: override, reviewer },
       presets: { preset: { implementer: presetImplementer, reviewer } },
@@ -76,7 +80,7 @@ agents:
   models: [gpt-6.1-sol]
   max_effort: medium
   implementer: { agent: codex, model: sol, effort: high }
-  reviewer: { agent: codex, model: gpt-6.2-sol }
+  reviewer: { agent: codex }
 `);
     await proof.delegate();
     const snapshot = async (issueId: string) => {
