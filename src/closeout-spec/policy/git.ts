@@ -7,6 +7,7 @@ export type GitBlob = {
   object: string;
   /** Repository-root-relative path. */
   path: string;
+  size?: number;
 };
 
 export type GitFailure = { ok: false; stderr: string };
@@ -96,7 +97,7 @@ export function createFakeGitReader(
       if (git.listError !== undefined) return { ok: false, stderr: git.listError };
       const blobs: GitBlob[] = [];
       for (const blob of stored.values()) {
-        if (blob.path === prefix || blob.path.startsWith(`${prefix}/`)) {
+        if (prefix === "" || blob.path === prefix || blob.path.startsWith(`${prefix}/`)) {
           blobs.push({ mode: blob.mode, object: blob.object, path: blob.path });
         }
       }
