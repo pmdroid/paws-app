@@ -14,8 +14,12 @@ import {
   PUBLIC_POLICY_PATH,
   type PolicyLoadOutcome,
 } from "./index";
+import { loadPolicyFiles } from "./load";
+import { decodePolicyFiles, encodePolicyFiles } from "./transfer";
 
 const PROBE = ".agents/probes/api-contract.ts";
+const PAWS = ".agents/paws.yaml";
+const BARE_POLICY = 'specVersion: "0.1"\n';
 const temps: string[] = [];
 
 afterEach(() => {
@@ -310,6 +314,120 @@ describe("get_closeout lists rules", () => {
     expect(report.pending).toEqual([]);
   });
 });
+
+describe("probes in repository config", () => {
+  test("the runner executes the probe from the confirmed main policy bundle", async () => {
+    const workspace = initRepo();
+    const git = createFakeGitReader({
+      [PUBLIC_POLICY_PATH]: BARE_POLICY,
+      [PAWS]: pawsProbes("failOn: P1"),
+      [PROBE]: "process.exit(0);\n",
+    });
+    writeFile(workspace, PAWS, "version: 1\nprobes: []\n");
+    writeFile(workspace, PROBE, "process.exit(42);\n");
+    const files = await loadPolicyFiles({ repo: workspace, git });
+    if (!files.ok || files.absent) throw new Error(JSON.stringify(files));
+    expect([...files.files.keys()]).toEqual([PUBLIC_POLICY_PATH, PAWS, PROBE]);
+    expect(git.calls.filter((call) => /^(fetch|ls-remote) /.test(call))).toEqual([
+      `fetch ${workspace}`,
+      `ls-remote ${workspace}`,
+    ]);
+    expect(git.calls.filter((call) => call.startsWith("ls-tree "))).toEqual(
+      [PUBLIC_POLICY_PATH, PAWS, PROBE].map((path) => `ls-tree ${workspace} ${git.commit} ${path}`),
+    );
+    const bundle = decodePolicyFiles(encodePolicyFiles(files));
+    const session = createCloseoutSession(workspace, { policy: async () => bundle });
+    const report = JSON.parse(await session.report({ probes: true }));
+    expect(report.rules).toEqual([
+      expect.objectContaining({
+        id: "api-contract",
+        result: expect.objectContaining({ exitCode: 0, probeSha256: sha256("process.exit(0);\n") }),
+      }),
+    ]);
+  });
+
+  test("an explicit probes array overrides legacy rules and returns a warning", async () => {
+    const legacy = policy(rule("legacy", ".agents/probes/legacy.ts", ["failOn: P4"]));
+    for (const [config, expected] of [
+      [pawsProbes("failOn: P1"), ["api-contract"]],
+      ["version: 1\nprobes: []\n", []],
+    ] as const) {
+      const result = await origin({
+        [PUBLIC_POLICY_PATH]: legacy,
+        [PAWS]: config,
+        [PROBE]: "process.exit(0);\n",
+      });
+      expect(present(result).rules?.map(({ id }) => id)).toEqual([...expected]);
+      if (result.ok)
+        expect(result.warnings.map(({ code }) => code)).toEqual(["closeout-rules-overridden"]);
+    }
+  });
+
+  test("repository config without probes preserves legacy rules and their digest", async () => {
+    const git = createFakeGitReader({
+      [PUBLIC_POLICY_PATH]: policy(rule("legacy", PROBE, ["failOn: P1"])),
+      [PROBE]: "process.exit(0);\n",
+    });
+    const input = { repo: tempDir(), git };
+    const legacy = await loadPolicy(input);
+    git.put(PAWS, "version: 1\nvm:\n  packages: [bun]\n");
+    expect(await loadPolicy(input)).toEqual(legacy);
+    git.put(PAWS, "version: 1\ncloseout: { test: local }\n");
+    expect(await loadPolicy(input)).toEqual(legacy);
+  });
+
+  test("the digest tracks probe definitions and scripts across both policy sources", async () => {
+    const git = createFakeGitReader({ [PUBLIC_POLICY_PATH]: BARE_POLICY });
+    const repo = tempDir();
+    const root = tempDir();
+    writeFile(root, PUBLIC_POLICY_PATH, BARE_POLICY);
+    const load = async (config: string, script: string) => {
+      git.put(PAWS, config);
+      git.put(PROBE, script);
+      writeFile(root, PAWS, config);
+      writeFile(root, PROBE, script);
+      const trusted = present(await loadPolicy({ repo, git }));
+      expect(trusted.files.map(({ path }) => path)).toContain(PAWS);
+      expect(workspacePolicyFiles(root)).toMatchObject({ ok: true, digest: trusted.digest });
+      return trusted.digest;
+    };
+    const script = "process.exit(0);\n";
+    const original = await load(pawsProbes("failOn: P1"), script);
+    expect(await load(`${pawsProbes("failOn: P1")}vm:\n  packages: [bun]\n`, script)).toBe(
+      original,
+    );
+    expect(await load(`${pawsProbes("failOn: P1")}closeout: { test: local }\n`, script)).toBe(
+      original,
+    );
+    expect(await load(pawsProbes("failOn: P2"), script)).not.toBe(original);
+    expect(await load(pawsProbes("failOn: P1"), "process.exit(1);\n")).not.toBe(original);
+  });
+
+  test("invalid definitions and scripts missing on main are policy errors", async () => {
+    expectBlocked(
+      await origin({
+        [PUBLIC_POLICY_PATH]: BARE_POLICY,
+        [PAWS]: "version: 1\ncloseout: { test: local }\nprobes: false\n",
+      }),
+      "`.agents/paws.yaml` is invalid: /probes must be array",
+    );
+    expectBlocked(
+      await origin({ [PUBLIC_POLICY_PATH]: BARE_POLICY, [PAWS]: pawsProbes("failOn: P4") }),
+      `${PAWS}: /probes/0/failOn must be equal to one of the allowed values`,
+    );
+    const repo = tempDir();
+    writeFile(repo, PROBE, "process.exit(0);\n");
+    const git = createFakeGitReader({
+      [PUBLIC_POLICY_PATH]: BARE_POLICY,
+      [PAWS]: pawsProbes("failOn: P1"),
+    });
+    expectBlocked(await loadPolicy({ repo, git }), `probe is missing: ${PROBE}`);
+  });
+});
+
+function pawsProbes(...fields: string[]): string {
+  return `version: 1\nprobes:\n${rule("api-contract", PROBE, fields)}\n`;
+}
 
 function policy(...rules: string[]): string {
   return `specVersion: "0.1"\nrules:\n${rules.join("\n")}\n`;

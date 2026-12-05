@@ -67,12 +67,20 @@ const agentsSchema = z.object({
 
 const validate = new Ajv2020({ allErrors: true, strict: true }).compile<ConfigDocument>(schema);
 
-export function parseRepositoryConfig(text: string): RepositoryConfig {
+export function parseRepositoryConfig(
+  text: string,
+  scope: "all" | "probes" = "all",
+): RepositoryConfig {
   let value: unknown;
   try {
     value = parse(text, { uniqueKeys: true, version: "1.2" });
   } catch (error) {
     return invalidRepositoryConfig(`invalid YAML: ${firstLine(error)}`);
+  }
+  if (scope === "probes") {
+    if (!value || typeof value !== "object" || !("probes" in value))
+      return { vm: { packages: [] } };
+    value = { version: "version" in value ? value.version : undefined, probes: value.probes };
   }
   if (
     value &&

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
+import { REPOSITORY_CONFIG_PATH } from "../../repository-config";
 import type {
   DecisionWarning,
   PolicyLoadResult,
@@ -15,6 +16,7 @@ import {
   loadHomePolicy,
   loadMemoryPolicy,
   PUBLIC_POLICY_PATH,
+  readRepositoryProbes,
   type TreePolicy,
   unknownKeysWarning,
 } from "./resolve";
@@ -49,14 +51,22 @@ export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutc
   if (!loaded.ok)
     return { ok: false, source: "repo", message: loaded.message, main: confirmed.commit };
   if (loaded.absent) return { ok: true, policy: ABSENT_POLICY, warnings: [] };
-  return { ok: true, policy: present("repo", loaded.policy), warnings: keyWarnings(loaded.policy) };
+  return {
+    ok: true,
+    policy: present("repo", loaded.policy),
+    warnings: policyWarnings(loaded.policy),
+  };
 }
 
 export function loadTreePolicy(root: string): PolicyLoadOutcome {
   const loaded = loadHomePolicy(root);
   if (!loaded.ok) return blocked("repo", loaded.message);
   if (loaded.absent) return { ok: true, policy: ABSENT_POLICY, warnings: [] };
-  return { ok: true, policy: present("repo", loaded.policy), warnings: keyWarnings(loaded.policy) };
+  return {
+    ok: true,
+    policy: present("repo", loaded.policy),
+    warnings: policyWarnings(loaded.policy),
+  };
 }
 
 /** `published` is the task's videos and screenshots, which Paws adds for the agent session. */
@@ -238,9 +248,9 @@ function present(source: "repo", policy: TreePolicy): ResolvedPolicyPresent {
   return resolved;
 }
 
-function keyWarnings(policy: TreePolicy): DecisionWarning[] {
+function policyWarnings(policy: TreePolicy): DecisionWarning[] {
   const warning = unknownKeysWarning(policy);
-  return warning === undefined ? [] : [warning];
+  return warning === undefined ? policy.warnings : [...policy.warnings, warning];
 }
 
 function unavailable(stderr: string): string {
@@ -307,10 +317,19 @@ async function materialize(
       const copied = await copyTree(git, repo, commit, files, relative.slice(0, slash));
       if (!copied.ok) return copied;
     } else if (!probes.has(relative)) {
+      const config =
+        relative === PUBLIC_POLICY_PATH
+          ? await loadFileAt({ repo, git }, commit, REPOSITORY_CONFIG_PATH)
+          : { ok: true as const, bytes: null };
+      if (!config.ok) return config;
+      const repository = readRepositoryProbes(config.bytes);
+      if (!repository.ok) return repository;
+      if (config.bytes !== null && repository.probes !== undefined)
+        files.set(REPOSITORY_CONFIG_PATH, config.bytes);
       const text = decodeUtf8(read.bytes);
       if (text !== undefined) {
         const parsed = tryParseYamlValue(text);
-        if (parsed !== undefined) enqueuePolicyPaths(parsed, pending, probes);
+        if (parsed !== undefined) enqueuePolicyPaths(parsed, pending, probes, repository.probes);
       }
     }
   }
