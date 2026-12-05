@@ -44,7 +44,34 @@ function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
           href: routeHref({ view: "questions", id: question.id }),
         },
       ];
-    if (DONE_STATES.includes(item.state) && run?.state !== "paused") return [];
+    const href = routeHref({ view: "issues", id: item.id });
+    if (item.workState === "paused")
+      return [
+        {
+          itemId: item.id,
+          title: item.title,
+          reason: "Paused",
+          action: "Resume",
+          href: `${href}#execution-controls`,
+        },
+      ];
+    if (item.workState === "failed") {
+      const error = item.timeline
+        ?.findLast((event) => event.to === "failed" && event.from !== "failed")
+        ?.reason?.trim()
+        .split(/[\r\n]/, 1)[0]
+        ?.trim();
+      return [
+        {
+          itemId: item.id,
+          title: item.title,
+          reason: error ? `Failed: ${error}` : "Failed",
+          action: "Retry",
+          href,
+        },
+      ];
+    }
+    if (DONE_STATES.includes(item.state)) return [];
     const stopped = item.state === "awaiting_input" || item.state === "needs_human";
     const verdict = stopped ? item.verdict : null;
     const blocker =
@@ -70,7 +97,7 @@ function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
             title: item.title,
             reason,
             action: "Review issue",
-            href: routeHref({ view: "issues", id: item.id }),
+            href,
           },
         ]
       : [];
@@ -213,6 +240,11 @@ function overviewRow(
     : "";
   const ageDetail = item ? itemAgeLine(item) : null;
   const answer = need?.action === "Answer question";
+  const action = answer
+    ? "Answer"
+    : need?.action === "Resume" || need?.action === "Retry"
+      ? need.action
+      : "Review";
   return (
     <GridRow key={id} selected={selected} className="overview-grid">
       <StatusGlyph state={item?.state ?? "awaiting_input"} glyphOnly />
@@ -233,7 +265,7 @@ function overviewRow(
             aria-label={`${need.action}: ${id}`}
             data-overview-answer={answer ? "" : undefined}
           >
-            {answer ? "Answer" : "Review"}
+            {action}
           </a>
         )}
       </span>
