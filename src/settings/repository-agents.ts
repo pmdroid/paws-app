@@ -1,7 +1,14 @@
 import { z } from "zod";
-import { profileSchema } from "../config";
+import {
+  loadSettings,
+  profileSchema,
+  readAgentSettings,
+  type AgentProfile,
+  type AgentProfiles,
+} from "../config";
 import {
   listWorkspaceRepositoryNamesSteps,
+  listWorkspaceRepositoriesSteps,
   repositoryAgentSettingsSteps,
   saveRepositoryAgentSettingsSteps,
   type Db,
@@ -9,6 +16,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { resolveRepositorySettings, type RepositoryConfigReader } from "../repository-config";
+import { repositoryProfilePreviewSteps } from "../runner-models";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
@@ -25,6 +33,54 @@ const settingsSchema = z.strictObject({
   reviewer: profileSchema.nullable().default(null),
 });
 
+async function effectiveProfiles(
+  store: Db,
+  workspaceId: string,
+  defaults: AgentProfiles,
+  requested: Record<"implementer" | "reviewer", AgentProfile | null>,
+  limits: RepositoryAgentSettings,
+  override: AgentProfile | null,
+) {
+  const [implementer, reviewer] = await store.run(function* (q) {
+    return [
+      requested.implementer &&
+        (yield* repositoryProfilePreviewSteps(q, workspaceId, requested.implementer, limits)),
+      override || !requested.reviewer
+        ? null
+        : yield* repositoryProfilePreviewSteps(q, workspaceId, requested.reviewer, limits),
+    ] as const;
+  });
+  const result = (role: keyof typeof requested, chosen: AgentProfile | string | null) =>
+    typeof chosen === "string" || chosen === null
+      ? { profile: defaults[role], reason: chosen ?? "Workspace default" }
+      : {
+          profile: chosen,
+          reason:
+            chosen.effort && chosen.effort !== requested[role]?.effort
+              ? `Clamped to ${chosen.effort}`
+              : "Allowed",
+        };
+  const same = (a: AgentProfile, b: AgentProfile) => a.agent === b.agent && a.model === b.model;
+  const first = result("implementer", implementer);
+  const second = override
+    ? { profile: override, reason: "Set by an admin" }
+    : result("reviewer", reviewer);
+  const conflict = "Implementer and reviewer must use different agents or models";
+  if (same(first.profile, second.profile)) {
+    if (reviewer && typeof reviewer !== "string" && !same(first.profile, defaults.reviewer))
+      return { implementer: first, reviewer: result("reviewer", conflict) };
+    return {
+      implementer:
+        typeof implementer === "object" && implementer ? result("implementer", conflict) : first,
+      reviewer:
+        reviewer && typeof reviewer !== "string" && same(defaults.implementer, reviewer)
+          ? result("reviewer", conflict)
+          : second,
+    };
+  }
+  return { implementer: first, reviewer: second };
+}
+
 export async function handleRepositoryAgentSettingsRequest(
   request: Request,
   options: {
@@ -33,18 +89,15 @@ export async function handleRepositoryAgentSettingsRequest(
     csrfToken: string;
     trustedOrigin?: string;
     role?: string;
+    teamIds?: readonly string[];
+    home: string;
     readConfig: RepositoryConfigReader;
     audit: (action: string, subject: string) => Promise<void>;
   },
 ): Promise<Response> {
-  if (
-    !localRequest(request, options.trustedOrigin) ||
-    (options.role !== undefined && !isWorkspaceAdmin(options.role))
-  )
-    return json(
-      { error: "Only workspace admins can read or change repository agent settings." },
-      403,
-    );
+  const admin = options.role === undefined || isWorkspaceAdmin(options.role);
+  if (!localRequest(request, options.trustedOrigin) || (!admin && request.method !== "GET"))
+    return json({ error: "Repository agent settings access denied." }, 403);
   if (request.method !== "GET" && request.method !== "PUT")
     return json({ error: "Method not allowed" }, 405);
   if (request.method === "PUT" && !sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
@@ -54,7 +107,12 @@ export async function handleRepositoryAgentSettingsRequest(
     return json({ error: "Send the repository as owner/repo." }, 400);
   const { store, workspaceId } = options;
   try {
-    const names = await store.run((q) => listWorkspaceRepositoryNamesSteps(q, workspaceId));
+    const names = await store.run(function* (q) {
+      if (admin) return yield* listWorkspaceRepositoryNamesSteps(q, workspaceId);
+      return (yield* listWorkspaceRepositoriesSteps(q, workspaceId))
+        .filter(({ teamId }) => options.teamIds?.includes(teamId))
+        .map(({ repository }) => repository);
+    });
     const repository = names.find((candidate) => candidate.toLowerCase() === name.toLowerCase());
     if (!repository) return json({ error: "Repository is not in this workspace." }, 404);
     const [saved, file] = await Promise.all([
@@ -63,16 +121,26 @@ export async function handleRepositoryAgentSettingsRequest(
     ]);
     const { agents, agentSources: source } = resolveRepositorySettings(file, { agents: saved });
     if (request.method === "GET") {
+      const requested = {
+        implementer: file.agents?.implementer ?? null,
+        reviewer: file.agents?.reviewer ?? null,
+      };
       return json({
         repository,
-        ...agents,
-        source,
-        requested: {
-          implementer: file.agents?.implementer ?? null,
-          reviewer: file.agents?.reviewer ?? null,
-        },
+        ...(admin ? { ...agents, source } : {}),
+        requested,
+        effective: await effectiveProfiles(
+          store,
+          workspaceId,
+          readAgentSettings(loadSettings(options.home)).defaults,
+          requested,
+          agents,
+          source.reviewer === "dashboard" ? agents.reviewer : null,
+        ),
         mainCommit: file.mainCommit ?? null,
-        ...(file.error === undefined ? {} : { error: file.error }),
+        ...(file.error === undefined
+          ? {}
+          : { error: admin ? file.error : "Could not read .agents/paws.yaml on main." }),
       });
     }
     let body: unknown;

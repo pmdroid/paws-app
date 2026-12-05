@@ -47,6 +47,16 @@ beforeEach(() => {
       body,
       csrf: (init.headers as Record<string, string>)["x-paws-csrf"],
     });
+    if (path.endsWith("repository-agents")) {
+      const profile = { agent: "codex", model: null };
+      const entry = { profile, reason: "Workspace default" };
+      return Response.json({
+        requested: { implementer: null, reviewer: null },
+        effective: { implementer: entry, reviewer: entry },
+        mainCommit: null,
+      });
+    }
+    if (path.endsWith("/runners/models")) return Response.json({ catalogs: [] });
     if (path.endsWith("repository-vm"))
       return Response.json({
         repositories: [
@@ -186,7 +196,7 @@ test("an empty repository is one row with one Add description action", async () 
     "Rules",
   ]);
   expect(row.querySelectorAll("input")).toHaveLength(0);
-  expect(row.textContent).toBe("owner/emptyAdd descriptionRules");
+  expect(row.textContent).toContain("Not set; uses the workspace default");
   edit(2);
   expect(window.document.querySelector<HTMLInputElement>("#description-2")!.value).toBe("");
   window.document.querySelector<HTMLButtonElement>('[data-description-cancel="2"]')!.click();
@@ -259,6 +269,7 @@ test("members see VM values without requesting admin settings or rendering edit 
   await mount("repositories", false);
   expect(calls).toEqual([
     expect.objectContaining({ path: "/api/settings/repository-vm", method: "GET" }),
+    expect.objectContaining({ path: "/api/settings/repository-agents", method: "GET" }),
   ]);
   const text = window.document.body.textContent;
   expect(text).toContain("Requested 8 vCPU / 16 GB");
@@ -283,6 +294,7 @@ test("the mounted page reloads both modes when the role changes", async () => {
   expect(root.textContent).not.toContain("Billing service");
   expect(calls.map(({ method, path }) => [method, path])).toEqual([
     ["GET", "/api/settings/repository-vm"],
+    ["GET", "/api/settings/repository-agents"],
   ]);
 
   setSettingsAdmin(true);

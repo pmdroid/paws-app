@@ -1,3 +1,4 @@
+import { repositoryAgents } from "./repository-agent-settings";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
 import { renderMarkup } from "./theme";
@@ -96,6 +97,7 @@ export function mountRepositorySettings(engine: string | null): void {
     if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
     return data;
   };
+  const agents = repositoryAgents(request, () => paint());
   const rulesMarkup = (repository: string, index: number) => {
     if (!settingsAreEditable()) return "";
     const open = openRules === repository;
@@ -149,15 +151,16 @@ export function mountRepositorySettings(engine: string | null): void {
             savingVm.has(entry.repository),
             vmFeedback.get(entry.repository),
           );
+    const agentSettings = agents.markup(entry.repository, i, editable);
     const rules = rulesMarkup(entry.repository, i);
     const disabled = describing ? "disabled" : "";
     if (!editable || !descriptions || entry.source === "paws.yaml")
-      return `<li class="repository-description">${name}${current}${label}${vm}${rules}</li>`;
+      return `<li class="repository-description">${name}${current}${label}${vm}${agentSettings}${rules}</li>`;
     if (!editing.has(entry.repository))
-      return `<li class="repository-description">${name}<button class="btn" type="button" data-description-edit="${i}" ${disabled}>${entry.text ? "Edit" : "Add description"}</button>${current}${label}${vm}${rules}</li>`;
+      return `<li class="repository-description">${name}<button class="btn" type="button" data-description-edit="${i}" ${disabled}>${entry.text ? "Edit" : "Add description"}</button>${current}${label}${vm}${agentSettings}${rules}</li>`;
     const text = drafts.get(entry.repository) ?? entry.text ?? "";
     const failure = rowErrors.get(entry.repository);
-    return `<li class="repository-description">${name}<form class="settings-project" data-description="${i}">${label}<div class="settings-field"><label for="description-${i}">Description</label><input id="description-${i}" name="description" data-description-input="${i}" value="${esc(text)}" maxlength="300" ${failure ? `aria-invalid="true" aria-describedby="description-${i}-error"` : ""} ${disabled}><small class="sub" data-description-counter="${i}">${counter(text)}</small>${failure ? `<p class="err" role="alert" id="description-${i}-error">${esc(failure)}</p>` : ""}</div><div class="row"><button class="btn primary" type="submit" ${disabled}>Save description</button><button class="btn" type="button" data-description-cancel="${i}" ${disabled}>Cancel</button>${entry.source && entry.source !== "paws" ? `<button class="btn" type="button" data-description-clear="${i}" ${disabled}>Let Paws write it</button>` : ""}</div></form>${vm}${rules}</li>`;
+    return `<li class="repository-description">${name}<form class="settings-project" data-description="${i}">${label}<div class="settings-field"><label for="description-${i}">Description</label><input id="description-${i}" name="description" data-description-input="${i}" value="${esc(text)}" maxlength="300" ${failure ? `aria-invalid="true" aria-describedby="description-${i}-error"` : ""} ${disabled}><small class="sub" data-description-counter="${i}">${counter(text)}</small>${failure ? `<p class="err" role="alert" id="description-${i}-error">${esc(failure)}</p>` : ""}</div><div class="row"><button class="btn primary" type="submit" ${disabled}>Save description</button><button class="btn" type="button" data-description-cancel="${i}" ${disabled}>Cancel</button>${entry.source && entry.source !== "paws" ? `<button class="btn" type="button" data-description-clear="${i}" ${disabled}>Let Paws write it</button>` : ""}</div></form>${vm}${agentSettings}${rules}</li>`;
   };
   const paint = () => {
     const editable = settingsAreEditable();
@@ -259,6 +262,10 @@ export function mountRepositorySettings(engine: string | null): void {
   listen("change", (event) => {
     const form = (event.target as HTMLInputElement).form;
     if (!form) return;
+    if (form.dataset.repositoryAgents !== undefined) {
+      agents.change(form, event.target as HTMLInputElement);
+      return;
+    }
     if (form.dataset.repositoryRules !== undefined) {
       const repository = repositoryAt(Number(form.dataset.repositoryRules));
       const mode = (event.target as HTMLInputElement).value;
@@ -374,6 +381,13 @@ export function mountRepositorySettings(engine: string | null): void {
   listen("submit", (event) => {
     event.preventDefault();
     if (!settingsAreEditable()) return;
+    const agentForm = (event.target as Element).closest<HTMLFormElement>(
+      "[data-repository-agents]",
+    );
+    if (agentForm) {
+      void agents.save(agentForm);
+      return;
+    }
     const rules = (event.target as Element).closest<HTMLFormElement>("[data-repository-rules]");
     if (rules) {
       void saveRules(rules);
@@ -431,6 +445,7 @@ export function mountRepositorySettings(engine: string | null): void {
   void run(async () => {
     if (!settingsAreEditable()) {
       await loadVm();
+      await agents.load(vmSettings?.repositories.map(({ repository }) => repository) ?? [], false);
       return;
     }
     const [githubAccess] = await Promise.allSettled([
@@ -438,8 +453,14 @@ export function mountRepositorySettings(engine: string | null): void {
       loadDescriptions(),
       loadVm(),
     ]);
+    if (githubAccess.status === "fulfilled") {
+      access = githubAccess.value;
+      loaded = true;
+    }
+    await agents.load(
+      (descriptions ?? vmSettings?.repositories ?? []).map(({ repository }) => repository),
+      true,
+    );
     if (githubAccess.status === "rejected") throw githubAccess.reason;
-    access = githubAccess.value;
-    loaded = true;
   });
 }

@@ -671,6 +671,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             (path === ISSUE_VM_MEMBERS_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
               path === REPOSITORY_VM_SETTINGS_PATH ||
+              path === REPOSITORY_AGENT_SETTINGS_PATH ||
               path === "/api/settings/agents" ||
               path === SPLIT_SETTINGS_PATH) &&
             request.method === "GET"
@@ -1189,7 +1190,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       workspaceId,
       readConfig: secrets.agentSettings.readRepositoryAgentConfig,
-      ...(principal === undefined ? {} : { role: principal.role }),
+      home: secrets.agentSettings.home,
+      ...(principal === undefined ? {} : { role: principal.role, teamIds: principal.teamIds }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {

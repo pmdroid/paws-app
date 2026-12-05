@@ -14,6 +14,8 @@ import {
   runnerOccupancySteps,
   runnerStandingSteps,
   saveAgentModelCatalogSteps,
+  syncSteps,
+  workspaceAgentRunnersSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   type AgentModelSource,
@@ -106,6 +108,31 @@ export function* repositoryProfileSteps(
   repository?: { owner: string; repo: string },
   limits?: RepositoryAgentSettings,
 ): Steps<AgentProfile | string> {
+  const preview = placement.previewSteps;
+  const request = { itemId, role, repository, purpose: "work" as const };
+  return yield* selectRepositoryProfileSteps(q, profile, limits, (candidate) =>
+    preview ? preview(q, { ...request, profile: candidate }) : syncSteps(() => []),
+  );
+}
+
+export function* repositoryProfilePreviewSteps(
+  q: Q,
+  workspaceId: string,
+  profile: AgentProfile,
+  limits: RepositoryAgentSettings,
+): Steps<AgentProfile | string> {
+  const runners = (yield* workspaceAgentRunnersSteps(q, workspaceId))
+    .filter((runner) => runner.agent === profile.agent)
+    .map(({ runnerId }) => ({ id: runnerId }));
+  return yield* selectRepositoryProfileSteps(q, profile, limits, () => syncSteps(() => runners));
+}
+
+function* selectRepositoryProfileSteps(
+  q: Q,
+  profile: AgentProfile,
+  limits: RepositoryAgentSettings | undefined,
+  preview: (profile: AgentProfile) => Steps<readonly { id: string }[]>,
+): Steps<AgentProfile | string> {
   const { agent, model, effort } = profile;
   const allowedModels = limits?.allowedModels?.[agent];
   const modelAllowed = (id: string) =>
@@ -113,11 +140,8 @@ export function* repositoryProfileSteps(
   const maxEffort = limits?.maxEffort?.[agent];
   if (limits?.allowedAgents && !limits.allowedAgents.includes(agent))
     return "not allowed for this repository";
-  const preview = placement.previewSteps;
-  if (!preview) return "no usable agent account";
-  const request = { itemId, role, repository, purpose: "work" as const };
   try {
-    const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
+    const candidates = yield* preview({ agent, model: null });
     if (!candidates.length) return "no usable agent account";
     if (model === null && effort === undefined && !allowedModels && maxEffort === undefined)
       return profile;
@@ -128,7 +152,7 @@ export function* repositoryProfileSteps(
       maxEffort === undefined
     ) {
       if (!modelAllowed(model)) return "not allowed for this repository";
-      return (yield* preview(q, { ...request, profile: { agent, model } })).length
+      return (yield* preview({ agent, model })).length
         ? profile
         : "no usable agent account for the model";
     }
@@ -182,7 +206,7 @@ export function* repositoryProfileSteps(
         : listed.has(concreteModel ?? model)
           ? "the model has no matching probed effort"
           : "the model is missing from eligible runners' probed catalogs";
-    const matching = yield* preview(q, { ...request, profile: { agent, model: concreteModel } });
+    const matching = yield* preview({ agent, model: concreteModel });
     const runner = matching.find(({ id }) => runners.has(id));
     if (!runner) return "no usable agent account for the model";
     const chosenEffort = runners.get(runner.id);

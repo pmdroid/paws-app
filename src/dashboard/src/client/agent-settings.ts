@@ -26,7 +26,7 @@ const OPTIONAL_DEFAULTS = {
 };
 type OptionalDefault = keyof typeof OPTIONAL_DEFAULTS;
 const OPTIONAL_ROLES = Object.keys(OPTIONAL_DEFAULTS) as OptionalDefault[];
-const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
+export const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
 const FAILOVER_CONTEXT_OPTIONS = [
   [
     "note",
@@ -208,7 +208,7 @@ function optionalDefaultRow(view: SettingsView, role: OptionalDefault): string {
   return `<div class="row"><h3>${label}</h3><p class="sub">${esc(profile ? profileSummary(profile, view.catalogs) : empty)}</p><p class="sub">${help}</p><details id="${key}-editor" ${error ? "open" : ""}><summary>Edit ${label.toLowerCase()}</summary>${profileFields(key, profile, view.catalogs, { empty, error })}</details></div>`;
 }
 
-function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = []): string {
+export function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = []): string {
   const catalog = catalogs.find((value) => value.agent === profile.agent);
   const selected = catalog?.models.find((model) => model.id === profile.model);
   const efforts = (profile.model === null ? catalog?.efforts : selected?.efforts) ?? [];
@@ -221,7 +221,27 @@ function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = [
   ].join(" · ");
 }
 
-function profileFields(
+export function effortChoices(options: AgentModelCatalog["efforts"] | null | undefined) {
+  return options?.filter(({ id }) => !["default", "auto"].includes(id)) ?? options;
+}
+
+export function profileSelect(
+  id: string,
+  value: string | string[] | null | undefined,
+  options: { id: string; name: string }[] | null | undefined,
+  empty?: string,
+  hint?: string,
+) {
+  const multiple = Array.isArray(value);
+  const selected = multiple ? value : value ? [value] : [];
+  const available = [...(options ?? [])];
+  for (const choice of selected)
+    if (!available.some((option) => option.id === choice))
+      available.unshift({ id: choice, name: choice });
+  return `<select id="${id}" name="${id}"${hint ? ` aria-describedby="${hint}"` : ""}${multiple ? " multiple" : ""}${options == null && !multiple ? " disabled" : ""}>${empty ? `<option value="" ${selected.length ? "" : "selected"}>${empty}</option>` : ""}${available.map((option) => `<option value="${esc(option.id)}" ${selected.includes(option.id) ? "selected" : ""}>${esc(option.name)}</option>`).join("")}</select>`;
+}
+
+export function profileFields(
   key: string,
   profile: AgentProfile | undefined,
   catalogs: AgentModelCatalog[] = [],
@@ -234,19 +254,6 @@ function profileFields(
     profile.model !== null &&
     (selected?.longContext ?? /\[1m\]$/i.test(profile.model));
   const efforts = profile?.model === null ? catalog?.efforts : selected?.efforts;
-  const choices = (
-    field: "model" | "effort",
-    value: string | null | undefined,
-    options: { id: string; name: string }[] | null | undefined,
-  ) => {
-    const available = (options ?? []).filter(
-      (option) => field !== "effort" || !["default", "auto"].includes(option.id),
-    );
-    if (value && !available.some((option) => option.id === value))
-      available.unshift({ id: value, name: value });
-    const hint = field === "model" && longContext ? ` aria-describedby="${key}-model-hint"` : "";
-    return `<select id="${key}-${field}" name="${key}-${field}"${hint} ${options == null ? "disabled" : ""}><option value="" ${value ? "" : "selected"}>Agent default</option>${available.map((option) => `<option value="${esc(option.id)}" ${option.id === value ? "selected" : ""}>${esc(option.name)}</option>`).join("")}</select>`;
-  };
   const error = optional?.error;
   return `<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent"${error ? ` aria-invalid="true" aria-describedby="${key}-error"` : ""}>${optional ? `<option value="" ${profile ? "" : "selected"}>${optional.empty}</option>` : ""}${Object.entries(
     AGENTS,
@@ -260,8 +267,8 @@ function profileFields(
     )}</select>${error ? `<p id="${key}-error" class="settings-message err" role="alert">${esc(error)}</p>` : ""}</div>${
     profile
       ? `
-    <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}${catalog ? "" : '<small class="sub">Sign in on a runner to load model choices.</small>'}</div>
-    <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div>${selected?.fast ? `<div class="settings-field"><label class="settings-inherit"><input type="checkbox" id="${key}-fast" name="${key}-fast" aria-describedby="${key}-fast-hint" ${profile.fast ? "checked" : ""}>Fast mode</label><small class="sub" id="${key}-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it.</small></div>` : profile.fast ? `<small class="sub">Fast mode isn't available for this model</small>` : ""}`
+    <div class="settings-field"><label for="${key}-model">Model</label>${profileSelect(`${key}-model`, profile.model, catalog?.models, "Agent default", longContext ? `${key}-model-hint` : undefined)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}${catalog ? "" : '<small class="sub">Sign in on a runner to load model choices.</small>'}</div>
+    <div class="settings-field"><label for="${key}-effort">Effort</label>${profileSelect(`${key}-effort`, profile.effort, effortChoices(efforts), "Agent default")}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div>${selected?.fast ? `<div class="settings-field"><label class="settings-inherit"><input type="checkbox" id="${key}-fast" name="${key}-fast" aria-describedby="${key}-fast-hint" ${profile.fast ? "checked" : ""}>Fast mode</label><small class="sub" id="${key}-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it.</small></div>` : profile.fast ? `<small class="sub">Fast mode isn't available for this model</small>` : ""}`
       : ""
   }</div>`;
 }

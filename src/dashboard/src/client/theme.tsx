@@ -315,17 +315,31 @@ function replace(node: DOMNode): ReactElement | undefined {
     const choices = node.children.filter(
       (child): child is Element => child instanceof Element && child.name === "option",
     );
+    const options = choices.map((choice, index) => (
+      <option key={index} value={choice.attribs.value} disabled={"disabled" in choice.attribs}>
+        {domToReact(choice.children as DOMNode[])}
+      </option>
+    ));
+    if ("multiple" in attribs)
+      return (
+        <select
+          {...props}
+          multiple
+          className="w-full min-w-0 max-w-2xl rounded-base border border-border bg-secondary-background p-2 text-sm focus-visible:outline-ring"
+          defaultValue={choices
+            .filter((choice) => "selected" in choice.attribs)
+            .map((choice) => choice.attribs.value ?? "")}
+        >
+          {options}
+        </select>
+      );
     const selected = choices.find((choice) => "selected" in choice.attribs) ?? choices[0];
     const value =
       selected?.attribs.value ??
       selected?.children.map((child) => ("data" in child ? child.data : "")).join("");
     return (
       <NativeSelect {...props} defaultValue={value}>
-        {choices.map((choice, index) => (
-          <option key={index} value={choice.attribs.value} disabled={"disabled" in choice.attribs}>
-            {domToReact(choice.children as DOMNode[])}
-          </option>
-        ))}
+        {options}
       </NativeSelect>
     );
   }

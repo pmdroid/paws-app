@@ -204,6 +204,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "costs",
   ],
   settings: [
+    "runner-models",
     "alerts",
     "slack",
     "agent-catalog",

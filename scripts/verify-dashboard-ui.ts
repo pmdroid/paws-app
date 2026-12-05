@@ -20,7 +20,8 @@ import {
 
 const args = process.argv.slice(2);
 const repositoryRulesOnly = args.includes("--repository-rules");
-const repositoriesOnly = args.includes("--repository-vm");
+const repositoryAgentsOnly = args.includes("--repository-agents");
+const repositoriesOnly = repositoryAgentsOnly || args.includes("--repository-vm");
 const screenshotsOnly = args.includes("--screenshots");
 const issueCiOnly = args.includes("--issue-ci");
 const agentUpdatesOnly = args.includes("--agent-updates");
@@ -195,6 +196,69 @@ async function verifyAlerts() {
   }
 }
 
+async function stubRepositoryAgents(page: Page, admin: boolean) {
+  const request = { agent: "codex", model: "gpt-6.2-sol", effort: "high" };
+  const reviewer = { agent: "claude", model: "opus", effort: "high", fast: true };
+  let saved = {
+    allowedAgents: ["codex"],
+    allowedModels: { codex: [request.model] },
+    maxEffort: { codex: "medium" },
+    reviewer: reviewer as typeof reviewer | null,
+  };
+  const source = {
+    allowedAgents: "paws.yaml",
+    allowedModels: "dashboard",
+    maxEffort: "dashboard",
+    reviewer: "dashboard",
+  };
+  const writes: unknown[] = [];
+  const efforts = ["medium", "high"].map((id) => ({ id, name: id }));
+  await page.route("**/api/runners/models", (route) =>
+    route.fulfill({
+      json: {
+        catalogs: [
+          {
+            agent: "codex",
+            efforts,
+            models: [
+              { id: request.model, name: "GPT-6.2 Sol", efforts },
+              { id: "gpt-6.2", name: "GPT-6.2", efforts },
+            ],
+          },
+          { agent: "claude", efforts, models: [{ id: "opus", name: "Opus", efforts, fast: true }] },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/settings/repository-agents?*", async (route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      saved = { ...saved, ...body };
+      return route.fulfill({ json: { ...saved, source } });
+    }
+    const app = new URL(route.request().url()).searchParams.get("repository") === "acme/app";
+    return route.fulfill({
+      json: {
+        ...(admin ? { ...saved, source } : {}),
+        mainCommit: "a".repeat(40),
+        requested: { implementer: app ? request : null, reviewer: null },
+        effective: {
+          implementer: {
+            profile: { ...request, effort: "medium" },
+            reason: app ? "Clamped to medium" : "Workspace default",
+          },
+          reviewer: {
+            profile: saved.reviewer ?? reviewer,
+            reason: saved.reviewer ? "Set by an admin" : "Workspace default",
+          },
+        },
+      },
+    });
+  });
+  return writes;
+}
+
 async function verifyRepositoryVm() {
   await replaceWorkspaceRepositories(f.db, {
     workspaceId: "workspace",
@@ -209,6 +273,7 @@ async function verifyRepositoryVm() {
   const path = "/dashboard/workspace/repositories";
   for (const width of [1440, 390]) {
     const admin = await open(width, f.adminCookie);
+    const writes = repositoryAgentsOnly ? await stubRepositoryAgents(admin, true) : [];
     await admin.goto(`${f.origin}${path}`);
     const row = admin
       .getByRole("listitem")
@@ -228,7 +293,37 @@ async function verifyRepositoryVm() {
     await expect(row.getByText("The VM request exceeds the cap.")).toBeVisible();
     expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await admin.screenshot({ path: join(out, `repository-vm-${width}.png`), fullPage: true });
+    if (repositoryAgentsOnly) {
+      await expect(row.getByText("Clamped to medium", { exact: true })).toBeVisible();
+      await expect(row.getByText("a".repeat(40), { exact: true })).toBeVisible();
+      await expect(row.getByText("Set by an admin", { exact: true })).toBeVisible();
+      await row.getByText("Agent limits and reviewer override", { exact: true }).click();
+      await expect(row.getByText("Set in .agents/paws.yaml", { exact: true })).toBeVisible();
+      await expect(row.getByRole("checkbox", { name: "Fast mode" })).toBeChecked();
+      await expect(row.getByLabel("Codex models", { exact: true })).toHaveValues(["gpt-6.2-sol"]);
+      await expect(row.getByLabel("Codex maximum effort")).toHaveValue("medium");
+      expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await admin.evaluate(() => window.scrollTo(0, 0));
+      await admin.screenshot({ path: join(out, `repository-agents-${width}.png`), fullPage: true });
+      const agent = row.getByLabel("Agent", { exact: true });
+      await row
+        .getByLabel("Codex models", { exact: true })
+        .selectOption(["gpt-6.2", "gpt-6.2-sol"]);
+      await row.getByLabel("Codex maximum effort").selectOption("high");
+      await row.getByRole("button", { name: "Save agent settings" }).click();
+      await expect(row.getByText("Agent settings saved.")).toBeVisible();
+      expect(writes[0]).toEqual({
+        allowedModels: { codex: ["gpt-6.2-sol", "gpt-6.2"] },
+        maxEffort: { codex: "high" },
+        reviewer: { agent: "claude", model: "opus", effort: "high", fast: true },
+      });
+      await agent.selectOption("");
+      await row.getByRole("button", { name: "Save agent settings" }).click();
+      await expect(row.getByText("Agent settings saved.")).toBeVisible();
+      expect(writes[1]).toMatchObject({ reviewer: null });
+    }
     const member = await open(width);
+    if (repositoryAgentsOnly) await stubRepositoryAgents(member, false);
     await member.goto(`${f.origin}${path}`);
     await expect(member).toHaveURL(`${f.origin}${path}`);
     if (width > 390)
@@ -241,6 +336,10 @@ async function verifyRepositoryVm() {
     await expect(member.getByText("No vm.yaml: default 4 vCPU / 8 GB")).toBeVisible();
     await expect(member.getByText("acme/internal")).toHaveCount(0);
     await expect(member.locator("#repositories-settings form")).toHaveCount(0);
+    if (repositoryAgentsOnly) {
+      await expect(member.getByText("Clamped to medium", { exact: true })).toBeVisible();
+      await expect(member.getByText("Agent limits and reviewer override")).toHaveCount(0);
+    }
     expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await member.screenshot({ path: join(out, `repository-vm-member-${width}.png`) });
     await member.context().close();
@@ -272,7 +371,7 @@ async function verifyRepositoryVm() {
     ).toBe(403);
   expect(errors).toEqual([]);
   console.log(
-    `PASS: repository VM save, reload, cap warning and member access. Evidence in ${out}`,
+    `PASS: repository ${repositoryAgentsOnly ? "agent and VM" : "VM"} settings. Evidence in ${out}`,
   );
 }
 
