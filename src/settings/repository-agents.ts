@@ -56,7 +56,7 @@ async function effectiveProfiles(
       : {
           profile: chosen,
           reason:
-            chosen.effort && chosen.effort !== requested[role]?.effort
+            requested[role]?.effort && chosen.effort !== requested[role]?.effort
               ? `Clamped to ${chosen.effort}`
               : "Allowed",
         };
