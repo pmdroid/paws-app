@@ -14249,9 +14249,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       runtimes: () => this.runtimeList(item, repo, mirror ? "mirror" : "checkout"),
     };
     if (input.role !== "implementer") return runtimes;
-    const limits = input.readOnly
-      ? undefined
-      : (await this.readRepositoryFile(item.id, repository)).limits;
+    const limits =
+      input.readOnly || !this.options.readRepositoryConfig
+        ? undefined
+        : (await this.readRepositoryFile(item.id, repository)).limits;
     const refusals = limits?.stop_hook_refusals;
     const unavailable = limits?.closeout_unavailable;
     const working =
