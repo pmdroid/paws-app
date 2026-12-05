@@ -1,6 +1,10 @@
 import { basename } from "node:path";
 import type { ResolvedRule } from "./types";
 
+export function probeCheckId(id: string): string {
+  return `probe:${id}`;
+}
+
 /**
  * The argv a rule result records and is matched on. The probe appears by its policy path and the
  * checkout as `.`: at run time they are the trusted copy outside the checkout and the checkout's

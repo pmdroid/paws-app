@@ -216,7 +216,7 @@ const START_WORK_TOOL = {
 const LIST_CHECKS_TOOL = {
   name: "list_checks",
   description:
-    "List checks after edits and before finishing; edits can invalidate passed checks. Run command checks one at a time in pending order. A failed command blocks other commands; detail identifies what to fix. blocked lists exhausted retries; null remaining_attempts means unlimited retries. While running is nonempty, poll this tool for completion. Results include check hints, matched paths, statuses, failed attempts remaining, running start times, and different_model requirements. Reviews are listed separately, never in pending. This tool does not execute checks. After all command checks pass, it executes each listed rule's probe once per change; a nonzero rules exitCode reports a rule violation without changing pending or blocked.",
+    "List checks after edits and before finishing; edits can invalidate passed checks. Run command checks one at a time in pending order. Probes appear as probe:<id>. A failed command blocks other commands; detail identifies what to fix. blocked lists exhausted retries; null remaining_attempts means unlimited retries. While running is nonempty, poll this tool for completion. Results include check hints, matched paths, statuses, failed attempts remaining, running start times, and different_model requirements. Reviews are listed separately, never in pending.",
   inputSchema: {
     type: "object",
     properties: {},
@@ -227,13 +227,13 @@ const LIST_CHECKS_TOOL = {
 const RUN_CHECK_TOOL = {
   name: "run_check",
   description:
-    "Execute one pending command check with its matching setup steps. Call list_checks first and run the first pending id; run checks one at a time, not as a batch. While a check is failing, a request for another check answers `not run: fix <id> first` without running anything: fix the failure, then run the failed check again. Each failed execution uses one of that check's attempts. Waits up to 240 seconds, then returns running with check and started_at while execution continues; poll list_checks until it finishes. Duplicate calls during execution return the running status. Refresh list_checks after edits. Reviews run independently and cannot be started here.",
+    "Execute a pending probe on the committed head or a command check with its matching setup steps. Call list_checks first and run the first pending id; run checks one at a time, not as a batch. While a check is failing, a request for another check answers `not run: fix <id> first` without running anything: fix the failure, then run the failed check again. Each failed execution uses one of that check's attempts. Waits up to 240 seconds, then returns running with check and started_at while execution continues; poll list_checks until it finishes. Duplicate calls during execution return the running status. Refresh list_checks after edits. Reviews run independently and cannot be started here.",
   inputSchema: {
     type: "object",
     properties: {
       id: {
         type: "string",
-        description: "The first pending command-check id from the latest list_checks result.",
+        description: "The first pending check id from the latest list_checks result.",
       },
       model: {
         type: "string",

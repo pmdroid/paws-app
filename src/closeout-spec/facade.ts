@@ -50,7 +50,12 @@ import {
 } from "./run/exec";
 import { withRetryLock } from "./run/lock";
 import type { CloseoutProgress } from "./run/progress";
-import { runCloseoutCommands, type CloseoutCommandPort, type CloseoutRunInput } from "./run/run";
+import {
+  reusableProbeChecks,
+  runCloseoutCommands,
+  type CloseoutCommandPort,
+  type CloseoutRunInput,
+} from "./run/run";
 import { withSince, type SinceRun } from "./since";
 import { planTestSelection } from "./tests";
 import {
@@ -299,6 +304,19 @@ export async function trustedPolicyFiles(repo: string): Promise<PolicyFilesLoad>
     repo,
     git: gitReader,
   });
+}
+
+export async function trustedProbePassIds(
+  repo: string,
+  passes: readonly TurnPass[],
+  base: string,
+  head: string,
+): Promise<string[]> {
+  if (!passes.some((pass) => !pass.rejected && pass.id.startsWith("probe:") && pass.head === head))
+    return [];
+  const loaded = await loadOrigin(repo);
+  if (!loaded.ok || loaded.policy.source === "none") return [];
+  return reusableProbeChecks(loaded.policy, passes, base, head);
 }
 
 export async function trustedOriginMain(

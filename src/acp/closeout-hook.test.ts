@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
+  checkoutPolicyFiles,
   createCloseoutSession,
   workspacePolicyFiles,
   type CloseoutSession,
@@ -689,12 +690,19 @@ rules:
   spawnSync("git", ["commit", "-m", "policy"], { cwd: repo });
   spawnSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
   writeFileSync(join(repo, "src.txt"), "change");
+  spawnSync("git", ["add", "."], { cwd: repo });
+  spawnSync("git", ["commit", "-m", "candidate"], { cwd: repo });
+  const base = spawnSync("git", ["rev-parse", "origin/main"], {
+    cwd: repo,
+    encoding: "utf8",
+  }).stdout.trim();
   const socketPath = join(root, "ask-team.sock");
   const bridge = await startAskTeamBridge({
     socketPath,
     fromCi: ["test"],
     carried: ["lint"],
     closeoutWaitMs: 5000,
+    closeoutPolicy: () => checkoutPolicyFiles(repo, base),
     context: { itemId: "ENG-1", runId: "checks", role: "implementer", worktreePath: repo },
     commandGuard: { hostAccess: true, worktree: repo, home: root, pawsRoot: root },
     signal: new AbortController().signal,
@@ -702,22 +710,28 @@ rules:
   const call = async (tool: string, args = {}) =>
     JSON.parse(await callTool(socketPath, tool, args)).answer as string;
   try {
+    expect(JSON.parse(await call("list_checks"))).toMatchObject({
+      pending: ["probe:fast", "other"],
+      required: expect.arrayContaining([
+        expect.objectContaining({ id: "probe:fast", kind: "rule", status: "missing" }),
+      ]),
+    });
+    expect(await call("closeout_finish")).toContain("probe:fast");
+    expect(await call("run_check", { id: "probe:fast" })).toBe("probe:fast passed.");
     expect(await call("run_check", { id: "test" })).toContain("taken from CI");
     expect(await call("run_check", { id: "lint" })).toContain("carried");
     await call("run_check", { id: "other" });
     const listing = JSON.parse(await call("list_checks")) as {
       pending: string[];
       required: { id: string; status: string }[];
-      rules?: unknown[];
     };
     expect(listing.pending).toEqual([]);
     expect(Object.fromEntries(listing.required.map(({ id, status }) => [id, status]))).toEqual({
+      "probe:fast": "passed",
       test: "from_ci",
       lint: "carried",
       other: exitCode === 0 ? "passed" : "exhausted",
     });
-    if (exitCode === 0)
-      expect(listing.rules).toMatchObject([{ id: "fast", result: { exitCode: 0 } }]);
     expect(await call("closeout_finish")).toBe("{}");
     expect(JSON.parse((await bridge.closeoutReport()) ?? "").pending).toEqual([]);
     expect(await Bun.file(marker).exists()).toBe(false);

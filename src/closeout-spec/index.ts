@@ -120,6 +120,7 @@ export {
   run,
   setAsideUnreadableReviews,
   trustedPolicyFiles,
+  trustedProbePassIds,
   checkoutPolicyFiles,
   trustedMirrorMain,
   readMainPolicy,
