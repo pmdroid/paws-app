@@ -1130,20 +1130,23 @@ async function runCloseoutWithinWait(
   void result.catch((error) => journalCaught(error, "ask-team.runCloseoutWithinWait", null));
   const checks = options.checks;
   if (options.closeoutCheckResults === "notify" && checks) {
-    const recorded = result.then(
-      (text) => {
-        checks.finished.push(
-          text.startsWith(`${id} passed.`) ? `${id} passed.` : `${id} failed: ${text}`,
-        );
-      },
-      (error: unknown) => {
-        checks.finished.push(
-          `${id} failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      },
-    );
+    const recorded: Promise<void> = result
+      .then(
+        (text) => {
+          checks.finished.push(
+            text.startsWith(`${id} passed.`) ? `${id} passed.` : `${id} failed: ${text}`,
+          );
+        },
+        (error: unknown) => {
+          checks.finished.push(
+            `${id} failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        },
+      )
+      .then(() => {
+        checks.pending.delete(recorded);
+      });
     checks.pending.add(recorded);
-    void recorded.finally(() => checks.pending.delete(recorded));
     return CHECK_STARTED_NOTIFY(id);
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
