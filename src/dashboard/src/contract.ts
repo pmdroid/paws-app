@@ -851,6 +851,15 @@ export type StatusIssueVm = {
   state: (typeof ISSUE_VM_STATES)[number];
 };
 
+export interface StatusAgentCheck {
+  id: string;
+  state: "running" | "passed" | "failed";
+  startedAt: string;
+  finishedAt: string | null;
+  attempt: number;
+  detail: string | null;
+}
+
 export interface IssueDetailResponse {
   source: StatusSource;
   generatedAt: string;
@@ -864,6 +873,7 @@ export interface IssueDetailResponse {
   runs: StatusRun[];
   questions: StatusQuestion[];
   verdicts: StatusVerdict[];
+  agentChecks?: StatusAgentCheck[];
   evidence: StatusEvidence[];
   ciRounds: StatusCiRound[];
   ciRuns?: StatusCiRun[];
@@ -996,6 +1006,18 @@ function readCiRun(input: unknown, path: string) {
   };
 }
 
+function readAgentCheck(input: unknown, path: string): StatusAgentCheck {
+  const body = object(input, path);
+  return {
+    id: string(body, "id", path),
+    state: oneOf(string(body, "state", path), ["running", "passed", "failed"], path),
+    startedAt: dateString(body, "startedAt", path),
+    finishedAt: nullableDate(body, "finishedAt", path),
+    attempt: count(body, "attempt", path),
+    detail: nullableText(body, "detail", path),
+  };
+}
+
 export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult {
   return parsed(
     () => {
@@ -1029,6 +1051,7 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         runs: array(body, "runs", path).map((entry, index) => readRun(entry, index)),
         questions: array(body, "questions", path).map((entry, index) => readQuestion(entry, index)),
         verdicts: array(body, "verdicts", path).map((entry, index) => readVerdict(entry, index)),
+        agentChecks: body.agentChecks === undefined ? [] : list("agentChecks", readAgentCheck),
         evidence: list("evidence", readEvidence),
         ciRounds: list("ciRounds", readCiRound),
         ciRuns: body.ciRuns === undefined ? [] : list("ciRuns", readCiRun),
