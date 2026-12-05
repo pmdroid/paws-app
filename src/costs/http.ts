@@ -1,4 +1,10 @@
-import { COST_FILTERS, COST_GROUPS, COST_KINDS, type CostQuery, type Db } from "../db";
+import {
+  COST_FILTERS,
+  COST_GROUPS,
+  COST_KINDS,
+  itemIdsWithLinearIdentifierSteps,
+  type Db,
+} from "../db";
 import { RUNNER_CODING_AGENTS } from "../runner-protocol";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { readCosts } from "./service";
@@ -19,7 +25,7 @@ function parseDay(value: string) {
     : null;
 }
 
-function parseQuery(params: URLSearchParams, workspaceId: string, now: number): CostQuery | null {
+function parseQuery(params: URLSearchParams, workspaceId: string, now: number) {
   const group = COST_GROUPS.find((value) => value === (params.get("group") ?? "day"));
   const to = params.get("to") ?? utcDay(now);
   const end = parseDay(to);
@@ -28,19 +34,20 @@ function parseQuery(params: URLSearchParams, workspaceId: string, now: number): 
   const start = parseDay(from);
   if (start === null || start > end || end - start >= 400 * DAY_MS) return null;
 
-  const filters: CostQuery["filters"] = {};
+  const parsedFilters: Partial<Record<(typeof COST_FILTERS)[number], string>> = {};
   for (const [key, value] of params) {
     const filter = COST_FILTERS.find((name) => name === key);
     if (filter === undefined) {
       if (!["from", "to", "group", "workspaceId"].includes(key)) return null;
       continue;
     }
-    if (!value.trim() || filters[filter] !== undefined) return null;
+    if (!value.trim() || parsedFilters[filter] !== undefined) return null;
     if (filter === "kind" && !COST_KINDS.some((kind) => kind === value)) return null;
     if (filter === "agent" && !RUNNER_CODING_AGENTS.some((agent) => agent === value)) return null;
-    filters[filter] = value;
+    parsedFilters[filter] = value;
   }
-  return { workspaceId, group, from, to, filters };
+  const { item, ...filters } = parsedFilters;
+  return { workspaceId, group, from, to, filters, item };
 }
 
 export function createCostsHandler(db: Db, now = Date.now) {
@@ -50,11 +57,17 @@ export function createCostsHandler(db: Db, now = Date.now) {
     const admin = isWorkspaceAdmin(principal.role);
     if (request.method !== "GET")
       return Response.json({ error: "Method not allowed." }, { status: 405 });
-    const query = parseQuery(new URL(request.url).searchParams, principal.workspaceId, now());
-    if (query === null) return Response.json({ error: "Invalid costs query." }, { status: 400 });
+    const parsed = parseQuery(new URL(request.url).searchParams, principal.workspaceId, now());
+    if (parsed === null) return Response.json({ error: "Invalid costs query." }, { status: 400 });
+    const { item, ...query } = parsed;
     if (!admin && ["member", "account", "runner"].includes(query.group))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    const result = await readCosts(db, query, admin ? undefined : principal.userId);
+    let itemIds: string[] | undefined;
+    if (item !== undefined) {
+      const matches = await db.run((q) => itemIdsWithLinearIdentifierSteps(q, item));
+      itemIds = matches.length > 0 ? matches : [item];
+    }
+    const result = await readCosts(db, { ...query, itemIds }, admin ? undefined : principal.userId);
     return Response.json(
       { from: query.from, to: query.to, group: query.group, ...result },
       { headers: { "cache-control": "no-store" } },
