@@ -316,7 +316,12 @@ export async function trustedProbePassIds(
     return [];
   const loaded = await loadOrigin(repo);
   if (!loaded.ok || loaded.policy.source === "none") return [];
-  return reusableProbeChecks(loaded.policy, passes, base, head);
+  // Reserve room in the runner command for checks and rules carried by the existing paths.
+  const limit = 200;
+  const reserved = loaded.policy.items.length + (loaded.policy.rules?.length ?? 0);
+  return reusableProbeChecks(loaded.policy, passes, base, head)
+    .filter((id) => id.length <= limit)
+    .slice(0, Math.max(0, limit - reserved));
 }
 
 export async function trustedOriginMain(

@@ -209,13 +209,19 @@ describe("rule probes", () => {
     expect(seen.paws).toBeNull();
   });
 
-  test.each(["same head", "new head", "new script", "different hash", "dirty"] as const)(
+  test.each(["same head", "new head", "new script", "different hash", "dirty", "long id"] as const)(
     "Closeout decides whether to rerun an in-turn probe for %s",
     async (change) => {
       const source = probe(
         "if (await Bun.file(arg('--repo') + '/src/a.ts').text() !== 'b\\n') process.exit(1);",
       );
-      const repo = await candidateRepo(source, { [PROBE]: "process.exit(1);\n" });
+      const ruleId = change === "long id" ? "x".repeat(195) : "probe-rule";
+      const id = `probe:${ruleId}`;
+      const repo = await candidateRepo(
+        source,
+        { [PROBE]: "process.exit(1);\n" },
+        POLICY.replace("probe-rule", ruleId),
+      );
       if (change === "dirty") await writeFile(path.join(repo.dir, "src/a.ts"), "dirty\n");
       const events: CloseoutSessionEvent[] = [];
       const session = createCloseoutSession(repo.dir, {
@@ -224,10 +230,10 @@ describe("rule probes", () => {
         onProgress: (event) => events.push(event),
       });
 
-      expect(await session.run("probe:probe-rule")).toBe("probe:probe-rule passed.");
+      expect(await session.run(id)).toBe(`${id} passed.`);
       const finished = events.find((event) => event.type === "finished")!;
       expect(finished).toMatchObject({
-        id: "probe:probe-rule",
+        id,
         state: "passed",
         command: sha256(source),
         base: repo.base,
@@ -269,7 +275,7 @@ describe("rule probes", () => {
         });
         expect(JSON.parse(await checks.runRemaining()).rules).toEqual([
           {
-            id: "probe-rule",
+            id: ruleId,
             summary: "The probe's rule holds.",
             matched_paths: [PROBE, "src/a.ts"],
           },
@@ -278,8 +284,8 @@ describe("rule probes", () => {
       const output = captured();
       const result = await evaluateRepo(repo, output.progress, undefined, [pass]);
       expect(result.outcome).toBe("accepted");
-      const message = result.decision?.items.find((item) => item.id === "probe-rule")?.message;
-      if (change === "same head") {
+      const message = result.decision?.items.find((item) => item.id === ruleId)?.message;
+      if (change === "same head" || change === "long id") {
         expect(message).toContain("passed in the agent's turn");
         expect(output.stdout()).toBe("");
       } else {
