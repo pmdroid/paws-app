@@ -26,6 +26,7 @@ import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { readSessionCloseout, sessionCloseoutPath } from "../src/closeout";
 import { attachOrchestrator, itemPathId } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
+import type { RuntimeList } from "../src/runtimes";
 import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
@@ -63,8 +64,12 @@ async function verified(
   mode: RepositoryRuleMode = "shadow",
 ) {
   const layout = await h.repoLayout("paws-reviewer-park-");
+  const seed = path.join(layout.root, "seed");
+  writeFileSync(path.join(seed, "mise.toml"), '[tools]\nbun = "1.4.4"\n');
+  await Bun.$`git -C ${seed} add mise.toml`.quiet();
+  await Bun.$`git -C ${seed} commit -m "Pin bun on main"`.quiet();
+  await Bun.$`git -C ${seed} push origin HEAD:main`.quiet();
   if (rulecheck) {
-    const seed = path.join(layout.root, "seed");
     const rules = path.join(seed, ".rulecheck", "rules");
     mkdirSync(rules, { recursive: true });
     writeFileSync(path.join(rules, "rule"), "base rule");
@@ -91,12 +96,14 @@ async function verified(
   const [jobs, outbox] = [new JobLoop(db, clock), new OutboxDispatcher(db, clock)];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const reviewed: (string | null | undefined)[] = [];
+  const reviewerRuntimes: (RuntimeList | undefined)[] = [];
   const verification: string[] = [];
   const runner = h.cloneRunnerPg(
     repository,
     async (input) => {
       if (input.prepareOnly) return runAgent(input);
       if (input.role === "reviewer") {
+        reviewerRuntimes.push(await input.runtimes?.());
         reviewed.push(input.profile?.model);
         verification.push("review");
       }
@@ -234,6 +241,9 @@ async function verified(
         await outbox.tick();
     expect(await ready()).toBe(true);
     expect(reviewed).toEqual(blocked || fixes ? [] : ["gpt-other"]);
+    expect(reviewerRuntimes).toEqual(
+      blocked || fixes ? [] : [{ runtimes: [{ tool: "bun", version: "1.4.4" }], notices: [] }],
+    );
     while ((await state()).state === "verifying") await jobs.tick();
     return fixture;
   } catch (error) {
