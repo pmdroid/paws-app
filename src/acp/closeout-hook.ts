@@ -25,6 +25,8 @@ import {
   type InstalledWorkspaceHook,
 } from "./workspace-hooks";
 
+export const MAX_FINISH_REFUSALS = 3;
+
 export const CLOSEOUT_STOP_TIMEOUT_SECONDS = 30;
 /** How long the stop hook waits for `closeout_finish`, inside the agent's own limit. */
 const CLOSEOUT_STOP_WAIT_SECONDS = 25;
@@ -339,7 +341,7 @@ function claudeStopMeta(
           ),
         },
         env: {
-          CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: "100",
+          CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(MAX_FINISH_REFUSALS + 1),
         },
       },
     },

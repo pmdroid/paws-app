@@ -21,6 +21,7 @@ import {
   type AnyMessage,
   type Stream,
 } from "@agentclientprotocol/sdk";
+import { z } from "zod";
 import { loadSettings, resolveAgentProfiles } from "../config";
 import { loadImplementationSkills } from "./skills";
 import { buildAgentPrompt, snapshotAgentInputs } from "./input-files";
@@ -62,6 +63,14 @@ import {
 import type { OwnedProcess } from "./process";
 
 const OPENCODE_REPLY_DRAIN_MS = 250;
+
+const GROK_CLOSEOUT_CALLBACK = "paws-closeout";
+const grokStopRequest = z.object({
+  hookCallbackId: z.literal(GROK_CLOSEOUT_CALLBACK),
+  hookEventName: z.literal("stop"),
+  sessionId: z.string(),
+});
+const grokHookCapabilities = z.object({ blockingEvents: z.array(z.string()) });
 
 const CLIENT_INFO = { name: "paws", version: "0.0.0" };
 
@@ -232,7 +241,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           codexSkills: options.agentSkills?.codex,
         })
       : undefined;
-  const sessionMeta =
+  let sessionMeta =
     profile.agent === "claude"
       ? claudeSessionMeta(stopHook?.sessionMeta, options.agentSkills?.claude)
       : stopHook?.sessionMeta;
@@ -358,14 +367,20 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   let observedModel: string | null = null;
   let changedModel = false;
   let loading = false;
+  let grokCloseoutHook = false;
   const app = client({ name: "paws" })
     .onRequest(methods.client.session.requestPermission, (ctx) =>
       answerPermission(ctx.params, guard, options.readOnly === true, () => state.cancelling, emit),
     )
+    .onRequest("_x.ai/hooks/run", grokStopRequest, async ({ params }) => {
+      if (!grokCloseoutHook || !bridge || params.sessionId !== activeSessionId)
+        throw RequestError.invalidParams({}, "Unknown Closeout stop hook");
+      assertRunning();
+      return JSON.parse(await bridge.finish()) as Record<string, unknown>;
+    })
     .onNotification(methods.client.session.update, (ctx) => {
       if (loading) return;
       const update = ctx.params.update;
-      if (update.sessionUpdate === "tool_call") bridge?.resetFinishRefusals();
       if (update.sessionUpdate === "config_option_update") {
         const model = sessionModel({ configOptions: update.configOptions }).model;
         if (
@@ -518,6 +533,17 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         await emit({ type: "auth_checked", role: options.role, auth });
         assertRunning();
         if (grok) {
+          const hooks = grokHookCapabilities.safeParse(
+            (initialized as InitializeResponse).agentCapabilities?.["_meta"]?.["x.ai/hooks"],
+          );
+          grokCloseoutHook =
+            !!bridge &&
+            options.readOnly !== true &&
+            hooks.data?.blockingEvents.includes("stop") === true;
+          if (grokCloseoutHook)
+            sessionMeta = {
+              "x.ai/hooks": { Stop: [{ hookCallbackIds: [GROK_CLOSEOUT_CALLBACK] }] },
+            };
           const methodId = selectGrokAuthMethod(auth.authMethods);
           if (methodId === null) {
             await emit({ type: "error", message: GROK_LOGIN_MESSAGE });

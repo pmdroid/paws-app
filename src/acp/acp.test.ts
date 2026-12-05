@@ -14,7 +14,7 @@ import { useMemorySettings } from "../config";
 import { setJournalSink } from "../journal";
 import { createAcpPromptLifecycle } from "./lifecycle";
 import type { ArtifactSnapshot, PublishArtifactContext } from "./artifacts";
-import type { FakeResult, FakeScript } from "./testing/script";
+import type { FakeResult, FakeScript, FakeStep } from "./testing/script";
 import { waitFor } from "../../test/wait-for";
 import { FOLLOW_UP_INTERRUPTION, type AcpEvent, type RunAgentOptions } from "./types";
 
@@ -2475,6 +2475,71 @@ test("connection probe fails when the agent cannot identify its default model", 
   }
 });
 
+for (const agent of ["claude", "codex", "grok"] as const) {
+  test(`${agent} hands a persistent pending check to turn-end Closeout`, async () => {
+    const { root, home, pawsRoot, worktree } = await layoutRepo();
+    await mkdir(join(worktree, ".agents"));
+    await writeFile(
+      join(worktree, ".agents", "closeout.yaml"),
+      'specVersion: "0.1"\nitems: [{id: test, kind: command, gate: beforePR, exec: ["false"], timeoutSeconds: 30}]\n',
+    );
+    await git(["add", "."], { cwd: worktree });
+    await git(["commit", "-m", "Require a check"], { cwd: worktree });
+    await git(["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: worktree });
+    await writeFile(join(worktree, "README.md"), "changed\n");
+    const scriptPath = join(pawsRoot, "runs", "stop-cap", "closeout-stop.ts");
+    const stop: FakeStep =
+      agent === "grok" ? { type: "closeout_stop" } : { type: "closeout_stop", scriptPath };
+    const steps: FakeStep[] = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      steps.push(
+        stop,
+        {
+          type: "update",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: `status-${attempt}`,
+            title: "get_closeout",
+          },
+        },
+        { type: "get_closeout" },
+      );
+    }
+    const files = await writeScript(root, {
+      ...(agent === "grok"
+        ? {
+            grokStopHook: true,
+            authMethods: [{ id: "cached_token", name: "Cached token" }],
+          }
+        : {}),
+      steps: [...steps, stop, { type: "end" }],
+    });
+    const result = await runAgent({
+      role: "implementer",
+      profile: { agent, model: null },
+      itemId: "ENG-1",
+      runId: "stop-cap",
+      prompt: "implement",
+      worktreePath: worktree,
+      pawsRoot,
+      command: process.execPath,
+      args: fakeAgentArgs(files),
+      env: { ...agentEnv(), HOME: home },
+      checkpoint: false,
+      updatePlan: { update: async () => undefined },
+    });
+    expect(result.stopReason).toBe("end_turn");
+    expect(JSON.parse(result.closeoutReport ?? "{}")).toMatchObject({ pending: ["test"] });
+    const trace = await readResult(files.resultPath);
+    expect(trace.closeouts).toHaveLength(3);
+    const refusal = {
+      decision: "block",
+      reason: "Cannot finish yet. Check test is not finished. Call get_closeout.",
+    };
+    expect(trace.stopDecisions).toEqual([refusal, refusal, refusal, {}]);
+  });
+}
+
 test("Claude refuses finish through a session stop hook", async () => {
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
@@ -2510,7 +2575,7 @@ test("Claude refuses finish through a session stop hook", async () => {
   const hook = meta.claudeCode.options.settings.hooks.Stop[0]?.hooks[0];
   const scriptPath = join(layout.pawsRoot, "runs", "claude-stop", "closeout-stop.ts");
   expect(meta.claudeCode.options.settingSources).toEqual(["user", "project"]);
-  expect(meta.claudeCode.options.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).toBe("100");
+  expect(meta.claudeCode.options.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).toBe("4");
   expect(hook).toMatchObject({ type: "command", args: [scriptPath] });
   expect(await readFile(scriptPath, "utf8")).toContain(
     join(layout.pawsRoot, "runs", "claude-stop", "ask-team.sock"),

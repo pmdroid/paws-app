@@ -55,6 +55,7 @@ export type FakeStep =
       attachToIssue?: boolean;
       checkId?: string;
     }
+  | { type: "closeout_stop"; scriptPath?: string }
   | { type: "get_closeout" }
   | { type: "run_closeout"; id: string; model?: string }
   | { type: "opencode_reply"; chunks: string[] }
@@ -84,6 +85,7 @@ export interface FakeScript {
   fastOn?: boolean;
   fastId?: "fast" | "fast-mode";
   fastModels?: string[];
+  grokStopHook?: boolean;
   authMethods?: Array<Record<string, unknown>>;
   ignoreCancel?: boolean;
   hangInitialize?: boolean;
@@ -143,6 +145,7 @@ export interface FakeResult {
   }>;
   askTeam?: { ok: boolean; text?: string; error?: string };
   closeouts?: string[];
+  stopDecisions?: unknown[];
   plan?: { ok: boolean; text?: string; error?: string };
   pullRequest?: { ok: boolean; text?: string; error?: string };
   updates?: Array<{ ok: boolean; text?: string; error?: string }>;

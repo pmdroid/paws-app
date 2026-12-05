@@ -124,7 +124,7 @@ test("codex overlay config forces hooks on and records only the stop hook trust"
   expect(codexConfigWithStopHook("", key, hash)).toContain("[features]\nhooks = true");
 });
 
-test("grok does not get a stop hook", async () => {
+test("Grok skips file-based stop hook installation", async () => {
   const root = temp();
   expect(
     await installCloseoutStopHook({
@@ -318,7 +318,7 @@ test("finish with nothing recorded and a slow policy is refused as unavailable i
   }
 }, 20_000);
 
-test("finish allows a third unavailable answer at one head and resets on a report or new head", async () => {
+test("finish resets unavailable refusals on a report or new head and pending refusals on a changed set", async () => {
   const repo = join(temp(), "repo");
   initRepo(repo);
   const pending = new Promise<never>(() => {});
@@ -362,6 +362,12 @@ test("finish allows a third unavailable answer at one head and resets on a repor
     expect(await finish()).toBe(unavailable);
     expect(await finish()).toBe(unavailable);
     expect(await finish()).toBe("{}");
+    recorded = '{"pending":["lint"],"blocked":null}';
+    for (let attempt = 0; attempt < 3; attempt++)
+      expect(await finish()).toBe(closeoutFinishLine(recorded));
+    expect(await finish()).toBe("{}");
+    recorded = '{"pending":["test"],"blocked":null}';
+    expect(await finish()).toBe(closeoutFinishLine(recorded));
     expect(lines.filter((line) => line.includes("letting the turn end"))).toEqual([
       expect.stringMatching(/item ENG-1 closeout_finish unavailable 3 times at [a-f0-9]+:/),
     ]);
@@ -682,17 +688,15 @@ rules:
   }
 });
 
-test("the fourth stop refusal for the same pending checks hands them to turn-end Closeout, even with status calls between", async () => {
+test("run_closeout resets stop refusals and turn-end Closeout runs the remaining check", async () => {
   const root = temp();
   const repo = join(root, "repo");
   initRepo(repo);
-  writeTestPolicy(repo);
+  writeTestPolicy(repo, ["test", "-f", "allow-test"]);
   const policyPath = join(repo, ".agents", "closeout.yaml");
   const policy = readFileSync(policyPath, "utf8");
-  writeFileSync(
-    policyPath,
-    policy + policy.slice(policy.indexOf("  - id:")).replace("id: test", "id: other"),
-  );
+  const other = policy.slice(policy.indexOf("  - id:")).replace("id: test", "id: other");
+  writeFileSync(policyPath, policy + other.replace('["test","-f","allow-test"]', '["true"]'));
   spawnSync("git", ["add", "."], { cwd: repo });
   spawnSync("git", ["commit", "-m", "policy"], { cwd: repo });
   const socketPath = join(root, "run", "ask-team.sock");
@@ -722,9 +726,10 @@ test("the fourth stop refusal for the same pending checks hands them to turn-end
     expect(await finish()).toEqual({});
     writeFileSync(join(repo, "src.txt"), "change\n");
     await refuseThree("test");
+    expect(await call("run_closeout", { id: "test" })).toContain("failed");
+    await refuseThree("test");
+    writeFileSync(join(repo, "allow-test"), "");
     expect(await call("run_closeout", { id: "test" })).toBe("test passed.");
-    await refuseThree("other");
-    bridge.resetFinishRefusals();
     await refuseThree("other");
     expect(await finish()).toEqual({});
     expect(lines.filter((line) => line.includes("stop hook loop ended"))).toEqual([
