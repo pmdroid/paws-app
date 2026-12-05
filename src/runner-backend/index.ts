@@ -3228,7 +3228,7 @@ export function createRemoteAgentRunner(options: {
           const move: HandoverMove = {};
           const interruption = { retried: false, unidentified: [] as string[] };
           if (input.checksCommand)
-            return await attempt(input, [], undefined, () => {}, move, interruption);
+            return await attempt(input, [], undefined, () => {}, move, interruption, undefined);
           const moving: FailoverAttempt = async (next, excluded, limit, placed, recovery) => {
             try {
               return await attempt(next, excluded, limit, placed, move, interruption, recovery);
