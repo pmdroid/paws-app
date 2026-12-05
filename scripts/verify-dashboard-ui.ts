@@ -613,6 +613,7 @@ async function verifyCosts() {
     id: itemId,
     sessionKey: "session-mine",
     title: "Add cost totals",
+    now: Date.now() - 3_600_000,
   });
   await seed(
     f.db,
