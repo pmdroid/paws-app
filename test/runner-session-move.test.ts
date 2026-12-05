@@ -1,10 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { candidateRef, mirrorPath } from "../src/acp";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
 import { sql, type SQL } from "drizzle-orm";
 import { RunnerCapacityWait } from "../src/core";
@@ -13,8 +11,10 @@ import {
   bindLinearSessionTask,
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
+  getWorkItem,
   insertQueuedItem,
   putWorkspaceUser,
+  recordItemCandidate,
   recordLinearInstallation,
   runnerOccupancy,
   type Db,
@@ -30,6 +30,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src
 import { tempStore } from "./pglite";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
+import { waitFor } from "./wait-for";
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
@@ -38,10 +39,9 @@ type RunCommand = Extract<RunnerCommand, { type: "run" }>;
 
 async function setup() {
   const root = mkdtempSync(join(tmpdir(), "paws-session-move-"));
-  mkdirSync(root, { recursive: true, mode: 0o700 });
   const { db, close } = await tempStore();
   const exec = (query: SQL) => execute(db, query);
-  let now = Date.now();
+  const now = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "owner",
@@ -93,13 +93,6 @@ async function setup() {
     ).runnerId;
     await exec(sql`UPDATE runner SET status='active' WHERE id=${runners[name]}`);
   }
-  // Placement breaks a tie on runner id, and two ids minted in one millisecond order at random.
-  // A is the runner that wins the tie, so the first turn always lands on it.
-  if (runners.b < runners.a) {
-    [runners.a, runners.b] = [runners.b, runners.a];
-    await exec(sql`UPDATE runner SET name='A' WHERE id=${runners.a}`);
-    await exec(sql`UPDATE runner SET name='B' WHERE id=${runners.b}`);
-  }
   const signing = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
@@ -117,34 +110,9 @@ async function setup() {
     key: randomBytes(32),
     now: () => now,
   });
-  const source = join(root, "source");
-  const run = (args: string[]) => {
-    const child = Bun.spawnSync(["/usr/bin/git", ...args], {
-      env: {
-        PATH: "/usr/bin:/bin",
-        HOME: root,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_AUTHOR_NAME: "Fixture",
-        GIT_AUTHOR_EMAIL: "fixture@example.invalid",
-        GIT_COMMITTER_NAME: "Fixture",
-        GIT_COMMITTER_EMAIL: "fixture@example.invalid",
-      },
-    });
-    if (child.exitCode !== 0) throw new Error(child.stderr.toString());
-    return child.stdout.toString().trim();
-  };
-  run(["init", "-q", "-b", "main", source]);
-  writeFileSync(join(source, "result.txt"), "base");
-  run(["-C", source, "add", "."]);
-  run(["-C", source, "commit", "-q", "-m", "Base"]);
-  const base = run(["-C", source, "rev-parse", "HEAD"]);
-  writeFileSync(join(source, "result.txt"), "candidate");
-  run(["-C", source, "commit", "-q", "-am", "Candidate"]);
-  const head = run(["-C", source, "rev-parse", "HEAD"]);
-  // Paws keeps the repository's bare mirror; each item's head is its candidate ref there.
-  const mirror = mirrorPath(root, "fixture", "repository");
-  run(["clone", "-q", "--bare", source, mirror]);
+  const base = "1".repeat(40);
+  const head = "2".repeat(40);
+  const refs = new Map([["refs/heads/main", base]]);
   const backend = createRemoteAgentRunner({
     store: db,
     instanceId: await runnerFixtureInstance(db, now),
@@ -153,39 +121,48 @@ async function setup() {
     health,
     now: () => now,
     pollIntervalMs: 1,
-    async fetchCandidate(candidate) {
-      run(["-C", candidate.mirror, "update-ref", candidate.ref, candidate.candidateSha]);
+    storedCandidates: () => ({
+      async ref(name) {
+        return refs.get(name) ?? null;
+      },
+      async contains(tip, sha) {
+        return tip === sha || (tip === head && sha === base);
+      },
+      async commit(sha) {
+        return { subject: "Fixture", parents: sha === head ? [base] : [] };
+      },
+    }),
+    async fetchCandidate() {
+      throw new Error("Session moves use stored candidates");
     },
   });
   const seen = new Set<string>();
-  async function next(runnerId: string) {
-    for (let index = 0; index < 2000; index++) {
-      for (const envelope of await work.commands(runnerId)) {
-        const verified = verifyRunnerCommand(envelope, {
-          trustedKeys: new Map([["fixture", signing.publicKey]]),
-          runnerId,
-          workspaceId: workspace.id,
-          now,
-          allowedRepositories: ["fixture/repository"],
-          claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
-        });
-        if (verified.ok) {
-          await work.acknowledge(runnerId, verified.command.id);
-          return verified.command;
+  const next = (runnerId: string) =>
+    waitFor(
+      async () => {
+        for (const envelope of await work.commands(runnerId)) {
+          const verified = verifyRunnerCommand(envelope, {
+            trustedKeys: new Map([["fixture", signing.publicKey]]),
+            runnerId,
+            workspaceId: workspace.id,
+            now,
+            allowedRepositories: ["fixture/repository"],
+            claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
+          });
+          if (verified.ok) {
+            await work.acknowledge(runnerId, verified.command.id);
+            return verified.command;
+          }
         }
-      }
-      await delay(1);
-    }
-    throw new Error("No dispatched runner command");
-  }
+      },
+      { what: `a command on runner ${runnerId}` },
+    );
   let sequence = 0;
   async function item() {
-    run(["-C", source, "reset", "-q", "--hard", base]);
     await exec(
       sql`UPDATE run SET status='ended' WHERE status='active' AND id IN (SELECT run_id FROM runner_work WHERE ended_at IS NOT NULL)`,
     );
     const id = `item-${++sequence}`;
-    run(["--git-dir", mirror, "update-ref", candidateRef(`display-${id}`), base]);
     const sessionKey = `session-${sequence}`;
     const record = await insertQueuedItem(db, { id, now, sessionKey });
     const { run: started } = await beginImplementRun(db, id, now);
@@ -205,6 +182,12 @@ async function setup() {
       owner: "fixture",
       repo: "repository",
       remoteUrl: "https://github.com/fixture/repository.git",
+    });
+    await recordItemCandidate(db, {
+      itemId: id,
+      sha: base,
+      branch: record.branchName,
+      recordedAt: now,
     });
     return { id, runId: started.id };
   }
@@ -239,6 +222,8 @@ async function setup() {
   }
   /** A finished turn: optional runner events, then the result. */
   async function finish(command: RunCommand, runnerId: string, events: RunnerEvent[] = []) {
+    const { branchName } = (await getWorkItem(db, command.itemId))!;
+    refs.set(`refs/heads/${branchName}`, head);
     const grant = await work.issueGrant({
       runnerId,
       runId: command.runId,
@@ -324,9 +309,6 @@ async function setup() {
     dispatched?: (command: RunCommand, runnerId: string) => Promise<void>;
   }) {
     await reset();
-    // A and B tie on rank and load, and ULIDs minted in one millisecond order at random, so B
-    // stays offline until A has run the first turn.
-    await exec(sql`UPDATE runner SET last_seen_at=${now - 60_001} WHERE id=${runners.b}`);
     const record = await item();
     const notices: string[] = [];
     const turn = () =>
@@ -377,17 +359,10 @@ async function setup() {
     return { record, onA, onB, sealed, notices };
   }
   async function free() {
-    const deadline = Date.now() + 5_000;
     for (const [name, runnerId] of Object.entries(runners)) {
-      let occupied = (await runnerOccupancy(db, runnerId, now)).occupied;
-      while (occupied > 0) {
-        if (Date.now() > deadline)
-          throw new Error(
-            `Runner ${name.toUpperCase()} still holds ${occupied} slot(s) 5 s after the move ended`,
-          );
-        await delay(5);
-        occupied = (await runnerOccupancy(db, runnerId, now)).occupied;
-      }
+      await waitFor(async () => (await runnerOccupancy(db, runnerId, now)).occupied === 0, {
+        what: `runner ${name.toUpperCase()} to release its slots`,
+      });
     }
   }
   return {
@@ -402,11 +377,7 @@ async function setup() {
     get now() {
       return now;
     },
-    advance(ms: number) {
-      now += ms;
-    },
     backend,
-    source,
     item,
     next,
     finish,
