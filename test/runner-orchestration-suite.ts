@@ -21,9 +21,7 @@ export const RUNNER_ORCHESTRATION_PARTS = [
   { scenarios: ["reverify-lease", "rebase"], observations: 4 },
   { scenarios: ["rebase-failing"], observations: 2 },
   { scenarios: ["rebase-unreachable", "rebase-empty-report"], observations: 4 },
-  { scenarios: ["rebase-rate-limited"], observations: 2 },
-  { scenarios: ["rebase-missing-result"], observations: 2 },
-  { scenarios: ["rebase-missing-twice"], observations: 2 },
+  { scenarios: ["rebase-missing-check"], observations: 2 },
 ] as const;
 
 const identity = {

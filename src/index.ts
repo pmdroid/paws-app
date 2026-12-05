@@ -2325,7 +2325,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),
         remoteExecution,
-        closeoutChecksCommand: runtime.closeoutChecksCommand,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
         readDescriptionConfig: readRepositoryAgentConfig,
         repositoryProfile: function* (q, itemId, role, profile, repository, limits) {

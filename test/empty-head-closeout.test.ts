@@ -127,7 +127,6 @@ async function scenario(commits: boolean) {
     }),
     launch,
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
-    remoteCloseoutRetry: { attempts: 3, delayMs: 0 },
     closeoutGate: (options) => {
       const gate = createCloseoutGate(options);
       const record = (request: { headSha: string }) => gates.push(request.headSha);
@@ -193,7 +192,7 @@ test("a head with a new commit and an empty Closeout report still asks the block
     const question = (await findOpenQuestion(s.db, "ses_1"))!;
     expect(question.reason).not.toBe("nothing_to_publish");
     expect(question.body).toContain("the runner's Closeout listed no checks");
-    expect(s.checksRuns.length).toBe(2);
+    expect(s.checksRuns).toHaveLength(1);
     expect(s.gates.length).toBeGreaterThan(0);
   } finally {
     await s.close();

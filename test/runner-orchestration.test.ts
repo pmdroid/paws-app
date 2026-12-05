@@ -6,7 +6,7 @@ test("remote orchestration parts cover every scenario once", () => {
   expect(RUNNER_ORCHESTRATION_PARTS.flatMap((entry) => entry.scenarios).toSorted()).toEqual(
     [...RUNNER_ORCHESTRATION_SCENARIOS].toSorted(),
   );
-  expect(RUNNER_ORCHESTRATION_PARTS.reduce((sum, entry) => sum + entry.observations, 0)).toBe(36);
+  expect(RUNNER_ORCHESTRATION_PARTS.reduce((sum, entry) => sum + entry.observations, 0)).toBe(32);
 });
 
 runnerOrchestrationTests(0);

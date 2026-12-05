@@ -23,7 +23,6 @@ import {
   type RepositoryRuleMode,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { readSessionCloseout, sessionCloseoutPath } from "../src/closeout";
 import { attachOrchestrator, itemPathId } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import type { RuntimeList } from "../src/runtimes";
@@ -141,7 +140,6 @@ async function verified(
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
-      closeoutChecksCommand: Boolean(rulecheck),
       ...(itemRunners
         ? {
             // oxlint-disable-next-line require-yield
@@ -170,12 +168,6 @@ async function verified(
     db,
     reviewed,
     verification,
-    async rulecheckReport() {
-      const file = sessionCloseoutPath(layout.pawsRoot, itemPathId(await state()));
-      return JSON.parse(
-        (readSessionCloseout(file + ".rulecheck") ?? readSessionCloseout(file))!.report,
-      );
-    },
     async verdict() {
       const task = itemPathId(await state());
       return Bun.file(path.join(layout.pawsRoot, "runs", task, "closeout-verdict.json")).json();
@@ -337,14 +329,9 @@ test("Closeout schedules runner Rulecheck before review with no policy commands"
 test("a missing runner Rulecheck result blocks Closeout as Not evaluated", async () => {
   await using f = await verified("missing");
   expect(f.verification).toEqual(["rulecheck"]);
-  expect(await f.rulecheckReport()).toMatchObject({
-    blocked: "Rulecheck: Not evaluated (the runner returned no valid Rulecheck result).",
-    rulecheck: {
-      outcome: "not_evaluated",
-      reason: "the runner returned no valid Rulecheck result",
-    },
-  });
-  expect(JSON.stringify(await listOpenQuestions(f.db))).toContain("Rulecheck: Not evaluated");
+  expect(JSON.stringify(await listOpenQuestions(f.db))).toContain(
+    "Rulecheck: Not evaluated (the runner returned no valid Rulecheck result).",
+  );
 });
 
 for (const outcome of ["findings", "unjudged"] as const) {

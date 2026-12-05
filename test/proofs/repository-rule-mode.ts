@@ -27,7 +27,6 @@ async function runner(input: RunAgentOptions): Promise<RunAgentResult> {
 export default {
   ...stop,
   closeoutGate: undefined,
-  closeoutChecksCommand: true,
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary: "Closeout enforces Rulecheck from main even when the candidate requests shadow mode.",
   files: {
