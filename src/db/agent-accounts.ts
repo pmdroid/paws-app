@@ -114,7 +114,7 @@ const accountColumns = (q: Q) => {
   };
 };
 const account = (
-  row: Omit<Q["t"]["agentAccount"]["$inferSelect"], "concurrency" | "position" | "extraUsage">,
+  row: Pick<Q["t"]["agentAccount"]["$inferSelect"], keyof ReturnType<typeof accountColumns>>,
 ): AgentAccount => ({
   ...row,
   agent: row.agent as RunnerCodingAgent,

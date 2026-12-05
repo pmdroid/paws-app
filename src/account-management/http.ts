@@ -10,6 +10,7 @@ import {
   ownerHasAgentAccountSteps,
   orderAgentAccountsSteps,
   setAgentAccountEnabledSteps,
+  setAgentAccountAuthSteps,
   setAgentAccountExtraUsageSteps,
   removeAgentAccountSteps,
   renameAgentAccountSteps,
@@ -18,7 +19,12 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
-import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
+import {
+  API_KEY_FILE,
+  agentCredentialAuth,
+  readAgentCredentialSteps,
+  writeAgentCredentialSteps,
+} from "../credentials";
 import {
   ClaudeOAuthTokenSchema,
   claudeTokenHealth,
@@ -46,7 +52,6 @@ const PastedKey = z.strictObject({
     .trim()
     .regex(/^\S{1,512}$/),
 });
-const API_KEY_FILE = ".paws/api-key.json";
 const TOKEN_DAYS = 365;
 
 const STATUS: Record<string, number> = {
@@ -105,20 +110,22 @@ export function createAccountManagement(
         const accounts = await store.run((q) =>
           agentAccountOverviewSteps(q, workspaceId, now(), userId),
         );
-        const metadata = await store.run(function* (q) {
+        const metadata = await store.transaction(function* (q) {
           const result = [];
           for (const account of accounts) {
             const stored =
               options.secretsDir && account.credential
-                ? yield* readAgentCredentialSteps(q, options.secretsDir, account.id)
+                ? yield* readAgentCredentialSteps(q, options.secretsDir, account.id, true)
                 : null;
             const files: { path: string; data: string }[] = stored?.blob
               ? JSON.parse(stored.blob)
               : [];
-            if (files.some((entry) => entry.path === API_KEY_FILE)) {
+            const auth = stored?.blob ? agentCredentialAuth(files) : null;
+            if (auth) yield* setAgentAccountAuthSteps(q, account.id, auth);
+            if (auth === "api_key") {
               result.push({
                 ...account,
-                auth: "api_key",
+                auth,
                 usage: { limits: [], observedAt: now(), unavailable: "Billed per use" },
               });
               continue;
@@ -276,6 +283,7 @@ export function createAccountManagement(
             blob,
             now: createdAt,
             replaced: true,
+            auth: "subscription",
           });
           if (written !== "written") throw new Error("Agent credential write conflicted");
           yield* bindToOwnerRunnersSteps(q, accountId!, createdAt);
@@ -320,6 +328,7 @@ export function createAccountManagement(
             blob,
             now: createdAt,
             replaced: true,
+            auth: "api_key",
           });
           if (written !== "written") throw new Error("Agent credential write conflicted");
           yield* bindToOwnerRunnersSteps(q, accountId!, createdAt);

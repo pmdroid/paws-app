@@ -15,6 +15,12 @@ import {
 import { journal, journalCaught } from "../journal";
 import { openSecret, sealSecret } from "./files";
 
+export const API_KEY_FILE = ".paws/api-key.json";
+
+export function agentCredentialAuth(files: { path: string }[]) {
+  return files.some((file) => file.path === API_KEY_FILE) ? "api_key" : "subscription";
+}
+
 export type AgentCredential = Omit<AgentCredentialCiphertext, "ciphertext"> & {
   blob: string | null;
 };
@@ -23,8 +29,9 @@ export function* readAgentCredentialSteps(
   q: Q,
   secretsDir: string,
   accountId: string,
+  lock = false,
 ): Steps<AgentCredential | null> {
-  const stored = yield* agentCredentialCiphertextSteps(q, accountId);
+  const stored = yield* agentCredentialCiphertextSteps(q, accountId, lock);
   if (!stored) return null;
   const { ciphertext, ...rest } = stored;
   return {
@@ -46,6 +53,7 @@ export function* writeAgentCredentialSteps(
     blob: string;
     now: number;
     replaced?: boolean;
+    auth?: "subscription" | "api_key";
   },
 ): Steps<AgentCredentialWrite> {
   const { blob, replaced, ...write } = input;

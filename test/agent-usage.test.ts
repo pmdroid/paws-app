@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
-import type { Db } from "../src/db";
+import { saveProviderUsageSteps, type Db } from "../src/db";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import type { RunnerWork } from "../src/runner-work";
 import {
   describePglite,
   insertWorkItem,
+  seed,
   withoutForeignKeys,
   type PgliteTestDb,
 } from "./pglite-fixtures";
@@ -103,6 +104,46 @@ const usage = (input: number, output: number, total: number, amount: number) => 
 });
 
 describePglite((connect) => {
+  test("turn billing uses account auth and prefers result limits over a stored reading", async () => {
+    const { db, submit } = await fixture(connect);
+    const account = { id: "account", workspaceId: "workspace", agent: "claude" };
+    await seed(db, (q) =>
+      q.orm
+        .insert(q.t.agentAccount)
+        .values({ ...account, label: "Billing", createdAt: 0, updatedAt: 0 }),
+    );
+    const setAuth = (auth: "api_key" | "subscription") =>
+      seed(db, (q) =>
+        q.orm.update(q.t.agentAccount).set({ auth }).where(eq(q.t.agentAccount.id, account.id)),
+      );
+    const spent = { window: "weekly", usedPercent: 100, resetsAt: null };
+    const available = { window: "5-hour", usedPercent: 99, resetsAt: null };
+    const saveLimits = (limits: NonNullable<RunnerResult["agentLimits"]>, observedAt: number) =>
+      db.transaction((q) => saveProviderUsageSteps(q, account, limits, observedAt));
+    await submit(runCommand(1), { agentLimits: [spent] });
+    await setAuth("api_key");
+    await submit(runCommand(2), { agentLimits: [spent] });
+    await setAuth("subscription");
+    await saveLimits([available], 900);
+    await submit(runCommand(3), { agentLimits: [available, spent] });
+    await submit(runCommand(4));
+    await saveLimits([spent], 901);
+    await submit(runCommand(5), { agentLimits: [available] });
+    await submit(runCommand(6));
+    await saveLimits([spent], 1_001);
+    await submit(runCommand(7));
+
+    expect((await usageRows(db)).map((row) => row.billing)).toEqual([
+      null,
+      "pay_per_use",
+      "extra_usage",
+      "included",
+      "included",
+      "extra_usage",
+      "included",
+    ]);
+  });
+
   test("each turn stores its usage as the change since the session's previous report", async () => {
     const { db, submit } = await fixture(connect);
 
@@ -132,6 +173,7 @@ describePglite((connect) => {
       agent: "claude",
       model: "reported-model",
       accountId: "account",
+      billing: null,
       sessionId: "session",
       inputTokens: 100,
       outputTokens: 20,

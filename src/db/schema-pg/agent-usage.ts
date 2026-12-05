@@ -1,4 +1,5 @@
-import { bigint, boolean, index, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { bigint, boolean, check, index, pgTable, text, unique } from "drizzle-orm/pg-core";
 
 const count = (name: string) => bigint(name, { mode: "number" });
 
@@ -19,6 +20,7 @@ export const agentUsage = pgTable(
     agent: text().notNull(),
     model: text(),
     accountId: text("account_id"),
+    billing: text({ enum: ["included", "extra_usage", "pay_per_use"] }),
     sessionId: text("session_id"),
     inputTokens: count("input_tokens"),
     outputTokens: count("output_tokens"),
@@ -39,6 +41,10 @@ export const agentUsage = pgTable(
     observedAt: bigint("observed_at", { mode: "number" }).notNull(),
   },
   (table) => [
+    check(
+      "agent_usage_billing_check",
+      sql`${table.billing} IN ('included', 'extra_usage', 'pay_per_use')`,
+    ),
     unique("agent_usage_result")
       .on(table.runId, table.generation, table.commandId)
       .nullsNotDistinct(),

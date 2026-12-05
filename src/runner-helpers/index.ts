@@ -506,6 +506,7 @@ export function createRunnerHelpers(options: {
           model: parsed.identity?.model ?? command.profile.model ?? null,
           accountId: command.account?.accountId ?? null,
           observedAt: now(),
+          agentLimits: parsed.agentLimits,
           ...(parsed.usage ? { usage: parsed.usage } : {}),
         });
         return { duplicate: false };

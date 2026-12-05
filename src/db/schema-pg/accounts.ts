@@ -32,6 +32,7 @@ export const agentAccount = pgTable(
     concurrency: bigint({ mode: "number" }),
     position: bigint({ mode: "number" }).default(1).notNull(),
     extraUsage: integer("extra_usage").default(0).notNull(),
+    auth: text({ enum: ["subscription", "api_key"] }),
   },
   (table) => [
     foreignKey({
@@ -48,6 +49,7 @@ export const agentAccount = pgTable(
     check("agent_account_check_3", sql`length(label) BETWEEN 1 AND 80`),
     check("agent_account_check_5", sql`enabled IN (0,1)`),
     check("agent_account_check_6", sql`concurrency IS NULL OR concurrency BETWEEN 1 AND 64`),
+    check("agent_account_auth_check", sql`${table.auth} IN ('subscription', 'api_key')`),
   ],
 );
 
