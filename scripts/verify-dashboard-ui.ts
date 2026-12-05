@@ -807,6 +807,24 @@ async function verifyCosts() {
       };
       if (params.has("kind"))
         return route.fulfill({ json: { total: { runner: { micros: 750_000 } }, entries: [] } });
+      if (params.get("group") === "member") {
+        return route.fulfill({
+          json: {
+            total,
+            entries: [
+              { ...total, key: "system", label: "System", runner: { micros: 9_000_000 } },
+              { ...total, key: "01M7P35P72SJB1JDFPCXPPXWX8", label: "Ada" },
+              { ...total, key: null },
+              { ...total, key: "member-2" },
+            ],
+          },
+        });
+      }
+      if (params.get("group") === "item") {
+        return route.fulfill({
+          json: { total, entries: [{ ...total, key: issueId, label: "Add cost totals" }] },
+        });
+      }
       const day = Date.parse(params.get("to")!);
       const daily = [0, 1, 3, 5, 6, 9, 12, 16, 20, 25].map((offset) => {
         const factor = ((offset % 5) + 2) / 8;
@@ -881,6 +899,25 @@ async function verifyCosts() {
     await expect(table).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: join(out, `costs-${width}.png`), animations: "disabled" });
+    if (admin) {
+      await group.selectOption("member");
+      await expect(table.getByRole("rowheader")).toHaveText([
+        "Unassigned",
+        "Ada",
+        "member-2",
+        "System",
+      ]);
+      await page.screenshot({
+        path: join(out, `costs-member-${width}.png`),
+        animations: "disabled",
+      });
+    }
+    await group.selectOption("item");
+    const issueRow = table.getByRole("rowheader", { name: `${issueId} · Add cost totals` });
+    await expect(issueRow.getByRole("link", { name: issueId })).toHaveAttribute(
+      "href",
+      `/dashboard/issues/${issueId}`,
+    );
     const project = requestFor("project", 30);
     await group.selectOption("project");
     await project;
