@@ -385,6 +385,7 @@ export async function openRunnerRuntime(options: {
     }
   }
   const deniedReported = new Set<string>();
+  let unsupportedCloseoutChecksReported = false;
   const stopWaitMs = options.stopWaitMs ?? 5_000;
   const settle = (work: readonly (Promise<unknown> | undefined)[], waitMs = stopWaitMs) =>
     Promise.race([
@@ -2225,6 +2226,13 @@ export async function openRunnerRuntime(options: {
       report(error);
       return { commands: [], rejected: [], deniedRepositories: [] };
     });
+    if (
+      !unsupportedCloseoutChecksReported &&
+      polled.rejected.some((reason) => reason === "unsupported_closeout_checks")
+    ) {
+      unsupportedCloseoutChecksReported = true;
+      report(new Error('Runner refused a run command. closeoutChecks only accepts "full".'));
+    }
     for (const repository of polled.deniedRepositories) {
       if (deniedReported.has(repository)) continue;
       deniedReported.add(repository);

@@ -480,7 +480,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           ? { closeoutBasePath: options.closeoutBasePath }
           : {}),
         allowCloseoutRun: options.readOnly !== true,
-        closeoutChecks: options.closeoutChecks,
         closeoutStopLimits: options.closeoutStopLimits,
         ...(options.closeoutRulesFirst ? { closeoutRulesFirst: true } : {}),
         fromCi: options.fromCi,
