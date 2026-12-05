@@ -8,7 +8,7 @@ import { useGitReader } from "../../src/closeout-spec";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
-import { systemClock, WORK_ITEM_STATES } from "../../src/core";
+import { systemClock, WORK_ITEM_STATES, type Clock } from "../../src/core";
 import {
   getItemCandidate,
   recordItemCandidate,
@@ -529,6 +529,7 @@ export type ProofContext = {
     done: () => boolean | Promise<boolean>,
     timeoutMs?: number,
   ): Promise<boolean>;
+  flushLinear(): Promise<void>;
   expect(name: string, passed: boolean, observed?: unknown): void;
 };
 
@@ -550,6 +551,8 @@ export type Proof = {
   forbidRepos?: boolean;
   files?: Record<string, string>;
   reviewer?: CodexReviewer;
+  clock?: Clock;
+  linearSessionDetail?: OrchestratorOptions["linearSessionDetail"];
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   member?: { login: string; token: string; refused?: number };
   runnerSignIn?: { runner: string; signedIn: boolean };
@@ -674,8 +677,9 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const { launch, launches } = scriptedAgent(dir, pawsRoot, proof.agent, proof.agentOptions);
   const [owner, repo] = ACME.repository.split("/") as [string, string];
   const attach = () => {
-    const jobs = new JobLoop(db, systemClock);
-    const outbox = new OutboxDispatcher(db, systemClock);
+    const clock = proof.clock ?? systemClock;
+    const jobs = new JobLoop(db, clock, proof.clock ? { leaseMs: 60 * 60_000 } : {});
+    const outbox = new OutboxDispatcher(db, clock);
     const orchestrator = attachOrchestrator({
       ...(proof.reviewer || proof.closeoutGate
         ? {
@@ -686,6 +690,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
           }
         : {}),
       store: db,
+      clock,
+      linearSessionDetail: proof.linearSessionDetail,
       modelCatalogs: proof.modelCatalogs,
       remoteExecution: proof.remoteExecution?.(db),
       readRepositoryConfig: proof.readRepositoryConfig,
@@ -937,6 +943,10 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         await Bun.sleep(20);
       }
       return await done();
+    },
+    async flushLinear() {
+      await orchestrator.flushPosts();
+      while ((await outbox.tick()).length) await outbox.idle();
     },
     expect(assertion, passed, observed = null) {
       assertions.push({ name: assertion, passed, observed });
