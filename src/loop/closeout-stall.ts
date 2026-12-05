@@ -22,15 +22,12 @@ import { askSteps } from "./operations";
 
 const QUIET_WITHOUT_RUNNER_MS = 15 * 60_000;
 
-/**
- * The retry is keyed on the item and head, not the run: `run.reverify` opens a new run for the
- * same head, and the key must still find its one automatic retry after that and after a restart.
- */
 export async function recoverStalledCloseout(
   store: Db,
   input: {
     now: number;
     candidateCiMaxWaitMs?: number;
+    retryLimit?: (item: WorkItemRecord) => Promise<number | undefined>;
     cancel: (itemId: string) => Promise<void>;
     journal: (line: string) => void;
     checksActivity?: (itemId: string) => { since: number; running: boolean } | undefined;
@@ -55,13 +52,14 @@ export async function recoverStalledCloseout(
     `closeout-stall:${item.id}:${item.checkpoint?.wipCommit ?? ""}`;
   const times = await store.run((q) => listLastWorkItemEventTimesSteps(q, ids));
   const progress = await store.run((q) => listCloseoutProgressSteps(q, ids));
-  const jobs = await store.run((q) => listJobsSteps(q, items.map(keyOf)));
+  const keysFor = (item: WorkItemRecord) => [keyOf(item), `${keyOf(item)}:2`, `${keyOf(item)}:3`];
+  const jobs = await store.run((q) => listJobsSteps(q, items.flatMap(keysFor)));
   for (const item of items) {
     const id = item.id;
     const head = item.checkpoint?.wipCommit ?? "";
     const records = progress.filter((p) => p.itemId === id);
-    const key = keyOf(item);
-    const retry = jobs.find((job) => job.jobKey === key);
+    const keys = keysFor(item);
+    const retries = jobs.filter((job) => keys.some((key) => key === job.jobKey));
     const agentCloseout = await store.run((q) =>
       listAgentCloseoutSteps(q, item.currentRunId ? [item.currentRunId] : []),
     );
@@ -82,7 +80,7 @@ export async function recoverStalledCloseout(
     const since = Math.max(
       checks?.since ?? 0,
       times.get(id) ?? 0,
-      retry?.createdAt ?? 0,
+      ...retries.map((retry) => retry.createdAt),
       runnerEventAt ?? 0,
       ...records.map((p) => p.updatedAt),
       ...agentCloseout.map((e) => e.at),
@@ -90,6 +88,7 @@ export async function recoverStalledCloseout(
     if (input.now - since < QUIET_WITHOUT_RUNNER_MS) continue;
     // A failed cancel must not stop the sweep: the job would go dead and strand the other items.
     try {
+      const limit = (await input.retryLimit?.(item)) ?? 1;
       // Fence the old job before joining it, preventing a competing finalizer recovery.
       await store.run((q) =>
         cancelOpenJobsSteps(q, { itemId: id, reason: "Closeout stalled", now: input.now }),
@@ -98,15 +97,15 @@ export async function recoverStalledCloseout(
       const enqueued = await store.transaction(function* (q) {
         const current = yield* getWorkItemSteps(q, id);
         if (current?.state !== "verifying" || current.version !== item.version) return false;
-        if (!retry) {
+        if (retries.length < limit) {
           const { inserted } = yield* enqueueJobOnceSteps(q, {
             queue: JOB_KIND.reverify,
-            jobKey: key,
+            jobKey: keys[retries.length]!,
             payload: { itemId: id },
             now: input.now,
           });
           input.journal(
-            `closeout stalled for ${Math.floor((input.now - since) / 60_000)} min, re-running once`,
+            `closeout stalled for ${Math.floor((input.now - since) / 60_000)} min, ${limit === 1 ? "re-running once" : `retry ${retries.length + 1} of ${limit}`}`,
           );
           return inserted;
         }
@@ -114,7 +113,7 @@ export async function recoverStalledCloseout(
           q,
           { itemId: id, runId: item.currentRunId, sessionId: item.sessionKey! },
           "closeout-help",
-          "Closeout stalled again after its automatic retry. Retry Closeout on this head, or send back to the agent?",
+          `Closeout stalled after ${retries.length} automatic retries. Retry Closeout on this head, or send back to the agent?`,
           {
             options: [RETRY_CLOSEOUT, "Send back to the agent"],
             now: input.now,
@@ -131,7 +130,7 @@ export async function recoverStalledCloseout(
           policyDigest: last?.policyDigest ?? "",
           failedChecks: [],
           retryBaseline: [],
-          summary: "Closeout stalled twice on the same head.",
+          summary: `Closeout stalled on the same head after ${retries.length} automatic retries.`,
         });
         return false;
       });

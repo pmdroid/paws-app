@@ -5,13 +5,13 @@ import { acceptGitHubDelivery } from "../../src/loop";
 import close from "./unchanged-pull-close";
 import type { Proof, ProofContext } from "./harness";
 
-async function waitingForCi(proof: ProofContext) {
+export async function waitingForCi(proof: ProofContext) {
   return (await listJobs(proof.store)).some(
     (job) => job.queue === JOB_KIND.merge && job.status === "pending" && job.runAt > Date.now(),
   );
 }
 
-async function failRerun(proof: ProofContext, deliveryId: string) {
+export async function failRerun(proof: ProofContext, deliveryId: string) {
   proof.github.ci.pending = false;
   await acceptGitHubDelivery(
     proof.store,
@@ -88,7 +88,7 @@ const rerunTool = {
 } as const;
 
 export default {
-  covers: ["src/loop/orchestrator.ts", "src/loop/ci-rerun.ts", "src/db/ci-reruns.ts"],
+  covers: ["src/loop/orchestrator.ts", "src/merge/ci-rerun.ts", "src/db/ci-reruns.ts"],
   summary:
     "An agent reruns CI after the automatic rerun fails. With the accepted head unchanged, the merge lane waits for CI and the turn uses the last fix round.",
   ciPending: true,

@@ -38,3 +38,5 @@ export {
   wakeMergesBehind,
   type MergeWait,
 } from "./wait";
+
+export { rerunItemCi } from "./ci-rerun";

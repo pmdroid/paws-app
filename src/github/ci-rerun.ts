@@ -28,7 +28,9 @@ const checkRunsSchema = z.object({
   ),
 });
 
-export type CiRerunTarget = { prNumber: number } | { candidate: { head: string; run: number } };
+export type CiRerunTarget =
+  | { prNumber: number }
+  | { candidate: { head: string } & ({ run: number } | { runs: number[] }) };
 
 export type CiRerunRequest = {
   client: GitHubClient;
@@ -72,9 +74,13 @@ function permissionRefusal(what: string, status: number, body: unknown): string 
 
 async function rerunOnce(input: CiRerunInput): Promise<CiRerunResult> {
   if ("candidate" in input) {
-    const { head, run } = input.candidate;
+    const { head } = input.candidate;
     if (await input.alreadyRerun(head)) return { answer: CI_ALREADY_RERUN };
-    return rerunJobs(input, head, [run]);
+    return rerunJobs(
+      input,
+      head,
+      "runs" in input.candidate ? input.candidate.runs : [input.candidate.run],
+    );
   }
   const token = await acquireOperationToken(input, "merge");
   const request = (method: "GET", path: string) =>

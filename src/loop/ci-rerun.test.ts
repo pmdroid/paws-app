@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { getWorkItem, insertQueuedItem, listCiReruns, type Db } from "../db";
 import { CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING, type GitHubClient } from "../github";
-import { rerunItemCi } from "./ci-rerun";
+import { rerunItemCi } from "../merge";
 import { tempStore } from "../../test/pglite";
 
 const head = "c".repeat(40);

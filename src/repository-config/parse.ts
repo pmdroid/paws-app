@@ -22,12 +22,20 @@ export type RepositoryRules = { mode?: "shadow" | "enforce" };
 
 type RepositoryCloseout = { test?: "runner" | "ci" };
 
+type RepositoryLimits = {
+  ci_fix_attempts?: number;
+  ci_reruns?: number;
+  closeout_stall_retries?: number;
+  turn_recoveries?: number;
+};
+
 export type RepositoryConfig = {
   vm: RepositoryVm;
   description?: string;
   agents?: z.infer<typeof agentsSchema>;
   rules?: RepositoryRules;
   closeout?: RepositoryCloseout;
+  limits?: RepositoryLimits;
   mainCommit?: string;
   error?: string;
 };
@@ -39,6 +47,7 @@ type ConfigDocument = {
   agents?: unknown;
   rules?: RepositoryRules;
   closeout?: RepositoryCloseout;
+  limits?: RepositoryLimits;
 };
 
 const agentsSchema = z.object({
@@ -94,6 +103,7 @@ export function parseRepositoryConfig(text: string): RepositoryConfig {
     ...(value.description === undefined ? {} : { description: value.description }),
     ...(value.rules === undefined ? {} : { rules: value.rules }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
+    ...(value.limits === undefined ? {} : { limits: value.limits }),
     vm: { ...value.vm, packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),
   };

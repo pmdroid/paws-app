@@ -152,6 +152,24 @@ async function verifyingItem(id: string, db: Db, now: number) {
   });
 }
 
+test("zero automatic retries asks on the first stall", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const now = Date.now() + 1_000;
+    await verifyingItem("stalled", db, now);
+    await recoverStalledCloseout(db, {
+      now: now + 16 * 60_000,
+      retryLimit: async () => 0,
+      cancel: async () => {},
+      journal: () => {},
+    });
+    expect(await listJobs(db)).toHaveLength(0);
+    expect((await findOpenQuestion(db, "ses-stalled"))?.body).toContain("Closeout stalled");
+  } finally {
+    await close();
+  }
+});
+
 test("runner events and a live lease protect quiet Closeout checks", async () => {
   const { db, close } = await tempStore();
   try {
