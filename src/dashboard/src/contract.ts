@@ -1065,6 +1065,7 @@ export interface OverviewIssue extends Pick<
   | "doing"
   | "activeMs"
 > {
+  workState?: "paused" | "failed";
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
   run: { state: RunState; usagePause?: StatusUsagePause } | null;
   verdict:
@@ -1182,6 +1183,15 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     project: readItemProject(body.project, `${path}.project`),
     blockers: stringArray(body, "blockers", path),
     pr: readPr(body.pr, `${path}.pr`),
+    ...(body.workState === undefined
+      ? {}
+      : {
+          workState: oneOf(
+            string(body, "workState", path),
+            ["paused", "failed"] as const,
+            `${path}.workState`,
+          ),
+        }),
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
     ...optional("mergeQueue", readMergeQueue),

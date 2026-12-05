@@ -303,10 +303,13 @@ describe("status views", () => {
     Object.assign(manual!, { state: "needs_human", runId: null });
     Object.assign(planning!, { state: "planning", runId: null });
     run.state = "paused";
-    const html = render(model({ snapshot })).content;
+    const input = model({ snapshot });
+    input.overview!.issues.find((item) => item.id === paused!.id)!.workState = "paused";
+    input.overview!.issues.find((item) => item.id === failed!.id)!.workState = "failed";
+    const html = render(input).content;
     expect(tallies(html)).toEqual([3, 1, 0, 0]);
     expect(overviewIds(html)).toEqual([paused!.id, failed!.id, manual!.id, active!.id]);
-    expect(overviewRow(html, paused!.id)).toContain("This issue is paused");
+    expect(overviewRow(html, paused!.id)).toContain('title="Paused"');
   });
 
   test("overview lists a verdict as needing a person only while the item is stopped on it", () => {

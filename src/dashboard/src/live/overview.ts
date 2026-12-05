@@ -65,7 +65,7 @@ import {
   type LiveStatusOptions,
 } from "./provider";
 
-const FINISHED_ITEM_STATES: ReadonlySet<string> = new Set(["merged", "completed", "stopped"]);
+const FINISHED_ITEM_STATES: ReadonlySet<string> = new Set(["merged", "completed", "cancelled"]);
 export const OVERVIEW_RECENTLY_MERGED = 5;
 
 export async function readOverview(
@@ -104,9 +104,7 @@ export async function readOverview(
   );
   const shown = listed.filter(
     (record) =>
-      !FINISHED_ITEM_STATES.has(itemState(record.state)) ||
-      asked.has(publicId(record)) ||
-      merged.has(record),
+      !FINISHED_ITEM_STATES.has(record.state) || asked.has(publicId(record)) || merged.has(record),
   );
   const places = mergePlaces(await store.run((q) => listMergeQueuesSteps(q)), visible);
   const firstQuestion = new Map<string, string>();
@@ -266,6 +264,7 @@ function overviewIssue(record: WorkItemRecord, context: IssueContext): OverviewI
     id,
     title: textOr(record.title, id),
     state: itemState(record.state),
+    ...(record.state === "paused" || record.state === "failed" ? { workState: record.state } : {}),
     project: itemProject(context.facts.get(record.id)),
     blockers,
     pr: pullRequest(record, context.rows, context.options.project?.repo),

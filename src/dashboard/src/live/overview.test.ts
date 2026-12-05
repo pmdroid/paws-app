@@ -9,6 +9,7 @@ import {
   enterMergeQueue,
   insertLinkAsk,
   insertQueuedItem,
+  markRun,
   saveCandidateRiskSteps,
   recordAccountObservation,
   upsertCloseoutStep,
@@ -191,6 +192,65 @@ describe("overview resource", () => {
     const parsed = parseOverviewResponse(JSON.parse(JSON.stringify(await live.overview())));
     if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.response.issues.find((issue) => issue.id === "ENG-2")?.activeMs).toBe(0);
+  });
+
+  test("Needs you offers Resume and Retry for paused and failed work", async () => {
+    const db = await fixture();
+    const paused = "ENG-2";
+    const failed = "ENG-8";
+    const pausedRun = (
+      await db.run((q) => q.all(q.orm.select().from(q.t.run).where(eq(q.t.run.itemId, paused))))
+    )[0]!;
+    await markRun(db, pausedRun.id, "ended", NOW - 500);
+    await applyWorkItemEvent(db, paused, "pause", { now: NOW - 400 });
+    await applyWorkItemEvent(db, "ENG-1", "pause", { now: NOW - 300 });
+    await insertQueuedItem(db, { id: failed, title: "Failed", sessionKey: "s1", now: NOW - 600 });
+    await beginImplementRun(db, failed, NOW - 500);
+    await applyWorkItemEvent(db, failed, "run_failed", {
+      now: NOW - 400,
+      reason: "Question owner is stale\nInternal details",
+    });
+    for (const [id, state] of [
+      ["ENG-9", "completed"],
+      ["ENG-10", "merged"],
+    ] as const) {
+      await insertQueuedItem(db, { id, title: state, sessionKey: "s1", now: NOW - 500 });
+      await seed(db, (q) =>
+        q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)),
+      );
+    }
+
+    const live = createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} });
+    const parsed = parseOverviewResponse(await live.overview());
+    if (!parsed.ok) throw new Error(parsed.error);
+    const overview = parsed.response;
+    const pausedItem = overview.issues.find((item) => item.id === paused)!;
+    pausedItem.run = { state: "done" };
+    const attention = () => section(overviewHtml(overview), "attention-heading", "flight-heading");
+    const html = attention();
+    expect(html).toContain('title="Paused">Paused</span>');
+    expect(html).toContain(
+      `href="/issues/${paused}#execution-controls" aria-label="Resume: ${paused}">Resume</a>`,
+    );
+    expect(html).toContain(
+      'href="/issues/ENG-1#execution-controls" aria-label="Resume: ENG-1">Resume</a>',
+    );
+    expect(html).toContain("Failed: Question owner is stale");
+    expect(html).not.toContain("Internal details");
+    expect(html).toContain(`href="/issues/${failed}" aria-label="Retry: ${failed}">Retry</a>`);
+    for (const id of ["ENG-6", "ENG-7", "ENG-9", "ENG-10"])
+      expect(html).not.toContain(`data-overview-open="${id}"`);
+    expect(overviewHtml(overview)).toContain('data-overview-open="ENG-10"');
+
+    overview.questions.push({
+      id: "q-failed",
+      itemId: failed,
+      title: "Choose an owner",
+      linkAsk: null,
+    });
+    expect(attention()).toContain("Choose an owner");
+    expect(attention()).toContain('href="/questions/q-failed"');
+    expect(attention()).not.toContain("Retry");
   });
 
   test("keeps the risk decision card anchor and does not call a held reviewer check failed", async () => {
