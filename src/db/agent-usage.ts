@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, isNotNull, lt, sql, type SQLWrapper } from "drizzle-orm";
 import { ulid } from "../core";
+import { providerUsageSteps } from "./account-provider-usage";
 import {
   costConditions,
   costGrouping,
@@ -10,6 +11,7 @@ import {
   type CostQuery,
 } from "./cost-query";
 import type { Q, Steps } from "./db";
+import type { RunnerAgentLimit } from "./runners";
 
 const COUNTERS = ["input", "output", "thought", "cachedRead", "cachedWrite", "total"] as const;
 type Counter = (typeof COUNTERS)[number];
@@ -26,12 +28,38 @@ type AgentTurnUsage = {
   model: string | null;
   accountId: string | null;
   observedAt: number;
+  agentLimits?: RunnerAgentLimit[];
   usage?: {
     tokens?: Partial<Record<(typeof COUNTERS)[number], number>>;
     cost?: { amount: number; currency: string };
     sessionId?: string;
   };
 };
+
+function* billingSteps(q: Q, turn: AgentTurnUsage) {
+  if (turn.accountId === null) return null;
+  const { agentAccount: a } = q.t;
+  const account = yield* q.one(
+    q.orm
+      .select({ auth: a.auth })
+      .from(a)
+      .where(and(eq(a.id, turn.accountId), eq(a.workspaceId, turn.workspaceId))),
+  );
+  if (!account?.auth) return null;
+  if (account.auth === "api_key") return "pay_per_use" as const;
+  let limits = turn.agentLimits;
+  if (!limits?.length) {
+    const stored = yield* providerUsageSteps(q, turn.accountId);
+    if (stored?.limitsJson) {
+      const reading = JSON.parse(stored.limitsJson) as {
+        observedAt: number;
+        limits: RunnerAgentLimit[];
+      };
+      if (reading.observedAt <= turn.observedAt) limits = reading.limits;
+    }
+  }
+  return limits?.some((limit) => limit.usedPercent >= 100) ? "extra_usage" : "included";
+}
 
 function* previousSteps(q: Q, turn: AgentTurnUsage, sessionId: string) {
   const { agentUsage: u } = q.t;
@@ -115,6 +143,7 @@ export function* recordAgentUsageSteps(q: Q, turn: AgentTurnUsage): Steps<void> 
         agent: turn.agent,
         model: turn.model,
         accountId: turn.accountId,
+        billing: yield* billingSteps(q, turn),
         sessionId,
         inputTokens: delta("input"),
         outputTokens: delta("output"),

@@ -81,7 +81,11 @@ import {
   getAgentAccountSteps,
   runnerSignInsOnDiskSteps,
 } from "../db";
-import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
+import {
+  agentCredentialAuth,
+  readAgentCredentialSteps,
+  writeAgentCredentialSteps,
+} from "../credentials";
 import { journal, journalCaught } from "../journal";
 import type { KeyObject } from "node:crypto";
 import {
@@ -826,6 +830,7 @@ export function createRunnerWork(options: {
           version: input.version,
           blob,
           now: now(),
+          auth: agentCredentialAuth(input.files),
         });
         if (result !== "stale_version") return result;
         const stored = yield* readAgentCredentialSteps(q, secretsDir, input.accountId);

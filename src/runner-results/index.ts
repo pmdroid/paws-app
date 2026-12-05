@@ -166,6 +166,7 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
             model: result.identity?.model ?? command.profile.model ?? null,
             accountId: command.account?.accountId ?? null,
             observedAt: at,
+            agentLimits: result.agentLimits,
             ...(result.usage ? { usage: result.usage } : {}),
           });
         }

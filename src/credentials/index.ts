@@ -35,6 +35,8 @@ export {
   type CredentialKind,
 } from "./store";
 export {
+  API_KEY_FILE,
+  agentCredentialAuth,
   migrateAgentCredentials,
   readAgentCredentialSteps,
   writeAgentCredentialSteps,

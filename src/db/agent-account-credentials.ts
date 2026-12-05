@@ -28,8 +28,15 @@ export function agentCredentialSecretJoin(q: Q) {
 export function* agentCredentialCiphertextSteps(
   q: Q,
   accountId: string,
+  lock = false,
 ): Steps<AgentCredentialCiphertext | null> {
   const { agentAccountCredential: c, secret: s } = q.t;
+  if (lock) {
+    const locked = yield* q.one(
+      q.orm.select({ id: c.accountId }).from(c).where(eq(c.accountId, accountId)).for("update"),
+    );
+    if (!locked) return null;
+  }
   const row = yield* q.one(
     q.orm
       .select({
@@ -46,6 +53,20 @@ export function* agentCredentialCiphertextSteps(
   return row
     ? { ...row, ciphertext: row.ciphertext ?? "", agent: row.agent as RunnerCodingAgent }
     : null;
+}
+
+export function* setAgentAccountAuthSteps(
+  q: Q,
+  accountId: string,
+  auth: "subscription" | "api_key",
+): Steps<void> {
+  const { agentAccount: a } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(a)
+      .set({ auth })
+      .where(and(eq(a.id, accountId), sql`${a.auth} IS DISTINCT FROM ${auth}`)),
+  );
 }
 
 export function* putAgentCredentialSecretSteps(
@@ -106,6 +127,7 @@ export function* writeAgentCredentialCiphertextSteps(
     version: number;
     ciphertext: string;
     now: number;
+    auth?: "subscription" | "api_key";
   },
 ): Steps<AgentCredentialWrite> {
   const { agentAccount, agentAccountCredential: c } = q.t;
@@ -138,6 +160,7 @@ export function* writeAgentCredentialCiphertextSteps(
   );
   if (rows.length === 0) return "stale_version";
   yield* putAgentCredentialSecretSteps(q, input.accountId, input.ciphertext, input.now);
+  if (input.auth) yield* setAgentAccountAuthSteps(q, input.accountId, input.auth);
   for (const binding of yield* listAgentBindingsSteps(q, account.workspaceId, input.accountId))
     if (binding.removedAt === null)
       yield* enqueueRunnerSetupChecksSteps(q, input.now, { runnerId: binding.runnerId });

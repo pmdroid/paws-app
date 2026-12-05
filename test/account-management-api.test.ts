@@ -17,6 +17,7 @@ import {
   saveProviderUsageSteps,
   updateRunnerStatusSteps,
   writeAgentCredentialCiphertextSteps,
+  type Db,
 } from "../src/db";
 import type { WorkspacePrincipal } from "../src/workspace";
 import {
@@ -28,6 +29,12 @@ import {
 import { seedRunner } from "./runner-rows";
 
 const RUNNER = "01JRUNNER0000000000000000A";
+const accountAuth = (db: Db, id: string) =>
+  db.run(function* (q) {
+    const a = q.t.agentAccount;
+    return (yield* q.one(q.orm.select({ auth: a.auth }).from(a).where(eq(a.id, id))))?.auth;
+  });
+
 const principal: WorkspacePrincipal = {
   workspaceId: "acme",
   userId: "ada",
@@ -164,6 +171,7 @@ describePglite((connect) => {
         status: 200,
         body: { ok: true },
       });
+      expect(await accountAuth(db, String(claude.id))).toBe("subscription");
       const stored = await db.run((q) =>
         readAgentCredentialSteps(q, secretsDir, String(claude.id)),
       );
@@ -236,6 +244,7 @@ describePglite((connect) => {
         status: 200,
         body: { ok: true },
       });
+      expect(await accountAuth(db, id)).toBe("api_key");
       expect(provider.calls.at(-1)).toEqual({
         url: "https://api.openai.com/v1/models",
         headers: { Authorization: "Bearer sk-good" },
@@ -250,7 +259,14 @@ describePglite((connect) => {
       });
       const bindings = await db.run((q) => listAgentBindingsSteps(q, "acme", id));
       expect(bindings.map((binding) => binding.runnerId)).toEqual(["R1"]);
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ auth: "subscription" })
+          .where(eq(q.t.agentAccount.id, id)),
+      );
       const listed = await send("GET", "");
+      expect(await accountAuth(db, id)).toBe("api_key");
       expect(JSON.stringify(listed.body)).not.toContain("sk-good");
       expect((listed.body.accounts as Record<string, unknown>[])[0]).toMatchObject({
         id,
