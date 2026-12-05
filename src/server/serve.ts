@@ -306,6 +306,10 @@ export type ServerOptions = {
   startLinearSession?: StartLinearSession;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
     readIssue?: BriefSettingsOptions["readIssue"];
+    readRunValues?: (
+      identifier: string,
+      workspaceId?: string,
+    ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
     /** Configured repositories whose main has a GitHub merge queue, for Settings → Merging. */
     githubQueues?: (signal: AbortSignal) => Promise<string[]>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
@@ -1403,6 +1407,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       })) ??
       (await handleBriefSettingsRequest(request, {
         ...shared,
+        readRunValues: shared.readRunValues
+          ? (identifier) => shared.readRunValues!(identifier, principal?.workspaceId)
+          : undefined,
         ...(path === BRIEF_SETTINGS_PATH && secrets.store
           ? {
               repos: [...(shared.repos ?? []), ...(await repositoryNames(secrets.store))],

@@ -24,7 +24,7 @@ export type BriefPlaceholder = (typeof BRIEF_PLACEHOLDERS)[number];
 
 const PLACEHOLDER_SET = new Set<string>(BRIEF_PLACEHOLDERS);
 
-/** Filled only while a turn is running. A preview shows a marked sample instead. */
+/** Run history placeholders, with marked samples for issues without a stored item. */
 export const BRIEF_RUN_PLACEHOLDERS = [
   "user_updates",
   "task_context",

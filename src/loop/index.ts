@@ -39,6 +39,7 @@ export {
 } from "./agents";
 export {
   Orchestrator,
+  workContextValuesSteps,
   attachOrchestrator,
   type OrchestratorOptions,
   type ExecutionChanges,
