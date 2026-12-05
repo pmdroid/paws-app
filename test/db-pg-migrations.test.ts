@@ -7,6 +7,8 @@ import { getTableName } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import {
   applyWorkItemEvent,
+  commandDeliveryQueue,
+  enqueueJob,
   ensureCloseoutProgress,
   finishCloseoutProgress,
   getCloseoutProgress,
@@ -105,6 +107,33 @@ async function spawnPaws(home: string) {
 }
 
 describe("Postgres drizzle-kit migrations", () => {
+  test("the delivery backfill finishes only pending deliveries for terminal items", async () => {
+    const pgliteDir = join(tempHome(), "pglite");
+    const { store, close } = await openPawsStore({ url: null, pgliteDir });
+    try {
+      for (const [id, event] of [
+        ["stale", "cancel"],
+        ["live", "dispatched"],
+      ] as const) {
+        await insertQueuedItem(store, { id });
+        await applyWorkItemEvent(store, id, event);
+        await enqueueJob(store, {
+          queue: commandDeliveryQueue("old-owner"),
+          payload: { command: { type: "stop", itemId: id, source: "linear", requestedAt: 1 } },
+          now: 1,
+        });
+      }
+    } finally {
+      await close();
+    }
+    await withPglite(pgliteDir, async (client) => {
+      const migration = join(PG_MIGRATIONS_FOLDER, "0103_finish_stale_command_deliveries.sql");
+      await client.exec(await Bun.file(migration).text());
+      const result = await client.query("SELECT status FROM job ORDER BY id");
+      expect(result.rows).toEqual([{ status: "done" }, { status: "pending" }]);
+    });
+  });
+
   test("the turn-count backfill counts completed turns per item", async () => {
     const pgliteDir = join(tempHome(), "pglite");
     const { store, close } = await openPawsStore({ url: null, pgliteDir });

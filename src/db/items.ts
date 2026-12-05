@@ -1,6 +1,7 @@
 import type { RunnerAccountLimit } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
+import { finishItemCommandDeliveriesSteps } from "./command-delivery";
 import {
   and,
   asc,
@@ -290,6 +291,8 @@ export function* applyWorkItemEventSteps(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
     );
   const next = yield* requireWorkItemSteps(q, id);
+  if (isTerminalWorkItemState(next.state) && !isTerminalWorkItemState(current.state))
+    yield* finishItemCommandDeliveriesSteps(q, id, record.now ?? Date.now());
   if (
     isTerminalWorkItemState(next.state) &&
     !isTerminalWorkItemState(current.state) &&

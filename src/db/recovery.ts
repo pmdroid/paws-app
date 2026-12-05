@@ -1,6 +1,7 @@
 import { journalCaught } from "../journal";
 import { journal } from "./journal";
 import { heartbeatInstanceSteps, ownerGoneSteps } from "./instances";
+import { finishOrphanedCommandDeliveriesSteps } from "./command-delivery";
 import { and, desc, eq, inArray, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import {
   decideStartup,
@@ -117,6 +118,7 @@ function* recoverItemsSteps(
   wake: { armed: boolean },
 ): Steps<StartupDecision[]> {
   const gone = instanceId === undefined ? null : yield* ownerGoneSteps(q, instanceId, now);
+  if (instanceId !== undefined) yield* finishOrphanedCommandDeliveriesSteps(q, now);
   const items: WorkItemRecord[] = [];
   for (const item of yield* listWorkItemsByStatesSteps(q, STARTUP_STATES)) {
     if (gone === null) {

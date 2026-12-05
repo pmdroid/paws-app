@@ -8,8 +8,10 @@ import {
   bindInstance,
   claimRun,
   commandDeliveryQueue,
+  beginMergeCall,
   COMMAND_DELIVERY_MS,
   enqueueCommand,
+  enqueueJob,
   getWorkItem,
   insertQueuedItem,
   JobLoop,
@@ -18,6 +20,7 @@ import {
   OutboxDispatcher,
   registerInstance,
   submitCommand,
+  takeOverGoneRuns,
   type Db,
 } from "../src/db";
 import { Orchestrator } from "../src/loop";
@@ -229,12 +232,13 @@ test("a queued stop forwards to the run's owner through the store the orchestrat
   });
   try {
     await runningItem(a.db, "acme-5", a.id);
-    await enqueueCommand(db, {
+    const command = {
       type: "stop",
       source: "dashboard",
       itemId: "acme-5",
-      requestedAt: Date.now(),
-    });
+      requestedAt: Date.now() - 1,
+    } as const;
+    await enqueueCommand(db, command);
     expect((await jobs.tick([JOB_KIND.command]))?.queue).toBe(JOB_KIND.command);
     expect(orchestrator.store).toBe(db);
     expect((await getWorkItem(db, "acme-5"))?.state).toBe("cancelled");
@@ -242,6 +246,20 @@ test("a queued stop forwards to the run's owner through the store the orchestrat
       (job) => job.queue === commandDeliveryQueue(a.id),
     );
     expect(deliveries.map((job) => job.status)).toEqual(["pending"]);
+    const version = (await getWorkItem(db, "acme-5"))?.version;
+    await beginMergeCall(db, "acme-5", "head", Date.now());
+    await enqueueCommand(db, { ...command, source: "linear", requestedAt: Date.now() });
+    const stale = await jobs.tick([JOB_KIND.command]);
+    expect((await listJobs(db)).find((job) => job.id === stale?.id)?.status).toBe("done");
+    expect(await getWorkItem(db, "acme-5")).toMatchObject({ state: "cancelled", version });
+    const orphan = await enqueueJob(db, {
+      queue: commandDeliveryQueue("dead-owner"),
+      payload: deliveries[0]?.payload,
+      now: Date.now(),
+    });
+    await takeOverGoneRuns(db, self.id);
+    expect((await listJobs(db)).find((job) => job.id === orphan)?.status).toBe("done");
+    expect(await a.orchestrator.deliverInstanceCommands()).toBe(1);
   } finally {
     a.close();
   }
