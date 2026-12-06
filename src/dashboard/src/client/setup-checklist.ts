@@ -7,7 +7,7 @@ type Step = {
   help: string;
   done: (setup: SetupResponse) => boolean;
   action?: { label: string; href: string };
-  alternative?: { label: string; href: string };
+  runnerHref?: string;
 };
 
 const AGENT_STEP: Step = {
@@ -43,10 +43,7 @@ const STEPS: readonly Step[] = [
       label: "Set up issue VMs",
       href: routeHref({ view: "workspace", page: "issue-vms" }),
     },
-    alternative: {
-      label: "Or add a personal runner",
-      href: routeHref({ view: "runners", id: null }),
-    },
+    runnerHref: routeHref({ view: "runners", id: null }),
   },
   AGENT_STEP,
   {
@@ -64,8 +61,8 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
       ? '<span class="muted text-sm">Your issues wait until an admin sets up issue VMs.</span>'
       : "";
   const done = steps.map((step) => step.done(setup));
-  if (done.every(Boolean)) return "";
   const next = done.indexOf(false);
+  if (next === -1) return "";
   const rows = steps.map((step, index) => {
     const state = done[index] ? "done" : index === next ? "next" : "todo";
     const marker = done[index] ? "✓" : String(index + 1);
@@ -74,8 +71,8 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
         ? `<a class="btn primary self-start" href="${step.action.href}">${esc(step.action.label)}</a>`
         : "";
     const alternative =
-      index === next && step.alternative
-        ? `<a class="self-start text-sm text-primary" href="${step.alternative.href}">${esc(step.alternative.label)}</a>`
+      index === next && step.runnerHref
+        ? `<a class="self-start text-sm text-primary" href="${step.runnerHref}">Or add a personal runner</a>`
         : "";
     return `<li class="flex gap-3 border-t border-border py-3 first:border-t-0${state === "next" ? "" : " text-muted-foreground"}" data-setup-step="${state}"${state === "next" ? ' aria-current="step"' : ""}>
       <span class="grid size-6 shrink-0 place-items-center rounded-full border border-current font-mono text-xs${state === "next" ? " text-state-awaiting" : ""}" aria-hidden="true">${marker}</span>

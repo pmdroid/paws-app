@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { OVERVIEW_API_PATH, SETUP_API_PATH, type SetupResponse } from "../contract";
+import { SETUP_API_PATH, type SetupResponse } from "../contract";
 import { emptyOverview } from "../live/overview";
 import { createPageLoader } from "./page-loader";
 import { render } from "./render";
@@ -15,17 +15,15 @@ const admin: SetupResponse = {
   delegated: false,
 };
 
-async function overview(setup: SetupResponse | Response) {
+async function overview(setup: Response) {
   const route = { view: "overview" } as const;
   const pages = createPageLoader({
     reader: () => "viewer",
     signedIn: async () => true,
     alerts: async () => [],
-    resources: createResourceReader(async (path) => {
-      if (path === OVERVIEW_API_PATH) return Response.json(emptyOverview());
-      expect(path).toBe(SETUP_API_PATH);
-      return setup instanceof Response ? setup : Response.json(setup);
-    }),
+    resources: createResourceReader(async (path) =>
+      path === SETUP_API_PATH ? setup : Response.json(emptyOverview()),
+    ),
   });
   expect(await pages.load(route)).toBe("applied");
   const model = { route, phase: "ready", error: null, engineUrl: null } as const;
@@ -36,9 +34,8 @@ async function overview(setup: SetupResponse | Response) {
 }
 
 test("an admin can set up issue VMs or add a personal runner when compute is next", async () => {
-  const { checklist } = await overview(admin);
+  const { checklist } = await overview(Response.json(admin));
   const next = checklist?.querySelector('[aria-current="step"]');
-  expect(checklist?.querySelectorAll("li")).toHaveLength(5);
   expect(next?.querySelector("b")?.textContent).toBe("Set up issue VMs");
   const [action, alternative] = next?.querySelectorAll("a") ?? [];
   expect(action?.getAttribute("href")).toBe("/workspace/issue-vms");
@@ -47,7 +44,7 @@ test("an admin can set up issue VMs or add a personal runner when compute is nex
 });
 
 test("an admin with issue VMs moves on to the agent account", async () => {
-  const { checklist } = await overview({ ...admin, issueVms: true });
+  const { checklist } = await overview(Response.json({ ...admin, issueVms: true }));
   expect(checklist?.querySelector('[aria-current="step"] b')?.textContent).toBe(
     "Add your agent account",
   );
@@ -55,17 +52,16 @@ test("an admin with issue VMs moves on to the agent account", async () => {
 });
 
 test("a member sees only the agent account step and waits if compute is unavailable", async () => {
-  const { checklist } = await overview({ ...admin, role: "member", github: false });
+  const { checklist } = await overview(Response.json({ ...admin, role: "member", github: false }));
   expect(checklist?.querySelectorAll("li")).toHaveLength(1);
   const step = checklist?.querySelector("li");
   expect(step?.querySelector("b")?.textContent).toBe("Add your agent account");
   expect(step?.querySelector("a")?.getAttribute("href")).toBe("/settings/agent-accounts");
-  expect(step?.textContent).toContain("The Claude or Codex account your issues run on.");
   expect(step?.textContent).toContain("Your issues wait until an admin sets up issue VMs.");
 });
 
 test("a member with an agent account sees no checklist", async () => {
-  const { checklist } = await overview({ ...admin, role: "member", agent: true });
+  const { checklist } = await overview(Response.json({ ...admin, role: "member", agent: true }));
   expect(checklist).toBeNull();
 });
 

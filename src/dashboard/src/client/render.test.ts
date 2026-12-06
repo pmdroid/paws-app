@@ -372,7 +372,8 @@ describe("status views", () => {
     snapshot.items = [];
     snapshot.questions = [];
     const first = model({ snapshot });
-    first.overview!.setup = { github: true, runner: false, agent: false, delegated: false };
+    const setup = { role: "admin", issueVms: false } as const;
+    first.setup = { ...setup, github: true, ownRunner: false, agent: false, delegated: false };
     const html = render(first).content;
     const steps = [...html.matchAll(/data-setup-step="(\w+)"/g)].map((match) => match[1]);
     expect(steps).toEqual(["done", "done", "next", "todo", "todo"]);
@@ -383,7 +384,7 @@ describe("status views", () => {
       "Questions, the merge queue and findings fill as work moves through Paws.",
     );
     const done = model({ snapshot });
-    done.overview!.setup = { github: true, runner: true, agent: true, delegated: true };
+    done.setup = { ...first.setup, issueVms: true, agent: true, delegated: true };
     expect(render(done).content).not.toContain("data-setup-checklist");
   });
 
