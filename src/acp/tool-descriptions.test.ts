@@ -34,7 +34,7 @@ const descriptions = {
   },
   list_checks: {
     description:
-      "List checks after edits and before finishing; edits can invalidate passed checks. Run command checks one at a time in pending order. Probes appear as probe:<id>. A failed command blocks other commands; detail identifies what to fix. blocked lists exhausted retries; null remaining_attempts means unlimited retries. While running is nonempty, poll this tool for completion. Results include check hints, matched paths, statuses, failed attempts remaining, running start times, and different_model requirements. Reviews are listed separately, never in pending.",
+      "List checks after edits and before finishing; edits can invalidate passed checks. Run command checks one at a time in pending order. Probes appear as probe:<id> and Rulecheck as rulecheck. A failed command blocks other commands; detail identifies what to fix. blocked lists exhausted retries; null remaining_attempts means unlimited retries. While running is nonempty, poll this tool for completion. Results include check hints, matched paths, statuses, failed attempts remaining, running start times, and different_model requirements. Reviews are listed separately, never in pending.",
   },
   run_check: {
     description:

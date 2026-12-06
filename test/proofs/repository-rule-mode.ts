@@ -8,7 +8,14 @@ import type { Proof } from "./harness";
 const shadow = "version: 1\nrules: { mode: shadow }\n";
 
 async function runner(input: RunAgentOptions): Promise<RunAgentResult> {
-  if (!input.checksCommand) return runAgent(input);
+  if (!input.checksCommand) {
+    if (input.role === "implementer" && !input.readOnly && !input.prepareOnly) {
+      const policy = await input.closeoutPolicy?.();
+      if (!policy || !("rulecheckMode" in policy) || policy.rulecheckMode !== "enforce")
+        throw new Error("The implementer must receive enforce mode from main");
+    }
+    return runAgent(input);
+  }
   const config = await Bun.$`git -C ${input.worktreePath} show HEAD:.agents/paws.yaml`.text();
   if (config !== shadow) throw new Error("The candidate must commit shadow mode");
   return {
@@ -28,7 +35,8 @@ export default {
   ...stop,
   closeoutGate: undefined,
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
-  summary: "Closeout enforces Rulecheck from main even when the candidate requests shadow mode.",
+  summary:
+    "Agent turns and Closeout enforce Rulecheck from main even when the candidate requests shadow mode.",
   files: {
     ".agents/paws.yaml": "version: 1\nrules: { mode: enforce }\n",
     ".rulecheck/rules/test.rule.ts": "export {};\n",

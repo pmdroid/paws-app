@@ -287,6 +287,9 @@ import {
   reviewRequirements,
   trustedPolicyFiles,
   trustedProbePassIds,
+  trustedRulecheckPass,
+  RULECHECK_REUSED,
+  type RulecheckResult,
   trustedOriginMain,
   trustedRootFilesAt,
   trustedKnownMain,
@@ -768,7 +771,13 @@ import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
-import { readRulecheckResult, incompleteReport, listsNoChecks } from "./incomplete-report";
+import {
+  readRulecheckResult,
+  incompleteReport,
+  listsNoChecks,
+  reusableRulecheck,
+  withRulecheck,
+} from "./incomplete-report";
 import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./conflict-checks";
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
 import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
@@ -6063,21 +6072,13 @@ export class Orchestrator {
     let stoppedOnRule: string | undefined;
     const rulecheckScheduled = mirror && (await hasRulecheckRules(mirror.path, base));
     const repoSettings = repository
-      ? await (async () => {
-          const storedMode = await this.store.run(function* (q) {
-            const scope = yield* itemOwnerScopeRowSteps(q, item.id);
-            if (!scope?.workspaceId) return undefined;
-            const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
-            return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
-          });
-          const file = await this.readRepositoryFile(item.id, repository);
-          return resolveRepositorySettings(file, { ruleMode: storedMode });
-        })()
+      ? await this.repositorySettings(item.id, repository)
       : undefined;
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
     const runnerChecks = new Map<string, Promise<string | undefined>>();
     let carriedProbes: Promise<string[]> | undefined;
+    let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
       const key = `${commit}${later ? `:${stepId}` : ""}`;
@@ -6092,7 +6093,13 @@ export class Orchestrator {
                 head,
               ))
             : Promise.resolve([]);
-        checks = probes.then((ids) =>
+        const rulecheck =
+          commit === head && rulecheckScheduled && mirror
+            ? (carriedRulecheck ??= trustedRulecheckPass(mirror.path, fromTurn, base, head).then(
+                (pass) => (pass ? reusableRulecheck(pass.stdout, rulecheckMode) : undefined),
+              ))
+            : Promise.resolve(undefined);
+        checks = Promise.all([probes, rulecheck]).then(([ids, reused]) =>
           this.runRunnerCloseout(item, deps, {
             worktree,
             base,
@@ -6113,7 +6120,15 @@ export class Orchestrator {
               commit === head && allowFromCi
                 ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
                 : [],
-            carried: commit === head ? [...carried.map((entry) => entry.id), ...ids] : [],
+            carried:
+              commit === head
+                ? [
+                    ...carried.map((entry) => entry.id),
+                    ...ids,
+                    ...(reused ? [RULECHECK_REUSED] : []),
+                  ]
+                : [],
+            ...(reused ? { rulecheck: reused } : {}),
             ...(commit === head && since ? { since } : {}),
           }),
         );
@@ -6338,6 +6353,7 @@ export class Orchestrator {
       probeJobId?: number;
       rulecheckScheduled?: boolean;
       rulecheckMode: "shadow" | "enforce";
+      rulecheck?: RulecheckResult;
     },
   ): Promise<string | undefined> {
     const { worktree, head, assertCurrent } = input;
@@ -6402,6 +6418,11 @@ export class Orchestrator {
           await lane.release();
         }
         if (lane.failed !== undefined) throw lane.failed;
+        if (input.rulecheck && result.closeoutReport)
+          result = {
+            ...result,
+            closeoutReport: withRulecheck(result.closeoutReport, input.rulecheck),
+          };
         await assertCurrent();
         const { ref } = await this.itemHead(item);
         const stored = this.storedCandidates();
@@ -10916,6 +10937,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       : this.readRepositoryFile(item.id, repository);
   }
 
+  private async repositorySettings(
+    itemId: string,
+    repository: RepositoryBinding,
+    file?: RepositoryConfig,
+  ) {
+    const storedMode = await this.store.run(function* (q) {
+      const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+      if (!scope?.workspaceId) return undefined;
+      const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
+      return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
+    });
+    return resolveRepositorySettings(file ?? (await this.readRepositoryFile(itemId, repository)), {
+      ruleMode: storedMode,
+    });
+  }
+
   private async repositoryLimits(itemId: string) {
     const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, itemId));
     if (repository) return (await this.readRepositoryFile(itemId, repository)).limits;
@@ -14274,14 +14311,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       runtimes: () => this.runtimeList(item, repo, mirror ? "mirror" : "checkout"),
     };
     if (input.role !== "implementer") return runtimes;
-    const limits =
-      input.readOnly || !this.options.readRepositoryConfig
-        ? undefined
-        : (await this.readRepositoryFile(item.id, repository)).limits;
-    const refusals = limits?.stop_hook_refusals;
-    const unavailable = limits?.closeout_unavailable;
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
+    const file =
+      !input.readOnly && this.options.readRepositoryConfig
+        ? await this.readRepositoryFile(item.id, repository)
+        : undefined;
+    const refusals = file?.limits?.stop_hook_refusals;
+    const unavailable = file?.limits?.closeout_unavailable;
     const repositories = working
       ? await repositoryTools(this.store, item, this.options.readDescriptionConfig)
       : undefined;
@@ -14355,10 +14392,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           }
         : {}),
       closeoutPolicy: async () => {
+        const rulecheckMode = working
+          ? (await this.repositorySettings(item.id, repository, file)).ruleMode.value
+          : undefined;
         const load = await trustedPolicyFiles(repo);
         return load.ok && !load.absent
           ? {
               ...load,
+              ...(rulecheckMode ? { rulecheckMode } : {}),
               published: await this.store.run((q) => publishedEvidenceSteps(q, item.id)),
             }
           : load;
