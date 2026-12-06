@@ -215,7 +215,7 @@ export function createRunnerModels(
     catalog?: ReturnType<typeof createRunnerModelCatalog>;
   },
 ) {
-  const { store, work, catalog = createRunnerModelCatalog(options) } = options;
+  const { store, work, catalog: modelCatalog = createRunnerModelCatalog(options) } = options;
   const now = options.now ?? Date.now;
   async function receive() {
     const pending = await store.run((q) => pendingAgentModelProbesSteps(q));
@@ -351,7 +351,7 @@ export function createRunnerModels(
       });
     });
   }
-  return { ...catalog, refresh };
+  return { ...modelCatalog, refresh };
 }
 
 export function createRunnerModelCatalog(options: CatalogOptions) {
