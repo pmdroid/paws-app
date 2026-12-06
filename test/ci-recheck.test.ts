@@ -452,7 +452,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
                       ],
                       cwd: input.worktree,
                     },
-                    { type: "run_closeout" as const, id: "test" },
+                    { type: "run_check" as const, id: "test" },
                   ]
                 : []),
               { type: "end" as const },

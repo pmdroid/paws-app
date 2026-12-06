@@ -184,7 +184,7 @@ test(
         .value.split(",");
       expect(tools).toContain("reply");
       expect(tools).toContain("start_work");
-      for (const tool of ["ask_team", "run_closeout", "open_pull_request", "publish_artifact"])
+      for (const tool of ["ask_team", "run_check", "open_pull_request", "publish_artifact"])
         expect(tools).not.toContain(tool);
       expect(calls.updates).toEqual([{ ok: true, text: expect.any(String) }]);
       expect(published.replies).toEqual(["The acme checkout page takes card payments."]);

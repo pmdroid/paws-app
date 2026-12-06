@@ -341,8 +341,8 @@ test('a runner work turn with closeoutChecks "full" keeps the Stop hook and tool
     JSON.stringify({
       model: "fixture-model",
       steps: [
-        { type: "get_closeout" },
-        { type: "run_closeout", id: "test" },
+        { type: "list_checks" },
+        { type: "run_check", id: "test" },
         stop,
         stop,
         { type: "end" },

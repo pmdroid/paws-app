@@ -195,8 +195,7 @@ test("closeout_finish honours repository limits for pending and unavailable repo
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       expect(await finish()).toBe(CLOSEOUT_FINISH_UNAVAILABLE);
-      const tool = attempt % 2 === 0 ? "list_checks" : "get_closeout";
-      const listed = JSON.parse(await callTool(socketPath, tool, {}));
+      const listed = JSON.parse(await callTool(socketPath, "list_checks", {}));
       expect(JSON.parse(listed.answer)).toMatchObject({ unavailable: true });
     }
     expect(await finish()).toBe("{}");
@@ -753,7 +752,7 @@ rules:
   }
 });
 
-test.each(["run_check", "run_closeout"])("%s resets Stop refusals", async (run) => {
+test("run_check resets Stop refusals", async () => {
   const root = temp();
   const repo = join(root, "repo");
   initRepo(repo);
@@ -790,10 +789,10 @@ test.each(["run_check", "run_closeout"])("%s resets Stop refusals", async (run) 
     expect(await finish()).toEqual({});
     writeFileSync(join(repo, "src.txt"), "change\n");
     await refuseThree("test");
-    expect(await call(run, { id: "test" })).toContain("failed");
+    expect(await call("run_check", { id: "test" })).toContain("failed");
     await refuseThree("test");
     writeFileSync(join(repo, "allow-test"), "");
-    expect(await call(run, { id: "test" })).toBe("test passed.");
+    expect(await call("run_check", { id: "test" })).toBe("test passed.");
     await refuseThree("other");
     expect(await finish()).toEqual({});
     expect(lines.filter((line) => line.includes("stop hook loop ended"))).toEqual([

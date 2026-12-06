@@ -386,7 +386,7 @@ async function runPathTask(
             `printf '%s\\n' "$PATH" > agent-path.txt; node > agent-node.txt; command -v bun > agent-bun.txt || true`,
           ],
         },
-        { type: "run_closeout", id: "which-node" },
+        { type: "run_check", id: "which-node" },
         { type: "end" },
       ],
     }),

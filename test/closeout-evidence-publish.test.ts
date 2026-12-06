@@ -152,7 +152,7 @@ test("a video with a check id lands in the evidence store and the agent gets the
   try {
     f.write("proof.webm", sized(WEBM, 15 * 1024 * 1024));
     const artifact = await f.run([
-      { type: "run_closeout", id: "browser-proof" },
+      { type: "run_check", id: "browser-proof" },
       { type: "publish_artifact", path: "proof.webm", checkId: "browser-proof" },
     ]);
     expect(artifact.ok).toBe(true);

@@ -435,9 +435,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
             options.reply ? "reply" : "",
             options.startWork ? "start_work" : "",
             closeout ? "list_checks" : "",
-            closeout ? "get_closeout" : "",
             closeout && allowCloseoutRun ? "run_check" : "",
-            closeout && allowCloseoutRun ? "run_closeout" : "",
             options.ciRerun ? "rerun_ci" : "",
             options.remember ? "remember" : "",
             options.recall ? "recall" : "",
@@ -458,7 +456,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
       ],
     },
     finish: () => handleFinish(bridge, finish),
-    /** The report that closes the turn. It reuses rule results `get_closeout` already has. */
+    /** The report that closes the turn. It reuses rule results `list_checks` already has. */
     async closeoutReport() {
       if (!closeout) return undefined;
       await closeout.settled();
@@ -542,8 +540,8 @@ async function handleConnection(
     };
     id = parsed.id ?? 0;
     options.signal.throwIfAborted();
-    const listsChecks = parsed.tool === "list_checks" || parsed.tool === "get_closeout";
-    const runsCheck = parsed.tool === "run_check" || parsed.tool === "run_closeout";
+    const listsChecks = parsed.tool === "list_checks";
+    const runsCheck = parsed.tool === "run_check";
     if (runsCheck) delete finish.refusals;
     if (listsChecks || runsCheck) {
       options.onHookStart?.();
