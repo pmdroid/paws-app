@@ -245,11 +245,7 @@ export function renderAgentSettings(view: SettingsView): string {
       <section class="settings-section"><div class="settings-label"><h2>Global defaults</h2><p class="sub">Used by every issue without a preset label.</p></div><div class="settings-roles">${ROLES.map(
         (role) => {
           const { agent, model, effort, source } = view.data!.defaults[role];
-          const summary = [
-            agent,
-            model ?? "Agent default model",
-            effort ?? "Agent default effort",
-          ].join(" · ");
+          const summary = `${agent} · ${model ?? "Agent default model"} · ${effort ?? "Agent default effort"}`;
           const variable = source?.variable.replace(/_AGENT$/, "_*");
           const hint = variable
             ? `<p class="ds-hint">Set by <code>${esc(variable)}</code> on the Paws host. A repository's <code>.agents/paws.yaml</code> can override it.</p>`

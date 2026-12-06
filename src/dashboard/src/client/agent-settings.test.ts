@@ -529,11 +529,11 @@ test("optional defaults load, save, report field errors and clear", async () => 
     data.defaults.helper = { agent: "codex", model: "gpt-5.4" };
     const refusal = "The reviewer fallback must use a different agent than the reviewer";
     const helperError = "No runner offers codex another-model for the helper.";
-    let submitted: AgentSettings | undefined;
+    let submitted: { defaults: Partial<AgentSettings["defaults"]> } | undefined;
     globalThis.fetch = (async (url, init) => {
       if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
       if (init?.method !== "PUT") return Response.json(data);
-      submitted = JSON.parse(String(init.body)) as AgentSettings;
+      submitted = JSON.parse(String(init.body)) as NonNullable<typeof submitted>;
       if (submitted.defaults.helper?.model === "another-model")
         return Response.json({ error: helperError }, { status: 400 });
       return Response.json({
