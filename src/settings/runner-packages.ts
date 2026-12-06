@@ -67,6 +67,6 @@ async function read(options: RunnerPackagesSettingsOptions, runnerId: string) {
   });
   const requested = [...asking]
     .toSorted(([a], [b]) => a.localeCompare(b))
-    .map(([name, repositories]) => ({ name, repositories }));
+    .map(([name, sources]) => ({ name, repositories: sources }));
   return { runnerId, states, requested, errors };
 }
