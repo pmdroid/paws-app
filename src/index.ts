@@ -2329,8 +2329,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         remoteExecution,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
         readDescriptionConfig: readRepositoryConfig,
-        repositoryProfile: function* (q, itemId, role, profile, repository, limits) {
-          if (!placement) return "no usable agent account";
+        repositoryProfile: function* (q, itemId, role, profile, repository, limits, allowed) {
           try {
             return yield* repositoryProfileSteps(
               q,
@@ -2340,6 +2339,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               profile,
               repository,
               limits,
+              allowed,
             );
           } catch (error) {
             journalCaught(error, "index.repositoryProfile", itemId);

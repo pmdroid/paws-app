@@ -21,21 +21,22 @@ export type AgentSettings = {
   failoverContext?: z.infer<typeof failoverContextSchema>;
   defaults: AgentProfiles;
   presets?: Record<string, AgentPreset>;
+  allowed?: z.infer<typeof allowlistSchema>;
 };
 
+const modelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (value) =>
+      !/\s/.test(value) &&
+      [...value].every((char) => char.charCodeAt(0) > 31 && char.charCodeAt(0) !== 127),
+  );
 export const profileSchema = z.strictObject({
   agent: z.enum(["claude", "grok", "codex", "opencode"]),
-  model: z
-    .string()
-    .trim()
-    .min(1)
-    .max(200)
-    .refine(
-      (value) =>
-        !/\s/.test(value) &&
-        [...value].every((char) => char.charCodeAt(0) > 31 && char.charCodeAt(0) !== 127),
-    )
-    .nullable(),
+  model: modelSchema.nullable(),
   effort: z
     .string()
     .trim()
@@ -60,8 +61,25 @@ export function modelMatches(id: string, selection: string): boolean {
   return id === selection || versionedModel(id)?.family === selection.toLowerCase();
 }
 
+const allowlistSchema = z.strictObject({
+  agents: z.array(profileSchema.shape.agent).optional(),
+  models: z.partialRecord(profileSchema.shape.agent, z.array(modelSchema)).optional(),
+});
+
+export function workspaceProfileAllowed(
+  { agent, model }: AgentProfile,
+  allowed: AgentSettings["allowed"],
+): boolean {
+  const models = allowed?.models?.[agent];
+  return (
+    (!allowed?.agents || allowed.agents.includes(agent)) &&
+    (!models || (model !== null && models.some((selection) => modelMatches(model, selection))))
+  );
+}
+
 const settingsSchema = z.strictObject({
   failoverContext: failoverContextSchema.optional(),
+  allowed: allowlistSchema.optional(),
   defaults: z.strictObject({
     implementer: profileSchema,
     reviewer: profileSchema,
@@ -83,6 +101,11 @@ const settingsSchema = z.strictObject({
 
 export function parseAgentSettings(value: unknown): AgentSettings {
   const settings = settingsSchema.parse(value);
+  for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
+    const profile = settings.defaults[role];
+    if (profile && !workspaceProfileAllowed(profile, settings.allowed))
+      throw new Error(`The ${role} default is not allowed for this workspace`);
+  }
   const names = new Set<string>();
   for (const name of Object.keys(settings.presets ?? {})) {
     const key = name.trim().toLowerCase();
@@ -195,12 +218,14 @@ export function parseAgentSettingsSection(
           helper?: Partial<AgentProfile>;
         };
         failover_context?: AgentSettings["failoverContext"];
+        allowed?: AgentSettings["allowed"];
         presets?: Record<string, Partial<Record<keyof AgentPreset, object>>>;
       }
     | undefined;
   if (
     agents?.defaults === undefined &&
     agents?.presets === undefined &&
+    agents?.allowed === undefined &&
     agents?.failover_context === undefined
   )
     return null;
@@ -214,6 +239,7 @@ export function parseAgentSettingsSection(
   };
   return parseAgentSettings({
     defaults,
+    ...(agents?.allowed === undefined ? {} : { allowed: agents.allowed }),
     ...(agents?.failover_context === undefined ? {} : { failoverContext: agents.failover_context }),
     ...(agents?.presets === undefined
       ? {}
@@ -236,11 +262,13 @@ export function agentsSection(current: unknown, input: AgentSettings): Record<st
   const {
     defaults: _defaults,
     presets: _presets,
+    allowed: _allowed,
     ...rest
   } = (typeof current === "object" && current !== null ? current : {}) as Record<string, unknown>;
   const fallback = settings.defaults.reviewerFallback;
   return {
     ...rest,
+    ...(settings.allowed === undefined ? {} : { allowed: settings.allowed }),
     ...(settings.failoverContext === undefined
       ? {}
       : { failover_context: settings.failoverContext }),
