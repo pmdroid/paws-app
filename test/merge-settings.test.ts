@@ -1,19 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DEFAULT_IGNORED_COMMENT_BOTS,
   MAIN_MOVED,
-  ignoredCommentBots,
   loadSettings,
   mergeLaneKey,
   parseCommentWait,
   parseConfigToml,
-  parallelFiles,
   readMergeSettings,
-  highRiskPaths,
-  repositoryPackages,
-  reviewApps,
   storedMerge,
-  suggestedFindingsMode,
   useMemorySettings,
   writeMergePolicy,
 } from "../src/config";
@@ -52,7 +45,6 @@ packages = ["apps/*", "packages/*"]
     const config = parseConfigToml(text);
     expect(readMergeSettings(config)).toEqual({
       default: { order: "ci-green", mainMoved: "overlap" },
-      repositories: { "acme/platform": { packages: ["apps/*", "packages/*"] } },
       lanes: ["project", "person"],
       noProject: "own",
       projectLanes: {},
@@ -66,11 +58,6 @@ packages = ["apps/*", "packages/*"]
     });
     expect(config.ignoredMergeOverrides).toBe(true);
     expect(parseConfigToml('[merge]\norder = "queue"\n').ignoredMergeOverrides).toBeUndefined();
-    expect(repositoryPackages(readMergeSettings(config), "Acme/Platform")).toEqual([
-      "apps/*",
-      "packages/*",
-    ]);
-    expect(repositoryPackages(readMergeSettings(config), "acme/web")).toEqual([]);
   });
 
   test("[merge] parallel reads from 1 to 5", () => {
@@ -79,43 +66,6 @@ packages = ["apps/*", "packages/*"]
     expect(storedMerge(config).parallel).toBe(3);
     expect(() => parseConfigToml("[merge]\nparallel = 0\n")).toThrow("from 1 to 5");
     expect(() => parseConfigToml("[merge]\nparallel = 6\n")).toThrow("from 1 to 5");
-  });
-
-  test("a repository's ignored comment bots replace the default status bots", () => {
-    const config = parseConfigToml(
-      `[merge.repositories."acme/platform"]\nignore_comment_bots = ["Codecov[bot]", "deploy-bot"]\n`,
-    );
-    const settings = readMergeSettings(config);
-    expect(settings.repositories).toEqual({
-      "acme/platform": { packages: [], ignoreCommentBots: ["Codecov[bot]", "deploy-bot"] },
-    });
-    expect(ignoredCommentBots(settings, "ACME/platform")).toEqual(["codecov[bot]", "deploy-bot"]);
-    expect(ignoredCommentBots(settings, "acme/web")).toContain("cloudflare-workers-and-pages[bot]");
-    expect(DEFAULT_IGNORED_COMMENT_BOTS).toContain("linear-code[bot]");
-    expect(() =>
-      parseConfigToml(`[merge.repositories."acme/platform"]\nignore_comment_bots = ["a b"]\n`),
-    ).toThrow("must be a GitHub login");
-  });
-
-  test("a repository's review apps read, render and write back", async () => {
-    const text = `[merge]\nreview_wait_max_seconds = 600\n\n[merge.repositories."acme/platform"]\npackages = []\nreview_apps = ["Acme-Review", "acme-lint"]\n`;
-    const settings = readMergeSettings(parseConfigToml(text));
-    expect(reviewApps(settings, "ACME/platform")).toEqual(["acme-review", "acme-lint"]);
-    expect(reviewApps(settings, "acme/web")).toEqual([]);
-    expect(settings.commentWait.reviewWaitMaxSeconds).toBe(600);
-    const home = tempHome();
-    const path = home;
-    await writeMergePolicy(
-      path,
-      { default: { order: "queue", mainMoved: "ci" } },
-      storedMerge(parseConfigToml(text)),
-    );
-    const saved = readMergeSettings(loadSettings(path));
-    expect(reviewApps(saved, "acme/platform")).toEqual(["acme-review", "acme-lint"]);
-    expect(saved.commentWait.reviewWaitMaxSeconds).toBe(600);
-    expect(() =>
-      parseConfigToml(`[merge.repositories."acme/platform"]\nreview_apps = ["acme review"]\n`),
-    ).toThrow("must be a GitHub App slug");
   });
 
   test("each main_moved value round-trips through the saved settings, and a missing key means ci", async () => {
@@ -190,53 +140,6 @@ packages = ["apps/*", "packages/*"]
     expect(() => parseConfigToml('[merge]\nlanes = ["label"]\n')).toThrow("merge.lanes");
     expect(() => parseConfigToml('[merge]\nno_project = "none"\n')).toThrow("merge.no_project");
     expect(() => parseConfigToml(`[merge.projects."${PAWS}"]\nlane = "issue"\n`)).toThrow();
-  });
-
-  test("package roots must be relative paths in the repository", () => {
-    for (const root of ["../apps/*", "/apps", "apps/**x", ""])
-      expect(() =>
-        parseConfigToml(
-          `[merge.repositories."acme/platform"]\npackages = [${JSON.stringify(root)}]\n`,
-        ),
-      ).toThrow();
-  });
-
-  test("a repository's high-risk paths are globs in the repository", () => {
-    const settings = readMergeSettings(
-      parseConfigToml(
-        `[merge.repositories."acme/platform"]\nhigh_risk_paths = ["src/auth/**", ".github/workflows/**"]\n`,
-      ),
-    );
-    expect(settings.repositories).toEqual({
-      "acme/platform": { packages: [], highRiskPaths: ["src/auth/**", ".github/workflows/**"] },
-    });
-    expect(highRiskPaths(settings, "Acme/Platform")).toEqual([
-      "src/auth/**",
-      ".github/workflows/**",
-    ]);
-    expect(highRiskPaths(settings, "acme/web")).toEqual([]);
-    for (const glob of ["!src/**", "/src/**", "../x", ""])
-      expect(() =>
-        parseConfigToml(
-          `[merge.repositories."acme/platform"]\nhigh_risk_paths = [${JSON.stringify(glob)}]\n`,
-        ),
-      ).toThrow("high_risk_paths");
-  });
-
-  test("a repository's suggested-findings mode round-trips, and a missing key means next_turn", async () => {
-    const config = parseConfigToml(
-      `[merge.repositories."acme/platform"]\nsuggested_findings = "own_turn"\n\n[merge.repositories."acme/web"]\nsuggested_findings = "off"\n`,
-    );
-    const settings = readMergeSettings(config);
-    expect(suggestedFindingsMode(settings, "Acme/Platform")).toBe("own_turn");
-    expect(suggestedFindingsMode(settings, "acme/web")).toBe("off");
-    expect(suggestedFindingsMode(settings, "acme/api")).toBe("next_turn");
-    const path = tempHome();
-    await writeMergePolicy(path, { default: settings.default }, storedMerge(config));
-    expect(readMergeSettings(loadSettings(path)).repositories).toEqual(settings.repositories);
-    expect(() =>
-      parseConfigToml(`[merge.repositories."acme/platform"]\nsuggested_findings = "always"\n`),
-    ).toThrow("suggested_findings");
   });
 
   test("the pull request comment wait reads, defaults and stays within bounds", () => {
@@ -320,16 +223,11 @@ describe("Merging settings API", () => {
       overlapHold: true,
       commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
       default: { order: "queue", mainMoved: "ci" },
-      highRiskPaths: [],
-      highRiskRepositories: [],
-      ignoredComments: [],
       lanes: ["project", "person"],
       noProject: "own",
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      parallelFiles: [],
-      repositories: {},
       projects: {},
       sessionDone: "pull_request",
       sessionQuietMinutes: 10,
@@ -396,8 +294,8 @@ describe("Merging settings API", () => {
     ]);
   });
 
-  test("legacy parallel_files still round-trips but the conflict-prone view follows paws.yaml", async () => {
-    const { options, audits } = fixture();
+  test("the conflict-prone view honors parallel files from paws.yaml", async () => {
+    const { options } = fixture();
     const file = {
       repository: "acme/platform",
       path: "src/index.ts",
@@ -405,42 +303,15 @@ describe("Merging settings API", () => {
       items: ["PAS-1"],
     };
     const withFiles = { ...options, hotFiles: async () => [file] };
-    const put = (paths: string[]) =>
-      handleMergeSettingsRequest(
-        request("PUT", {
-          default: { order: "queue", mainMoved: "ci" },
-          parallelFiles: [{ repository: "acme/platform", paths }],
-        }),
-        withFiles,
-      );
-    expect((await put(["src/index.ts"]))?.status).toBe(200);
-    expect(readConfigText(options.home)).toContain(
-      '[merge.repositories."acme/platform"]\npackages = []\nparallel_files = ["src/index.ts"]',
-    );
-    expect(parallelFiles(readMergeSettings(loadSettings(options.home)), "Acme/Platform")).toEqual([
-      "src/index.ts",
-    ]);
-    const read = (await (await handleMergeSettingsRequest(request(), withFiles))!.json()) as {
-      parallelFiles: unknown;
-      hotFiles: unknown;
-    };
-    expect(read.parallelFiles).toEqual([{ repository: "acme/platform", paths: ["src/index.ts"] }]);
-    expect(read.hotFiles).toEqual([{ ...file, held: true }]);
+    const read = async (settings: MergeSettingsOptions) =>
+      (await handleMergeSettingsRequest(request(), settings))!.json();
+    expect(await read(withFiles)).toMatchObject({ hotFiles: [{ ...file, held: true }] });
     const reader = createFakeRepositoryConfigReader({
       "acme/platform": "version: 1\nmerge:\n  parallel_files: [src/index.ts]\n",
     });
-    const fromRepository = (await (await handleMergeSettingsRequest(request(), {
-      ...withFiles,
-      readRepositoryConfig: reader.read,
-    }))!.json()) as { hotFiles: unknown };
-    expect(fromRepository.hotFiles).toEqual([{ ...file, held: false }]);
-    expect((await put([]))?.status).toBe(200);
-    expect(readConfigText(options.home)).not.toContain("parallel_files");
-    expect(audits.map(([, text]) => text)).toEqual([
-      "Conflict-prone files not held: none → acme/platform src/index.ts",
-      "Conflict-prone files not held: acme/platform src/index.ts → none",
-    ]);
-    expect((await put(["src/*.ts"]))?.status).toBe(400);
+    expect(await read({ ...withFiles, readRepositoryConfig: reader.read })).toMatchObject({
+      hotFiles: [{ ...file, held: false }],
+    });
   });
 
   test("PUT saves the settings, keeps other settings and audits each change", async () => {
@@ -463,17 +334,12 @@ describe("Merging settings API", () => {
       overlapHold: true,
       ...body,
       commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
-      highRiskPaths: [],
-      highRiskRepositories: [],
-      ignoredComments: [],
       lanes: ["project", "person"],
       noProject: "own",
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      parallelFiles: [],
       projects: {},
-      repositories: { "acme/platform": { packages: ["apps/*"] } },
       sessionDone: "pull_request",
       sessionQuietMinutes: 10,
     });
@@ -484,7 +350,6 @@ describe("Merging settings API", () => {
     const config = loadSettings(options.home);
     expect(readMergeSettings(config)).toEqual({
       default: { order: "queue", mainMoved: "ci" },
-      repositories: { "acme/platform": { packages: ["apps/*"] } },
       lanes: ["project", "person"],
       noProject: "own",
       projectLanes: {},
@@ -553,133 +418,6 @@ describe("Merging settings API", () => {
       );
       expect(refused?.status).toBe(400);
     }
-  });
-
-  test("PUT saves high-risk paths per repository and a body without them keeps them", async () => {
-    const { options, audits } = fixture();
-    useMemorySettings(
-      options.home,
-      '[merge.repositories."acme/platform"]\npackages = ["apps/*"]\nignore_comment_bots = ["codecov[bot]"]\n',
-    );
-    const valid = { default: { order: "queue", mainMoved: "closeout" } };
-    const saved = await handleMergeSettingsRequest(
-      request("PUT", {
-        ...valid,
-        highRiskPaths: [
-          { repository: "acme/platform", paths: ["src/auth/**", " .github/workflows/** "] },
-          { repository: "acme/web", paths: ["infra/**"] },
-        ],
-      }),
-      options,
-    );
-    expect(saved?.status).toBe(200);
-    const expected = [
-      { repository: "acme/platform", paths: ["src/auth/**", ".github/workflows/**"] },
-      { repository: "acme/web", paths: ["infra/**"] },
-    ];
-    expect(((await saved!.json()) as { highRiskPaths: unknown }).highRiskPaths).toEqual(expected);
-    expect(readMergeSettings(loadSettings(options.home)).repositories).toEqual({
-      "acme/platform": {
-        packages: ["apps/*"],
-        ignoreCommentBots: ["codecov[bot]"],
-        highRiskPaths: ["src/auth/**", ".github/workflows/**"],
-      },
-      "acme/web": { packages: [], highRiskPaths: ["infra/**"] },
-    });
-    expect(audits.filter(([, subject]) => subject.startsWith("High-risk"))).toEqual([
-      [
-        "settings.merging",
-        "High-risk paths for acme/platform: none → src/auth/**, .github/workflows/**",
-      ],
-      ["settings.merging", "High-risk paths for acme/web: none → infra/**"],
-    ]);
-
-    // The page that does not send highRiskPaths keeps them.
-    await handleMergeSettingsRequest(request("PUT", valid), options);
-    const got = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
-      highRiskPaths: unknown;
-    };
-    expect(got.highRiskPaths).toEqual(expected);
-
-    // An empty list removes a repository's paths.
-    await handleMergeSettingsRequest(
-      request("PUT", { ...valid, highRiskPaths: [{ repository: "acme/web", paths: [] }] }),
-      options,
-    );
-    expect(readMergeSettings(loadSettings(options.home)).repositories).toEqual({
-      "acme/platform": { packages: ["apps/*"], ignoreCommentBots: ["codecov[bot]"] },
-      "acme/web": { packages: [] },
-    });
-    for (const riskPaths of [
-      [{ repository: "acme/web", paths: ["!src/**"] }],
-      [{ repository: "acme/web", paths: ["src/../x"] }],
-      [{ repository: "nope", paths: [] }],
-      [
-        { repository: "acme/web", paths: [] },
-        { repository: "ACME/web", paths: [] },
-      ],
-    ])
-      expect(
-        (
-          await handleMergeSettingsRequest(
-            request("PUT", { ...valid, highRiskPaths: riskPaths }),
-            options,
-          )
-        )?.status,
-      ).toBe(400);
-  });
-
-  test("High-risk paths list the repos option and saved repositories with their file read-only", async () => {
-    const { options } = fixture();
-    const reads: string[] = [];
-    const withFile: MergeSettingsOptions = {
-      ...options,
-      repos: ["acme/web", "ACME/Platform", "acme/docs"],
-      highRiskFile: async (repo) => {
-        reads.push(repo);
-        if (repo === "acme/platform") return { commit: "a".repeat(40), paths: ["infra/**"] };
-        if (repo === "acme/web") return { commit: "b".repeat(40), paths: null };
-        if (repo === "acme/docs") throw new Error("git failed");
-        return null;
-      },
-    };
-    const valid = { default: { order: "queue", mainMoved: "closeout" } };
-    const saved = await handleMergeSettingsRequest(
-      request("PUT", {
-        ...valid,
-        highRiskPaths: [
-          { repository: "acme/platform", paths: ["src/auth/**"] },
-          { repository: "acme/api", paths: ["src/**"] },
-        ],
-      }),
-      withFile,
-    );
-    const expected = [
-      {
-        repository: "acme/api",
-        paths: ["src/**"],
-        file: { state: "unavailable", reason: expect.stringContaining("no copy") },
-      },
-      {
-        repository: "acme/docs",
-        paths: [],
-        file: { state: "unavailable", reason: "Paws could not read .paws/high-risk-paths." },
-      },
-      {
-        repository: "acme/platform",
-        paths: ["src/auth/**"],
-        file: { state: "present", commit: "a".repeat(40), paths: ["infra/**"] },
-      },
-      { repository: "acme/web", paths: [], file: { state: "missing", commit: "b".repeat(40) } },
-    ];
-    expect(
-      ((await saved!.json()) as { highRiskRepositories: unknown }).highRiskRepositories,
-    ).toEqual(expected);
-    const reloaded = (await (await handleMergeSettingsRequest(request(), withFile))!.json()) as {
-      highRiskRepositories: unknown;
-    };
-    expect(reloaded.highRiskRepositories).toEqual(expected);
-    expect(reads.filter((repo) => repo === "acme/platform")).toHaveLength(2);
   });
 
   test("PUT saves the comment wait, audits it, and a body without it keeps it", async () => {
@@ -968,33 +706,6 @@ test("the conflict-prone rule round-trips, survives other saves, and drives the 
   expect(readConfigText(options.home)).not.toContain("conflict_prone");
 });
 
-test("a stored conflict_checks list is ignored and a body that sends one is refused", async () => {
-  const { options } = fixture();
-  useMemorySettings(
-    options.home,
-    '[merge.repositories."acme/platform"]\npackages = ["apps/*"]\nconflict_checks = ["lint"]\n',
-  );
-  const read = (await (await handleMergeSettingsRequest(request(), options))!.json()) as Record<
-    string,
-    unknown
-  >;
-  expect(read).not.toHaveProperty("conflictChecks");
-  expect(read.repositories).toEqual({ "acme/platform": { packages: ["apps/*"] } });
-  const body = { default: { order: "queue", mainMoved: "ci" } };
-  const refused = await handleMergeSettingsRequest(
-    request("PUT", { ...body, conflictChecks: [{ repository: "acme/platform", ids: ["lint"] }] }),
-    options,
-  );
-  expect(refused?.status).toBe(400);
-  expect(((await refused!.json()) as { error: string }).error).toContain("conflictChecks");
-  const saved = await handleMergeSettingsRequest(request("PUT", { ...body, parallel: 2 }), options);
-  expect(saved?.status).toBe(200);
-  expect(await saved!.json()).not.toHaveProperty("conflictChecks");
-  const text = readConfigText(options.home);
-  expect(text).toContain('[merge.repositories."acme/platform"]\npackages = ["apps/*"]');
-  expect(text).not.toContain("conflict_checks");
-});
-
 test("a failed display notification does not undo a settings write or its audit", async () => {
   const { options, audits } = fixture();
   options.changed = () => {
@@ -1013,7 +724,7 @@ test("a failed display notification does not undo a settings write or its audit"
   expect(audits).toContainEqual(["settings.merging", "Automatic high-risk approval: on"]);
 });
 
-test("repository and project settings reject invalid values and member writes", async () => {
+test("PUT rejects retired repository fields, invalid project lanes and member writes", async () => {
   const { options } = fixture();
   const base = { default: { order: "queue", mainMoved: "ci" } };
   expect(
@@ -1021,10 +732,12 @@ test("repository and project settings reject invalid values and member writes", 
       ?.status,
   ).toBe(403);
   for (const fields of [
-    { repositories: { invalid: {} } },
-    { repositories: { "acme/web": { packages: ["../outside"] } } },
-    { repositories: { "acme/web": { reviewApps: ["bad/app"] } } },
-    { repositories: { "acme/web": { suggestedFindings: "own_turn" } } },
+    { repositories: {} },
+    { highRiskPaths: [] },
+    { highRiskRepositories: [] },
+    { ignoredComments: [] },
+    { parallelFiles: [] },
+    { conflictChecks: [] },
     { projects: { project: { lane: "invalid" } } },
     { projects: { "bad/id": { lane: "project" } } },
   ]) {
@@ -1034,19 +747,5 @@ test("repository and project settings reject invalid values and member writes", 
     );
     expect(response?.status).toBe(400);
     expect(await response!.json()).toMatchObject({ error: expect.any(String) });
-  }
-});
-
-test("both enabled stored finding modes are exposed as true", async () => {
-  for (const mode of ["next_turn", "own_turn"]) {
-    const { options } = fixture();
-    useMemorySettings(
-      options.home,
-      `[merge.repositories."acme/web"]\nsuggested_findings = "${mode}"\n`,
-    );
-    const response = await handleMergeSettingsRequest(request(), options);
-    expect(await response!.json()).toMatchObject({
-      repositories: { "acme/web": { suggestedFindings: true } },
-    });
   }
 });

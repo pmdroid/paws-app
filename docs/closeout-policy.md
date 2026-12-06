@@ -149,7 +149,7 @@ Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulechec
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
 
-The optional `merge` section describes how the repository merges. Paws reads it from `main` for publication, merge and scheduling decisions. The workspace Merging API still exposes the legacy repository settings for compatibility.
+The optional `merge` section describes how the repository merges. Paws reads it from `main` for publication, merge and scheduling decisions.
 
 ```yaml
 merge:

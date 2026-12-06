@@ -139,24 +139,6 @@ export async function resolveStartRef(
 }
 
 /**
- * The last fetched `origin/main` of the repository's bare mirror and every file path in it, from
- * local objects only. `null` before Paws has cloned the repository.
- */
-export async function mirrorFiles(options: {
-  owner: string;
-  repo: string;
-  pawsRoot: string;
-}): Promise<{ mirror: string; commit: string; files: string[] } | null> {
-  const mirror = mirrorPath(options.pawsRoot, options.owner, options.repo);
-  if (!(await exists(mirror))) return null;
-  const ref = await resolveStartRef(mirror);
-  const commit = ref && (await revParse(mirror, `${ref}^{commit}`));
-  if (!commit) return null;
-  const listed = await git(["--git-dir", mirror, "ls-tree", "-r", "-z", "--name-only", commit]);
-  return { mirror, commit, files: listed.split("\0").filter(Boolean) };
-}
-
-/**
  * `git worktree add ~/.paws/worktrees/<item> -b paws/<item> origin/main`.
  * An existing worktree for the item is reused. The caller's checkout is never used.
  */

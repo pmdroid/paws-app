@@ -16,7 +16,6 @@ import {
   type MergeLaneSplit,
   type MergeNoProject,
   type MergeOrder,
-  type MergeRepositories,
 } from "./merge";
 import {
   knownConfigSection,
@@ -77,7 +76,6 @@ export type PawsConfigFile = {
   ignoredMergeOverrides?: true;
   /** `[merge.projects."<Linear project id>"] lane`. */
   mergeProjectLanes?: Record<string, MergeLane>;
-  mergeRepositories?: MergeRepositories;
   /** `[merge] ci_fix_attempts`. Missing means the default of 3. */
   ciFixAttempts?: number;
   mergeParallel?: number;
@@ -145,6 +143,7 @@ function assignTable(config: PawsConfigFile, section: string, table: Record<stri
     throw new Error(`Saved settings have an unknown section: ${section}`);
   if (/^(brief|time_limits|member_vm|splits|linear_session)(\.|$)/.test(section)) return;
   for (const [key, value] of Object.entries(table)) {
+    if (section === "merge" && key.toLowerCase() === "repositories") continue;
     const nested = `${section}.${/^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key)}`;
     if (isTable(value)) assignTable(config, nested.toLowerCase(), value);
     else if (Array.isArray(value) && value.length > 0 && value.every(isTable))

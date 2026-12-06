@@ -2,8 +2,8 @@ import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
 import { z } from "zod";
-import { repositoryAgentProfileSchema, repositoryMergeSchema } from "../config";
-import type { SuggestedFindingsMode } from "../config";
+import { repositoryAgentProfileSchema } from "../config";
+import { repositoryMergeSchema, type SuggestedFindingsMode } from "./merge";
 import schema from "./schema/paws.schema.json" with { type: "json" };
 
 export const REPOSITORY_CONFIG_PATH = ".agents/paws.yaml";

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { DEFAULT_IGNORED_COMMENT_BOTS } from "../config";
+import { resolveRepositoryMergeSettings } from "../repository-config";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
@@ -48,7 +48,7 @@ const FILTER: PullCommentFilter = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
   ignoredComments: () => ({
-    bots: DEFAULT_IGNORED_COMMENT_BOTS.map((login) => login.toLowerCase()),
+    bots: resolveRepositoryMergeSettings(undefined).ignoreCommentBots,
     markers: [],
   }),
 };
