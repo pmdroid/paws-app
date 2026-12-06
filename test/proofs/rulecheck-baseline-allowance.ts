@@ -82,11 +82,12 @@ export default {
     const [item] = await listWorkItemsByStates(proof.store, ["awaiting_input"]);
     const risk = item && (await latestCandidateRisk(proof.store, item.id));
     proof.expect(
-      "The baseline path requires approval before entering the merge queue",
+      "The baseline path requires approval before GitHub receives a merge request",
       waiting &&
         risk?.tier === "high" &&
         Bun.deepEquals(risk.paths, [BASELINE]) &&
-        !(await proof.transitions()).some(({ to }) => to === "merge_queue"),
+        proof.linear.questions.some(({ body }) => body.includes("need your approval")) &&
+        !proof.github.calls.some(({ path, method }) => method === "PUT" && path.endsWith("/merge")),
       risk,
     );
   },
