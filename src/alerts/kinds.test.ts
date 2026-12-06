@@ -23,16 +23,14 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     text: "same error",
   }));
   const front = { since, identifier: "C" };
-  const turns = Array.from({ length: 13 }, (_, index) => {
-    const itemId = `closeout-${index}`;
-    const ended = { id: index * 2, itemId, at: now - 25 * minute, event: "turn_ended" };
-    return index < 3
-      ? [ended]
-      : [
-          { ...ended, at: now - 17 * minute },
-          { id: ended.id + 1, itemId, at, event: "closeout_accepted" },
-        ];
-  }).flat();
+  const episodes = Array.from({ length: 13 }, (_, index) => ({
+    eventId: index * 2,
+    itemId: `closeout-${index}`,
+    turnEndedAt: now - (index < 3 ? 25 : 17) * minute,
+    acceptedAt: index < 3 ? null : at,
+    executing: false,
+    checkMs: 0,
+  }));
   const oversize = [
     { repository: "paws/app", vcpus: 64, memoryGb: 128, diskGb: 256, largest: "size-32", since },
     { repository: "paws/tool", vcpus: 96, memoryGb: 192, diskGb: null, largest: "size-32", since },
@@ -143,7 +141,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       { identifier: "PAS-11", reason: "out_of_memory", body: "Out of memory", createdAt: recent },
     ],
     [{ repository: "paws/app", since, error: "Missing policy", waiting: 2 }],
-    turns,
+    episodes,
     [],
     [{ version: "git:abcdef" }], // Revision availability
     [{ version: "git:abcdef" }], // Running refs
