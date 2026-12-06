@@ -415,7 +415,6 @@ import {
   getWorkItemLinearProjectIdSteps,
   stopSessionParentDelegationSteps,
   setRunningCloseoutStepDetailSteps,
-  addCloseoutStepLaneWaitSteps,
   lastOutboxSequenceSteps,
   latestHumanTurnSteps,
   itemIdsWithLinearIdentifierSteps,
@@ -6078,6 +6077,7 @@ export class Orchestrator {
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
     const runnerChecks = new Map<string, Promise<string | undefined>>();
+    const laneWaits = new Map<string, number>();
     let carriedProbes: Promise<string[]> | undefined;
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
@@ -6111,6 +6111,10 @@ export class Orchestrator {
             policy,
             assertCurrent,
             report: (body) => report(body),
+            recordLaneWait: (id, elapsed) => {
+              const key = `${commit}:${id}`;
+              laneWaits.set(key, (laneWaits.get(key) ?? 0) + elapsed);
+            },
             rulesFirst,
             rulecheckScheduled,
             rulecheckMode,
@@ -6201,6 +6205,12 @@ export class Orchestrator {
       item.id,
       () => this.now(),
       this.options.closeoutLogs,
+      (head, id) => {
+        const key = `${head}:${id}`;
+        const elapsed = laneWaits.get(key);
+        laneWaits.delete(key);
+        return elapsed;
+      },
     );
     const publishing = this.closeoutEvidence()?.objects?.()
       ? publishingCloseoutProgress(recorded, () => this.pushCloseoutEvidence(item))
@@ -6346,6 +6356,7 @@ export class Orchestrator {
       policy: GitCommitPolicy | undefined;
       assertCurrent: () => Promise<void>;
       report: (body: string) => void;
+      recordLaneWait: (id: string, elapsed: number) => void;
       /** Checks Closeout took from CI, which the runner leaves alone. */
       fromCi?: readonly string[];
       carried?: readonly string[];
@@ -6506,6 +6517,7 @@ export class Orchestrator {
       stepId: string | undefined;
       assertCurrent: () => Promise<void>;
       report: (body: string) => void;
+      recordLaneWait: (id: string, elapsed: number) => void;
     },
     skipped: readonly string[],
     signal: AbortSignal | undefined,
@@ -6520,14 +6532,14 @@ export class Orchestrator {
     let changed: readonly string[] | undefined;
     let waitedOn: string | null | undefined;
     const stepId = input.stepId;
-    let waitStartedAt: number | undefined;
-    const endWait = (now: number) => {
-      if (stepId === undefined || waitStartedAt === undefined) return;
-      const elapsedMs = Math.max(0, now - waitStartedAt);
-      waitStartedAt = undefined;
-      return this.store.transaction((q) =>
-        addCloseoutStepLaneWaitSteps(q, item.id, input.head, stepId, elapsedMs),
-      );
+    const waitingTests = new Map<string, number>();
+    const endWait = (now: number, ids: Iterable<string> = waitingTests.keys()) => {
+      for (const id of ids) {
+        const startedAt = waitingTests.get(id);
+        if (startedAt === undefined) continue;
+        input.recordLaneWait(id, Math.max(0, now - startedAt));
+        waitingTests.delete(id);
+      }
     };
     const need = { cpus: 0, memoryGb: 0 };
     const testIds = async () => {
@@ -6553,13 +6565,13 @@ export class Orchestrator {
     const lane = {
       failed: undefined as unknown,
       finished: async (id: string) => {
-        if (id === stepId) await endWait(this.now());
+        endWait(this.now(), [id]);
         if (!tests.delete(id) || tests.size > 0) return;
         for (const runId of runs) await releaseTestPermit(this.store, runId, this.now(), true);
         runs.clear();
       },
       release: async () => {
-        await endWait(this.now());
+        endWait(this.now());
         if (!(signal?.reason instanceof PawsShutdown))
           for (const runId of runs) await releaseTestPermit(this.store, runId, this.now());
         runs.clear();
@@ -6599,8 +6611,9 @@ export class Orchestrator {
             },
             waiting: async (reason) => {
               const now = this.now();
-              if (reason) waitStartedAt ??= now;
-              else await endWait(now);
+              if (reason) {
+                for (const id of tests) waitingTests.set(id, waitingTests.get(id) ?? now);
+              } else endWait(now);
               const activity = this.checksActivity.get(item.id);
               if (activity) {
                 activity.since = this.now();

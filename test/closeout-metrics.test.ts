@@ -35,7 +35,7 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
 
-async function originRepo(root: string, testLane: boolean): Promise<string> {
+async function originRepo(root: string, testLane: boolean, rulecheck: boolean): Promise<string> {
   const bare = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
   await mkdir(seed, { recursive: true });
@@ -48,14 +48,35 @@ async function originRepo(root: string, testLane: boolean): Promise<string> {
     path.join(seed, ".agents", "closeout.yaml"),
     `specVersion: "0.1"
 items:
-  - id: ${testLane ? "test" : "lint"}
+  - id: lint
     kind: command
     gate: beforePR
-    exec: ${testLane ? '["bun", "test"]' : '["true"]'}
+    exec: ["true"]
     timeoutSeconds: 10
-${testLane ? "    select: { runner: bun }" : ""}
+${
+  testLane
+    ? `  - id: test
+    kind: command
+    gate: beforePR
+    exec: ["bun", "test"]
+    timeoutSeconds: 10
+    select: { runner: bun }
+  - id: test-extra
+    kind: command
+    gate: beforePR
+    exec: ["bun", "test", "--timeout=5000"]
+    timeoutSeconds: 10
+    select: { runner: bun }
+`
+    : ""
+}
 `,
   );
+  if (rulecheck) {
+    const rules = path.join(seed, ".rulecheck", "rules");
+    await mkdir(rules, { recursive: true });
+    await writeFile(path.join(rules, "fixture.txt"), "Schedule Rulecheck");
+  }
   if (testLane)
     await writeFile(
       path.join(seed, "check.test.ts"),
@@ -71,11 +92,16 @@ ${testLane ? "    select: { runner: bun }" : ""}
 
 async function runScenario(
   commandFailure?: "lost" | "empty",
-  lane?: { waits: readonly number[]; finishWhileWaiting?: boolean; expected: number | null },
+  lane?: {
+    waits: readonly number[];
+    finishWhileWaiting?: boolean;
+    rulecheck?: boolean;
+    expected: number | null;
+  },
 ) {
   const checks: boolean[] = [];
   const root = await mkdtemp(path.join(tmpdir(), "paws-closeout-metrics-"));
-  const bare = await originRepo(root, lane !== undefined);
+  const bare = await originRepo(root, lane !== undefined, lane?.rulecheck ?? false);
   const pawsRoot = path.join(root, "paws");
   const home = path.join(root, "home");
   await mkdir(pawsRoot, { recursive: true });
@@ -144,6 +170,10 @@ async function runScenario(
         const head = (
           await exec("git", ["-C", options.worktreePath, "rev-parse", "HEAD"])
         ).stdout.trim();
+        const [item] = await listWorkItems(db);
+        const progress = await getCloseoutProgress(db, item!.id, head);
+        if (lane.rulecheck) expect(progress).toBeNull();
+        else expect(progress?.steps.find(({ id }) => id === "lint")?.state).toBe("running");
         finish = () =>
           options.closeoutProgress!.record({
             type: "finished",
@@ -178,6 +208,7 @@ async function runScenario(
       });
       const listed = JSON.parse(await session.report()) as { pending: string[] };
       for (const id of listed.pending) await session.run(id);
+      const report = await session.report({ probes: true });
       return {
         role: "implementer",
         stopReason: "end_turn",
@@ -185,7 +216,12 @@ async function runScenario(
         cancelled: false,
         authRequired: false,
         agentExited: true,
-        closeoutReport: await session.report({ probes: true }),
+        closeoutReport: lane?.rulecheck
+          ? JSON.stringify({
+              ...JSON.parse(report),
+              rulecheck: { outcome: "clean", findings: [], version: "fixture", stderrTail: "" },
+            })
+          : report,
       };
     },
     db,
@@ -262,6 +298,10 @@ async function runScenario(
       const step = progress?.steps.find(({ id }) => id === "test");
       expect(step?.state).toBe("passed");
       expect(step?.laneWaitMs).toBe(lane.expected);
+      expect(progress?.steps.find(({ id }) => id === "lint")?.laneWaitMs).toBeNull();
+      expect(progress?.steps.find(({ id }) => id === "test-extra")?.laneWaitMs).toBe(
+        lane.finishWhileWaiting ? lane.expected! + 10_000 : lane.expected,
+      );
     }
     if (commandFailure) expect(items[0]?.state).toBe("awaiting_input");
     return defaultRecorder.drain(Number.POSITIVE_INFINITY);
@@ -286,7 +326,7 @@ test("Closeout records agent turns per verification and checks runs without resu
 
 test.each([
   { waits: [240_000], expected: 240_000 },
-  { waits: [60_000, 90_000], expected: 150_000 },
+  { waits: [60_000, 90_000], expected: 150_000, rulecheck: true },
   { waits: [120_000], finishWhileWaiting: true, expected: 120_000 },
   { waits: [], expected: null },
 ])(

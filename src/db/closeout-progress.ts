@@ -881,33 +881,16 @@ export function* setRunningCloseoutStepDetailSteps(
 
 export function* addCloseoutStepLaneWaitSteps(
   q: Q,
-  itemId: string,
-  head: string,
+  progressId: string,
   stepId: string,
   elapsedMs: number,
 ) {
-  const { closeoutProgress, closeoutStep } = q.t;
-  const open = q.orm
-    .select({ id: closeoutProgress.id })
-    .from(closeoutProgress)
-    .where(
-      and(
-        eq(closeoutProgress.itemId, itemId),
-        eq(closeoutProgress.head, head),
-        isNull(closeoutProgress.finishedAt),
-      ),
-    );
+  const { closeoutStep } = q.t;
   yield* q.exec(
     q.orm
       .update(closeoutStep)
       .set({ laneWaitMs: sql`COALESCE(${closeoutStep.laneWaitMs}, 0) + ${elapsedMs}` })
-      .where(
-        and(
-          eq(closeoutStep.stepId, stepId),
-          eq(closeoutStep.state, "running"),
-          inArray(closeoutStep.progressId, open),
-        ),
-      ),
+      .where(and(eq(closeoutStep.stepId, stepId), eq(closeoutStep.progressId, progressId))),
   );
 }
 
