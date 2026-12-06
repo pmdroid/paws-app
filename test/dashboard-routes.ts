@@ -189,6 +189,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     publicReason: "redirects to the dashboard evidence page",
   }),
 
+  api("GET", "/api/setup", "canonical", "PAS-3416", { sample: "/api/setup", member: 200 }),
   api("GET", "/api/overview", "canonical", "PAS-2030", { sample: "/api/overview", member: 200 }),
   api("GET", "/api/issues", "canonical", "PAS-859", { sample: "/api/issues", member: 200 }),
   api("GET", "/api/issues/:id", "canonical", "PAS-859", {

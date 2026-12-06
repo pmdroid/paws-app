@@ -1,18 +1,76 @@
-import { and, isNotNull, isNull, ne, sql } from "drizzle-orm";
-import { listAgentAccountsSteps, listAgentBindingsSteps } from "./agent-accounts";
+import { and, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import {
+  listAgentAccountsSteps,
+  listAgentBindingsSteps,
+  signedInAgentAccounts,
+} from "./agent-accounts";
 import { bindingAccountHealthSteps } from "./agent-account-health";
 import type { Q, Steps } from "./db";
+import { notVmHostEnrollmentWhere } from "./vm-hosts";
 
 export type SetupFacts = { github: boolean; runner: boolean; agent: boolean; delegated: boolean };
 
-export function* setupFactsSteps(q: Q): Steps<SetupFacts> {
-  const { workspaceGithubConnection: c, runner: r, workItem: w } = q.t;
+function* githubSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
+  const c = q.t.workspaceGithubConnection;
   const connections = yield* q.all(
     q.orm
       .select({ repositories: c.repositories })
       .from(c)
-      .where(and(isNotNull(c.secretId), isNotNull(c.installationId))),
+      .where(
+        and(
+          isNotNull(c.secretId),
+          isNotNull(c.installationId),
+          workspaceId === undefined ? undefined : eq(c.workspaceId, workspaceId),
+        ),
+      ),
   );
+  return connections.some((row) => listsRepository(row.repositories));
+}
+
+function* delegatedSetupSteps(q: Q, userId?: string): Steps<boolean> {
+  const w = q.t.workItem;
+  const item = yield* q.one(
+    q.orm
+      .select({ id: w.id })
+      .from(w)
+      .where(userId === undefined ? undefined : eq(w.ownerUserId, userId))
+      .limit(1),
+  );
+  return item !== undefined;
+}
+
+export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string, admin: boolean) {
+  const { runner: r, vmHost: h } = q.t;
+  const runner = yield* q.one(
+    q.orm
+      .select({ id: r.id })
+      .from(r)
+      .leftJoin(h, eq(h.runnerId, r.id))
+      .where(
+        and(
+          eq(r.workspaceId, workspaceId),
+          eq(r.ownerUserId, userId),
+          ne(r.status, "revoked"),
+          isNull(r.revokedAt),
+          eq(r.isolation, "none"),
+          isNull(h.runnerId),
+          notVmHostEnrollmentWhere(q, r.id),
+        ),
+      )
+      .limit(1),
+  );
+  const account = yield* q.one(signedInAgentAccounts(q, workspaceId, userId).limit(1));
+  return {
+    github: yield* githubSetupSteps(q, workspaceId),
+    ownRunner: runner !== undefined,
+    agent: account !== undefined,
+    delegated: yield* delegatedSetupSteps(q, admin ? undefined : userId),
+  };
+}
+
+export function* setupFactsSteps(q: Q): Steps<SetupFacts> {
+  const r = q.t.runner;
+  const github = yield* githubSetupSteps(q);
   const live = and(ne(r.status, "revoked"), isNull(r.revokedAt));
   const runner = yield* q.one(
     q.orm
@@ -33,17 +91,11 @@ export function* setupFactsSteps(q: Q): Steps<SetupFacts> {
         Object.values(states.get(row.id) ?? {}).includes("connected"),
     );
   }
-  const delegated = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(w)
-      .limit(1),
-  );
   return {
-    github: connections.some((row) => listsRepository(row.repositories)),
+    github,
     runner: runner !== undefined,
     agent,
-    delegated: delegated !== undefined,
+    delegated: yield* delegatedSetupSteps(q),
   };
 }
 

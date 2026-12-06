@@ -67,6 +67,7 @@ export type {
   IssueVmSession,
 } from "./replace";
 export {
+  canCreateIssueVmSteps,
   createIssueVmDrivers,
   enabledIssueVmProviders,
   createIssueVmSweep,

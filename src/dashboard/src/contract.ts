@@ -1093,6 +1093,36 @@ export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseRe
   );
 }
 
+export const SETUP_API_PATH = "/api/setup";
+
+export interface SetupResponse {
+  role: "admin" | "member";
+  github: boolean;
+  issueVms: boolean;
+  ownRunner: boolean;
+  agent: boolean;
+  delegated: boolean;
+}
+
+export function parseSetupResponse(input: unknown) {
+  return parsed<SetupResponse>(
+    () => {
+      const path = "setup";
+      const body = object(input, path);
+      return {
+        role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
+        github: boolean(body, "github", path),
+        issueVms: boolean(body, "issueVms", path),
+        ownRunner: boolean(body, "ownRunner", path),
+        agent: boolean(body, "agent", path),
+        delegated: boolean(body, "delegated", path),
+      };
+    },
+    "contract.parseSetupResponse",
+    "Invalid setup facts",
+  );
+}
+
 export const OVERVIEW_API_PATH = "/api/overview";
 
 export interface OverviewIssue extends Pick<

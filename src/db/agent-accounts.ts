@@ -2,6 +2,7 @@ import { agentCredentialSecretJoin } from "./agent-account-credentials";
 import { readAgentAuthSteps } from "./agent-auth";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { ensureRunnerAgentPolicySteps } from "./runners";
+import { notVmHostEnrollmentWhere } from "./vm-hosts";
 import {
   aliasedTable,
   type AnyColumn,
@@ -15,7 +16,6 @@ import {
   isNull,
   max,
   ne,
-  notExists,
   or,
   sql,
 } from "drizzle-orm";
@@ -524,16 +524,6 @@ export function* bindAgentAccountSteps(
   return (yield* bindingRowSteps(q, id))!;
 }
 
-function notVmHostEnrollmentWhere(q: Q, runnerId: AnyColumn) {
-  const { runnerEnrollment: e } = q.t;
-  return notExists(
-    q.orm
-      .select({ id: e.id })
-      .from(e)
-      .where(and(eq(e.runnerId, runnerId), eq(e.kind, "vm_host"))),
-  );
-}
-
 export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
   const { agentAccount: a, runner: r } = q.t;
   const owned = yield* q.one(
@@ -570,8 +560,26 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
   }
 }
 
+export function signedInAgentAccounts(q: Q, workspaceId: string, ownerUserId: string) {
+  const { agentAccount: a, agentAccountCredential: c, secret: s } = q.t;
+  return q.orm
+    .select({ id: a.id })
+    .from(a)
+    .innerJoin(c, eq(c.accountId, a.id))
+    .leftJoin(s, agentCredentialSecretJoin(q))
+    .where(
+      and(
+        eq(a.workspaceId, workspaceId),
+        eq(a.ownerUserId, ownerUserId),
+        eq(a.enabled, 1),
+        isNull(a.removedAt),
+        or(and(isNotNull(s.ciphertext), ne(s.ciphertext, "")), ne(c.ciphertext, "")),
+      ),
+    );
+}
+
 export function* bindSignedInAccountsToRunnerSteps(q: Q, runnerId: string, now: number) {
-  const { agentAccount: a, agentAccountCredential: c, runner: r, secret: s } = q.t;
+  const { agentAccount: a, runner: r } = q.t;
   const owner = yield* q.one(
     q.orm
       .select({ workspaceId: r.workspaceId, ownerUserId: r.ownerUserId })
@@ -587,21 +595,7 @@ export function* bindSignedInAccountsToRunnerSteps(q: Q, runnerId: string, now: 
   );
   if (!owner || owner.ownerUserId === null) return;
   const accounts = yield* q.all(
-    q.orm
-      .select({ id: a.id })
-      .from(a)
-      .innerJoin(c, eq(c.accountId, a.id))
-      .leftJoin(s, agentCredentialSecretJoin(q))
-      .where(
-        and(
-          eq(a.workspaceId, owner.workspaceId),
-          eq(a.ownerUserId, owner.ownerUserId),
-          eq(a.enabled, 1),
-          isNull(a.removedAt),
-          or(and(isNotNull(s.ciphertext), ne(s.ciphertext, "")), ne(c.ciphertext, "")),
-        ),
-      )
-      .orderBy(asc(a.id)),
+    signedInAgentAccounts(q, owner.workspaceId, owner.ownerUserId).orderBy(asc(a.id)),
   );
   for (const signedIn of accounts) {
     if (yield* liveAccountBindingSteps(q, runnerId, signedIn.id)) continue;
