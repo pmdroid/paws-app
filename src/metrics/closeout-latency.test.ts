@@ -41,6 +41,8 @@ test("measures two minutes from turn end to acceptance", async () => {
     count: 1,
     p50Ms: 2 * MINUTE,
     p95Ms: 2 * MINUTE,
+    overheadP50Ms: 2 * MINUTE,
+    checkP50Ms: 0,
     open: [],
   });
 });
@@ -57,6 +59,8 @@ test.each(["restart", "blocking_question", "cancel", "run_failed"])(
       count: 0,
       p50Ms: null,
       p95Ms: null,
+      overheadP50Ms: null,
+      checkP50Ms: null,
       open: [],
     });
   },
@@ -74,6 +78,8 @@ test("measures both turns of the same item and ignores repeated acceptance", asy
     count: 2,
     p50Ms: 3 * MINUTE,
     p95Ms: 3.9 * MINUTE,
+    overheadP50Ms: 3 * MINUTE,
+    checkP50Ms: 0,
     open: [],
   });
 });
@@ -86,7 +92,13 @@ test("ages a pending episode at the window end, before a later acceptance", asyn
   const result = await readCloseoutLatency(db, { ...WINDOW, from: 2 * MINUTE });
   expect(result.count).toBe(0);
   expect(result.open).toEqual([
-    { itemId: "item", eventId: expect.any(Number), turnEndedAt: MINUTE, ageMs: 9 * MINUTE },
+    {
+      itemId: "item",
+      eventId: expect.any(Number),
+      turnEndedAt: MINUTE,
+      ageMs: 9 * MINUTE,
+      executing: false,
+    },
   ]);
 });
 

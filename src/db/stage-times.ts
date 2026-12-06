@@ -1,4 +1,17 @@
-import { and, asc, eq, gte, inArray, isNotNull, lt, notInArray } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { BLOCKING_QUESTION_EVENT } from "../core";
 import { type Q } from "./db";
 
@@ -121,15 +134,27 @@ export function* closeoutCheckRunsSteps(
   );
 }
 
-export function* closeoutLatencyEventsSteps(
+export function* closeoutLatencyEpisodesSteps(
   q: Q,
-  window: { to: number; repository?: { owner: string; repo: string } },
+  window: { from: number; to: number; repository?: { owner: string; repo: string } },
 ) {
-  const { workItemEvent: e, workItemRepository: r } = q.t;
+  const { workItemEvent: e, workItemRepository: r, closeoutStep: s, closeoutProgress: p } = q.t;
   const repository = window.repository;
-  return yield* q.all(
+  const boundaries = q.orm.$with("closeout_boundaries").as(
     q.orm
-      .select({ id: e.id, itemId: e.itemId, event: e.event, reason: e.reason, at: e.at })
+      .select({
+        eventId: e.id,
+        itemId: e.itemId,
+        version: e.version,
+        event: e.event,
+        turnEndedAt: e.at,
+        endVersion: sql<number | null>`
+          min(${e.version}) filter (where ${e.event} <> 'turn_ended') over (
+            partition by ${e.itemId} order by ${e.version} desc
+            rows between unbounded preceding and current row
+          )
+        `.as("end_version"),
+      })
       .from(e)
       .leftJoin(r, eq(r.itemId, e.itemId))
       .where(
@@ -145,7 +170,68 @@ export function* closeoutLatencyEventsSteps(
           ]),
           ...(repository ? [eq(r.owner, repository.owner), eq(r.repo, repository.repo)] : []),
         ),
-      )
-      .orderBy(asc(e.itemId), asc(e.version)),
+      ),
+  );
+  const end = alias(e, "episode_end");
+  const episode = q.orm
+    .select({
+      eventId: boundaries.eventId,
+      itemId: boundaries.itemId,
+      version: boundaries.version,
+      turnEndedAt: boundaries.turnEndedAt,
+      acceptedAt: sql<number | null>`${end.at}`.mapWith(Number).as("accepted_at"),
+    })
+    .from(boundaries)
+    .leftJoin(end, and(eq(end.itemId, boundaries.itemId), eq(end.version, boundaries.endVersion)))
+    .where(
+      and(
+        eq(boundaries.event, "turn_ended"),
+        or(isNull(end.id), and(eq(end.event, "closeout_accepted"), gte(end.at, window.from))),
+      ),
+    )
+    .as("episode");
+
+  const checks = q.orm
+    .select({
+      intervals: sql`
+        range_agg(int8range(${s.startedAt}, least(${s.finishedAt}, ${episode.acceptedAt})))
+          filter (where ${episode.acceptedAt} is not null and ${s.finishedAt} > ${s.startedAt})
+      `.as("intervals"),
+      executing: sql<boolean>`
+        coalesce(bool_or(
+          ${s.state} = 'running' and ${s.finishedAt} is null and ${p.finishedAt} is null
+        ), false)
+      `.as("executing"),
+    })
+    .from(p)
+    .innerJoin(s, eq(s.progressId, p.id))
+    .where(
+      and(
+        eq(p.itemId, episode.itemId),
+        gte(s.startedAt, episode.turnEndedAt),
+        sql`${s.startedAt} <= coalesce(${episode.acceptedAt}, ${window.to}::bigint)`,
+        // Reused in-turn results keep their original timestamps. Carried and CI results
+        // have equal start and finish times, so the interval filter excludes them.
+        sql`coalesce(${s.detail}, '') not like 'passed in the agent''s turn at %'`,
+      ),
+    )
+    .as("checks");
+
+  return yield* q.all(
+    q.orm
+      .with(boundaries)
+      .select({
+        eventId: episode.eventId,
+        itemId: episode.itemId,
+        turnEndedAt: episode.turnEndedAt,
+        acceptedAt: sql<number | null>`${episode.acceptedAt}`.mapWith(Number),
+        executing: checks.executing,
+        checkMs: sql<number>`coalesce((
+          select sum(upper(interval) - lower(interval)) from unnest(${checks.intervals}) as intervals(interval)
+        ), 0)`.mapWith(Number),
+      })
+      .from(episode)
+      .innerJoinLateral(checks, sql`true`)
+      .orderBy(asc(episode.itemId), asc(episode.version)),
   );
 }

@@ -1,4 +1,4 @@
-import { closeoutLatencyEventsSteps, type Db } from "../db";
+import { closeoutLatencyEpisodesSteps, type Db } from "../db";
 
 function percentile(sorted: number[], fraction: number): number | null {
   if (sorted.length === 0) return null;
@@ -12,30 +12,34 @@ export async function readCloseoutLatency(
   window: { from: number; to: number; now: number; repository?: { owner: string; repo: string } },
 ) {
   const until = Math.min(window.to, window.now);
-  const events = await db.run((q) => closeoutLatencyEventsSteps(q, { ...window, to: until }));
-  const pending = new Map<string, { eventId: number; turnEndedAt: number }[]>();
+  const episodes = await db.run((q) => closeoutLatencyEpisodesSteps(q, { ...window, to: until }));
   const durations: number[] = [];
-  for (const event of events) {
-    if (event.event === "turn_ended") {
-      const turns = pending.get(event.itemId) ?? [];
-      turns.push({ eventId: event.id, turnEndedAt: event.at });
-      pending.set(event.itemId, turns);
-      continue;
+  const overheads: number[] = [];
+  const checks: number[] = [];
+  const open = [];
+  for (const { itemId, eventId, turnEndedAt, acceptedAt, executing, checkMs } of episodes) {
+    if (acceptedAt === null) {
+      open.push({ itemId, eventId, turnEndedAt, ageMs: until - turnEndedAt, executing });
+    } else {
+      const duration = acceptedAt - turnEndedAt;
+      durations.push(duration);
+      overheads.push(duration - checkMs);
+      checks.push(checkMs);
     }
-    if (event.event === "closeout_accepted" && event.at >= window.from) {
-      for (const turn of pending.get(event.itemId) ?? []) {
-        durations.push(event.at - turn.turnEndedAt);
-      }
-    }
-    pending.delete(event.itemId);
   }
   durations.sort((a, b) => a - b);
   return {
     count: durations.length,
     p50Ms: percentile(durations, 0.5),
     p95Ms: percentile(durations, 0.95),
-    open: [...pending].flatMap(([itemId, turns]) =>
-      turns.map((turn) => ({ itemId, ...turn, ageMs: until - turn.turnEndedAt })),
+    overheadP50Ms: percentile(
+      overheads.sort((a, b) => a - b),
+      0.5,
     ),
+    checkP50Ms: percentile(
+      checks.sort((a, b) => a - b),
+      0.5,
+    ),
+    open,
   };
 }

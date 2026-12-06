@@ -9,22 +9,31 @@ function minutes(ms: number | null): string {
   return ms === null ? "unavailable" : `${(ms / MINUTE).toFixed(1)} min`;
 }
 
+function medianDetail(latency: Awaited<ReturnType<typeof readCloseoutLatency>>): string {
+  const total = minutes(latency.p50Ms);
+  if (latency.count === 0) return total;
+  return `${total} (overhead ${minutes(latency.overheadP50Ms)}, checks ${minutes(latency.checkP50Ms)})`;
+}
+
 export async function closeoutLatencyAlerts(db: Db, now: number): Promise<Alert[]> {
   const from = now - 6 * HOUR;
   const current = await readCloseoutLatency(db, { from, to: now, now });
-  const longOpen = current.open.filter(({ ageMs }) => ageMs > 20 * MINUTE);
+  const longOpen = current.open.filter(({ ageMs, executing }) => ageMs > 20 * MINUTE && !executing);
   const hasLongOpen = longOpen.length >= 3;
-  const median = current.p50Ms ?? 0;
+  const median = current.overheadP50Ms ?? 0;
   const slow = current.count >= 10 && median > 5 * MINUTE;
   if (!slow && !hasLongOpen) return [];
 
   const baseline = await readCloseoutLatency(db, { from: from - 7 * 24 * HOUR, to: from, now });
   const critical = slow && median > 15 * MINUTE;
   const warning =
-    slow && baseline.count >= 50 && baseline.p50Ms !== null && median > 2 * baseline.p50Ms;
+    slow &&
+    baseline.count >= 50 &&
+    baseline.overheadP50Ms !== null &&
+    median > 2 * baseline.overheadP50Ms;
   const detail =
-    `Last 6 hours had ${current.count} accepted episodes with p50 ${minutes(current.p50Ms)} and p95 ${minutes(current.p95Ms)}. ` +
-    `The preceding 7 days had ${baseline.count} accepted episodes with p50 ${minutes(baseline.p50Ms)}.`;
+    `Last 6 hours had ${current.count} accepted episodes with p50 ${medianDetail(current)} and p95 ${minutes(current.p95Ms)}. ` +
+    `The preceding 7 days had ${baseline.count} accepted episodes with p50 ${medianDetail(baseline)}.`;
   const alerts: Alert[] = [];
   if (critical || warning) {
     alerts.push({
