@@ -90,19 +90,6 @@ export function* writeRepositoryDescriptionSteps(
   return rows.length > 0;
 }
 
-export function* clearRepositoryDescriptionSteps(
-  q: Q,
-  workspaceId: string,
-  repository: string,
-): Steps<void> {
-  const t = q.t.repositoryDescription;
-  yield* q.exec(
-    q.orm
-      .delete(t)
-      .where(and(eq(t.workspaceId, workspaceId), eq(t.repository, repository.toLowerCase()))),
-  );
-}
-
 export function* repositoryDescriptionWorkspacesSteps(
   q: Q,
 ): Steps<{ workspaceId: string; githubActorId: string | null }[]> {

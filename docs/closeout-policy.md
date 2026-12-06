@@ -127,7 +127,7 @@ limits:
 - `closeout.check_results` defaults to `poll`. Set it to `notify` to deliver finished checks to the implementer after all runners for the repository support notifications.
 - `vm` is optional. Omit it to use the default VM settings.
 - `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000.
-- `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Each value takes precedence over its saved repository setting. Workspace limits still apply.
+- `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Omitted values leave the corresponding resource uncapped or unpinned. Workspace limits still apply.
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs and requests them automatically on runners assigned the repository's work in the last 30 days. Work can start before the packages finish installing. A runner can receive up to 200 distinct packages, with its admin list taking priority.
 
 Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and falls back as if the file were missing.
@@ -143,9 +143,7 @@ Every key in `limits` is optional and accepts a whole number.
 | `stop_hook_refusals`     | 1–10  | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                            |
 | `closeout_unavailable`   | 1–10  | Lets the turn end on the third unavailable answer at the same commit.                                                             |
 
-The repository VM settings API reports the source of each cap and pin. To change a field set in the file, edit it on `main`. A PUT that includes that field returns HTTP 409.
-
-Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. The value on `main` takes precedence over the saved repository mode and is read-only through the settings API. If the file omits the mode or is invalid, Paws uses the saved mode, or `shadow` if none is saved.
+Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
 

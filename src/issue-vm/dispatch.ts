@@ -12,7 +12,6 @@ import {
   type IssueVm,
   type IssueVmProvider,
   type IssueVmSpec,
-  repositoryVmSettingsSteps,
   type Q,
   type Steps,
   type VmHostMachine,
@@ -206,10 +205,7 @@ export function* issueVmPlacementSteps(
       const { name, read } = input.repository;
       const file = read();
       if (!file) return { wait: "Reading the repository VM requirements" };
-      const [setting] = yield* repositoryVmSettingsSteps(q, input.workspaceId, [name]);
-      const resolved = resolveIssueVm(file, setting);
-      if (resolved.wait !== undefined) return { wait: resolved.wait };
-      spec = resolved.spec;
+      spec = resolveIssueVm(file);
       chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
     }
   }

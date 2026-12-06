@@ -1,7 +1,6 @@
 import {
   bigint,
   check,
-  doublePrecision,
   index,
   integer,
   pgTable,
@@ -96,44 +95,6 @@ export const repositoryDescription = pgTable(
       name: "repository_description_workspace_id_repository_pk",
     }),
     check("repository_description_check_1", sql`source IN ('paws','admin','github')`),
-  ],
-);
-
-export const repositoryVmSetting = pgTable(
-  "repository_vm_setting",
-  {
-    workspaceId: text("workspace_id").notNull(),
-    repository: text().notNull(),
-    maxCpus: doublePrecision("max_cpus"),
-    maxMemoryGb: doublePrecision("max_memory_gb"),
-    pinnedCpus: doublePrecision("pinned_cpus"),
-    pinnedMemoryGb: doublePrecision("pinned_memory_gb"),
-    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
-    updatedBy: text("updated_by"),
-  },
-  (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.repository],
-      name: "repository_vm_setting_workspace_id_repository_pk",
-    }),
-  ],
-);
-
-export const repositoryRuleSetting = pgTable(
-  "repository_rule_setting",
-  {
-    workspaceId: text("workspace_id").notNull(),
-    repository: text().notNull(),
-    mode: text().notNull(),
-    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
-    updatedBy: text("updated_by"),
-  },
-  (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.repository],
-      name: "repository_rule_setting_workspace_id_repository_pk",
-    }),
-    check("repository_rule_setting_check_1", sql`mode IN ('shadow','enforce')`),
   ],
 );
 

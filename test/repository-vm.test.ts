@@ -15,22 +15,13 @@ import { createFakeGitReader } from "../src/closeout-spec/policy";
 const FIXTURES = new URL("./fixtures/repository-vm/", import.meta.url).pathname;
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
 
-test("Rulecheck mode resolves from the file, the dashboard, then the default", () => {
-  const enforce = parseRepositoryConfig("version: 1\nrulecheck: { mode: enforce }\n");
-  const shadow = parseRepositoryConfig("version: 1\nrulecheck: { mode: shadow }\n");
+test("Rulecheck defaults to shadow with a missing or invalid file", () => {
   const invalid = parseRepositoryConfig("version: 1\nrulecheck: { mode: off }\n");
-  expect(enforce.rulecheck).toEqual({ mode: "enforce" });
-  expect(shadow.rulecheck).toEqual({ mode: "shadow" });
-  expect(invalid.error).toContain("/rulecheck/mode");
-  expect(resolveRepositorySettings(enforce, { ruleMode: "shadow" }).ruleMode).toEqual({
-    value: "enforce",
-    source: "paws.yaml",
+  expect(resolveRepositorySettings(invalid).ruleMode).toEqual({
+    value: "shadow",
+    source: "default",
   });
-  expect(resolveRepositorySettings(invalid, { ruleMode: "enforce" }).ruleMode).toEqual({
-    value: "enforce",
-    source: "dashboard",
-  });
-  expect(resolveRepositorySettings(undefined, {}).ruleMode).toEqual({
+  expect(resolveRepositorySettings(undefined).ruleMode).toEqual({
     value: "shadow",
     source: "default",
   });
@@ -41,7 +32,7 @@ test.each([
   ["rulecheck: { mode: shadow }", "shadow"],
 ] as const)("resolves Rulecheck mode for %s", (fields, mode) => {
   const config = parseRepositoryConfig(`version: 1\n${fields}\n`);
-  expect(resolveRepositorySettings(config, { ruleMode: "shadow" }).ruleMode).toEqual({
+  expect(resolveRepositorySettings(config).ruleMode).toEqual({
     value: mode,
     source: "paws.yaml",
   });
@@ -121,13 +112,13 @@ describe("parseRepositoryConfig", () => {
   test.each(["runner", "ci"] as const)("accepts closeout.test %s", (mode) => {
     const config = parseRepositoryConfig(`version: 1\ncloseout: { test: ${mode} }\n`);
     expect(config.error).toBeUndefined();
-    expect(resolveRepositorySettings(config, {}).closeoutTest.value).toBe(mode);
+    expect(resolveRepositorySettings(config).closeoutTest.value).toBe(mode);
   });
 
   test("invalid closeout.test reports the schema error and falls back to the runner", () => {
     const config = parseRepositoryConfig("version: 1\ncloseout: { test: local }\n");
     expect(config.error).toContain("`.agents/paws.yaml` is invalid: /closeout/test");
-    expect(resolveRepositorySettings(config, {}).closeoutTest.value).toBe("runner");
+    expect(resolveRepositorySettings(config).closeoutTest.value).toBe("runner");
   });
 
   test.each(["poll", "notify"] as const)("accepts closeout.check_results %s", (mode) => {

@@ -19,4 +19,4 @@ export {
   resolveRepositorySettings,
   resolveRepositoryVmSettings,
 } from "./resolve";
-export { repositoryDescriptionLine, resolveRepositoryDescription } from "./resolve";
+export { repositoryDescriptionLine } from "./resolve";

@@ -8,17 +8,6 @@ export { handleAgentSettingsRequest, json, localRequest, readJson, sameToken } f
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
 export {
-  REPOSITORY_DESCRIPTIONS_PATH,
-  handleRepositoryDescriptionSettingsRequest,
-} from "./repository-descriptions";
-export type { RepositoryDescriptionSettingsOptions } from "./repository-descriptions";
-export { REPOSITORY_VM_SETTINGS_PATH, handleRepositoryVmSettingsRequest } from "./repository-vm";
-export type { RepositoryVmSettingsOptions } from "./repository-vm";
-export {
-  REPOSITORY_RULES_SETTINGS_PATH,
-  handleRepositoryRulesSettingsRequest,
-} from "./repository-rules";
-export {
   RUNNER_PACKAGES_SETTINGS_PATH,
   handleRunnerPackagesSettingsRequest,
 } from "./runner-packages";

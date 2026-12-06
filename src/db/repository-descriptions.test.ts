@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
-  clearRepositoryDescriptionSteps,
   replaceRepositoryCatalogSteps,
   repositoryDescriptionsSteps,
   writeRepositoryDescriptionSteps,
@@ -94,12 +93,4 @@ test("text is trimmed with line breaks collapsed and over 300 characters is refu
   await expect(write("a".repeat(301), "admin", 30)).rejects.toThrow(RangeError);
   await expect(write(" \n ", "admin", 40)).rejects.toThrow(RangeError);
   expect((await read())[0]!.text).toBe("a".repeat(300));
-});
-
-test("clearing removes the row and a later paws write is stored", async () => {
-  expect(await write("Written by an admin.", "admin", 10)).toBe(true);
-  await db.run((q) => clearRepositoryDescriptionSteps(q, "w", "O/R"));
-  expect(await read()).toEqual([]);
-  expect(await write("Written by Paws.", "paws", 20)).toBe(true);
-  expect((await read())[0]).toMatchObject({ text: "Written by Paws.", source: "paws" });
 });

@@ -504,7 +504,6 @@ import {
   afterCommit,
   getWorkItemRepositorySteps,
   itemOwnerScopeRowSteps,
-  repositoryRuleModesSteps,
   acceptLinearStopSteps,
   advanceLinearSessionGenerationSteps,
   applyLinearCommandSteps,
@@ -8806,7 +8805,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     if (!repository) return null;
     const file = await this.readRepositoryFile(item.id, repository);
-    const { closeoutTest } = resolveRepositorySettings(file, {});
+    const { closeoutTest } = resolveRepositorySettings(file);
     if (closeoutTest.value === "runner") {
       if (worktree !== undefined && !this.notedRunnerTests.has(item.id)) {
         this.notedRunnerTests.add(item.id);
@@ -11032,15 +11031,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     repository: RepositoryBinding,
     file?: RepositoryConfig,
   ) {
-    const storedMode = await this.store.run(function* (q) {
-      const scope = yield* itemOwnerScopeRowSteps(q, itemId);
-      if (!scope?.workspaceId) return undefined;
-      const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
-      return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
-    });
-    return resolveRepositorySettings(file ?? (await this.readRepositoryFile(itemId, repository)), {
-      ruleMode: storedMode,
-    });
+    return resolveRepositorySettings(file ?? (await this.readRepositoryFile(itemId, repository)));
   }
 
   private async repositoryLimits(itemId: string) {
