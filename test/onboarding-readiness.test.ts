@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import {
   consumeWorkspaceBootstrap,
   recordAccountObservation,
-  setupFactsSteps,
   putWorkspaceUser,
   syncWorkspaceMember,
   type Db,
@@ -439,16 +438,4 @@ test("the optional GitHub step offers a consent form that posts to this page, an
     // No credit form; the Add a host form never submits, so form-action stays 'none'.
     expect(await page.text()).not.toContain('<form method="post"');
   }
-});
-
-test("setup needs a healthy account binding on an enrolled runner", async () => {
-  const w = await workspace();
-  await runner(w.db, "empty");
-  expect((await w.db.run(setupFactsSteps)).agent).toBe(false);
-  await runner(w.db, "bound", { agents: { claude: { ready: 1 } } });
-  expect((await w.db.run(setupFactsSteps)).agent).toBe(true);
-  await seed(w.db, (q) =>
-    q.orm.update(q.t.runner).set({ revokedAt: NOW }).where(eq(q.t.runner.id, "bound")),
-  );
-  expect((await w.db.run(setupFactsSteps)).agent).toBe(false);
 });

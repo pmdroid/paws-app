@@ -13,7 +13,7 @@ type Fetch = (path: string, init: RequestInit) => Promise<Response>;
 const KEPT_BODIES = 16;
 
 export interface ResourceReader {
-  read<T extends { generatedAt: string }>(
+  read<T extends object>(
     path: string,
     reader: string,
     parse: ResourceParse<T>,
@@ -25,10 +25,10 @@ export interface ResourceReader {
 export function createResourceReader(
   fetcher: Fetch = (path, init) => fetch(path, init),
 ): ResourceReader {
-  const kept = new Map<string, { etag: string; body: { generatedAt: string } }>();
+  const kept = new Map<string, { etag: string; body: object }>();
   let era = 0;
   return {
-    async read<T extends { generatedAt: string }>(
+    async read<T extends object>(
       path: string,
       reader: string,
       parse: ResourceParse<T>,
@@ -48,7 +48,7 @@ export function createResourceReader(
       if (response.status === 304 && previous) {
         const generatedAt = response.headers.get(GENERATED_AT_HEADER);
         const body =
-          generatedAt && !Number.isNaN(Date.parse(generatedAt))
+          "generatedAt" in previous.body && generatedAt && !Number.isNaN(Date.parse(generatedAt))
             ? { ...previous.body, generatedAt }
             : previous.body;
         if (started === era) keep(key, { etag: previous.etag, body });
@@ -70,7 +70,7 @@ export function createResourceReader(
     },
   };
 
-  function keep(key: string, entry: { etag: string; body: { generatedAt: string } }): void {
+  function keep(key: string, entry: { etag: string; body: object }): void {
     kept.delete(key);
     kept.set(key, entry);
     for (const oldest of kept.keys()) {

@@ -13,6 +13,8 @@ import {
   parseOverviewResponse,
   parseQuestionDetailResponse,
   parseQuestionListResponse,
+  parseSetupResponse,
+  SETUP_API_PATH,
   questionPath,
   QUESTIONS_API_PATH,
   type EvidenceListResponse,
@@ -23,6 +25,7 @@ import {
   type OverviewResponse,
   type QuestionDetailResponse,
   type QuestionListResponse,
+  type SetupResponse,
 } from "../contract";
 import { journalCaught } from "../journal";
 import { readHealthAlerts, type HealthAlert } from "./health-alerts";
@@ -34,6 +37,7 @@ export interface PageResources {
   issues: IssueListResponse | null;
   issue: IssueDetailResponse | null;
   overview: OverviewResponse | null;
+  setup: SetupResponse | null;
   alerts: HealthAlert[];
   mergeQueue: MergeQueueResponse | null;
   questions: QuestionListResponse | null;
@@ -60,6 +64,11 @@ function parseList(input: unknown) {
 
 function parseOverview(input: unknown) {
   const parsed = parseOverviewResponse(input);
+  return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
+}
+
+function parseSetup(input: unknown) {
+  const parsed = parseSetupResponse(input);
   return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
 }
 
@@ -101,6 +110,7 @@ export function createPageLoader(options: PageLoaderOptions) {
     issues: null,
     issue: null,
     overview: null,
+    setup: null,
     alerts: [],
     mergeQueue: null,
     questions: null,
@@ -146,14 +156,19 @@ export function createPageLoader(options: PageLoaderOptions) {
         });
       }
       if (resource === "overview") {
-        const [read, active] = await Promise.all([
+        const [read, active, setup] = await Promise.all([
           resources.read(OVERVIEW_API_PATH, reader, parseOverview),
           alerts(),
+          resources.read(SETUP_API_PATH, reader, parseSetup).catch((caught) => {
+            journalCaught(caught, "pageLoader.load.setup", null);
+            return null;
+          }),
         ]);
         if (read.kind === "response") return await refused(read.response);
         return apply(() => {
           data.overview = read.body;
           data.alerts = active;
+          data.setup = setup?.kind === "loaded" ? setup.body : null;
         });
       }
       if (resource === "mergeQueue") {
@@ -227,6 +242,7 @@ export function createPageLoader(options: PageLoaderOptions) {
       data.issues = null;
       data.issue = null;
       data.overview = null;
+      data.setup = null;
       data.alerts = [];
       data.mergeQueue = null;
       data.questions = null;

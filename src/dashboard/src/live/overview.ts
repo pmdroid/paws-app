@@ -16,7 +16,6 @@ import {
   listVisualReviewsForItemsSteps,
   listWorkItemEventRowsForItemsSteps,
   runnerWorkActiveForRunsSteps,
-  setupFactsSteps,
   usagePausesSteps,
   type CloseoutProgressState,
   type ItemHold,
@@ -151,7 +150,6 @@ export async function readOverview(
     linearWebhook: intake.linearWebhook ?? null,
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
     mergeQueueCount: issues.filter((item) => item.state === "merge_queue").length,
-    setup: await store.run(setupFactsSteps),
   };
 }
 
@@ -167,7 +165,6 @@ export function emptyOverview(now = new Date()): OverviewResponse {
     linearWebhook: null,
     pushOutages: [],
     mergeQueueCount: 0,
-    setup: { github: false, runner: false, agent: false, delegated: false },
   };
 }
 

@@ -139,10 +139,15 @@ describe("issue page loading", () => {
     const opened = pages.load({ view: "issues", id: "ENG-101" });
     await settle();
     sent[0]!.answer(Response.json(emptyOverview(), { headers: { ETag: 'W/"o"' } }));
+    sent[1]!.answer(missing());
     expect(await late).toBe("stale");
-    sent[1]!.answer(detail("ENG-101"));
+    sent[2]!.answer(detail("ENG-101"));
     expect(await opened).toBe("applied");
-    expect(sent.map((entry) => entry.path)).toEqual(["/api/overview", "/api/issues/ENG-101"]);
+    expect(sent.map((entry) => entry.path)).toEqual([
+      "/api/overview",
+      "/api/setup",
+      "/api/issues/ENG-101",
+    ]);
     expect(pages.data.overview).toBeNull();
   });
 
