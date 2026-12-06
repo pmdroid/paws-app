@@ -8,7 +8,7 @@ import {
   putWorkspaceUser,
   syncWorkspaceMember,
 } from "../src/db";
-import { createRunnerModels } from "../src/runner-models";
+import { createRunnerModelCatalog, createRunnerModels } from "../src/runner-models";
 import { createRunnerPlacementBrowser } from "../src/runner-placement";
 import { workspaceId } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
@@ -249,7 +249,7 @@ function models(db: Awaited<ReturnType<typeof fixture>>["db"], fetch?: typeof gl
 test("without runner catalogs the bundled choices stand in for claude, codex and grok", async () => {
   const { db, principal } = await fixture();
   await seed(db, (q) => q.orm.delete(q.t.agentModelCatalog));
-  const response = await models(db).browser(
+  const response = await createRunnerModelCatalog({ store: db }).browser(
     new Request("http://localhost/api/runners/models"),
     principal,
   );
@@ -282,7 +282,7 @@ test("without runner catalogs the bundled choices stand in for claude, codex and
 
 test("a runner's catalog replaces only its own agent's bundled choices", async () => {
   const { db, principal } = await fixture();
-  const catalogs = await models(db).read(principal);
+  const catalogs = await createRunnerModelCatalog({ store: db }).read(principal);
   expect(catalogs.map((catalog) => catalog.agent)).toEqual(["claude", "codex", "grok"]);
   expect(catalogs[0]!.models.map((model) => model.id)).toEqual(["opus", "opus[1m]"]);
   expect(catalogs[1]!.models[0]!.id).toBe("gpt-6.1-sol");
@@ -319,4 +319,14 @@ test("models.dev ids join the bundled lists and a failed refresh keeps the last 
   };
   await catalog.refreshDefaults();
   expect(await ids()).toEqual(refreshed);
+});
+
+test("the model catalog rejects a principal whose membership is inactive", async () => {
+  const { db, principal } = await fixture();
+  await seed(db, (q) => q.orm.update(q.t.workspaceMember).set({ active: 0 }));
+  const response = await createRunnerModelCatalog({ store: db }).browser(
+    new Request("http://localhost/api/runners/models"),
+    principal,
+  );
+  expect(response.status).toBe(403);
 });

@@ -15,6 +15,7 @@ import {
 import { createEvidenceStore } from "../src/evidence";
 import type { LinearUsage } from "../src/linear";
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";
+import { createRunnerModelCatalog } from "../src/runner-models";
 import { startServer, type ServerOptions } from "../src/server";
 import { seed } from "./pglite-fixtures";
 import { pgliteDb } from "./pglite";
@@ -28,6 +29,7 @@ export type DashboardFixture = Awaited<ReturnType<typeof startDashboardFixture>>
 export async function startDashboardFixture(
   options: {
     agentSettings?: boolean;
+    runnerControl?: ServerOptions["runnerControl"];
     linearUsage?: () => Promise<LinearUsage>;
     readRepositoryConfig?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryConfig"];
     readRepositoryVm?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryVm"];
@@ -169,6 +171,8 @@ export async function startDashboardFixture(
     hostname: "127.0.0.1",
     db,
     workspaceAccess: access,
+    runnerModels: createRunnerModelCatalog({ store: db }).browser,
+    runnerControl: options.runnerControl,
     costs: createCostsHandler(db, () => clock),
     evidenceDir,
     dashboardNow: () => new Date(clock),

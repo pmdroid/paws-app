@@ -4,10 +4,9 @@ import { mkdirSync } from "node:fs";
 import { z } from "zod";
 import { isAbsolute, join } from "node:path";
 import { createRunnerInputStore } from "../runner-inputs";
-import { createRunnerModels } from "../runner-models";
+import { createRunnerModels, type createRunnerModelCatalog } from "../runner-models";
 import type { AgentProfiles } from "../config";
 import {
-  readAgentCredentialSteps,
   readSecretFile,
   removeSecret,
   saveSecret,
@@ -48,7 +47,7 @@ import {
   type RunnerTranscriptObjects,
 } from "../runner-transcripts";
 import { createSealedRunnerFiles, type RunFileObjects } from "../run-files";
-import { agentAccountOverviewSteps, runnerCommandRuns, type Db } from "../db";
+import { runnerCommandRuns, type Db } from "../db";
 import {
   createAgentSessions,
   createAgentSessionsHttp,
@@ -128,6 +127,7 @@ export async function openRunnerCoordinator(options: {
   secretsDir?: string;
   discoverModels?: boolean;
   defaultProfiles?: () => AgentProfiles;
+  modelCatalog?: ReturnType<typeof createRunnerModelCatalog>;
   /** Queue login_check commands in the background so agent sign-in status stays current. */
   checkSignIn?: boolean;
   /** Registered skill bundles runners download, `<name>/<version>/skill.tar.gz`. */
@@ -210,19 +210,8 @@ export async function openRunnerCoordinator(options: {
     work,
     now: options.now,
     defaultProfiles: options.defaultProfiles,
-    ...(secretsDir && {
-      *apiKeyAccountSteps(q, principal, agent) {
-        const { workspaceId, userId } = principal;
-        const at = (options.now ?? Date.now)();
-        for (const account of yield* agentAccountOverviewSteps(q, workspaceId, at, userId)) {
-          if (account.agent !== agent || !account.enabled || !account.credential) continue;
-          const blob = (yield* readAgentCredentialSteps(q, secretsDir, account.id))?.blob;
-          const files: Array<{ path: string }> = blob ? JSON.parse(blob) : [];
-          if (files.some(({ path }) => path === ".paws/api-key.json")) return true;
-        }
-        return false;
-      },
-    }),
+    secretsDir,
+    catalog: options.modelCatalog,
   });
   const artifacts = createRunnerArtifactStore({
     root: join(options.root, "artifacts"),
@@ -386,9 +375,7 @@ export async function openRunnerCoordinator(options: {
       }),
     async browser(request: Request, principal: WorkspacePrincipal, sessionIds: readonly string[]) {
       return (
-        (await models.browser(request, principal)) ??
-        (await http.browser(request, principal, sessionIds)) ??
-        health.browser(request, principal)
+        (await http.browser(request, principal, sessionIds)) ?? health.browser(request, principal)
       );
     },
     /** `POST /api/runner-enrollments`: a host enrolls itself with a member's token. */

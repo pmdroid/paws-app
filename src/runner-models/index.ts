@@ -1,4 +1,5 @@
 import {
+  agentAccountOverviewSteps,
   agentModelSourcesSteps,
   cachedAgentModelsSteps,
   newestAgentModelsSteps,
@@ -20,6 +21,7 @@ import {
   type Steps,
   type Db,
 } from "../db";
+import { readAgentCredentialSteps } from "../credentials";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
@@ -198,43 +200,23 @@ export function* repositoryProfileSteps(
   }
 }
 
-export function createRunnerModels(options: {
+type CatalogOptions = {
   store: Db;
-  work: RunnerWork;
   now?: () => number;
   fetch?: typeof fetch;
-  defaultProfiles?: () => AgentProfiles;
+  secretsDir?: string;
   apiKeyAccountSteps?: (q: Q, principal: Principal, agent: Agent) => Steps<boolean>;
-}) {
-  const { store, work } = options;
+};
+
+export function createRunnerModels(
+  options: CatalogOptions & {
+    work: RunnerWork;
+    defaultProfiles?: () => AgentProfiles;
+    catalog?: ReturnType<typeof createRunnerModelCatalog>;
+  },
+) {
+  const { store, work, catalog: modelCatalog = createRunnerModelCatalog(options) } = options;
   const now = options.now ?? Date.now;
-  const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
-  let bundled = bundledList();
-  let bundledAt = 0;
-  let openRouter: OpenRouterModel[] = [];
-  let openRouterAt = 0;
-  const failing = new Set<string>();
-  async function download<T>(url: string, read: (document: unknown) => T): Promise<T | null> {
-    try {
-      const response = await (options.fetch ?? fetch)(url);
-      if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
-      const result = read(await response.json());
-      failing.delete(url);
-      return result;
-    } catch (caught) {
-      if (!failing.has(url)) journalCaught(caught, "runner-models.refreshDefaults", null);
-      failing.add(url);
-      return null;
-    }
-  }
-  async function refreshDefaults() {
-    const [merged, routed] = await Promise.all([
-      download(MODELS_DEV_URL, mergeModelsDev),
-      download(OPENROUTER_MODELS_URL, openRouterModels),
-    ]);
-    if (merged) [bundled, bundledAt] = [merged, now()];
-    if (routed) [openRouter, openRouterAt] = [routed, now()];
-  }
   async function receive() {
     const pending = await store.run((q) => pendingAgentModelProbesSteps(q));
     for (const probe of pending) {
@@ -369,6 +351,51 @@ export function createRunnerModels(options: {
       });
     });
   }
+  return { ...modelCatalog, refresh };
+}
+
+export function createRunnerModelCatalog(options: CatalogOptions) {
+  const { store, secretsDir } = options;
+  const now = options.now ?? Date.now;
+  const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
+  let bundled = bundledList();
+  let bundledAt = 0;
+  let openRouter: OpenRouterModel[] = [];
+  let openRouterAt = 0;
+  const failing = new Set<string>();
+  async function download<T>(url: string, read: (document: unknown) => T): Promise<T | null> {
+    try {
+      const response = await (options.fetch ?? fetch)(url);
+      if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
+      const result = read(await response.json());
+      failing.delete(url);
+      return result;
+    } catch (caught) {
+      if (!failing.has(url)) journalCaught(caught, "runner-models.refreshDefaults", null);
+      failing.add(url);
+      return null;
+    }
+  }
+  async function refreshDefaults() {
+    const [merged, routed] = await Promise.all([
+      download(MODELS_DEV_URL, mergeModelsDev),
+      download(OPENROUTER_MODELS_URL, openRouterModels),
+    ]);
+    if (merged) [bundled, bundledAt] = [merged, now()];
+    if (routed) [openRouter, openRouterAt] = [routed, now()];
+  }
+  const apiKeyAccountSteps =
+    options.apiKeyAccountSteps ??
+    (secretsDir &&
+      function* (q: Q, { workspaceId, userId }: Principal, agent: Agent): Steps<boolean> {
+        for (const account of yield* agentAccountOverviewSteps(q, workspaceId, now(), userId)) {
+          if (account.agent !== agent || !account.enabled || !account.credential) continue;
+          const blob = (yield* readAgentCredentialSteps(q, secretsDir, account.id))?.blob;
+          const files: Array<{ path: string }> = blob ? JSON.parse(blob) : [];
+          if (files.some(({ path }) => path === ".paws/api-key.json")) return true;
+        }
+        return false;
+      });
   function* readSteps(
     q: Q,
     principal: { workspaceId: string; userId: string },
@@ -401,7 +428,7 @@ export function createRunnerModels(options: {
       return parsed.get(rowKey)!;
     };
     const catalogs: AgentModelCatalog[] = [];
-    const apiKey = openRouter.length > 0 && options.apiKeyAccountSteps;
+    const apiKey = openRouter.length > 0 && apiKeyAccountSteps;
     const routed =
       apiKey && (yield* apiKey(q, principal, "opencode"))
         ? openRouter.map((model) => ({ ...model, efforts: null, defaultEffort: null }))
@@ -457,13 +484,11 @@ export function createRunnerModels(options: {
     return catalogs;
   }
   return {
-    refresh,
     refreshDefaults,
     readSteps,
     read: (principal: { workspaceId: string; userId: string }) =>
       store.run((q) => readSteps(q, principal)),
     async browser(request: Request, principal: { workspaceId: string; userId: string }) {
-      if (new URL(request.url).pathname !== "/api/runners/models") return null;
       if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
       try {
         return Response.json(
