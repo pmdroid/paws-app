@@ -665,6 +665,7 @@ function activityEvent(activity: PolledActivity): AcceptedLinearEvent | null {
         kind: "stop",
         reason: "agent",
         actorId: activity.actorId ?? null,
+        signalMetadata: activity.signalMetadata,
         activityCreatedAtMs: activity.activityCreatedAtMs ?? null,
         sourceCommentId: activity.sourceCommentId ?? null,
       },
@@ -682,6 +683,7 @@ function activityEvent(activity: PolledActivity): AcceptedLinearEvent | null {
     payload: {
       activityId: activity.id,
       actorId: activity.actorId ?? null,
+      signalMetadata: activity.signalMetadata,
       activityCreatedAtMs: activity.activityCreatedAtMs ?? null,
       sessionId: activity.sessionId,
       body: activity.body,

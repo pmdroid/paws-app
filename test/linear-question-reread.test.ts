@@ -25,7 +25,16 @@ import { tempStore } from "./pglite";
 
 const NOW = 1_700_000_000_000;
 
-type Prompt = { id: string; sessionId: string; issueId: string; body: string; at: number };
+type Prompt = {
+  id: string;
+  sessionId: string;
+  issueId: string;
+  body: string;
+  at: number;
+  signal?: string;
+  signalMetadata?: unknown;
+  promptAuthor?: { id: string };
+};
 
 function linearWorld() {
   const prompts: Prompt[] = [];
@@ -36,6 +45,9 @@ function linearWorld() {
     createdAt: new Date(prompt.at).toISOString(),
     updatedAt: new Date(prompt.at).toISOString(),
     user: { id: "human-1" },
+    promptAuthor: prompt.promptAuthor,
+    signal: prompt.signal,
+    signalMetadata: prompt.signalMetadata,
     agentSession: { id: prompt.sessionId, issue: { id: prompt.issueId } },
     content: { type: "prompt", body: prompt.body },
   });
@@ -247,15 +259,25 @@ test("a reply behind the poll cursor with no webhook answers the open question o
   const t = setup(await askedSession());
   try {
     await t.poller.pollNow();
-    t.reply({ at: t.at() + 1_000 });
+    const signalMetadata = { value: "Yes" };
+    t.reply({
+      at: t.at() + 1_000,
+      promptAuthor: { id: "human-2" },
+      signal: "select",
+      signalMetadata,
+    });
     await t.store.setCursor("linear", t.at() + 60_000);
     t.advance(60_000);
     await t.poller.pollNow();
     expect(await getQuestion(t.db, t.question.id)).toMatchObject({
       status: "answered",
       answer: "Yes",
+      answeredBy: "human-2",
       answerEventKey: "activity:reply-1",
     });
+    const fields = { actorId: "human-2", signal: "select", signalMetadata };
+    expect(t.delivered.find((event) => event.activityId === "reply-1")).toMatchObject(fields);
+    expect(await t.store.get("activity:reply-1")).toMatchObject(fields);
     expect(await t.resumes()).toHaveLength(1);
     expect(t.journal.filter((line) => line.includes("poll re-read found reply"))).toEqual([
       "poll re-read found reply reply-1 in question thread ses_1 that no webhook delivered",

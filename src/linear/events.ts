@@ -18,6 +18,7 @@ export type AcceptedLinearEvent = {
   activityCreatedAtMs?: number | null;
   body: string | null;
   signal: string | null;
+  signalMetadata?: unknown;
   updatedAtMs: number;
   payload: string;
 };
@@ -34,28 +35,41 @@ export function deliveryKey(deliveryId: string): string {
   return `delivery:${deliveryId}`;
 }
 
-export function promptMetadata(payload: string): {
-  actorId?: string | null;
-  activityCreatedAtMs?: number | null;
-} {
+export function readPromptAuthorId(activity: Record<string, unknown>): string | null {
+  const author = activity["promptAuthor"];
+  const user = activity["user"];
+  return (
+    readString(activity, "promptAuthorId") ??
+    (isRecord(author) ? readString(author, "id") : null) ??
+    readString(activity, "userId") ??
+    (isRecord(user) ? readString(user, "id") : null)
+  );
+}
+
+export function promptMetadata(
+  payload: string,
+): Pick<AcceptedLinearEvent, "actorId" | "activityCreatedAtMs" | "signalMetadata"> {
   const empty = {};
   try {
     const parsed: unknown = JSON.parse(payload);
     if (!isRecord(parsed)) return empty;
     const activity = isRecord(parsed["agentActivity"]) ? parsed["agentActivity"] : null;
+    const signalMetadata = (activity ?? parsed)["signalMetadata"];
+    const signalFields = signalMetadata == null ? {} : { signalMetadata };
     if (activity === null) {
       return {
+        ...signalFields,
         actorId: readString(parsed, "actorId"),
         ...(parsed["activityCreatedAtMs"] === undefined
           ? {}
           : { activityCreatedAtMs: readNumber(parsed, "activityCreatedAtMs") }),
       };
     }
-    const user = isRecord(activity["user"]) ? activity["user"] : null;
     const createdAt = readString(activity, "createdAt");
     const parsedTime = createdAt === null ? NaN : Date.parse(createdAt);
     return {
-      actorId: readString(activity, "userId") ?? (user === null ? null : readString(user, "id")),
+      ...signalFields,
+      actorId: readPromptAuthorId(activity),
       activityCreatedAtMs: Number.isFinite(parsedTime) ? parsedTime : null,
     };
   } catch (caughtError1) {
