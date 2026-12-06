@@ -95,19 +95,21 @@ try {
     const discard = page.locator("#merge-discard");
     await expect(page.locator("#merge-settings-form")).toContainText("Used by every project.");
     await expect(order).toBeVisible();
-    await expect(page.locator("#merge-repository-settings")).toHaveText(
-      "Repository merge settings live in merge: in each repository's .agents/paws.yaml.",
-    );
-    await expect(page.locator("#merge-settings-form textarea")).toHaveCount(0);
+    await expect(page.locator("#risk-file-0")).toHaveAttribute("readonly", "");
+    await expect(page.locator("#risk-file-0")).toHaveValue("src/auth/**\nsrc/credentials/**");
     const widths = await page
       .locator("#default-order, #default-main, #merge-parallel")
       .evaluateAll((fields) => fields.map((field) => field.getBoundingClientRect().width));
     expect(new Set(widths).size).toBe(1);
     if (width === 1440) expect(widths[0]).toBe(400);
-    await expect(page.locator("#merge-projects-group")).not.toHaveAttribute("open");
+    await expect(page.locator("#merge-repositories-projects-group")).not.toHaveAttribute("open");
     await page.screenshot({ path: join(directory, `merging-${width}.png`) });
-    await page.locator("#merge-risk-gate").evaluate((section) => section.scrollIntoView());
-    await page.screenshot({ path: join(directory, `merging-repository-settings-${width}.png`) });
+    const repositories = page.locator("#merge-repositories-projects-group > summary");
+    await repositories.click();
+    await expect(
+      page.locator('[data-slot="native-select-wrapper"]:has(#repo-findings-0)'),
+    ).toHaveCSS("max-width", "400px");
+    await repositories.click();
 
     await page.keyboard.press("/");
     const search =
@@ -119,17 +121,19 @@ try {
       await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
     } else {
-      await search.blur();
-      await main.selectOption("green");
+      const risk = page.locator("#risk-0");
+      const savedPaths = await risk.inputValue();
+      await risk.fill("unsaved/**");
+      await page.locator("h1").click();
       await page.keyboard.press("/");
       await search.fill("merge order");
       await expect(page).toHaveURL(/q=merge%20order/);
       await search.press("Escape");
-      await expect(main).toHaveValue("green");
+      await expect(risk).toHaveValue("unsaved/**");
       await search.fill("");
       await search.blur();
       await page.keyboard.press("Escape");
-      await expect(main).toHaveValue("ci");
+      await expect(risk).toHaveValue(savedPaths);
     }
     await page.keyboard.press("?");
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
@@ -146,10 +150,14 @@ try {
     await expect(page.locator("#default-main-help")).toHaveText(
       "GitHub requires branches to be up to date in acme/platform, so merges there always update the branch and wait for CI. Turn that rule off to merge without an update.",
     );
+    const risk = page.locator("#risk-0");
+    const originalPaths = await risk.inputValue();
+    await risk.fill("deploy/**");
     await expect(save).toBeInViewport();
     await expect(discard).toBeInViewport();
     await page.keyboard.press("Escape");
     await expect(main).toHaveValue("ci");
+    await expect(risk).toHaveValue(originalPaths);
     await page.locator("#merge-comment-wait-group > summary").click();
     const quiet = page.locator("#merge-comment-quiet");
     await quiet.fill("45");
@@ -163,16 +171,42 @@ try {
     const saved = readMergeSettings(loadSettings(home));
     expect(saved.default).toEqual({ order: "queue", mainMoved: "closeout" });
     expect(readConfigText(home)).not.toContain("[[merge.rules]]");
-    // The page sends no repository settings, so the stored ones stay as they were.
     expect(saved.repositories).toEqual({
       "acme/platform": {
         packages: ["apps/*", "packages/*"],
+        reviewApps: [],
         highRiskPaths: ["src/db/**", "deploy/**"],
       },
     });
     await expect(page.locator("#default-main-help")).toHaveText(
       "A Closeout re-check starts with a fresh retry budget.",
     );
+
+    await page.locator("#merge-ignored-comments-group > summary").click();
+    await expect(page.locator("#ignore-bots-0")).toHaveValue(/codecov\[bot\]/);
+    await page.locator("#ignore-bots-0").fill("codecov[bot]\nnot a login");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.locator("#ignore-bots-0-error")).toContainText("must be a GitHub login");
+    await expect(page.locator("#ignore-bots-0")).toHaveAttribute("aria-invalid", "true");
+    await page.locator("#ignore-bots-0").fill("codecov[bot]\ndeploy-bot");
+    await page
+      .locator("#ignore-markers-0")
+      .fill("<!-- add-pr-comment:todo-count -->\n<!-- deploy-security-proof -->");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Merging settings saved.")).toBeVisible();
+    expect(readMergeSettings(loadSettings(home)).repositories["acme/platform"]).toEqual({
+      packages: ["apps/*", "packages/*"],
+      reviewApps: [],
+      highRiskPaths: ["src/db/**", "deploy/**"],
+      ignoreCommentBots: ["codecov[bot]", "deploy-bot"],
+      ignoreCommentMarkers: [
+        "<!-- add-pr-comment:todo-count -->",
+        "<!-- deploy-security-proof -->",
+      ],
+    });
+    await page.locator("#merge-ignored-comments").screenshot({
+      path: join(directory, `merging-ignored-comments-${width}.png`),
+    });
 
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

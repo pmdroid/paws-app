@@ -116,13 +116,17 @@ try {
     await expect(section.getByText("Show all 12")).toBeVisible();
     await section.getByText("Show all 12").click();
     await expect(section.locator("textarea, select")).toHaveCount(0);
-    // Which files are held is a repository setting in paws.yaml, so no file has a toggle.
-    await expect(section.locator("li input")).toHaveCount(0);
+    await expect(section.locator('input[name="hot-hold"]')).toHaveCount(12);
     const handler = section.locator("li", { hasText: "src/dashboard/src/server/handler.ts" });
     await expect(handler).toContainText("Not held");
+    await expect(handler.locator("input")).not.toBeChecked();
     const journal = section.locator("li", { hasText: "src/db/drizzle-pg/meta/_journal.json" });
     await expect(journal).toContainText("Migrations made side by side need a manual rebase");
-    await expect(journal).not.toContainText("Not held");
+    await expect(journal.locator("input")).toBeChecked();
+    await journal.locator("input").uncheck();
+    await expect(
+      section.locator("li", { hasText: "src/db/drizzle-pg/meta/_journal.json" }),
+    ).toContainText("Not held");
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
@@ -131,6 +135,8 @@ try {
     const holdAll = section.getByLabel("Hold work that changes conflict-prone files");
     await expect(holdAll).toBeChecked();
     await holdAll.uncheck();
+    await expect(section.locator('input[name="hot-hold"]:disabled')).toHaveCount(12);
+    await expect(section.locator('input[name="hot-hold"]:checked')).toHaveCount(10);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
@@ -146,9 +152,7 @@ try {
       await expect(page.getByText("Merging settings saved.")).toBeVisible();
       await expect(fresh).toContainText(`in the last ${days} days`);
       await expect(fresh.getByLabel("Conflicts before a file holds work")).toHaveValue(after);
-      await expect(fresh.getByLabel("Hold work that changes conflict-prone files")).toBeChecked({
-        checked: hold,
-      });
+      await expect(fresh.locator('input[name="hot-hold"]').first()).toBeEnabled({ enabled: hold });
     };
     await save(false, "3", "14");
     await expect(page.locator("#merge-hot-files")).toContainText("4 conflicts in 14 days");
