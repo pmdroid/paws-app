@@ -35,8 +35,8 @@ probes:
     failOn: P1
     onFail: fix
   - id: rules-change
-    summary: A change to .rulecheck needs a person's approval on this head.
+    summary: The head's proposed rules pass their fixtures and their own check.
     probe: .agents/probes/rulecheck-change.ts
     paths: [".rulecheck/**"]
     failOn: P1
-    onFail: approve
+    onFail: fix

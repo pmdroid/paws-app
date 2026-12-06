@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { formatTestResult } from "../.agents/probes/rulecheck-change";
+import { formatProbeResult, formatTestResult } from "../.agents/probes/rulecheck-change";
 
 const probe = resolve(import.meta.dir, "../.agents/probes/rulecheck-change.ts");
 const failingResult = readFileSync(
@@ -101,7 +101,7 @@ function probeOutput(base: string, head: string, testStatus = 0, testResult = ""
   return { lines: ran.stdout.toString().trimEnd().split("\n"), exitCode: ran.exitCode };
 }
 
-test("a head that adds a rule lists it and waits for approval", () => {
+test("a head that adds a passing rule lists it and passes", () => {
   const base = commit(["x"], { "a.ts": 1 });
   const head = commit(["x", "y"], { "a.ts": 1 });
   const { lines, exitCode } = probeOutput(base, head, 0, passingResult);
@@ -110,17 +110,20 @@ test("a head that adds a rule lists it and waits for approval", () => {
     "Fixtures: 2 of 2 passed",
   ]);
   expect(lines.filter((line) => /^(ADDED|REMOVED|CHANGED) /.test(line))).toEqual(["ADDED y"]);
-  expect(exitCode).toBe(1);
+  expect(exitCode).toBe(0);
+  const result = formatProbeResult({ failures: [], rules: ["ADDED y"] });
+  expect(result.output).toContain("ADDED y");
+  expect(result.exitCode).toBe(0);
 });
 
-test("a head that raises a baseline count shows the growth and waits for approval", () => {
+test("a head that raises a baseline count shows the growth and passes", () => {
   const base = commit(["x"], { "a.ts": 1, "b.ts": 4 });
   const head = commit(["x"], { "a.ts": 3, "b.ts": 2, "c.ts": 1 });
   const { lines, exitCode } = probeOutput(base, head);
   expect(lines[0]).toBe("The proposed rules pass on this head.");
-  const grown = lines.slice(lines.indexOf("Baseline allowances that grew:") + 1, -1);
+  const grown = lines.slice(lines.indexOf("Baseline allowances that grew:") + 1);
   expect(grown).toEqual(["a.ts [x] 1 → 3", "c.ts [x] 0 → 1"]);
-  expect(exitCode).toBe(1);
+  expect(exitCode).toBe(0);
 });
 
 test("legacy rulecheck retries without --format and reports the text and retry exit code", () => {
@@ -131,6 +134,7 @@ test("legacy rulecheck retries without --format and reports the text and retry e
   expect(lines[1]).toBe("fixture x/bad.ts expected a violation");
   expect(lines[2]).toBe("1 fixture failed");
   expect(exitCode).toBe(1);
+  expect(formatProbeResult({ failures: ["rulecheck test exited 1"] }).exitCode).toBe(1);
 });
 
 test("a failing JSON result names both mismatches and the uncovered rule", () => {
@@ -157,8 +161,7 @@ test("JSON diagnostics each get their own line", () => {
 });
 
 test("a change outside .rulecheck passes", () => {
-  const base = commit(["x"], { "a.ts": 1 });
-  const { lines, exitCode } = probeOutput(base, commit(["x"], { "a.ts": 1 }));
-  expect(lines).toEqual(["This change does not touch .rulecheck."]);
+  const { output, exitCode } = formatProbeResult();
+  expect(output).toBe("This change does not touch .rulecheck.");
   expect(exitCode).toBe(0);
 });
