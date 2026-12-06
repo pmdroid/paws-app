@@ -83,8 +83,7 @@ const THREADS: FakeReviewThread[] = [
 const FILTER: PullCommentFilter = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
-  ignoredBots: () => [],
-  ignoredMarkers: () => [],
+  ignoredComments: () => ({ bots: [], markers: [] }),
 };
 
 const open: (() => Promise<void>)[] = [];

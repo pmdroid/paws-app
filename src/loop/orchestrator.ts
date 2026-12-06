@@ -2,6 +2,7 @@ import { capacityWaitReadySteps } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
   getCandidatePathsSteps,
+  hotFilesSteps,
   getTaskMergeSettingsSteps,
   getTaskLinearReadEntrySteps,
   getTaskLinearReadSteps,
@@ -216,15 +217,11 @@ import {
 import {
   DEFAULT_COMMENT_WAIT,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
-  highRiskPaths,
   agentReadAllowed,
   githubMirrorsOn,
   loadSettings,
   mergeLaneKey,
-  parallelFiles,
   readMergeSettings,
-  repositoryPackages,
-  reviewApps,
   readQueueSettings,
   readAgentSettings,
   resolveAgentProfiles,
@@ -232,7 +229,6 @@ import {
   type AgentSettings,
   isImplementer,
   resolveBriefTemplate,
-  suggestedFindingsMode,
   type AgentLabelProblem,
   type AgentProfile,
   type AgentProfiles,
@@ -241,6 +237,7 @@ import {
 } from "../config";
 import {
   readMirrorRepositoryConfig,
+  resolveRepositoryMergeSettings,
   resolveRepositorySettings,
   type RepositoryConfig,
   type RepositoryConfigReader,
@@ -2899,18 +2896,7 @@ export class Orchestrator {
         });
         const maxMs = this.feedbackWait().reviewMaxMs ?? PULL_REVIEW_CHECK_MAX_WAIT_MS;
         if (!pull) return { head: null, pending: null, until: since + maxMs };
-        let configured: string[] = [];
-        try {
-          configured = reviewApps(this.readMergePolicy(), `${repository.owner}/${repository.repo}`);
-        } catch (error) {
-          journalCaught(
-            error,
-            "orchestrator.pullFeedbackCapabilities.reviewApps",
-            item.id,
-            undefined,
-            this.options.journal,
-          );
-        }
+        const configured = (await this.repositoryMerge(item.id, repository)).reviewApps;
         return readReviewChecks(this.store, {
           owner: repository.owner,
           repo: repository.repo,
@@ -8025,7 +8011,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           const error = await trustedMergeResultPolicyError(worktree, heads.base, heads.head);
           return error === undefined ? undefined : { error, reference: POLICY_SCHEMA_SUMMARY };
         },
-        packages: (repository) => this.repositoryPackages(repository),
+        packages: async (repository) => (await this.repositoryMerge(itemId, repository)).packages,
         mirrorsOff: () => this.mirrorsOff(),
         assertReady: (item) =>
           this.assertPublicationReady(item, "merge", run.signal!, run.publicationCandidate),
@@ -8509,7 +8495,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     else await sessionProgress?.reach("merging");
     await this.flush(live.controller.signal);
     if (
-      this.suggestedFindingsMode(repositoryName) === "own_turn" &&
+      (await this.repositoryMerge(item.id, repository)).suggestedFindings === "own_turn" &&
       (await startSuggestionTurn(this.store, {
         itemId: item.id,
         head: published.head,
@@ -8593,10 +8579,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       base,
       changed,
       ...(fileGlobs ? { fileGlobs } : {}),
-      settingsGlobs: highRiskPaths(
-        readMergeSettings(loadSettings(this.options.pawsRoot)),
-        `${repository.owner}/${repository.repo}`,
-      ),
+      settingsGlobs: (await this.repositoryMerge(item.id, repository)).highRiskPaths,
     });
     await this.store.run((q) =>
       saveCandidateRiskSteps(q, {
@@ -8702,7 +8685,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   /**
    * The files the fix from the approved head to the published head changed, and which of them
-   * are high-risk against the repository's settings globs and `.paws/high-risk-paths` at main's
+   * are high-risk against the repository's paws.yaml on main and `.paws/high-risk-paths` at
    * `base`. Null when the head is no fix on the approved patch, as after a rebase that changed
    * it, or when git cannot read it, so the head asks again rather than carrying over.
    */
@@ -8715,15 +8698,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     try {
       const changed = await fixChangedPaths(published.worktree, approved, published.head, base);
       if (changed === null) return null;
-      const { owner, repo } = published.repository;
       const risk = await classifyPathsRisk({
         git: (args) => git(["-C", published.worktree, ...args]),
         base,
         changed,
-        settingsGlobs: highRiskPaths(
-          readMergeSettings(loadSettings(this.options.pawsRoot)),
-          `${owner}/${repo}`,
-        ),
+        settingsGlobs: (await this.repositoryMerge(item.id, published.repository)).highRiskPaths,
       });
       return { changed, paths: risk.paths };
     } catch (error) {
@@ -9104,19 +9083,37 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return this.options.appLogin?.(`${repository.owner}/${repository.repo}`) ?? null;
   }
 
-  private repositoryPackages(repository: string): string[] {
+  /**
+   * `merge.parallel_files` for each repository with a conflict-prone file, read before dispatch so
+   * its transaction never waits on a repository read. Keyed by lowercased `owner/repo`.
+   */
+  private async hotParallelFiles(merge: MergeSettings): Promise<Map<string, readonly string[]>> {
     try {
-      return repositoryPackages(readMergeSettings(loadSettings(this.options.pawsRoot)), repository);
-    } catch (caughtError) {
-      journalCaught(
-        caughtError,
-        "orchestrator.repositoryPackages",
-        null,
-        undefined,
-        this.options.journal,
+      const rule = { conflicts: merge.conflictProneAfter, days: merge.conflictProneDays };
+      const files = await this.store.run((q) => hotFilesSteps(q, this.now(), rule));
+      const names = new Map(files.map((file) => [file.repository.toLowerCase(), file.repository]));
+      return new Map(
+        await Promise.all(
+          [...names].map(
+            async ([key, name]) =>
+              [key, (await this.repositoryMerge(null, name)).parallelFiles] as const,
+          ),
+        ),
       );
-      return [];
+    } catch (error) {
+      journalCaught(error, "orchestrator.hotParallelFiles", null, undefined, this.options.journal);
+      return new Map();
     }
+  }
+
+  /** The repository's `merge` section of `.agents/paws.yaml` on main; defaults when unreadable. */
+  private async repositoryMerge(
+    itemId: string | null,
+    repository: string | { owner: string; repo: string },
+  ) {
+    const [owner = "", repo = ""] =
+      typeof repository === "string" ? repository.split("/") : [repository.owner, repository.repo];
+    return resolveRepositoryMergeSettings(await this.readRepositoryFile(itemId, { owner, repo }));
   }
 
   private *ciFixLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
@@ -9175,21 +9172,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  private suggestedFindingsMode(repository: string) {
-    try {
-      return suggestedFindingsMode(this.readMergePolicy(), repository);
-    } catch (error) {
-      journalCaught(
-        error,
-        "orchestrator.suggestedFindingsMode",
-        null,
-        undefined,
-        this.options.journal,
-      );
-      return "next_turn";
-    }
-  }
-
   private async fixCommit(repo: string, itemId: string, head: string): Promise<string | null> {
     const accepted =
       (await this.store.run((q) => getWorkItemSteps(q, itemId)))?.acceptedHead ?? null;
@@ -9204,7 +9186,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     repository: RepositoryBinding,
   ): Promise<string> {
-    if (this.suggestedFindingsMode(`${repository.owner}/${repository.repo}`) === "off") return "";
+    if ((await this.repositoryMerge(item.id, repository)).suggestedFindings === "off") return "";
     await this.pullCloseoutEvidence(item);
     const findings = undecidedSuggestions(
       await acceptedSuggestions(this.store, item, this.options.pawsRoot).catch((error: unknown) => {
@@ -10434,6 +10416,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     for (const [id, entry] of this.repositoryAdmissions)
       if (entry.expires <= this.now()) this.repositoryAdmissions.delete(id);
+    const parallel = merge?.overlapHold ? await this.hotParallelFiles(merge) : new Map();
     await dispatch(this.store, {
       ...(this.options.accountChecks ? { accountChecks: this.options.accountChecks } : {}),
       now: this.now(),
@@ -10444,7 +10427,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(await this.options.scheduling?.()),
       ...(merge
         ? {
-            parallelFiles: (repository: string) => parallelFiles(merge, repository),
+            parallelFiles: (repository: string) => parallel.get(repository.toLowerCase()) ?? [],
             overlapHold: merge.overlapHold,
             conflictProne: { conflicts: merge.conflictProneAfter, days: merge.conflictProneDays },
           }
@@ -10985,8 +10968,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async readRepositoryFile(
-    itemId: string,
-    repository: RepositoryBinding,
+    itemId: string | null,
+    repository: Pick<RepositoryBinding, "owner" | "repo">,
   ): Promise<RepositoryConfig> {
     try {
       return await (this.options.readRepositoryConfig ?? readMirrorRepositoryConfig)(

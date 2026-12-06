@@ -17,6 +17,7 @@ import {
   useMemorySettings,
   writeMergePolicy,
 } from "../src/config";
+import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import { readConfigText } from "./saved-settings";
 import { createFakeMergeQueue, repositoriesWithMergeQueue, type GitHubClient } from "../src/github";
 import { handleMergeSettingsRequest, type MergeSettingsOptions } from "../src/settings";
@@ -395,7 +396,7 @@ describe("Merging settings API", () => {
     ]);
   });
 
-  test("a conflict-prone file toggled off writes parallel_files, reads back not held, and toggles on again", async () => {
+  test("legacy parallel_files still round-trips but the conflict-prone view follows paws.yaml", async () => {
     const { options, audits } = fixture();
     const file = {
       repository: "acme/platform",
@@ -424,12 +425,15 @@ describe("Merging settings API", () => {
       hotFiles: unknown;
     };
     expect(read.parallelFiles).toEqual([{ repository: "acme/platform", paths: ["src/index.ts"] }]);
-    expect(read.hotFiles).toEqual([{ ...file, held: false }]);
-    const expired = (await (await handleMergeSettingsRequest(request(), {
-      ...options,
-      hotFiles: async () => [],
+    expect(read.hotFiles).toEqual([{ ...file, held: true }]);
+    const reader = createFakeRepositoryConfigReader({
+      "acme/platform": "version: 1\nmerge:\n  parallel_files: [src/index.ts]\n",
+    });
+    const fromRepository = (await (await handleMergeSettingsRequest(request(), {
+      ...withFiles,
+      readRepositoryConfig: reader.read,
     }))!.json()) as { hotFiles: unknown };
-    expect(expired.hotFiles).toEqual([{ ...file, conflicts: 0, items: [], held: false }]);
+    expect(fromRepository.hotFiles).toEqual([{ ...file, held: false }]);
     expect((await put([]))?.status).toBe(200);
     expect(readConfigText(options.home)).not.toContain("parallel_files");
     expect(audits.map(([, text]) => text)).toEqual([

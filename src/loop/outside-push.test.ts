@@ -13,8 +13,7 @@ import type { PullCommentFilter } from "./pull-comments";
 const filter: PullCommentFilter = {
   appId: async () => "1",
   appLogin: () => "paws-app[bot]",
-  ignoredBots: () => [],
-  ignoredMarkers: () => [],
+  ignoredComments: () => ({ bots: [], markers: [] }),
 };
 
 async function setup(running: boolean) {

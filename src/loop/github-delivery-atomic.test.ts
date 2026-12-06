@@ -263,13 +263,9 @@ test("filter and identity refresh callbacks run outside the write transaction, n
       check("identity refresh");
       return null;
     },
-    ignoredBots: () => {
+    ignoredComments: () => {
       check("ignored");
-      return [];
-    },
-    ignoredMarkers: () => {
-      check("markers");
-      return [];
+      return { bots: [], markers: [] };
     },
     commentWait: () => {
       check("wait");

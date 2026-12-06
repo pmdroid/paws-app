@@ -202,7 +202,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     }),
     settings: async () => ({ order: "queue", mainMoved: "ci", resolved: {} }),
     policyDigests: unused("policyDigests"),
-    packages: () => [],
+    packages: async () => [],
     assertReady: async () => {},
     riskApproval: async () => "not_required",
     askRiskApproval: unused("askRiskApproval"),
@@ -325,8 +325,7 @@ function FILTER(wait: PullFeedbackWait): PullCommentFilter {
   return {
     appId: async () => "42",
     appLogin: () => "paws-test[bot]",
-    ignoredBots: () => [],
-    ignoredMarkers: () => [],
+    ignoredComments: () => ({ bots: [], markers: [] }),
     commentWait: () => wait,
   };
 }

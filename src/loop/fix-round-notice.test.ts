@@ -225,8 +225,7 @@ test("Paws does not read its own working-on-it comment back as a new comment", a
       {
         appId: async () => "42",
         appLogin: () => "paws-test[bot]",
-        ignoredBots: () => [],
-        ignoredMarkers: () => [],
+        ignoredComments: () => ({ bots: [], markers: [] }),
       },
     );
   await comment(6001, github.comments[0]!.body);
@@ -238,8 +237,7 @@ test("Paws does not read its own working-on-it comment back as a new comment", a
 const FILTER = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
-  ignoredBots: () => ["linter[bot]"],
-  ignoredMarkers: () => ["<!-- status -->"],
+  ignoredComments: () => ({ bots: ["linter[bot]"], markers: ["<!-- status -->"] }),
 };
 
 async function inlineComment(

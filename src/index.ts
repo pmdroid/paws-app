@@ -74,7 +74,11 @@ import {
 } from "./credentials";
 import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
-import { createRepositoryVmReader, readMirrorRepositoryConfig } from "./repository-config";
+import {
+  createRepositoryVmReader,
+  readMirrorRepositoryConfig,
+  type RepositoryConfigReader,
+} from "./repository-config";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -95,10 +99,7 @@ import {
 } from "./run-files";
 import {
   DEFAULT_COMMENT_WAIT,
-  DEFAULT_IGNORED_COMMENT_BOTS,
   ensureLayout,
-  ignoredCommentBots,
-  ignoredCommentMarkers,
   LINEAR_WORKSPACE_REQUIRED,
   databaseUrlOf,
   importLegacyGitHubApp,
@@ -337,6 +338,7 @@ import {
   createRepositoryGit,
   convertLinearUploadManifests,
   backfillRunProfiles,
+  repositoryCommentFilter,
 } from "./loop";
 import {
   PROBE_COLLECT_JOB,
@@ -769,7 +771,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...repositoryAccess,
     granted: repositoryGrant({ store, reader: snapshotReader }),
   };
-  const commentFilter = pullCommentFilter(runtime, paths.home, resolveApp);
   const startupMirrors = githubMirrorsOn(loadSettings(paths.home));
   useActiveGitHubMirrors(startupMirrors);
   const githubGitReader = createGitHubGitReader({
@@ -789,6 +790,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       githubGitReader,
     );
   };
+  const commentFilter = pullCommentFilter(runtime, paths.home, resolveApp, readRepositoryConfig);
   const readRepositoryVm = async (name: string) => {
     const { vm, error } = await readRepositoryConfig(name);
     return { ...vm, ...(error === undefined ? {} : { error }) };
@@ -3200,6 +3202,7 @@ function pullCommentFilter(
   runtime: RuntimeConfig,
   home: string,
   resolveApp: (repository: string) => Promise<ActiveGitHubApp>,
+  readRepositoryConfig: RepositoryConfigReader,
 ): PullCommentFilter {
   const logins = new Map<string, string | null>();
   return {
@@ -3223,21 +3226,7 @@ function pullCommentFilter(
       }
       return logins.get(key) ?? null;
     },
-    ignoredBots(repository) {
-      try {
-        return ignoredCommentBots(readMergeSettings(loadSettings(home)), repository);
-      } catch {
-        return DEFAULT_IGNORED_COMMENT_BOTS.map((login) => login.toLowerCase());
-      }
-    },
-    ignoredMarkers(repository) {
-      try {
-        return ignoredCommentMarkers(readMergeSettings(loadSettings(home)), repository);
-      } catch (error) {
-        journalCaught(error, "index.commentFilter.ignoredMarkers", null);
-        return [];
-      }
-    },
+    ignoredComments: repositoryCommentFilter(readRepositoryConfig),
     // Read on every delivery, so a change under Settings › Merging applies to the next comment.
     commentWait() {
       let wait = DEFAULT_COMMENT_WAIT;

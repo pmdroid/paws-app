@@ -1,13 +1,21 @@
+import { basename, dirname } from "node:path";
 import { eq } from "drizzle-orm";
 import { readAlerts } from "../../src/alerts";
 import * as store from "../../src/db";
+import { createFakeRepositoryConfigReader } from "../../src/repository-config";
 import { workspaceDispatchPg } from "../fake-workspace";
 import { saveChangedPaths } from "../pglite-fixtures";
 import type { Proof } from "./harness";
 
+const repository = createFakeRepositoryConfigReader();
+
 export default {
   covers: ["src/scheduler/scheduler.ts", "src/db/item-hold.ts"],
-  summary: "Overlapping candidates form a one-way chain and a stalled blocker raises a warning.",
+  summary:
+    "Overlapping candidates form a one-way chain. A stalled blocker raises a warning and a paws.yaml parallel_files exemption releases its waiter.",
+  config: "[merge]\nconflict_prone_after = 1\n",
+  readRepositoryConfig: (mirror) =>
+    repository.read(`${basename(dirname(mirror))}/${basename(mirror, ".git")}`),
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -50,6 +58,15 @@ export default {
         warnings[0]?.id === "overlap_hold_stuck:A" &&
         warnings[0].severity === "warning",
       warnings,
+    );
+    repository.files.set("o/r", "version: 1\nmerge:\n  parallel_files: [a.ts]\n");
+    await proof.dispatch();
+    const remaining = await store.listItemHolds(db);
+    proof.expect(
+      "The paws.yaml exemption releases B and leaves C waiting on b.ts",
+      !remaining.some((hold) => hold.itemId === "B") &&
+        remaining.some((hold) => hold.itemId === "C" && hold.blockers.includes("B")),
+      { calls: repository.calls, remaining },
     );
   },
 } satisfies Proof;

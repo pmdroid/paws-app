@@ -40,7 +40,7 @@ export class RiskDisplayReader {
   constructor(
     private readonly options: {
       store: Db;
-      readSettings: () => Pick<MergeSettings, "autoApproveHighRisk" | "repositories">;
+      readSettings: () => Pick<MergeSettings, "autoApproveHighRisk">;
       publicUrl?: string | null;
       journal?: (line: string) => void;
     },
@@ -144,13 +144,8 @@ export class RiskDisplayReader {
   refreshSettings(): void {
     try {
       const settings = this.options.readSettings();
-      const paths = Object.entries(settings.repositories)
-        .map(([repo, value]) => [repo, [...(value.highRiskPaths ?? [])].sort()] as const)
-        .sort(([a], [b]) => a.localeCompare(b));
-      this.settings = {
-        enabled: settings.autoApproveHighRisk,
-        key: JSON.stringify(paths),
-      };
+      // Invalidate display evidence saved under the workspace's old high-risk policy.
+      this.settings = { enabled: settings.autoApproveHighRisk, key: "paws.yaml" };
     } catch (error) {
       this.settings = null;
       this.caught(error, "settings", null);

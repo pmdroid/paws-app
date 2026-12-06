@@ -512,6 +512,7 @@ export type ProofContext = {
   /** Someone else pushes a commit to origin main. */
   pushToMain(path: string, content: string, message: string): Promise<void>;
   checkPolicyBlocks(): Promise<void>;
+  dispatch(): Promise<void>;
   storedReviewFindings(): Promise<number>;
   closeoutReports(): string[];
   hostTools(launch: LaunchInput): string[];
@@ -832,6 +833,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       });
     },
     checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
+    dispatch: () => orchestrator.reconcileExecution(),
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>
       launches.flatMap((_, index) => {

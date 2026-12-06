@@ -319,6 +319,8 @@ export async function runCiFix(options: {
   findings?: (round: number) => Finding[];
   publicUrl?: string;
   config?: string;
+  /** `.agents/paws.yaml` committed on main before the run. */
+  repositoryConfig?: string;
   liveLineMs?: number;
   filed?: { identifier: string; title: string; url: string | null; started: boolean };
   implement?: (
@@ -345,6 +347,10 @@ export async function runCiFix(options: {
 }> {
   const layout = await repoLayout("paws-e2e-");
   if (options.config) useMemorySettings(layout.pawsRoot, options.config);
+  if (options.repositoryConfig)
+    await withGitIdentity(() =>
+      commitOnMain(layout.bare, options.repositoryConfig!, ".agents/paws.yaml"),
+    );
   if (options.withoutReview || options.attempts !== undefined) {
     const policy = options.withoutReview ? CLOSEOUT_POLICY_WITHOUT_REVIEW : CLOSEOUT_POLICY;
     const configured =
@@ -1192,8 +1198,7 @@ export const SECOND_P2: Finding = {
   evidence: "ok.txt line 2",
 };
 
-export const OWN_TURN =
-  '[merge.repositories."pmdroid/paws-demo"]\nsuggested_findings = "own_turn"\n';
+export const OWN_TURN = "version: 1\nmerge:\n  suggested_findings: own_turn\n";
 
 export function finalMessage(text: string): FakeScript["steps"][number] {
   return {

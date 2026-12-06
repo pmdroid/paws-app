@@ -680,7 +680,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         state.policyLoads.push(repository);
       },
       mergeResultPolicy: (_, worktree, heads) => state.mergeResultPolicy(worktree, heads),
-      packages: () => state.packages,
+      packages: async () => state.packages,
       mirrorsOff: () => options.githubMirrors === false,
       assertReady: async () => {},
       riskApproval: async (_, published) => state.risk(published.head),

@@ -100,7 +100,7 @@ test("a CI restart hands the below-failOn finding as a suggestion, and list_chec
 test("with off, a CI restart hands no suggestions", async () => {
   const result = await runCiFix({
     failRounds: 1,
-    config: '[merge.repositories."pmdroid/paws-demo"]\nsuggested_findings = "off"\n',
+    repositoryConfig: "version: 1\nmerge:\n  suggested_findings: off\n",
     findings: (round) => (round === 1 ? [PRE_EXISTING_P1, SUGGESTED_P2] : [PRE_EXISTING_P1]),
   });
   expect(result.state, result.detail).toBe("merged");
@@ -113,7 +113,7 @@ test("with own_turn, a suggestion turn that changes nothing keeps the accepted h
   const during = { merged: -1, reviews: -1 };
   const result = await runCiFix({
     failRounds: 0,
-    config: OWN_TURN,
+    repositoryConfig: OWN_TURN,
     findings: () => [SUGGESTED_P2, SECOND_P2],
     implement: (run, worktree, seen) => {
       if (run === 1) return [writeOk(worktree, "grant\nmetadata\n"), { type: "end" }];
@@ -151,7 +151,7 @@ test("with own_turn, a suggestion turn that commits gets a full Closeout; a fix 
   const during = { reviews: -1 };
   const result = await runCiFix({
     failRounds: 0,
-    config: OWN_TURN,
+    repositoryConfig: OWN_TURN,
     findings: (round) =>
       round === 1 ? [PRE_EXISTING_P1, SUGGESTED_P2, SECOND_P2] : [PRE_EXISTING_P1, SECOND_P2],
     implement: (run, worktree, seen) => {
@@ -181,7 +181,7 @@ test("with own_turn, a suggestion turn that commits gets a full Closeout; a fix 
 test("a fixed claim the next review still reports stays unresolved, pending verification", async () => {
   const result = await runCiFix({
     failRounds: 0,
-    config: OWN_TURN,
+    repositoryConfig: OWN_TURN,
     findings: () => [SUGGESTED_P2],
     implement: (run, worktree, seen) => {
       if (run === 1) return [writeOk(worktree, "grant\nmetadata\n"), { type: "end" }];
