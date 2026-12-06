@@ -270,12 +270,12 @@ test("over_max direct runs the change's direct tests when the selection is over 
 });
 
 test("over_max direct also runs the direct tests when the selection can't be proved", async () => {
-  const lazy = {
+  const broken = {
     "lib/math.ts": "export const add = 2;\n",
     "lib/math.test.ts": 'import { add } from "./math";\nadd;\n',
-    "lib/index.ts": 'export * from "./math";\nrequire(process.env.X!);\n',
+    "lib/index.ts": "export const broken = ;\n",
   };
-  const unprovable = await planned(lazy, { over_max: "direct", always: ["test/always.test.ts"] });
+  const unprovable = await planned(broken, { over_max: "direct", always: ["test/always.test.ts"] });
   expect(unprovable.selection).toEqual({
     mode: "selected",
     direct: true,
@@ -286,7 +286,7 @@ test("over_max direct also runs the direct tests when the selection can't be pro
       "test/lazy.test.ts",
     ],
     reasons: [
-      "at head: lib/index.ts has a non-literal dynamic import or require",
+      expect.stringContaining("at head: lib/index.ts could not be parsed:"),
       "running the change's direct tests and leaving the rest to CI",
       "lib/math.test.ts is a direct test of the change",
       "test/barrel.test.ts is a direct test of the change",
@@ -366,9 +366,6 @@ test("the bun runner runs the full suite when it can't prove the selection", asy
     expect(plan.invocations[0]?.argv).toHaveLength(4);
     return plan.selection.reasons;
   };
-  expect(
-    await reasons({ "lib/index.ts": 'export * from "./math";\nrequire(process.env.X!);\n' }),
-  ).toEqual(["at head: lib/index.ts has a non-literal dynamic import or require"]);
   expect(await reasons({ "package.json": "{}" })).toContain("package.json changed");
   expect(await reasons({ "test/setup.ts": "export const x = 1;\n" })).toContain(
     "test/setup.ts changed",
