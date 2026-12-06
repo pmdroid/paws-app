@@ -49,7 +49,9 @@ describe("agent settings", () => {
     setSettingsAdmin(false);
     const html = renderAgentSettings({ ...view(null), memberContext: "full" });
     expect(html).toContain("Full conversation");
-    expect(html).not.toMatch(/<(form|input|button)\b/);
+    expect(html).toContain("Allowed agents and models");
+    expect(html).toContain("Workspace admins can view and edit this policy.");
+    expect(html).not.toMatch(/<(form|input|button|select)\b/);
   });
 
   test("global defaults must have independent profiles", () => {
@@ -306,6 +308,63 @@ async function withSettingsDom(run: (win: import("happy-dom").Window) => Promise
     await win.happyDOM.close();
   }
 }
+
+test("admins save agent and model restrictions and see a rejected default by the allowlist", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const data: AgentSettings = { ...settings(), allowed: { models: { grok: ["saved-model"] } } };
+    const refusal = "The reviewer default is not allowed for this workspace";
+    let submitted: AgentSettings | undefined;
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
+      if (init?.method !== "PUT") return Response.json(data);
+      submitted = JSON.parse(String(init.body)) as AgentSettings;
+      if (!submitted.allowed?.models?.codex?.includes("gpt-5.4"))
+        return Response.json({ error: refusal }, { status: 400 });
+      return Response.json(submitted);
+    }) as typeof fetch;
+    const root = win.document.createElement("div") as unknown as HTMLElement;
+    win.document.body.appendChild(root as never);
+    let completed = Promise.withResolvers<void>();
+    let saves = 0;
+    const controller = createAgentSettings(
+      () => completed.resolve(),
+      () => saves++,
+    );
+    const field = (id: string) => root.querySelector<HTMLInputElement>(`[id="${id}"]`)!;
+    const save = async () => {
+      completed = Promise.withResolvers<void>();
+      root
+        .querySelector("form")!
+        .dispatchEvent(new win.Event("submit", { bubbles: true }) as never);
+      await completed.promise;
+    };
+    try {
+      controller.mount(root, "http://localhost:8787");
+      await completed.promise;
+      expect(field("allowed-codex-all").checked).toBe(true);
+      field("allowed-opencode").click();
+      expect(field("allowed-opencode-all").disabled).toBe(true);
+      field("allowed-codex-all").click();
+      field("allowed-codex-pick-another-model").click();
+      await save();
+      expect(root.querySelector('#agent-allowlist [role="alert"]')?.textContent).toBe(refusal);
+      expect(field("allowed-codex-pick-another-model").checked).toBe(true);
+      expect(saves).toBe(0);
+
+      field("allowed-codex-pick-gpt-5.4").click();
+      await save();
+      expect(submitted?.allowed).toEqual({
+        agents: ["claude", "codex", "grok"],
+        models: { codex: ["gpt-5.4", "another-model"], grok: ["saved-model"] },
+      });
+      expect(root.querySelector('#agent-allowlist [role="alert"]')).toBeNull();
+      expect(saves).toBe(1);
+    } finally {
+      controller.mount(root, null);
+    }
+  });
+});
 
 test("preset rows render both roles, add, remove, save and show errors on the row", async () => {
   await withSettingsDom(async (win) => {

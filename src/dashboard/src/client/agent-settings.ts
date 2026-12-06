@@ -27,6 +27,7 @@ const OPTIONAL_DEFAULTS = {
 type OptionalDefault = keyof typeof OPTIONAL_DEFAULTS;
 const OPTIONAL_ROLES = Object.keys(OPTIONAL_DEFAULTS) as OptionalDefault[];
 const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
+const AGENT_NAMES = Object.keys(AGENTS) as AgentProfile["agent"][];
 const FAILOVER_CONTEXT_OPTIONS = [
   [
     "note",
@@ -154,9 +155,67 @@ type SettingsView = {
   catalogError?: string | null;
 };
 
+function allowlistError(error: string | null): string | null {
+  return error &&
+    /^The (implementer|reviewer|reviewerFallback) default is not allowed for this workspace$/.test(
+      error,
+    )
+    ? error
+    : null;
+}
+
+function allowlistSection(view: SettingsView): string {
+  const heading =
+    '<h2 id="agent-allowlist-title" class="ds-settings-section">Allowed agents and models</h2>';
+  if (view.memberContext)
+    return `<section aria-labelledby="agent-allowlist-title">${heading}<p class="sub">Workspace admins can view and edit this policy.</p></section>`;
+  const allowed = view.data?.allowed;
+  const error = allowlistError(view.error);
+  const choice = (attributes: string, label: string, kind = "checkbox") =>
+    `<label class="ds-choice"><input type="checkbox" ${attributes}><span class="ds-choice-mark ds-choice-${kind}" aria-hidden="true"></span><span>${esc(label)}</span></label>`;
+  const rows = AGENT_NAMES.map((agent) => {
+    const key = `allowed-${agent}`;
+    const enabled = allowed?.agents?.includes(agent) ?? true;
+    const selected = allowed?.models?.[agent];
+    const catalog = view.catalogs?.find((value) => value.agent === agent)?.models ?? [];
+    const choices = [
+      ...catalog,
+      ...(selected ?? [])
+        .filter((id) => !catalog.some((model) => model.id === id))
+        .map((id) => ({ id, name: `${id} (not reported by runners)` })),
+    ];
+    const disabled = enabled ? "" : "disabled";
+    return `<div class="ds-setting" role="group" aria-labelledby="${key}-label">
+      <div><span id="${key}-label">${AGENTS[agent]}</span></div>
+      <div class="ds-controls">
+        ${choice(`id="${key}" name="${key}" role="switch" ${enabled ? "checked" : ""}`, "Allowed", "toggle")}
+        ${choice(`id="${key}-all" name="${key}-all" ${selected === undefined ? "checked" : ""} ${disabled || (!choices.length && !selected ? "disabled" : "")}`, "All models")}
+        ${enabled && !choices.length ? '<p class="ds-hint">No models reported by runners.</p>' : ""}
+        ${
+          selected === undefined || !enabled
+            ? ""
+            : choices
+                .map(({ id, name }) =>
+                  choice(
+                    `id="${key}-pick-${esc(encodeURIComponent(id))}" data-allowed-model="${agent}" value="${esc(id)}" ${selected.includes(id) ? "checked" : ""}`,
+                    name,
+                  ),
+                )
+                .join("")
+        }
+      </div>
+    </div>`;
+  }).join("");
+  return `<section id="agent-allowlist" aria-labelledby="agent-allowlist-title">${heading}
+    ${error ? `<p class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>` : ""}
+    ${rows}
+  </section>`;
+}
+
 export function renderAgentSettings(view: SettingsView): string {
   if (view.denied) return "";
-  if (view.memberContext) return failoverContextRow(view.memberContext, true);
+  if (view.memberContext)
+    return `${failoverContextRow(view.memberContext, true)}${allowlistSection(view)}`;
   if (!view.data)
     return view.error === null
       ? '<p class="sub" role="status">Loading agent settings…</p>'
@@ -166,11 +225,12 @@ export function renderAgentSettings(view: SettingsView): string {
     view.presetRows ??
     Object.entries(view.data.presets ?? {}).map(([name, preset]) => ({ name, preset }));
   const blocked = problems.length > 0 || rows.some((row) => presetProblem(row));
-  const feedback = view.error
-    ? `<p class="settings-message err" role="alert">${esc(view.error)}</p>`
-    : view.saved
-      ? `<p class="settings-message" role="status">${view.waitingRuns === undefined ? "Agent settings saved. New work will use these profiles." : `Saved. ${view.waitingRuns} waiting ${view.waitingRuns === 1 ? "run will" : "runs will"} switch at their next step.`}</p>${view.warnings?.length ? `<p class="settings-message err" role="alert">${view.warnings.map(esc).join("<br>")} Closeout's review waits until a runner signs in to this agent.</p>` : ""}`
-      : "";
+  const feedback =
+    view.error && !allowlistError(view.error)
+      ? `<p class="settings-message err" role="alert">${esc(view.error)}</p>`
+      : view.saved
+        ? `<p class="settings-message" role="status">${view.waitingRuns === undefined ? "Agent settings saved. New work will use these profiles." : `Saved. ${view.waitingRuns} waiting ${view.waitingRuns === 1 ? "run will" : "runs will"} switch at their next step.`}</p>${view.warnings?.length ? `<p class="settings-message err" role="alert">${view.warnings.map(esc).join("<br>")} Closeout's review waits until a runner signs in to this agent.</p>` : ""}`
+        : "";
   const defaultsError = (role: AgentRole) =>
     errorAt(view.error, "defaults", role) || (role === "reviewer" && problems.length > 0);
   return `${view.catalogError ? loadFailed("model choices", 'data-settings="models"', "") : ""}<form id="agent-settings-form"><div id="settings-feedback">${feedback}</div>
@@ -193,6 +253,7 @@ export function renderAgentSettings(view: SettingsView): string {
         })
         .join("")}
       <button class="btn" type="button" data-settings="add-preset">Add preset</button></div></section>
+      ${allowlistSection(view)}
       <div class="settings-actions"><label class="settings-inherit"><input type="checkbox" name="apply-to-waiting" ${view.applyToWaiting ? "checked" : ""} aria-describedby="apply-to-waiting-help">Also switch runs that are waiting</label><button class="btn primary" type="submit" ${blocked ? "disabled" : ""}>Save settings</button><button class="btn" type="button" data-settings="reload">Discard changes</button></div>
       <p class="sub" id="apply-to-waiting-help">Agents working now keep their current profiles.</p>
     </fieldset>${view.busy ? `<p class="settings-message" role="status">${esc(view.busy)}</p>` : ""}</form>`;
@@ -306,8 +367,36 @@ function editableSettings({
   presets,
   revision,
   failoverContext,
-}: AgentSettings): Pick<AgentSettings, "defaults" | "presets" | "revision" | "failoverContext"> {
-  return { defaults, presets, revision, failoverContext };
+  allowed,
+}: AgentSettings): Pick<
+  AgentSettings,
+  "defaults" | "presets" | "revision" | "failoverContext" | "allowed"
+> {
+  return { defaults, presets, revision, failoverContext, allowed };
+}
+
+function readAllowlist(
+  form: HTMLFormElement,
+  previous: AgentSettings["allowed"],
+): AgentSettings["allowed"] {
+  const agents = AGENT_NAMES.filter(
+    (agent) => form.querySelector<HTMLInputElement>(`#allowed-${agent}`)?.checked,
+  );
+  const models: NonNullable<AgentSettings["allowed"]>["models"] = {};
+  for (const agent of AGENT_NAMES) {
+    if (form.querySelector<HTMLInputElement>(`#allowed-${agent}-all`)?.checked) continue;
+    const picks = form.querySelectorAll<HTMLInputElement>(`[data-allowed-model="${agent}"]`);
+    models[agent] = picks.length
+      ? [...picks].filter((pick) => pick.checked).map((pick) => pick.value)
+      : (previous?.models?.[agent] ?? []);
+  }
+  const restrictedAgents = agents.length < AGENT_NAMES.length;
+  const restrictedModels = Object.keys(models).length > 0;
+  if (!restrictedAgents && !restrictedModels) return undefined;
+  return {
+    ...(restrictedAgents ? { agents } : {}),
+    ...(restrictedModels ? { models } : {}),
+  };
 }
 
 export function createAgentSettings(
@@ -350,6 +439,7 @@ export function createAgentSettings(
     if (!root || !view.data) return;
     const form = root.querySelector("form");
     if (!form) return;
+    view.data.allowed = readAllowlist(form, view.data.allowed);
     const read = (key: string, previous: AgentProfile): AgentProfile => {
       const effort = form.querySelector<HTMLSelectElement>(`[name="${key}-effort"]`)?.value.trim();
       const toggle = form.querySelector<HTMLInputElement>(`[name="${key}-fast"]`);
@@ -440,6 +530,8 @@ export function createAgentSettings(
       if (started === generation) {
         view.busy = null;
         paint();
+        if (allowlistError(view.error))
+          root?.querySelector<HTMLElement>('#agent-allowlist [role="alert"]')?.focus();
         invalidate();
       }
     }
@@ -599,6 +691,7 @@ export function createAgentSettings(
       return;
     }
     paint();
+    if (!name) return;
     requestAnimationFrame(() => {
       const field = root?.querySelector<HTMLElement>(`[name="${name}"]`);
       field?.focus();

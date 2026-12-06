@@ -30,7 +30,15 @@ export const WORKSPACE_PAGES = [
     name: "Agents",
     description:
       "Choose the agents that implement and review your work. Sign in to each agent in Settings › Agent accounts.",
-    sections: ["Global defaults", "Label presets", "Implementer", "Reviewer", "Model", "Effort"],
+    sections: [
+      "Global defaults",
+      "Allowed agents and models",
+      "Label presets",
+      "Implementer",
+      "Reviewer",
+      "Model",
+      "Effort",
+    ],
   },
   {
     id: "merging",
