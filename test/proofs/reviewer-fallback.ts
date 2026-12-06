@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { runAgent, type RunAgentOptions } from "../../src/acp";
 import { evidencePath } from "../../src/closeout";
 import { reviewRecordsSince } from "../../src/closeout-spec";
-import { getRun, listWorkItems, syncSteps } from "../../src/db";
+import { getRun, lastSuccessfulImplementationSteps, listWorkItems, syncSteps } from "../../src/db";
 import { readMirrorRepositoryConfig } from "../../src/repository-config";
 import { runWithFailover, UsageLimitPause } from "../../src/runner-backend/failover";
 import { itemPathId } from "../../src/loop/sources";
@@ -150,11 +150,14 @@ items:
           (await proof.itemState(issue)) ?? "",
         ),
       );
-      const item = (await listWorkItems(proof.store)).find(
+      const workItem = (await listWorkItems(proof.store)).find(
         ({ linearIssueId }) => linearIssueId === issue.issueId,
       )!;
-      const taskId = itemPathId(item);
+      const taskId = itemPathId(workItem);
       const selected = reviews.filter(({ item }) => item === taskId);
+      const implementation = await proof.store.run((q) =>
+        lastSuccessfulImplementationSteps(q, workItem.id),
+      );
       const records = await reviewRecordsSince(evidencePath(taskId, process.env.PAWS_HOME!), []);
       const questions = proof.linear.questions.filter(
         ({ sessionId }) => sessionId === issue.sessionId,
@@ -162,12 +165,13 @@ items:
       proof.expect(
         `${issue.identifier} merges with ${agent} review evidence and no Linear question`,
         (await proof.itemState(issue)) === "merged" &&
+          implementation?.model === opus &&
           Bun.deepEquals(selected, [{ item: taskId, profile: { agent, model }, fallback }]) &&
           records.some(
             ({ producer }) => producer.model === model && producer.fallback === fallback,
           ) &&
           questions.length === 0,
-        { state: await proof.itemState(issue), selected, records, questions },
+        { state: await proof.itemState(issue), implementation, selected, records, questions },
       );
     }
     const files = await proof.originMainFiles();
