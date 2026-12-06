@@ -83,12 +83,12 @@ function proposed(repo: string, head: string, scratch: string) {
   const detail: string[] = [];
   const lines = (text: string) => (text.trim() ? text.trimEnd().split("\n") : []);
   let fixtures = rulecheck(repo, "test", head, "--strict-fixtures", "--format", "json");
-  const result = parseTestResult(fixtures.stdout);
-  if (fixtures.status !== null && fixtures.status !== 0 && result === undefined)
+  const testResult = parseTestResult(fixtures.stdout);
+  if (fixtures.status !== null && fixtures.status !== 0 && testResult === undefined)
     fixtures = rulecheck(repo, "test", head, "--strict-fixtures");
   if (fixtures.status !== 0)
     failures.push(`rulecheck test exited ${fixtures.status ?? fixtures.signal}`);
-  if (result?.testResultVersion === 1) detail.push(...formatTestResult(result));
+  if (testResult?.testResultVersion === 1) detail.push(...formatTestResult(testResult));
   else if (fixtures.status !== 0) detail.push(...lines(fixtures.stdout + fixtures.stderr));
   const args = ["--format", "json"];
   const baseline = readBaseline(repo, head);
