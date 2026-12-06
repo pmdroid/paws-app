@@ -46,6 +46,8 @@ export type HotFile = {
  * `ignoredComments` and `parallelFiles`, the page ignores them and never sends them back.
  */
 export type MergeSettingsView = MergeSettings & {
+  ciFixAttempts?: number;
+  source?: { variable: string };
   /**
    * Configured repositories whose base branch has a GitHub merge queue. Null when Paws could not
    * check; missing from an engine that does not check.

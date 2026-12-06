@@ -13,8 +13,6 @@ import type {
   MergeSettings,
   MergeSettingsView,
 } from "../merge-settings";
-import type { AgentSettings } from "../agent-settings";
-import { settingsRequest } from "./agent-settings";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
@@ -25,9 +23,6 @@ import {
   settingsRow,
   settingsSection,
 } from "./ui/design-markup";
-
-const CI_FIX_ATTEMPTS_DEFAULT = 3;
-const CI_FIX_ATTEMPTS_MAX = 10;
 
 const ORDERS: Record<MergeOrder, string> = {
   queue: "Merge queue: one pull request at a time, in order",
@@ -60,7 +55,6 @@ type View = {
   field?: string;
   saved: boolean;
   denied?: boolean;
-  ciFix?: { attempts: number; stored: number } | { error: string };
   queue?: LaneItem[];
 };
 
@@ -171,12 +165,6 @@ function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | unde
       }),
     )}
   </section>`;
-}
-
-export function ciFixProblem(attempts: number): string | null {
-  return Number.isInteger(attempts) && attempts >= 0 && attempts <= CI_FIX_ATTEMPTS_MAX
-    ? null
-    : `CI fix attempts: enter a whole number from 0 to ${CI_FIX_ATTEMPTS_MAX}.`;
 }
 
 function options<T extends string>(names: Partial<Record<T, string>>, selected: T): string {
@@ -293,7 +281,7 @@ export function renderMergeSettings(view: View): string {
       ${settingsSection("More")}
       ${data.projects ? projectSection(data.projects) : ""}
       ${data.commentWait ? commentWaitSection(data.commentWait) : ""}
-      ${checksSection(view.ciFix)}
+      ${checksSection(data)}
       ${sessionSection(data, view)}
       ${data.hotFiles || data.overlapHold !== undefined || data.conflictProneAfter !== undefined || data.conflictProneDays !== undefined ? hotFileSection(data, view) : ""}
 
@@ -434,29 +422,15 @@ function commentWaitSection(wait: CommentWait): string {
   );
 }
 
-function checksSection(ciFix: View["ciFix"]): string {
-  if (!ciFix) return "";
+function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
+  if (ciFixAttempts === undefined) return "";
   const label = `<div class="settings-label"><p class="sub">When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks in the issue's Linear session.</p></div>`;
-  if ("error" in ciFix)
-    return group(
-      "merge-pull-request-checks",
-      "Pull request checks",
-      "Couldn't load",
-      false,
-      `<section class="settings-section" id="merge-pull-request-checks">${label}<div class="col"><p class="settings-message err" role="status">${esc(ciFix.error)}</p></div></section>`,
-    );
-  const { attempts } = ciFix;
-  const problem = ciFixProblem(attempts);
   return group(
     "merge-pull-request-checks",
     "Pull request checks",
-    problem
-      ? ""
-      : `${tally(attempts, "CI fix attempt", "CI fix attempts")}${attempts === CI_FIX_ATTEMPTS_DEFAULT ? " (default)" : ""}`,
-    Boolean(problem),
-    `<section class="settings-section" id="merge-pull-request-checks">${label}<div class="col">
-      <label for="merge-ci-fix-attempts">CI fix attempts</label><input id="merge-ci-fix-attempts" name="merge-ci-fix-attempts" type="number" inputmode="numeric" min="0" max="${CI_FIX_ATTEMPTS_MAX}" step="1" required value="${Number.isFinite(attempts) ? attempts : ""}" aria-describedby="merge-ci-fix-attempts-help${problem ? " merge-ci-fix-attempts-error" : ""}"${problem ? ' aria-invalid="true"' : ""}>
-      <p class="sub" id="merge-ci-fix-attempts-help">From 0 to ${CI_FIX_ATTEMPTS_MAX}. With 0, Paws asks in Linear on the first failure.</p>${problem ? `<small class="err" id="merge-ci-fix-attempts-error" role="alert">${esc(problem)}</small>` : ""}</div></section>`,
+    tally(ciFixAttempts, "CI fix attempt", "CI fix attempts"),
+    false,
+    `<section class="settings-section" id="merge-pull-request-checks">${label}${source ? `<div class="col"><p class="ds-hint">Set by <code>${esc(source.variable)}</code>; <code>limits.ci_fix_attempts</code> in <code>paws.yaml</code> overrides it.</p></div>` : ""}</section>`,
   );
 }
 
@@ -491,10 +465,6 @@ function sessionSection(data: MergeSettingsView, view: View): string {
       )}</div><p class="sub" id="merge-session-help">Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</p>${data.sessionDone === "settled" ? `<div class="settings-field"><label for="merge-session-quiet">Quiet for, minutes</label><input id="merge-session-quiet" name="session-quiet" type="number" inputmode="numeric" min="1" max="120" step="1" required value="${data.sessionQuietMinutes ?? 10}"></div>` : ""}</div></section>`,
     "merge-session-title",
   );
-}
-
-function storedCiFix(settings: AgentSettings): number {
-  return settings.merge?.ciFixAttempts ?? CI_FIX_ATTEMPTS_DEFAULT;
 }
 
 function riskApprovalSection(data: MergeSettingsView): string {
@@ -666,10 +636,6 @@ export function createMergeSettings(invalidate: () => void): {
       if (data[rule.key] !== undefined && text !== undefined)
         data[rule.key] = text === "" ? NaN : Number(text);
     }
-    if (view.ciFix && "attempts" in view.ciFix) {
-      const text = value("merge-ci-fix-attempts")?.trim();
-      if (text !== undefined) view.ciFix.attempts = text === "" ? NaN : Number(text);
-    }
     view.saved = false;
     view.error = null;
     delete view.field;
@@ -702,21 +668,9 @@ export function createMergeSettings(invalidate: () => void): {
     request("Loading merging settings…", async () => {
       const started = generation;
       try {
-        const [data, ciFix] = await Promise.all([
-          mergeSettingsRequest(engine!, "GET"),
-          settingsRequest<AgentSettings>(engine!, "GET").then(
-            (settings): View["ciFix"] => {
-              const stored = storedCiFix(settings);
-              return { attempts: stored, stored };
-            },
-            (error: unknown): View["ciFix"] => {
-              journalCaught(error, "merge-settings.createMergeSettings.settingsRequest", null);
-              return { error: "CI fix attempts could not be loaded. Reload to try again." };
-            },
-          ),
-        ]);
+        const data = await mergeSettingsRequest(engine!, "GET");
         if (started !== generation) return;
-        view = { data, busy: view.busy, error: null, saved: false, ciFix };
+        view = { data, busy: view.busy, error: null, saved: false };
         if (data.lanes)
           void mergeQueueItems(engine!).then((queue) => {
             if (started !== generation || !queue) return;
@@ -762,13 +716,6 @@ export function createMergeSettings(invalidate: () => void): {
     event.preventDefault();
     if (view.busy || !view.data || !engine) return;
     draft();
-    const ciFix = view.ciFix && "attempts" in view.ciFix ? view.ciFix : null;
-    const problem = ciFix ? ciFixProblem(ciFix.attempts) : null;
-    if (problem) {
-      view.error = problem;
-      paint();
-      return;
-    }
     if (
       view.data.sessionDone === "settled" &&
       (!Number.isInteger(view.data.sessionQuietMinutes ?? 10) ||
@@ -789,18 +736,6 @@ export function createMergeSettings(invalidate: () => void): {
     const started = generation;
     const { githubQueue, githubQueueError, upToDateRule, riskGate, hotFiles } = view.data;
     void request("Saving merging settings…", async () => {
-      if (ciFix && ciFix.attempts !== ciFix.stored) {
-        const agents = await settingsRequest<AgentSettings>(engine!, "GET");
-        const saved = await settingsRequest<AgentSettings>(
-          engine!,
-          "PUT",
-          { ...agents, merge: { ciFixAttempts: ciFix.attempts } },
-          readCsrfToken(document),
-        );
-        if (started !== generation) return;
-        const stored = storedCiFix(saved);
-        view.ciFix = { attempts: stored, stored };
-      }
       const data = await mergeSettingsRequest(
         engine!,
         "PUT",

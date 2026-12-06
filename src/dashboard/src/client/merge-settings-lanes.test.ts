@@ -169,12 +169,12 @@ test("the preview arrives without discarding unsaved edits", async () => {
   queueReady = new Promise((resolve) => (release = resolve));
   const root = await mount();
   expect(field(root, "#merge-lanes-preview").textContent).toBe("");
-  field(root, '[name="merge-ci-fix-attempts"]').value = "7";
+  field(root, "#merge-parallel").value = "5";
   release(null);
   await settle();
   await settle();
   expect(field(root, "#merge-lanes-preview").textContent).toStartWith("Lanes now: Billing");
-  expect(field(root, '[name="merge-ci-fix-attempts"]').value).toBe("7");
+  expect(field(root, "#merge-parallel").value).toBe("5");
 });
 
 test("at 375 px every lane label wraps inside the section instead of scrolling sideways", async () => {
