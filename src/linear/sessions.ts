@@ -264,6 +264,9 @@ export function activityInput(update: ProgressUpdate): Record<string, unknown> {
 export function elicitationInput(question: SessionElicitation): Record<string, unknown> {
   validateActivityId(question.id);
   const options = question.options ?? [];
+  if (question.options !== undefined && (options.length < 1 || options.length > 8)) {
+    throw new Error("Linear select requires 1 to 8 options");
+  }
   if (question.auth !== undefined && options.length > 0) {
     throw new Error("Linear authentication and select signals cannot be combined");
   }
@@ -277,12 +280,16 @@ export function elicitationInput(question: SessionElicitation): Record<string, u
     input["signal"] = "auth";
     input["signalMetadata"] = question.auth;
   } else if (options.length > 0) {
+    const choices = options.map((option) =>
+      typeof option === "string" ? { label: option, value: option } : option,
+    );
+    for (const { label, value } of choices) {
+      if ([...(label ?? "")].length > 80 || [...value].length > 80) {
+        throw new Error("Linear select option labels and values must be at most 80 characters");
+      }
+    }
     input["signal"] = "select";
-    input["signalMetadata"] = {
-      options: options.map((option) =>
-        typeof option === "string" ? { label: option, value: option } : option,
-      ),
-    };
+    input["signalMetadata"] = { options: choices };
   }
   return input;
 }

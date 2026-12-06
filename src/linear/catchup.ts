@@ -1,5 +1,6 @@
 import { closedIssueState, type LinearIssueClosedState } from "./administration";
 import { linearBudget, type LinearRateBudget } from "./budget";
+import { readPromptAuthorId } from "./events";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
 
@@ -59,8 +60,10 @@ const INTAKE_QUERY = `query IntakePoll($team: TeamFilter!, $since: DateTimeOrDur
       id
       createdAt
       user { id }
+      promptAuthor { id }
       updatedAt
       signal
+      signalMetadata
       agentSession { id issue { id } }
       sourceComment { id }
       content { __typename ... on AgentActivityPromptContent { body type } }
@@ -82,8 +85,10 @@ const QUESTION_THREAD_QUERY = `query QuestionThread($id: String!, $since: DateTi
         id
         createdAt
         user { id }
+        promptAuthor { id }
         updatedAt
         signal
+        signalMetadata
         agentSession { id issue { id } }
         sourceComment { id }
         content { __typename ... on AgentActivityPromptContent { body type } }
@@ -135,6 +140,7 @@ export type PolledActivity = {
   sessionId: string | null;
   body: string | null;
   signal: string | null;
+  signalMetadata?: unknown;
   updatedAtMs: number;
   sourceCommentId?: string | null;
 };
@@ -439,17 +445,18 @@ function dedupeActivities(nodes: readonly Record<string, unknown>[]): PolledActi
     if (content === null || readString(content, "type") !== "prompt") continue;
     const session = isRecord(node["agentSession"]) ? node["agentSession"] : null;
     const issue = session !== null && isRecord(session["issue"]) ? session["issue"] : null;
-    const user = isRecord(node["user"]) ? node["user"] : null;
     const sourceComment = isRecord(node["sourceComment"]) ? node["sourceComment"] : null;
+    const signalMetadata = node["signalMetadata"];
     activities.push({
       sourceCommentId: sourceComment === null ? null : readString(sourceComment, "id"),
       id,
-      actorId: user === null ? null : readString(user, "id"),
+      actorId: readPromptAuthorId(node),
       activityCreatedAtMs: readTime(node, "createdAt"),
       issueId: issue === null ? null : readString(issue, "id"),
       sessionId: session === null ? null : readString(session, "id"),
       body: content === null ? null : readString(content, "body"),
       signal: readString(node, "signal"),
+      ...(signalMetadata == null ? {} : { signalMetadata }),
       updatedAtMs,
     });
   }
