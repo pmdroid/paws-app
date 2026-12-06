@@ -1,3 +1,4 @@
+import { DEFAULT_IGNORED_COMMENT_BOTS } from "../config";
 import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
 import type { RepositoryConfigReader } from "./read";
 
@@ -63,5 +64,19 @@ export function resolveRepositorySettings(
     ruleMode: resolve<RuleMode>(config?.rulecheck?.mode, stored.ruleMode, "shadow"),
     closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, undefined, "runner"),
     agents: { reviewer: config?.agents?.reviewer ?? null },
+  };
+}
+
+/** The repository's `merge` section from `.agents/paws.yaml`, with defaults for omitted keys. */
+export function resolveRepositoryMergeSettings(file: RepositoryConfig | undefined) {
+  const merge = file?.error === undefined ? file?.merge : undefined;
+  return {
+    packages: merge?.packages ?? [],
+    parallelFiles: merge?.parallelFiles ?? [],
+    highRiskPaths: merge?.highRiskPaths ?? [],
+    reviewApps: merge?.reviewApps ?? [],
+    ignoreCommentBots: merge?.ignoreCommentBots ?? [...DEFAULT_IGNORED_COMMENT_BOTS],
+    ignoreCommentMarkers: merge?.ignoreCommentMarkers ?? [],
+    suggestedFindings: merge?.suggestedFindings ?? ("next_turn" as const),
   };
 }

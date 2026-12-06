@@ -149,4 +149,27 @@ Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulechec
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
 
+The optional `merge` section describes how the repository merges. Paws does not read it yet. Until it does, these settings still come from workspace Settings › Merging.
+
+```yaml
+merge:
+  packages: [apps/*, packages/*]
+  parallel_files: [bun.lock]
+  high_risk_paths: [src/auth/**]
+  review_apps: [acme-review]
+  ignore_comment_bots: ["codecov[bot]"]
+  ignore_comment_markers: ["<!-- deploy preview -->"]
+  suggested_findings: next_turn
+```
+
+- `packages` lists up to 100 package roots such as `apps/*` inside the repository. Defaults to none.
+- `parallel_files` lists exact paths, without globs, that the overlap check does not hold work for. Defaults to none.
+- `high_risk_paths` lists globs for high-risk files. Defaults to none.
+- `review_apps` lists up to 100 GitHub App slugs, such as `acme-review`, whose checks on the head Paws waits for before acting on review feedback. Defaults to none.
+- `ignore_comment_bots` lists up to 100 bot logins whose pull request comments never restart the item. Defaults to common status bots such as `codecov[bot]` and `linear[bot]`.
+- `ignore_comment_markers` lists up to 100 one-line markers of at most 200 characters. A comment containing one never restarts the item. Defaults to none.
+- `suggested_findings` is `off`, `next_turn` (default) or `own_turn`.
+
+An invalid value in `merge` invalidates the whole file. The error names the key.
+
 Issue preset labels take precedence over the repository implementer. Paws uses a repository profile when an eligible runner has a usable account and offers the model and effort. Otherwise Paws explains the fallback in the Linear session and uses the preset or workspace profile. Paws saves the effective profiles and the trusted `main` commit with the run.
