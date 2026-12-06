@@ -20,6 +20,7 @@ import {
 import { journalCaught } from "../journal";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+import { ISSUE_VM_CATALOG } from "./resources";
 import { DEFAULT_MONTHLY_LIMIT_USD, issueVmSpendSteps } from "./spend";
 
 export const ISSUE_VMS_PATH = "/api/runners/issue-vms";
@@ -165,7 +166,9 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
   const { db, principal } = options;
   const workspaceId = principal.workspaceId;
   const read = () => db.run((q) => issueVmSpendSteps(q, { workspaceId, at: now }));
-  if (request.method === "GET") return json(await read());
+  const response = (spend: Awaited<ReturnType<typeof read>>) =>
+    json({ ...spend, catalog: ISSUE_VM_CATALOG });
+  if (request.method === "GET") return response(await read());
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
@@ -177,7 +180,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     changes = "Expected a JSON body";
   }
   if (typeof changes === "string") return json({ error: changes }, 400);
-  if (Object.keys(changes).length === 0) return json(await read());
+  if (Object.keys(changes).length === 0) return response(await read());
   const update = changes;
   const saved = await db.transaction(function* (q) {
     yield* saveIssueVmSpendSettingsSteps(q, {
@@ -196,7 +199,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     });
     return yield* issueVmSpendSteps(q, { workspaceId, at: now });
   });
-  return json(saved);
+  return response(saved);
 }
 
 function describe(name: string | null, userId: string, grant: { limit: number; endsAt: number }) {

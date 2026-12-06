@@ -35,6 +35,7 @@ let failingDeletes: Record<string, unknown>[];
 let sizes: Record<string, Record<string, unknown>>;
 let offProviders: string[];
 let instaBoxKey: boolean;
+let providerKeySet: boolean;
 
 const member = () => ({
   userId: "user-2",
@@ -60,7 +61,17 @@ beforeEach(() => {
     month: "2026-11",
     spentUsd: 40,
     monthlyLimitUsd: 50,
-    prices: { "exe-dev": null, boat: 0.12, instabox: null },
+    catalog: {
+      checkedAt: "2026-12-06",
+      sizes: {
+        "exe-dev": [{ vcpus: 1, memoryGb: 2, diskGb: 25, hourlyUsd: 0.0525 }],
+        boat: [
+          { vcpus: 2, memoryGb: 4, diskGb: 51, hourlyUsd: 0.018 },
+          { vcpus: 4, memoryGb: 8, diskGb: 51, hourlyUsd: 0.036 },
+        ],
+        instabox: [{ vcpus: 2, memoryGb: 4, diskGb: 20, hourlyUsd: 0.0192 }],
+      },
+    },
   };
   failing = new Set();
   others = [];
@@ -68,6 +79,7 @@ beforeEach(() => {
   sizes = { "exe-dev": {}, boat: {}, instabox: {} };
   offProviders = [];
   instaBoxKey = true;
+  providerKeySet = true;
   host = {
     runnerId: RUNNER,
     vmHost: true,
@@ -101,8 +113,8 @@ beforeEach(() => {
     }
     if (path === "/api/settings/vm-providers")
       return Response.json({
-        "exe-dev": { set: true },
-        boat: { set: true },
+        "exe-dev": { set: providerKeySet },
+        boat: { set: providerKeySet },
         instabox: { set: false },
       });
     if (path === "/api/settings/issue-vm/spend") {
@@ -110,7 +122,6 @@ beforeEach(() => {
         spend = {
           ...spend,
           ...(body.monthlyLimitUsd === undefined ? {} : { monthlyLimitUsd: body.monthlyLimitUsd }),
-          prices: { ...(spend.prices as object), ...body.prices },
           snapshots: { ...(spend.snapshots as object), ...body.snapshots },
         };
       return Response.json(spend);
@@ -317,47 +328,53 @@ test("a member sees only their own limit and grant, read-only", async () => {
   expect(calls.every((call) => call.method === "GET")).toBe(true);
 });
 
-test("an admin sees spend against the limit and saves the limit and prices", async () => {
+test("Cost shows each provider's catalog and only the monthly limit is editable", async () => {
+  const root = await mount();
+  const cost = root.querySelector("[data-spend]")!.closest("section")!;
+  expect([...cost.querySelectorAll("input")].map((input) => input.name)).toEqual([
+    "monthlyLimitUsd",
+  ]);
+  expect(cost.querySelector("time")?.textContent).toBe("2026-12-06");
+  const rows = (provider: string) =>
+    [...cost.querySelectorAll(`tbody[aria-label="${provider}"] tr`)]
+      .slice(1)
+      .map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
+  expect(rows("exe.dev")).toEqual([["1", "2", "25", "$0.0525"]]);
+  expect(rows("boat")).toEqual([
+    ["2", "4", "51", "$0.018"],
+    ["4", "8", "51", "$0.036"],
+  ]);
+  expect(rows("InstaBox")).toEqual([["2", "4", "20", "$0.0192"]]);
+});
+
+test("an admin sees spend against the limit and saves only the monthly limit", async () => {
   const root = await mount();
   const bar = root.querySelector("progress")!;
   expect([bar.getAttribute("value"), bar.getAttribute("max")]).toEqual(["40", "50"]);
   expect(bar.className).toContain("high");
   expect(root.textContent).toContain("$40.00 of $50.00 spent in 2026-11");
-  expect(
-    root.querySelector('[aria-label="Hourly prices"] [data-price="exe-dev"]')?.textContent,
-  ).toBe("exe.dev: No hourly price set");
   type(root, "#issue-vm-spend-limit", "80");
-  type(root, "#issue-vm-price-instabox", "0.25");
-  type(root, "#issue-vm-price-exe-dev", "0.34");
   await submit(root, "[data-spend]");
   expect(calls.find((call) => call.path.endsWith("/spend") && call.method === "PUT")?.body).toEqual(
-    { monthlyLimitUsd: 80, prices: { "exe-dev": 0.34, boat: 0.12, instabox: 0.25 } },
+    { monthlyLimitUsd: 80 },
   );
   expect(root.textContent).toContain("Spend settings saved.");
   expect(root.textContent).toContain("$40.00 of $80.00");
-  expect(root.querySelector<HTMLInputElement>("#issue-vm-price-instabox")!.value).toBe("0.25");
-  expect(root.querySelector<HTMLInputElement>("#issue-vm-price-exe-dev")!.value).toBe("0.34");
-  expect(root.querySelector('[data-price="exe-dev"]')?.textContent).toBe("exe.dev: $0.34 an hour");
+  expect(root.querySelector('tbody[aria-label="exe.dev"] td')).not.toBeNull();
   type(root, "#issue-vm-spend-limit", "");
   await submit(root, "[data-spend]");
   expect(root.querySelector('[role="alert"]')?.textContent).toBe(
-    "Enter the monthly limit and each price in US dollars.",
+    "Enter the monthly limit in US dollars.",
   );
 });
 
-test("the Cost section requires a saved key and price for the same provider", async () => {
-  spend.prices = { "exe-dev": null, boat: null, instabox: null };
+test("Cost shows the catalog even when there are no saved provider keys", async () => {
+  providerKeySet = false;
   const root = await mount();
-  const warning = () => root.querySelector("[data-spend-unavailable]");
-  expect(warning()?.textContent).toBe(
-    "No issue VM can start: set an hourly price for a provider with a saved key.",
+  expect(root.querySelector("[data-spend-unavailable]")?.textContent).toBe(
+    "Save a provider key in Runner VMs to start cloud issue VMs.",
   );
-  type(root, "#issue-vm-price-instabox", "0.25");
-  await submit(root, "[data-spend]");
-  expect(warning()).not.toBeNull();
-  type(root, "#issue-vm-price-exe-dev", "0");
-  await submit(root, "[data-spend]");
-  expect(warning()).toBeNull();
+  expect(root.querySelector('tbody[aria-label="boat"] td')).not.toBeNull();
 });
 
 test("an admin saves the snapshot each cloud provider starts issue VMs from", async () => {
@@ -376,14 +393,13 @@ test("an admin saves the snapshot each cloud provider starts issue VMs from", as
   expect(root.textContent).toContain("$40.00 of $50.00");
 });
 
-test("a price the browser could not read is refused, not skipped", async () => {
+test("an unreadable monthly limit does not send a PUT", async () => {
   const root = await mount();
-  const price = root.querySelector<HTMLInputElement>("#issue-vm-price-boat")!;
-  price.value = "";
-  Object.defineProperty(price, "validity", { value: { badInput: true } });
+  const limit = root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!;
+  Object.defineProperty(limit, "validity", { value: { badInput: true } });
   await submit(root, "[data-spend]");
   expect(root.querySelector('[role="alert"]')?.textContent).toBe(
-    "Enter the monthly limit and each price in US dollars.",
+    "Enter the monthly limit in US dollars.",
   );
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
@@ -391,10 +407,7 @@ test("a price the browser could not read is refused, not skipped", async () => {
 test("a member sees the spend and prices without a form", async () => {
   const root = await mount(false);
   expect(root.textContent).toContain("$40.00 of $50.00 spent in 2026-11");
-  expect(root.querySelector('[data-price="boat"]')?.textContent).toBe("boat: $0.12 an hour");
-  expect(root.querySelector('[data-price="instabox"]')?.textContent).toBe(
-    "InstaBox: No hourly price set",
-  );
+  expect(root.querySelector('tbody[aria-label="boat"] td:last-child')?.textContent).toBe("$0.018");
   expect(root.querySelector("[data-spend]")).toBeNull();
   expect(root.querySelector("[data-snapshots]")).toBeNull();
 });
@@ -411,7 +424,10 @@ test("saving the default limit refreshes an ungranted member's limit", async () 
   const root = await mount();
   type(root, "#issue-vm-perMember", "4");
   await submit(root, "[data-limits]");
-  expect(root.querySelector("tbody td:nth-child(3)")?.textContent).toBe("4");
+  expect(
+    root.querySelector('[aria-label="Issue VM limits per member"] tbody td:nth-child(3)')
+      ?.textContent,
+  ).toBe("4");
 });
 
 test("a failed member reload after a grant shows an error, not success", async () => {
