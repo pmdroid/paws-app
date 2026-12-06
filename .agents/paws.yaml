@@ -6,8 +6,6 @@ description: >-
 agents:
   implementer: { agent: claude, model: opus, effort: medium }
   reviewer: { agent: codex, model: gpt-6.1-sol, effort: medium }
-  allowed: [claude, codex, grok, opencode]
-  max_effort: max
 rulecheck: { mode: shadow }
 closeout: { test: runner, check_results: notify }
 limits:
