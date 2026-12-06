@@ -72,7 +72,7 @@ import {
   migrateAgentCredentials,
   readAgentCredentialSteps,
 } from "./credentials";
-import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
+import { ArtifactRejectedError, git, mirrorPath } from "./acp";
 import { repositoryProfileSteps } from "./runner-models";
 import { createRepositoryVmReader, readMirrorRepositoryConfig } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
@@ -329,7 +329,6 @@ import {
   teamRepositoryDenial,
   riskGateOn,
   RISK_GATE_NEEDS_PUBLIC_URL,
-  highRiskPathsFileAt,
   POLICY_BLOCK_CHECK_JOB,
   POLICY_BLOCK_CHECK_MS,
   repositoryGrant,
@@ -2016,19 +2015,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryConfig,
         readRepositoryVm,
-        highRiskFile: async (name: string) => {
-          const [owner, repo] = name.split("/");
-          if (!owner || !repo) return null;
-          const mirror = await mirrorFiles({ owner, repo, pawsRoot: paths.home });
-          if (!mirror) return null;
-          return {
-            commit: mirror.commit,
-            paths: await highRiskPathsFileAt(
-              (args) => git(["--git-dir", mirror.mirror, ...args]),
-              mirror.commit,
-            ),
-          };
-        },
         githubQueues: (signal: AbortSignal) =>
           repositoriesWithMergeQueue({
             repositories,

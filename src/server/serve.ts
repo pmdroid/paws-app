@@ -150,7 +150,6 @@ import {
   type StorageUsageSettingsOptions,
   type MemberVmSettingsOptions,
   type VmProviderCheckService,
-  type HighRiskFile,
   type OverlapHoldView,
 } from "../settings";
 import type { SkillResolver, SkillUpdates } from "../skills";
@@ -319,8 +318,6 @@ export type ServerOptions = {
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     /** Whether high-risk pull requests wait for an approval in Paws, for Settings → Merging. */
     riskGate?: { on: boolean; reason?: string };
-    /** A repository's `.paws/high-risk-paths` in its local mirror, for Settings → Merging. */
-    highRiskFile?: (repo: string) => Promise<HighRiskFile | null>;
     instaBoxSizes?: MemberVmSettingsOptions["instaBoxSizes"];
     readRepositoryConfig?: RepositoryDescriptionSettingsOptions["readConfig"];
     readRepositoryVm?: RepositoryVmSettingsOptions["readVm"];
@@ -1364,7 +1361,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }))!;
   }
   if (secrets.agentSettings) {
-    const { githubQueues, upToDateRules, riskGate, highRiskFile, ...agentSettings } =
+    const { githubQueues, upToDateRules, riskGate, ...agentSettings } =
       secrets.agentSettings;
     const repositoryNames = (store: Db) =>
       store.run((q) => listWorkspaceRepositoryNamesSteps(q, principal?.workspaceId));
@@ -1411,7 +1408,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               repos: [...(shared.repos ?? []), ...(await repositoryNames(secrets.store))],
             }
           : {}),
-        ...(highRiskFile ? { highRiskFile } : {}),
         ...(secrets.store
           ? {
               store: secrets.store,

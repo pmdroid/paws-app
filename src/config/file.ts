@@ -16,7 +16,6 @@ import {
   type MergeLaneSplit,
   type MergeNoProject,
   type MergeOrder,
-  type MergeRepositories,
 } from "./merge";
 import {
   knownConfigSection,
@@ -77,7 +76,6 @@ export type PawsConfigFile = {
   ignoredMergeOverrides?: true;
   /** `[merge.projects."<Linear project id>"] lane`. */
   mergeProjectLanes?: Record<string, MergeLane>;
-  mergeRepositories?: MergeRepositories;
   /** `[merge] ci_fix_attempts`. Missing means the default of 3. */
   ciFixAttempts?: number;
   mergeParallel?: number;
