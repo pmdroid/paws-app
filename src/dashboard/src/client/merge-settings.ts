@@ -3,9 +3,7 @@ import { MERGE_QUEUE_API_PATH, parseMergeQueueResponse } from "../contract";
 import { renderMarkup } from "./theme";
 import type {
   CommentWait,
-  HighRiskRepository,
   HotFile,
-  IgnoredComments,
   LaneItem,
   MainMoved,
   MergeChoice,
@@ -243,139 +241,25 @@ function choiceFields(
   );
 }
 
-/** The globs in a High-risk paths box: one per line, blank lines dropped. */
-export function riskGlobs(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-}
-
-export function markerLines(text: string): string[] {
-  return text.split(/\r?\n/).filter((line) => line.trim() !== "");
-}
-
-/** The repository's own `.paws/high-risk-paths`, read-only. */
-function riskFile(file: HighRiskRepository["file"], index: number): string {
-  const id = `risk-file-${index}`;
-  const at =
-    file.state === "unavailable" ? "" : `<span class="mono">${esc(file.commit.slice(0, 7))}</span>`;
-  const hint =
-    file.state === "unavailable"
-      ? esc(file.reason)
-      : file.state === "missing"
-        ? `No file on <span class="mono">origin/main</span> at ${at}. Add one to the repository to mark paths high-risk there.`
-        : `Read-only, from <span class="mono">origin/main</span> at ${at}. Change it in the repository.`;
-  return `<div class="settings-field"><label for="${id}">.paws/high-risk-paths</label><textarea id="${id}" rows="4" readonly aria-describedby="${id}-help">${file.state === "present" ? esc(file.paths.join("\n")) : ""}</textarea><small class="ds-hint" id="${id}-help">${hint}</small></div>`;
-}
-
-function riskSection(repositories: readonly HighRiskRepository[]): string {
-  const body = repositories.length
-    ? repositories
-        .map(
-          (entry, index) =>
-            `<div class="merge-risk-repository"><h3 class="mono">${esc(entry.repository)}</h3><div class="merge-risk-pair"><div class="settings-field"><label for="risk-${index}">Paws settings</label><textarea id="risk-${index}" name="risk-${index}" rows="4" spellcheck="false" autocapitalize="none" placeholder="src/auth/**" aria-describedby="risk-${index}-help">${esc(entry.paths.join("\n"))}</textarea><small class="ds-hint" id="risk-${index}-help">One glob per line, relative to the repository root.</small></div>${riskFile(entry.file, index)}</div></div>`,
-        )
-        .join("")
-    : '<p class="ds-hint">No repositories yet. Connect one under Integrations.</p>';
-  return (
-    settingsSection("High-risk paths") +
-    settingsRow(
-      {
-        label: "High-risk paths",
-        hint: "Paws always treats .agents/**, .paws/** and .rulecheck/** as high-risk. Globs here and in the repository's .paws/high-risk-paths add paths. The Risk card on each issue shows which lists matched.",
-      },
-      body,
-    )
-  );
-}
-
-const IGNORED_LISTS = [
-  {
-    key: "ignoreCommentBots",
-    name: "ignore-bots",
-    title: "Bot accounts",
-    placeholder: "codecov[bot]",
-    lines: riskGlobs,
-    help: "Ignore every comment from this account. Use markers instead when the account also posts real failures.",
-  },
-  {
-    key: "ignoreCommentMarkers",
-    name: "ignore-markers",
-    title: "Comment markers",
-    placeholder: "<!-- deploy-security-proof -->",
-    lines: markerLines,
-    help: "A comment that contains this text is ignored, for example <code>&lt;!-- deploy-security-proof --&gt;</code>.",
-  },
-] as const;
-
 export function fieldProblem(message: string): string {
-  const text = message.replace(
-    /^(?:ignoredComments\.\d+\.\w+(?:\.(\d+))?|conflictProne\w+)\s*/,
-    (_, line) => (line === undefined ? "" : `Line ${Number(line) + 1} `),
-  );
+  const text = message.replace(/^conflictProne\w+\s*/, "");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function ignoredSection(repositories: readonly IgnoredComments[], view: View): string {
-  const body = repositories.length
-    ? repositories
-        .map((entry, index) => {
-          const fields = IGNORED_LISTS.map((list) => {
-            const id = `${list.name}-${index}`;
-            const problem =
-              view.error && view.field === `ignoredComments.${index}.${list.key}`
-                ? fieldProblem(view.error)
-                : null;
-            return `<div class="settings-field"><label for="${id}">${list.title}</label><textarea id="${id}" name="${id}" rows="4" spellcheck="false" autocapitalize="none" placeholder="${esc(list.placeholder)}" aria-describedby="${id}-help${problem ? ` ${id}-error` : ""}"${problem ? ' aria-invalid="true"' : ""}>${esc(entry[list.key].join("\n"))}</textarea><small class="sub" id="${id}-help">${list.help}</small>${problem ? `<small class="err" id="${id}-error" role="alert">${esc(problem)}</small>` : ""}</div>`;
-          }).join("");
-          return `<section class="settings-project"><h3>${esc(entry.repository)}</h3><div class="settings-controls">${fields}</div></section>`;
-        })
-        .join("")
-    : '<p class="sub">No repositories yet. Connect one under Integrations.</p>';
-  const bots = repositories.reduce((sum, entry) => sum + entry.ignoreCommentBots.length, 0);
-  const markers = repositories.reduce((sum, entry) => sum + entry.ignoreCommentMarkers.length, 0);
-  return group(
-    "merge-ignored-comments",
-    "Ignored PR comments",
-    bots + markers
-      ? [tally(bots, "bot account", "bot accounts"), tally(markers, "marker", "markers")]
-          .filter((part) => !part.startsWith("0 "))
-          .join(", ")
-      : "None",
-    Boolean(view.error && view.field?.startsWith("ignoredComments.")),
-    `<section class="settings-section" id="merge-ignored-comments"><div class="settings-label"><p class="sub">Comments that only report status, so they never send the pull request back to the agent. One entry per line. Applies to the next comment.</p></div><div class="col">${body}</div></section>`,
-  );
-}
-
-function repositoryProjectSection(data: MergeSettingsView): string {
-  if (!data.repositories && !data.projects) return "";
-  const list = (name: string, label: string, values: string[]) =>
-    `<div class="settings-field"><label for="${name}">${label}</label><textarea id="${name}" name="${name}" rows="3" spellcheck="false">${esc(values.join("\n"))}</textarea></div>`;
-  const repositories = Object.entries(data.repositories ?? {})
-    .map(
-      ([name, value], i) =>
-        `<div class="settings-project"><h3>${esc(name)}</h3>${list(`repo-packages-${i}`, "Package roots, one per line", value.packages ?? [])}${list(`repo-apps-${i}`, "Review GitHub App slugs, one per line", value.reviewApps ?? [])}<div class="settings-field"><label for="repo-findings-${i}">Suggested findings</label><select id="repo-findings-${i}" name="repo-findings-${i}">${options({ default: "Default: include on the next turn", on: "Include on the next turn", off: "Off" }, value.suggestedFindings === undefined ? "default" : value.suggestedFindings ? "on" : "off")}</select></div></div>`,
-    )
-    .join("");
-  const projects = Object.entries(data.projects ?? {})
+function projectSection(projects: NonNullable<MergeSettingsView["projects"]>): string {
+  const fields = Object.entries(projects)
     .map(
       ([id, value], i) =>
         `<div class="settings-field"><label for="project-lane-${i}">${esc(id)}</label><select id="project-lane-${i}" name="project-lane-${i}">${options({ default: "Use workspace lane settings", project: "Own project lane", repository: "Repository lane" }, value.lane ?? "default")}</select></div>`,
     )
     .join("");
-  const add = (kind: string, label: string) =>
-    `<details id="merge-add-${kind}"><summary class="btn">Add ${kind}</summary><div class="settings-field"><label for="new-${kind}">${label}</label><input id="new-${kind}" name="new-${kind}"><button class="btn" type="button" data-merge="add-${kind}">Add ${kind}</button></div></details>`;
-  const counts = [
-    tally(Object.keys(data.repositories ?? {}).length, "repository", "repositories"),
-    tally(Object.keys(data.projects ?? {}).length, "project", "projects"),
-  ].filter((part) => !part.startsWith("0 "));
+  const count = Object.keys(projects).length;
   return group(
-    "merge-repositories-projects",
-    "Repositories and projects",
-    counts.join(", ") || "No overrides",
+    "merge-projects",
+    "Project lanes",
+    count ? tally(count, "project", "projects") : "No overrides",
     false,
-    `<section class="settings-section" id="merge-repositories-projects"><div class="settings-label"><p class="sub">Package roots such as apps/* identify related changes. Review apps must approve before merging. Project overrides choose which lane a project uses.</p></div><div class="col min-w-0">${repositories}${data.repositories ? add("repository", "Repository, owner/repo") : ""}${projects}${data.projects ? add("project", "Linear project ID") : ""}</div></section>`,
+    `<section class="settings-section" id="merge-projects"><div class="settings-label"><p class="sub">Project overrides choose which lane a project uses.</p></div><div class="col min-w-0">${fields}<details id="merge-add-project"><summary class="btn">Add project</summary><div class="settings-field"><label for="new-project">Linear project ID</label><input id="new-project" name="new-project"><button class="btn" type="button" data-merge="add-project">Add project</button></div></details></div></section>`,
   );
 }
 
@@ -405,13 +289,12 @@ export function renderMergeSettings(view: View): string {
       ${settingsSection("Merge order")}${choiceFields("default", data.default, repos)}
       ${data.lanes ? lanesSection(data, view.queue) : ""}
       ${riskApprovalSection(data)}
-      ${data.highRiskRepositories ? riskSection(data.highRiskRepositories) : ""}
+      <p class="ds-hint" id="merge-repository-settings">Repository merge settings live in <span class="mono">merge:</span> in each repository's <span class="mono">.agents/paws.yaml</span>.</p>
       ${settingsSection("More")}
-      ${repositoryProjectSection(data)}
+      ${data.projects ? projectSection(data.projects) : ""}
       ${data.commentWait ? commentWaitSection(data.commentWait) : ""}
       ${checksSection(view.ciFix)}
       ${sessionSection(data, view)}
-      ${data.ignoredComments ? ignoredSection(data.ignoredComments, view) : ""}
       ${data.hotFiles || data.overlapHold !== undefined || data.conflictProneAfter !== undefined || data.conflictProneDays !== undefined ? hotFileSection(data, view) : ""}
 
     </fieldset></form>`;
@@ -419,7 +302,7 @@ export function renderMergeSettings(view: View): string {
 
 function mergeFeedback(view: View): string {
   return view.error
-    ? `<p class="merge-error" role="alert">${esc(view.field?.startsWith("ignoredComments.") ? "Merging settings were not saved. Fix the field marked under Ignored PR comments." : view.field && CONFLICT_PRONE_FIELDS.some((rule) => rule.key === view.field) ? "Merging settings were not saved. Fix the field marked under Conflict-prone files." : view.error)}</p>`
+    ? `<p class="merge-error" role="alert">${esc(view.field && CONFLICT_PRONE_FIELDS.some((rule) => rule.key === view.field) ? "Merging settings were not saved. Fix the field marked under Conflict-prone files." : view.error)}</p>`
     : view.saved
       ? '<p role="status">Merging settings saved. Items that start from now on use them.</p>'
       : "";
@@ -479,7 +362,7 @@ function conflictProneFields(data: MergeSettingsView, view: View): string {
   }).join("");
 }
 
-function hotFileRow(file: HotFile, editable: boolean, days: number): string {
+function hotFileRow(file: HotFile, days: number): string {
   const held = file.held !== false;
   const holds = held
     ? (file.holds ?? [])
@@ -488,21 +371,20 @@ function hotFileRow(file: HotFile, editable: boolean, days: number): string {
         )
         .join("")
     : "";
-  const toggle = `<label><input type="checkbox" name="hot-hold" data-repository="${esc(file.repository)}" data-path="${esc(file.path)}"${held ? " checked" : ""}${editable ? "" : " disabled"}> Hold work that changes this file</label>${held ? "" : '<span class="sub">Not held</span>'}${MIGRATION_META.test(file.path) ? '<p class="sub">Migrations made side by side need a manual rebase</p>' : ""}`;
-  return `<li class="hot-file${held ? "" : " opacity-60"}"><code>${esc(file.path)}</code><span class="sub">${esc(file.repository)} · ${file.conflicts} ${file.conflicts === 1 ? "conflict" : "conflicts"} in ${days} days</span><span class="row wrap">${file.items.map(issueLink).join("")}</span>${toggle}${holds}</li>`;
+  const notes = `${held ? "" : '<span class="sub">Not held</span>'}${MIGRATION_META.test(file.path) ? '<p class="sub">Migrations made side by side need a manual rebase</p>' : ""}`;
+  return `<li class="hot-file${held ? "" : " opacity-60"}"><code>${esc(file.path)}</code><span class="sub">${esc(file.repository)} · ${file.conflicts} ${file.conflicts === 1 ? "conflict" : "conflicts"} in ${days} days</span><span class="row wrap">${file.items.map(issueLink).join("")}</span>${notes}${holds}</li>`;
 }
 
 function hotFileSection(data: MergeSettingsView, view: View): string {
   const after = Number.isFinite(data.conflictProneAfter) ? data.conflictProneAfter! : 2;
   const days = Number.isFinite(data.conflictProneDays) ? data.conflictProneDays! : 7;
-  const editable = data.parallelFiles !== undefined && data.overlapHold !== false;
   const sorted = [...(data.hotFiles ?? [])].sort(
     (left, right) =>
       Number(Boolean(right.holds?.length)) - Number(Boolean(left.holds?.length)) ||
       right.conflicts - left.conflicts,
   );
   const rows = (list: readonly HotFile[]) =>
-    `<ul class="risk-file">${list.map((file) => hotFileRow(file, editable, days)).join("")}</ul>`;
+    `<ul class="risk-file">${list.map((file) => hotFileRow(file, days)).join("")}</ul>`;
   const rest = sorted.slice(HOT_FILES_SHOWN);
   const body = !data.hotFiles
     ? '<p class="sub">The conflict-prone files could not be listed. Reload to try again.</p>'
@@ -638,8 +520,8 @@ function riskApprovalSection(data: MergeSettingsView): string {
 }
 
 /**
- * The saved body: the page's settings without the Linear choices. High-risk paths go along only
- * when the page listed them, so an engine that does not list them keeps its own.
+ * The saved body: the page's workspace-wide settings. Repository settings stay out, so the server
+ * keeps whatever it has stored for them.
  */
 export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
   return {
@@ -647,7 +529,6 @@ export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
       ? {}
       : { autoApproveHighRisk: data.autoApproveHighRisk }),
     default: data.default,
-    ...(data.repositories ? { repositories: data.repositories } : {}),
     ...(data.projects ? { projects: data.projects } : {}),
     ...(data.sessionDone ? { sessionDone: data.sessionDone } : {}),
     ...(data.sessionDone === "settled"
@@ -657,38 +538,12 @@ export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
     ...(data.noProject ? { noProject: data.noProject } : {}),
     ...(data.parallel === undefined ? {} : { parallel: data.parallel }),
     ...(data.commentWait ? { commentWait: data.commentWait } : {}),
-    ...(data.highRiskRepositories
-      ? {
-          highRiskPaths: data.highRiskRepositories.map((entry) => ({
-            repository: entry.repository,
-            paths: entry.paths,
-          })),
-        }
-      : {}),
-    ...(data.ignoredComments ? { ignoredComments: data.ignoredComments } : {}),
-    ...(data.parallelFiles ? { parallelFiles: data.parallelFiles } : {}),
     ...(data.overlapHold === undefined ? {} : { overlapHold: data.overlapHold }),
     ...(data.conflictProneAfter === undefined
       ? {}
       : { conflictProneAfter: data.conflictProneAfter }),
     ...(data.conflictProneDays === undefined ? {} : { conflictProneDays: data.conflictProneDays }),
   };
-}
-
-function parallelToggle(
-  lists: readonly { repository: string; paths: string[] }[],
-  repository: string,
-  path: string,
-  parallel: boolean,
-): { repository: string; paths: string[] }[] {
-  const key = repository.toLowerCase();
-  const current = lists.find((entry) => entry.repository.toLowerCase() === key);
-  const rest = (current?.paths ?? []).filter((entry) => entry !== path);
-  const paths = parallel ? [...rest, path] : rest;
-  return [
-    ...lists.filter((entry) => entry.repository.toLowerCase() !== key),
-    ...(paths.length ? [{ repository: current?.repository ?? repository, paths }] : []),
-  ];
 }
 
 export async function mergeSettingsRequest(
@@ -766,18 +621,6 @@ export function createMergeSettings(invalidate: () => void): {
       mainMoved: (value(`${scope}-main`) as MainMoved | undefined) ?? fallback.mainMoved,
     });
     const data = view.data;
-    for (const [i, [name, entry]] of Object.entries(data.repositories ?? {}).entries()) {
-      const lines = (key: string, fallback: string[] | undefined) => {
-        const text = form.querySelector<HTMLTextAreaElement>(`[name="${key}-${i}"]`)?.value;
-        return text === undefined ? fallback : riskGlobs(text);
-      };
-      const findings = value(`repo-findings-${i}`);
-      data.repositories![name] = {
-        packages: lines("repo-packages", entry.packages),
-        reviewApps: lines("repo-apps", entry.reviewApps),
-        ...(findings === "default" ? {} : { suggestedFindings: findings === "on" }),
-      };
-    }
     for (const [i, id] of Object.keys(data.projects ?? {}).entries()) {
       const lane = value(`project-lane-${i}`);
       data.projects![id] = lane === "project" || lane === "repository" ? { lane } : {};
@@ -814,29 +657,6 @@ export function createMergeSettings(invalidate: () => void): {
         quietSeconds: seconds("comment-quiet", data.commentWait.quietSeconds),
         maxWaitSeconds: seconds("comment-max", data.commentWait.maxWaitSeconds),
       };
-    }
-    data.highRiskRepositories = data.highRiskRepositories?.map((entry, index) => {
-      const text = form.querySelector<HTMLTextAreaElement>(`[name="risk-${index}"]`)?.value;
-      return text === undefined ? entry : { ...entry, paths: riskGlobs(text) };
-    });
-    data.ignoredComments = data.ignoredComments?.map((entry, index) => {
-      const next = { ...entry };
-      for (const list of IGNORED_LISTS) {
-        const text = form.querySelector<HTMLTextAreaElement>(
-          `[name="${list.name}-${index}"]`,
-        )?.value;
-        if (text !== undefined) next[list.key] = list.lines(text);
-      }
-      return next;
-    });
-    for (const box of form.querySelectorAll<HTMLInputElement>('[name="hot-hold"]')) {
-      const { repository = "", path = "" } = box.dataset;
-      data.parallelFiles = parallelToggle(data.parallelFiles ?? [], repository, path, !box.checked);
-      data.hotFiles = data.hotFiles?.map((file) =>
-        file.repository === repository && file.path === path
-          ? { ...file, held: box.checked }
-          : file,
-      );
     }
     if (data.overlapHold !== undefined)
       data.overlapHold =
@@ -918,20 +738,11 @@ export function createMergeSettings(invalidate: () => void): {
   const click = (event: Event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-merge]");
     if (!button || view.busy || !engine) return;
-    if (button.dataset.merge?.startsWith("add-")) {
+    if (button.dataset.merge === "add-project") {
       draft();
-      const kind = button.dataset.merge.slice(4);
-      const name = root?.querySelector<HTMLInputElement>(`#new-${kind}`)?.value.trim() ?? "";
-      const valid =
-        kind === "repository"
-          ? /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(name)
-          : /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(name);
-      const entries = kind === "repository" ? view.data?.repositories : view.data?.projects;
-      if (!valid)
-        view.error =
-          kind === "repository"
-            ? "Enter a repository as owner/repo."
-            : "Enter a Linear project ID.";
+      const name = root?.querySelector<HTMLInputElement>("#new-project")?.value.trim() ?? "";
+      const entries = view.data?.projects;
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(name)) view.error = "Enter a Linear project ID.";
       else if (
         entries &&
         Object.keys(entries).some((key) => key.toLowerCase() === name.toLowerCase())
@@ -939,8 +750,8 @@ export function createMergeSettings(invalidate: () => void): {
         view.error = "This entry already exists.";
       else if (entries) {
         entries[name] = {};
-        root?.querySelector(`#merge-add-${kind}`)?.removeAttribute("open");
-        const input = root?.querySelector<HTMLInputElement>(`#new-${kind}`);
+        root?.querySelector("#merge-add-project")?.removeAttribute("open");
+        const input = root?.querySelector<HTMLInputElement>("#new-project");
         if (input) input.value = "";
       }
       paint();
@@ -1014,7 +825,7 @@ export function createMergeSettings(invalidate: () => void): {
     if (!target.name) return;
     // Numeric fields commit on blur. Repainting here would swallow the click that blurred them.
     if (target.type === "number") return;
-    if (/^(repo|new|risk|ignore-bots|ignore-markers)-/.test(target.name)) return;
+    if (target.name.startsWith("new-")) return;
     draft();
     paint();
   };

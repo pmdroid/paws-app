@@ -192,22 +192,10 @@ test("saving a lane change keeps every rule the person did not touch", async () 
     ...MERGING,
     autoApproveHighRisk: true,
     riskGate: { on: true },
-    repositories: { "acme/paws": { packages: ["apps/*"], reviewApps: ["review-bot"] } },
     projects: { billing: { lane: "repository" } },
     commentWait: { quietSeconds: 90, maxWaitSeconds: 600 },
     sessionDone: "settled",
     sessionQuietMinutes: 17,
-    highRiskRepositories: [
-      { repository: "acme/paws", paths: ["src/auth/**"], file: { state: "missing", commit: "a" } },
-    ],
-    ignoredComments: [
-      {
-        repository: "acme/paws",
-        ignoreCommentBots: ["codecov[bot]"],
-        ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
-      },
-    ],
-    parallelFiles: [{ repository: "acme/paws", paths: ["src/index.ts"] }],
     overlapHold: true,
     conflictProneAfter: 3,
     conflictProneDays: 14,
@@ -221,20 +209,21 @@ test("saving a lane change keeps every rule the person did not touch", async () 
   expect(puts).toEqual([mergeSettingsBody({ ...served, lanes: ["project", "person"] })]);
 });
 
-test("Add repository opens on request and closes once the repository is added", async () => {
-  served = { ...MERGING, repositories: {}, projects: {} };
+test("Add project opens on request and closes once the project is added", async () => {
+  served = { ...MERGING, projects: {} };
   const root = await mount();
-  const group = field<HTMLDetailsElement>(root, "#merge-repositories-projects-group");
-  const add = field<HTMLDetailsElement>(root, "#merge-add-repository");
+  const group = field<HTMLDetailsElement>(root, "#merge-projects-group");
+  const add = field<HTMLDetailsElement>(root, "#merge-add-project");
   expect([group.open, add.open]).toEqual([false, false]);
-  expect(group.querySelector("summary h3")?.textContent).toBe("Repositories and projects");
+  expect(group.querySelector("summary h3")?.textContent).toBe("Project lanes");
   expect(group.querySelector("summary .ds-fold-value")?.textContent).toBe("No overrides");
+  expect(root.querySelector("#merge-add-repository")).toBeNull();
   group.open = true;
   add.open = true;
-  field(root, "#new-repository").value = "acme/web";
-  field<HTMLButtonElement>(root, '[data-merge="add-repository"]').click();
-  expect(field<HTMLDetailsElement>(root, "#merge-repositories-projects-group").open).toBe(true);
-  expect(field<HTMLDetailsElement>(root, "#merge-add-repository").open).toBe(false);
-  expect(field(root, "#new-repository").value).toBe("");
-  expect(field<HTMLElement>(root, "#merge-repositories-projects h3").textContent).toBe("acme/web");
+  field(root, "#new-project").value = "p-web";
+  field<HTMLButtonElement>(root, '[data-merge="add-project"]').click();
+  expect(field<HTMLDetailsElement>(root, "#merge-projects-group").open).toBe(true);
+  expect(field<HTMLDetailsElement>(root, "#merge-add-project").open).toBe(false);
+  expect(field(root, "#new-project").value).toBe("");
+  expect(field(root, '[for="project-lane-0"]').textContent).toBe("p-web");
 });

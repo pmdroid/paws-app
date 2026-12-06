@@ -2314,27 +2314,11 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 .merge-fields .ds-fold :is(input[type="checkbox"], input[type="radio"]) {
   accent-color: var(--accent);
 }
-.merge-risk-repository {
-  width: 100%;
-}
-.merge-risk-repository + .merge-risk-repository {
-  margin-top: var(--s-4);
-}
-.merge-risk-repository h3 {
-  margin-bottom: var(--s-2);
-  font-size: var(--t-meta);
-  color: var(--g8);
-}
 .merge-fields :is([role="group"], [role="radiogroup"]) > .ds-choice + .ds-choice {
   margin-top: var(--s-2);
 }
 .merge-fields #merge-lanes-preview {
   margin-top: var(--s-2);
-}
-.merge-risk-pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s-2);
 }
 #merge-feedback:not(:empty) {
   color: var(--g7);
