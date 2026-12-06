@@ -22,3 +22,21 @@ vm:
     - libatspi2.0-0t64
     - fonts-liberation
     - fontconfig
+probes:
+  - id: migrations-append-only
+    summary: Shipped drizzle-kit migrations never change and new ones append to the journal.
+    probe: .agents/probes/migrations-append-only.ts
+    paths: ["src/db/drizzle-pg/**"]
+    failOn: P0
+    onFail: fix
+  - id: restart-and-ask-from-loop
+    summary: Only src/loop applies blocking_question or opens a question.
+    probe: .agents/probes/restart-and-ask-from-loop.ts
+    failOn: P1
+    onFail: fix
+  - id: rules-change
+    summary: A change to .rulecheck needs a person's approval on this head.
+    probe: .agents/probes/rulecheck-change.ts
+    paths: [".rulecheck/**"]
+    failOn: P1
+    onFail: approve
