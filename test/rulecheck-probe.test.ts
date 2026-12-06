@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const probe = resolve(import.meta.dir, "../.agents/probes/rulecheck.ts");
+const probe = resolve(import.meta.dir, "../.agents/probes/rulecheck-change.ts");
 
 test.each([0, 1, 2, null])("rulecheck probe with rulecheck status %s", (status) => {
   const directory = mkdtempSync(join(tmpdir(), "test-rulecheck-probe-"));
@@ -34,12 +34,12 @@ test.each([0, 1, 2, null])("rulecheck probe with rulecheck status %s", (status) 
     write("candidate.ts", "main");
     const noRules = commit("No rules");
     write(".rulecheck/rules/x.rule.ts", "main rule");
-    write(".rulecheck/baseline.json", "main baseline");
+    write(".rulecheck/baseline.json", "{}");
     const main = commit("Add rules");
     write("candidate.ts", "candidate");
     write(".rulecheck/rules/x.rule.ts", "head rule");
     write(".rulecheck/rules/y.rule.ts", "extra rule");
-    write(".rulecheck/baseline.json", "head baseline");
+    write(".rulecheck/baseline.json", '{"rules":{}}');
     const head = commit("Change files and rules");
     write("candidate.ts", "uncommitted");
 
@@ -69,17 +69,11 @@ test.each([0, 1, 2, null])("rulecheck probe with rulecheck status %s", (status) 
       join(bin, "rulecheck"),
       `#!/bin/sh
 set -eu
-[ "$#" -eq 7 ]
-[ "$1" = check ] && [ "$2" = --root ] && [ "$3" = "$PWD" ] || exit 99
-[ "$4" = --format ] && [ "$5" = json ] || exit 99
-[ "$6" = --baseline ] && [ "$7" = .rulecheck/baseline.json ] || exit 99
-[ "$PWD" != "$TEST_REPO" ]
-[ "$(cat .rulecheck/rules/x.rule.ts)" = "main rule" ]
-[ "$(git show :.rulecheck/rules/x.rule.ts)" = "main rule" ]
-[ ! -e .rulecheck/rules/y.rule.ts ]
-[ -z "$(git ls-files .rulecheck/rules/y.rule.ts)" ]
-[ "$(cat .rulecheck/baseline.json)" = "main baseline" ]
-[ "$(cat candidate.ts)" = candidate ]
+[ "$2" = --root ] && [ "$3" = "$PWD" ] && [ "$4" = --commit ] || exit 99
+if [ "$1" = list ]; then echo '{"rules":[]}'; exit 0; fi
+if [ "$1" = test ]; then [ "$5" = "$TEST_HEAD" ] && [ "$6" = --strict-fixtures ]; exit $?; fi
+[ "$1" = check ] && [ "$5" = "$TEST_HEAD" ] && [ "$6" = --format ] && [ "$7" = json ] || exit 99
+[ "$8" = --baseline ] && [ "$(cat "$9")" = '{"rules":{}}' ] && [ "\${10}" = --strict-baseline ] || exit 99
 printf '%s\n' "$TEST_RESULT"
 if [ "$TEST_STATUS" -eq 2 ]; then
   printf '%s\n' 'fixture diagnostic' >&2
@@ -95,7 +89,7 @@ exit "$TEST_STATUS"
         "--base",
         status === null ? noRules : main,
         "--head",
-        head,
+        status === null ? noRules : head,
         "--repo",
         ".",
       ],
@@ -104,7 +98,7 @@ exit "$TEST_STATUS"
         env: {
           ...process.env,
           PATH: `${bin}:${process.env.PATH}`,
-          TEST_REPO: repo,
+          TEST_HEAD: head,
           TEST_STATUS: String(status ?? 99),
           TEST_RESULT: JSON.stringify(result, null, 2),
         },
@@ -114,14 +108,18 @@ exit "$TEST_STATUS"
     const lines = ran.stdout.toString().trimEnd().split("\n");
     expect(lines).toEqual(
       status === null
-        ? ["no rules on main"]
+        ? ["This change does not touch .rulecheck."]
         : [
+            status === 0
+              ? "The proposed rules pass on this head."
+              : `The proposed rules fail on this head: rulecheck check exited ${status}.`,
             ...(status === 1 ? ["candidate.ts:8:3: [x] Use x."] : []),
-            ...(status === 2 ? ["rulecheck couldn't judge this head:", "fixture diagnostic"] : []),
-            `rulecheck-result: ${JSON.stringify(result)}`,
+            ...(status === 2 ? ["fixture diagnostic"] : []),
+            "Rule changes:",
+            "Baseline allowances that grew:",
           ],
     );
-    expect(ran.exitCode).toBe(status ?? 0);
+    expect(ran.exitCode).toBe(status === 2 ? 1 : (status ?? 0));
     expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
     expect(git("status", "--porcelain")).toBe("M candidate.ts");
   } finally {

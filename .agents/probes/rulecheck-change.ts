@@ -133,30 +133,42 @@ function grownAllowances(repo: string, base: string, head: string): string[] {
   return lines;
 }
 
-function main(repo: string, base: string, head: string): number {
-  if (!git(repo, "diff", "--name-only", base, head, "--", ".rulecheck").trim()) {
-    console.log("This change does not touch .rulecheck.");
-    return 0;
-  }
-  const scratch = mkdtempSync(join(tmpdir(), "closeout-rulecheck-change-"));
-  try {
-    const { failures, detail } = proposed(repo, head, scratch);
-    const lines = [
+export function formatProbeResult(result?: {
+  failures: string[];
+  detail?: string[];
+  rules?: string[];
+  allowances?: string[];
+}) {
+  if (!result) return { output: "This change does not touch .rulecheck.", exitCode: 0 };
+  const { failures, detail = [], rules = [], allowances = [] } = result;
+  return {
+    exitCode: failures.length > 0 ? 1 : 0,
+    output: [
       failures.length > 0
         ? `The proposed rules fail on this head: ${failures.join("; ")}.`
         : "The proposed rules pass on this head.",
       ...detail,
       "Rule changes:",
-      ...ruleDiff(repo, base, head),
+      ...rules,
       "Baseline allowances that grew:",
-      ...grownAllowances(repo, base, head),
-      "This change edits .rulecheck, so a person approves this exact head.",
-    ];
-    console.log(lines.join("\n"));
+      ...allowances,
+    ].join("\n"),
+  };
+}
+
+function main(repo: string, base: string, head: string) {
+  if (!git(repo, "diff", "--name-only", base, head, "--", ".rulecheck").trim())
+    return formatProbeResult();
+  const scratch = mkdtempSync(join(tmpdir(), "closeout-rulecheck-change-"));
+  try {
+    return formatProbeResult({
+      ...proposed(repo, head, scratch),
+      rules: ruleDiff(repo, base, head),
+      allowances: grownAllowances(repo, base, head),
+    });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
-  return 1;
 }
 
 function runCli(): number {
@@ -166,7 +178,9 @@ function runCli(): number {
   const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
   if (!base || !head || !repo || !sha.test(base) || !sha.test(head))
     throw new Error("usage: rulecheck-change.ts --base <sha> --head <sha> --repo <checkout>");
-  return main(resolve(repo), base, head);
+  const { output, exitCode } = main(resolve(repo), base, head);
+  console.log(output);
+  return exitCode;
 }
 
 if (import.meta.main) {

@@ -724,7 +724,7 @@ export function withRulecheckFindings(full: FullStatus): FullStatus {
     diagnostics: [],
   };
   const rule: StatusCheck = {
-    ...check("rules", "rule", "failed", "bun .agents/probes/rulecheck.ts", null),
+    ...check("rules", "rule", "failed", "bun .agents/probes/rulecheck-change.ts", null),
     attempt: 3,
     exitCode: 1,
     elapsedMs: 2_400,
