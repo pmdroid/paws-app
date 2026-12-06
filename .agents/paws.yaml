@@ -4,7 +4,7 @@ description: >-
   PostgreSQL or PGlite storage. It runs agents on paired Linux runners for delegated Linear issues,
   verifies changes with Closeout, and opens or merges GitHub pull requests.
 agents:
-  implementer: { agent: codex, model: gpt-6.2-sol, effort: medium }
+  implementer: { agent: claude, model: opus, effort: medium }
   reviewer: { agent: codex, model: gpt-6.1-sol, effort: medium }
   allowed: [claude, codex, grok, opencode]
   max_effort: max
