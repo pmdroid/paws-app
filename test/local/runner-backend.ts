@@ -617,6 +617,7 @@ export async function probeRunnerBackend(
         },
         closeoutProgress: {
           async record(progress) {
+            if (progress.type === "output") return;
             await recordAgentCloseout(db, first.run.id, first.id, progress, Date.now());
           },
         },

@@ -29,6 +29,7 @@ import {
   type PullRequestDraft,
 } from "./run/env";
 import { scrubText } from "./run/scrub";
+import { trackCommandOutput, type LiveCommandOutput } from "./command-output";
 import { git, readHead, resolveCommit } from "./run/exec";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
 import { probeArgv, probeCheckId } from "./rule-result";
@@ -172,6 +173,15 @@ export type CloseoutSessionCheck = {
   failedAttempts: number;
 };
 
+type CloseoutAttempt = {
+  head: string;
+  id: string;
+  kind: string;
+  command: string;
+  attempt: number;
+  maxAttempts: number | null;
+};
+
 export type CloseoutSessionEvent =
   | {
       type: "report";
@@ -180,15 +190,8 @@ export type CloseoutSessionEvent =
       checks: CloseoutSessionCheck[];
       blocked: string | null;
     }
-  | {
-      type: "started";
-      head: string;
-      id: string;
-      kind: string;
-      command: string;
-      attempt: number;
-      maxAttempts: number | null;
-    }
+  | ({ type: "started" } & CloseoutAttempt)
+  | ({ type: "output" } & CloseoutAttempt & LiveCommandOutput)
   | {
       type: "finished";
       head: string;
@@ -1344,6 +1347,10 @@ async function execute(
   };
   notify(options, { type: "started", ...progress });
   const started = Date.now();
+  const liveOutput =
+    item.kind === "command" && options.onProgress
+      ? trackCommandOutput((output) => notify(options, { type: "output", ...progress, ...output }))
+      : undefined;
   const timeoutSeconds = item.timeoutSeconds ?? 30;
   const signals = [options.signal, stop].filter((signal) => signal !== undefined);
   const draft = await options.pullRequest?.();
@@ -1354,6 +1361,7 @@ async function execute(
         basePath: options.basePath,
         bail: item.kind === "command",
         env,
+        liveOutput,
       }),
     );
   const testBase =
@@ -1767,6 +1775,7 @@ type CheckPath = {
   basePath?: string;
   bail?: boolean;
   env?: Record<string, string>;
+  liveOutput?: ReturnType<typeof trackCommandOutput>;
 };
 
 function commandEnv({ runtimeBinPaths = [], basePath, bail, env: extra }: CheckPath = {}): Record<
@@ -1880,8 +1889,17 @@ function spawnCommand(
       if (full.length < MAX_LOG_CHARS) full += chunk.toString("utf8");
       if (output.length > 12_000) output = output.slice(-6_000);
     };
-    child.stdout.on("data", (chunk: Buffer) => take("stdout", chunk));
-    child.stderr.on("data", (chunk: Buffer) => take("stderr", chunk));
+    const liveStdout = path?.liveOutput?.stream();
+    const liveStderr = path?.liveOutput?.stream();
+    const stopOutput = path?.liveOutput?.watch();
+    child.stdout.on("data", (chunk: Buffer) => {
+      take("stdout", chunk);
+      liveStdout?.(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      take("stderr", chunk);
+      liveStderr?.(chunk);
+    });
     let settled = false;
     let timedOut = false;
     let cancelled = false;
@@ -1899,6 +1917,7 @@ function spawnCommand(
     }) => {
       if (settled) return;
       settled = true;
+      stopOutput?.();
       clearTimeout(timer);
       clearTimeout(drain);
       signal?.removeEventListener("abort", onAbort);
@@ -1916,6 +1935,7 @@ function spawnCommand(
       finish({ code: code ?? 1, timedOut, cancelled, output: output.slice(-6_000) }),
     );
     child.on("exit", (code) => {
+      stopOutput?.();
       drain = setTimeout(() => {
         child.stdout.destroy();
         child.stderr.destroy();

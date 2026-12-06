@@ -105,14 +105,16 @@ async function turn(dir: string, ids: string[]): Promise<TurnPass[]> {
   const events: AgentCloseoutEvent[] = [];
   const session = createCloseoutSession(dir, {
     policy: async () => workspacePolicyFiles(dir),
-    onProgress: (progress: CloseoutSessionEvent) =>
+    onProgress: (progress: CloseoutSessionEvent) => {
+      if (progress.type === "output") return;
       events.push({
         runId: "run",
         itemId: "item",
         sequence: events.length + 1,
         at: 1_700_000_000_000,
         progress,
-      }),
+      });
+    },
   });
   await session.report();
   for (const id of ids) await session.run(id);

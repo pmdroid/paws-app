@@ -11422,6 +11422,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private agentCloseoutHook(item: WorkItemRecord, runId: string): CloseoutProgressHook {
     return {
       record: async (progress) => {
+        if (progress.type === "output") return;
         if (await this.stopped(item.id)) return;
         const stored = await this.storedAgentCloseout(item.id, progress);
         await this.store.transaction((q) =>
@@ -11469,6 +11470,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): CloseoutProgressHook {
     return {
       record: async (progress) => {
+        if (progress.type === "output") return;
         if (progress.head !== head) return;
         if (progress.type === "finished") await finished?.(progress.id);
         const activity = this.checksActivity.get(item.id);

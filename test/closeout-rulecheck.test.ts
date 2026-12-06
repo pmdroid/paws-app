@@ -120,14 +120,16 @@ function agentSession(
     policy: async () => ({ ...workspacePolicyFiles(repo), rulecheckMode }),
     probeChecks: true,
     basePath: [system, dirname(Bun.which("git")!), "/bin", join(root, "none")].join(delimiter),
-    onProgress: (progress) =>
+    onProgress: (progress) => {
+      if (progress.type === "output") return;
       events.push({
         runId: "run",
         itemId: "item",
         sequence: events.length,
         at: Date.now(),
         progress,
-      }),
+      });
+    },
   });
   const listed = async () =>
     (JSON.parse(await session.report()).required as { id: string }[]).map(({ id }) => id);
