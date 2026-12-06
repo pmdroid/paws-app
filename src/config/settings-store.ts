@@ -1,3 +1,5 @@
+import type { DeploymentDefaults } from "./env";
+
 export type SettingSections = Record<string, unknown>;
 
 export type SettingsStore = {
@@ -28,16 +30,22 @@ type SettingsSnapshot = {
   release(): void;
 };
 
-type Snapshot = { store: SettingsStore; stored: SettingSections; ticket: number };
+type Snapshot = {
+  store: SettingsStore;
+  stored: SettingSections;
+  ticket: number;
+  defaults?: DeploymentDefaults;
+};
 
 const snapshots = new Map<string, Snapshot>();
 let tickets = 0;
 export async function useSettingsStore(
   home: string,
   store: SettingsStore,
+  defaults?: DeploymentDefaults,
 ): Promise<SettingsSnapshot> {
   const ticket = ++tickets;
-  const snapshot: Snapshot = { store, stored: await store.read(), ticket };
+  const snapshot: Snapshot = { store, stored: await store.read(), ticket, defaults };
   snapshots.set(home, snapshot);
   return {
     async refresh() {
@@ -93,7 +101,11 @@ function parsesAsToml(text: string): boolean {
   }
 }
 
-export function useMemorySettings(home: string, text?: string): { release(): void } {
+export function useMemorySettings(
+  home: string,
+  text?: string,
+  defaults?: DeploymentDefaults,
+): { release(): void } {
   let stored = text === undefined ? {} : settingsSectionsOf(text);
   const store: SettingsStore = {
     read: async () => stored,
@@ -101,7 +113,7 @@ export function useMemorySettings(home: string, text?: string): { release(): voi
       stored = change(stored);
     },
   };
-  const snapshot: Snapshot = { store, stored, ticket: ++tickets };
+  const snapshot: Snapshot = { store, stored, ticket: ++tickets, defaults };
   snapshots.set(home, snapshot);
   return {
     release() {
@@ -119,6 +131,10 @@ export function useMemorySettingsByDefault(enabled = true): void {
 function snapshotOf(home: string): Snapshot | undefined {
   if (!snapshots.has(home) && memoryByDefault) useMemorySettings(home);
   return snapshots.get(home);
+}
+
+export function readSettingsDefaults(home: string): DeploymentDefaults | undefined {
+  return snapshotOf(home)?.defaults;
 }
 
 export function readSettingSections(home: string): SettingSections {

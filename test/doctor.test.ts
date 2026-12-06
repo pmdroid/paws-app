@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { emptyConfigFile, useSettingsStore } from "../src/config";
+import { emptyConfigFile, loadDeploymentDefaults, useSettingsStore } from "../src/config";
 import { saveSecret, useDatabaseSecrets } from "../src/credentials";
 import {
   appEventsFact,
@@ -439,7 +439,7 @@ test("doctor is green with no Claude adapter when the implementer is Grok", () =
         claudeAdapter: { ok: false, detail: "claude-agent-acp is not installed" },
       },
     },
-    { config: { agents: { implementer: "grok" } } },
+    { config: emptyConfigFile(loadDeploymentDefaults({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "grok" })) },
   );
   expect(checks.every((item) => item.ok)).toBe(true);
   const text = formatDoctor(checks);

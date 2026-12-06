@@ -13,12 +13,21 @@ function tempHome() {
   homes.push(home);
   return home;
 }
-import { useMemorySettings } from "../config";
+import { loadDeploymentDefaults, useMemorySettings } from "../config";
 import { handleAgentSettingsRequest } from "./handler";
 
 test("only admins can save the allowlist and it must permit each default", async () => {
   const options = { home: tempHome(), csrfToken: "test", role: "admin" };
-  const memory = useMemorySettings(options.home);
+  const memory = useMemorySettings(
+    options.home,
+    undefined,
+    loadDeploymentDefaults({
+      PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
+      PAWS_DEFAULT_IMPLEMENTER_MODEL: "gpt-6.1-sol",
+      PAWS_DEFAULT_REVIEWER_AGENT: "codex",
+      PAWS_DEFAULT_REVIEWER_MODEL: "gpt-6.2-sol",
+    }),
+  );
   try {
     const defaults = {
       implementer: { agent: "codex", model: "gpt-6.1-sol" },
@@ -41,16 +50,11 @@ test("only admins can save the allowlist and it must permit each default", async
     const saved = await put({ defaults, allowed });
     expect(saved.status).toBe(200);
     expect(await saved.json()).toMatchObject({ allowed });
-    for (const [role, profile] of Object.entries(defaults)) {
-      const refused = await put({
-        defaults: { ...defaults, [role]: { ...profile, model: null } },
-        allowed,
-      });
-      expect(refused.status).toBe(400);
-      expect(await refused.json()).toEqual({
-        error: `The ${role} default is not allowed for this workspace`,
-      });
-    }
+    const refused = await put({ defaults, allowed: { models: { codex: ["gpt-6.2-sol"] } } });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: "The implementer default is not allowed for this workspace",
+    });
     const excludedAgent = await put({ defaults, allowed: { agents: ["codex"] } });
     expect(excludedAgent.status).toBe(400);
     expect(await excludedAgent.json()).toMatchObject({
@@ -90,9 +94,9 @@ test("agents settings save and return presets and refuse duplicate names", async
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   expect((await handleAgentSettingsRequest(request(settings), options))?.status).toBe(200);
-  expect(await (await handleAgentSettingsRequest(request(), options))!.json()).toMatchObject(
-    settings,
-  );
+  expect(await (await handleAgentSettingsRequest(request(), options))!.json()).toMatchObject({
+    presets: settings.presets,
+  });
   expect(
     (
       await handleAgentSettingsRequest(

@@ -1,4 +1,5 @@
-import { writeAgentSettings, type AgentProfiles } from "../../src/config";
+import { writeAgentSettings } from "../fixture-agent-defaults";
+import { type AgentProfiles } from "../../src/config";
 import { AgentServiceError } from "../../src/core";
 import { getRunProfileSteps, listWorkItems, syncSteps } from "../../src/db";
 import { parseRepositoryConfig } from "../../src/repository-config";

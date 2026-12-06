@@ -1,3 +1,4 @@
+import { useFixtureSettings } from "./fixture-agent-defaults";
 import { existsSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 
@@ -5,7 +6,6 @@ import path from "node:path";
 
 import { expect, spyOn, test } from "bun:test";
 
-import { useMemorySettings } from "../src/config";
 import { GROK_AGENT_ARGS, worktreePath } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 
@@ -1009,7 +1009,7 @@ test.each(["claude", "codex", "grok"])(
   "stop from Linear pauses the live %s run",
   async (implementer) => {
     const layout = await repoLayout("paws-e2e-");
-    useMemorySettings(layout.pawsRoot, `[agents]\nimplementer = "${implementer}"\n`);
+    useFixtureSettings(layout.pawsRoot, `[agents]\nimplementer = "${implementer}"\n`);
     const tracker = createFakeTracker([
       {
         linearIssueId: "iss-9",
@@ -1624,7 +1624,7 @@ test("grok implementer runs the demo delegation with ask_team and one Closeout f
   const layout = await repoLayout("paws-e2e-");
   const argvLog = path.join(layout.root, "grok-argv.log");
   const wrapper = path.join(layout.root, "grok-wrapper");
-  useMemorySettings(layout.pawsRoot, `[agents]\nimplementer = "grok"\n`);
+  useFixtureSettings(layout.pawsRoot, `[agents]\nimplementer = "grok"\n`);
   const tracker = createFakeTracker([
     {
       linearIssueId: "parent",

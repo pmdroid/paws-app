@@ -9205,9 +9205,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ? yield* q.one(this.readRepositoryFile(item.id, repository).then((file) => [file.limits]))
       : undefined;
     if (limit?.ci_fix_attempts !== undefined) return limit.ci_fix_attempts;
-    const settings = loadSettings(this.options.pawsRoot);
-    if (settings.ciFixAttempts !== undefined) return readMergeSettings(settings).ciFixAttempts;
-    return yield* this.fixRoundLimitSteps(q, item);
+    return this.readMergePolicy().ciFixAttempts;
   }
 
   private fixRoundLimit(item: WorkItemRecord): Promise<number> {

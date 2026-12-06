@@ -48,6 +48,22 @@ A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws
 
 `PAWS_PUBLIC_TLS=proxy` is for a public dashboard behind a proxy that terminates HTTPS. Paws then serves plain HTTP, takes no `PAWS_TLS_KEY_PATH` or `PAWS_TLS_CERT_PATH`, runs runner control only with `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH`, and reads the client address for the sign-in limits from the last `X-Forwarded-For` entry. Any other value fails startup. See [Behind a proxy](workspace-access.md#behind-a-proxy).
 
+## Deployment defaults
+
+Set these variables in the Paws service environment and restart Paws to apply them.
+
+| Variable                          | Default                    |
+| --------------------------------- | -------------------------- |
+| `PAWS_DEFAULT_IMPLEMENTER_AGENT`  | `claude`                   |
+| `PAWS_DEFAULT_IMPLEMENTER_MODEL`  | The agent's default model  |
+| `PAWS_DEFAULT_IMPLEMENTER_EFFORT` | The agent's default effort |
+| `PAWS_DEFAULT_REVIEWER_AGENT`     | `codex`                    |
+| `PAWS_DEFAULT_REVIEWER_MODEL`     | The agent's default model  |
+| `PAWS_DEFAULT_REVIEWER_EFFORT`    | The agent's default effort |
+| `PAWS_DEFAULT_CI_FIX_ATTEMPTS`    | `3`, from 1 to 10          |
+
+Set the corresponding `_AGENT` whenever you set a `_MODEL` or `_EFFORT`. The two roles must differ in agent or model. Paws reports invalid values at startup. Repository settings in [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override these defaults through `agents.implementer`, `agents.reviewer` and `limits.ci_fix_attempts`.
+
 ## Settings
 
 Workspace admins change settings under **Workspace** in the dashboard. Invalid saved settings stop startup with what to change. A saved section this Paws does not know, such as one a newer or older build wrote, does not stop startup: Paws ignores it, journals its name, and Workspace › Agents lists it with a **Remove** button that deletes it.
@@ -72,7 +88,7 @@ Workspace › Merging. Every item uses these choices. A save applies to items th
 - **Projects**: a Linear project ID can choose **Own project lane** or **Repository lane** instead of **Use workspace lane settings**. Paws reads package roots, review apps, suggested findings, high-risk paths, ignored pull request comments and scheduling exemptions from the repository's [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) on main. The Merging API still exposes the legacy workspace entries. [Suggested findings](improvement-review.md) has the details.
 - **Pull request comments**: **Quiet time (seconds)**, default 60, is how long Paws waits after the latest pull request comment or changes-requested review before it sends what it collected to the agent in one fix round. **Longest wait (seconds)**, default 300 and never below the quiet time, sends them anyway after this long from the first one. Both range from 0 to 3600 and apply to the next comment.
 - How long pull request comments and changes-requested reviews wait for review apps still checking the head, counted from the head's push, is set through the Settings API (`commentWait.reviewWaitMaxSeconds` on `/api/settings/merging`): default 900 seconds, from 0 to 3600. Past it, Paws restarts with what has arrived. While GitHub's checks can't be read, the wait holds until this long after the feedback arrived.
-- **Pull request checks** › **CI fix attempts**: shown from 0 to 10, default 3. Red CI counts as a fix round. A repository can override the workspace limit with [`limits.ci_fix_attempts`](closeout-policy.md#configure-a-repository-in-agentspawsyaml).
+- **Pull request checks** › **CI fix attempts** comes from the [service environment](#deployment-defaults) or the repository override. Red CI counts as a fix round.
 - **When Paws finishes the Linear session**: **When the pull request opens** (default), **When CI is green**, or **When CI is green and the pull request has been quiet** for **Quiet for, minutes** (1 to 120, default 10). Paws keeps fixing review comments and CI either way.
 - **High-risk approval**: with the risk gate on, a pull request that changes a high-risk path waits for an approval on its issue page. **Let high-risk changes through when both reviews are clean**, off by default, lets a high-risk head through only if Closeout accepted that exact head under the current policy, `security-review` and `independent-review` passed without P2-or-worse findings, including in pre-existing code, and no rule probe failed. Missing evidence asks a person. Changes to `.paws/high-risk-paths`, a Closeout policy input, `AGENTS.md`, `CLAUDE.md`, `.agents/**` or `.claude/**` always need a person. Automatic approval does not carry to a new or rebased head.
 - Paws always classifies changes matching `.agents/**` or `.paws/**` as high-risk. The repository's `merge.high_risk_paths` in `.agents/paws.yaml` on main and its `.paws/high-risk-paths` at the candidate's base commit add to those built-in globs.
@@ -99,9 +115,9 @@ When a stage reaches its limit, Paws stops the agent or the Closeout run and ask
 
 ### Agents
 
-Workspace › Agents. Agent profiles are global: every repository uses the same implementer and reviewer.
+Workspace › Agents. Repositories inherit the [deployment defaults](#deployment-defaults) unless they specify their own profiles.
 
-- **Global defaults**: **Implementer** and **Reviewer**, each with **Agent** (Claude Code, Codex, Grok or OpenCode), **Model** and **Effort** (**Agent default** when unset) and, for models that have it, **Fast mode**. The reviewer must differ from the implementer in agent or model. Before a changed default saves, Paws checks it against the runners' model catalogs: it refuses a model that no signed-in runner offers, and asks you to confirm when only some runners offer it, when a runner's catalog is more than 24 hours old, or when items waiting for review were implemented with the new reviewer model. Whether an agent keeps running on extra usage is a runner setting, under Settings › Runners.
+- **Global defaults** shows the effective implementer and reviewer. Extra usage is a runner setting under Settings › Runners.
 - **Label presets**: each has a **Name** (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. A Linear label in the **Implementer** or **Reviewer** group naming a preset applies the whole preset. Paws reads labels each time it starts a new implement run, so a change applies from the issue's next run. An unknown name or two labels naming different presets stops the run with a question: **Use the default** or **I fixed the label**.
 - **Also switch runs that are waiting**: waiting runs use the saved profiles at their next step. Agents working now finish with their current profiles.
 

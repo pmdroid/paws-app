@@ -1,3 +1,4 @@
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import { promisify } from "node:util";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { readAlerts } from "../src/alerts";
-import { useMemorySettings, writeAgentSettings, type AgentProfiles } from "../src/config";
+import { useMemorySettings, type AgentProfiles } from "../src/config";
 import { JOB_KIND, type Clock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getRunProfileSteps, listJobs, listWorkItems } from "../src/db";
 import { createFakeCloseoutGate, type CloseoutVerdict } from "../src/closeout";

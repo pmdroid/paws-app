@@ -1,3 +1,4 @@
+import { loadDeploymentDefaults, type DeploymentDefaults } from "./env";
 import { parseBriefTemplates } from "./brief";
 import { parseAgentSettingsSection, type AgentSettings } from "./agents";
 
@@ -20,6 +21,7 @@ import {
 import {
   knownConfigSection,
   readSettingSections,
+  readSettingsDefaults,
   SAVED_SETTINGS_SECTIONS,
   savedSettingsSections,
   SETTINGS_SECTIONS,
@@ -63,6 +65,7 @@ export function isImplementer(value: string): value is ImplementerName {
 export type PawsConfigFile = {
   githubAccess?: GitHubAccess;
   agents: AgentsConfig;
+  deploymentDefaults: DeploymentDefaults;
   agentSettings?: AgentSettings;
   /** `[merge] order`. Missing means the merge queue. */
   mergeOrder?: MergeOrder;
@@ -76,7 +79,7 @@ export type PawsConfigFile = {
   ignoredMergeOverrides?: true;
   /** `[merge.projects."<Linear project id>"] lane`. */
   mergeProjectLanes?: Record<string, MergeLane>;
-  /** `[merge] ci_fix_attempts`. Missing means the default of 3. */
+  /** Legacy value retained when saving unrelated merge settings. */
   ciFixAttempts?: number;
   mergeParallel?: number;
   /** `[merge] conflict_prone_after`. Missing means the default of 2. */
@@ -104,27 +107,31 @@ export type PawsConfigFile = {
   timeLimits?: StoredTimeLimits;
 };
 
-export function emptyConfigFile(): PawsConfigFile {
+export function emptyConfigFile(defaults = loadDeploymentDefaults()): PawsConfigFile {
   return {
-    agents: defaultAgents(),
+    agents: { implementer: defaults.profiles.implementer.agent },
+    deploymentDefaults: defaults,
   };
 }
 
-export function loadSettings(home: string): PawsConfigFile {
-  return configFromSections(readSettingSections(home));
+export function loadSettings(home: string, defaults = readSettingsDefaults(home)): PawsConfigFile {
+  return configFromSections(readSettingSections(home), defaults);
 }
 
 export function parseConfigToml(text: string): PawsConfigFile {
   return configFromSections(tomlSettingSections(text));
 }
 
-export function configFromSections(sections: SettingSections): PawsConfigFile {
-  const config = emptyConfigFile();
+export function configFromSections(
+  sections: SettingSections,
+  defaults = loadDeploymentDefaults(),
+): PawsConfigFile {
+  const config = emptyConfigFile(defaults);
   for (const [name, value] of Object.entries(sections))
     if (isTable(value)) assignTable(config, name.toLowerCase(), value);
   const skills = parseProjectSkills(sections["skills"]);
   if (skills.length > 0) config.projectSkills = skills;
-  const settings = parseAgentSettingsSection(sections["agents"], config.agents.implementer);
+  const settings = parseAgentSettingsSection(sections["agents"], defaults.profiles);
   if (settings !== null) config.agentSettings = settings;
   const brief = parseBriefTemplates(sections["brief"]);
   if (brief.template !== null) config.briefTemplate = brief.template;
@@ -197,8 +204,9 @@ function assignConfig(
   if (section === "merge") {
     if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
     else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
-    else if (key === "ci_fix_attempts") config.ciFixAttempts = asInt(value, at);
-    else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
+    else if (key === "ci_fix_attempts") {
+      if (typeof value === "number" && Number.isInteger(value)) config.ciFixAttempts = value;
+    } else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
     else if (key === "conflict_prone_after")
       config.conflictProneAfter = mergeRange(
         value,
@@ -243,10 +251,6 @@ function assignConfig(
     assignIssueVmKey((config.issueVm ??= {}), key, value);
     return;
   }
-  if (section === "agents") {
-    if (key === "implementer") config.agents.implementer = implementerName(value, at);
-    return;
-  }
 }
 
 export type SettingsSectionName = (typeof SETTINGS_SECTIONS)[number];
@@ -264,7 +268,7 @@ export function saveSettingsSections(
     ))
       if (value === undefined) delete next[name];
       else next[name] = value;
-    configFromSections(next);
+    configFromSections(next, readSettingsDefaults(path));
     return next;
   });
 }
@@ -333,14 +337,6 @@ function mergeLanes(value: ConfigValue): MergeLaneSplit[] {
       cause: error,
     });
   }
-}
-
-function implementerName(value: ConfigValue, at: string): ImplementerName {
-  const name = asString(value, at);
-  if (!isImplementer(name)) {
-    throw new Error(`Saved settings agents.implementer must be claude, grok, codex, or opencode`);
-  }
-  return name;
 }
 
 function asString(value: ConfigValue, at: string): string {

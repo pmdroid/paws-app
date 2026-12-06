@@ -1,3 +1,4 @@
+import { ciFixSettingsView } from "./handler";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
 import {
@@ -13,6 +14,8 @@ import {
   parseMergeLanes,
   parseMergePolicy,
   readMergeSettings,
+  loadDeploymentDefaults,
+  readSettingsDefaults,
   storedMerge,
   writeMergePolicy,
   type CommentWait,
@@ -115,6 +118,7 @@ export async function handleMergeSettingsRequest(
     }
     return json({
       default: policy.default,
+      ...ciFixSettingsView(policy.ciFixAttempts),
       projects: projectLanesView(policy),
       ...session,
       autoApproveHighRisk: policy.autoApproveHighRisk,
@@ -218,6 +222,10 @@ export async function handleMergeSettingsRequest(
       const { overlapHold: enabled, ...rest } = body;
       if (typeof enabled !== "boolean") throw new Error("overlapHold must be a boolean");
       overlapHold = enabled;
+      body = rest;
+    }
+    if (isRecord(body)) {
+      const { ciFixAttempts: _ciFixAttempts, source: _source, ...rest } = body;
       body = rest;
     }
     policy = parseMergePolicy(body);
@@ -382,6 +390,10 @@ export async function handleMergeSettingsRequest(
   }
   return json({
     default: policy.default,
+    ...ciFixSettingsView(
+      after?.ciFixAttempts ??
+        (readSettingsDefaults(options.home) ?? loadDeploymentDefaults()).ciFixAttempts,
+    ),
     projects: projectLanesView(after),
     ...sessionAfter,
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,

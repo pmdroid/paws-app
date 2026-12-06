@@ -48,12 +48,17 @@ export function checkAgentDefaults(
   defaults: AgentProfiles,
   fleet: AgentFleet,
   now: number,
+  editableOnly = false,
 ): AgentDefaultsCheck {
   const refusals: string[] = [];
   const warnings: string[] = [];
   const roles: [string, AgentProfile][] = [
-    ["implementer", defaults.implementer],
-    ["reviewer", defaults.reviewer],
+    ...(!editableOnly
+      ? ([
+          ["implementer", defaults.implementer],
+          ["reviewer", defaults.reviewer],
+        ] as [string, AgentProfile][])
+      : []),
     ...(defaults.reviewerFallback
       ? [["reviewer fallback", defaults.reviewerFallback] as [string, AgentProfile]]
       : []),
@@ -82,7 +87,7 @@ export function checkAgentDefaults(
     warnings.push(
       `These runners' model catalogs are more than 24 hours old: ${[...stale].join(", ")}.`,
     );
-  const reviewerModel = defaults.reviewer.model;
+  const reviewerModel = editableOnly ? null : defaults.reviewer.model;
   const blocked = reviewerModel
     ? fleet.waitingReviews.filter((item) => item.model === reviewerModel)
     : [];

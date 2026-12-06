@@ -1,9 +1,9 @@
+import { useFixtureSettings } from "./fixture-agent-defaults";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
-import { useMemorySettings } from "../src/config";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
   enqueueJob,
@@ -82,7 +82,7 @@ async function verified(
     await Bun.$`git -C ${seed} push origin HEAD:main`.quiet();
   }
   const reviewWith = (model: string) =>
-    useMemorySettings(
+    useFixtureSettings(
       layout.pawsRoot,
       `[agents.defaults.implementer]\nagent = "claude"\nmodel = "test-claude-model"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "${model}"\n`,
     );

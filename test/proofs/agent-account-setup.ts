@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { createAccountManagement } from "../../src/account-management";
-import { writeAgentSettings } from "../../src/config";
 import * as data from "../../src/db";
 import * as placement from "../../src/runner-placement";
 import { workspaceWithRunners } from "../runner-slot-fixture";
@@ -14,6 +13,10 @@ export default {
     "src/{db/agent-accounts.ts,runner-placement/eligible.ts,loop/orchestrator.ts,scheduler/scheduler.ts,account-management/**}",
   ],
   summary: "A Codex delegation starts after its owner saves a credential.",
+  env: {
+    PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
+    PAWS_DEFAULT_REVIEWER_AGENT: "claude",
+  },
   publicUrl: origin,
   delegatePayload: { organizationId: "org", agentSession: { creatorId: "owner" } },
   agent: widgetAgent,
@@ -29,12 +32,6 @@ export default {
   async run(proof) {
     const db = proof.store;
     const pawsRoot = process.env.PAWS_HOME!;
-    await writeAgentSettings(pawsRoot, {
-      defaults: {
-        implementer: { agent: "codex", model: null },
-        reviewer: { agent: "claude", model: null },
-      },
-    });
     const { workspace, userId } = await workspaceWithRunners(db, ACME.repository);
     const principal = {
       workspaceId: workspace.id,
