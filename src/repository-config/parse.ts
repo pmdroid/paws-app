@@ -39,7 +39,6 @@ export type RepositoryConfig = {
   vm: RepositoryVm;
   description?: string;
   agents?: z.infer<typeof agentsSchema>;
-  rules?: RepositoryRulecheck;
   rulecheck?: RepositoryRulecheck;
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
@@ -53,7 +52,6 @@ type ConfigDocument = {
   description?: string;
   vm?: Partial<RepositoryVm>;
   agents?: unknown;
-  rules?: RepositoryRulecheck;
   rulecheck?: RepositoryRulecheck;
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
@@ -80,6 +78,8 @@ export function parseRepositoryConfig(
   } catch (error) {
     return invalidRepositoryConfig(`invalid YAML: ${firstLine(error)}`);
   }
+  if (value && typeof value === "object" && "rules" in value)
+    return invalidRepositoryConfig("replace rules with rulecheck.mode.");
   if (scope === "probes") {
     if (!value || typeof value !== "object" || !("probes" in value))
       return { vm: { packages: [] } };
@@ -119,7 +119,6 @@ export function parseRepositoryConfig(
   }
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
-    ...(value.rules === undefined ? {} : { rules: value.rules }),
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),

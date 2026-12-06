@@ -7,13 +7,12 @@
   "files": {
     "decision.schema.json": "f6db18d3e20add29b078615277517dd124f9d380ac5f2da4c20e2084f2549ea1",
     "evidence.schema.json": "2d2e4b9e946b147714d402b241c5f503ced4c932470d083c55c3ee1661c837dd",
-    "policy.schema.json": "1122679f9d877b88996a99ee2ebaecb4ca81780c7861ee978955a39f8665f56f"
+    "policy.schema.json": "dd9be90cc460e24f4b06d812336a574073f51fcde8fdadc143d226dbc08af95b"
   },
   "pawsExtensions": [
     "retry.attempts_per_check",
     "retry.fix_rounds_per_item",
     "retry.narrow_after_lines",
-    "rules",
     "ci",
     "recheck",
     "rerun",

@@ -67,11 +67,7 @@ export function resolveRepositorySettings(
   const config = file?.error === undefined ? file : undefined;
   const agents = config?.agents;
   return {
-    ruleMode: resolve<RuleMode>(
-      config?.rulecheck?.mode ?? config?.rules?.mode,
-      stored.ruleMode,
-      "shadow",
-    ),
+    ruleMode: resolve<RuleMode>(config?.rulecheck?.mode, stored.ruleMode, "shadow"),
     closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, undefined, "runner"),
     agents: {
       allowedAgents: agents?.allowed ?? null,

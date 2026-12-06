@@ -3,7 +3,7 @@ import { parseRepositoryConfig, resolveRepositorySettings } from "../src/reposit
 import { startDashboardFixture } from "./dashboard-fixture";
 
 test("a repository without an agents section has no repository agent limits", () => {
-  const file = parseRepositoryConfig("version: 1\nrules: { mode: enforce }");
+  const file = parseRepositoryConfig("version: 1\nrulecheck: { mode: enforce }");
   expect(resolveRepositorySettings(file).agents).toEqual({
     allowedAgents: null,
     allowedModels: null,

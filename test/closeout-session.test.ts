@@ -560,13 +560,19 @@ function rulesFirstRepo(probeExit: number): { root: string; marks: string } {
       "-e",
       `require("node:fs").writeFileSync(${JSON.stringify(join(marks, "check"))}, "ran")`,
     ]),
-    "rules:",
-    "  - id: api-contract",
-    "    summary: No removed field.",
-    "    probe: .agents/probes/rule.ts",
-    "    failOn: P1",
-    "    onFail: approve",
   ]);
+  writeFileSync(
+    join(root, ".agents", "paws.yaml"),
+    [
+      "version: 1",
+      "probes:",
+      "  - id: api-contract",
+      "    summary: No removed field.",
+      "    probe: .agents/probes/rule.ts",
+      "    failOn: P1",
+      "    onFail: approve",
+    ].join("\n"),
+  );
   writeFileSync(join(root, "src", "main.ts"), "export const value = 1;\n");
   return { root, marks };
 }

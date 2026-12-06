@@ -114,7 +114,7 @@ vm:
   max: { cpus: 8, memory_gb: 16 }
   pinned: { cpus: 4, memory_gb: 8 }
   packages: [libc6-dev, binutils, libstdc++-15-dev]
-rules:
+rulecheck:
   mode: enforce
 limits:
   ci_fix_attempts: 3
@@ -148,7 +148,7 @@ Every key in `limits` is optional and accepts a whole number.
 
 The repository VM settings API reports the source of each cap and pin. To change a field set in the file, edit it on `main`. A PUT that includes that field returns HTTP 409.
 
-Set `rules.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. The value on `main` takes precedence over the saved repository mode and is read-only through the settings API. If the file omits the mode or is invalid, Paws uses the saved mode, or `shadow` if none is saved.
+Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. The value on `main` takes precedence over the saved repository mode and is read-only through the settings API. If the file omits the mode or is invalid, Paws uses the saved mode, or `shadow` if none is saved.
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
 

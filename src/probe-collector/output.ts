@@ -12,7 +12,7 @@ const SCRIPT_START = "# probe script begin";
 const SCRIPT_END = "# probe script end";
 
 /**
- * The proposed `rules:` list in the Closeout policy format, as one file. Every entry carries
+ * The proposed `probes:` list in the repository config format, as one file. Every entry carries
  * `# source:` notes with the comment or doc line it came from, `# check:` notes with what its
  * probe did, and the probe script itself as a comment block, since a rule is nothing without it.
  */
@@ -26,8 +26,8 @@ export function renderProposal(input: {
     `# Proposed probe rules for ${input.repository} at ${input.main.slice(0, 12)}.`,
     "# Nothing here holds a pull request yet. Review each rule, save the script between its",
     `# "${SCRIPT_START}" and "${SCRIPT_END}" lines, without the leading "#   ", at the path its`,
-    "# `probe:` names, and add the entry to .agents/closeout.yaml.",
-    "rules:",
+    "# `probe:` names, and add the entry under probes in .agents/paws.yaml.",
+    input.rules.length === 0 ? "probes: []" : "probes:",
   ];
   for (const rule of input.rules) {
     for (const link of rule.candidate.sources)
@@ -114,7 +114,7 @@ export function statusLabel(rule: Pick<ProposedRule, "check">): string {
 }
 
 /**
- * Validate the proposal as a Closeout policy, with each probe saved from its commented copy
+ * Validate the proposal as repository config, with each probe saved from its commented copy
  * in the file. Returns null when it validates, else what is wrong.
  */
 export async function validateProposal(
@@ -129,7 +129,8 @@ export async function validateProposal(
   try {
     const repo = join(root, "repo");
     mkdirSync(join(repo, ".agents"), { recursive: true });
-    writeFileSync(join(repo, ".agents", "closeout.yaml"), `specVersion: "0.1"\n${yaml}`);
+    writeFileSync(join(repo, ".agents", "closeout.yaml"), 'specVersion: "0.1"');
+    writeFileSync(join(repo, ".agents", "paws.yaml"), `version: 1\n${yaml}`);
     for (const [probe, text] of scripts) {
       mkdirSync(dirname(join(repo, probe)), { recursive: true });
       writeFileSync(join(repo, probe), text);
