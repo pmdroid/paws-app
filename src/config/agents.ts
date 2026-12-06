@@ -142,15 +142,6 @@ function validateIndependence(profiles: AgentProfiles): void {
   ) {
     throw new Error("Implementer and reviewer must use different agents or different models");
   }
-  const fallback = profiles.reviewerFallback;
-  if (
-    fallback &&
-    fallback.agent === profiles.implementer.agent &&
-    fallback.model === profiles.implementer.model
-  )
-    throw new Error(
-      "Implementer and reviewer fallback must use different agents or different models",
-    );
 }
 
 export function readAgentSettings(config: PawsConfigFile): AgentSettings {
@@ -197,11 +188,7 @@ export function resolveAgentProfiles(
     ...(labels === undefined ? {} : { labelProblems }),
     reviewer,
     ...(settings.defaults.helper ? { helper: settings.defaults.helper } : {}),
-    ...(fallback &&
-    fallback.agent !== reviewer.agent &&
-    (fallback.agent !== implementer.agent || fallback.model !== implementer.model)
-      ? { reviewerFallback: fallback }
-      : {}),
+    ...(fallback && fallback.agent !== reviewer.agent ? { reviewerFallback: fallback } : {}),
   };
 }
 

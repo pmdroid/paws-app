@@ -107,37 +107,30 @@ describe("agent settings config", () => {
     expect(parsed.defaults.reviewer.model).toBe("model-b");
   });
 
-  test("keeps an optional reviewer fallback that is independent of the implementer", async () => {
+  test("saves the implementer's profile as fallback and rejects the reviewer's agent", async () => {
     const path = tempHome();
     useMemorySettings(path);
     const next: AgentSettings = {
       defaults: {
-        implementer: { agent: "codex", model: "gpt-6.1-sol" },
-        reviewer: { agent: "claude", model: "opus" },
-        reviewerFallback: { agent: "codex", model: "gpt-6-sol" },
+        implementer: { agent: "claude", model: "opus" },
+        reviewer: { agent: "codex", model: "gpt-6.2-sol" },
+        reviewerFallback: { agent: "claude", model: "opus" },
       },
     };
     await writeAgentSettings(path, next);
     expect(readConfigText(path)).toContain(
-      '[agents.defaults.reviewer_fallback]\nagent = "codex"\nmodel = "gpt-6-sol"',
+      '[agents.defaults.reviewer_fallback]\nagent = "claude"\nmodel = "opus"',
     );
     expect(readAgentSettings(loadSettings(path))).toEqual(next);
-    expect(resolveAgentProfiles(loadSettings(path)).reviewerFallback).toEqual({
-      agent: "codex",
-      model: "gpt-6-sol",
-    });
+    expect(resolveAgentProfiles(loadSettings(path)).reviewerFallback).toEqual(
+      next.defaults.implementer,
+    );
     expect(() =>
       parseAgentSettings({
         ...next,
-        defaults: { ...next.defaults, reviewerFallback: { agent: "codex", model: "gpt-6.1-sol" } },
+        defaults: { ...next.defaults, reviewerFallback: { agent: "codex", model: "gpt-6-sol" } },
       }),
-    ).toThrow(/different/);
-    expect(() =>
-      parseAgentSettings({
-        ...next,
-        defaults: { ...next.defaults, reviewerFallback: { agent: "claude", model: "sonnet" } },
-      }),
-    ).toThrow(/fallback/);
+    ).toThrow("The reviewer fallback must use a different agent than the reviewer");
     expect(resolveAgentProfiles(loadSettings(join(tempHome(), "none.toml")))).not.toHaveProperty(
       "reviewerFallback",
     );
