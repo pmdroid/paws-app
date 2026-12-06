@@ -35,7 +35,7 @@ import {
 import { createHash } from "node:crypto";
 import { isLinearSessionDetail, type LinearSessionDetail } from "../config";
 import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
-import { getQuestionSteps, visualReviewBody } from "../questions";
+import { getQuestionSteps, getVisualReviewSteps, visualReviewBody } from "../questions";
 import { slackTaskUpdateSteps, type SlackTaskUpdateKind } from "../slack";
 import {
   AFTER_PULL_REQUEST_RESPONSE,
@@ -44,6 +44,8 @@ import {
   canReportProgressSteps,
   CLOSEOUT_KEEPALIVE_PREFIX,
 } from "./activity-policy";
+import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
+import { proofParagraph } from "./pull-request-response";
 import { planFiledResponse } from "./plan-proposal";
 import { slackRouted } from "./slack-route";
 import { parseRemainingParts, type FiledSubIssue } from "../core";
@@ -66,6 +68,7 @@ export async function deliverLinearOutbox(
   store?: Db,
   uploads?: EvidenceUploads,
   workspaceDetail?: () => LinearSessionDetail,
+  publicUrl?: string,
 ): Promise<void> {
   context?.signal.throwIfAborted();
   const fence = context?.isCurrentSteps;
@@ -187,7 +190,20 @@ export async function deliverLinearOutbox(
       ));
     const shown = held ? { ...payload, kind: "thought" } : payload;
     const mirrored = store ? await mirrorToSlack(store, message, payload) : false;
-    return postActivity(message, mirrored ? slackRouted(message, shown) : shown, tracker, options);
+    if (mirrored) return postActivity(message, slackRouted(message, shown), tracker, options);
+    if (terminal && store && publicUrl && Array.isArray(payload["proof"])) {
+      const proof = await store.run((q) =>
+        evidenceMarkdownSteps(
+          q,
+          payload["proof"] as unknown[],
+          publicUrl,
+          PULL_REQUEST_PROOF_LIMIT,
+        ),
+      );
+      const body = readString(shown, "body");
+      if (body && proof.length) shown.body = proofParagraph(body, proof);
+    }
+    return postActivity(message, shown, tracker, options);
   }
   if (message.op === "linear.evidence") {
     if (!store) throw new Error("Evidence delivery needs the database");
@@ -209,7 +225,10 @@ export async function deliverLinearOutbox(
       return;
     if (store && (await mirrorToSlack(store, message, payload)))
       return postActivity(message, slackRouted(message, payload), tracker, options);
-    return postElicitation(payload, tracker, options, store);
+    const questionId = readString(payload, "questionId");
+    const askUrl =
+      questionId && message.idempotencyKey === `question:${questionId}` ? publicUrl : undefined;
+    return postElicitation(payload, tracker, options, store, askUrl);
   }
   if (message.op === "status") {
     return postStatus(payload, tracker, options);
@@ -463,16 +482,31 @@ async function postElicitation(
   tracker: TrackerAdapter,
   requestOptions?: TrackerRequestOptions,
   store?: Db,
+  publicUrl?: string,
 ): Promise<void> {
   const sessionId = readString(payload, "sessionId");
-  const body =
+  let body =
     payload["evidence"] !== undefined && store
       ? await store.run((q) => reviewBodySteps(q, payload["evidence"], payload["carried"]))
       : readString(payload, "body");
   if (sessionId === null || body === null)
     throw new Error("elicitation is missing session or body");
-  const options = readOptions(payload["options"]);
   const questionId = readString(payload, "questionId");
+  if (store && publicUrl && questionId) {
+    const screenshots = await store.run(function* (q) {
+      if ((yield* getQuestionSteps(q, questionId))?.reason !== "link:screenshots") return [];
+      const review = yield* getVisualReviewSteps(q, questionId);
+      if (!review) return [];
+      const carried = new Set(review.carried.map((entry) => entry.evidenceId));
+      return yield* evidenceMarkdownSteps(
+        q,
+        review.evidenceIds.filter((id) => !carried.has(id)),
+        publicUrl,
+      );
+    });
+    body = [body, ...screenshots].join("\n\n");
+  }
+  const options = readOptions(payload["options"]);
   const id = optionalString(payload, "id");
   const auth = readAuth(payload["auth"]);
   await tracker.askQuestion(
@@ -486,6 +520,25 @@ async function postElicitation(
     },
     requestOptions,
   );
+}
+
+function* evidenceMarkdownSteps(
+  q: Q,
+  ids: readonly unknown[],
+  publicUrl: string,
+  limit = Infinity,
+): Steps<string[]> {
+  const files: string[] = [];
+  for (const id of ids) {
+    const row = typeof id === "string" ? yield* getEvidenceSteps(q, id) : null;
+    if (!row) continue;
+    const link = evidenceFileUrl(publicUrl, row.id);
+    const label = row.displayName.replace(/[\\[\]]/g, "\\$&");
+    const asset = limit > 0 && inlineEvidenceImage(row) && row.assetUrl;
+    if (asset) limit--;
+    files.push(asset ? `[![${label}](<${asset}>)](<${link}>)` : `[${label}](<${link}>)`);
+  }
+  return files;
 }
 
 /**

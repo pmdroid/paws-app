@@ -1,3 +1,4 @@
+import { createEvidenceStore } from "../../src/evidence";
 import { useFixtureSettings } from "../fixture-agent-defaults";
 import {
   createCloseoutGate,
@@ -559,6 +560,7 @@ export type Proof = {
   publicUrl?: string;
   forbidRepos?: boolean;
   files?: Record<string, string>;
+  evidenceUploads?: NonNullable<OrchestratorOptions["files"]>;
   reviewer?: CodexReviewer;
   clock?: Clock;
   linearSessionDetail?: OrchestratorOptions["linearSessionDetail"];
@@ -721,6 +723,16 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       pawsRoot,
       home: process.env.HOME,
       tracker: linear,
+      ...(proof.evidenceUploads && proof.publicUrl
+        ? {
+            files: proof.evidenceUploads,
+            evidence: {
+              publicUrl: proof.publicUrl,
+              root: join(pawsRoot, "evidence"),
+              store: createEvidenceStore({ store: db, root: join(pawsRoot, "evidence") }),
+            },
+          }
+        : {}),
       repositories: [
         { owner, repo, remoteUrl: bare },
         ...(proof.secondRepository

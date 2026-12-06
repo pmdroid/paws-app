@@ -860,6 +860,7 @@ import {
   createLinearArtifactPublisher,
   publishedEvidence,
   publishedEvidenceSteps,
+  pullRequestEvidenceIdsSteps,
   type EvidenceSink,
 } from "./artifacts";
 import { createLinearInputLoader, createReviewMarkLoader } from "./input-files";
@@ -3136,6 +3137,7 @@ export class Orchestrator {
       this.store,
       files && storage ? { files, ...storage } : undefined,
       this.options.linearSessionDetail,
+      this.options.evidence?.publicUrl,
     );
   }
 
@@ -8546,6 +8548,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
     });
     const sessionDone = (await readSessionDone(this.store)).sessionDone;
+    const sessionId = this.activitySession(item);
+    const uploads = Boolean(this.options.files && this.evidenceStorage());
+    const includeProof = Boolean(this.options.evidence?.publicUrl);
     await this.post(
       item,
       sessionDone === "pull_request" ? "response" : "thought",
@@ -8567,7 +8572,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         journal: this.options.journal,
       }),
       `${sessionDone === "pull_request" ? "pull-request-ready" : "pull-request-opened"}:${item.id}:${generation}`,
-      {},
+      function* (q) {
+        if (!sessionId || !includeProof) return {};
+        const proof = yield* pullRequestEvidenceIdsSteps(q, {
+          itemId: item.id,
+          head: published.head,
+          sessionId,
+          uploads,
+          now: now(),
+        });
+        return proof.length ? { proof } : {};
+      },
       "ordered",
     );
     await this.attachEvidence(item, published.head);
@@ -11617,14 +11632,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     kind: "thought" | "action" | "response" | "error",
     body: string,
     key: Deferred<string>,
-    details: Pick<ProgressUpdate, "id" | "ephemeral" | "action"> = {},
+    details: Deferred<ActivityDetails> = {},
     delivery?: "critical" | "ordered",
   ): Promise<number | undefined> {
     const jobCurrentSteps = (q: Q) => this.jobCurrentSteps(q, item.id);
-    const postSteps = (q: Q) => this.postSteps(q, item, kind, body, key, details, delivery);
+    const postSteps = (q: Q, resolved: ActivityDetails) =>
+      this.postSteps(q, item, kind, body, key, resolved, delivery);
     return this.queuePost(item.id, function* (q) {
       if (!(yield* jobCurrentSteps(q))) return undefined;
-      return yield* postSteps(q);
+      return yield* postSteps(q, yield* deferredSteps(q, details));
     });
   }
 
@@ -11798,7 +11814,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     kind: "thought" | "action" | "response" | "error",
     body: string,
     postKey: Deferred<string>,
-    details: Pick<ProgressUpdate, "id" | "ephemeral" | "action"> = {},
+    details: ActivityDetails = {},
     delivery?: "critical" | "ordered",
   ): Steps<number | undefined> {
     const key = yield* deferredSteps(q, postKey);
@@ -15399,6 +15415,10 @@ type LiveOperation = {
   refreshCloseout?: () => Promise<void>;
   done: Promise<void>;
   finish(): void;
+};
+
+type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
+  proof?: readonly string[];
 };
 
 type Deferred<T> = T | ((q: Q) => Steps<T>);
