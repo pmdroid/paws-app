@@ -14208,14 +14208,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
     const file =
-      !input.readOnly && (working || this.options.readRepositoryConfig)
+      !input.readOnly && this.options.readRepositoryConfig
         ? await this.readRepositoryFile(item.id, repository)
         : undefined;
     const refusals = file?.limits?.stop_hook_refusals;
     const unavailable = file?.limits?.closeout_unavailable;
-    const rulecheckMode = working
-      ? (await this.repositorySettings(item.id, repository, file)).ruleMode.value
-      : undefined;
     const repositories = working
       ? await repositoryTools(this.store, item, this.options.readDescriptionConfig)
       : undefined;
@@ -14289,6 +14286,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           }
         : {}),
       closeoutPolicy: async () => {
+        const rulecheckMode = working
+          ? (await this.repositorySettings(item.id, repository, file)).ruleMode.value
+          : undefined;
         const load = await trustedPolicyFiles(repo);
         return load.ok && !load.absent
           ? {
