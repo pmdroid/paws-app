@@ -95,6 +95,7 @@ export async function readCosts(db: Db, query: CostQuery, memberId?: string) {
     const { project } = query.filters;
     const eligible = yield* aggregate(q, {
       ...ownQuery,
+      billing: "all",
       itemIds: undefined,
       filters: project === undefined ? { member: memberId } : { project, member: memberId },
     });

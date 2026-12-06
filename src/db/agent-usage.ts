@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, lt, sql, type SQLWrapper } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, or, sql, type SQLWrapper } from "drizzle-orm";
 import { ulid } from "../core";
 import { providerUsageSteps } from "./account-provider-usage";
 import {
@@ -8,7 +8,6 @@ import {
   costItemLabel,
   costSum,
   noCostDimension,
-  PAID_BILLING,
   type CostQuery,
 } from "./cost-query";
 import type { Q, Steps } from "./db";
@@ -213,8 +212,11 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
       + coalesce(${u.outputTokens}, 0)::numeric * ${price.outputMicros}
     ) / 1000000 end`;
   const amount = sql`coalesce(${u.costMicros}, ${estimate})`;
-  const amountWhere = (condition: SQLWrapper) =>
-    sql`coalesce(round(sum(${amount}) filter (where ${condition})), 0)`.mapWith(Number);
+  const paid = inArray(u.billing, ["extra_usage", "pay_per_use"]);
+  const micros = sql`round(sum(${amount}))`;
+  const paidMicros = sql`coalesce(round(sum(${amount}) filter (where ${paid})), 0)`;
+  // Round cumulative amounts so the split reconciles to the total and paid stays the same in both modes.
+  const knownMicros = sql`coalesce(round(sum(${amount}) filter (where ${or(paid, eq(u.billing, "included"))})), 0)`;
   const currency = sql<string | null>`case when ${canEstimate} then 'USD' else ${u.currency} end`;
   const grouping = costGrouping(
     key,
@@ -228,11 +230,11 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
       .select({
         ...grouping.selection,
         currency,
-        micros: sql`round(sum(${amount}))`.mapWith(Number),
+        micros: micros.mapWith(Number),
         estimatedMicros: sql`coalesce(round(sum(${estimate})), 0)`.mapWith(Number),
-        paidMicros: amountWhere(inArray(u.billing, [...PAID_BILLING])),
-        includedMicros: amountWhere(eq(u.billing, "included")),
-        unknownMicros: amountWhere(sql`${u.billing} is null`),
+        paidMicros: paidMicros.mapWith(Number),
+        includedMicros: sql`${knownMicros} - ${paidMicros}`.mapWith(Number),
+        unknownMicros: sql`coalesce(${micros}, 0) - ${knownMicros}`.mapWith(Number),
         inputTokens: costSum(u.inputTokens),
         outputTokens: costSum(u.outputTokens),
         thoughtTokens: costSum(u.thoughtTokens),
@@ -271,7 +273,7 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
           gte(u.observedAt, Date.parse(query.from)),
           lt(u.observedAt, Date.parse(query.to) + 86_400_000),
           query.excludeSystem ? isNotNull(u.itemId) : undefined,
-          query.billing === "paid" ? inArray(u.billing, [...PAID_BILLING]) : undefined,
+          query.billing === "paid" ? paid : undefined,
           ...costConditions(query, dimensions),
         ),
       )

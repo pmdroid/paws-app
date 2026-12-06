@@ -326,6 +326,42 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
         })
       ).status,
     ).toBe(400);
+
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.agentUsage).values({
+          ...turn,
+          id: "included-only",
+          commandId: "included-only",
+          itemId: otherProjectItemId,
+          linearProjectId: "included-only",
+          billing: "included",
+        }),
+      (q) =>
+        q.orm.insert(q.t.infraCost).values({
+          ...infra,
+          itemId: otherProjectItemId,
+          linearProjectId: "included-only",
+          ownerUserId: "admin",
+        }),
+    );
+    for (const billing of ["all", "paid"]) {
+      const response = await request(
+        `group=project&project=included-only&billing=${billing}`,
+        cookie,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        entries: expect.arrayContaining([
+          expect.objectContaining({
+            key: "included-only",
+            scope: "project",
+            runner: { micros: 500, seconds: 10 },
+          }),
+        ]),
+      });
+    }
   } finally {
     await fixture.close();
   }
@@ -421,6 +457,50 @@ test("costs filter agent usage to paid billing on request", async () => {
 
     expect((await request("&billing=foo")).status).toBe(400);
     expect((await request("&billing=paid&billing=all")).status).toBe(400);
+
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.modelPrice).values({
+          workspaceId: turn.workspaceId,
+          agent: turn.agent,
+          model: "fractional",
+          inputMicros: 600_000,
+          cachedReadMicros: 0,
+          outputMicros: 0,
+        }),
+      (q) =>
+        q.orm.insert(q.t.agentUsage).values(
+          (["included", "pay_per_use"] as const).map((billing) => ({
+            ...turn,
+            id: billing,
+            commandId: billing,
+            model: "fractional",
+            inputTokens: 1,
+            billing,
+          })),
+        ),
+    );
+    expect((await read("&billing=all")).total.agent.costs).toEqual([
+      {
+        currency: "USD",
+        micros: 1112,
+        estimatedMicros: 1,
+        paidMicros: 111,
+        includedMicros: 1,
+        unknownMicros: 1000,
+      },
+    ]);
+    expect((await read("&billing=paid")).total.agent.costs).toEqual([
+      {
+        currency: "USD",
+        micros: 111,
+        estimatedMicros: 1,
+        paidMicros: 111,
+        includedMicros: 0,
+        unknownMicros: 0,
+      },
+    ]);
   } finally {
     await fixture.close();
   }

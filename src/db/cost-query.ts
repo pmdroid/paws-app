@@ -26,7 +26,6 @@ export const COST_FILTERS = [
 ] as const;
 export const COST_KINDS = ["agent", "runner", "vm", "unused runner time"] as const;
 export const COST_BILLING = ["all", "paid"] as const;
-export const PAID_BILLING = ["extra_usage", "pay_per_use"] as const;
 
 type Group = (typeof COST_GROUPS)[number];
 export type CostQuery = {
