@@ -141,10 +141,7 @@
       "compositePrimaryKeys": {
         "linear_app_revocation_organization_id_oauth_client_id_pk": {
           "name": "linear_app_revocation_organization_id_oauth_client_id_pk",
-          "columns": [
-            "organization_id",
-            "oauth_client_id"
-          ]
+          "columns": ["organization_id", "oauth_client_id"]
         }
       },
       "uniqueConstraints": {},
@@ -242,12 +239,8 @@
           "name": "linear_artifact_item_id_work_item_id_fk",
           "tableFrom": "linear_artifact",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -257,13 +250,7 @@
         "linear_artifact_item_id_path_display_name_mime_type_sha256_unique": {
           "name": "linear_artifact_item_id_path_display_name_mime_type_sha256_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "item_id",
-            "path",
-            "display_name",
-            "mime_type",
-            "sha256"
-          ]
+          "columns": ["item_id", "path", "display_name", "mime_type", "sha256"]
         }
       },
       "policies": {},
@@ -318,12 +305,8 @@
           "name": "linear_artifact_attempt_item_id_work_item_id_fk",
           "tableFrom": "linear_artifact_attempt",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -331,10 +314,7 @@
       "compositePrimaryKeys": {
         "linear_artifact_attempt_item_id_identity_hash_pk": {
           "name": "linear_artifact_attempt_item_id_identity_hash_pk",
-          "columns": [
-            "item_id",
-            "identity_hash"
-          ]
+          "columns": ["item_id", "identity_hash"]
         }
       },
       "uniqueConstraints": {},
@@ -633,12 +613,8 @@
           "name": "linear_conversation_item_id_work_item_id_fk",
           "tableFrom": "linear_conversation",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -689,12 +665,8 @@
           "name": "linear_conversation_entry_item_id_linear_conversation_item_id_fk",
           "tableFrom": "linear_conversation_entry",
           "tableTo": "linear_conversation",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "item_id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["item_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -702,10 +674,7 @@
       "compositePrimaryKeys": {
         "linear_conversation_entry_item_id_position_pk": {
           "name": "linear_conversation_entry_item_id_position_pk",
-          "columns": [
-            "item_id",
-            "position"
-          ]
+          "columns": ["item_id", "position"]
         }
       },
       "uniqueConstraints": {},
@@ -753,11 +722,7 @@
       "compositePrimaryKeys": {
         "linear_installation_permission_organization_id_oauth_client_id_app_user_id_pk": {
           "name": "linear_installation_permission_organization_id_oauth_client_id_app_user_id_pk",
-          "columns": [
-            "organization_id",
-            "oauth_client_id",
-            "app_user_id"
-          ]
+          "columns": ["organization_id", "oauth_client_id", "app_user_id"]
         }
       },
       "uniqueConstraints": {},
@@ -805,12 +770,8 @@
           "name": "linear_issue_context_session_id_linear_session_session_id_fk",
           "tableFrom": "linear_issue_context",
           "tableTo": "linear_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "session_id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -818,10 +779,7 @@
       "compositePrimaryKeys": {
         "linear_issue_context_session_id_issue_id_pk": {
           "name": "linear_issue_context_session_id_issue_id_pk",
-          "columns": [
-            "session_id",
-            "issue_id"
-          ]
+          "columns": ["session_id", "issue_id"]
         }
       },
       "uniqueConstraints": {},
@@ -1040,12 +998,8 @@
           "name": "linear_session_active_item_id_work_item_id_fk",
           "tableFrom": "linear_session",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "active_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["active_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1073,12 +1027,8 @@
           "name": "linear_session_cleanup_block_session_id_linear_session_session_id_fk",
           "tableFrom": "linear_session_cleanup_block",
           "tableTo": "linear_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "session_id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1161,12 +1111,8 @@
           "name": "linear_stop_receipt_session_id_linear_session_session_id_fk",
           "tableFrom": "linear_stop_receipt",
           "tableTo": "linear_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "session_id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1174,10 +1120,7 @@
       "compositePrimaryKeys": {
         "linear_stop_receipt_session_id_event_key_pk": {
           "name": "linear_stop_receipt_session_id_event_key_pk",
-          "columns": [
-            "session_id",
-            "event_key"
-          ]
+          "columns": ["session_id", "event_key"]
         }
       },
       "uniqueConstraints": {},
@@ -1226,12 +1169,8 @@
           "name": "linear_task_delegation_item_id_work_item_id_fk",
           "tableFrom": "linear_task_delegation",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1239,10 +1178,7 @@
       "compositePrimaryKeys": {
         "linear_task_delegation_item_id_issue_id_pk": {
           "name": "linear_task_delegation_item_id_issue_id_pk",
-          "columns": [
-            "item_id",
-            "issue_id"
-          ]
+          "columns": ["item_id", "issue_id"]
         }
       },
       "uniqueConstraints": {},
@@ -1296,12 +1232,7 @@
       "compositePrimaryKeys": {
         "linear_team_access_organization_id_oauth_client_id_app_user_id_team_id_pk": {
           "name": "linear_team_access_organization_id_oauth_client_id_app_user_id_team_id_pk",
-          "columns": [
-            "organization_id",
-            "oauth_client_id",
-            "app_user_id",
-            "team_id"
-          ]
+          "columns": ["organization_id", "oauth_client_id", "app_user_id", "team_id"]
         }
       },
       "uniqueConstraints": {},
@@ -1443,12 +1374,8 @@
           "name": "linear_turn_session_id_linear_session_session_id_fk",
           "tableFrom": "linear_turn",
           "tableTo": "linear_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "session_id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1456,12 +1383,8 @@
           "name": "linear_turn_item_id_work_item_id_fk",
           "tableFrom": "linear_turn",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1471,16 +1394,12 @@
         "linear_turn_event_key_unique": {
           "name": "linear_turn_event_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "event_key"
-          ]
+          "columns": ["event_key"]
         },
         "linear_turn_activity_id_unique": {
           "name": "linear_turn_activity_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "activity_id"
-          ]
+          "columns": ["activity_id"]
         }
       },
       "policies": {},
@@ -1760,12 +1679,8 @@
           "name": "improvement_workspace_id_workspace_id_fk",
           "tableFrom": "improvement",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1909,12 +1824,8 @@
           "name": "improvement_action_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_action",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1977,12 +1888,8 @@
           "name": "improvement_criterion_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_criterion",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1990,10 +1897,7 @@
       "compositePrimaryKeys": {
         "improvement_criterion_improvement_id_revision_pk": {
           "name": "improvement_criterion_improvement_id_revision_pk",
-          "columns": [
-            "improvement_id",
-            "revision"
-          ]
+          "columns": ["improvement_id", "revision"]
         }
       },
       "uniqueConstraints": {},
@@ -2081,12 +1985,8 @@
           "name": "improvement_decision_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_decision",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2094,10 +1994,7 @@
       "compositePrimaryKeys": {
         "improvement_decision_improvement_id_version_pk": {
           "name": "improvement_decision_improvement_id_version_pk",
-          "columns": [
-            "improvement_id",
-            "version"
-          ]
+          "columns": ["improvement_id", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -2185,12 +2082,8 @@
           "name": "improvement_delegation_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_delegation",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2358,12 +2251,8 @@
           "name": "improvement_delivery_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_delivery",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2373,10 +2262,7 @@
         "improvement_delivery_improvement_id_operation_unique": {
           "name": "improvement_delivery_improvement_id_operation_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "improvement_id",
-            "operation"
-          ]
+          "columns": ["improvement_id", "operation"]
         }
       },
       "policies": {},
@@ -2482,12 +2368,8 @@
           "name": "improvement_delivery_attempt_delivery_id_improvement_delivery_id_fk",
           "tableFrom": "improvement_delivery_attempt",
           "tableTo": "improvement_delivery",
-          "columnsFrom": [
-            "delivery_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["delivery_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2495,10 +2377,7 @@
       "compositePrimaryKeys": {
         "improvement_delivery_attempt_delivery_id_attempt_pk": {
           "name": "improvement_delivery_attempt_delivery_id_attempt_pk",
-          "columns": [
-            "delivery_id",
-            "attempt"
-          ]
+          "columns": ["delivery_id", "attempt"]
         }
       },
       "uniqueConstraints": {},
@@ -2574,12 +2453,8 @@
           "name": "improvement_issue_sync_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_issue_sync",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2697,12 +2572,8 @@
           "name": "improvement_outcome_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_outcome",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2809,12 +2680,8 @@
           "name": "improvement_proposal_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_proposal",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2822,10 +2689,7 @@
       "compositePrimaryKeys": {
         "improvement_proposal_improvement_id_version_pk": {
           "name": "improvement_proposal_improvement_id_version_pk",
-          "columns": [
-            "improvement_id",
-            "version"
-          ]
+          "columns": ["improvement_id", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -2895,12 +2759,8 @@
           "name": "improvement_source_workspace_id_workspace_id_fk",
           "tableFrom": "improvement_source",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2908,12 +2768,8 @@
           "name": "improvement_source_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_source",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2921,11 +2777,7 @@
       "compositePrimaryKeys": {
         "improvement_source_workspace_id_source_kind_source_key_pk": {
           "name": "improvement_source_workspace_id_source_kind_source_key_pk",
-          "columns": [
-            "workspace_id",
-            "source_kind",
-            "source_key"
-          ]
+          "columns": ["workspace_id", "source_kind", "source_key"]
         }
       },
       "uniqueConstraints": {},
@@ -2965,12 +2817,8 @@
           "name": "improvement_sweep_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_sweep",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3016,12 +2864,8 @@
           "name": "improvement_work_improvement_id_improvement_id_fk",
           "tableFrom": "improvement_work",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3029,12 +2873,8 @@
           "name": "improvement_work_item_id_work_item_id_fk",
           "tableFrom": "improvement_work",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3068,12 +2908,8 @@
           "name": "checkpoint_ref_cleanup_item_id_work_item_id_fk",
           "tableFrom": "checkpoint_ref_cleanup",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3262,12 +3098,8 @@
           "name": "github_integration_hold_question_id_question_id_fk",
           "tableFrom": "github_integration_hold",
           "tableTo": "question",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3275,12 +3107,8 @@
           "name": "github_integration_hold_item_id_work_item_id_fk",
           "tableFrom": "github_integration_hold",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3329,12 +3157,8 @@
           "name": "merge_call_item_id_work_item_id_fk",
           "tableFrom": "merge_call",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3385,10 +3209,7 @@
       "compositePrimaryKeys": {
         "merge_carried_accept_item_id_head_pk": {
           "name": "merge_carried_accept_item_id_head_pk",
-          "columns": [
-            "item_id",
-            "head"
-          ]
+          "columns": ["item_id", "head"]
         }
       },
       "uniqueConstraints": {},
@@ -3523,12 +3344,8 @@
           "name": "merge_queue_entry_item_id_work_item_id_fk",
           "tableFrom": "merge_queue_entry",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3538,9 +3355,7 @@
         "merge_queue_entry_item_id_unique": {
           "name": "merge_queue_entry_item_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "item_id"
-          ]
+          "columns": ["item_id"]
         }
       },
       "policies": {},
@@ -3640,12 +3455,8 @@
           "name": "pull_ci_failure_item_id_work_item_id_fk",
           "tableFrom": "pull_ci_failure",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3653,10 +3464,7 @@
       "compositePrimaryKeys": {
         "pull_ci_failure_item_id_head_pk": {
           "name": "pull_ci_failure_item_id_head_pk",
-          "columns": [
-            "item_id",
-            "head"
-          ]
+          "columns": ["item_id", "head"]
         }
       },
       "uniqueConstraints": {},
@@ -3769,12 +3577,8 @@
           "name": "pull_comment_item_id_work_item_id_fk",
           "tableFrom": "pull_comment",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3782,10 +3586,7 @@
       "compositePrimaryKeys": {
         "pull_comment_source_comment_id_pk": {
           "name": "pull_comment_source_comment_id_pk",
-          "columns": [
-            "source",
-            "comment_id"
-          ]
+          "columns": ["source", "comment_id"]
         }
       },
       "uniqueConstraints": {},
@@ -3991,12 +3792,8 @@
           "name": "pull_review_item_id_work_item_id_fk",
           "tableFrom": "pull_review",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4169,12 +3966,8 @@
           "name": "rebase_return_item_id_work_item_id_fk",
           "tableFrom": "rebase_return",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4182,10 +3975,7 @@
       "compositePrimaryKeys": {
         "rebase_return_job_id_activation_id_pk": {
           "name": "rebase_return_job_id_activation_id_pk",
-          "columns": [
-            "job_id",
-            "activation_id"
-          ]
+          "columns": ["job_id", "activation_id"]
         }
       },
       "uniqueConstraints": {},
@@ -4251,12 +4041,8 @@
           "name": "remote_merge_fact_item_id_work_item_id_fk",
           "tableFrom": "remote_merge_fact",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4379,10 +4165,7 @@
       "compositePrimaryKeys": {
         "repository_description_workspace_id_repository_pk": {
           "name": "repository_description_workspace_id_repository_pk",
-          "columns": [
-            "workspace_id",
-            "repository"
-          ]
+          "columns": ["workspace_id", "repository"]
         }
       },
       "uniqueConstraints": {},
@@ -4435,10 +4218,7 @@
       "compositePrimaryKeys": {
         "repository_rule_setting_workspace_id_repository_pk": {
           "name": "repository_rule_setting_workspace_id_repository_pk",
-          "columns": [
-            "workspace_id",
-            "repository"
-          ]
+          "columns": ["workspace_id", "repository"]
         }
       },
       "uniqueConstraints": {},
@@ -4509,10 +4289,7 @@
       "compositePrimaryKeys": {
         "repository_vm_setting_workspace_id_repository_pk": {
           "name": "repository_vm_setting_workspace_id_repository_pk",
-          "columns": [
-            "workspace_id",
-            "repository"
-          ]
+          "columns": ["workspace_id", "repository"]
         }
       },
       "uniqueConstraints": {},
@@ -4690,10 +4467,7 @@
       "compositePrimaryKeys": {
         "agent_closeout_event_run_id_sequence_pk": {
           "name": "agent_closeout_event_run_id_sequence_pk",
-          "columns": [
-            "run_id",
-            "sequence"
-          ]
+          "columns": ["run_id", "sequence"]
         }
       },
       "uniqueConstraints": {},
@@ -4857,12 +4631,8 @@
           "name": "agent_model_catalog_runner_id_runner_id_fk",
           "tableFrom": "agent_model_catalog",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4870,12 +4640,8 @@
           "name": "agent_model_catalog_user_id_workspace_user_id_fk",
           "tableFrom": "agent_model_catalog",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4883,12 +4649,7 @@
       "compositePrimaryKeys": {
         "agent_model_catalog_runner_id_user_id_agent_model_pk": {
           "name": "agent_model_catalog_runner_id_user_id_agent_model_pk",
-          "columns": [
-            "runner_id",
-            "user_id",
-            "agent",
-            "model"
-          ]
+          "columns": ["runner_id", "user_id", "agent", "model"]
         }
       },
       "uniqueConstraints": {},
@@ -5010,12 +4771,8 @@
           "name": "agent_model_probe_command_id_runner_command_id_fk",
           "tableFrom": "agent_model_probe",
           "tableTo": "runner_command",
-          "columnsFrom": [
-            "command_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["command_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5023,12 +4780,8 @@
           "name": "agent_model_probe_runner_id_runner_id_fk",
           "tableFrom": "agent_model_probe",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5036,12 +4789,8 @@
           "name": "agent_model_probe_user_id_workspace_user_id_fk",
           "tableFrom": "agent_model_probe",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5178,12 +4927,8 @@
           "name": "agent_session_snapshot_run_id_run_id_fk",
           "tableFrom": "agent_session_snapshot",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5191,12 +4936,8 @@
           "name": "agent_session_snapshot_item_id_work_item_id_fk",
           "tableFrom": "agent_session_snapshot",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5204,12 +4945,8 @@
           "name": "agent_session_snapshot_workspace_id_workspace_id_fk",
           "tableFrom": "agent_session_snapshot",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5217,12 +4954,8 @@
           "name": "agent_session_snapshot_runner_id_runner_id_fk",
           "tableFrom": "agent_session_snapshot",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5230,12 +4963,8 @@
           "name": "agent_session_snapshot_owner_user_id_workspace_user_id_fk",
           "tableFrom": "agent_session_snapshot",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "owner_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5243,10 +4972,7 @@
       "compositePrimaryKeys": {
         "agent_session_snapshot_run_id_generation_pk": {
           "name": "agent_session_snapshot_run_id_generation_pk",
-          "columns": [
-            "run_id",
-            "generation"
-          ]
+          "columns": ["run_id", "generation"]
         }
       },
       "uniqueConstraints": {},
@@ -5334,14 +5060,8 @@
           "name": "agent_session_snapshot_chunk_run_id_generation_agent_session_snapshot_run_id_generation_fk",
           "tableFrom": "agent_session_snapshot_chunk",
           "tableTo": "agent_session_snapshot",
-          "columnsFrom": [
-            "run_id",
-            "generation"
-          ],
-          "columnsTo": [
-            "run_id",
-            "generation"
-          ],
+          "columnsFrom": ["run_id", "generation"],
+          "columnsTo": ["run_id", "generation"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5349,11 +5069,7 @@
       "compositePrimaryKeys": {
         "agent_session_snapshot_chunk_run_id_generation_offset_pk": {
           "name": "agent_session_snapshot_chunk_run_id_generation_offset_pk",
-          "columns": [
-            "run_id",
-            "generation",
-            "offset"
-          ]
+          "columns": ["run_id", "generation", "offset"]
         }
       },
       "uniqueConstraints": {},
@@ -5526,10 +5242,7 @@
       "compositePrimaryKeys": {
         "agent_version_agent_version_pk": {
           "name": "agent_version_agent_version_pk",
-          "columns": [
-            "agent",
-            "version"
-          ]
+          "columns": ["agent", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -5577,12 +5290,8 @@
           "name": "agent_wait_run_id_run_id_fk",
           "tableFrom": "agent_wait",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -5713,10 +5422,7 @@
       "compositePrimaryKeys": {
         "npm_package_version_package_version_pk": {
           "name": "npm_package_version_package_version_pk",
-          "columns": [
-            "package",
-            "version"
-          ]
+          "columns": ["package", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -5902,12 +5608,8 @@
           "name": "retro_workspace_id_workspace_id_fk",
           "tableFrom": "retro",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5915,14 +5617,8 @@
           "name": "retro_workspace_id_settings_revision_retro_settings_revision_workspace_id_revision_fk",
           "tableFrom": "retro",
           "tableTo": "retro_settings_revision",
-          "columnsFrom": [
-            "workspace_id",
-            "settings_revision"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "revision"
-          ],
+          "columnsFrom": ["workspace_id", "settings_revision"],
+          "columnsTo": ["workspace_id", "revision"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5932,11 +5628,7 @@
         "retro_workspace_id_window_start_window_end_unique": {
           "name": "retro_workspace_id_window_start_window_end_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "window_start",
-            "window_end"
-          ]
+          "columns": ["workspace_id", "window_start", "window_end"]
         }
       },
       "policies": {},
@@ -6027,12 +5719,8 @@
           "name": "retro_artifact_retro_id_retro_id_fk",
           "tableFrom": "retro_artifact",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6040,10 +5728,7 @@
       "compositePrimaryKeys": {
         "retro_artifact_retro_id_kind_pk": {
           "name": "retro_artifact_retro_id_kind_pk",
-          "columns": [
-            "retro_id",
-            "kind"
-          ]
+          "columns": ["retro_id", "kind"]
         }
       },
       "uniqueConstraints": {},
@@ -6137,12 +5822,8 @@
           "name": "retro_attempt_retro_id_retro_id_fk",
           "tableFrom": "retro_attempt",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6150,10 +5831,7 @@
       "compositePrimaryKeys": {
         "retro_attempt_retro_id_attempt_pk": {
           "name": "retro_attempt_retro_id_attempt_pk",
-          "columns": [
-            "retro_id",
-            "attempt"
-          ]
+          "columns": ["retro_id", "attempt"]
         }
       },
       "uniqueConstraints": {},
@@ -6205,12 +5883,8 @@
           "name": "retro_collection_lock_workspace_id_workspace_id_fk",
           "tableFrom": "retro_collection_lock",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6218,12 +5892,8 @@
           "name": "retro_collection_lock_retro_id_retro_id_fk",
           "tableFrom": "retro_collection_lock",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6231,10 +5901,7 @@
       "compositePrimaryKeys": {
         "retro_collection_lock_workspace_id_repository_pk": {
           "name": "retro_collection_lock_workspace_id_repository_pk",
-          "columns": [
-            "workspace_id",
-            "repository"
-          ]
+          "columns": ["workspace_id", "repository"]
         }
       },
       "uniqueConstraints": {},
@@ -6316,12 +5983,8 @@
           "name": "retro_coverage_gap_retro_id_retro_id_fk",
           "tableFrom": "retro_coverage_gap",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6506,12 +6169,8 @@
           "name": "retro_dispatch_retro_id_retro_id_fk",
           "tableFrom": "retro_dispatch",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6519,12 +6178,8 @@
           "name": "retro_dispatch_workspace_id_workspace_id_fk",
           "tableFrom": "retro_dispatch",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6532,12 +6187,8 @@
           "name": "retro_dispatch_runner_id_runner_id_fk",
           "tableFrom": "retro_dispatch",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6547,10 +6198,7 @@
         "retro_dispatch_retro_id_attempt_unique": {
           "name": "retro_dispatch_retro_id_attempt_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "retro_id",
-            "attempt"
-          ]
+          "columns": ["retro_id", "attempt"]
         }
       },
       "policies": {},
@@ -6635,12 +6283,8 @@
           "name": "retro_evidence_retro_id_retro_id_fk",
           "tableFrom": "retro_evidence",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6648,10 +6292,7 @@
       "compositePrimaryKeys": {
         "retro_evidence_retro_id_evidence_id_pk": {
           "name": "retro_evidence_retro_id_evidence_id_pk",
-          "columns": [
-            "retro_id",
-            "evidence_id"
-          ]
+          "columns": ["retro_id", "evidence_id"]
         }
       },
       "uniqueConstraints": {},
@@ -6729,12 +6370,8 @@
           "name": "retro_generation_retro_id_retro_id_fk",
           "tableFrom": "retro_generation",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6845,12 +6482,8 @@
           "name": "retro_item_retro_id_retro_id_fk",
           "tableFrom": "retro_item",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6858,12 +6491,8 @@
           "name": "retro_item_improvement_id_improvement_id_fk",
           "tableFrom": "retro_item",
           "tableTo": "improvement",
-          "columnsFrom": [
-            "improvement_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["improvement_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6871,20 +6500,14 @@
       "compositePrimaryKeys": {
         "retro_item_retro_id_item_id_pk": {
           "name": "retro_item_retro_id_item_id_pk",
-          "columns": [
-            "retro_id",
-            "item_id"
-          ]
+          "columns": ["retro_id", "item_id"]
         }
       },
       "uniqueConstraints": {
         "retro_item_retro_id_position_unique": {
           "name": "retro_item_retro_id_position_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "retro_id",
-            "position"
-          ]
+          "columns": ["retro_id", "position"]
         }
       },
       "policies": {},
@@ -7030,12 +6653,8 @@
           "name": "retro_occurrence_retro_id_retro_id_fk",
           "tableFrom": "retro_occurrence",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7043,12 +6662,8 @@
           "name": "retro_occurrence_workspace_id_workspace_id_fk",
           "tableFrom": "retro_occurrence",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7107,12 +6722,8 @@
           "name": "retro_repository_retro_id_retro_id_fk",
           "tableFrom": "retro_repository",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7120,10 +6731,7 @@
       "compositePrimaryKeys": {
         "retro_repository_retro_id_repository_pk": {
           "name": "retro_repository_retro_id_repository_pk",
-          "columns": [
-            "retro_id",
-            "repository"
-          ]
+          "columns": ["retro_id", "repository"]
         }
       },
       "uniqueConstraints": {},
@@ -7189,12 +6797,8 @@
           "name": "retro_schedule_runtime_workspace_id_workspace_id_fk",
           "tableFrom": "retro_schedule_runtime",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7202,12 +6806,8 @@
           "name": "retro_schedule_runtime_last_retro_id_retro_id_fk",
           "tableFrom": "retro_schedule_runtime",
           "tableTo": "retro",
-          "columnsFrom": [
-            "last_retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["last_retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7289,12 +6889,8 @@
           "name": "retro_settings_revision_workspace_id_workspace_id_fk",
           "tableFrom": "retro_settings_revision",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7302,10 +6898,7 @@
       "compositePrimaryKeys": {
         "retro_settings_revision_workspace_id_revision_pk": {
           "name": "retro_settings_revision_workspace_id_revision_pk",
-          "columns": [
-            "workspace_id",
-            "revision"
-          ]
+          "columns": ["workspace_id", "revision"]
         }
       },
       "uniqueConstraints": {},
@@ -7367,12 +6960,8 @@
           "name": "retro_watermark_workspace_id_workspace_id_fk",
           "tableFrom": "retro_watermark",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7380,12 +6969,8 @@
           "name": "retro_watermark_retro_id_retro_id_fk",
           "tableFrom": "retro_watermark",
           "tableTo": "retro",
-          "columnsFrom": [
-            "retro_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["retro_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7393,10 +6978,7 @@
       "compositePrimaryKeys": {
         "retro_watermark_workspace_id_repository_pk": {
           "name": "retro_watermark_workspace_id_repository_pk",
-          "columns": [
-            "workspace_id",
-            "repository"
-          ]
+          "columns": ["workspace_id", "repository"]
         }
       },
       "uniqueConstraints": {},
@@ -7433,12 +7015,8 @@
           "name": "admission_label_item_id_work_item_id_fk",
           "tableFrom": "admission_label",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -7503,10 +7081,7 @@
       "compositePrimaryKeys": {
         "closeout_check_hold_repository_check_id_pk": {
           "name": "closeout_check_hold_repository_check_id_pk",
-          "columns": [
-            "repository",
-            "check_id"
-          ]
+          "columns": ["repository", "check_id"]
         }
       },
       "uniqueConstraints": {},
@@ -7576,12 +7151,8 @@
           "name": "item_blocker_check_item_id_work_item_id_fk",
           "tableFrom": "item_blocker_check",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -7639,12 +7210,8 @@
           "name": "item_branch_state_item_id_work_item_id_fk",
           "tableFrom": "item_branch_state",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7695,12 +7262,8 @@
           "name": "item_candidate_item_id_work_item_id_fk",
           "tableFrom": "item_candidate",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7788,12 +7351,8 @@
           "name": "item_ci_run_item_id_work_item_id_fk",
           "tableFrom": "item_ci_run",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -7801,11 +7360,7 @@
       "compositePrimaryKeys": {
         "item_ci_run_item_id_head_kind_pk": {
           "name": "item_ci_run_item_id_head_kind_pk",
-          "columns": [
-            "item_id",
-            "head",
-            "kind"
-          ]
+          "columns": ["item_id", "head", "kind"]
         }
       },
       "uniqueConstraints": {},
@@ -7858,12 +7413,8 @@
           "name": "item_continuation_item_id_work_item_id_fk",
           "tableFrom": "item_continuation",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7871,12 +7422,8 @@
           "name": "item_continuation_previous_item_id_work_item_id_fk",
           "tableFrom": "item_continuation",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "previous_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["previous_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7947,12 +7494,8 @@
           "name": "item_dependency_snapshot_item_id_work_item_id_fk",
           "tableFrom": "item_dependency_snapshot",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7960,12 +7503,8 @@
           "name": "item_dependency_snapshot_workspace_id_workspace_id_fk",
           "tableFrom": "item_dependency_snapshot",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8035,12 +7574,8 @@
           "name": "item_hold_item_id_work_item_id_fk",
           "tableFrom": "item_hold",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8156,12 +7691,8 @@
           "name": "item_hold_interval_item_id_work_item_id_fk",
           "tableFrom": "item_hold_interval",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8219,12 +7750,8 @@
           "name": "item_pull_request_item_id_work_item_id_fk",
           "tableFrom": "item_pull_request",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8269,12 +7796,8 @@
           "name": "item_reconciliation_effect_item_id_work_item_id_fk",
           "tableFrom": "item_reconciliation_effect",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8282,10 +7805,7 @@
       "compositePrimaryKeys": {
         "item_reconciliation_effect_item_id_kind_pk": {
           "name": "item_reconciliation_effect_item_id_kind_pk",
-          "columns": [
-            "item_id",
-            "kind"
-          ]
+          "columns": ["item_id", "kind"]
         }
       },
       "uniqueConstraints": {},
@@ -8327,12 +7847,8 @@
           "name": "item_reconciliation_request_item_id_work_item_id_fk",
           "tableFrom": "item_reconciliation_request",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8340,12 +7856,8 @@
           "name": "item_reconciliation_request_workspace_id_workspace_id_fk",
           "tableFrom": "item_reconciliation_request",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8391,12 +7903,8 @@
           "name": "item_wait_item_id_work_item_id_fk",
           "tableFrom": "item_wait",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8404,10 +7912,7 @@
       "compositePrimaryKeys": {
         "item_wait_item_id_kind_pk": {
           "name": "item_wait_item_id_kind_pk",
-          "columns": [
-            "item_id",
-            "kind"
-          ]
+          "columns": ["item_id", "kind"]
         }
       },
       "uniqueConstraints": {},
@@ -8541,12 +8046,8 @@
           "name": "parent_delegation_workspace_id_workspace_id_fk",
           "tableFrom": "parent_delegation",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8554,12 +8055,8 @@
           "name": "parent_delegation_owner_user_id_workspace_user_id_fk",
           "tableFrom": "parent_delegation",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "owner_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8679,12 +8176,8 @@
           "name": "parent_delegation_issue_parent_delegation_id_parent_delegation_delegation_id_fk",
           "tableFrom": "parent_delegation_issue",
           "tableTo": "parent_delegation",
-          "columnsFrom": [
-            "parent_delegation_id"
-          ],
-          "columnsTo": [
-            "delegation_id"
-          ],
+          "columnsFrom": ["parent_delegation_id"],
+          "columnsTo": ["delegation_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8692,12 +8185,8 @@
           "name": "parent_delegation_issue_workspace_id_workspace_id_fk",
           "tableFrom": "parent_delegation_issue",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8705,19 +8194,14 @@
       "compositePrimaryKeys": {
         "parent_delegation_issue_parent_delegation_id_issue_id_pk": {
           "name": "parent_delegation_issue_parent_delegation_id_issue_id_pk",
-          "columns": [
-            "parent_delegation_id",
-            "issue_id"
-          ]
+          "columns": ["parent_delegation_id", "issue_id"]
         }
       },
       "uniqueConstraints": {
         "parent_delegation_issue_session_id_unique": {
           "name": "parent_delegation_issue_session_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "session_id"
-          ]
+          "columns": ["session_id"]
         }
       },
       "policies": {},
@@ -8777,12 +8261,8 @@
           "name": "queue_position_item_id_work_item_id_fk",
           "tableFrom": "queue_position",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8839,12 +8319,8 @@
           "name": "restart_hold_item_id_work_item_id_fk",
           "tableFrom": "restart_hold",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -8964,12 +8440,8 @@
           "name": "run_item_id_work_item_id_fk",
           "tableFrom": "run",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9125,12 +8597,8 @@
           "name": "run_fallback_attempt_run_id_run_id_fk",
           "tableFrom": "run_fallback_attempt",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9138,11 +8606,7 @@
       "compositePrimaryKeys": {
         "run_fallback_attempt_run_id_call_id_ordinal_pk": {
           "name": "run_fallback_attempt_run_id_call_id_ordinal_pk",
-          "columns": [
-            "run_id",
-            "call_id",
-            "ordinal"
-          ]
+          "columns": ["run_id", "call_id", "ordinal"]
         }
       },
       "uniqueConstraints": {},
@@ -9204,12 +8668,8 @@
           "name": "run_profile_run_id_run_id_fk",
           "tableFrom": "run_profile",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9309,10 +8769,7 @@
       "compositePrimaryKeys": {
         "task_block_blocked_linear_issue_id_blocker_linear_issue_id_pk": {
           "name": "task_block_blocked_linear_issue_id_blocker_linear_issue_id_pk",
-          "columns": [
-            "blocked_linear_issue_id",
-            "blocker_linear_issue_id"
-          ]
+          "columns": ["blocked_linear_issue_id", "blocker_linear_issue_id"]
         }
       },
       "uniqueConstraints": {},
@@ -9403,12 +8860,8 @@
           "name": "usage_pause_run_id_run_id_fk",
           "tableFrom": "usage_pause",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9416,12 +8869,8 @@
           "name": "usage_pause_item_id_work_item_id_fk",
           "tableFrom": "usage_pause",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9705,12 +9154,8 @@
           "name": "work_item_owner_user_id_workspace_user_id_fk",
           "tableFrom": "work_item",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "owner_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9720,9 +9165,7 @@
         "work_item_task_key_unique": {
           "name": "work_item_task_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "task_key"
-          ]
+          "columns": ["task_key"]
         }
       },
       "policies": {},
@@ -9823,12 +9266,8 @@
           "name": "work_item_event_item_id_work_item_id_fk",
           "tableFrom": "work_item_event",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9838,10 +9277,7 @@
         "work_item_event_item_id_version_unique": {
           "name": "work_item_event_item_id_version_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "item_id",
-            "version"
-          ]
+          "columns": ["item_id", "version"]
         }
       },
       "policies": {},
@@ -9896,12 +9332,8 @@
           "name": "work_item_linear_read_item_id_work_item_id_fk",
           "tableFrom": "work_item_linear_read",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9909,10 +9341,7 @@
       "compositePrimaryKeys": {
         "work_item_linear_read_item_id_kind_pk": {
           "name": "work_item_linear_read_item_id_kind_pk",
-          "columns": [
-            "item_id",
-            "kind"
-          ]
+          "columns": ["item_id", "kind"]
         }
       },
       "uniqueConstraints": {},
@@ -9966,12 +9395,8 @@
           "name": "work_item_merge_settings_item_id_work_item_id_fk",
           "tableFrom": "work_item_merge_settings",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10026,12 +9451,8 @@
           "name": "work_item_repository_item_id_work_item_id_fk",
           "tableFrom": "work_item_repository",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10077,12 +9498,8 @@
           "name": "work_item_repository_question_item_id_work_item_id_fk",
           "tableFrom": "work_item_repository_question",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -10090,12 +9507,8 @@
           "name": "work_item_repository_question_question_id_question_id_fk",
           "tableFrom": "work_item_repository_question",
           "tableTo": "question",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10154,12 +9567,8 @@
           "name": "work_item_scheduling_item_id_work_item_id_fk",
           "tableFrom": "work_item_scheduling",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10214,12 +9623,8 @@
           "name": "work_item_specification_item_id_work_item_id_fk",
           "tableFrom": "work_item_specification",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10282,12 +9687,8 @@
           "name": "work_item_task_item_id_work_item_id_fk",
           "tableFrom": "work_item_task",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10394,12 +9795,8 @@
           "name": "candidate_risk_item_id_work_item_id_fk",
           "tableFrom": "candidate_risk",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10407,10 +9804,7 @@
       "compositePrimaryKeys": {
         "candidate_risk_item_id_head_sha_pk": {
           "name": "candidate_risk_item_id_head_sha_pk",
-          "columns": [
-            "item_id",
-            "head_sha"
-          ]
+          "columns": ["item_id", "head_sha"]
         }
       },
       "uniqueConstraints": {},
@@ -10477,12 +9871,8 @@
           "name": "ci_rerun_item_id_work_item_id_fk",
           "tableFrom": "ci_rerun",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -10490,11 +9880,7 @@
       "compositePrimaryKeys": {
         "ci_rerun_item_id_head_sha_source_pk": {
           "name": "ci_rerun_item_id_head_sha_source_pk",
-          "columns": [
-            "item_id",
-            "head_sha",
-            "source"
-          ]
+          "columns": ["item_id", "head_sha", "source"]
         }
       },
       "uniqueConstraints": {},
@@ -10566,12 +9952,8 @@
           "name": "ci_round_item_id_work_item_id_fk",
           "tableFrom": "ci_round",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10579,10 +9961,7 @@
       "compositePrimaryKeys": {
         "ci_round_item_id_head_pk": {
           "name": "ci_round_item_id_head_pk",
-          "columns": [
-            "item_id",
-            "head"
-          ]
+          "columns": ["item_id", "head"]
         }
       },
       "uniqueConstraints": {},
@@ -10680,12 +10059,8 @@
           "name": "closeout_bypass_check_question_id_question_id_fk",
           "tableFrom": "closeout_bypass_check",
           "tableTo": "question",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10693,10 +10068,7 @@
       "compositePrimaryKeys": {
         "closeout_bypass_check_question_id_check_id_pk": {
           "name": "closeout_bypass_check_question_id_check_id_pk",
-          "columns": [
-            "question_id",
-            "check_id"
-          ]
+          "columns": ["question_id", "check_id"]
         }
       },
       "uniqueConstraints": {},
@@ -10756,10 +10128,7 @@
       "compositePrimaryKeys": {
         "closeout_evidence_object_task_path_pk": {
           "name": "closeout_evidence_object_task_path_pk",
-          "columns": [
-            "task",
-            "path"
-          ]
+          "columns": ["task", "path"]
         }
       },
       "uniqueConstraints": {},
@@ -11104,12 +10473,8 @@
           "name": "closeout_recovery_question_id_question_id_fk",
           "tableFrom": "closeout_recovery",
           "tableTo": "question",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11117,12 +10482,8 @@
           "name": "closeout_recovery_item_id_work_item_id_fk",
           "tableFrom": "closeout_recovery",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11168,12 +10529,8 @@
           "name": "closeout_retry_window_job_id_job_id_fk",
           "tableFrom": "closeout_retry_window",
           "tableTo": "job",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["job_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11181,12 +10538,8 @@
           "name": "closeout_retry_window_item_id_work_item_id_fk",
           "tableFrom": "closeout_retry_window",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11194,10 +10547,7 @@
       "compositePrimaryKeys": {
         "closeout_retry_window_job_id_activation_id_pk": {
           "name": "closeout_retry_window_job_id_activation_id_pk",
-          "columns": [
-            "job_id",
-            "activation_id"
-          ]
+          "columns": ["job_id", "activation_id"]
         }
       },
       "uniqueConstraints": {},
@@ -11240,12 +10590,8 @@
           "name": "closeout_round_item_id_work_item_id_fk",
           "tableFrom": "closeout_round",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11253,10 +10599,7 @@
       "compositePrimaryKeys": {
         "closeout_round_item_id_head_pk": {
           "name": "closeout_round_item_id_head_pk",
-          "columns": [
-            "item_id",
-            "head"
-          ]
+          "columns": ["item_id", "head"]
         }
       },
       "uniqueConstraints": {},
@@ -11459,12 +10802,8 @@
           "name": "closeout_step_progress_id_closeout_progress_id_fk",
           "tableFrom": "closeout_step",
           "tableTo": "closeout_progress",
-          "columnsFrom": [
-            "progress_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["progress_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11472,10 +10811,7 @@
       "compositePrimaryKeys": {
         "closeout_step_progress_id_step_id_pk": {
           "name": "closeout_step_progress_id_step_id_pk",
-          "columns": [
-            "progress_id",
-            "step_id"
-          ]
+          "columns": ["progress_id", "step_id"]
         }
       },
       "uniqueConstraints": {},
@@ -11617,12 +10953,8 @@
           "name": "evidence_item_id_work_item_id_fk",
           "tableFrom": "evidence",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11823,12 +11155,8 @@
           "name": "finding_group_workspace_id_workspace_id_fk",
           "tableFrom": "finding_group",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11836,12 +11164,8 @@
           "name": "finding_group_run_id_finding_group_run_id_fk",
           "tableFrom": "finding_group",
           "tableTo": "finding_group_run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11953,12 +11277,8 @@
           "name": "finding_group_run_workspace_id_workspace_id_fk",
           "tableFrom": "finding_group_run",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11968,10 +11288,7 @@
         "finding_group_run_workspace_id_day_unique": {
           "name": "finding_group_run_workspace_id_day_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "day"
-          ]
+          "columns": ["workspace_id", "day"]
         }
       },
       "policies": {},
@@ -12261,9 +11578,7 @@
         "review_escape_trigger_key_unique": {
           "name": "review_escape_trigger_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "trigger_key"
-          ]
+          "columns": ["trigger_key"]
         }
       },
       "policies": {},
@@ -12494,12 +11809,8 @@
           "name": "review_finding_first_item_id_work_item_id_fk",
           "tableFrom": "review_finding",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "first_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["first_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12507,12 +11818,8 @@
           "name": "review_finding_last_item_id_work_item_id_fk",
           "tableFrom": "review_finding",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "last_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["last_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12522,9 +11829,7 @@
         "review_finding_dedupe_key_unique": {
           "name": "review_finding_dedupe_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "dedupe_key"
-          ]
+          "columns": ["dedupe_key"]
         }
       },
       "policies": {},
@@ -12737,12 +12042,8 @@
           "name": "review_finding_item_finding_id_review_finding_id_fk",
           "tableFrom": "review_finding_item",
           "tableTo": "review_finding",
-          "columnsFrom": [
-            "finding_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["finding_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -12750,12 +12051,8 @@
           "name": "review_finding_item_item_id_work_item_id_fk",
           "tableFrom": "review_finding_item",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12763,10 +12060,7 @@
       "compositePrimaryKeys": {
         "review_finding_item_finding_id_item_id_pk": {
           "name": "review_finding_item_finding_id_item_id_pk",
-          "columns": [
-            "finding_id",
-            "item_id"
-          ]
+          "columns": ["finding_id", "item_id"]
         }
       },
       "uniqueConstraints": {},
@@ -12915,10 +12209,7 @@
         "review_reply_restart_key_number_unique": {
           "name": "review_reply_restart_key_number_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "restart_key",
-            "number"
-          ]
+          "columns": ["restart_key", "number"]
         }
       },
       "policies": {},
@@ -12967,12 +12258,8 @@
           "name": "risk_auto_context_item_id_work_item_id_fk",
           "tableFrom": "risk_auto_context",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -12980,10 +12267,7 @@
       "compositePrimaryKeys": {
         "risk_auto_context_item_id_head_pk": {
           "name": "risk_auto_context_item_id_head_pk",
-          "columns": [
-            "item_id",
-            "head"
-          ]
+          "columns": ["item_id", "head"]
         }
       },
       "uniqueConstraints": {},
@@ -13044,12 +12328,8 @@
           "name": "risk_fix_item_id_work_item_id_fk",
           "tableFrom": "risk_fix",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13057,10 +12337,7 @@
       "compositePrimaryKeys": {
         "risk_fix_item_id_head_sha_pk": {
           "name": "risk_fix_item_id_head_sha_pk",
-          "columns": [
-            "item_id",
-            "head_sha"
-          ]
+          "columns": ["item_id", "head_sha"]
         }
       },
       "uniqueConstraints": {},
@@ -13145,12 +12422,8 @@
           "name": "suggested_finding_item_id_work_item_id_fk",
           "tableFrom": "suggested_finding",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13158,10 +12431,7 @@
       "compositePrimaryKeys": {
         "suggested_finding_item_id_finding_id_pk": {
           "name": "suggested_finding_item_id_finding_id_pk",
-          "columns": [
-            "item_id",
-            "finding_id"
-          ]
+          "columns": ["item_id", "finding_id"]
         }
       },
       "uniqueConstraints": {},
@@ -13219,12 +12489,8 @@
           "name": "suggestion_turn_item_id_work_item_id_fk",
           "tableFrom": "suggestion_turn",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13420,12 +12686,8 @@
           "name": "visual_review_mark_question_id_visual_review_question_id_fk",
           "tableFrom": "visual_review_mark",
           "tableTo": "visual_review",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "question_id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["question_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13433,12 +12695,8 @@
           "name": "visual_review_mark_evidence_id_evidence_id_fk",
           "tableFrom": "visual_review_mark",
           "tableTo": "evidence",
-          "columnsFrom": [
-            "evidence_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["evidence_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13637,12 +12895,8 @@
           "name": "member_vm_runner_id_runner_id_fk",
           "tableFrom": "member_vm",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13650,14 +12904,8 @@
           "name": "member_vm_workspace_id_user_id_workspace_member_workspace_id_user_id_fk",
           "tableFrom": "member_vm",
           "tableTo": "workspace_member",
-          "columnsFrom": [
-            "workspace_id",
-            "user_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "user_id"
-          ],
+          "columnsFrom": ["workspace_id", "user_id"],
+          "columnsTo": ["workspace_id", "user_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13667,9 +12915,7 @@
         "member_vm_vm_name_unique": {
           "name": "member_vm_vm_name_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "vm_name"
-          ]
+          "columns": ["vm_name"]
         }
       },
       "policies": {},
@@ -13848,14 +13094,8 @@
           "name": "runner_workspace_id_owner_user_id_workspace_member_workspace_id_user_id_fk",
           "tableFrom": "runner",
           "tableTo": "workspace_member",
-          "columnsFrom": [
-            "workspace_id",
-            "owner_user_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "user_id"
-          ],
+          "columnsFrom": ["workspace_id", "owner_user_id"],
+          "columnsTo": ["workspace_id", "user_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13938,12 +13178,8 @@
           "name": "runner_agent_runner_id_runner_id_fk",
           "tableFrom": "runner_agent",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13951,11 +13187,7 @@
       "compositePrimaryKeys": {
         "runner_agent_runner_id_agent_status_pk": {
           "name": "runner_agent_runner_id_agent_status_pk",
-          "columns": [
-            "runner_id",
-            "agent",
-            "status"
-          ]
+          "columns": ["runner_id", "agent", "status"]
         }
       },
       "uniqueConstraints": {},
@@ -14031,12 +13263,8 @@
           "name": "runner_agent_policy_runner_id_runner_id_fk",
           "tableFrom": "runner_agent_policy",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14044,10 +13272,7 @@
       "compositePrimaryKeys": {
         "runner_agent_policy_runner_id_agent_pk": {
           "name": "runner_agent_policy_runner_id_agent_pk",
-          "columns": [
-            "runner_id",
-            "agent"
-          ]
+          "columns": ["runner_id", "agent"]
         }
       },
       "uniqueConstraints": {},
@@ -14129,12 +13354,8 @@
           "name": "runner_agent_target_runner_id_runner_id_fk",
           "tableFrom": "runner_agent_target",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14142,10 +13363,7 @@
       "compositePrimaryKeys": {
         "runner_agent_target_runner_id_agent_pk": {
           "name": "runner_agent_target_runner_id_agent_pk",
-          "columns": [
-            "runner_id",
-            "agent"
-          ]
+          "columns": ["runner_id", "agent"]
         }
       },
       "uniqueConstraints": {},
@@ -14193,12 +13411,8 @@
           "name": "runner_agent_usage_runner_id_runner_id_fk",
           "tableFrom": "runner_agent_usage",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -14206,10 +13420,7 @@
       "compositePrimaryKeys": {
         "runner_agent_usage_runner_id_agent_pk": {
           "name": "runner_agent_usage_runner_id_agent_pk",
-          "columns": [
-            "runner_id",
-            "agent"
-          ]
+          "columns": ["runner_id", "agent"]
         }
       },
       "uniqueConstraints": {},
@@ -14258,12 +13469,8 @@
           "name": "runner_capacity_runner_id_runner_id_fk",
           "tableFrom": "runner_capacity",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14362,12 +13569,8 @@
           "name": "runner_certificate_runner_id_runner_id_fk",
           "tableFrom": "runner_certificate",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14377,9 +13580,7 @@
         "runner_certificate_serial_unique": {
           "name": "runner_certificate_serial_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "serial"
-          ]
+          "columns": ["serial"]
         }
       },
       "policies": {},
@@ -14517,12 +13718,8 @@
           "name": "runner_command_runner_id_runner_id_fk",
           "tableFrom": "runner_command",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14530,12 +13727,8 @@
           "name": "runner_command_run_id_run_id_fk",
           "tableFrom": "runner_command",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14545,9 +13738,7 @@
         "runner_command_id_unique": {
           "name": "runner_command_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "id"
-          ]
+          "columns": ["id"]
         }
       },
       "policies": {},
@@ -14660,12 +13851,8 @@
           "name": "runner_enrollment_runner_id_runner_id_fk",
           "tableFrom": "runner_enrollment",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14673,14 +13860,8 @@
           "name": "runner_enrollment_workspace_id_user_id_workspace_member_workspace_id_user_id_fk",
           "tableFrom": "runner_enrollment",
           "tableTo": "workspace_member",
-          "columnsFrom": [
-            "workspace_id",
-            "user_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "user_id"
-          ],
+          "columnsFrom": ["workspace_id", "user_id"],
+          "columnsTo": ["workspace_id", "user_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14690,9 +13871,7 @@
         "runner_enrollment_token_hash_unique": {
           "name": "runner_enrollment_token_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token_hash"
-          ]
+          "columns": ["token_hash"]
         }
       },
       "policies": {},
@@ -14803,12 +13982,8 @@
           "name": "runner_event_run_id_runner_work_run_id_fk",
           "tableFrom": "runner_event",
           "tableTo": "runner_work",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "run_id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["run_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14816,11 +13991,7 @@
       "compositePrimaryKeys": {
         "runner_event_run_id_generation_sequence_pk": {
           "name": "runner_event_run_id_generation_sequence_pk",
-          "columns": [
-            "run_id",
-            "generation",
-            "sequence"
-          ]
+          "columns": ["run_id", "generation", "sequence"]
         }
       },
       "uniqueConstraints": {},
@@ -14996,12 +14167,8 @@
           "name": "runner_execution_usage_runner_id_runner_id_fk",
           "tableFrom": "runner_execution_usage",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15009,12 +14176,8 @@
           "name": "runner_execution_usage_owner_user_id_workspace_user_id_fk",
           "tableFrom": "runner_execution_usage",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "owner_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15022,12 +14185,8 @@
           "name": "runner_execution_usage_item_id_work_item_id_fk",
           "tableFrom": "runner_execution_usage",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15035,12 +14194,8 @@
           "name": "runner_execution_usage_run_id_run_id_fk",
           "tableFrom": "runner_execution_usage",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15227,11 +14382,7 @@
       "compositePrimaryKeys": {
         "runner_follow_up_run_id_generation_sequence_pk": {
           "name": "runner_follow_up_run_id_generation_sequence_pk",
-          "columns": [
-            "run_id",
-            "generation",
-            "sequence"
-          ]
+          "columns": ["run_id", "generation", "sequence"]
         }
       },
       "uniqueConstraints": {},
@@ -15279,12 +14430,8 @@
           "name": "runner_health_result_command_id_runner_command_id_fk",
           "tableFrom": "runner_health_result",
           "tableTo": "runner_command",
-          "columnsFrom": [
-            "command_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["command_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15292,12 +14439,8 @@
           "name": "runner_health_result_runner_id_runner_id_fk",
           "tableFrom": "runner_health_result",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15419,12 +14562,8 @@
           "name": "runner_helper_runner_id_runner_id_fk",
           "tableFrom": "runner_helper",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15432,12 +14571,8 @@
           "name": "runner_helper_workspace_id_workspace_id_fk",
           "tableFrom": "runner_helper",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15445,12 +14580,8 @@
           "name": "runner_helper_session_id_linear_session_session_id_fk",
           "tableFrom": "runner_helper",
           "tableTo": "linear_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "session_id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15597,12 +14728,8 @@
           "name": "runner_host_status_runner_id_runner_id_fk",
           "tableFrom": "runner_host_status",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15769,12 +14896,8 @@
           "name": "runner_login_id_runner_command_id_fk",
           "tableFrom": "runner_login",
           "tableTo": "runner_command",
-          "columnsFrom": [
-            "id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15782,12 +14905,8 @@
           "name": "runner_login_runner_id_runner_id_fk",
           "tableFrom": "runner_login",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15795,12 +14914,8 @@
           "name": "runner_login_workspace_id_workspace_id_fk",
           "tableFrom": "runner_login",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15808,12 +14923,8 @@
           "name": "runner_login_user_id_workspace_user_id_fk",
           "tableFrom": "runner_login",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15821,12 +14932,8 @@
           "name": "runner_login_binding_id_agent_account_binding_id_fk",
           "tableFrom": "runner_login",
           "tableTo": "agent_account_binding",
-          "columnsFrom": [
-            "binding_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["binding_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15934,12 +15041,8 @@
           "name": "runner_question_answer_policy_answer_digest_runner_policy_answer_digest_fk",
           "tableFrom": "runner_question_answer",
           "tableTo": "runner_policy_answer",
-          "columnsFrom": [
-            "policy_answer_digest"
-          ],
-          "columnsTo": [
-            "digest"
-          ],
+          "columnsFrom": ["policy_answer_digest"],
+          "columnsTo": ["digest"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15947,16 +15050,8 @@
           "name": "runner_question_answer_run_id_generation_sequence_runner_event_run_id_generation_sequence_fk",
           "tableFrom": "runner_question_answer",
           "tableTo": "runner_event",
-          "columnsFrom": [
-            "run_id",
-            "generation",
-            "sequence"
-          ],
-          "columnsTo": [
-            "run_id",
-            "generation",
-            "sequence"
-          ],
+          "columnsFrom": ["run_id", "generation", "sequence"],
+          "columnsTo": ["run_id", "generation", "sequence"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15964,11 +15059,7 @@
       "compositePrimaryKeys": {
         "runner_question_answer_run_id_generation_sequence_pk": {
           "name": "runner_question_answer_run_id_generation_sequence_pk",
-          "columns": [
-            "run_id",
-            "generation",
-            "sequence"
-          ]
+          "columns": ["run_id", "generation", "sequence"]
         }
       },
       "uniqueConstraints": {},
@@ -16016,12 +15107,8 @@
           "name": "runner_repositories_runner_id_runner_id_fk",
           "tableFrom": "runner_repositories",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -16137,12 +15224,8 @@
           "name": "runner_repository_command_runner_id_runner_id_fk",
           "tableFrom": "runner_repository_command",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16150,12 +15233,8 @@
           "name": "runner_repository_command_item_id_work_item_id_fk",
           "tableFrom": "runner_repository_command",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16232,12 +15311,8 @@
           "name": "runner_reservation_run_id_run_id_fk",
           "tableFrom": "runner_reservation",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16245,12 +15320,8 @@
           "name": "runner_reservation_runner_id_runner_id_fk",
           "tableFrom": "runner_reservation",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16302,12 +15373,8 @@
           "name": "runner_result_run_id_runner_work_run_id_fk",
           "tableFrom": "runner_result",
           "tableTo": "runner_work",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "run_id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["run_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16315,12 +15382,8 @@
           "name": "runner_result_command_id_runner_command_id_fk",
           "tableFrom": "runner_result",
           "tableTo": "runner_command",
-          "columnsFrom": [
-            "command_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["command_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16328,10 +15391,7 @@
       "compositePrimaryKeys": {
         "runner_result_run_id_generation_pk": {
           "name": "runner_result_run_id_generation_pk",
-          "columns": [
-            "run_id",
-            "generation"
-          ]
+          "columns": ["run_id", "generation"]
         }
       },
       "uniqueConstraints": {},
@@ -16391,12 +15451,8 @@
           "name": "runner_runtime_runner_id_runner_id_fk",
           "tableFrom": "runner_runtime",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16404,11 +15460,7 @@
       "compositePrimaryKeys": {
         "runner_runtime_runner_id_tool_version_pk": {
           "name": "runner_runtime_runner_id_tool_version_pk",
-          "columns": [
-            "runner_id",
-            "tool",
-            "version"
-          ]
+          "columns": ["runner_id", "tool", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -16468,12 +15520,8 @@
           "name": "runner_session_move_run_id_run_id_fk",
           "tableFrom": "runner_session_move",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16481,12 +15529,8 @@
           "name": "runner_session_move_runner_id_runner_id_fk",
           "tableFrom": "runner_session_move",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16561,12 +15605,8 @@
           "name": "runner_setup_hold_item_id_work_item_id_fk",
           "tableFrom": "runner_setup_hold",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16574,12 +15614,8 @@
           "name": "runner_setup_hold_owner_user_id_workspace_user_id_fk",
           "tableFrom": "runner_setup_hold",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "owner_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16624,12 +15660,8 @@
           "name": "runner_setup_resume_item_id_work_item_id_fk",
           "tableFrom": "runner_setup_resume",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16637,12 +15669,8 @@
           "name": "runner_setup_resume_run_id_run_id_fk",
           "tableFrom": "runner_setup_resume",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16712,12 +15740,8 @@
           "name": "runner_skill_runner_id_runner_id_fk",
           "tableFrom": "runner_skill",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16725,10 +15749,7 @@
       "compositePrimaryKeys": {
         "runner_skill_runner_id_name_pk": {
           "name": "runner_skill_runner_id_name_pk",
-          "columns": [
-            "runner_id",
-            "name"
-          ]
+          "columns": ["runner_id", "name"]
         }
       },
       "uniqueConstraints": {},
@@ -16776,12 +15797,8 @@
           "name": "runner_slot_move_item_id_work_item_id_fk",
           "tableFrom": "runner_slot_move",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -16937,12 +15954,8 @@
           "name": "runner_transcript_run_id_run_id_fk",
           "tableFrom": "runner_transcript",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16950,12 +15963,8 @@
           "name": "runner_transcript_command_id_runner_command_id_fk",
           "tableFrom": "runner_transcript",
           "tableTo": "runner_command",
-          "columnsFrom": [
-            "command_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["command_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16963,12 +15972,8 @@
           "name": "runner_transcript_workspace_id_workspace_id_fk",
           "tableFrom": "runner_transcript",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16976,19 +15981,14 @@
       "compositePrimaryKeys": {
         "runner_transcript_run_id_generation_pk": {
           "name": "runner_transcript_run_id_generation_pk",
-          "columns": [
-            "run_id",
-            "generation"
-          ]
+          "columns": ["run_id", "generation"]
         }
       },
       "uniqueConstraints": {
         "runner_transcript_command_id_unique": {
           "name": "runner_transcript_command_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "command_id"
-          ]
+          "columns": ["command_id"]
         }
       },
       "policies": {},
@@ -17059,14 +16059,8 @@
           "name": "runner_transcript_chunk_run_id_generation_runner_transcript_run_id_generation_fk",
           "tableFrom": "runner_transcript_chunk",
           "tableTo": "runner_transcript",
-          "columnsFrom": [
-            "run_id",
-            "generation"
-          ],
-          "columnsTo": [
-            "run_id",
-            "generation"
-          ],
+          "columnsFrom": ["run_id", "generation"],
+          "columnsTo": ["run_id", "generation"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -17074,11 +16068,7 @@
       "compositePrimaryKeys": {
         "runner_transcript_chunk_run_id_generation_offset_pk": {
           "name": "runner_transcript_chunk_run_id_generation_offset_pk",
-          "columns": [
-            "run_id",
-            "generation",
-            "offset"
-          ]
+          "columns": ["run_id", "generation", "offset"]
         }
       },
       "uniqueConstraints": {},
@@ -17228,12 +16218,8 @@
           "name": "runner_work_run_id_run_id_fk",
           "tableFrom": "runner_work",
           "tableTo": "run",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -17241,12 +16227,8 @@
           "name": "runner_work_runner_id_runner_id_fk",
           "tableFrom": "runner_work",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -17254,12 +16236,8 @@
           "name": "runner_work_workspace_id_workspace_id_fk",
           "tableFrom": "runner_work",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -17269,9 +16247,7 @@
         "runner_work_command_id_unique": {
           "name": "runner_work_command_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "command_id"
-          ]
+          "columns": ["command_id"]
         }
       },
       "policies": {},
@@ -17330,12 +16306,8 @@
           "name": "runner_work_grant_run_id_runner_work_run_id_fk",
           "tableFrom": "runner_work_grant",
           "tableTo": "runner_work",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "run_id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["run_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -17512,9 +16484,7 @@
         "job_job_key_unique": {
           "name": "job_job_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "job_key"
-          ]
+          "columns": ["job_key"]
         }
       },
       "policies": {},
@@ -17585,12 +16555,8 @@
           "name": "scheduler_admission_item_id_work_item_id_fk",
           "tableFrom": "scheduler_admission",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -17598,12 +16564,8 @@
           "name": "scheduler_admission_job_id_job_id_fk",
           "tableFrom": "scheduler_admission",
           "tableTo": "job",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["job_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -17611,12 +16573,8 @@
           "name": "scheduler_admission_session_id_linear_session_session_id_fk",
           "tableFrom": "scheduler_admission",
           "tableTo": "linear_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "session_id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -17626,9 +16584,7 @@
         "scheduler_admission_job_id_unique": {
           "name": "scheduler_admission_job_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "job_id"
-          ]
+          "columns": ["job_id"]
         }
       },
       "policies": {},
@@ -17778,10 +16734,7 @@
       "compositePrimaryKeys": {
         "credential_kind_workspace_pk": {
           "name": "credential_kind_workspace_pk",
-          "columns": [
-            "kind",
-            "workspace"
-          ]
+          "columns": ["kind", "workspace"]
         }
       },
       "uniqueConstraints": {},
@@ -18326,12 +17279,8 @@
           "name": "outbox_activity_run_id_run_id_fk",
           "tableFrom": "outbox",
           "tableTo": "run",
-          "columnsFrom": [
-            "activity_run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -18341,9 +17290,7 @@
         "outbox_idempotency_key_unique": {
           "name": "outbox_idempotency_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "idempotency_key"
-          ]
+          "columns": ["idempotency_key"]
         }
       },
       "policies": {},
@@ -18405,10 +17352,7 @@
       "compositePrimaryKeys": {
         "outbox_session_fence_target_ordering_key_pk": {
           "name": "outbox_session_fence_target_ordering_key_pk",
-          "columns": [
-            "target",
-            "ordering_key"
-          ]
+          "columns": ["target", "ordering_key"]
         }
       },
       "uniqueConstraints": {},
@@ -18525,12 +17469,8 @@
           "name": "decision_memory_workspace_id_workspace_id_fk",
           "tableFrom": "decision_memory",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -18538,12 +17478,8 @@
           "name": "decision_memory_question_id_question_id_fk",
           "tableFrom": "decision_memory",
           "tableTo": "question",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -18551,12 +17487,8 @@
           "name": "decision_memory_saved_by_workspace_user_id_fk",
           "tableFrom": "decision_memory",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "saved_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["saved_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -18564,12 +17496,8 @@
           "name": "decision_memory_updated_by_workspace_user_id_fk",
           "tableFrom": "decision_memory",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["updated_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -18579,9 +17507,7 @@
         "decision_memory_question_id_unique": {
           "name": "decision_memory_question_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "question_id"
-          ]
+          "columns": ["question_id"]
         }
       },
       "policies": {},
@@ -18658,12 +17584,8 @@
           "name": "decision_suggestion_question_id_question_id_fk",
           "tableFrom": "decision_suggestion",
           "tableTo": "question",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -18671,12 +17593,8 @@
           "name": "decision_suggestion_decision_id_decision_memory_id_fk",
           "tableFrom": "decision_suggestion",
           "tableTo": "decision_memory",
-          "columnsFrom": [
-            "decision_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["decision_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -18686,10 +17604,7 @@
         "decision_suggestion_question_id_decision_id_unique": {
           "name": "decision_suggestion_question_id_decision_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "question_id",
-            "decision_id"
-          ]
+          "columns": ["question_id", "decision_id"]
         }
       },
       "policies": {},
@@ -18825,12 +17740,8 @@
           "name": "link_ask_question_id_question_id_fk",
           "tableFrom": "link_ask",
           "tableTo": "question",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -18929,12 +17840,8 @@
           "name": "plan_proposal_item_id_work_item_id_fk",
           "tableFrom": "plan_proposal",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -19268,12 +18175,8 @@
           "name": "agent_account_workspace_id_workspace_id_fk",
           "tableFrom": "agent_account",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -19281,14 +18184,8 @@
           "name": "agent_account_owner_fk",
           "tableFrom": "agent_account",
           "tableTo": "workspace_member",
-          "columnsFrom": [
-            "workspace_id",
-            "owner_user_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "user_id"
-          ],
+          "columnsFrom": ["workspace_id", "owner_user_id"],
+          "columnsTo": ["workspace_id", "user_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -19298,11 +18195,7 @@
         "agent_account_id_workspace_id_agent_unique": {
           "name": "agent_account_id_workspace_id_agent_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "workspace_id",
-            "agent"
-          ]
+          "columns": ["id", "workspace_id", "agent"]
         }
       },
       "policies": {},
@@ -19431,12 +18324,8 @@
           "name": "agent_account_binding_runner_id_runner_id_fk",
           "tableFrom": "agent_account_binding",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -19444,16 +18333,8 @@
           "name": "agent_account_binding_account_id_workspace_id_agent_agent_account_id_workspace_id_agent_fk",
           "tableFrom": "agent_account_binding",
           "tableTo": "agent_account",
-          "columnsFrom": [
-            "account_id",
-            "workspace_id",
-            "agent"
-          ],
-          "columnsTo": [
-            "id",
-            "workspace_id",
-            "agent"
-          ],
+          "columnsFrom": ["account_id", "workspace_id", "agent"],
+          "columnsTo": ["id", "workspace_id", "agent"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -19520,12 +18401,8 @@
           "name": "agent_account_credential_account_id_agent_account_id_fk",
           "tableFrom": "agent_account_credential",
           "tableTo": "agent_account",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -19533,12 +18410,8 @@
           "name": "agent_account_credential_runner_id_runner_id_fk",
           "tableFrom": "agent_account_credential",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -19692,12 +18565,8 @@
           "name": "agent_account_health_workspace_id_workspace_id_fk",
           "tableFrom": "agent_account_health",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -19705,12 +18574,8 @@
           "name": "agent_account_health_binding_id_agent_account_binding_id_fk",
           "tableFrom": "agent_account_health",
           "tableTo": "agent_account_binding",
-          "columnsFrom": [
-            "binding_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["binding_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -19718,12 +18583,8 @@
           "name": "agent_account_health_runner_id_runner_id_fk",
           "tableFrom": "agent_account_health",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -19731,11 +18592,7 @@
       "compositePrimaryKeys": {
         "agent_account_health_kind_scope_id_model_pk": {
           "name": "agent_account_health_kind_scope_id_model_pk",
-          "columns": [
-            "kind",
-            "scope_id",
-            "model"
-          ]
+          "columns": ["kind", "scope_id", "model"]
         }
       },
       "uniqueConstraints": {},
@@ -19823,12 +18680,8 @@
           "name": "runner_account_capability_runner_id_runner_id_fk",
           "tableFrom": "runner_account_capability",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -19919,12 +18772,8 @@
           "name": "runner_command_account_runner_id_runner_id_fk",
           "tableFrom": "runner_command_account",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -19932,12 +18781,8 @@
           "name": "runner_command_account_binding_id_agent_account_binding_id_fk",
           "tableFrom": "runner_command_account",
           "tableTo": "agent_account_binding",
-          "columnsFrom": [
-            "binding_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["binding_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -19945,16 +18790,8 @@
           "name": "runner_command_account_account_id_workspace_id_agent_agent_account_id_workspace_id_agent_fk",
           "tableFrom": "runner_command_account",
           "tableTo": "agent_account",
-          "columnsFrom": [
-            "account_id",
-            "workspace_id",
-            "agent"
-          ],
-          "columnsTo": [
-            "id",
-            "workspace_id",
-            "agent"
-          ],
+          "columnsFrom": ["account_id", "workspace_id", "agent"],
+          "columnsTo": ["id", "workspace_id", "agent"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -20029,12 +18866,8 @@
           "name": "github_attribution_request_session_hash_workspace_session_token_hash_fk",
           "tableFrom": "github_attribution_request",
           "tableTo": "workspace_session",
-          "columnsFrom": [
-            "session_hash"
-          ],
-          "columnsTo": [
-            "token_hash"
-          ],
+          "columnsFrom": ["session_hash"],
+          "columnsTo": ["token_hash"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -20042,12 +18875,8 @@
           "name": "github_attribution_request_workspace_id_workspace_id_fk",
           "tableFrom": "github_attribution_request",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -20055,12 +18884,8 @@
           "name": "github_attribution_request_user_id_workspace_user_id_fk",
           "tableFrom": "github_attribution_request",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -20159,12 +18984,8 @@
           "name": "verified_github_attribution_workspace_id_workspace_id_fk",
           "tableFrom": "verified_github_attribution",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -20172,12 +18993,8 @@
           "name": "verified_github_attribution_user_id_workspace_user_id_fk",
           "tableFrom": "verified_github_attribution",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -20185,10 +19002,7 @@
       "compositePrimaryKeys": {
         "verified_github_attribution_workspace_id_user_id_pk": {
           "name": "verified_github_attribution_workspace_id_user_id_pk",
-          "columns": [
-            "workspace_id",
-            "user_id"
-          ]
+          "columns": ["workspace_id", "user_id"]
         }
       },
       "uniqueConstraints": {},
@@ -20244,9 +19058,7 @@
         "workspace_linear_organization_id_unique": {
           "name": "workspace_linear_organization_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "linear_organization_id"
-          ]
+          "columns": ["linear_organization_id"]
         }
       },
       "policies": {},
@@ -20311,12 +19123,8 @@
           "name": "workspace_access_audit_workspace_id_workspace_id_fk",
           "tableFrom": "workspace_access_audit",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -20324,12 +19132,8 @@
           "name": "workspace_access_audit_user_id_workspace_user_id_fk",
           "tableFrom": "workspace_access_audit",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -20439,12 +19243,8 @@
           "name": "workspace_assignment_session_id_linear_session_session_id_fk",
           "tableFrom": "workspace_assignment",
           "tableTo": "linear_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "session_id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -20452,12 +19252,8 @@
           "name": "workspace_assignment_workspace_id_workspace_id_fk",
           "tableFrom": "workspace_assignment",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -20465,19 +19261,14 @@
       "compositePrimaryKeys": {
         "workspace_assignment_session_id_generation_pk": {
           "name": "workspace_assignment_session_id_generation_pk",
-          "columns": [
-            "session_id",
-            "generation"
-          ]
+          "columns": ["session_id", "generation"]
         }
       },
       "uniqueConstraints": {
         "workspace_assignment_token_hash_unique": {
           "name": "workspace_assignment_token_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token_hash"
-          ]
+          "columns": ["token_hash"]
         }
       },
       "policies": {},
@@ -20575,12 +19366,8 @@
           "name": "workspace_github_connection_workspace_id_workspace_id_fk",
           "tableFrom": "workspace_github_connection",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -20588,12 +19375,8 @@
           "name": "workspace_github_connection_actor_id_workspace_user_id_fk",
           "tableFrom": "workspace_github_connection",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "actor_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -20670,12 +19453,8 @@
           "name": "workspace_github_oauth_workspace_id_workspace_id_fk",
           "tableFrom": "workspace_github_oauth",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -20683,12 +19462,8 @@
           "name": "workspace_github_oauth_user_id_workspace_user_id_fk",
           "tableFrom": "workspace_github_oauth",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -20775,12 +19550,8 @@
           "name": "workspace_member_workspace_id_workspace_id_fk",
           "tableFrom": "workspace_member",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -20788,12 +19559,8 @@
           "name": "workspace_member_user_id_workspace_user_id_fk",
           "tableFrom": "workspace_member",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -20801,12 +19568,8 @@
           "name": "workspace_member_revoked_by_workspace_user_id_fk",
           "tableFrom": "workspace_member",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "revoked_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["revoked_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -20814,10 +19577,7 @@
       "compositePrimaryKeys": {
         "workspace_member_workspace_id_user_id_pk": {
           "name": "workspace_member_workspace_id_user_id_pk",
-          "columns": [
-            "workspace_id",
-            "user_id"
-          ]
+          "columns": ["workspace_id", "user_id"]
         }
       },
       "uniqueConstraints": {},
@@ -20924,12 +19684,8 @@
           "name": "workspace_repository_workspace_id_workspace_id_fk",
           "tableFrom": "workspace_repository",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -20937,11 +19693,7 @@
       "compositePrimaryKeys": {
         "workspace_repository_workspace_id_repository_team_id_pk": {
           "name": "workspace_repository_workspace_id_repository_team_id_pk",
-          "columns": [
-            "workspace_id",
-            "repository",
-            "team_id"
-          ]
+          "columns": ["workspace_id", "repository", "team_id"]
         }
       },
       "uniqueConstraints": {},
@@ -21002,12 +19754,8 @@
           "name": "workspace_session_user_id_workspace_user_id_fk",
           "tableFrom": "workspace_session",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -21015,12 +19763,8 @@
           "name": "workspace_session_workspace_id_workspace_id_fk",
           "tableFrom": "workspace_session",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -21067,9 +19811,7 @@
         "workspace_user_linear_user_id_unique": {
           "name": "workspace_user_linear_user_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "linear_user_id"
-          ]
+          "columns": ["linear_user_id"]
         }
       },
       "policies": {},
@@ -21105,14 +19847,8 @@
           "name": "workspace_user_team_workspace_id_user_id_workspace_member_workspace_id_user_id_fk",
           "tableFrom": "workspace_user_team",
           "tableTo": "workspace_member",
-          "columnsFrom": [
-            "workspace_id",
-            "user_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "user_id"
-          ],
+          "columnsFrom": ["workspace_id", "user_id"],
+          "columnsTo": ["workspace_id", "user_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -21120,11 +19856,7 @@
       "compositePrimaryKeys": {
         "workspace_user_team_workspace_id_user_id_team_id_pk": {
           "name": "workspace_user_team_workspace_id_user_id_team_id_pk",
-          "columns": [
-            "workspace_id",
-            "user_id",
-            "team_id"
-          ]
+          "columns": ["workspace_id", "user_id", "team_id"]
         }
       },
       "uniqueConstraints": {},
@@ -21245,12 +19977,8 @@
           "name": "slack_conversation_work_item_id_work_item_id_fk",
           "tableFrom": "slack_conversation",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "work_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["work_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -21260,13 +19988,7 @@
         "slack_conversation_thread": {
           "name": "slack_conversation_thread",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "team_id",
-            "channel_id",
-            "thread_ts",
-            "install_generation"
-          ]
+          "columns": ["workspace_id", "team_id", "channel_id", "thread_ts", "install_generation"]
         }
       },
       "policies": {},
@@ -21581,12 +20303,8 @@
           "name": "slack_thread_note_conversation_id_slack_conversation_id_fk",
           "tableFrom": "slack_thread_note",
           "tableTo": "slack_conversation",
-          "columnsFrom": [
-            "conversation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["conversation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -21642,11 +20360,7 @@
       "compositePrimaryKeys": {
         "notebook_workspace_id_scope_kind_scope_id_pk": {
           "name": "notebook_workspace_id_scope_kind_scope_id_pk",
-          "columns": [
-            "workspace_id",
-            "scope_kind",
-            "scope_id"
-          ]
+          "columns": ["workspace_id", "scope_kind", "scope_id"]
         }
       },
       "uniqueConstraints": {},
@@ -21925,12 +20639,8 @@
           "name": "item_filed_issue_item_id_work_item_id_fk",
           "tableFrom": "item_filed_issue",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -21938,10 +20648,7 @@
       "compositePrimaryKeys": {
         "item_filed_issue_item_id_linear_issue_id_pk": {
           "name": "item_filed_issue_item_id_linear_issue_id_pk",
-          "columns": [
-            "item_id",
-            "linear_issue_id"
-          ]
+          "columns": ["item_id", "linear_issue_id"]
         }
       },
       "uniqueConstraints": {},
@@ -21984,12 +20691,8 @@
           "name": "linear_project_team_workspace_id_workspace_id_fk",
           "tableFrom": "linear_project_team",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -21997,11 +20700,7 @@
       "compositePrimaryKeys": {
         "linear_project_team_workspace_id_project_id_team_id_pk": {
           "name": "linear_project_team_workspace_id_project_id_team_id_pk",
-          "columns": [
-            "workspace_id",
-            "project_id",
-            "team_id"
-          ]
+          "columns": ["workspace_id", "project_id", "team_id"]
         }
       },
       "uniqueConstraints": {},
@@ -22426,12 +21125,8 @@
           "name": "issue_vm_workspace_id_workspace_id_fk",
           "tableFrom": "issue_vm",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -22439,12 +21134,8 @@
           "name": "issue_vm_item_id_work_item_id_fk",
           "tableFrom": "issue_vm",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -22452,12 +21143,8 @@
           "name": "issue_vm_member_user_id_workspace_user_id_fk",
           "tableFrom": "issue_vm",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "member_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["member_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -22465,12 +21152,8 @@
           "name": "issue_vm_host_runner_id_runner_id_fk",
           "tableFrom": "issue_vm",
           "tableTo": "runner",
-          "columnsFrom": [
-            "host_runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["host_runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -22478,12 +21161,8 @@
           "name": "issue_vm_runner_id_runner_id_fk",
           "tableFrom": "issue_vm",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -22584,12 +21263,8 @@
           "name": "issue_vm_awake_issue_vm_id_issue_vm_id_fk",
           "tableFrom": "issue_vm_awake",
           "tableTo": "issue_vm",
-          "columnsFrom": [
-            "issue_vm_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["issue_vm_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -22681,12 +21356,8 @@
           "name": "issue_vm_grant_workspace_id_workspace_id_fk",
           "tableFrom": "issue_vm_grant",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -22694,12 +21365,8 @@
           "name": "issue_vm_grant_member_user_id_workspace_user_id_fk",
           "tableFrom": "issue_vm_grant",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "member_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["member_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -22707,12 +21374,8 @@
           "name": "issue_vm_grant_granted_by_workspace_user_id_fk",
           "tableFrom": "issue_vm_grant",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "granted_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["granted_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -22781,12 +21444,8 @@
           "name": "issue_vm_oversize_workspace_id_workspace_id_fk",
           "tableFrom": "issue_vm_oversize",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -22794,10 +21453,7 @@
       "compositePrimaryKeys": {
         "issue_vm_oversize_workspace_id_repository_pk": {
           "name": "issue_vm_oversize_workspace_id_repository_pk",
-          "columns": [
-            "workspace_id",
-            "repository"
-          ]
+          "columns": ["workspace_id", "repository"]
         }
       },
       "uniqueConstraints": {},
@@ -22870,12 +21526,8 @@
           "name": "issue_vm_spend_workspace_id_workspace_id_fk",
           "tableFrom": "issue_vm_spend",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -22883,12 +21535,8 @@
           "name": "issue_vm_spend_updated_by_workspace_user_id_fk",
           "tableFrom": "issue_vm_spend",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["updated_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -22969,12 +21617,8 @@
           "name": "vm_host_runner_id_runner_id_fk",
           "tableFrom": "vm_host",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -23039,12 +21683,8 @@
           "name": "vm_host_disk_report_runner_id_vm_host_runner_id_fk",
           "tableFrom": "vm_host_disk_report",
           "tableTo": "vm_host",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "runner_id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["runner_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -23228,12 +21868,8 @@
           "name": "alert_event_delivery_event_row_id_alert_event_id_fk",
           "tableFrom": "alert_event_delivery",
           "tableTo": "alert_event",
-          "columnsFrom": [
-            "event_row_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["event_row_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -23241,10 +21877,7 @@
       "compositePrimaryKeys": {
         "alert_event_delivery_event_row_id_destination_pk": {
           "name": "alert_event_delivery_event_row_id_destination_pk",
-          "columns": [
-            "event_row_id",
-            "destination"
-          ]
+          "columns": ["event_row_id", "destination"]
         }
       },
       "uniqueConstraints": {},
@@ -23337,12 +21970,8 @@
           "name": "merge_wait_mark_item_id_work_item_id_fk",
           "tableFrom": "merge_wait_mark",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -23350,11 +21979,7 @@
       "compositePrimaryKeys": {
         "merge_wait_mark_item_id_head_kind_pk": {
           "name": "merge_wait_mark_item_id_head_kind_pk",
-          "columns": [
-            "item_id",
-            "head",
-            "kind"
-          ]
+          "columns": ["item_id", "head", "kind"]
         }
       },
       "uniqueConstraints": {},
@@ -23511,12 +22136,8 @@
           "name": "trace_export_item_id_work_item_id_fk",
           "tableFrom": "trace_export",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -23653,12 +22274,8 @@
           "name": "issue_split_item_id_work_item_id_fk",
           "tableFrom": "issue_split",
           "tableTo": "work_item",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -23732,12 +22349,8 @@
           "name": "issue_split_part_split_id_issue_split_id_fk",
           "tableFrom": "issue_split_part",
           "tableTo": "issue_split",
-          "columnsFrom": [
-            "split_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["split_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -23861,12 +22474,8 @@
           "name": "infra_cost_day_infra_cost_day_day_fk",
           "tableFrom": "infra_cost",
           "tableTo": "infra_cost_day",
-          "columnsFrom": [
-            "day"
-          ],
-          "columnsTo": [
-            "day"
-          ],
+          "columnsFrom": ["day"],
+          "columnsTo": ["day"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -23876,12 +22485,7 @@
         "infra_cost_day_kind_source_id_item_id_unique": {
           "name": "infra_cost_day_kind_source_id_item_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "day",
-            "kind",
-            "source_id",
-            "item_id"
-          ]
+          "columns": ["day", "kind", "source_id", "item_id"]
         }
       },
       "policies": {},
@@ -23942,12 +22546,8 @@
           "name": "runner_price_runner_id_runner_id_fk",
           "tableFrom": "runner_price",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -23955,12 +22555,8 @@
           "name": "runner_price_updated_by_workspace_user_id_fk",
           "tableFrom": "runner_price",
           "tableTo": "workspace_user",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["updated_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -24078,12 +22674,8 @@
           "name": "cost_export_run_workspace_id_workspace_id_fk",
           "tableFrom": "cost_export_run",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -24349,11 +22941,7 @@
         "agent_usage_result": {
           "name": "agent_usage_result",
           "nullsNotDistinct": true,
-          "columns": [
-            "run_id",
-            "generation",
-            "command_id"
-          ]
+          "columns": ["run_id", "generation", "command_id"]
         }
       },
       "policies": {},
@@ -24418,12 +23006,8 @@
           "name": "model_price_workspace_id_workspace_id_fk",
           "tableFrom": "model_price",
           "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -24431,11 +23015,7 @@
       "compositePrimaryKeys": {
         "model_price_workspace_id_agent_model_pk": {
           "name": "model_price_workspace_id_agent_model_pk",
-          "columns": [
-            "workspace_id",
-            "agent",
-            "model"
-          ]
+          "columns": ["workspace_id", "agent", "model"]
         }
       },
       "uniqueConstraints": {},
@@ -24490,12 +23070,8 @@
           "name": "runner_package_state_runner_id_runner_id_fk",
           "tableFrom": "runner_package_state",
           "tableTo": "runner",
-          "columnsFrom": [
-            "runner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["runner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -24503,10 +23079,7 @@
       "compositePrimaryKeys": {
         "runner_package_state_runner_id_name_pk": {
           "name": "runner_package_state_runner_id_name_pk",
-          "columns": [
-            "runner_id",
-            "name"
-          ]
+          "columns": ["runner_id", "name"]
         }
       },
       "uniqueConstraints": {},
