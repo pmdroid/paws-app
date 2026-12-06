@@ -1,4 +1,4 @@
-import type { IssueVm, IssueVmSpec, RepositoryVmSettingFields } from "../db";
+import type { IssueVm, IssueVmSpec } from "../db";
 import type { InstaBoxSpec } from "../provisioning";
 import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
 
@@ -99,22 +99,20 @@ export function issueVmHourlyUsd({
   return sizes.find((row) => compareSizes(row, provisionedSize) === 0)?.hourlyUsd ?? null;
 }
 
-export function resolveIssueVm(file: RepositoryVm, saved?: RepositoryVmSettingFields) {
-  const { values: setting, source } = resolveRepositoryVmSettings(file, saved);
-  const size = {
-    vcpus: setting.pinnedCpus ?? file.resources?.cpus ?? DEFAULT_ISSUE_VM.vcpus,
-    memoryGb: setting.pinnedMemoryGb ?? file.resources?.memory_gb ?? DEFAULT_ISSUE_VM.memoryGb,
+export function resolveIssueVm(file: RepositoryVm): IssueVmSpec {
+  const { maxCpus, maxMemoryGb, pinnedCpus, pinnedMemoryGb } = resolveRepositoryVmSettings(file);
+  return {
+    vcpus: Math.min(
+      pinnedCpus ?? file.resources?.cpus ?? DEFAULT_ISSUE_VM.vcpus,
+      maxCpus ?? Infinity,
+    ),
+    memoryGb: Math.min(
+      pinnedMemoryGb ?? file.resources?.memory_gb ?? DEFAULT_ISSUE_VM.memoryGb,
+      maxMemoryGb ?? Infinity,
+    ),
     diskGb: file.resources?.disk_gb ?? null,
+    packages: file.packages,
   };
-  const maxCpus = setting.maxCpus ?? Infinity;
-  const maxMemory = setting.maxMemoryGb ?? Infinity;
-  if (source.maxCpus === "paws.yaml") size.vcpus = Math.min(size.vcpus, maxCpus);
-  if (source.maxMemoryGb === "paws.yaml") size.memoryGb = Math.min(size.memoryGb, maxMemory);
-  if (size.vcpus > maxCpus || size.memoryGb > maxMemory)
-    return {
-      wait: `VM request ${size.vcpus}/${size.memoryGb} exceeds this repository's cap ${setting.maxCpus ?? "unlimited"}/${setting.maxMemoryGb ?? "unlimited"}; raise the cap in Settings › Repositories`,
-    };
-  return { spec: { ...size, packages: file.packages } satisfies IssueVmSpec };
 }
 
 export function issueVmAptCommand(packages: string[]) {

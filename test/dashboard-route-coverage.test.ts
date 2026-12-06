@@ -136,6 +136,21 @@ describe("dashboard routes on the production server", () => {
     expect(await anonymousMismatches(http)).toEqual([]);
   });
 
+  test.each(["repository-vm", "repository-rules", "repository-descriptions"])(
+    "the removed %s route returns 404",
+    async (route) => {
+      for (const method of ["GET", "PUT", "DELETE"]) {
+        const response = await request(method, `/api/settings/${route}`, {
+          cookie: fixture.adminCookie,
+          origin: fixture.origin,
+          "x-paws-csrf": fixture.adminCsrfToken,
+        });
+        await response.body?.cancel();
+        expect(response.status).toBe(404);
+      }
+    },
+  );
+
   test("the read-only runner packages endpoint rejects an admin PUT without a write token", async () => {
     const response = await request("PUT", "/api/settings/runner-packages?runner=box", {
       cookie: fixture.adminCookie,

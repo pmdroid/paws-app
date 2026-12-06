@@ -84,16 +84,9 @@ import {
 } from "../evidence";
 import {
   BRIEF_SETTINGS_PATH,
-  REPOSITORY_DESCRIPTIONS_PATH,
-  handleRepositoryDescriptionSettingsRequest,
-  REPOSITORY_VM_SETTINGS_PATH,
-  type RepositoryDescriptionSettingsOptions,
-  handleRepositoryVmSettingsRequest,
-  REPOSITORY_RULES_SETTINGS_PATH,
-  handleRepositoryRulesSettingsRequest,
   RUNNER_PACKAGES_SETTINGS_PATH,
   handleRunnerPackagesSettingsRequest,
-  type RepositoryVmSettingsOptions,
+  type RunnerPackagesSettingsOptions,
   handleBriefSettingsRequest,
   ALERT_SETTINGS_PATHS,
   FINDING_SETTINGS_PATH,
@@ -103,6 +96,7 @@ import {
   SKILL_SETTINGS_PATH,
   handleAgentSettingsRequest,
   handleMergeSettingsRequest,
+  type MergeSettingsOptions,
   handleAlertSettingsRequest,
   handleFindingSettingsRequest,
   handleHookSettingsRequest,
@@ -324,8 +318,8 @@ export type ServerOptions = {
     /** Whether high-risk pull requests wait for an approval in Paws, for Settings → Merging. */
     riskGate?: { on: boolean; reason?: string };
     instaBoxSizes?: MemberVmSettingsOptions["instaBoxSizes"];
-    readRepositoryConfig?: RepositoryDescriptionSettingsOptions["readConfig"];
-    readRepositoryVm?: RepositoryVmSettingsOptions["readVm"];
+    readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
+    readRepositoryVm?: RunnerPackagesSettingsOptions["readVm"];
   };
   /** Registered agent skills: bundles under `root` (`~/.paws/skills`), pins in `db`. */
   skillSettings?: {
@@ -685,7 +679,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           !(
             (path === ISSUE_VM_MEMBERS_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
-              path === REPOSITORY_VM_SETTINGS_PATH ||
               path === "/api/settings/agents" ||
               path === SPLIT_SETTINGS_PATH) &&
             request.method === "GET"
@@ -956,27 +949,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path === REPOSITORY_DESCRIPTIONS_PATH && secrets.store) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (await handleRepositoryDescriptionSettingsRequest(request, {
-      store,
-      csrfToken,
-      workspaceId,
-      readConfig: secrets.agentSettings?.readRepositoryConfig,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (path === GITHUB_ACCESS_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleGitHubAccessSettingsRequest(request, {
@@ -1191,58 +1163,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(principal === undefined
         ? {}
         : { role: principal.role, workspaceId: principal.workspaceId }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (path === REPOSITORY_RULES_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (await handleRepositoryRulesSettingsRequest(request, {
-      store,
-      csrfToken,
-      workspaceId,
-      pawsHome: loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      readConfig: secrets.agentSettings.readRepositoryConfig,
-      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (
-    path === REPOSITORY_VM_SETTINGS_PATH &&
-    secrets.agentSettings?.readRepositoryVm &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const { home, instaBoxSizes, readRepositoryVm } = secrets.agentSettings;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (await handleRepositoryVmSettingsRequest(request, {
-      store,
-      csrfToken,
-      workspaceId,
-      readVm: readRepositoryVm,
-      home,
-      ...(instaBoxSizes === undefined ? {} : { instaBoxSizes }),
-      ...(principal === undefined
-        ? {}
-        : { role: principal.role, userId: principal.userId, teamIds: principal.teamIds }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
           workspaceId: principal?.workspaceId ?? null,

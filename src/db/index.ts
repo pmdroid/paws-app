@@ -32,7 +32,6 @@ export { PG_MIGRATIONS_FOLDER, migrationTags } from "./migrate";
 export * from "./repositories";
 export * from "./repository-catalog";
 export * from "./repository-descriptions";
-export * from "./repository-vm-settings";
 export * from "./pull-request-drafts";
 export * from "./candidate-risk";
 export * from "./review-findings";
