@@ -6779,11 +6779,10 @@ export class Orchestrator {
   }
 
   private async checkReviewerModel(item: WorkItemRecord, runId: string): Promise<void> {
-    const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
-    const explicit = [reviewer.model, reviewerFallback?.model];
+    const { reviewer } = await this.profileSnapshot(runId);
     const found = await this.store.run(function* (q) {
       const implementation = (yield* lastSuccessfulImplementationSteps(q, item.id))?.model;
-      if (!implementation || !explicit.includes(implementation)) return null;
+      if (!implementation || implementation !== reviewer.model) return null;
       const session = item.sessionKey ? yield* getLinearSessionSteps(q, item.sessionKey) : null;
       const workspace = session?.organizationId
         ? yield* workspaceForOrganizationSteps(q, session.organizationId)
@@ -11133,14 +11132,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         }
       }
     }
-    const { implementer, reviewer, reviewerFallback } = selection.profiles;
-    if (
-      (repository || allowed) &&
-      reviewerFallback &&
-      (reviewerFallback.agent === reviewer.agent ||
-        (reviewerFallback.agent === implementer.agent &&
-          reviewerFallback.model === implementer.model))
-    ) {
+    const { reviewer, reviewerFallback } = selection.profiles;
+    if (reviewerFallback?.agent === reviewer.agent) {
       delete selection.profiles.reviewerFallback;
       delete selection.requestedModels?.reviewerFallback;
     }
@@ -14130,19 +14123,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async profileSnapshot(runId: string): Promise<AgentProfiles> {
     const profiles = await this.storedProfiles(runId);
-    const { answer, implemented } = await this.store.run(function* (q) {
+    const answer = await this.store.run(function* (q) {
       const itemId = (yield* getRunSteps(q, runId))?.itemId;
-      if (!itemId) return { answer: null, implemented: null };
-      const chosen = yield* answeredItemQuestionSteps(q, itemId, REVIEWER_MODEL_REASON);
-      return {
-        answer: chosen,
-        implemented: (yield* lastSuccessfulImplementationSteps(q, itemId))?.model,
-      };
+      return itemId ? yield* answeredItemQuestionSteps(q, itemId, REVIEWER_MODEL_REASON) : null;
     });
     const [agent, model] = (answer ?? "").split(" ") as [AgentProfile["agent"], string?];
     if (!model) return profiles;
     const { reviewerFallback, ...rest } = profiles;
-    const kept = implemented && reviewerFallback?.model === implemented ? rest : profiles;
+    const kept = reviewerFallback?.agent === agent ? rest : profiles;
     const same = agent === profiles.reviewer.agent ? profiles.reviewer : {};
     return { ...kept, reviewer: { ...same, agent, model } };
   }
@@ -14289,13 +14277,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         );
       identities.push(result.identity);
     }
+    const [implementer, reviewer] = identities;
     for (const check of requirements) {
-      const [implementer, reviewer] = identities;
       if (check.independence.differentSession && implementer!.session === reviewer!.session)
         throw new Error(
           `reviewer preparation failed: Closeout ${check.id} requires a different reviewer session`,
         );
-      if (check.independence.differentModel && implementer!.model === reviewer!.model)
+      if (
+        check.independence.differentModel &&
+        reviewer!.fallback !== true &&
+        implementer!.model === reviewer!.model
+      )
         throw new Error(
           `reviewer preparation failed: Closeout ${check.id} requires a different reviewer model; choose another reviewer profile`,
         );

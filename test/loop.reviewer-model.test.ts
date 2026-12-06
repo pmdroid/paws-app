@@ -39,7 +39,10 @@ setDefaultTimeout(120_000);
 type Case = { reviewer?: string; fallback?: string; unsupported?: string };
 const cases: [string, Case][] = [
   ["an equal reviewer model asks", { reviewer: "implemented" }],
-  ["an equal fallback model asks", { reviewer: "gpt-other", fallback: "implemented" }],
+  [
+    "an equal fallback model still places the primary reviewer",
+    { reviewer: "gpt-other", fallback: "implemented" },
+  ],
   ["reverify asks again", { reviewer: "implemented", unsupported: "gpt-other" }],
   ["a different reviewer model places", { reviewer: "gpt-other" }],
   ["an unset reviewer model places", {}],
@@ -117,7 +120,7 @@ for (const [name, setup] of cases)
             ...{ state: "unsupported_model", source: "result", sourceId: "s", observedAt: 1 },
           });
       });
-      if (![setup.reviewer, setup.fallback].includes("implemented")) {
+      if (setup.reviewer !== "implemented") {
         await until(async () => reviewed.length > 0 || (await state()) === "failed");
         expect([reviewed.length, tracker.questions]).toEqual([1, []]);
         if (setup.reviewer) expect(reviewed).toEqual([setup.reviewer]);

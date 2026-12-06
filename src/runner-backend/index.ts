@@ -1228,7 +1228,14 @@ export function createRemoteAgentRunner(options: {
                   throw new RetryableRunnerError(selected.id, missed);
                 }
                 const { usage: _usage, ...run } = result;
-                return { ...run, role: input.role, transcriptPath: transcript };
+                return {
+                  ...run,
+                  role: input.role,
+                  transcriptPath: transcript,
+                  ...(input.reviewFallback && run.identity
+                    ? { identity: { ...run.identity, fallback: true } }
+                    : {}),
+                };
               }
               await delay(interval, undefined, { signal });
             }
