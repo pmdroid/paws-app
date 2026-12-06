@@ -34,12 +34,12 @@ export function testFilesOf(snapshot: Snapshot): string[] {
   return [...snapshot.paths].filter((path) => TEST_FILE.test(path) && !SKIPPED.test(path)).sort();
 }
 
-export type GraphResult = { affected: string[]; opaque: string[]; problems: string[] };
+export type GraphResult = { affected: string[]; opaque: Map<string, string>; problems: string[] };
 
 type Graph = {
   tests: string[];
   edges: Map<string, string[]>;
-  opaque: string[];
+  dynamic: string[];
   problems: string[];
 };
 
@@ -48,7 +48,7 @@ function importGraph(snapshot: Snapshot, changed: ReadonlySet<string>): Graph {
   const tests = testFilesOf(snapshot);
   const edges = new Map<string, string[]>();
   const problems: string[] = [];
-  const opaque: string[] = [];
+  const dynamic: string[] = [];
   const pending = [...tests];
   while (pending.length > 0) {
     const path = pending.pop()!;
@@ -66,8 +66,7 @@ function importGraph(snapshot: Snapshot, changed: ReadonlySet<string>): Graph {
       );
       continue;
     }
-    if (found.dynamic && TEST_FILE.test(path)) opaque.push(path);
-    else if (found.dynamic) problems.push(`${path} has a non-literal dynamic import or require`);
+    if (found.dynamic) dynamic.push(path);
     for (const specifier of found.literal) {
       const target = resolve(path, specifier, snapshot, config, changed);
       if (target === null) continue;
@@ -79,7 +78,7 @@ function importGraph(snapshot: Snapshot, changed: ReadonlySet<string>): Graph {
       pending.push(target);
     }
   }
-  return { tests, edges, opaque, problems };
+  return { tests, edges, dynamic, problems };
 }
 
 export function directTests(snapshot: Snapshot, changed: ReadonlySet<string>): string[] {
@@ -90,26 +89,40 @@ export function directTests(snapshot: Snapshot, changed: ReadonlySet<string>): s
 }
 
 export function affectedTests(snapshot: Snapshot, changed: ReadonlySet<string>): GraphResult {
-  const { tests, edges, opaque, problems } = importGraph(snapshot, changed);
+  const { tests, edges, dynamic, problems } = importGraph(snapshot, changed);
   const users = new Map<string, string[]>();
   for (const [path, targets] of edges) {
     for (const target of targets) users.set(target, [...(users.get(target) ?? []), path]);
   }
-  const reached = new Set<string>();
-  const queue = [...changed];
-  while (queue.length > 0) {
-    const path = queue.pop()!;
-    if (reached.has(path)) continue;
-    reached.add(path);
-    queue.push(...(users.get(path) ?? []));
+  const reached = reachingSources(changed, users);
+  const opaqueSources = reachingSources(dynamic, users);
+  const opaque = new Map<string, string>();
+  for (const test of tests) {
+    const source = opaqueSources.get(test);
+    if (source !== undefined) opaque.set(test, source);
   }
   const shown = problems.slice(0, SHOWN_PROBLEMS);
   if (problems.length > SHOWN_PROBLEMS) shown.push(`and ${problems.length - SHOWN_PROBLEMS} more`);
   return {
-    affected: tests.filter((test) => reached.has(test) && !opaque.includes(test)),
-    opaque: opaque.sort(),
+    affected: tests.filter((test) => reached.has(test)),
+    opaque,
     problems: shown,
   };
+}
+
+function reachingSources(sources: Iterable<string>, users: ReadonlyMap<string, string[]>) {
+  const pending = [...sources];
+  const reached = new Map(pending.map((path) => [path, path]));
+  while (pending.length > 0) {
+    const path = pending.pop()!;
+    const source = reached.get(path)!;
+    for (const user of users.get(path) ?? []) {
+      if (reached.has(user)) continue;
+      reached.set(user, source);
+      pending.push(user);
+    }
+  }
+  return reached;
 }
 
 function specifiers(path: string, text: string): { literal: Set<string>; dynamic: boolean } {

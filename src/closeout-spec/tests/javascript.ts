@@ -63,11 +63,11 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
   const atHead = affectedTests(head, changed);
   reasons.push(...atBase.problems.map((problem) => `at base: ${problem}`));
   reasons.push(...atHead.problems.map((problem) => `at head: ${problem}`));
-  const reaching = [...new Set([...atBase.affected, ...atHead.affected])].filter((path) =>
-    head.paths.has(path),
+  const opaque = atHead.opaque;
+  const reaching = [...new Set([...atBase.affected, ...atHead.affected])].filter(
+    (path) => head.paths.has(path) && !opaque.has(path),
   );
-  const opaque = atHead.opaque.filter((path) => !reaching.includes(path));
-  const selected = [...reaching, ...opaque].sort();
+  const selected = [...reaching, ...opaque.keys()];
   const targets = [...new Set([...selected, ...always])].sort();
   if (selected.length === 0 && always.length === 0) {
     reasons.push("no test file reaches a changed path, and select.always is empty");
@@ -87,9 +87,7 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
       targets,
       reasons: [
         ...reaching.sort().map((path) => `${path} reaches a changed path`),
-        ...opaque.map(
-          (path) => `${path} has a non-literal dynamic import or require, so it always runs`,
-        ),
+        ...[...opaque].map(([path, source]) => opaqueReason(path, source)),
         ...always.map((path) => `${path} is in select.always`),
       ],
     },
@@ -104,7 +102,7 @@ function directPlan(
     changed: ReadonlySet<string>;
     head: Snapshot;
     always: readonly string[];
-    opaque: readonly string[];
+    opaque: ReadonlyMap<string, string>;
     reasons: readonly string[];
     affected: number | undefined;
   },
@@ -115,13 +113,15 @@ function directPlan(
   const direct = testFilesOf(head).filter(
     (path) => !always.includes(path) && (importers.has(path) || siblings.has(testStem(path))),
   );
-  const opaqueOnly = opaque.filter((path) => !direct.includes(path) && !always.includes(path));
+  const opaqueOnly = [...opaque].filter(
+    ([path]) => !direct.includes(path) && !always.includes(path),
+  );
   if (direct.length === 0 && always.length === 0)
     return fullPlan(runner, context, [
       ...reasons,
       "the change has no direct test, and select.always is empty",
     ]);
-  const targets = [...direct, ...always, ...opaqueOnly].sort();
+  const targets = [...direct, ...always, ...opaqueOnly.map(([path]) => path)].sort();
   return {
     selection: {
       mode: "selected",
@@ -133,13 +133,16 @@ function directPlan(
         "running the change's direct tests and leaving the rest to CI",
         ...direct.map((path) => `${path} is a direct test of the change`),
         ...always.map((path) => `${path} is in select.always`),
-        ...opaqueOnly.map(
-          (path) => `${path} has a non-literal dynamic import or require, so it always runs`,
-        ),
+        ...opaqueOnly.map(([path, source]) => opaqueReason(path, source)),
       ],
     },
     ...runner.invocation(context, targets),
   };
+}
+
+function opaqueReason(path: string, source: string): string {
+  const prefix = path === source ? path : `${path} reaches ${source}, which`;
+  return `${prefix} has a non-literal dynamic import or require, so it always runs`;
 }
 
 function sourceStem(path: string): string {

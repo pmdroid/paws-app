@@ -6,7 +6,7 @@ import { loadHomePolicy } from "../src/closeout-spec/policy/resolve";
 import { bunTestAdapter, type TestAdapter, type TestPlan } from "../src/closeout-spec/tests";
 import { snapshotAt, testChanges } from "../src/closeout-spec/tests/git";
 import { testFilesOf } from "../src/closeout-spec/tests/graph";
-import type { SelectedCommand, Snapshot } from "../src/closeout-spec/tests/types";
+import type { SelectedCommand, Snapshot, TestSelection } from "../src/closeout-spec/tests/types";
 
 const GROWTH = 3;
 
@@ -29,6 +29,25 @@ function selectedCount(plan: TestPlan, head: Snapshot): number {
 
 function grewTooMuch(current: number, main: number): boolean {
   return current > GROWTH * Math.max(main, 1);
+}
+
+function restoredGraphSelection(
+  current: TestSelection,
+  main: TestSelection,
+  maxSelected: number | undefined,
+): boolean {
+  return (
+    current.mode === "selected" &&
+    !current.direct &&
+    maxSelected !== undefined &&
+    current.targets.length <= maxSelected &&
+    main.mode === "selected" &&
+    main.direct === true &&
+    main.affected === undefined &&
+    main.reasons.some((reason) =>
+      /^at (base|head): .+ has a non-literal dynamic import or require$/.test(reason),
+    )
+  );
 }
 
 async function mainAdapter(
@@ -103,8 +122,15 @@ async function replay(args: string[]): Promise<number> {
       for (const reason of current.selection.reasons.slice(0, 10)) console.log(`  - ${reason}`);
       if (current.selection.reasons.length > 10)
         console.log(`  - and ${current.selection.reasons.length - 10} more reasons`);
-      if (grewTooMuch(now!, was!))
-        failures.push(`${commit.slice(0, 10)}: ${now} test files, main's selector picks ${was}`);
+      if (grewTooMuch(now!, was!)) {
+        if (restoredGraphSelection(current.selection, before.selection, item.select.max_selected)) {
+          console.log(
+            `  - graph selection restored within max_selected ${item.select.max_selected}`,
+          );
+        } else {
+          failures.push(`${commit.slice(0, 10)}: ${now} test files, main's selector picks ${was}`);
+        }
+      }
     }
   } finally {
     main.done();
