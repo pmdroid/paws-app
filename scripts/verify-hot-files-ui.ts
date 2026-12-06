@@ -1,6 +1,6 @@
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-// Settings → Merging lists the conflict-prone files and what each holds, and an issue the scheduler holds
-// for one shows which item it waits for.
+// Settings → Merging lists the conflict-prone files and what each holds, without per-file controls,
+// and an issue the scheduler holds for one shows which item it waits for.
 // Usage: bun run build:dashboard && bun --no-env-file scripts/verify-hot-files-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync, mkdtempSync } from "node:fs";
@@ -25,11 +25,13 @@ held.held = {
   blockers: ["PAS-785"],
   files: ["src/dashboard/src/live/provider.ts"],
 };
-const configPath = join(mkdtempSync(join(tmpdir(), "paws-hot-files-")), "config.toml");
-useMemorySettings(
-  configPath,
+const home = mkdtempSync(join(tmpdir(), "paws-hot-files-"));
+const settings = useMemorySettings(
+  home,
   `[merge]\norder = "queue"\nmain_moved = "ci"\n\n[merge.repositories."acme/platform"]\npackages = []\nparallel_files = ["src/dashboard/src/server/handler.ts"]\n`,
 );
+/** Keys of each PUT /api/settings/merging body the page sent. */
+const saves: string[][] = [];
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -37,7 +39,9 @@ const server = Bun.serve({
     const path = new URL(incoming.url).pathname;
     let request = incoming;
     if (path === "/api/settings/merging" && incoming.method === "PUT") {
-      const { sessionDone: _done, sessionQuietMinutes: _quiet, ...body } = await incoming.json();
+      const sent = await incoming.json();
+      saves.push(Object.keys(sent));
+      const { sessionDone: _done, sessionQuietMinutes: _quiet, ...body } = sent;
       request = new Request(incoming, { body: JSON.stringify(body) });
     }
     if (path === "/api/auth/session") return new Response(null, { status: 404 });
@@ -45,7 +49,7 @@ const server = Bun.serve({
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
     return (
       (await handleMergeSettingsRequest(request, {
-        configPath,
+        home,
         csrfToken: "ui-fixture",
         hotFiles: async () => [
           {
@@ -105,9 +109,21 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
-    await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
-    const section = page.locator("#merge-hot-files");
-    await expect(section.getByRole("heading", { name: "Conflict-prone files" })).toBeVisible();
+    const merging = `http://127.0.0.1:${server.port}/dashboard/workspace/merging`;
+    /** Opens the Conflict-prone files fold and returns its section. */
+    const open = async () => {
+      const group = page.locator("#merge-hot-files-group");
+      await expect(group.locator("> summary")).toContainText("Conflict-prone files");
+      if ((await group.getAttribute("open")) === null) await group.locator("> summary").click();
+      const section = page.locator("#merge-hot-files");
+      await expect(section).toBeVisible();
+      return { group, section };
+    };
+    await page.goto(merging);
+    await expect(page.locator("#merge-repository-settings")).toHaveText(
+      "Repository merge settings live in merge: in each repository's .agents/paws.yaml.",
+    );
+    const { group, section } = await open();
     await expect(section).toContainText("src/dashboard/src/live/provider.ts");
     await expect(section).toContainText("4 conflicts in 7 days");
     await expect(section.locator("li").first()).toContainText(
@@ -115,18 +131,14 @@ try {
     );
     await expect(section.getByText("Show all 12")).toBeVisible();
     await section.getByText("Show all 12").click();
+    // Which files run in parallel is a repository setting now: no per-file hold control.
     await expect(section.locator("textarea, select")).toHaveCount(0);
-    await expect(section.locator('input[name="hot-hold"]')).toHaveCount(12);
+    await expect(section.locator('input[type="checkbox"]')).toHaveCount(1);
+    await expect(section.locator("li")).toHaveCount(12);
     const handler = section.locator("li", { hasText: "src/dashboard/src/server/handler.ts" });
     await expect(handler).toContainText("Not held");
-    await expect(handler.locator("input")).not.toBeChecked();
     const journal = section.locator("li", { hasText: "src/db/drizzle-pg/meta/_journal.json" });
     await expect(journal).toContainText("Migrations made side by side need a manual rebase");
-    await expect(journal.locator("input")).toBeChecked();
-    await journal.locator("input").uncheck();
-    await expect(
-      section.locator("li", { hasText: "src/db/drizzle-pg/meta/_journal.json" }),
-    ).toContainText("Not held");
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
@@ -135,24 +147,31 @@ try {
     const holdAll = section.getByLabel("Hold work that changes conflict-prone files");
     await expect(holdAll).toBeChecked();
     await holdAll.uncheck();
-    await expect(section.locator('input[name="hot-hold"]:disabled')).toHaveCount(12);
-    await expect(section.locator('input[name="hot-hold"]:checked')).toHaveCount(10);
+    await expect(group.locator("> summary")).toContainText("not held");
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
     await section.screenshot({ path: join(directory, `hot-files-off-${width}.png`) });
 
     const save = async (hold: boolean, after: string, days: string) => {
-      await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
-      const fresh = page.locator("#merge-hot-files");
+      await page.goto(merging);
+      const { section: fresh } = await open();
       await fresh.getByLabel("Hold work that changes conflict-prone files").setChecked(hold);
       await fresh.getByLabel("Conflicts before a file holds work").fill(after);
       await fresh.getByLabel("Counted over the last (days)").fill(days);
-      await page.getByRole("button", { name: "Save" }).click();
+      saves.length = 0;
+      await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByText("Merging settings saved.")).toBeVisible();
-      await expect(fresh).toContainText(`in the last ${days} days`);
-      await expect(fresh.getByLabel("Conflicts before a file holds work")).toHaveValue(after);
-      await expect(fresh.locator('input[name="hot-hold"]').first()).toBeEnabled({ enabled: hold });
+      expect(saves).toHaveLength(1);
+      for (const key of ["repositories", "parallelFiles", "highRiskPaths", "ignoredComments"])
+        expect(saves[0]).not.toContain(key);
+      expect(saves[0]).toContain("overlapHold");
+      const { section: saved } = await open();
+      await expect(saved).toContainText(`in the last ${days} days`);
+      await expect(saved.getByLabel("Conflicts before a file holds work")).toHaveValue(after);
+      await expect(saved.getByLabel("Hold work that changes conflict-prone files")).toBeChecked({
+        checked: hold,
+      });
     };
     await save(false, "3", "14");
     await expect(page.locator("#merge-hot-files")).toContainText("4 conflicts in 14 days");
@@ -173,4 +192,5 @@ try {
 } finally {
   await browser.close();
   server.stop(true);
+  settings.release();
 }
