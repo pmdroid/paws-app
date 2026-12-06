@@ -59,7 +59,10 @@ function AgentAmount({
   micros,
   currency,
   estimatedMicros = 0,
-}: CostTotals["agent"]["costs"][number]) {
+  includedMicros = 0,
+  unknownMicros = 0,
+  showBillingNotes,
+}: CostTotals["agent"]["costs"][number] & { showBillingNotes: boolean }) {
   return (
     <>
       {money(micros, currency)}
@@ -70,6 +73,19 @@ function AgentAmount({
           title={`Includes ${money(estimatedMicros, currency)} estimated from token counts and model prices`}
         >
           estimated
+        </span>
+      )}
+      {showBillingNotes && includedMicros > 0 && (
+        <span className="block text-xs text-muted-foreground">
+          ≈ {money(includedMicros, currency)} covered by subscription
+        </span>
+      )}
+      {showBillingNotes && unknownMicros > 0 && (
+        <span
+          className="block text-xs text-muted-foreground"
+          title="Recorded before Paws knew the account type"
+        >
+          billing unknown
         </span>
       )}
     </>
@@ -114,7 +130,15 @@ function costRowName(group: string, key: CostRow["key"], label: CostRow["label"]
   return label ?? (group === "kind" ? labels[key] : undefined) ?? key;
 }
 
-function CostTable({ rows, group }: { rows: CostRow[]; group: string }) {
+function CostTable({
+  rows,
+  group,
+  showBillingNotes,
+}: {
+  rows: CostRow[];
+  group: string;
+  showBillingNotes: boolean;
+}) {
   return (
     <Table aria-label="Cost breakdown" className="min-w-[39rem] border-0 tabular-nums">
       <TableHeader>
@@ -148,10 +172,9 @@ function CostTable({ rows, group }: { rows: CostRow[]; group: string }) {
               </th>
               <TableCell className="py-1 text-right whitespace-nowrap">
                 {agent.costs.length
-                  ? agent.costs.map((cost, i) => (
-                      <span key={cost.currency}>
-                        {i > 0 && " / "}
-                        <AgentAmount {...cost} />
+                  ? agent.costs.map((cost) => (
+                      <span className="block" key={cost.currency}>
+                        <AgentAmount {...cost} showBillingNotes={showBillingNotes} />
                       </span>
                     ))
                   : unreported
@@ -252,6 +275,10 @@ export function CostsPage({ admin }: { admin: boolean }) {
       }}
     >
       <h1 className="mb-2 text-[length:var(--t-title)] font-semibold">Costs</h1>
+      <p className="mb-2 text-muted-foreground">
+        Subscription usage is shown at what it would cost per token. Choose Paid usage only to see
+        extra usage and API keys.
+      </p>
       <TabsList aria-label="Costs">
         <TabsTrigger value="overview">Overview</TabsTrigger>
         <TabsTrigger value="settings">Settings</TabsTrigger>
@@ -269,9 +296,12 @@ export function CostsPage({ admin }: { admin: boolean }) {
 function CostsOverview({ admin, revision }: { admin: boolean; revision: number }) {
   const [days, setDays] = useState(30);
   const [group, setGroup] = useState("day");
+  const [paidOnly, setPaidOnly] = useState(
+    () => new URLSearchParams(window.location.search).get("billing") === "paid",
+  );
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
-  const key = JSON.stringify([group, days, retry, admin, revision]);
+  const key = JSON.stringify([group, days, paidOnly, retry, admin, revision]);
   const data = result?.key === key ? result.data : undefined;
   useEffect(() => {
     const controller = new AbortController();
@@ -279,12 +309,12 @@ function CostsOverview({ admin, revision }: { admin: boolean; revision: number }
     const now = Date.now();
     const from = day(now - (days - 1) * DAY_MS);
     const to = day(now);
-    const params = new URLSearchParams({ group, from, to });
+    const filters = { from, to, ...(paidOnly ? { billing: "paid" } : {}) };
+    const params = new URLSearchParams({ group, ...filters });
     const unusedCost = admin
       ? fetchCosts(
           new URLSearchParams({
-            from,
-            to,
+            ...filters,
             group: "kind",
             kind: "unused runner time",
           }),
@@ -306,7 +336,7 @@ function CostsOverview({ admin, revision }: { admin: boolean; revision: number }
         setResult({ key, data: null });
       });
     return () => controller.abort();
-  }, [admin, days, group, key]);
+  }, [admin, days, group, key, paidOnly]);
   const agent = data?.total.agent;
   const noUsage = agent !== undefined && allUnreported(agent);
   return (
@@ -335,6 +365,21 @@ function CostsOverview({ admin, revision }: { admin: boolean; revision: number }
               </NativeSelectOption>
             ))}
           </NativeSelect>
+          <NativeSelect
+            aria-label="Billing"
+            value={paidOnly ? "paid" : "all"}
+            onChange={(event) => {
+              const paid = event.target.value === "paid";
+              const url = new URL(window.location.href);
+              if (paid) url.searchParams.set("billing", "paid");
+              else url.searchParams.delete("billing");
+              window.history.replaceState(window.history.state, "", url);
+              setPaidOnly(paid);
+            }}
+          >
+            <NativeSelectOption value="all">All usage</NativeSelectOption>
+            <NativeSelectOption value="paid">Paid usage only</NativeSelectOption>
+          </NativeSelect>
         </div>
       </header>
       {data === undefined && (
@@ -361,7 +406,7 @@ function CostsOverview({ admin, revision }: { admin: boolean; revision: number }
               {data.total.agent.costs.length ? (
                 data.total.agent.costs.map((cost) => (
                   <dd key={cost.currency}>
-                    <AgentAmount {...cost} />
+                    <AgentAmount {...cost} showBillingNotes={!paidOnly} />
                   </dd>
                 ))
               ) : (
@@ -397,7 +442,7 @@ function CostsOverview({ admin, revision }: { admin: boolean; revision: number }
             <>
               {group === "day" && <DailyChart rows={data.entries} from={data.from} days={days} />}
               <div className="min-w-0 border-t border-border">
-                <CostTable rows={data.entries} group={group} />
+                <CostTable rows={data.entries} group={group} showBillingNotes={!paidOnly} />
               </div>
             </>
           )}
