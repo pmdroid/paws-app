@@ -1,0 +1,54 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { snapshotAt } from "./git";
+import { bunTestAdapter } from "./index";
+import type { SelectedCommand, TestPlan } from "./types";
+
+const source = resolve(import.meta.dir, "../../..");
+const policy = Bun.YAML.parse(readFileSync(resolve(source, ".agents/closeout.yaml"), "utf8")) as {
+  items: SelectedCommand[];
+};
+const item = policy.items.find((entry) => entry.id === "test")!;
+const env = { PATH: process.env.PATH ?? "" };
+
+async function plan(changed: string): Promise<TestPlan> {
+  return bunTestAdapter.plan({
+    item,
+    cwd: source,
+    dir: source,
+    base: "HEAD",
+    head: "HEAD",
+    reportDir: "/r",
+    env,
+    deadline: Date.now() + 60_000,
+    changes: async () => [{ status: "M", path: changed }],
+    readAtBase: async () => undefined,
+    readAtHead: async () => undefined,
+    snapshot: (at, read) => snapshotAt(source, at, env, read),
+  });
+}
+
+// Tests with a non-literal import always run, whatever changed.
+function graphSelected(selected: TestPlan): string[] {
+  expect(selected.selection.mode).toBe("selected");
+  if (selected.selection.mode !== "selected") return [];
+  const { targets, reasons } = selected.selection;
+  for (const always of item.select.always ?? []) expect(targets).toContain(always);
+  const opaque = reasons.filter((reason) => reason.endsWith("so it always runs"));
+  return targets.filter(
+    (file) =>
+      !item.select.always?.includes(file) &&
+      !opaque.some((reason) => reason.startsWith(`${file} `)),
+  );
+}
+
+test("this repository's policy runs only the always tests for a browser proof script", async () => {
+  expect(graphSelected(await plan("scripts/verify-dashboard-ui.ts"))).toEqual([]);
+});
+
+test("this repository's policy selects a script's own test from the import graph", async () => {
+  expect(graphSelected(await plan("scripts/test-watchdog.ts"))).toEqual([
+    "scripts/test-watchdog.test.ts",
+  ]);
+});
